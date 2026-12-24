@@ -22,7 +22,6 @@ from pyracast.background.failures import (
     queue_full,
     run_steps,
 )
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import (
     WithdrawalProjectionContext,
@@ -78,6 +77,7 @@ from pyracast.orchestration.kinds import (
     WEATHER_FEED,
     register_actors,
 )
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.orchestration.restore_hold import standing_hold

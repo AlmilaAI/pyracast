@@ -14,7 +14,6 @@ from pyracast.background.failures import (
     queue_full,
     record_published,
 )
-from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.outbox import (
     claim_and_send_one_urgent_mail,
@@ -25,6 +24,7 @@ from pyracast.notifications.outbox import (
 )
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
+from pyracast.orchestration.models import RestoreHold
 
 logger = logging.getLogger(__name__)
 

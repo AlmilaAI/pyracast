@@ -21,11 +21,11 @@ from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.lease import holding
 from pyracast.erasure import erase_account
 from pyracast.errors import ConflictError, DomainError, ForbiddenError
-from pyracast.forecasts.models import RestoreHold
 from pyracast.mail.errors import DeliveryUncertainError, MailFailure, NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.transmitting import transmitting_mail
 from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.models import RestoreHold
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import departure, operations, queue
 from pyracast.outreach.models import (

@@ -15,7 +15,6 @@ from django.utils import timezone, translation
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Tenant
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.notifications.models import (
     NotificationDelivery,
     NotificationSettings,
@@ -23,6 +22,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import set_recipient_limit
 from pyracast.notifications.send_window import PREPARATION_GRACE
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -51,7 +51,6 @@ from tests.support.delivery_health import answering_broker
 from tests.support.domain import declared_start, make_system, plant_today
 from tests.support.notifications import freeze, ready
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import with_provider_rows
 from tests.support.weather_accounts import seed_calls
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -502,7 +501,6 @@ def test_location_review_uses_shared_operation_and_is_scoped_to_the_plant(approv
     system.region.refresh_from_db()
     assert change.status == ("approved" if approve else "rejected")
     assert system.region.latitude == (41 if approve else 40)
-    assert system.region.approved_binding_id is None
     assert review_context(system.region.pk)["location_changes"] == []
     assert "Location change" in review_context(system.region.pk)["recent_activity"][0].label
 
@@ -511,7 +509,7 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     answering_broker(monkeypatch)
-    system = with_provider_rows(make_system(approved=True))
+    system = make_system(approved=True)
     now = timezone.now()
     DispatcherStatus.objects.create(
         phase="notifications",
@@ -557,7 +555,7 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
 
 
 def test_recent_work_uses_the_plant_name_with_a_location_fallback() -> None:
-    system = with_provider_rows(make_system(approved=True))
+    system = make_system(approved=True)
     now = timezone.now()
     schedule = ReminderSchedule.objects.create(
         configured_by=system.member, region=system.region, effective_from=now
@@ -790,16 +788,11 @@ def plant_history(plant: Plant, system: Any) -> None:
             {**connection, "origin": "workspace", "cause": "plant_code_changed"},
         ),
         (
-            None,
-            "calibration_scheduled",
-            {"calibration_id": 1, "observation_id_cutoff": 1, "origin": "automatic"},
-        ),
-        (
             system.member,
             "configuration_created",
             {
                 "configuration_id": plant.current_configuration_id,
-                "changed_fields": ["binding", "inverter_capacity_mw"],
+                "changed_fields": ["inverter_capacity_mw"],
             },
         ),
         (
@@ -816,7 +809,7 @@ def plant_history(plant: Plant, system: Any) -> None:
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_plant_page_lists_plant_and_audit_events_newest_first_without_automatic_calibration(
+def test_the_plant_page_lists_plant_and_audit_events_newest_first(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     system, plant = make_plant(monkeypatch)

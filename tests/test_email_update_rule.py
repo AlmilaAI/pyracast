@@ -57,7 +57,7 @@ def test_reminder_settings_name_the_send_time_for_workspace_roles(
     if condition != "without_facts":
         enroll(system, plant, monkeypatch, at=at("15:00", YESTERDAY))
     if condition == "pending":
-        Region.objects.filter(pk=system.region.pk).update(status="pending", approved_binding=None)
+        Region.objects.filter(pk=system.region.pk).update(status="pending")
     elif condition == "other_zone":
         Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
 

@@ -28,21 +28,34 @@ class CompositeForeignKey:
     target_columns: tuple[str, ...]
     migration: MigrationKey
     rename: Rename | None = None
+    dropped_by: MigrationKey | None = None
 
     @property
     def created_as(self) -> str:
         return self.rename.created_as if self.rename else self.name
 
-    def create_sql(self) -> list[str]:
+    def _add_sql(self, name: str) -> list[str]:
         return [
-            f"ALTER TABLE {self.table} ADD CONSTRAINT {self.created_as} "
+            f"ALTER TABLE {self.table} ADD CONSTRAINT {name} "
             f"FOREIGN KEY ({', '.join(self.columns)}) "
             f"REFERENCES {self.target} ({', '.join(self.target_columns)}) "
             "DEFERRABLE INITIALLY DEFERRED"
         ]
 
+    def _remove_sql(self, name: str) -> list[str]:
+        return [f"ALTER TABLE {self.table} DROP CONSTRAINT {name}"]
+
+    def create_sql(self) -> list[str]:
+        return self._add_sql(self.created_as)
+
+    def uncreate_sql(self) -> list[str]:
+        return self._remove_sql(self.created_as)
+
     def drop_sql(self) -> list[str]:
-        return [f"ALTER TABLE {self.table} DROP CONSTRAINT {self.created_as}"]
+        return self._remove_sql(self.name)
+
+    def restore_sql(self) -> list[str]:
+        return self._add_sql(self.name)
 
     def rename_sql(self, old: str, new: str) -> list[str]:
         return [f"ALTER TABLE {self.table} RENAME CONSTRAINT {old} TO {new}"]
@@ -73,6 +86,7 @@ class RowTrigger:
     body: str
     migration: MigrationKey
     revisions: tuple[BodyRevision, ...] = ()
+    dropped_by: MigrationKey | None = None
 
     def function_sql(self, body: str, *, replace: bool = False) -> str:
         create = "CREATE OR REPLACE" if replace else "CREATE"
@@ -95,6 +109,12 @@ class RowTrigger:
 
     def drop_sql(self) -> list[str]:
         return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
+
+    def uncreate_sql(self) -> list[str]:
+        return self.drop_sql()
+
+    def restore_sql(self) -> list[str]:
+        return [self.function_sql(self.body), self.trigger_sql()]
 
 
 @dataclass(frozen=True)
@@ -122,6 +142,12 @@ NAMING = {
 }
 
 
+_REGIONS_DROP = ("regions", "0014_drop_provider_records")
+_PLANTS_DROP = ("plants", "0047_drop_calibration")
+_INCIDENTS_DROP = ("incidents", "0019_drop_reference_scan")
+_FORECASTS_DROP = ("forecasts", "0016_drop_provider_forecasts")
+
+
 def _owner_key(
     name: str,
     created_as: str,
@@ -131,6 +157,8 @@ def _owner_key(
     target_columns: tuple[str, ...],
     app_label: str,
     migration: str = "0001_initial",
+    *,
+    dropped_by: MigrationKey | None = None,
 ) -> CompositeForeignKey:
     return CompositeForeignKey(
         name,
@@ -140,11 +168,12 @@ def _owner_key(
         target_columns,
         (app_label, migration),
         Rename(created_as, (app_label, NAMING[app_label])),
+        dropped_by,
     )
 
 
-# The body is compared verbatim with pg_proc.prosrc, whitespace included. It restates the
-# publication lineage rule of plants/forecast_archive.py; DELETE stays unguarded for the purge.
+# Bodies are compared verbatim with pg_proc.prosrc, whitespace included; DELETE stays unguarded
+# for the purge.
 _ISSUANCE_GUARD = """
             BEGIN
                 IF TG_OP = 'UPDATE' THEN
@@ -893,7 +922,9 @@ _BALANCE_GROUP_IDENTITY_GUARD = """
             """
 
 
-def _immutable(table: str, rows: str, migration: MigrationKey) -> RowTrigger:
+def _immutable(
+    table: str, rows: str, migration: MigrationKey, *, dropped_by: MigrationKey | None = None
+) -> RowTrigger:
     short = table.split("_", 1)[1]
     body = f"""
             BEGIN
@@ -901,15 +932,30 @@ def _immutable(table: str, rows: str, migration: MigrationKey) -> RowTrigger:
             END;
             """
     return RowTrigger(
-        f"{short}_immutable", table, "BEFORE UPDATE", f"refuse_{short}_update", body, migration
+        f"{short}_immutable",
+        table,
+        "BEFORE UPDATE",
+        f"refuse_{short}_update",
+        body,
+        migration,
+        dropped_by=dropped_by,
     )
 
 
 _PRIOR_NOT_MAILED = """(pred.status NOT IN ('sent', 'uncertain')
                         OR pred.transmit_started_at IS NULL)"""
+_PRIOR_NOT_EARLIER = """pred.id > NEW.id
+                        OR (NEW.gate = 'sale' AND pred.gate IN ('plan', 'day'))
+                        OR (NEW.gate = 'plan' AND pred.gate = 'day')"""
 
 
-def _update_mail_guard(*, prior_not_mailed: str, prior_not_earlier: str) -> str:
+def _update_mail_guard(
+    *,
+    prior_not_mailed: str,
+    prior_not_earlier: str,
+    prior_from_provider: str = "",
+    prior_kinds: str = "'current', 'saved_complete', 'unavailable'",
+) -> str:
     body = """
         DECLARE
             pred record;
@@ -948,10 +994,9 @@ def _update_mail_guard(*, prior_not_mailed: str, prior_not_earlier: str) -> str:
 
                 IF NOT FOUND OR pred.id = NEW.id OR {prior_not_mailed}
                     OR pred.schedule_id <> NEW.schedule_id
-                    OR pred.region_revision <> NEW.region_revision
-                    OR pred.snapshot_id IS NOT NULL
+                    OR pred.region_revision <> NEW.region_revision{prior_from_provider}
                     OR pred.forecast_kind NOT IN
-                        ('current', 'saved_complete', 'saved_partial', 'unavailable')
+                        ({prior_kinds})
                     OR (pred.method_issue_id IS NULL AND (
                         pred.gate <> '' OR pred.forecast_kind <> 'unavailable'
                         OR (pred.scheduled_for AT TIME ZONE pred.timezone)::date + 1
@@ -972,7 +1017,21 @@ def _update_mail_guard(*, prior_not_mailed: str, prior_not_earlier: str) -> str:
             RETURN NEW;
         END;
         """
-    return body.format(prior_not_mailed=prior_not_mailed, prior_not_earlier=prior_not_earlier)
+    return body.format(
+        prior_not_mailed=prior_not_mailed,
+        prior_not_earlier=prior_not_earlier,
+        prior_from_provider=prior_from_provider,
+        prior_kinds=prior_kinds,
+    )
+
+
+def _update_mail_guard_beside_provider(*, prior_not_mailed: str, prior_not_earlier: str) -> str:
+    return _update_mail_guard(
+        prior_not_mailed=prior_not_mailed,
+        prior_not_earlier=prior_not_earlier,
+        prior_from_provider="\n                    OR pred.snapshot_id IS NOT NULL",
+        prior_kinds="'current', 'saved_complete', 'saved_partial', 'unavailable'",
+    )
 
 
 def _delivery_figure_guard(*, with_target: bool) -> str:
@@ -1235,6 +1294,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("id", "region_id"),
         "connections",
         "0002_initial",
+        dropped_by=_REGIONS_DROP,
     ),
     _owner_key(
         "requestattempt_binding_provider_account_fk",
@@ -1244,6 +1304,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "connections_sitebinding",
         ("id", "provider_account_id"),
         "forecasts",
+        dropped_by=_FORECASTS_DROP,
     ),
     _owner_key(
         "requestattempt_job_binding_fk",
@@ -1253,6 +1314,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "forecasts_collectionjob",
         ("id", "binding_id"),
         "forecasts",
+        dropped_by=_FORECASTS_DROP,
     ),
     _owner_key(
         "collectionjob_reference_import_binding_fk",
@@ -1262,6 +1324,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "forecasts_historicalreferenceimport",
         ("id", "binding_id"),
         "forecasts",
+        dropped_by=_FORECASTS_DROP,
     ),
     _owner_key(
         "forecastsnapshot_job_binding_fk",
@@ -1271,6 +1334,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "forecasts_collectionjob",
         ("id", "binding_id"),
         "forecasts",
+        dropped_by=_FORECASTS_DROP,
     ),
     _owner_key(
         "referencecapacitynormalization_snapshot_target_binding_fk",
@@ -1280,6 +1344,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "forecasts_forecastsnapshot",
         ("id", "binding_id"),
         "forecasts",
+        dropped_by=_FORECASTS_DROP,
     ),
     _owner_key(
         "plant_current_configuration_fk",
@@ -1307,6 +1372,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "connections_sitebinding",
         ("id", "region_id"),
         "plants",
+        dropped_by=_PLANTS_DROP,
     ),
     _owner_key(
         "productionobservation_configuration_plant_fk",
@@ -1325,6 +1391,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_plantconfiguration",
         ("id", "plant_id"),
         "plants",
+        dropped_by=_PLANTS_DROP,
     ),
     _owner_key(
         "calibrationrun_configuration_binding_fk",
@@ -1334,6 +1401,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_plantconfiguration",
         ("id", "binding_id"),
         "plants",
+        dropped_by=_PLANTS_DROP,
     ),
     _owner_key(
         "calibrationactivation_configuration_plant_fk",
@@ -1343,6 +1411,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_plantconfiguration",
         ("id", "plant_id"),
         "plants",
+        dropped_by=_PLANTS_DROP,
     ),
     _owner_key(
         "calibrationactivation_calibration_configuration_fk",
@@ -1352,6 +1421,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_calibrationrun",
         ("id", "configuration_id"),
         "plants",
+        dropped_by=_PLANTS_DROP,
     ),
     _owner_key(
         "calibrationrun_comparison_activation_configuration_fk",
@@ -1361,6 +1431,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_calibrationactivation",
         ("id", "configuration_id"),
         "plants",
+        dropped_by=_PLANTS_DROP,
     ),
     _owner_key(
         "forecastissuance_configuration_plant_fk",
@@ -1370,6 +1441,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_plantconfiguration",
         ("id", "plant_id"),
         "plants",
+        dropped_by=_PLANTS_DROP,
     ),
     _owner_key(
         "forecastissuance_calibration_configuration_fk",
@@ -1379,6 +1451,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_calibrationrun",
         ("id", "configuration_id"),
         "plants",
+        dropped_by=_PLANTS_DROP,
     ),
     RowTrigger(
         "immutable_forecast_issuance",
@@ -1387,6 +1460,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_forecast_issuance",
         _ISSUANCE_GUARD,
         ("plants", "0001_initial"),
+        dropped_by=_PLANTS_DROP,
     ),
     _owner_key(
         "plantincident_declared_configuration_plant_fk",
@@ -1412,6 +1486,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_plantconfiguration",
         ("id", "plant_id"),
         ("incidents", "0005_outage_detection"),
+        dropped_by=_INCIDENTS_DROP,
     ),
     _owner_key(
         "epiascollectionjob_connection_plant_fk",
@@ -1724,11 +1799,13 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_publishedseries",
         "Recorded forecast publications",
         ("plants", "0012_published_series"),
+        dropped_by=_PLANTS_DROP,
     ),
     _immutable(
         "forecasts_historicalreferenceimport",
         "Stored historical reference imports",
         ("forecasts", "0003_lease_import_and_archive_checks"),
+        dropped_by=_FORECASTS_DROP,
     ),
     RowTrigger(
         "forecastsnapshot_publication_guard",
@@ -1742,6 +1819,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 _SNAPSHOT_GUARD_WITH_WEATHER, ("forecasts", "0007_remove_weather_reference")
             ),
         ),
+        dropped_by=_FORECASTS_DROP,
     ),
     CompositeForeignKey(
         "meterpublication_receipt_edition_fk",
@@ -2499,27 +2577,30 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT OR UPDATE",
         "guard_notificationdelivery_update_mail",
         _update_mail_guard(
-            prior_not_mailed=_PRIOR_NOT_MAILED,
-            prior_not_earlier="""pred.id > NEW.id
-                        OR (NEW.gate = 'sale' AND pred.gate IN ('plan', 'day'))
-                        OR (NEW.gate = 'plan' AND pred.gate = 'day')""",
+            prior_not_mailed=_PRIOR_NOT_MAILED, prior_not_earlier=_PRIOR_NOT_EARLIER
         ),
         ("notifications", "0026_updated_forecast_mail"),
         revisions=(
             BodyRevision(
-                _update_mail_guard(
+                _update_mail_guard_beside_provider(
                     prior_not_mailed="pred.status <> 'sent'",
                     prior_not_earlier="NEW.gate <> 'plan' OR pred.gate <> 'sale'",
                 ),
                 ("notifications", "0030_update_after_an_ended_update"),
             ),
             BodyRevision(
-                _update_mail_guard(
+                _update_mail_guard_beside_provider(
                     prior_not_mailed=_PRIOR_NOT_MAILED,
                     prior_not_earlier="""pred.id > NEW.id
                         OR (NEW.gate = 'sale' AND pred.gate = 'plan')""",
                 ),
                 ("notifications", "0032_updates_throughout_the_day"),
+            ),
+            BodyRevision(
+                _update_mail_guard_beside_provider(
+                    prior_not_mailed=_PRIOR_NOT_MAILED, prior_not_earlier=_PRIOR_NOT_EARLIER
+                ),
+                ("notifications", "0033_drop_provider_snapshots"),
             ),
         ),
     ),
@@ -2618,6 +2699,11 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
 )
 
 
+LIVING_OBJECTS: tuple[SchemaObject, ...] = tuple(
+    item for item in SCHEMA_OBJECTS if isinstance(item, Extension) or item.dropped_by is None
+)
+
+
 def operations(app_label: str, migration: str) -> list[Operation]:
     selected = [item for item in SCHEMA_OBJECTS if item.migration == (app_label, migration)]
     created: list[Operation] = [
@@ -2628,7 +2714,7 @@ def operations(app_label: str, migration: str) -> list[Operation]:
         created.append(
             RunSQL(
                 [sql for item in raw for sql in item.create_sql()],
-                [sql for item in reversed(raw) for sql in item.drop_sql()],
+                [sql for item in reversed(raw) for sql in item.uncreate_sql()],
             )
         )
     renamed = [
@@ -2656,6 +2742,18 @@ def operations(app_label: str, migration: str) -> list[Operation]:
             RunSQL(
                 [item.function_sql(after, replace=True) for item, (after, _) in revised],
                 [item.function_sql(before, replace=True) for item, (_, before) in revised],
+            )
+        )
+    dropped = [
+        item
+        for item in SCHEMA_OBJECTS
+        if not isinstance(item, Extension) and item.dropped_by == (app_label, migration)
+    ]
+    if dropped:
+        created.append(
+            RunSQL(
+                [sql for item in dropped for sql in item.drop_sql()],
+                [sql for item in reversed(dropped) for sql in item.restore_sql()],
             )
         )
     return created

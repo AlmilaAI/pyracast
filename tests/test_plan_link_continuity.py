@@ -368,7 +368,6 @@ def _store_other_code_configuration_disconnected(world: PlanLinkWorld) -> None:
     other_cfg = PlantConfiguration.objects.create(
         plant=world.plant,
         region=current.region,
-        binding=current.binding,
         region_revision=current.region_revision,
         latitude=current.latitude,
         longitude=current.longitude,

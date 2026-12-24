@@ -1,20 +1,14 @@
 from typing import ClassVar
 
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-from django.db.migrations.state import StateApps
-
-
-def forget_collection_phase(apps: StateApps, _editor: BaseDatabaseSchemaEditor) -> None:
-    apps.get_model("forecasts", "DispatcherStatus").objects.filter(phase="collection").delete()
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [("forecasts", "0014_remove_calibration_phase")]
 
     operations: ClassVar[list[Operation]] = [
-        migrations.RunPython(forget_collection_phase, migrations.RunPython.noop),
         migrations.RemoveConstraint(
             model_name="dispatcherstatus",
             name="dispatcherstatus_phase_chk",

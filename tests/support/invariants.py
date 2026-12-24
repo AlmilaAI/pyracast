@@ -7,10 +7,8 @@ from psycopg import sql
 
 from pyracast.accounts.models import CODED_MAIL, OPEN_MAIL, OutboundMailStatus
 from pyracast.change_requests.models import ChangeRequestStatus
-from pyracast.forecasts.models import CollectionJobStatus
 from pyracast.metering.models import EpiasJobStatus
 from pyracast.notifications.models import NotificationDeliveryStatus
-from pyracast.plants.models import CalibrationStatus
 
 
 def _held_only_while(status: str) -> str:
@@ -30,10 +28,8 @@ LEASE_RULES = {
         "(lease_token IS NULL) = (lease_expires_at IS NULL)"
         " AND (lease_token IS NOT NULL) = (status IN ('analysing','writing'))"
     ),
-    "forecasts_collectionjob": _held_only_while(CollectionJobStatus.RUNNING),
     "metering_directoryrefresh": _held_only_while("running"),
     "metering_epiascollectionjob": _held_only_while(EpiasJobStatus.RUNNING),
-    "plants_calibrationrun": _held_only_while(CalibrationStatus.RUNNING),
     "notifications_notificationdelivery": (
         "(lease_token IS NULL) = (lease_expires_at IS NULL)"
         f" AND (status <> '{SENDING}' OR lease_token IS NOT NULL)"
@@ -47,27 +43,6 @@ LEASE_RULES = {
     ),
 }
 
-PROVIDER_ACCOUNT_RULE = (
-    "daily_quota BETWEEN 1 AND 10 AND credential_revision >= 1"
-    " AND (authentication_failed_revision IS NULL"
-    " OR authentication_failed_revision BETWEEN 1 AND credential_revision)"
-)
-SITE_BINDING_RULE = """
-(validated_at IS NULL AND validated_credential_revision IS NULL)
-OR (validated_at IS NOT NULL AND validated_credential_revision IS NOT NULL
-    AND validated_credential_revision >= 1)
-"""
-CALIBRATION_RUN_RULE = (
-    f"(status IN ('{CalibrationStatus.PENDING}', '{CalibrationStatus.RUNNING}')"
-    " OR completed_at IS NOT NULL)"
-    " AND assessment IN ('', 'insufficient', 'provisional', 'evaluated')"
-)
-PLANT_AUTOMATION_RULE = (
-    "(automatic_calibration_enabled AND automatic_calibration_enabled_by_id IS NOT NULL"
-    " AND next_calibration_check_at IS NOT NULL)"
-    " OR (NOT automatic_calibration_enabled AND automatic_calibration_enabled_by_id IS NULL"
-    " AND next_calibration_check_at IS NULL)"
-)
 OBSERVATION_LINEAGE_RULE = (
     "supersedes_id IS NULL OR EXISTS (SELECT 1 FROM plants_productionobservation AS previous"
     " WHERE previous.id = plants_productionobservation.supersedes_id"
@@ -80,43 +55,6 @@ OBSERVATION_CODE_RUN_LINEAGE_RULE = (
     " WHERE previous.id = plants_productionobservation.supersedes_id"
     " AND previous.code_run = plants_productionobservation.code_run)"
 )
-IMPORT_SHAPE_RULE = (
-    "(endpoint = 'historical_import') = (reference_import_id IS NOT NULL)"
-    " AND (reference_import_id IS NULL OR status = 'succeeded')"
-)
-NATIVE_SLOT_RULE = (
-    "endpoint NOT IN ('forecasts', 'estimated_actuals') OR NOT EXISTS (SELECT 1"
-    " FROM forecasts_collectionjob AS other WHERE other.id <> forecasts_collectionjob.id"
-    " AND other.binding_id = forecasts_collectionjob.binding_id"
-    " AND other.endpoint = forecasts_collectionjob.endpoint"
-    " AND other.scheduled_for = forecasts_collectionjob.scheduled_for)"
-)
-BINDING_REVISION_RULE = (
-    "NOT EXISTS (SELECT 1 FROM connections_sitebinding AS other"
-    " WHERE other.id <> connections_sitebinding.id"
-    " AND other.region_id = connections_sitebinding.region_id"
-    " AND other.region_revision = connections_sitebinding.region_revision)"
-)
-# factor = target / source, evaluated without the float8 underflow or overflow errors
-# PostgreSQL raises: a quotient that rounds to 0 (at most 2^-1075) or to infinity (at least
-# 2^1024) breaks the rule, since a stored factor is positive and finite. The guards compare
-# exact power-of-two scalings: 2.2250738585072014e-308 = 2^-1022,
-# 8.98846567431158e307 = 2^1023, 4503599627370496 = 2^52, 9007199254740992 = 2^53, 5e-324 = 2^-1074.
-NORMALIZATION_FACTOR_RULE = """CASE
-    WHEN source_capacity_kw >= 1 THEN CASE
-        WHEN target_capacity_kw < 2.2250738585072014e-308 THEN CASE
-            WHEN target_capacity_kw * 8.98846567431158e307 * 4503599627370496 > source_capacity_kw
-            THEN factor = target_capacity_kw / source_capacity_kw ELSE false END
-        WHEN source_capacity_kw >= 9007199254740992 THEN CASE
-            WHEN target_capacity_kw > source_capacity_kw * 0.5 * 5e-324
-            THEN factor = target_capacity_kw / source_capacity_kw ELSE false END
-        ELSE factor = target_capacity_kw / source_capacity_kw END
-    WHEN target_capacity_kw < source_capacity_kw * 8.98846567431158e307
-    THEN factor = target_capacity_kw / source_capacity_kw
-    WHEN target_capacity_kw * 0.5 < source_capacity_kw * 8.98846567431158e307 THEN CASE
-        WHEN factor >= 8.98846567431158e307
-        THEN factor * 0.5 = target_capacity_kw * 0.5 / source_capacity_kw ELSE false END
-    ELSE false END"""
 ADMINISTRATOR_CHANGE_RULE = (
     "previous_administrator_id IS NULL OR previous_administrator_id <> administrator_id"
 )
@@ -208,24 +146,13 @@ STORED_RULES: tuple[tuple[str, str], ...] = (
     ("notifications_outboundmail", MAIL_CONTEXT_RULE),
     ("notifications_outboundmail", PLANT_NOTICE_RULE),
     ("regions_auditevent", AUDIT_DETAILS_RULE),
-    ("forecasts_collectionjob", IMPORT_SHAPE_RULE),
-    ("forecasts_collectionjob", NATIVE_SLOT_RULE),
-    ("forecasts_referencecapacitynormalization", NORMALIZATION_FACTOR_RULE),
     ("metering_epiasconnectionrevision", METER_PERIOD_RULE),
     ("metering_epiasconnectionrevision", CODE_RUN_RULE),
-    ("connections_provideraccount", PROVIDER_ACCOUNT_RULE),
-    ("connections_sitebinding", SITE_BINDING_RULE),
-    ("connections_sitebinding", BINDING_REVISION_RULE),
-    ("plants_calibrationrun", CALIBRATION_RUN_RULE),
-    ("plants_plant", PLANT_AUTOMATION_RULE),
     ("plants_productionobservation", OBSERVATION_LINEAGE_RULE),
     ("plants_productionobservation", OBSERVATION_CODE_RUN_LINEAGE_RULE),
 )
 OBSERVATIONS = "plants_productionobservation"
-FORECAST_SNAPSHOTS = "forecasts_forecastsnapshot"
 ARCHIVES = (
-    FORECAST_SNAPSHOTS,
-    "forecasts_historicalreferenceimport",
     "metering_epiassnapshot",
     OBSERVATIONS,
 )
@@ -299,8 +226,7 @@ def rewritten_archive_rows(
     before: dict[str, dict[int, dict[str, Any]]], after: dict[str, dict[int, dict[str, Any]]]
 ) -> dict[str, list[int]]:
     """Archive rows stored before a writer ran that it changed or removed; a production
-    revision may only leave the current set, an unpublished forecast snapshot may only take its
-    publication."""
+    revision may only leave the current set."""
     superseded = superseded_revisions(before, after)
     changed: dict[str, list[int]] = {}
     for table, rows in before.items():
@@ -308,8 +234,6 @@ def rewritten_archive_rows(
             stored = after[table].get(key)
             if stored is not None and table == OBSERVATIONS and key in superseded:
                 stored = {**stored, "is_current": True}
-            if stored is not None and table == FORECAST_SNAPSHOTS and row["available_at"] is None:
-                stored = {**stored, "available_at": None}
             if stored != row:
                 changed.setdefault(table, []).append(key)
     return changed

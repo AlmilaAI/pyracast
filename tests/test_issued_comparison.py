@@ -337,18 +337,6 @@ def test_comparison_fetches_issued_options_and_picks_once_per_range(
         with CaptureQueriesContext(connection) as queries:
             api_result = _comparison(series_reads, first=-period, forecast_time=chosen)
         compared_intervals = api_result["compared_intervals"]
-    assert not [
-        query["sql"]
-        for query in queries
-        if any(
-            table in query["sql"]
-            for table in (
-                "plants_publishedseries",
-                "plants_forecastissuance",
-                "forecasts_forecastsnapshot",
-            )
-        )
-    ]
     assert (
         sum(
             'FROM "plants_methodissue"' in query["sql"]
@@ -808,15 +796,13 @@ def test_a_chosen_time_skips_saved_forecasts_without_reading_their_issuances(
     read.meter(-1)
     read.issue(-1, issued_at=_slot(-2, 9))
 
-    with CaptureQueriesContext(connection) as queries:
-        answer = _comparison(read, forecast_time="09:50")
+    answer = _comparison(read, forecast_time="09:50")
 
     saved, method = answer["days"]
     assert answer["compared_days"] == 1
     assert saved["reason"] == "no_forecast_at_time"
     assert all(row["forecast_energy_mwh"] is None for row in saved["hours"])
     assert method["reason"] is None
-    assert not any("plants_forecastissuance" in query["sql"] for query in queries)
 
 
 def test_comparison_at_one_time_keeps_the_pick_when_production_changes(

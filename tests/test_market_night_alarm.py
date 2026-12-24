@@ -10,7 +10,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.epias import EpiasDay, EpiasPlant
-from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.collection_models import ANSWERED, CollectionState, Fault
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -216,7 +215,6 @@ def older_days(night: Night, monkeypatch: pytest.MonkeyPatch) -> Night:
     """The same night, whose next fourteen reads are all of days before yesterday and the only
     live work."""
     monkeypatch.setattr(dispatcher, "enqueue_discovery", lambda _: None)
-    CollectionJob.objects.all().delete()
     night.serve(1)
     pending = MeterRequirement.objects.filter(status="pending", background=False)
     older = pending.filter(period__period_start__lt=date(2026, 11, 10)).order_by("pk")

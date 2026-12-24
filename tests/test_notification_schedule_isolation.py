@@ -118,7 +118,7 @@ def test_invalid_saved_recipient_records_a_skipped_slot_without_blocking_another
     assert candidates(deliveries[0]) == ["healthy@example.com"]
     paused = NotificationDelivery.objects.get(schedule=broken)
     assert (paused.status, paused.last_error) == ("skipped", "invalid_recipient")
-    assert (candidates(paused), paused.snapshot_id) == ([], None)
+    assert candidates(paused) == []
     actor.send.assert_called_once_with(deliveries[0].pk)
     broken.refresh_from_db()
     assert schedule_addresses(broken) == [address]

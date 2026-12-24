@@ -13,7 +13,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.failures import PhaseOutcome
-from pyracast.forecasts.models import CollectionJob
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
 from pyracast.plants.capacity import Values
@@ -95,7 +94,6 @@ def test_dispatch_skips_an_enrolled_plant_outside_an_eligible_region(
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     if inactive == "unqualified":
         system.region.timezone = "Europe/Berlin"
         system.region.save(update_fields=("timezone",))
@@ -113,7 +111,6 @@ def test_two_dispatchers_create_one_job_for_the_update_slot(
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     ready = Barrier(2)
 
@@ -140,7 +137,6 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     job = pending_slot(plant)
     enrolled_plant(system, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -261,7 +257,6 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
     internal_sys.tenant.is_internal = True
     internal_sys.tenant.save(update_fields=("is_internal",))
     enroll(internal_sys, internal_plant, monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
 
     for plant in (ordinary_a, ordinary_b, internal_plant):
         region = plant.region
@@ -443,7 +438,6 @@ def test_method_work_due_and_history_allowed_isolate_shadow_jobs_in_both_directi
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     shadow_at = datetime(2026, 12, 20, 10, 20, tzinfo=UTC)
     shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
     morning_slot = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)

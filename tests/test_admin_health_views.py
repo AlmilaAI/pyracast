@@ -6,7 +6,6 @@ import pytest
 from django.urls import reverse
 from django.utils import timezone
 
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRunRecheck, WeatherIncident, WeatherService
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, MeterRequirement
@@ -20,6 +19,7 @@ from pyracast.orchestration import waiting_steps
 from pyracast.orchestration.delivery_health import CHECKS, Window, delivery_health, listed
 from pyracast.orchestration.delivery_health import check as health_check
 from pyracast.orchestration.dispatcher import record_dispatch_phase
+from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import Plant
@@ -102,7 +102,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,
         status="sent",
-        forecast_kind="saved_partial",
+        forecast_kind="current",
         forecast_complete=False,
         prepared_at=NOW,
     )
@@ -858,7 +858,7 @@ def test_dispatcher_records_name_both_preparation_and_background_work(
     for phase in ("reconcile", "background"):
         record_dispatch_phase(phase, AS_OF)
     records = weather.client.get(
-        reverse("admin:forecasts_dispatcherstatus_changelist"),
+        reverse("admin:orchestration_dispatcherstatus_changelist"),
         headers={"Accept-Language": language},
     )
     assert records.status_code == 200

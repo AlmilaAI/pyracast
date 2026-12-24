@@ -71,12 +71,10 @@ def test_tables_follow_the_migration_state_rather_than_imported_models() -> None
 def test_migration_only_foreign_keys_and_triggers_are_documented() -> None:
     lines = generate_er_diagram.generate().splitlines()
     for expected in (
-        "- `requestattempt_job_binding_fk`: `FOREIGN KEY (job_id, binding_id) REFERENCES "
-        "forecasts_collectionjob (id, binding_id) DEFERRABLE INITIALLY DEFERRED`",
-        "- `forecastissuance_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) "
+        "- `methodissue_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) "
         "REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`",
-        "- `immutable_forecast_issuance`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW "
-        "EXECUTE FUNCTION guard_forecast_issuance()`",
+        "- `methodissue_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW "
+        "EXECUTE FUNCTION refuse_methodissue_update()`",
     ):
         assert expected in lines
 
@@ -115,13 +113,31 @@ def test_foreign_keys_stay_marked_until_a_migration_validates_them() -> None:
     "statement",
     [
         "ALTER TABLE child ADD CONSTRAINT positive CHECK (a > 0)",
-        "ALTER TABLE child DROP CONSTRAINT child_parent_fk",
         "create index child_a on child (a)",
     ],
 )
 def test_unread_migration_ddl_is_refused(statement: str) -> None:
     with pytest.raises(ValueError, match="RunSQL"):
         generate_er_diagram.migration_rules(statement)
+
+
+def test_dropped_foreign_keys_and_triggers_leave_the_document_under_their_latest_name() -> None:
+    script = (
+        "ALTER TABLE child ADD CONSTRAINT parent_fk FOREIGN KEY (a, b) REFERENCES parent (a, b);"
+        "ALTER TABLE child RENAME CONSTRAINT parent_fk TO child_parent_fk;"
+        "CREATE TRIGGER child_guard BEFORE UPDATE ON child FOR EACH ROW EXECUTE FUNCTION guard();"
+        "CREATE TRIGGER child_kept BEFORE DELETE ON child FOR EACH ROW EXECUTE FUNCTION guard();"
+        "ALTER TABLE child DROP CONSTRAINT child_parent_fk;"
+        "DROP TRIGGER child_guard ON child;DROP FUNCTION guard()"
+    )
+    assert generate_er_diagram.migration_rules(script) == {
+        "child": [("child_kept", "TRIGGER BEFORE DELETE FOR EACH ROW EXECUTE FUNCTION guard()")]
+    }
+
+
+def test_dropping_what_no_migration_created_is_refused() -> None:
+    with pytest.raises(ValueError, match="never created"):
+        generate_er_diagram.migration_rules("DROP TRIGGER child_guard ON child")
 
 
 def test_check_mode_detects_missing_and_drifted_documents(

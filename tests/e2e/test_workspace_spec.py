@@ -6,13 +6,7 @@ from pyracast.accounts.authorization import WorkspaceAccess
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants import operations
 from pyracast.plants.capacity import Values
-from pyracast.plants.models import (
-    CalibrationRun,
-    CapacityOrigin,
-    Plant,
-    PlantCapacity,
-    ProductionObservation,
-)
+from pyracast.plants.models import CapacityOrigin, Plant, PlantCapacity, ProductionObservation
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
 from pyracast.regions.models import RegionStatus
@@ -107,7 +101,6 @@ def test_a_member_configures_plants_production_and_forecast_mail(
     assert observation.energy_mwh == 1.25
     assert observation.configuration_id != plant.current_configuration_id
     assert observation.configuration.revision == 1
-    assert not CalibrationRun.objects.filter(plant=plant).exists()
     reminder = ReminderSchedule.objects.get(configured_by=system.member, region=system.region)
     assert reminder.enabled
     assert schedule_addresses(reminder) == [

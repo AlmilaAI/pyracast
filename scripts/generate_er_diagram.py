@@ -35,6 +35,11 @@ _MIGRATION_TRIGGER = re.compile(
 )
 _MIGRATION_VALIDATION = re.compile(r"VALIDATE CONSTRAINT (\w+)", re.IGNORECASE)
 _MIGRATION_RENAME = re.compile(r"ALTER TABLE (\w+) RENAME CONSTRAINT (\w+) TO (\w+)", re.IGNORECASE)
+_MIGRATION_DROP = re.compile(
+    r"ALTER TABLE (?P<owner>\w+) DROP CONSTRAINT (?P<constraint>\w+)"
+    r"|DROP TRIGGER (?P<trigger>\w+) ON (?P<table>\w+)",
+    re.IGNORECASE,
+)
 
 type Field = models.Field[Any, Any]
 type Rules = dict[str, list[tuple[str, str]]]
@@ -184,8 +189,12 @@ def migration_rules(script: str) -> Rules:
         (table_name, name, f"{kind.upper()} {timing} {action}")
         for kind, name, timing, table_name, action in _MIGRATION_TRIGGER.findall(script)
     ]
+    dropped = {
+        (drop["owner"] or drop["table"], drop["constraint"] or drop["trigger"])
+        for drop in _MIGRATION_DROP.finditer(script)
+    }
     # Unread DDL would leave the document silently incomplete.
-    if len(found) != len(_MIGRATION_DDL.findall(script)):
+    if len(found) + len(dropped) != len(_MIGRATION_DDL.findall(script)):
         raise ValueError("A RunSQL migration changes the schema in a way this script cannot read.")
     renamed = {(table_name, old): new for table_name, old, new in _MIGRATION_RENAME.findall(script)}
     found = [
@@ -193,8 +202,12 @@ def migration_rules(script: str) -> Rules:
     ]
     if renamed:
         raise ValueError(f"A RunSQL migration renames constraints it never created: {renamed}.")
+    if unknown := dropped - {(table_name, name) for table_name, name, _sql in found}:
+        raise ValueError(f"A RunSQL migration drops what it never created: {sorted(unknown)}.")
     grouped: Rules = {}
     for table_name, name, sql in found:
+        if (table_name, name) in dropped:
+            continue
         grouped.setdefault(table_name, []).append((name, sql))
     return grouped
 

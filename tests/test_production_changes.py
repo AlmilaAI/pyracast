@@ -69,7 +69,6 @@ from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations, import_file
-from tests.support.provider_rows import make_plant_with_provider_rows, saved_actuals
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.settlement_snapshots import settlement
 
@@ -895,22 +894,21 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, plant = make_plant_with_provider_rows(monkeypatch, label="p21-period")
+    system, plant = make_plant(monkeypatch, label="p21-period")
     client = _SettledClient()
     conn = connect(plant, system.admin, client=client)
     plant.refresh_from_db()
     cfg1 = _current_cfg(plant)
-    saved_actuals(system, DAY)
     _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.REALTIME_GENERATION)
     settled = _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.SETTLEMENT_INJECTION, minute=2)
 
     release(monkeypatch, plant, system.admin, NOW)
-    other_sys, other_plant = make_plant_with_provider_rows(monkeypatch, label="p21-other")
+    other_sys, other_plant = make_plant(monkeypatch, label="p21-other")
     connect(other_plant, other_sys.admin, client=client)
     release(monkeypatch, other_plant, other_sys.admin, NOW)
     connect(plant, system.admin, client=client)
 
-    start, end = local_day_bounds(DAY, system.binding.timezone)
+    start, end = local_day_bounds(DAY, system.region.timezone)
     kept, _ = select_plant_meter(plant, start, end, NOW)
     assert [row.snapshot for row in kept] == [settled] * 24
     history = production_history(plant, start_date=DAY, end_date=DAY)
@@ -925,8 +923,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
 
     # Run-0 entry stays after first connect, cannot be edited via expected_revision_id,
     # and a new run-1 entry overrides it cleanly across Production, Comparison and morning reader.
-    sys2, plant2 = make_plant_with_provider_rows(monkeypatch, label="p21-run0")
-    saved_actuals(sys2, DAY)
+    sys2, plant2 = make_plant(monkeypatch, label="p21-run0")
     slot10 = start + timedelta(hours=10)
     slot11 = start + timedelta(hours=11)
     obs0_10_id = write(sys2, plant2, [edit(slot10, 2.0)])["ids"][0]

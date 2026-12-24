@@ -588,7 +588,7 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
         ):
             return Assessment(key, reason=Reason.UNCOMPARABLE_PREDECESSOR)
         previous = pinned_incidents(plant.pk, anchor.tomorrow_overlay_revision_ids)
-        if key.kind != Kind.SAVED_PARTIAL and key.complete is not False:
+        if key.complete is not False:
             before = _report_day(evidence, prior, previous, anchor.tomorrow_served_minutes)
             gap = figure(before).gap
             if gap == "missing":

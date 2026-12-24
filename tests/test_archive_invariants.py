@@ -1,24 +1,16 @@
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
-from django.db.models import F
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.db import violated_constraint
-from pyracast.forecasts.models import (
-    CollectionJob,
-    ForecastSnapshot,
-    HistoricalReferenceImport,
-    ReferenceCapacityNormalization,
-)
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.models import (
@@ -30,7 +22,8 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.production_changes import ObservationInput
-from tests.support.domain import NOW, make_system
+from pyracast.regions.models import Region
+from tests.support.domain import NOW, System
 from tests.support.invariants import (
     OBSERVATION_LINEAGE_RULE,
     archived_rows,
@@ -40,34 +33,14 @@ from tests.support.invariants import (
 )
 from tests.support.metering import connected, day_data, run_admitted_epias_job
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll, neutral_plant
+from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations
-from tests.support.provider_rows import (
-    ProviderSystem,
-    make_plant_with_provider_rows,
-    saved_actuals,
-    snapshot_for,
-    stored_normalization,
-    with_provider_rows,
-)
 from tests.support.provisional_measurements import DAY, acquisition
-from tests.support.trash_operations import provider_sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 IMMUTABLE = "are immutable"
-
-
-def _reference_import(system: ProviderSystem) -> HistoricalReferenceImport:
-    return HistoricalReferenceImport.objects.create(
-        binding=system.binding,
-        content_sha256="a" * 64,
-        source_name="fixture",
-        source_settings={},
-        imported_by=system.admin,
-        created_at=NOW,
-        interval_count=1,
-    )
 
 
 def _observation(configuration: PlantConfiguration, **values: Any) -> ProductionObservation:
@@ -88,7 +61,7 @@ def _observation(configuration: PlantConfiguration, **values: Any) -> Production
 
 
 def _configuration(monkeypatch: pytest.MonkeyPatch) -> PlantConfiguration:
-    _, plant = make_plant_with_provider_rows(monkeypatch)
+    _, plant = make_plant(monkeypatch)
     return PlantConfiguration.objects.get(plant=plant)
 
 
@@ -97,17 +70,13 @@ def _member(configuration: PlantConfiguration) -> User:
 
 
 def _sibling_configuration(configuration: PlantConfiguration) -> PlantConfiguration:
-    source = configuration.binding
-    assert source is not None
-    region, binding = provider_sibling(
-        ProviderSystem(
-            _member(configuration),
-            _member(configuration),
-            configuration.plant.region.tenant,
-            configuration.plant.region,
-            source.provider_account,
-            source,
-        )
+    source = configuration.plant.region
+    region = Region.objects.create(
+        tenant=source.tenant,
+        name="Other site",
+        latitude=source.latitude,
+        longitude=source.longitude,
+        timezone=source.timezone,
     )
     plant = Plant.objects.create(region=region, name="Other plant")
     return PlantConfiguration.objects.create(
@@ -119,7 +88,6 @@ def _sibling_configuration(configuration: PlantConfiguration) -> PlantConfigurat
                 "id",
                 "plant",
                 "region",
-                "binding",
                 "region_revision",
                 "latitude",
                 "longitude",
@@ -129,26 +97,11 @@ def _sibling_configuration(configuration: PlantConfiguration) -> PlantConfigurat
         },
         plant=plant,
         region=region,
-        binding=binding,
-        region_revision=binding.region_revision,
-        latitude=binding.latitude,
-        longitude=binding.longitude,
-        timezone=binding.timezone,
+        region_revision=region.revision,
+        latitude=region.latitude,
+        longitude=region.longitude,
+        timezone=region.timezone,
     )
-
-
-@pytest.mark.parametrize(
-    "values", [{"source_name": "changed"}, {"interval_count": 2}, {"content_sha256": "b" * 64}]
-)
-def test_a_stored_historical_reference_import_is_never_rewritten(values: dict[str, Any]) -> None:
-    record = _reference_import(with_provider_rows(make_system()))
-    rows = HistoricalReferenceImport.objects.filter(pk=record.pk)
-
-    with pytest.raises(IntegrityError, match=IMMUTABLE), transaction.atomic():
-        rows.update(**values)
-
-    rows.delete()
-    assert not HistoricalReferenceImport.objects.exists()
 
 
 @pytest.mark.parametrize(
@@ -158,7 +111,7 @@ def test_a_stored_historical_reference_import_is_never_rewritten(values: dict[st
 def test_a_stored_epias_snapshot_is_never_rewritten(
     monkeypatch: pytest.MonkeyPatch, values: dict[str, Any]
 ) -> None:
-    _, plant = make_plant_with_provider_rows(monkeypatch)
+    _, plant = make_plant(monkeypatch)
     configuration = PlantConfiguration.objects.get(plant=plant)
     connection = EpiasConnection.objects.create(
         plant=plant,
@@ -233,130 +186,6 @@ def test_a_production_revision_supersedes_the_same_plant_and_interval(
     assert revision.supersedes_id == previous.pk
 
 
-def _forecast_snapshot(**values: Any) -> ForecastSnapshot:
-    system = with_provider_rows(make_system())
-    job = CollectionJob.objects.create(
-        binding=system.binding, scheduled_for=NOW, target_date=NOW.date(), available_at=NOW
-    )
-    return ForecastSnapshot.objects.create(
-        **{
-            "job": job,
-            "binding": system.binding,
-            "raw_payload": {"provider": True},
-            "normalized_intervals": [],
-            "collected_at": NOW,
-            "source_kind": "forecast",
-        }
-        | values
-    )
-
-
-ACQUISITION_CHANGES = [
-    {"raw_payload": {}},
-    {"normalized_intervals": [{"power_kw": 1}]},
-    {"collected_at": NOW - timedelta(hours=1)},
-    {"issued_at": NOW},
-    {"source_kind": "estimated_actuals"},
-    {"coverage_start": NOW, "coverage_end": NOW + timedelta(hours=1)},
-]
-
-
-@pytest.mark.parametrize(
-    "values",
-    [
-        *ACQUISITION_CHANGES,
-        {"available_at": NOW + timedelta(hours=1)},
-        {"available_at": None},
-    ],
-)
-def test_a_published_forecast_snapshot_is_never_rewritten(values: dict[str, Any]) -> None:
-    rows = ForecastSnapshot.objects.filter(pk=_forecast_snapshot(available_at=NOW).pk)
-
-    with pytest.raises(IntegrityError, match=IMMUTABLE), transaction.atomic():
-        rows.update(**values)
-
-    rows.delete()
-    assert not ForecastSnapshot.objects.exists()
-
-
-@pytest.mark.parametrize("values", ACQUISITION_CHANGES)
-def test_an_unpublished_forecast_snapshot_takes_only_its_publication(
-    values: dict[str, Any],
-) -> None:
-    rows = ForecastSnapshot.objects.filter(pk=_forecast_snapshot().pk)
-
-    with pytest.raises(IntegrityError, match=IMMUTABLE), transaction.atomic():
-        rows.update(**values)
-
-    rows.update(available_at=NOW)
-    assert rows.values_list("available_at", flat=True).get() == NOW
-
-
-def test_a_capacity_normalization_stores_the_factor_of_its_capacities() -> None:
-    system = with_provider_rows(make_system(approved=True))
-    stored_normalization(system, date(2026, 11, 7))
-    rows = ReferenceCapacityNormalization.objects.all()
-
-    with (
-        pytest.raises(
-            IntegrityError, match="referencecapacitynormalization_target_over_source_chk"
-        ),
-        transaction.atomic(),
-    ):
-        rows.update(factor=F("factor") * 2)
-
-    rows.update(target_capacity_kw=F("target_capacity_kw") * 2, factor=F("factor") * 2)
-    assert rows.get().factor == 2000
-
-
-@pytest.mark.parametrize(
-    ("values", "constraint"),
-    [
-        ({"endpoint": "historical_import"}, "collectionjob_reference_import_chk"),
-        (
-            {"endpoint": "historical_import", "status": "pending"},
-            "collectionjob_reference_import_chk",
-        ),
-    ],
-)
-def test_only_reference_imports_use_the_historical_import_endpoint(
-    values: dict[str, Any], constraint: str
-) -> None:
-    system = with_provider_rows(make_system())
-    job = CollectionJob.objects.create(
-        binding=system.binding, scheduled_for=NOW, target_date=NOW.date(), available_at=NOW
-    )
-
-    with pytest.raises(IntegrityError, match=constraint), transaction.atomic():
-        CollectionJob.objects.filter(pk=job.pk).update(**values)
-
-
-@pytest.mark.parametrize(
-    ("values", "constraint"),
-    [
-        ({"endpoint": "forecasts"}, "collectionjob_reference_import_chk"),
-        ({"status": "pending"}, "collectionjob_import_status_chk"),
-        ({"status": "stale"}, "collectionjob_import_status_chk"),
-    ],
-)
-def test_an_imported_reference_day_is_stored_as_a_succeeded_import(
-    values: dict[str, Any], constraint: str
-) -> None:
-    system = with_provider_rows(make_system())
-    job = CollectionJob.objects.create(
-        binding=system.binding,
-        reference_import=_reference_import(system),
-        endpoint="historical_import",
-        scheduled_for=NOW,
-        target_date=NOW.date(),
-        available_at=NOW,
-        status="succeeded",
-    )
-
-    with pytest.raises(IntegrityError, match=constraint), transaction.atomic():
-        CollectionJob.objects.filter(pk=job.pk).update(**values)
-
-
 type Writer = Callable[[pytest.MonkeyPatch, Path], Callable[[], object]]
 
 
@@ -369,9 +198,8 @@ def _epias_acquisition(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Calla
 
 
 def _observation_import(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], object]:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     start = NOW - timedelta(days=2)
-    saved_actuals(system, start.astimezone(ZoneInfo(system.binding.timezone)).date())
 
     def entered(hour: int) -> object:
         assert plant.current_configuration_id is not None
@@ -392,12 +220,12 @@ def _observation_import(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Call
 
 def _manual_production(
     monkeypatch: pytest.MonkeyPatch,
-) -> tuple[ProviderSystem, Plant, datetime, int]:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+) -> tuple[System, Plant, datetime, int]:
+    system, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     acquisition((configuration, provider(system, plant)))
-    slot = local_day_bounds(DAY, system.binding.timezone)[0] + timedelta(hours=10)
+    slot = local_day_bounds(DAY, system.region.timezone)[0] + timedelta(hours=10)
     return system, plant, slot, write(system, plant, [edit(slot, 3500)], unit="kWh")["ids"][0]
 
 
@@ -493,19 +321,3 @@ def test_method_issue_rows_are_immutable_and_enforce_reference_check(
             inputs={"digest": "stored"},
         )
     assert violated_constraint(bad_reference.value) == "methodissue_reference_chk"
-
-
-def test_forecast_snapshot_publication_guard_allows_publishing_once_and_refuses_unpublishing() -> (
-    None
-):
-    system = with_provider_rows(make_system())
-    staged = snapshot_for(system, NOW.date())
-    published = snapshot_for(system, NOW.date() + timedelta(days=1), available_at=NOW)
-    rows = ForecastSnapshot.objects.filter(pk=staged.pk)
-
-    with pytest.raises(IntegrityError, match=IMMUTABLE), transaction.atomic():
-        rows.update(raw_payload={"changed": True})
-    rows.update(available_at=NOW)
-    for snapshot in (staged, published):
-        with pytest.raises(IntegrityError, match=IMMUTABLE), transaction.atomic():
-            ForecastSnapshot.objects.filter(pk=snapshot.pk).update(available_at=None)

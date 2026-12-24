@@ -245,7 +245,6 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
             end_date=local_day(-1),
         )
     statements = [query["sql"] for query in queries]
-    assert not any("plants_publishedseries" in sql for sql in statements)
     assert (
         sum(
             'FROM "plants_methodissue"' in sql and '"plants_plantproductionplan"' not in sql

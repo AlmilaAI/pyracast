@@ -268,7 +268,6 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
 ) -> None:
     from pyracast.plants.issue_choice import chosen_days
     from pyracast.plants.issued_forecasts import issued_days
-    from pyracast.plants.models import PublishedSeries
     from tests.support.method_email import issue
 
     system, plant = neutral_plant(monkeypatch)
@@ -321,23 +320,7 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
     expected = {first: after_cutoff, second: newer_second}
     with_retrospective = selected(retrospective.issued_at)
     assert with_retrospective == expected
-    PublishedSeries.objects.create(
-        plant=plant,
-        series=METHOD,
-        first_day=first,
-        recorded_at=SLOT,
-        actor=system.admin,
-        reason="Use the method forecast",
-    )
     assert chosen_days(plant, first, second, now=late_slot)[first].issue == latest
-    PublishedSeries.objects.create(
-        plant=plant,
-        series=ForecastSeries.SOLCAST,
-        first_day=first,
-        recorded_at=late_slot,
-        actor=system.admin,
-        reason="Use the regional forecast",
-    )
     after_switch = selected(retrospective.issued_at)
     assert after_switch == expected
 

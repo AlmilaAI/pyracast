@@ -1696,7 +1696,6 @@ test("cards of earlier checks are not shown, not even from a saved page", async 
     await serveCandidates(page, () =>
         candidatePage([
             { ...ongoing, id: 4, kind: "persistent_derating" },
-            { ...ongoing, id: 5, kind: "short_stop" },
             recovered,
         ]),
     );

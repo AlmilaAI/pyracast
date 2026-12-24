@@ -28,7 +28,7 @@ PROVISIONED = "pg_stat_statements"
 GUARD = "productionobservation_revision_guard"
 GUARD_FUNCTION = "guard_productionobservation_revision"
 INDEX = "regions_region_deleted_at_8f56ef2c"
-KEY = "region_approved_binding_fk"
+KEY = "regions_region_tenant_id_bb803536_fk_accounts_tenant_id"
 NAME_TYPE = "character varying(200)"
 FOREIGN_KEY_TRIGGERS = f"constraint triggers regions_region.{KEY}"
 CHECK = "RI_FKey_check_ins"
@@ -89,7 +89,6 @@ CHANGES = [
         [
             "columns regions_region.approved_at: changed",
             "columns regions_region.approved_revision: changed",
-            "columns regions_region.purge_bindings: changed",
             "columns regions_region.purge_not_before: changed",
             "columns regions_region.purge_plant_ids: changed",
             "columns regions_region.purge_warning_sent_at: changed",
@@ -151,8 +150,8 @@ CHANGES = [
     ),
     change(
         "key-delete-check",
-        [disabled_key_trigger("connections_sitebinding", "RI_FKey_noaction_del")],
-        [f"{FOREIGN_KEY_TRIGGERS}.connections_sitebinding.DELETE.RI_FKey_noaction_del: changed"],
+        [disabled_key_trigger("accounts_tenant", "RI_FKey_noaction_del")],
+        [f"{FOREIGN_KEY_TRIGGERS}.accounts_tenant.DELETE.RI_FKey_noaction_del: changed"],
     ),
     change(
         "missing-index",
@@ -214,8 +213,8 @@ CHANGES = [
     ),
     change(
         "toast-storage",
-        ["ALTER TABLE forecasts_forecastsnapshot SET (toast.autovacuum_enabled = false)"],
-        ["tables forecasts_forecastsnapshot: changed"],
+        ["ALTER TABLE metering_epiassnapshot SET (toast.autovacuum_enabled = false)"],
+        ["tables metering_epiassnapshot: changed"],
     ),
     change(
         "storage-option-order",

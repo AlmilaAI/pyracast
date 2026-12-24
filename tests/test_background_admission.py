@@ -25,7 +25,6 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import history_plan
 from pyracast.metering import acquisition as production_jobs
@@ -201,12 +200,7 @@ def fixed_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
 
 def other_tracking_plant(system: System) -> Plant:
     plant = sibling_plant(system)
-    configuration_id = plant.current_configuration_id
-    assert configuration_id is not None
     set_plant_mounting(plant, "tracking")
-    CollectionJob.objects.filter(binding_id=plant.region.approved_binding_id).update(
-        status="succeeded"
-    )
     plant.refresh_from_db()
     return plant
 
@@ -1460,7 +1454,6 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     config2 = PlantConfiguration.objects.create(
         plant=plant,
         region=plant.region,
-        binding=config1.binding,
         region_revision=config1.region_revision,
         revision=config1.revision + 1,
         latitude=config1.latitude,

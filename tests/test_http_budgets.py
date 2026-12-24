@@ -133,8 +133,6 @@ def test_polled_reads_stay_within_their_statement_budget(workspace: Workspace, r
 
     assert response.status_code == 200, response.content
     assert not [statement for statement in captured if "FOR UPDATE" in statement]
-    if route == f"{PLANT}forecast/":
-        assert not [sql for sql in captured if 'FROM "plants_publishedseries"' in sql]
 
 
 def test_an_empty_past_automatic_forecast_has_one_additional_statement(

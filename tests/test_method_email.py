@@ -76,7 +76,6 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
 
     assert process_notification(delivery.pk, SLOT)
     delivery.refresh_from_db()
-    assert delivery.snapshot_id is None
     assert delivery.prepared_message is not None
     context = delivery.prepared_message["report_context"]
     for row, source in zip(context["days"], (today, tomorrow), strict=True):
@@ -120,7 +119,6 @@ def test_failed_and_free_issues_leave_method_days_missing(
     assert delivered
     delivery.refresh_from_db()
     assert delivery.forecast_kind == "unavailable"
-    assert delivery.snapshot_id is None
     assert delivery.prepared_message is not None
     context = cast(dict[str, Any], delivery.prepared_message["report_context"])
     assert context["days"][1]["issue_id"] is None

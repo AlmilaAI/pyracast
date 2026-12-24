@@ -28,7 +28,6 @@ from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
     FORECAST_INTERVAL_MINUTES,
 )
-from pyracast.plants.measurement_policy import V3_MEASUREMENT_POLICY
 from pyracast.regions.models import (
     NAME_MAX_LENGTH,
     RegionStatus,
@@ -77,28 +76,6 @@ class ObservationQuality(models.TextChoices):
     INVALID = "invalid", "Invalid"
 
 
-class CalibrationStatus(models.TextChoices):
-    PENDING = "pending", gettext_lazy("Pending")
-    RUNNING = "running", gettext_lazy("Running")
-    READY = "ready", gettext_lazy("Ready")
-    INSUFFICIENT = "insufficient", gettext_lazy("Insufficient")
-    REJECTED = "rejected", gettext_lazy("Rejected")
-    FAILED = "failed", gettext_lazy("Failed")
-    SUPERSEDED = "superseded", gettext_lazy("Superseded")
-
-
-class CalibrationError(models.TextChoices):
-    ATTEMPT_LIMIT = "attempt_limit", gettext_lazy("Attempt limit reached")
-    INVALID_CUTOFF = "invalid_cutoff", gettext_lazy("Invalid cutoff")
-    INVALID_CALIBRATION_DATA = "invalid_calibration_data", gettext_lazy("Invalid calibration data")
-
-
-class CalibrationAssessment(models.TextChoices):
-    INSUFFICIENT = "insufficient", "Insufficient"
-    PROVISIONAL = "provisional", "Provisional"
-    EVALUATED = "evaluated", "Evaluated"
-
-
 class PlantEventAction(models.TextChoices):
     CAPACITY_CHANGED = "capacity_changed", gettext_lazy("Capacity changed")
     SUBMISSION_SAVED = "submission_saved", gettext_lazy("Submission saved")
@@ -112,27 +89,6 @@ class PlantEventAction(models.TextChoices):
     PRODUCTION_CHANGED = "production_changed", gettext_lazy("Production changed")
     EPIAS_CONNECTED = "epias_connected", gettext_lazy("EPIAS connected")
     EPIAS_DISCONNECTED = "epias_disconnected", gettext_lazy("EPIAS disconnected")
-    CALIBRATION_REQUESTED = "calibration_requested", gettext_lazy("Calibration requested")
-    CALIBRATION_SCHEDULED = "calibration_scheduled", gettext_lazy("Calibration scheduled")
-    CALIBRATION_COMPLETED = "calibration_completed", gettext_lazy("Calibration completed")
-    CALIBRATION_ACTIVATED = "calibration_activated", gettext_lazy("Calibration activated")
-    CALIBRATION_AUTOMATICALLY_ACTIVATED = (
-        "calibration_automatically_activated",
-        gettext_lazy("Calibration automatically activated"),
-    )
-    CALIBRATION_RESET = "calibration_reset", gettext_lazy("Calibration reset")
-    CALIBRATION_AUTOMATION_ENABLED = (
-        "calibration_automation_enabled",
-        gettext_lazy("Automatic calibration enabled"),
-    )
-    CALIBRATION_AUTOMATION_DISABLED = (
-        "calibration_automation_disabled",
-        gettext_lazy("Automatic calibration disabled"),
-    )
-    CALIBRATION_AUTOMATIC_SKIPPED = (
-        "calibration_automatic_skipped",
-        gettext_lazy("Automatic calibration skipped"),
-    )
     OUTAGE_HISTORY_RECHECKED = "outage_history_rechecked", gettext_lazy("Outage history rechecked")
     PLAN_LINK_STARTED = "plan_link_started", gettext_lazy("Plan link started")
     PLAN_LINK_REVERIFIED = "plan_link_reverified", gettext_lazy("Plan link checked again")
@@ -172,12 +128,6 @@ COMPARED_CONFIGURATION_FIELDS = (
     "production_start",
     "eic",
     "measurement_basis",
-)
-AUTOMATIC_CALIBRATION_ACTIONS = (
-    PlantEventAction.CALIBRATION_SCHEDULED,
-    PlantEventAction.CALIBRATION_COMPLETED,
-    PlantEventAction.CALIBRATION_AUTOMATICALLY_ACTIVATED,
-    PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED,
 )
 
 
@@ -243,14 +193,7 @@ class Plant(models.Model):
     # it edited, so a save from an older one is refused.
     parameters_revision = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
-    automatic_calibration_enabled = models.BooleanField(default=False)
-    automatic_calibration_enabled_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
-    )
     last_background_served_at = models.DateTimeField(null=True)
-    next_calibration_check_at = models.DateTimeField(null=True, db_index=True)
-    # A durable request for calibration preparation: due from this time, null when none is open.
-    calibration_preparation_due_at = models.DateTimeField(null=True, blank=True)
     # When the plant's open full stop is next compared with its readings, null without one.
     next_stop_check_at = models.DateTimeField(null=True, blank=True)
     # From which moment to look for stops, and when to look.
@@ -284,19 +227,6 @@ class Plant(models.Model):
         constraints = (
             models.UniqueConstraint(fields=("id", "region"), name="%(class)s_id_region_uniq"),
             models.UniqueConstraint(fields=("region",), name="%(class)s_region_uniq"),
-            models.CheckConstraint(
-                condition=Q(
-                    automatic_calibration_enabled=True,
-                    automatic_calibration_enabled_by__isnull=False,
-                    next_calibration_check_at__isnull=False,
-                )
-                | Q(
-                    automatic_calibration_enabled=False,
-                    automatic_calibration_enabled_by__isnull=True,
-                    next_calibration_check_at__isnull=True,
-                ),
-                name="%(class)s_automation_chk",
-            ),
             models.CheckConstraint(
                 condition=Q(forecast_interval_minutes__in=FORECAST_INTERVAL_MINUTES),
                 name="%(class)s_forecast_interval_chk",
@@ -633,12 +563,6 @@ class PlantSubmission(models.Model):
 class PlantConfiguration(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT, related_name="configurations")
     region = models.ForeignKey("regions.Region", on_delete=models.PROTECT)
-    binding = models.ForeignKey(
-        "connections.SiteBinding",
-        on_delete=models.PROTECT,
-        null=True,
-        verbose_name=gettext_lazy("Provider connection"),
-    )
     revision = models.PositiveIntegerField(gettext_lazy("Technical details revision"))
     region_revision = models.PositiveIntegerField(gettext_lazy("Location revision"))
     latitude = models.FloatField(gettext_lazy("Latitude"))
@@ -665,7 +589,6 @@ class PlantConfiguration(models.Model):
                 fields=("plant", "revision"), name="%(class)s_plant_revision_uniq"
             ),
             models.UniqueConstraint(fields=("id", "plant"), name="%(class)s_id_plant_uniq"),
-            models.UniqueConstraint(fields=("id", "binding"), name="%(class)s_id_binding_uniq"),
             models.CheckConstraint(condition=Q(revision__gte=1), name="%(class)s_revision_chk"),
             models.CheckConstraint(
                 condition=Q(latitude__gte=-90, latitude__lte=90), name="%(class)s_latitude_chk"
@@ -1089,131 +1012,7 @@ class PlantProductionPlanHour(models.Model):
         )
 
 
-class CalibrationRun(models.Model):
-    capacity = models.ForeignKey(PlantCapacity, on_delete=models.PROTECT, null=True)
-    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
-    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
-    binding = models.ForeignKey("connections.SiteBinding", on_delete=models.PROTECT)
-    comparison_activation = models.ForeignKey(
-        "CalibrationActivation", null=True, on_delete=models.PROTECT, related_name="comparison_runs"
-    )
-    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
-    window_start = models.DateField()
-    window_end = models.DateField()
-    cutoff_at = models.DateTimeField()
-    code_run = models.PositiveIntegerField(null=True)
-    observation_id_cutoff = models.PositiveBigIntegerField(null=True)
-    production_snapshot_ids = models.JSONField(default=list)
-    # Keep the plants.0033 default. calibration_runs stamps the policy used for each new run.
-    measurement_selection_policy = models.CharField(max_length=80, default=V3_MEASUREMENT_POLICY)
-    reference_snapshot_ids = models.JSONField(null=True, default=None)
-    incident_revision_ids = models.JSONField(default=list)
-    input_sha256 = models.CharField(max_length=64, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
-    completed_at = models.DateTimeField(null=True)
-    status = models.CharField(
-        max_length=20, choices=CalibrationStatus, default=CalibrationStatus.PENDING
-    )
-    assessment = models.CharField(
-        max_length=200, choices=CalibrationAssessment, blank=True, default=""
-    )
-    factor = models.FloatField(null=True)
-    result = models.JSONField(default=dict)
-    dataset_manifest = models.JSONField(default=dict)
-    dataset_sha256 = models.CharField(max_length=64, default="")
-    lease_token = models.UUIDField(null=True)
-    lease_expires_at = models.DateTimeField(null=True)
-    # Since when a pending run waits: its creation, or its latest requeue. Null: its creation.
-    available_at = models.DateTimeField(null=True)
-    attempts = models.PositiveIntegerField(default=0)
-    last_error = models.CharField(max_length=200, choices=CalibrationError, blank=True, default="")
-
-    class Meta:
-        constraints = (
-            choices_check("last_error", CalibrationError, blank=True),
-            models.UniqueConstraint(
-                fields=("plant",),
-                condition=Q(status__in=(CalibrationStatus.PENDING, CalibrationStatus.RUNNING)),
-                name="%(class)s_plant_uniq",
-            ),
-            models.UniqueConstraint(
-                fields=("id", "configuration"), name="%(class)s_id_configuration_uniq"
-            ),
-            models.CheckConstraint(
-                condition=Q(window_end__gte=F("window_start")), name="%(class)s_window_chk"
-            ),
-            models.CheckConstraint(
-                condition=Q(factor__isnull=True) | Q(factor__gt=0, factor__lt=float("inf")),
-                name="%(class)s_factor_chk",
-            ),
-            choices_check("status", CalibrationStatus),
-            lease_check((CalibrationStatus.RUNNING,)),
-            models.CheckConstraint(
-                condition=Q(status__in=(CalibrationStatus.PENDING, CalibrationStatus.RUNNING))
-                | Q(completed_at__isnull=False),
-                name="%(class)s_completed_at_chk",
-            ),
-            choices_check("assessment", CalibrationAssessment, blank=True),
-        )
-
-    def __str__(self) -> str:
-        return f"Calibration {self.pk} of plant {self.plant_id}: {self.status}"
-
-
-class CalibrationActivation(models.Model):
-    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
-    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
-    calibration = models.ForeignKey(CalibrationRun, null=True, on_delete=models.PROTECT)
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = (
-            models.UniqueConstraint(
-                fields=("id", "configuration"), name="%(class)s_id_configuration_uniq"
-            ),
-        )
-
-    def __str__(self) -> str:
-        return f"Activation {self.pk} of plant {self.plant_id}"
-
-
-class ForecastIssuance(models.Model):
-    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
-    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
-    snapshot = models.ForeignKey("forecasts.ForecastSnapshot", on_delete=models.PROTECT)
-    calibration = models.ForeignKey(CalibrationRun, null=True, on_delete=models.PROTECT)
-    target_date = models.DateField()
-    published_at = models.DateTimeField()
-    cutoff_at = models.DateTimeField()
-    model_version = models.CharField(max_length=100)
-    factor = models.FloatField()
-    payloads = models.JSONField()
-    outage_scenarios = models.JSONField()
-
-    class Meta:
-        indexes = (models.Index(fields=("plant", "target_date"), name="%(class)s_plant_day_idx"),)
-        constraints = (
-            models.UniqueConstraint(
-                fields=("plant", "snapshot", "target_date"),
-                name="%(class)s_plant_snapshot_target_date_uniq",
-            ),
-            models.CheckConstraint(
-                condition=Q(factor__gt=0, factor__lt=float("inf")), name="%(class)s_factor_chk"
-            ),
-            models.CheckConstraint(
-                condition=Q(published_at__lt=models.F("cutoff_at")),
-                name="%(class)s_published_at_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(calibration__isnull=False) | Q(factor=1),
-                name="%(class)s_calibration_factor_chk",
-            ),
-        )
-
-
 class ForecastSeries(models.TextChoices):
-    SOLCAST = "solcast", "Solcast"
     OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
     OPEN_BLEND_V3 = "open-blend-v3", "Open Blend v3"
     OPEN_BLEND_V4 = "open-blend-v4", "Open Blend v4"
@@ -1230,18 +1029,6 @@ METHOD_SERIES = (
 )
 # These lower the cap in a recorded partial outage; the others take the method input alone.
 INVERTER_AC_SERIES = (ForecastSeries.OPEN_BLEND_V5, ForecastSeries.OPEN_BLEND_V5_SHARED)
-
-
-class PublishedSeries(models.Model):
-    plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
-    series = models.CharField(max_length=30, choices=ForecastSeries)
-    first_day = models.DateField()
-    recorded_at = models.DateTimeField()
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    reason = models.TextField()
-
-    class Meta:
-        constraints = (choices_check("series", ForecastSeries),)
 
 
 class MethodIssueOrigin(models.TextChoices):

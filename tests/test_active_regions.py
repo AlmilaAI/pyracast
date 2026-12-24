@@ -4,15 +4,14 @@ from pathlib import Path
 import pytest
 
 from pyracast.accounts.authorization import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, active_plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.regions.models import Region, active_region
+from pyracast.regions.models import AuditEvent, Region, active_region
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, plant_today
-from tests.support.provider_rows import make_plant_with_provider_rows, snapshot_for
+from tests.support.plant_operations import make_plant
 
 ROOT = Path(__file__).resolve().parents[1]
 LOOKUP = re.compile(r"deleted_at__|__deleted_at\b")
@@ -34,8 +33,7 @@ def test_soft_delete_lookups_are_written_only_by_their_owners() -> None:
 def test_active_rows_exclude_trashed_regions_and_everything_under_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
-    job = snapshot_for(system, NOW.date()).job
+    system, plant = make_plant(monkeypatch)
     kept = submit_region(
         Member(system.member),
         system.tenant.pk,
@@ -55,6 +53,6 @@ def test_active_rows_exclude_trashed_regions_and_everything_under_them(
     assert list(Region.objects.active()) == [kept]
     assert list(Region.objects.trashed()) == [system.region]
     assert list(Plant.objects.active()) == [kept_plant]
-    assert not CollectionJob.objects.filter(active_region("binding__region__")).exists()
-    assert job in CollectionJob.objects.exclude(active_region("binding__region__"))
+    assert not AuditEvent.objects.filter(active_region("region__"), region=system.region).exists()
+    assert AuditEvent.objects.filter(active_region("region__"), region=kept).exists()
     assert not Plant.objects.filter(active_plant(), pk=plant.pk).exists()

@@ -61,9 +61,7 @@ from pyracast.accounts.models import (
 from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
-from pyracast.connections.models import SiteBinding
 from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient
-from pyracast.forecasts.models import RequestAttempt
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -89,7 +87,6 @@ from pyracast.hosted_weather.models import (
     WeatherTerms,
     WeatherUsage,
 )
-from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceDecision
 from pyracast.incidents.models import (
     IncidentRevision,
     OpenLossAnswer,
@@ -114,7 +111,6 @@ from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
-    EpiasConnectionRevision,
     EpiasMeterEvidence,
     EpiasSnapshot,
     MarketAccount,
@@ -2730,10 +2726,7 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
         "accounts.authorization",
     ):
         patch.setattr(f"pyracast.{module}.uuid4", identifier)
-    for model, name in (
-        (NotificationDelivery, "message_token"),
-        (RequestAttempt, "correlation_id"),
-    ):
+    for model, name in ((NotificationDelivery, "message_token"),):
         token = model._meta.get_field(name)
         patch.setitem(token.__dict__, "_get_default", identifier)
         patch.setattr(token, "default", identifier)
@@ -4008,27 +4001,10 @@ class Comparison:
             for payload in (row["payloads"] or {}).values():
                 configuration = payload["configuration"]
                 configuration["id"] = self.rank(PlantConfiguration, configuration["id"])
-        if model is OutageDetectionScan:
-            checkpoint = row["checkpoint"]
-            if checkpoint.get("meter_identity") is not None:
-                checkpoint["meter_identity"] = self.rank(
-                    EpiasConnectionRevision, checkpoint["meter_identity"]
-                )
-            work = row.get("reference_work")
-            if isinstance(work, dict):
-                for key in ("scope", "input_fingerprint"):
-                    if isinstance(work.get(key), str) and work[key]:
-                        work[key] = self._digest(work[key])
         if model is PlantMethodFacts:
             # Two points fetch side by side; here one waits its second between requests on the
             # clock of both, so only the minute is the plant's own.
             row["recorded_at"] = row["recorded_at"][: len("2026-01-01T00:00")]
-        if model is OutageReferenceDecision:
-            for key in ("scope_sha256", "evidence_sha256"):
-                if isinstance(row.get(key), str) and row[key]:
-                    row[key] = self._digest(row[key])
-            if isinstance(row.get("benchmark_id"), str) and row["benchmark_id"].startswith("auto-"):
-                row["benchmark_id"] = self._digest(row["benchmark_id"], prefix="auto-")
         if model is NotificationDelivery and row["prepared_message"]:
             message = row["prepared_message"]
             if message["format"] == "plain":
@@ -4074,7 +4050,6 @@ class Comparison:
             for key, target in (
                 ("interrupted_proposal_id", PlantCodeProposal),
                 ("acceptance_source_id", PlantCodeProposal),
-                ("binding_id", SiteBinding),
                 ("request_id", RegionLocationChangeRequest),
             ):
                 if details.get(key) is not None:

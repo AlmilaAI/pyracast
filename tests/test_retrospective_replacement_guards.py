@@ -12,7 +12,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.background.failures import ItemsFailedError
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.candidates import review_candidate, take_back_refusal
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision
@@ -64,7 +63,6 @@ STEP = timedelta(days=1)
 @pytest.fixture
 def pending(monkeypatch: pytest.MonkeyPatch) -> Morning:
     system, plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     held_issue(facts)
     count_stations(plant, system.admin, NOW)
     site = Morning(system, plant, facts, monkeypatch, now=NOW)

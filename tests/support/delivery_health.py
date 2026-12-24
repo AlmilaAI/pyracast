@@ -3,10 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyracast.forecasts.models import (
-    DispatcherPhase,
-    DispatcherStatus,
-)
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.method_issues import capacity_of
 

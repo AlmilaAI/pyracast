@@ -3,13 +3,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW
 from tests.support.epias_api import archive_source, connected_source
 from tests.support.invariants import rewritten_archive_rows
 from tests.support.metering import connected
-from tests.support.provider_rows import with_provider_rows
 from tests.support.settlement_snapshots import settlement
-from tests.support.trash_operations import provider_sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -57,20 +55,6 @@ def test_archived_metering_fixture_records_completion_from_its_readings(missing:
     assert snapshot.complete is (not absent)
 
 
-def test_sibling_binding_records_its_region_location() -> None:
-    system = with_provider_rows(make_system(approved=True))
-
-    region, binding = provider_sibling(system)
-
-    binding.refresh_from_db()
-    assert (binding.latitude, binding.longitude, binding.timezone) == (
-        region.latitude,
-        region.longitude,
-        region.timezone,
-    )
-    assert system.binding.latitude == 40
-
-
 def test_the_archive_audit_lets_only_a_production_revision_leave_the_current_set() -> None:
     observation: dict[str, object] = {"id": 5, "is_current": True}
     epias: dict[str, object] = {"id": 5, "readings": []}
@@ -85,22 +69,3 @@ def test_the_archive_audit_lets_only_a_production_revision_leave_the_current_set
 
     assert rewritten_archive_rows(before, after) == {}
     assert rewritten_archive_rows(before, rewritten) == {"metering_epiassnapshot": [5]}
-
-
-def test_the_archive_audit_lets_only_an_unpublished_snapshot_take_its_publication() -> None:
-    staged: dict[str, object] = {"raw_payload": {}, "available_at": None}
-    published = staged | {"available_at": NOW.isoformat()}
-
-    def audit(before: dict[str, object], after: dict[str, object]) -> dict[str, list[int]]:
-        return rewritten_archive_rows(
-            {"plants_productionobservation": {}, "forecasts_forecastsnapshot": {1: before}},
-            {"plants_productionobservation": {}, "forecasts_forecastsnapshot": {1: after}},
-        )
-
-    assert audit(staged, published) == {}
-    assert audit(staged, published | {"raw_payload": {"changed": True}}) == {
-        "forecasts_forecastsnapshot": [1]
-    }
-    assert audit(published, published | {"available_at": None}) == {
-        "forecasts_forecastsnapshot": [1]
-    }

@@ -25,13 +25,10 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.background.failures import ItemsFailedError
-from pyracast.forecasts.models import (
-    DispatcherPhase,
-    DispatcherStatus,
-)
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import QUEUES
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from tests.support.budgets import assert_scale_invariant, captured_statements

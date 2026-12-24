@@ -213,4 +213,11 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("outreach", "0003_offers"),
     ("weather_centres", "0001_initial"),
     ("forecasts", "0015_remove_collection_phase"),
+    ("notifications", "0033_drop_provider_snapshots"),
+    ("regions", "0014_drop_provider_records"),
+    ("plants", "0047_drop_calibration"),
+    ("forecasts", "0016_drop_provider_forecasts"),
+    ("connections", "0006_drop_provider_accounts"),
+    ("incidents", "0019_drop_reference_scan"),
+    ("orchestration", "0001_initial"),
 )

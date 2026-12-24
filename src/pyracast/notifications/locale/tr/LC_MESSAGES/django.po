@@ -191,9 +191,6 @@ msgstr "Tekrar gönderilmesin"
 msgid "Downloading weather history for the plant's location."
 msgstr "Santralin konumu için geçmiş hava verileri indiriliyor."
 
-msgid "Estimated actuals"
-msgstr "Gerçekleşen tahmini"
-
 msgctxt "workbook sheet"
 msgid "Forecast"
 msgstr "Tahmin"
