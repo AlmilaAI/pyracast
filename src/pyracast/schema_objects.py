@@ -905,6 +905,10 @@ def _immutable(table: str, rows: str, migration: MigrationKey) -> RowTrigger:
     )
 
 
+_PRIOR_NOT_MAILED = """(pred.status NOT IN ('sent', 'uncertain')
+                        OR pred.transmit_started_at IS NULL)"""
+
+
 def _update_mail_guard(*, prior_not_mailed: str, prior_not_earlier: str) -> str:
     body = """
         DECLARE
@@ -2495,10 +2499,10 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT OR UPDATE",
         "guard_notificationdelivery_update_mail",
         _update_mail_guard(
-            prior_not_mailed="""(pred.status NOT IN ('sent', 'uncertain')
-                        OR pred.transmit_started_at IS NULL)""",
+            prior_not_mailed=_PRIOR_NOT_MAILED,
             prior_not_earlier="""pred.id > NEW.id
-                        OR (NEW.gate = 'sale' AND pred.gate = 'plan')""",
+                        OR (NEW.gate = 'sale' AND pred.gate IN ('plan', 'day'))
+                        OR (NEW.gate = 'plan' AND pred.gate = 'day')""",
         ),
         ("notifications", "0026_updated_forecast_mail"),
         revisions=(
@@ -2508,6 +2512,14 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                     prior_not_earlier="NEW.gate <> 'plan' OR pred.gate <> 'sale'",
                 ),
                 ("notifications", "0030_update_after_an_ended_update"),
+            ),
+            BodyRevision(
+                _update_mail_guard(
+                    prior_not_mailed=_PRIOR_NOT_MAILED,
+                    prior_not_earlier="""pred.id > NEW.id
+                        OR (NEW.gate = 'sale' AND pred.gate = 'plan')""",
+                ),
+                ("notifications", "0032_updates_throughout_the_day"),
             ),
         ),
     ),

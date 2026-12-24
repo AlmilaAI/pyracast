@@ -1242,7 +1242,8 @@ def test_a_stop_that_production_ended_sends_one_update_with_the_full_forecast(
     body = str(mail.outbox[-1].body)
     assert "100.00 MWh" in body
     assert asked not in body
-    assert "outage" not in body
+    assert "recorded full outage" not in body
+    assert "Reason: the outage record changed." in body
     for moment in (SALE + MINUTE, PLAN - HOUR):
         m.at(moment)
         enqueue_due(moment)

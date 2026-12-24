@@ -5,7 +5,7 @@ import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { Select } from "@/ui/form";
 import type { Form } from "./reminder-body";
-import { PLAN_DUE, type Answer, type Draft } from "./reminder-draft";
+import { updatesFollow, type Answer, type Draft } from "./reminder-draft";
 
 type SendTime = Answer["send_time"];
 
@@ -55,6 +55,8 @@ export function ReminderTiming({
         !!next && plantDay(timezone, 0, new Date(next)) === plantDay(timezone);
     const over = form.sendTime <= format.clock(new Date(), timezone);
     const ahead = !!next && new Date(next) > new Date();
+    const noMore = (updates: Answer["updates"]) =>
+        updatesFollow(updates, form.sendTime) ? undefined : t("noUpdatesAfter");
     const nextEmail = () => {
         if (!next || !form.enabled) return undefined;
         if (form.sendTime !== answer.send_time)
@@ -98,11 +100,17 @@ export function ReminderTiming({
                                     ? "updates.plan"
                                     : "updates.untilPlanTime",
                             ),
-                            description:
-                                form.sendTime >= PLAN_DUE
-                                    ? t("noUpdatesAfter")
-                                    : undefined,
+                            description: noMore("plan"),
                         },
+                        ...(answer.files_plan || answer.updates === "day"
+                            ? [
+                                  {
+                                      value: "day" as const,
+                                      label: t("updates.day"),
+                                      description: noMore("day"),
+                                  },
+                              ]
+                            : []),
                     ]}
                     value={form.updates}
                     onChange={(updates) =>
