@@ -48,8 +48,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 ## Contents
 - Use Forecast's issued figures and overlays, with the same names,
   [display units](plant-details.md#display-units) and rounding in every format. Show tomorrow first,
-  stopped hours as zero, incomplete hours as "—" and a stop not yet begun as planned. The body leaves
-  out the night; the workbook lists every hour of tomorrow, empty without a forecast. Name
+  stopped hours as zero, incomplete hours as "—" and a stop not yet begun as planned. Neither
+  body nor workbook lists the night; a daylight hour without a forecast stays, empty. Name
   unknown effects beside a full stop. Body tables stay hourly.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
   production is behind, both emails repeat Forecast's one warning. A plant fed by files gets it only
