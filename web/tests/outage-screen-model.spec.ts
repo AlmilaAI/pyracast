@@ -50,6 +50,8 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         open_loss_question: activePartial ? "still_so" : null,
         open_loss_next_ask_on: null,
         open_loss_answer_id: null,
+        open_loss_recorded_by: null,
+        open_loss_confirmed_on: null,
         ...fields,
     };
 }
@@ -1560,9 +1562,13 @@ test("only a return for an active loss with a known effect gets a return receipt
         forecastUpdate: null,
     });
     const receipt = {
-        changed_days: 3,
-        first_date: "2026-11-08",
-        last_date: "2026-11-10",
+        update: {
+            changed_days: 3,
+            first_date: "2026-11-08",
+            last_date: "2026-11-10",
+        },
+        followUp: null,
+        settingsHref: "/app/w/11/plants/21/settings/",
     };
     expect(classifyReturnChange(ended, null, receipt)).toEqual({
         kind: "direct",
