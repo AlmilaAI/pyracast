@@ -48,7 +48,8 @@ def test_the_project_migrations_on_disk_are_the_recorded_history_in_chain_order(
     loader = MigrationLoader(None)
     disk = loader.disk_migrations
     configs = [config for config in apps.get_app_configs() if config.name.startswith("pyracast.")]
-    project = {config.label for config in configs if any(config.get_models())}
+    emptied = {"connections", "forecasts"}
+    project = {config.label for config in configs if any(config.get_models())} | emptied
     assert {label for label, _ in disk} & {config.label for config in configs} == project
     baseline = {app: {"0001_initial"} for app in project}
     # Regions and connections reference each other; Django breaks that cycle in a second file.
@@ -315,9 +316,9 @@ def test_migrate_command_takes_an_idle_transaction_bound() -> None:
 
 def test_migrate_command_accepts_leaf_and_delegates_invalid_targets_to_django() -> None:
     call_command("migrate", "accounts", plan=True, verbosity=0)
-    call_command("migrate", "plants", "0035", plan=True, verbosity=0)
+    call_command("migrate", "plants", "0046", plan=True, verbosity=0)
     with pytest.raises(CommandError):
-        call_command("migrate", "orchestration", "0001", plan=True, verbosity=0)
+        call_command("migrate", "staticfiles", "0001", plan=True, verbosity=0)
     with pytest.raises(CommandError):
         call_command("migrate", "plants", "9999", plan=True, verbosity=0)
     with pytest.raises(CommandError):

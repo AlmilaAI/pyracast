@@ -131,7 +131,7 @@ CONSOLE_ROUTES = sorted(
     [
         "admin/",
         "admin/(?P<url>.*)$",
-        "admin/^(?P<app_label>X)/$",
+        "admin/^(?P<app_label>notifications|orchestration|regions|plants|accounts|incidents)/$",
         "admin/confirm/",
         "admin/emails/",
         "admin/emails/<int:mail_id>/",
@@ -210,7 +210,7 @@ RECORD_BROWSER_MODELS = {
     "accounts.tenant",
     "accounts.workspaceadminchange",
     "accounts.workspacememberremoval",
-    "forecasts.dispatcherstatus",
+    "orchestration.dispatcherstatus",
     "incidents.stopdecision",
     "notifications.notificationdelivery",
     "notifications.notificationsettings",
