@@ -1,9 +1,11 @@
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from threading import Lock
-from time import monotonic
+from time import monotonic, sleep
 
 import httpx
 import numpy as np
@@ -25,6 +27,7 @@ MAX_PART_BYTES = 1024 * 1024
 # The description of a file stands in its last kilobyte.
 _TAIL_BYTES = 2048
 _DOCUMENT_BYTES = 256 * 1024
+_BUSY_PAUSE_SECONDS = 0.5
 _MAX_CHUNK_VALUES = 100_000
 _FILE_ERRORS = (ValueError, RuntimeError, IndexError, TypeError)
 
@@ -37,9 +40,10 @@ def _unreachable(status: int | None = None) -> OpenMeteoError:
     return OpenMeteoError("provider_request_failed", retryable=True, status_code=status)
 
 
-def store_client() -> httpx.Client:
+def store_client(address: str = "", params: Mapping[str, str] | None = None) -> httpx.Client:
     return httpx.Client(
-        base_url=STORE_ADDRESS,
+        base_url=address or STORE_ADDRESS,
+        params=params,
         timeout=TIMEOUT,
         follow_redirects=False,
         trust_env=False,
@@ -49,6 +53,16 @@ def store_client() -> httpx.Client:
 
 class ObjectMissingError(Exception):
     pass
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Limits:
+    requests: int
+    bytes: int
+    part_bytes: int
+    seconds: float
+    # Ask again while the time lasts: a busy store refuses requests that it serves a moment later.
+    patient: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,27 +79,45 @@ class StoreObjects:
     Different objects may be read side by side.
     """
 
-    def __init__(self, client: httpx.Client) -> None:
+    def __init__(self, client: httpx.Client, limits: Limits | None = None) -> None:
         self._client = client
+        self._limits = limits or Limits(
+            requests=MAX_REQUESTS,
+            bytes=MAX_BYTES,
+            part_bytes=MAX_PART_BYTES,
+            seconds=HTTP_BODY_SECONDS,
+        )
         self._started = monotonic()
+        self.newest_change: datetime | None = None
         # The first part read of each object, which fixes its size and version.
         self._held: dict[str, _Part] = {}
         self._requests = 0
-        self._bytes = 0
+        self.bytes = 0
         self._counting = Lock()
 
     def document(self, path: str) -> object:
         try:
-            return json.loads(self._read(path, f"0-{_DOCUMENT_BYTES - 1}").body)
+            return json.loads(self.whole(path, _DOCUMENT_BYTES))
         except ValueError, RecursionError:
             raise unreadable() from None
+
+    def whole(self, path: str, most: int) -> bytes:
+        part = self._read(path, f"0-{most - 1}")
+        if (part.start, len(part.body)) != (0, part.size):
+            raise unreadable()
+        return part.body
 
     def size(self, path: str) -> int:
         self._held[path] = self._read(path, f"-{_TAIL_BYTES}")
         return self._held[path].size
 
+    def opened(self, path: str, count: int) -> tuple[int, bytes]:
+        """The size of an object and its first bytes, for stores that serve no last bytes."""
+        self._held[path] = self._read(path, f"0-{count - 1}")
+        return self._held[path].size, self._held[path].body
+
     def part(self, path: str, start: int, count: int) -> bytes:
-        if start < 0 or not 0 < count <= MAX_PART_BYTES:
+        if start < 0 or not 0 < count <= self._limits.part_bytes:
             raise unreadable()
         held = self._held.get(path)
         if held and held.start <= start and start + count <= held.start + len(held.body):
@@ -101,11 +133,20 @@ class StoreObjects:
         return part.body
 
     def _read(self, path: str, span: str, version: str = "") -> _Part:
+        while True:
+            try:
+                return self._read_once(path, span, version)
+            except OpenMeteoError as error:
+                if not self._limits.patient or (error.status_code or 0) < 500:
+                    raise
+            sleep(_BUSY_PAUSE_SECONDS)
+
+    def _read_once(self, path: str, span: str, version: str) -> _Part:
         with self._counting:
             if (
-                self._requests >= MAX_REQUESTS
-                or self._bytes >= MAX_BYTES
-                or monotonic() - self._started > HTTP_BODY_SECONDS
+                self._requests >= self._limits.requests
+                or self.bytes >= self._limits.bytes
+                or monotonic() - self._started > self._limits.seconds
             ):
                 raise _unreachable()
             self._requests += 1
@@ -119,11 +160,18 @@ class StoreObjects:
                     raise ObjectMissingError(path)
                 if response.status_code != 206:
                     raise _unreachable(response.status_code)
-                body = read_bounded(response, self._started, limit=MAX_PART_BYTES)
+                body = read_bounded(
+                    response,
+                    self._started + self._limits.seconds - HTTP_BODY_SECONDS,
+                    limit=self._limits.part_bytes,
+                )
         except httpx.HTTPError, UnboundedResponseError:
             raise _unreachable() from None
+        changed = _changed_at(response)
         with self._counting:
-            self._bytes += len(body)
+            self.bytes += len(body)
+            if changed and (self.newest_change is None or changed > self.newest_change):
+                self.newest_change = changed
         place = re.fullmatch(
             r"bytes ([0-9]+)-[0-9]+/([0-9]+)", response.headers.get("Content-Range", "")
         )
@@ -132,6 +180,13 @@ class StoreObjects:
         if place is None or not served.startswith('"'):
             raise unreadable()
         return _Part(int(place[1]), body, int(place[2]), served)
+
+
+def _changed_at(response: httpx.Response) -> datetime | None:
+    try:
+        return parsedate_to_datetime(response.headers["Last-Modified"])
+    except KeyError, ValueError:
+        return None
 
 
 class _Files:

@@ -25,6 +25,7 @@ class StoredObject:
     size: int
     pieces: tuple[tuple[int, bytes], ...]
     etag: str = '"recorded"'
+    changed: str = ""
 
     def read(self, start: int, end: int) -> bytes:
         """Only the pieces that a reader needed were recorded; the bytes between them are zero."""
@@ -43,6 +44,41 @@ def whole(body: bytes) -> StoredObject:
     return StoredObject(len(body), ((0, body),))
 
 
+def damaged(held: StoredObject, at: int, value: int) -> StoredObject:
+    body = bytearray(held.read(at, at + 1))
+    body[0] = value
+    return replace(held, pieces=(*held.pieces, (at, bytes(body))))
+
+
+def refusal(status: int, code: str) -> httpx.Response:
+    return httpx.Response(status, text=f"<Error><Code>{code}</Code></Error>")
+
+
+def part_of(held: StoredObject | None, request: httpx.Request) -> httpx.Response:
+    if held is None:
+        return refusal(404, "NoSuchKey")
+    if request.headers.get("If-Match", held.etag) != held.etag:
+        return refusal(412, "PreconditionFailed")
+    asked = re.fullmatch(r"bytes=(\d*)-(\d*)", request.headers["Range"])
+    assert asked is not None
+    if asked[1]:
+        start, end = int(asked[1]), min(int(asked[2]) + 1, held.size)
+    else:
+        start, end = max(held.size - int(asked[2]), 0), held.size
+    if start >= held.size:
+        return refusal(416, "InvalidRange")
+    changed = {"Last-Modified": held.changed} if held.changed else {}
+    return httpx.Response(
+        206,
+        content=held.read(start, end),
+        headers={
+            "Content-Range": f"bytes {start}-{end - 1}/{held.size}",
+            "ETag": held.etag,
+            **changed,
+        },
+    )
+
+
 class PublicStore:
     def __init__(self, objects: dict[str, StoredObject]) -> None:
         self.objects = objects
@@ -52,34 +88,10 @@ class PublicStore:
         assert (request.method, request.url.scheme, request.url.host) == ("GET", "https", HOST)
         assert not request.url.query
         self.requests.append(request)
-        held = self.objects.get(request.url.path.removeprefix("/"))
-        if held is None:
-            return self._refusal(404, "NoSuchKey")
-        if request.headers.get("If-Match", held.etag) != held.etag:
-            return self._refusal(412, "PreconditionFailed")
-        asked = re.fullmatch(r"bytes=(\d*)-(\d*)", request.headers["Range"])
-        assert asked is not None
-        if asked[1]:
-            start, end = int(asked[1]), min(int(asked[2]) + 1, held.size)
-        else:
-            start, end = max(held.size - int(asked[2]), 0), held.size
-        if start >= held.size:
-            return self._refusal(416, "InvalidRange")
-        return httpx.Response(
-            206,
-            content=held.read(start, end),
-            headers={"Content-Range": f"bytes {start}-{end - 1}/{held.size}", "ETag": held.etag},
-        )
+        return part_of(self.objects.get(request.url.path.removeprefix("/")), request)
 
     def damage(self, path: str, at: int, value: int) -> None:
-        held = self.objects[path]
-        body = bytearray(held.read(at, at + 1))
-        body[0] = value
-        self.objects[path] = replace(held, pieces=(*held.pieces, (at, bytes(body))))
-
-    @staticmethod
-    def _refusal(status: int, code: str) -> httpx.Response:
-        return httpx.Response(status, text=f"<Error><Code>{code}</Code></Error>")
+        self.objects[path] = damaged(self.objects[path], at, value)
 
 
 def recorded_store() -> PublicStore:

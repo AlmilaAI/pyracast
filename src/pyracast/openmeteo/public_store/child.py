@@ -2,6 +2,7 @@ import json
 import logging
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from pyracast.background.deadlines import HTTP_BODY_SECONDS
@@ -30,14 +31,20 @@ def read_run_apart(
         "run": run.isoformat(),
         "hours": hours,
     }
+    return answer_apart(PROGRAM, order, min(seconds, CHILD_SECONDS))
+
+
+def answer_apart(
+    program: Sequence[str], order: Mapping[str, object], seconds: float
+) -> dict[str, object]:
     try:
         child = subprocess.run(  # noqa: S603 -- our own module; the order goes in as JSON.
-            PROGRAM,
+            program,
             input=json.dumps(order).encode(),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env=_ENVIRONMENT,
-            timeout=min(seconds, CHILD_SECONDS),
+            timeout=seconds,
             check=True,
         )
     except (subprocess.SubprocessError, OSError) as error:
