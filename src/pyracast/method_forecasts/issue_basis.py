@@ -175,6 +175,13 @@ def safe_latest_usable_production_day(
     return None
 
 
+def forecast_basis_payload(source: Chosen) -> dict[str, object] | None:
+    if source.issue is None:
+        return None
+    resolved = _safe_basis_with_rows(source.issue, version=source.version)
+    return resolved[0].as_dict() if resolved else None
+
+
 def forecast_basis_with_latest_production() -> Callable[
     [Chosen | Issued | MethodIssue | None], dict[str, object] | None
 ]:

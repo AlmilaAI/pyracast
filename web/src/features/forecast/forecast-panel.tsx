@@ -48,7 +48,12 @@ export function ForecastPanel({
                     {forecast.forecast_reasons.length ? (
                         <ForecastWait reasons={forecast.forecast_reasons} />
                     ) : (
-                        <p>{freshness("missing")}</p>
+                        <>
+                            <p>{freshness("missing")}</p>
+                            {forecast.readings_unavailable && (
+                                <p className="fine">{t("waitUnavailable")}</p>
+                            )}
+                        </>
                     )}
                 </ForecastHeading>
                 {afterTotal}

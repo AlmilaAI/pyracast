@@ -725,7 +725,11 @@ function RecordedDetails({
                           ? code.registered_name
                               ? `${code.registered_name} · ${code.code}`
                               : code.code
-                          : t("notSet"),
+                          : t(
+                                plant.readings_unavailable
+                                    ? "notReadable"
+                                    : "notSet",
+                            ),
                   ],
               ]
             : []),

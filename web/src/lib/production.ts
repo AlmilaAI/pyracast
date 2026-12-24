@@ -17,11 +17,22 @@ type RevertOutcomeValue = components["schemas"]["RevertOutcomeOutput"];
 export type ProductionSource =
     "settlement" | "provisional" | "manual" | "uploaded";
 
-type Bounds = Pick<Interval, "starts_at" | "ends_at">;
+export type Bounds = Pick<Interval, "starts_at" | "ends_at">;
 const QUARTER_MS = 15 * 60_000;
 
 export function intervalKey(row: Bounds) {
     return `${row.starts_at}/${row.ends_at}`;
+}
+
+export function distinctIntervals<T extends Bounds>(
+    intervals: readonly T[],
+): T[] {
+    const first = new Map<string, T>();
+    for (const interval of intervals) {
+        const key = intervalKey(interval);
+        if (!first.has(key)) first.set(key, interval);
+    }
+    return [...first.values()];
 }
 
 export function isQuarterInterval(row: Bounds): boolean {
@@ -35,31 +46,15 @@ type TiledReading = {
     quality?: string | null;
 };
 
+export type LocalHour = Bounds & { startMs: number; endMs: number };
+
 export function groupByLocalHour<T extends Bounds>(
     items: readonly T[],
     timeZone: string,
-): {
-    key: string;
-    hour: {
-        starts_at: string;
-        ends_at: string;
-        startMs: number;
-        endMs: number;
-    };
-    items: T[];
-}[] {
+): { key: string; hour: LocalHour; items: T[] }[] {
     const byHour = new Map<
         string,
-        {
-            key: string;
-            hour: {
-                starts_at: string;
-                ends_at: string;
-                startMs: number;
-                endMs: number;
-            };
-            items: T[];
-        }
+        { key: string; hour: LocalHour; items: T[] }
     >();
     for (const item of items) {
         const hour = localHourBounds(item.starts_at, timeZone) ?? {
@@ -148,6 +143,17 @@ export function revertOutcome(
         }
     }
     return { kind: "multiple", entries: intervals };
+}
+
+// What reverting several intervals of one hour restores together.
+export function mergedRevertOutcome(
+    outcomes: readonly RevertOutcomeValue[],
+    hour: Bounds,
+): RevertOutcome | null {
+    const intervals = distinctIntervals(
+        outcomes.flatMap((outcome) => outcome.intervals),
+    ).sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+    return revertOutcome({ intervals, token: "" }, hour);
 }
 
 type SourcedReading = Pick<Interval, "observation" | "effective">;

@@ -172,6 +172,7 @@ class RegistrationAnswers:
     seller_other: str | None = None
     eic: str = ""
     permitted_power_mw: float | None = None
+    inverter_capacity_mw: float | None = None
     surplus_to_grid: str | None = None
     array_overrides: tuple[ArrayOverride, ...] = ()
 
@@ -192,6 +193,7 @@ class BuiltRegistration:
     other_generation_present: bool = False
     licence_kind: str = LicenceKind.LICENSED
     consumer_at_point: bool | None = None
+    connection_power_mw: float | None = None
     seller: str = SellerKind.SELF
     seller_source: str = ValueSource.DECLARED
     seller_other: str | None = None
@@ -439,6 +441,13 @@ def build_registration(
     permitted_mw: float | None = None
     if answers.permitted_power_mw is not None:
         permitted_mw = _check_positive_float(answers.permitted_power_mw, "permitted_power_mw")
+    inverter_capacity_mw: float | None = None
+    inverter_capacity_source: str | None = None
+    if answers.inverter_capacity_mw is not None:
+        inverter_capacity_mw = _check_positive_float(
+            answers.inverter_capacity_mw, "inverter_capacity_mw"
+        )
+        inverter_capacity_source = ValueSource.DECLARED
 
     check_production_start(answers.production_start, today)
 
@@ -483,6 +492,7 @@ def build_registration(
         base_arrays = prefill_other(cleaned_mount_other)
 
     arrays = apply_array_overrides(base_arrays, answers.array_overrides)
+    connection_power_mw: float | None = None
 
     cleaned_eic = answers.eic.strip()
     cleaned_seller_other = (answers.seller_other or "").strip() or None
@@ -510,8 +520,6 @@ def build_registration(
         grid_level: str | None = None
         grid_level_source: str | None = None
         measurement_basis = MeasurementBasis.NET_EXPORT
-        inverter_capacity_mw: float | None = None
-        inverter_capacity_source: str | None = None
         export_limit_mw: float | None = permitted_mw
         export_limit_source: str | None = ValueSource.DECLARED if permitted_mw is not None else None
         row_provenance: dict[str, str] = {}
@@ -540,8 +548,6 @@ def build_registration(
             consumer_at_point = False
             seller = SellerKind.INCUMBENT_SUPPLIER
             measurement_basis = MeasurementBasis.NET_EXPORT
-            inverter_capacity_mw = None
-            inverter_capacity_source = None
             export_limit_mw = permitted_mw
             export_limit_source = ValueSource.DECLARED if permitted_mw is not None else None
         else:
@@ -549,12 +555,12 @@ def build_registration(
                 raise DomainError(ErrorCode.INVALID_REQUEST, CHOOSE_ONE, field="surplus_to_grid")
             consumer_at_point = True
             measurement_basis = MeasurementBasis.AC_GENERATION
-            inverter_capacity_mw = permitted_mw
-            if permitted_mw is not None:
+            if inverter_capacity_mw is not None:
+                connection_power_mw = permitted_mw
+            elif permitted_mw is not None:
+                inverter_capacity_mw = permitted_mw
                 inverter_capacity_source = ValueSource.ASSUMED
                 row_provenance["inverter_capacity_mw"] = "assumed"
-            else:
-                inverter_capacity_source = None
             if answers.surplus_to_grid == SurplusToGrid.YES:
                 export_limit_mw = permitted_mw
                 if permitted_mw is not None:
@@ -615,6 +621,7 @@ def build_registration(
         other_generation_present=other_generation_present,
         licence_kind=licence_kind,
         consumer_at_point=consumer_at_point,
+        connection_power_mw=connection_power_mw,
         seller=seller,
         seller_source=seller_source,
         seller_other=seller_other,

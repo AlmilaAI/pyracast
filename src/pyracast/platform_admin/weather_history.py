@@ -16,6 +16,7 @@ from pyracast.method_forecasts.weather_extension_preview import (
 from pyracast.method_forecasts.weather_history_progress import (
     ACCESS_REFUSED,
     InternalWeatherEstimate,
+    SetAsideSpan,
     WeatherHistoryProgress,
     earlier_progress,
     history_budget,
@@ -52,7 +53,6 @@ STATES = {
     "loading": gettext_lazy("Collecting"),
     "waiting": gettext_lazy("Waiting for production data"),
     "entry_limit": gettext_lazy("Initial limit reached"),
-    "repair_limit": gettext_lazy("Monthly repair limit reached"),
     "ready": gettext_lazy("Ready"),
     "partial": gettext_lazy("Partial data"),
     "not_needed": gettext_lazy("Not needed"),
@@ -89,9 +89,24 @@ def preparation_label(progress: WeatherHistoryProgress) -> str:
             return _("Monthly limit reached · Resumes %(date)s") % {
                 "date": date_format(progress.available_at, "j M Y")
             }
+        if progress.state == "repair_limit":
+            return _("Monthly repair limit reached · Resumes %(date)s") % {
+                "date": date_format(progress.available_at, "j M Y")
+            }
         at = timezone.localtime(progress.available_at)
         return _("Next attempt: %(when)s") % {"when": date_format(at, "j M Y, H:i")}
     return str(STATES[progress.state])
+
+
+def set_aside_rows(spans: list[SetAsideSpan]) -> list[dict[str, object]]:
+    return [
+        {
+            "item": span.item,
+            "reason": STOP_REASONS[span.stop],
+            "wait": preparation_label(span.wait),
+        }
+        for span in spans
+    ]
 
 
 @dataclass(frozen=True)
