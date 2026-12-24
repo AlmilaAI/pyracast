@@ -118,7 +118,7 @@ def test_an_operator_uses_passkeys_in_the_console_under_csp(
             BROWSER_OPERATOR_CODES=",".join(codes[:2]),
             BROWSER_OPERATOR_TENANT=str(tenant.pk),
             BROWSER_BRIDGE_EMAIL=bridge.email,
-            BROWSER_BRIDGE_CODES=",".join(bridge_recovery_codes[:5]),
+            BROWSER_BRIDGE_CODES=",".join(bridge_recovery_codes[:3]),
             BROWSER_CONSOLE_CREDENTIAL=credential,
             BROWSER_CONSOLE_LAST_KEY=str(key_id),
             BROWSER_CONSOLE_PROOF_CLOCK=str(proof_offset),

@@ -1,7 +1,11 @@
 ﻿import { expect, test, type Page } from "@playwright/test";
 import type { BrowserContext, Locator, Request } from "@playwright/test";
 import { rename, writeFile } from "node:fs/promises";
-import { recordCspViolations, signInToConsole } from "./support/console";
+import {
+    confirmWithCode,
+    recordCspViolations,
+    signInToConsole,
+} from "./support/console";
 
 const name = "Phone".repeat(20);
 const passkeys = "/admin/passkeys/";
@@ -164,8 +168,9 @@ test.beforeEach(async () => {
     await setProofOffset(0);
 });
 
-async function addPasskey(page: Page, label: string) {
+async function addPasskey(page: Page, label: string, code?: string) {
     await page.getByRole("link", { name: "Add a passkey" }).first().click();
+    if (code) await confirmWithCode(page, code);
     await expect(page).toHaveURL(addPage);
     await page.waitForLoadState();
     await page.getByLabel(/^(?:Passkey name|Name) \(optional\)$/).fill(label);
@@ -254,7 +259,11 @@ test("the operator adds, confirms with and removes passkeys under the console po
     await expect(
         page.getByRole("link", { name: "Add a passkey" }),
     ).toBeVisible();
-    await addPasskey(page, name);
+    await addPasskey(
+        page,
+        name,
+        process.env.BROWSER_OPERATOR_CODES!.split(",")[1],
+    );
     await signInWithPasskey(page);
 
     const reason = "Check the forecast";
@@ -366,7 +375,7 @@ test("the console spaces flash and bridge notices together", async ({
         page,
         process.env.BROWSER_BRIDGE_EMAIL!,
         process.env.BROWSER_OPERATOR_PASSWORD!,
-        process.env.BROWSER_BRIDGE_CODES!.split(",").slice(0, 2).join(","),
+        process.env.BROWSER_BRIDGE_CODES!,
     );
     await page.goto(settings);
     const token = await limitInput(page)
@@ -597,7 +606,7 @@ test("a code-bridge operator confirms a refused save and returns to the saved li
         page,
         process.env.BROWSER_BRIDGE_EMAIL!,
         process.env.BROWSER_OPERATOR_PASSWORD!,
-        codes.slice(2, 4).join(","),
+        codes[1]!,
     );
     await page.goto(settings);
     const saved = await limitInput(page).inputValue();
@@ -616,7 +625,7 @@ test("a code-bridge operator confirms a refused save and returns to the saved li
             "Nothing was saved. Confirm with your authenticator, then submit the change again.",
         ),
     ).toBeVisible();
-    await page.getByLabel("Authenticator or recovery code").fill(codes[4]!);
+    await page.getByLabel("Authenticator or recovery code").fill(codes[2]!);
     await page.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(limitInput(page)).toHaveValue(saved);
     expect(proofMethods(saves)).toEqual(["POST", "GET"]);
