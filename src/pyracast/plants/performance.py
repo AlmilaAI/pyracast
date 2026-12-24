@@ -1106,14 +1106,15 @@ def _build_compared_day(
 def _production_sources(
     slots: Sequence[NativeSlot], scored: Sequence[ComparedInterval]
 ) -> frozenset[str]:
-    if not scored:
-        return frozenset()
-    first, last = scored[0].start, scored[-1].end
-    return frozenset(
-        slot.effective["source_kind"]
-        for slot in slots
-        if slot.effective is not None and slot.starts_at < last and slot.ends_at > first
-    )
+    sources: set[str] = set()
+    for slot in slots:
+        if (
+            slot.effective is not None
+            and slot.effective["source_kind"] not in sources
+            and any(slot.starts_at < hour.end and slot.ends_at > hour.start for hour in scored)
+        ):
+            sources.add(slot.effective["source_kind"])
+    return frozenset(sources)
 
 
 def _uncompared_reason(
