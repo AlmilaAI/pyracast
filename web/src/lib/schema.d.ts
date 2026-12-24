@@ -3376,6 +3376,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]
@@ -4489,6 +4491,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]
@@ -4530,6 +4534,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]

@@ -12,6 +12,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and unlicensed distribution grid level; `POST /api/tenants/<id>/sites/preview/` previews those derived values
   and forecast eligibility before submission (`array_overrides` apply only to roof and fixed-ground arrays;
   tracker assumptions stay read-only and are corrected through support).
+- The review step takes the inverter AC optionally. Where the plant feeds its own site first, the agreement
+  power is assumed until one is given; elsewhere it stays unknown, since the export limit is no substitute.
 - The review and pending summary read ordered reasons from `src/pyracast/method_forecasts/readiness.py`.
   Missing production data appears alongside dated layout problems. Administrators can correct inputs;
   viewers see who can act.
