@@ -25,17 +25,10 @@ import { OutageFields, outageValues, type Ceilings } from "./outage-editor";
 import { useHeldFocus } from "./outage-workflow-form";
 
 type Candidate = components["schemas"]["OutageCandidate"];
-// The list still holds answered suggestions of partial losses; no screen shows them.
-export type AskedCandidate = Candidate & {
-    kind: Exclude<Candidate["kind"], "persistent_derating">;
-};
 export type CandidateDecision = "confirm" | "link" | "reject";
-// A full stop is refused by saying that the plant was running.
-export function decisionText(
-    kind: Candidate["kind"],
-    decision: CandidateDecision,
-) {
-    return kind === "full_stop" && decision === "reject" ? "running" : decision;
+// A stop is refused by saying that the plant was running.
+export function decisionText(decision: CandidateDecision) {
+    return decision === "reject" ? "running" : decision;
 }
 type Change =
     | {
@@ -124,7 +117,7 @@ export function CandidateReview({
     onReload,
     onSaved,
 }: {
-    candidate: AskedCandidate;
+    candidate: Candidate;
     decision: CandidateDecision;
     scope: PlantScope;
     timezone: string;
@@ -159,9 +152,8 @@ export function CandidateReview({
     // The forecasts this record would change; sending it again confirms them.
     const [largeUpdate, setLargeUpdate] =
         useState<LargeUpdateConfirmation | null>(null);
-    const { kind, starts_at, ends_at, observed_through } = accepted;
-    const stopped = kind === "full_stop";
-    const stillStanding = stopped && !ends_at;
+    const { starts_at, ends_at, observed_through } = accepted;
+    const stillStanding = !ends_at;
     const settled = candidate.review_status !== "pending";
     const changed = accepted.revision !== candidate.revision;
     const usable = permitted && !settled;
@@ -275,12 +267,12 @@ export function CandidateReview({
     return (
         <section aria-labelledby={headingId}>
             <h5 id={headingId} ref={heading} tabIndex={-1}>
-                {t(`actions.${decisionText(kind, decision)}`)}
+                {t(`actions.${decisionText(decision)}`)}
             </h5>
             {settled ? (
                 <Notice>
                     {t(
-                        `decisions.${stopped && candidate.review_status === "rejected" ? "running" : candidate.review_status}`,
+                        `decisions.${candidate.review_status === "rejected" ? "running" : candidate.review_status}`,
                     )}
                 </Notice>
             ) : !permitted ? (
@@ -330,7 +322,7 @@ export function CandidateReview({
                 <ActionForm
                     permitted={formPermitted}
                     success={null}
-                    submit={t(`submit.${decisionText(kind, decision)}`)}
+                    submit={t(`submit.${decisionText(decision)}`)}
                     variant={
                         decision === "reject" || largeUpdate
                             ? "secondary"
@@ -356,10 +348,8 @@ export function CandidateReview({
                                     ends_at: stillStanding
                                         ? observed_through
                                         : ends_at,
-                                    effect: stopped
-                                        ? "plant_stopped"
-                                        : "unknown",
-                                    title: t(`recordTitles.${kind}`),
+                                    effect: "plant_stopped",
+                                    title: t("recordTitle"),
                                 }}
                                 timezone={timezone}
                                 ceilings={ceilings}
@@ -412,7 +402,7 @@ export function CandidateReview({
                             </Select>
                         )
                     ) : (
-                        stopped && <p>{t("runningEffect")}</p>
+                        <p>{t("runningEffect")}</p>
                     )}
                 </ActionForm>
             </div>
