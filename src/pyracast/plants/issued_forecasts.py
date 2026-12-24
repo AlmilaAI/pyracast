@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -758,27 +758,34 @@ def versions_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue
     )
 
 
-def recorded_revision_ids(
-    plant_id: int, forecasts: Mapping[int, int | None]
-) -> dict[int, tuple[date, str, list[int]]]:
-    """Day, time zone and outage revisions of each forecast (issue and version) that names them."""
-    revisions = KeyTransform("incident_revision_ids", "inputs")
-    of_versions: dict[int, Any] = dict(
-        MethodIssueVersion.objects.filter(
+def recorded_capacity_bases(
+    plant_id: int, forecasts: Mapping[int, int | None], losses: Collection[int]
+) -> dict[int, tuple[date, Hashable]]:
+    """Of forecasts (issue and version) that name one of these losses: the day, and what decides
+    the capacity they counted on. Forecasts with an equal basis counted on the same capacity."""
+    pins = (KeyTransform("incident_revision_ids", "inputs"), KeyTransform("facts_sha256", "inputs"))
+    of_versions: dict[int, tuple[Any, ...]] = {
+        issue_id: pinned
+        for issue_id, *pinned in MethodIssueVersion.objects.filter(
             plant_id=plant_id, pk__in=[key for key in forecasts.values() if key is not None]
-        ).values_list("issue_id", revisions)
-    )
-    of_issues = (
+        ).values_list("issue_id", "capacity_id", *pins)
+    }
+    bases: dict[int, tuple[date, Hashable]] = {}
+    for issue_id, day, configuration, facts, *own in (
         MethodIssue.objects.customer_visible()
         .filter(plant_id=plant_id, pk__in=forecasts)
-        .values_list("pk", "target_date", "configuration__timezone", revisions)
-    )
-    return {
-        pk: (day, zone, named)
-        for pk, day, zone, own in of_issues
-        if isinstance(named := of_versions.get(pk, own), list)
-        and all(isinstance(key, int) for key in named)
-    }
+        .values_list("pk", "target_date", "configuration_id", "facts_id", "capacity_id", *pins)
+    ):
+        capacity, named, digest = of_versions.get(issue_id, own)
+        if not isinstance(named, list):
+            continue
+        counted = [key for key in named if isinstance(key, int) and key in losses]
+        if counted:
+            bases[issue_id] = (
+                day,
+                (configuration, facts, capacity, str(digest), tuple(counted)),
+            )
+    return bases
 
 
 def recorded_inputs(plant_id: int, issue_ids: Collection[int]) -> dict[int, MethodIssue]:
@@ -797,13 +804,15 @@ def recorded_inputs(plant_id: int, issue_ids: Collection[int]) -> dict[int, Meth
 
 def recorded_version_inputs(
     plant_id: int, version_ids: Collection[int]
-) -> list[MethodIssueVersion]:
-    return list(
-        MethodIssueVersion.objects.filter(plant_id=plant_id, pk__in=version_ids)
+) -> dict[int, MethodIssueVersion]:
+    """The versions by the issue they update."""
+    return {
+        version.issue_id: version
+        for version in MethodIssueVersion.objects.filter(plant_id=plant_id, pk__in=version_ids)
         .select_related("capacity")
         .annotate(pinned_rows=capacity_rows_subquery(OuterRef("capacity_id")))
         .defer("payloads", "steps", "stages", "diagnostics")
-    )
+    }
 
 
 def comparison_issues_by_id(

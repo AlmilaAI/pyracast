@@ -7,8 +7,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member
@@ -16,6 +14,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MeasurementBasis, MethodIssue, MethodIssueVersion
+from tests.support.budgets import count_queries
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity
@@ -191,14 +190,12 @@ def test_the_stations_of_many_days_cost_no_read_for_each_day(series_reads: Serie
         read.meter(offset, 20)
         pinned(read.issue(offset), record)
 
-    def reads(first: int) -> int:
-        with CaptureQueriesContext(connection) as queries:
-            days = read.compare(first, -1)
+    def compared(first: int) -> None:
+        days = read.compare(first, -1)
         assert all(day["assumed_state"]["stations_in_service"] == 23 for day in days)
-        return len(queries)
 
-    reads(-1)
-    assert reads(-8) == reads(-2)
+    few = count_queries(lambda: compared(-2))
+    assert 0 < few == count_queries(lambda: compared(-8))
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
