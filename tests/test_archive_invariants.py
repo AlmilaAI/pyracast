@@ -50,9 +50,9 @@ from tests.support.jobs import collect
 from tests.support.metering import connected, day_data, run_admitted_epias_job
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll, neutral_plant
 from tests.support.plant_operations import make_provider_plant, saved_actuals, snapshot_for
-from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations
+from tests.support.provider_actuals import actual_snapshot_for
 from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.trash_operations import provider_sibling
 

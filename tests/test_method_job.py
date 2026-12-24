@@ -22,7 +22,7 @@ from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.plants.models import PlantConfiguration, ProductionObservation
 from pyracast.solar import daylight_window
 from pyracast.update_clock import window_checks
-from tests.support.domain import provider_key, with_provider_site
+from tests.support.domain import provider_key
 from tests.support.hosted_weather import recorded_history
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
@@ -37,7 +37,7 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
-from tests.support.morning import collect_point, hold_run, weather
+from tests.support.morning import hold_run, weather
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
@@ -738,68 +738,6 @@ def test_a_moved_plant_issues_only_with_an_altitude_recorded_at_its_site(
         assert statuses == []
         assert (job.status, job.last_error) == ("stale", "region_changed")
         assert calls == []
-
-
-def test_local_calibration_leaves_the_versioned_forecast_unchanged(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from django.db import transaction
-
-    from pyracast.method_forecasts.runtime import deliver_method_issue
-    from pyracast.plants.models import MethodIssue
-    from tests.support.console_records import meter_and_calibration
-
-    system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch)
-    weather_transport(monkeypatch)
-    inputs = fake_version(monkeypatch)
-    _, calibration = meter_and_calibration(with_provider_site(system), plant)
-    assert calibration.factor == 0.5
-    monkeypatch.setattr(timezone, "now", lambda: SLOT)
-    job = pending_slot(plant)
-
-    def outcome() -> list[dict[str, object]]:
-        return [
-            dict(row)
-            for row in MethodIssue.objects.filter(plant=plant)
-            .order_by("target_date")
-            .values(
-                "configuration_id",
-                "facts_id",
-                "version",
-                "slot_at",
-                "target_date",
-                "cutoff_at",
-                "issued_at",
-                "mode",
-                "status",
-                "payloads",
-                "outage_scenarios",
-                "steps",
-                "inputs",
-            )
-        ]
-
-    from pyracast.method_forecasts.gate import gate_run
-
-    for member in Member:
-        hold_run(member, gate_run(member, SLOT), SLOT)
-    collect_point(SLOT, SLOT)
-    with transaction.atomic():
-        deliver_method_issue(job.pk)
-        calibrated = outcome()
-        assert len(calibrated) == 3
-        transaction.set_rollback(True)
-    from pyracast.plants.models import CalibrationActivation
-
-    CalibrationActivation.objects.filter(calibration=calibration).delete()
-    deliver_method_issue(job.pk)
-    second = outcome()
-    assert inputs[:2] == inputs[2:]
-    for first, last in zip(calibrated, second, strict=True):
-        first.pop("inputs")
-        last.pop("inputs")
-        assert first == last
 
 
 @pytest.mark.parametrize("kind", ["wrong_version", "partial_hours"])

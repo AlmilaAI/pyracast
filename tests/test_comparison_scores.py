@@ -50,7 +50,7 @@ from tests.support.series_reads import (
     plan_day_start,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
-from tests.support.settlement_calibration import settlement
+from tests.support.settlement_snapshots import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

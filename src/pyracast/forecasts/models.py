@@ -16,7 +16,6 @@ class DispatcherPhase(models.TextChoices):
     BACKGROUND = "background", gettext_lazy("Background work")
     OUTAGE_DETECTION = "outage_detection", gettext_lazy("Outage detection")
     NOTIFICATIONS = "notifications", gettext_lazy("Notifications")
-    CALIBRATION = "calibration", gettext_lazy("Calibration")
     RETENTION = "retention", gettext_lazy("Retention")
     METERING = "metering", gettext_lazy("Metering")
 

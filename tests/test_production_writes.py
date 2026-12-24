@@ -802,9 +802,10 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     write(system, plant, [edit(start1, 9.0)])
     assert _imported_days(plant) == 1
 
-    # Unbounded select_manual_observations returns active run and non-overridden run-0 fallback.
-    unbounded = select_manual_observations(plant.pk, c_run1.measurement_basis, NOW)
-    assert [(row.starts_at, row.energy_mwh) for row in unbounded] == [
+    kept = select_manual_observations(
+        plant.pk, c_run1.measurement_basis, NOW, start=start1, end=start2 + timedelta(hours=1)
+    )
+    assert [(row.starts_at, row.energy_mwh) for row in kept] == [
         (start1, Decimal(9)),
         (start2, Decimal("2.5")),
     ]

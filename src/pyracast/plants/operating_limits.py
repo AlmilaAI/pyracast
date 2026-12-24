@@ -17,7 +17,6 @@ def affected_power(
     limits: tuple[OperatingLimit, ...],
     *,
     normal_limit_mw: float | None,
-    factor: float,
 ) -> tuple[PowerInterval, ...]:
     """A stopped hour gives nothing and an hour of unknown effect has no value."""
     result = []
@@ -39,9 +38,7 @@ def affected_power(
             power = interval.power_mw
             if active is not None:
                 power = 0.0 if active.stopped else None
-            if power is not None:
-                power *= factor
-                if normal_limit_mw is not None:
-                    power = min(power, normal_limit_mw)
+            if power is not None and normal_limit_mw is not None:
+                power = min(power, normal_limit_mw)
             result.append(PowerInterval(start, end, power))
     return tuple(result)

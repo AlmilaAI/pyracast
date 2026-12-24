@@ -178,30 +178,6 @@
   </section>
   {% endif %}
 
-  {% if show_calibrations %}
-  <section class="panel" aria-labelledby="calibrations-title">
-    <div class="panel-head"><h2 id="calibrations-title">{% translate "Calibration runs" %}</h2><p class="row-meta">{% if calibrations %}{% blocktranslate with first=calibrations_page.start_index last=calibrations_page.end_index total=calibrations_page.paginator.count %}Showing {{ first }}–{{ last }} of {{ total }}{% endblocktranslate %}{% endif %}</p></div>
-    {% if calibrations %}
-      <div class="table-wrap" role="region" aria-labelledby="calibrations-title" tabindex="0">
-        <table class="table table--stack">
-          <thead><tr><th scope="col">{% translate "Plant" %}</th><th scope="col">{% translate "Period" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Requested" %}</th><th scope="col">{% translate "Attempts" %}</th><th scope="col">{% translate "Last error" %}</th></tr></thead>
-          <tbody>
-            {% for run in calibrations %}<tr>
-              <th scope="row" data-label="{% translate "Plant" %}"><span class="cell"><a class="row-title" href="{{ run.review_url }}">{{ run.plant_name }}</a><span class="row-meta">{{ run.company }}</span></span></th>
-              <td data-label="{% translate "Period" %}">{{ run.window_start|date:"j M Y" }} – {{ run.window_end|date:"j M Y" }}</td>
-              <td data-label="{% translate "Status" %}"><span class="badge badge--{{ run.status|slugify }}">{{ run.status_label }}</span></td>
-              <td data-label="{% translate "Requested" %}"><time datetime="{{ run.created_at|date:'c' }}">{{ run.created_at|date:"j M Y, H:i" }}</time></td>
-              <td data-label="{% translate "Attempts" %}">{{ run.attempts }}</td>
-              <td data-label="{% translate "Last error" %}">{% if run.error_label %}{{ run.error_label }}{% else %}<span class="muted">{% translate "None" %}</span>{% endif %}</td>
-            </tr>{% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}<p class="empty">{% translate "No calibration runs match this view." %}</p>{% endif %}
-    {% include "admin/workspace/work_pager.html" with page=calibrations_page links=calibrations_links label=_("Calibration run pages") %}
-  </section>
-  {% endif %}
-
   {% if show_production_imports %}
   <section class="panel" aria-labelledby="production_imports-title">
     <div class="panel-head"><h2 id="production_imports-title">{% translate "Production imports" %}</h2><p class="row-meta">{% if production_imports %}{% blocktranslate with first=production_imports_page.start_index last=production_imports_page.end_index total=production_imports_page.paginator.count %}Showing {{ first }}–{{ last }} of {{ total }}{% endblocktranslate %}{% endif %}</p></div>

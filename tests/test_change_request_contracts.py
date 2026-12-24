@@ -49,7 +49,7 @@ from tests.support.meter_periods import record_settlement_identity
 from tests.support.metering import connect
 from tests.support.production_changes import provider, revert_token
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
-from tests.support.settlement_calibration import settlement
+from tests.support.settlement_snapshots import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

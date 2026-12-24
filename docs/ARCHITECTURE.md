@@ -97,7 +97,7 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
 - The database enforces what must never break; objects a model cannot declare live in
   `src/pyracast/schema_objects.py`. This is no row-level security: direct SQL never creates business records.
 - Acquisitions are immutable snapshots and corrections append revisions; a published forecast keeps the
-  configuration, calibration and outage knowledge it was issued with. Triggers refuse changes.
+  configuration and outage knowledge it was issued with. Triggers refuse changes.
 - Times are UTC with the location's IANA zone; units are in the names; unknown values stay null, never zero.
   Read live rows through the `active()` managers: a trashed location hides everything under it.
 - A model change regenerates [DATA_MODEL.md](DATA_MODEL.md), the catalog (`scripts/write_schema_catalog.py`)

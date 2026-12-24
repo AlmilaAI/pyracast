@@ -20,7 +20,7 @@ from pyracast.notifications.preparation import compose
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.trash import trash_region
 from tests.support.domain import System
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, issue, prepared_message
 from tests.support.method_email import local_mail as local_mail

@@ -1,5 +1,4 @@
 import json
-import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -35,9 +34,7 @@ from pyracast.forecasts.models import (
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import QUEUES
-from pyracast.plants.calibration_runs import requeue_run, start_run
-from pyracast.plants.models import CalibrationError, CalibrationRun, Plant, PlantConfiguration
-from pyracast.plants.training import LEASE_DURATION as LEASE
+from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from tests.support.budgets import assert_scale_invariant, captured_statements
 from tests.support.command_output import process_streams
@@ -48,8 +45,6 @@ from tests.support.plant_operations import make_plant
 from tests.support.rabbitmq import install_fake_rabbitmq
 
 pytestmark = pytest.mark.django_db(transaction=True)
-LAG = timedelta(minutes=5)
-BEFORE = timedelta(microseconds=1)
 COMMAND = "pyracast.orchestration.management.commands.check_delivery_health"
 
 
@@ -80,162 +75,6 @@ def healthy_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     system, plant = make_plant(monkeypatch)
     dispatched()
     return system, plant
-
-
-def calibration(system: ProviderSystem, plant: Plant, **fields: Any) -> CalibrationRun:
-    recent_forecast(system)
-    run = CalibrationRun.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=NOW - timedelta(days=1),
-        **fields,
-    )
-    return run
-
-
-CALIBRATION_KEYS = (
-    "queued_calibrations",
-    "running_calibrations",
-    "overdue_calibrations",
-    "interrupted_calibrations",
-    "failed_calibrations",
-)
-
-
-def calibration_counts(report: dict[str, Any]) -> tuple[int, ...]:
-    return tuple(report[key] for key in CALIBRATION_KEYS)
-
-
-def test_a_waiting_calibration_is_queued_until_it_waits_longer_than_the_lag(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = healthy_plant(monkeypatch)
-    system = with_provider_site(system)
-    run = calibration(system, plant)
-    CalibrationRun.objects.filter(pk=run.pk).update(created_at=NOW - LAG)
-    report, failed = printed(monkeypatch)
-    assert calibration_counts(report) == (1, 0, 0, 0, 0)
-    assert failed is False
-
-    CalibrationRun.objects.filter(pk=run.pk).update(created_at=NOW - LAG - BEFORE)
-    report, failed = printed(monkeypatch)
-    assert calibration_counts(report) == (1, 0, 1, 0, 0)
-    assert failed is True
-
-    CalibrationRun.objects.filter(pk=run.pk).update(attempts=1, available_at=NOW - LAG)
-    report, failed = printed(monkeypatch)
-    assert calibration_counts(report) == (1, 0, 0, 0, 0)
-    assert failed is False
-
-
-@pytest.mark.parametrize(
-    ("created_at", "cutoff_at", "overdue"),
-    [
-        pytest.param(NOW - LAG - LEASE, NOW - LAG, 0, id="cutoff-ahead-a-lag-ago"),
-        pytest.param(NOW - LAG - LEASE, NOW - LAG - BEFORE, 1, id="cutoff-ahead-past-the-lag"),
-        pytest.param(NOW - BEFORE, NOW + LEASE, 0, id="cutoff-ahead-of-the-check"),
-        pytest.param(NOW - LAG - LEASE, NOW + timedelta(days=1), 0, id="far-cutoff-a-lease"),
-        pytest.param(
-            NOW - LAG - LEASE - BEFORE, NOW + timedelta(days=1), 1, id="far-cutoff-past-a-lease"
-        ),
-        pytest.param(NOW - LAG, NOW - timedelta(days=1), 0, id="cutoff-behind-a-lag-ago"),
-        pytest.param(NOW - LAG - BEFORE, NOW - timedelta(days=1), 1, id="cutoff-behind-past"),
-        pytest.param(NOW + timedelta(hours=1), NOW + timedelta(hours=1), 0, id="created-ahead"),
-    ],
-)
-def test_a_calibration_waiting_for_its_cutoff_is_overdue_a_lag_after_the_claim_may_take_it(
-    monkeypatch: pytest.MonkeyPatch, created_at: datetime, cutoff_at: datetime, overdue: int
-) -> None:
-    system, plant = healthy_plant(monkeypatch)
-    system = with_provider_site(system)
-    run = calibration(system, plant)
-    CalibrationRun.objects.filter(pk=run.pk).update(created_at=created_at, cutoff_at=cutoff_at)
-
-    report, failed = printed(monkeypatch)
-
-    assert calibration_counts(report) == (1, 0, overdue, 0, 0)
-    assert failed is bool(overdue)
-
-
-@pytest.mark.parametrize(
-    ("requeued_at", "overdue"),
-    [
-        pytest.param(NOW - LAG, 0, id="a-lag-ago"),
-        pytest.param(NOW - LAG - BEFORE, 1, id="past-the-lag"),
-    ],
-)
-def test_a_requeued_calibration_is_overdue_a_lag_after_it_was_requeued(
-    monkeypatch: pytest.MonkeyPatch, requeued_at: datetime, overdue: int
-) -> None:
-    system, plant = healthy_plant(monkeypatch)
-    system = with_provider_site(system)
-    run = calibration(system, plant)
-    started = NOW - timedelta(days=1)
-    start_run(run, started, LEASE)
-    requeue_run(run, CalibrationError.INVALID_CALIBRATION_DATA, requeued_at)
-    CalibrationRun.objects.filter(pk=run.pk).update(created_at=started)
-
-    report, failed = printed(monkeypatch)
-
-    assert CalibrationRun.objects.filter(
-        pk=run.pk, status="pending", attempts=1, available_at=requeued_at
-    ).exists()
-    assert calibration_counts(report) == (1, 0, overdue, 0, 0)
-    assert failed is bool(overdue)
-
-
-def test_a_running_calibration_is_interrupted_once_its_lease_has_ended(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = healthy_plant(monkeypatch)
-    system = with_provider_site(system)
-    run = calibration(
-        system,
-        plant,
-        status="running",
-        attempts=1,
-        lease_token=uuid.uuid4(),
-        lease_expires_at=NOW + BEFORE,
-    )
-    report, failed = printed(monkeypatch)
-    assert calibration_counts(report) == (0, 1, 0, 0, 0)
-    assert failed is False
-
-    CalibrationRun.objects.filter(pk=run.pk).update(lease_expires_at=NOW)
-    report, failed = printed(monkeypatch)
-    assert calibration_counts(report) == (0, 0, 0, 1, 0)
-    assert failed is True
-
-    Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
-    report, _ = printed(monkeypatch)
-    assert calibration_counts(report) == (0, 0, 0, 0, 0)
-
-
-def test_a_failed_calibration_counts_for_one_day_after_it_ended(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = healthy_plant(monkeypatch)
-    system = with_provider_site(system)
-    run = calibration(
-        system,
-        plant,
-        status="failed",
-        attempts=3,
-        last_error="attempt_limit",
-        completed_at=NOW - timedelta(days=1),
-    )
-    report, failed = printed(monkeypatch)
-    assert calibration_counts(report) == (0, 0, 0, 0, 1)
-    assert failed is True
-
-    CalibrationRun.objects.filter(pk=run.pk).update(completed_at=NOW - timedelta(days=1) - BEFORE)
-    report, failed = printed(monkeypatch)
-    assert calibration_counts(report) == (0, 0, 0, 0, 0)
-    assert failed is False
 
 
 def attempts(
@@ -323,8 +162,6 @@ def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_n
         {
             "default": (3, 1),
             "default.XQ": (0, 0),
-            "calibration": (0, 0),
-            "calibration.XQ": (2, 0),
             "notifications": (1, 1),
             "notifications.XQ": (0, 0),
             "epias": (0, 1),
@@ -332,7 +169,7 @@ def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_n
             "method": (2, 1),
             "method.XQ": (0, 0),
             "retrospective": (0, 0),
-            "retrospective.XQ": (0, 0),
+            "retrospective.XQ": (2, 0),
             "outages": (4, 1),
             "outages.XQ": (1, 0),
         }
@@ -347,11 +184,10 @@ def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_n
         "reachable": True,
         "queues": {
             "default": {"messages": 3, "consumers": 1, "dead_letters": 0, **declared},
-            "calibration": {"messages": 0, "consumers": 0, "dead_letters": 2, **declared},
             "notifications": {"messages": 1, "consumers": 1, "dead_letters": 0, **declared},
             "epias": {"messages": 0, "consumers": 1, "dead_letters": 5, **declared},
             "method": {"messages": 2, "consumers": 1, "dead_letters": 0, **declared},
-            "retrospective": {"messages": 0, "consumers": 0, "dead_letters": 0, **declared},
+            "retrospective": {"messages": 0, "consumers": 0, "dead_letters": 2, **declared},
             "outages": {"messages": 4, "consumers": 1, "dead_letters": 1, **declared},
         },
     }
@@ -366,7 +202,9 @@ def test_a_queue_holding_messages_without_a_consumer_turns_the_report_unhealthy(
     make_system(approved=True)
     dispatched()
     counts = {queue: (0, 1) for queue in QUEUES} | {xq_name(queue): (0, 0) for queue in QUEUES}
-    channel = Channel(counts | {"method": (2, 0), "calibration": (0, 0), xq_name("epias"): (5, 0)})
+    channel = Channel(
+        counts | {"method": (2, 0), "retrospective": (0, 0), xq_name("epias"): (5, 0)}
+    )
     broker = Broker(channel)
 
     report, failed = printed(monkeypatch, broker=lambda: cast(RabbitmqBroker, broker))

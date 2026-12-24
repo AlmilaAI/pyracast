@@ -627,7 +627,6 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
         assert filtered.context["show_production_imports"] is True
         assert filtered.context["show_collections"] is False
         assert filtered.context["show_metering"] is False
-        assert filtered.context["show_calibrations"] is False
         assert filtered.context["show_deliveries"] is False
         rows = filtered.context["production_imports"]
         assert [row["id"] for row in rows] == [failed.pk]

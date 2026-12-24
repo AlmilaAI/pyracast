@@ -101,14 +101,6 @@ BACK_EDGES: dict[tuple[str, str], str] = {
         "forecasts.historical_import",
         "plants.models",
     ): "an import checks the configurations of the plants it feeds",
-    (
-        "forecasts.historical_import",
-        "plants.preparation",
-    ): "an import prepares calibrations of its plants",
-    (
-        "forecasts.snapshot_restore",
-        "plants.preparation",
-    ): "a restore prepares calibrations of its plants",
     ("plants.incident_forecasts", "incidents.evidence"): "plant analytics read incidents",
     ("plants.incident_policy", "incidents.evidence"): "plant analytics read incidents",
     (
@@ -139,15 +131,10 @@ FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
         "notifications.recipients",
     ): "member removal and administrator change call notifications explicitly",
     ("forecasts.actuals", "forecasts.history"): "breaks an import cycle",
-    (
-        "forecasts.historical_import",
-        "plants.preparation",
-    ): "an import prepares calibrations of its plants",
-    ("metering.jobs", "plants.preparation"): "breaks an import cycle",
+    ("metering.jobs", "plants.stop_checks"): "breaks an import cycle",
     ("metering.operations", "metering.scheduler"): "breaks an import cycle",
     ("plants.operations", "metering.models"): "plant configuration schedules metering",
     ("plants.operations", "metering.scheduler"): "plant configuration schedules metering",
-    ("plants.preparation", "plants.automation"): "plant analytics read metering",
     ("trash", "change_requests.models"): "a purge removes change requests",
 }
 

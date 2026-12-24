@@ -1,37 +1,25 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from threading import Barrier
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import close_old_connections, connection
 
-from pyracast.accounts.authorization import Member
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.actuals import select_archived_actual_source
-from pyracast.forecasts.coverage import history_day_complete
 from pyracast.forecasts.historical_upload import (
     import_historical_upload,
     parse_historical_upload,
     preview_historical_upload,
 )
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, HistoricalReferenceImport
-from pyracast.local_time import local_day_bounds
-from pyracast.plants.calibration_data import build_calibration_dataset
-from pyracast.plants.capacity import Values
-from pyracast.plants.models import CalibrationRun, Plant
-from pyracast.plants.numerics import evaluate_samples, fit_calibration
-from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.production_changes import ObservationInput
+from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditEvent
 from tests.support.domain import NOW, ProviderSystem
 from tests.support.historical_reference_import import system_for_import
-from tests.support.production_files import enter_observations
 
 
 def row(**updates: Any) -> dict[str, Any]:
@@ -438,90 +426,6 @@ def test_authorization_confirmation_current_configuration_and_binding_are_rechec
     )
     with pytest.raises(ValidationError, match="has not been validated"):
         upload(system)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = system_for_import(monkeypatch)
-    plant = create_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(production_start=date(2026, 11, 1), name="Hourly reference"),
-        Values(1, 1, date(2026, 11, 1)),
-    )
-    configuration = plant.current_configuration
-    assert configuration is not None
-    start, _ = local_day_bounds(date(2026, 11, 1), system.binding.timezone)
-    starts = [start + timedelta(hours=hour) for hour in range(7 * 24)]
-    record = upload(
-        system,
-        document(
-            [
-                {
-                    "period_end": (instant + timedelta(hours=1)).isoformat(),
-                    "period": "PT60M",
-                    "pv_power_rooftop": 0.4,
-                }
-                for instant in starts
-            ]
-        ),
-    )
-    snapshots = list(ForecastSnapshot.objects.filter(job__reference_import=record))
-    assert len(snapshots) == 7
-    for snapshot in snapshots:
-        assert len(snapshot.normalized_intervals) == 24
-        assert history_day_complete(snapshot, snapshot.job.target_date, system.binding.timezone)
-        source = select_archived_actual_source(system.binding, snapshot.job.target_date, NOW)
-        assert source is not None
-        assert source.snapshot.pk == snapshot.pk
-        assert source.composition is None
-        assert all(
-            datetime.fromisoformat(interval["end"]) - datetime.fromisoformat(interval["start"])
-            == timedelta(hours=1)
-            for interval in source.intervals
-        )
-    enter_observations(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        configuration_id=configuration.pk,
-        unit="MWh",
-        observations=[
-            ObservationInput(instant, instant + timedelta(hours=1), Decimal("0.32"))
-            for instant in starts
-        ],
-    )
-    dataset = build_calibration_dataset(CalibrationRun.objects.get(plant=plant), configuration)
-    assert len(dataset.samples) == 168
-    assert all(
-        len(sample.intervals) == 1
-        and sample.intervals[0].start == sample.start
-        and sample.intervals[0].end == sample.end
-        and sample.intervals[0].power_mw == 0.4
-        for sample in dataset.samples
-    )
-    evaluated = evaluate_samples(dataset.samples, timezone=system.binding.timezone, limit_mw=None)
-    assert evaluated["valid_days"] == 7
-    errors = cast(list[dict[str, object]], evaluated["day_errors"])
-    for day in errors:
-        assert day["predicted_energy_mwh"] == pytest.approx(9.6)
-        assert day["measured_energy_mwh"] == pytest.approx(7.68)
-        assert day["error_mwh"] == pytest.approx(1.92)
-    fitted = fit_calibration(
-        dataset.samples,
-        timezone=system.binding.timezone,
-        normalization_mw=1,
-        limit_mw=None,
-        required_windows=dataset.required_windows,
-    )
-    assert fitted.status == "ready"
-    assert fitted.factor is not None
-    assert 0.8 < fitted.factor < 0.81
-    assert fitted.report["valid_days"] == 7
 
 
 @pytest.mark.django_db(transaction=True)

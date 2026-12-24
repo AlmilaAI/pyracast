@@ -822,37 +822,6 @@ CASES: dict[str, Case] = {
         "Santralin teknik bilgileri değişti. Sayfay\u0131 yenileyip tekrar deneyin.",
         domain("DomainError", "configuration_changed"),
     ),
-    "production_source_changed": Case(
-        400,
-        "The source of the actual production changed after this calibration was calculated. "
-        "Calculate a new calibration.",
-        "Bu kalibrasyon hesapland\u0131ktan sonra gerçekleşen üretimin kaynağ\u0131 değişti. Yeni "
-        "kalibrasyon hesaplay\u0131n.",
-        domain("DomainError", "production_source_changed"),
-    ),
-    "outage_history_changed": Case(
-        400,
-        "Outages in its period changed after this calibration was calculated. Calculate a new "
-        "calibration.",
-        "Bu kalibrasyon hesapland\u0131ktan sonra dönemindeki kesinti kay\u0131tlar\u0131 "
-        "değişti. Yeni kalibrasyon hesaplay\u0131n.",
-        domain("DomainError", "outage_history_changed"),
-    ),
-    "incumbent_changed": Case(
-        400,
-        "The calibration in use changed after this one was calculated. Calculate a new "
-        "calibration.",
-        "Bu kalibrasyon hesapland\u0131ktan sonra kullan\u0131mdaki kalibrasyon değişti. Yeni "
-        "kalibrasyon hesaplay\u0131n.",
-        domain("DomainError", "incumbent_changed"),
-    ),
-    "calibration_not_activatable": Case(
-        400,
-        "Only a calculated calibration that was checked on test days can be used.",
-        "Yaln\u0131zca hesaplanm\u0131ş ve test günlerinde denenmiş bir kalibrasyon "
-        "kullan\u0131labilir.",
-        domain("DomainError", "calibration_not_activatable"),
-    ),
     "review_reason_required": Case(
         400,
         "Enter the reason the customer will read.",

@@ -22,10 +22,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import capacity_rows, current_capacity
-from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
-from pyracast.plants.transfer import transfer_model
-from tests.support.domain import with_provider_site
 from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.method_issues import HISTORY_FROM, fake_version
 from tests.support.morning import (
@@ -42,7 +39,6 @@ from tests.support.morning import (
 from tests.support.morning import morning as morning
 from tests.support.notifications import attached_sheet
 from tests.support.open_blend import fixed_weather_inputs
-from tests.support.plant_operations import snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -157,7 +153,7 @@ def _sent_email(when: datetime, region_id: int) -> dict[str, Any]:
 
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
-def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
+def test_live_tracker_morning_issue_email_and_shadow_stay_unchanged(
     morning: Morning,
 ) -> None:
     configuration = morning.plant.current_configuration
@@ -223,28 +219,6 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
     morning.cycle(email_at)
     email = _sent_email(email_at, morning.system.region.pk)
 
-    provider = with_provider_site(morning.system)
-    configuration.binding = provider.binding
-    snapshot = snapshot_for(provider, TOMORROW, collected_at=REFERENCE)
-    model_version = transfer_model(configuration, None, rows)
-    reference_payload = json.loads(
-        json.dumps(
-            forecast_payload(
-                configuration,
-                snapshot,
-                None,
-                TOMORROW,
-                60,
-                model_version=model_version,
-                rows=rows,
-            ),
-            cls=DjangoJSONEncoder,
-        )
-    )
-    reference_payload["configuration"]["id"] = 1
-    reference_payload["provenance"]["snapshot_id"] = 1
-    reference_payload["provenance"]["binding_id"] = 1
-
     record = {
         "digests": {
             key: prepared.manifest[key]
@@ -252,7 +226,6 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
         },
         "issues": [_normalized_issue(row, weather_ranks) for row in issued_rows],
         "email": email,
-        "reference_payload": reference_payload,
     }
     actual = (
         json.dumps(record, cls=DjangoJSONEncoder, ensure_ascii=False, sort_keys=True, indent=2)

@@ -8,35 +8,15 @@ from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.errors import UNEXPECTED
-from pyracast.forecasts.capacity_normalization import normalization_provenance
-from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.forecasts.sources import snapshot_row, snapshot_rows
-from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import (
     Row,
-    covering,
-    in_force,
-    local_day,
 )
 from pyracast.plants.intervals import FORECAST_INTERVAL_MINUTES
 from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
-    CalibrationStatus,
     Plant,
     PlantConfiguration,
 )
-from pyracast.plants.numerics import PowerInterval, forecast
-from pyracast.plants.transfer import (
-    calibration_matches_transfer,
-    reference_power_mw,
-    tracking_modeled,
-)
 from pyracast.solar import (
-    Daylight,
-    TimeWindows,
-    daylight_energy_windows,
-    daylight_window,
     forecast_cutoff,
 )
 
@@ -72,121 +52,6 @@ def power_ceiling_mw(configuration: MeterPoint, capacity: Row) -> float:
     return min(capacity.dc_capacity_mw, limit) if limit is not None else capacity.dc_capacity_mw
 
 
-def power_intervals(
-    snapshot: ForecastSnapshot,
-    configuration: PlantConfiguration,
-    *,
-    model_version: str,
-    rows: tuple[Row, ...],
-    source_intervals: tuple[dict[str, Any], ...] | None = None,
-) -> tuple[PowerInterval, ...]:
-    result = []
-    binding = configuration.binding
-    if binding is None or not isfinite(binding.capacity_kw) or binding.capacity_kw <= 0:
-        raise ValueError("Invalid reference capacity")
-    for row in snapshot_rows(snapshot) if source_intervals is None else source_intervals:
-        with snapshot_row(row, snapshot.pk):
-            begin, stop, power = _source_row(row)
-        installed = in_force(rows, local_day(begin, configuration.timezone))
-        result.append(
-            PowerInterval(
-                begin,
-                stop,
-                None
-                if power is None or installed is None
-                else reference_power_mw(
-                    configuration,
-                    begin,
-                    stop,
-                    power,
-                    model_version=model_version,
-                    dc_capacity_mw=installed.dc_capacity_mw,
-                    rows=rows,
-                ),
-            )
-        )
-    return tuple(result)
-
-
-def _source_row(row: object) -> tuple[datetime, datetime, float | None]:
-    if not isinstance(row, dict):
-        raise TypeError("A source interval is not an object.")
-    start, end, power = row.get("start"), row.get("end"), row.get("power_kw")
-    if not isinstance(start, str) or not isinstance(end, str):
-        raise ValueError("Invalid source interval timestamps")
-    if power is not None and (
-        isinstance(power, bool)
-        or not isinstance(power, int | float)
-        or not isfinite(power)
-        or power < 0
-    ):
-        raise ValueError("Invalid source power")
-    for key in ("original_start", "original_end"):
-        datetime.fromisoformat(row.get(key, start))
-    return datetime.fromisoformat(start), datetime.fromisoformat(end), power
-
-
-def _fits(
-    run: CalibrationRun,
-    configuration: PlantConfiguration,
-    as_of: datetime,
-    rows: tuple[Row, ...],
-) -> bool:
-    return (
-        run.configuration_id == configuration.pk
-        and run.binding_id == configuration.binding_id
-        and run.plant_id == configuration.plant_id
-        and run.status == CalibrationStatus.READY
-        and run.factor is not None
-        and run.completed_at is not None
-        and run.completed_at <= as_of
-        and run.cutoff_at <= as_of
-        and run.created_at <= as_of
-        and calibration_matches_transfer(run, configuration, rows)
-    )
-
-
-def calibration_at(
-    configuration: PlantConfiguration,
-    as_of: datetime,
-    *,
-    rows: tuple[Row, ...],
-) -> CalibrationRun | None:
-    activation = (
-        CalibrationActivation.objects.select_related(
-            "calibration__binding", "calibration__configuration"
-        )
-        .filter(configuration=configuration, created_at__lte=as_of)
-        .order_by("-created_at", "-pk")
-        .first()
-    )
-    if activation is None or activation.calibration is None:
-        return None
-    run = activation.calibration
-    return run if _fits(run, configuration, as_of, rows) else None
-
-
-def forecast_daylight(
-    configuration: PlantConfiguration,
-    target_date: date,
-    source_intervals: list[dict[str, Any]] | tuple[dict[str, Any], ...],
-) -> tuple[Daylight, TimeWindows]:
-    daylight = daylight_window(
-        target_date, configuration.timezone, configuration.latitude, configuration.longitude
-    )
-    windows = daylight_energy_windows(
-        daylight,
-        (
-            (
-                datetime.fromisoformat(row.get("original_start", row["start"])),
-                datetime.fromisoformat(row.get("original_end", row["end"])),
-            )
-            for row in source_intervals
-        ),
-    )
-    return daylight, windows
-
-
 def configuration_payload(configuration: PlantConfiguration, capacity: Row) -> dict[str, object]:
     return {
         "id": configuration.pk,
@@ -196,71 +61,6 @@ def configuration_payload(configuration: PlantConfiguration, capacity: Row) -> d
         "export_limit_mw": capacity.export_limit_mw,
         "measurement_basis": configuration.measurement_basis,
     }
-
-
-def forecast_payload(
-    configuration: PlantConfiguration,
-    snapshot: ForecastSnapshot,
-    calibration: CalibrationRun | None,
-    target_date: date,
-    resolution_minutes: int,
-    *,
-    model_version: str,
-    rows: tuple[Row, ...],
-) -> dict[str, object]:
-    capacity = covering(rows, target_date)
-    limit = power_limit(configuration, capacity)
-    start, end = local_day_bounds(target_date, configuration.timezone)
-    selected = snapshot_rows(snapshot)
-    intervals = power_intervals(
-        snapshot, configuration, model_version=model_version, source_intervals=selected, rows=rows
-    )
-    daylight, energy_windows = forecast_daylight(configuration, target_date, selected)
-    result = forecast(
-        intervals,
-        start=start,
-        end=end,
-        resolution_minutes=resolution_minutes,
-        limit_mw=limit,
-        factor=calibration.factor
-        if calibration is not None and calibration.factor is not None
-        else 1,
-        daylight=daylight,
-        energy_windows=energy_windows,
-    )
-    flags = list(result["quality_flags"]) if isinstance(result["quality_flags"], list) else []
-    result["model_version"] = model_version
-    flags.extend(
-        (
-            "unvalidated_reference_transfer",
-            "assumed_tracker_geometry"
-            if tracking_modeled(configuration, rows)
-            else "geometry_not_modeled",
-        )
-    )
-    if calibration is None:
-        flags.append("uncalibrated")
-    elif calibration.result.get("provisional_production"):
-        flags.append("provisional_production_calibration")
-    if limit is None:
-        flags.append("output_limit_unknown")
-    result["quality_flags"] = flags
-    result["configuration"] = configuration_payload(configuration, capacity)
-    result["provenance"] = {
-        "selection_policy": "single-snapshot-forecast-projection-v1",
-        "snapshot_id": snapshot.pk,
-        "binding_id": configuration.binding_id,
-        "capacity_normalization": normalization_provenance(snapshot),
-        "source_kind": snapshot.source_kind,
-        "collected_at": snapshot.collected_at.isoformat(),
-        "lead_hours": (start - snapshot.collected_at).total_seconds() / 3600,
-        "issued_at": snapshot.issued_at.isoformat() if snapshot.issued_at else None,
-        "calibration_id": calibration.pk if calibration else None,
-        "calibration_assessment": calibration.assessment if calibration else "uncalibrated",
-        "calibration_cutoff_at": calibration.cutoff_at.isoformat() if calibration else None,
-        "calibration_dataset_sha256": calibration.dataset_sha256 if calibration else None,
-    }
-    return result
 
 
 def require_resolution(resolution_minutes: int) -> None:

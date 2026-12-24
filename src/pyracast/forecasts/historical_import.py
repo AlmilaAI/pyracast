@@ -141,9 +141,6 @@ def archive_reference(
                 action=AuditAction.HISTORICAL_REFERENCE_IMPORTED,
                 revision=region.revision,
             )
-            from pyracast.plants.preparation import request_region_preparation
-
-            request_region_preparation(region.pk)
     except IntegrityError:
         existing = HistoricalReferenceImport.objects.filter(
             binding=binding, content_sha256=power.sha256

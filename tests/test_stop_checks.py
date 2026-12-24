@@ -47,9 +47,8 @@ from pyracast.plants.capacity import (
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.preparation import readings_changed
 from pyracast.plants.production_changes import ProductionChange
-from pyracast.plants.stop_checks import open_stop_check_due
+from pyracast.plants.stop_checks import open_stop_check_due, readings_arrived
 from pyracast.trash import trash_region
 from tests.support.domain import make_system
 from tests.support.meter_periods import job_for, snapshot_of
@@ -318,7 +317,7 @@ def test_a_standstill_the_meter_republished_as_production_ends_nothing(
         job = job_for(connection, configuration, "realtime_generation", TUESDAY, at)
         values: list[str | None] = [energy if 9 <= hour < 16 else "0" for hour in range(24)]
         snapshot_of(job, TUESDAY, at, readings=hourly_readings(values, TUESDAY))
-    readings_changed(site.plant.pk, site.at(TUESDAY, 0))
+    readings_arrived(site.plant.pk, site.at(TUESDAY, 0), timezone.now())
     row.refresh_from_db()
     assert row.ends_at == (site.at(TUESDAY, 9) if ends else None)
 

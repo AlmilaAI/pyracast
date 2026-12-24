@@ -28,7 +28,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.publication import PUBLICATION
 from pyracast.plants.regime import InitialRegime, check_initial_regime, record_regime_evidence
 from pyracast.providers import FixtureProvider
 from pyracast.regions.audit import record_audit
@@ -131,7 +130,7 @@ def run_demo(actor: User, *, regime: InitialRegime | None = None) -> str:
     if job is None:
         raise CommandError("The demo plant has no provider forecast job.")
     if job.status != "succeeded" and not collect(
-        job.pk, FixtureProvider(), calculate, timezone.now(), hooks=PUBLICATION
+        job.pk, FixtureProvider(), calculate, timezone.now()
     ):
         job.refresh_from_db()
         if job.status != "succeeded":

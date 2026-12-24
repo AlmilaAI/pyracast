@@ -12,7 +12,6 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import (
-    CalibrationRun,
     ForecastSeries,
     Plant,
     ProductionObservation,
@@ -22,11 +21,15 @@ from tests.support.domain import NOW, ProviderSystem, System, with_provider_site
 from tests.support.invariants import stored_again
 from tests.support.performance_history import (
     ProviderReads,
-    activated_calibration,
     estimated_actuals,
     with_provider_archive,
 )
-from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
+from tests.support.plant_operations import (
+    make_plant,
+    publish_snapshot,
+    snapshot_for,
+    stored_calibration,
+)
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -148,28 +151,7 @@ def _other_answers(read: SeriesReads) -> dict[str, bytes]:
 
 
 def _seed_archives(read: ProviderReads) -> None:
-    configuration = read.plant.current_configuration
-    assert configuration is not None
-    active = activated_calibration(
-        read.system, configuration, 0.8, local_day(-30), NOW - timedelta(days=10)
-    )
-    CalibrationRun.objects.create(
-        plant=read.plant,
-        configuration=configuration,
-        binding=read.system.binding,
-        requested_by=read.system.member,
-        window_start=local_day(-20),
-        window_end=local_day(-14),
-        cutoff_at=NOW,
-        completed_at=NOW,
-        status="ready",
-        factor=0.9,
-    )
-    Plant.objects.filter(pk=read.plant.pk).update(
-        automatic_calibration_enabled=True,
-        automatic_calibration_enabled_by=active.requested_by,
-        next_calibration_check_at=NOW + timedelta(days=1),
-    )
+    stored_calibration(read.system, read.plant)
     _store_legacy_forecasts(read.system, read.plant)
     for hour, status in enumerate((CollectionJobStatus.PENDING, CollectionJobStatus.FAILED), 1):
         scheduled = NOW + timedelta(hours=hour)
