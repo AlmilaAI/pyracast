@@ -355,7 +355,7 @@
         "enableForecastEmailsForThisPlant": "Send forecast email for this plant",
         "recentDeliveries": "Forecast email history",
         "noDeliveriesYet": "No forecast emails yet.",
-        "sendTime": "Every day at {time}; again if the forecast changes.",
+        "sendTime": "Every day around {time}, at the latest 10:00; again if the forecast changes.",
         "recipientLimitExceeded": "Sending is paused: more than {limit, number} recipients. Remove addresses or turn off All members.",
         "chooseAtMost": "Choose at most {limit, number} recipients.",
         "emailAddress": "Email address {index, number}",

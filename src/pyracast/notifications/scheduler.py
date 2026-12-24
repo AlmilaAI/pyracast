@@ -29,7 +29,7 @@ from pyracast.notifications.reminder_slot import (
     slot_days,
 )
 from pyracast.notifications.report_data import report_plant
-from pyracast.notifications.send_window import PREPARATION_GRACE, regular_slot, slot_closed
+from pyracast.notifications.send_window import regular_deadline, regular_slot, slot_closed
 from pyracast.notifications.update_schedule import enqueue_updates
 from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
@@ -173,7 +173,7 @@ def _create_slot(
             scheduled_for=slot,
             language=current.language,
             region_revision=revision,
-            preparation_deadline=slot + PREPARATION_GRACE,
+            preparation_deadline=regular_deadline(slot),
             available_at=now,
             status=NotificationDeliveryStatus.SKIPPED
             if reason or closed
@@ -248,7 +248,7 @@ def _record_restored(
         scheduled_for=slot,
         language=schedule.language,
         region_revision=revision,
-        preparation_deadline=slot + PREPARATION_GRACE,
+        preparation_deadline=regular_deadline(slot),
         available_at=now,
         status=NotificationDeliveryStatus.SKIPPED,
         last_error=NotificationDeliveryError.RESTORED,

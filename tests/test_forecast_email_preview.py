@@ -268,7 +268,7 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
         call_command("preview_forecast_email", *args, stdout=output)
         assert "update is still pending" in output.getvalue()
         output = StringIO()
-        monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
+        monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=28))
         call_command("preview_forecast_email", *args, stdout=output)
         assert "update is still pending" not in output.getvalue()
     assert console.getvalue().count(f"To: {ADDRESS}\n") == 2
