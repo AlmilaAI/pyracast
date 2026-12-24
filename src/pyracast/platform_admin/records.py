@@ -221,7 +221,6 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
         "available_at",
         "attempts",
         "region_revision",
-        "snapshot",
         "preparation_deadline",
         "transmit_started_at",
         "sent_at",
@@ -292,6 +291,7 @@ class AuditEventAdmin(ReadOnlyAdmin):
     list_display = ("created_at", "action", "region", "actor", "revision")
     list_filter = ("action", region_filter("region"))
     list_select_related = ("region", "actor")
+    exclude = ("provider_account",)
     search_fields = ("region__name",)
     date_hierarchy = "created_at"
     ordering = ("-created_at", "-pk")

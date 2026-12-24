@@ -146,9 +146,11 @@ def test_the_record_browser_leaves_out_every_record_of_a_trashed_plant(
         assert (page.status_code, page["Location"]) == (302, "/admin/")
 
 
-def test_the_record_browser_keeps_provider_account_events(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_record_browser_keeps_provider_account_events_without_the_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     system = make_plant_with_provider_rows(monkeypatch)[0]
-    AuditEvent.objects.create(
+    stored = AuditEvent.objects.create(
         actor=system.admin,
         provider_account=system.account,
         action=AuditAction.PROVIDER_ACCOUNT_CREATED,
@@ -161,6 +163,9 @@ def test_the_record_browser_keeps_provider_account_events(monkeypatch: pytest.Mo
     events = client.get("/admin/regions/auditevent/").context["cl"].result_list
 
     assert [event.provider_account_id for event in events] != []
+    detail = client.get(reverse("admin:regions_auditevent_change", args=(stored.pk,)))
+    assert detail.status_code == 200
+    assert "field-provider_account" not in detail.content.decode()
 
 
 def test_support_visits_show_their_workspace_and_accessed_data_read_only() -> None:

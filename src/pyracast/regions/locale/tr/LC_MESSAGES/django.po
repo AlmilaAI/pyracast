@@ -4000,9 +4000,6 @@ msgstr "İncele ve kur"
 msgid "Review and set up %(name)s"
 msgstr "%(name)s için inceleme ve kurulum"
 
-msgid "Review and set up provider"
-msgstr "Sağlayıcıyı incele ve kur"
-
 msgid "Review confirmed grid-cell and elevation changes by weather series."
 msgstr ""
 "Hava serilerine göre doğrulanan ızgara hücresi ve rakım değişikliklerini "
