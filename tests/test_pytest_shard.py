@@ -10,9 +10,10 @@ from collections import Counter
 from collections.abc import Mapping
 from fractions import Fraction
 from html import unescape
+from importlib import import_module
 from itertools import chain
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import Mock
 
 import pytest
@@ -34,6 +35,7 @@ from scripts.pytest_shard import (
     run_identity,
     selected_seconds,
     shared_out,
+    suite_modules,
     validate_shards,
 )
 from tests.support.workflows import ci_jobs
@@ -90,7 +92,7 @@ def controller_config(root: Path, manager: pytest.PytestPluginManager) -> Mock:
         spec=pytest.Config,
         pluginmanager=manager,
         rootpath=root,
-        getini=Mock(return_value=[]),
+        getini=Mock(side_effect={"testpaths": [], "python_files": ["test_*.py"]}.__getitem__),
         hook=Mock(),
     )
 
@@ -187,7 +189,7 @@ def test_tracked_durations_weigh_modules_and_their_slow_tests() -> None:
     assert all(type(seconds) in {int, float} for seconds in durations.values())
 
 
-def test_shard_inventory_excludes_browser_modules(tmp_path: Path) -> None:
+def test_shard_inventory_takes_every_test_file_but_the_browser_scenarios(tmp_path: Path) -> None:
     project = Path(__file__).resolve().parents[1]
     (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = browser\n", encoding="utf-8")
     (tmp_path / "conftest.py").write_text(
@@ -197,8 +199,11 @@ def test_shard_inventory_excludes_browser_modules(tmp_path: Path) -> None:
         '            item.add_marker("browser")\n',
         encoding="utf-8",
     )
-    for name in ("alpha", "beta", "browser"):
-        (tmp_path / f"test_{name}.py").write_text("def test_example(): pass\n", encoding="utf-8")
+    for name in ("beta_test", "test_alpha", "test_browser"):
+        (tmp_path / f"{name}.py").write_text("def test_example(): pass\n", encoding="utf-8")
+    scenario = tmp_path / "tests/e2e/test_scenario.py"
+    scenario.parent.mkdir(parents=True)
+    scenario.write_text("raise RuntimeError\n", encoding="utf-8")
 
     result = subprocess.run(
         [
@@ -229,8 +234,8 @@ def test_shard_inventory_excludes_browser_modules(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     finish_shard(tmp_path)
     manifest = read_manifest(tmp_path / "manifest.json")
-    assert manifest["modules"] == ["test_alpha.py", "test_beta.py", "test_browser.py"]
-    assert manifest["collected"] == ["test_alpha.py::test_example", "test_beta.py::test_example"]
+    assert manifest["modules"] == ["beta_test.py", "test_alpha.py", "test_browser.py"]
+    assert manifest["collected"] == ["beta_test.py::test_example", "test_alpha.py::test_example"]
 
 
 def test_partition_balances_measured_modules(tmp_path: Path) -> None:
@@ -322,7 +327,7 @@ def test_a_part_imports_only_the_modules_it_runs(tmp_path: Path) -> None:
     assert run_part(tmp_path).keys() == {"test_a.py::test_only", "test_c.py::test_only"}
 
 
-def test_a_tests_time_leaves_out_the_wait_for_the_shared_database(tmp_path: Path) -> None:
+def test_a_tests_time_names_its_wait_for_the_shared_database(tmp_path: Path) -> None:
     (tmp_path / "conftest.py").write_text(
         "import time\nimport pytest\n"
         "@pytest.fixture(scope='session')\n"
@@ -333,14 +338,36 @@ def test_a_tests_time_leaves_out_the_wait_for_the_shared_database(tmp_path: Path
         "import time\ndef test_only(django_db_setup):\n    time.sleep(0.1)\n", encoding="utf-8"
     )
 
-    seconds = run_part(tmp_path)["test_first.py::test_only"]["seconds"]
+    result = run_part(tmp_path)["test_first.py::test_only"]
 
+    seconds, preparation = result["seconds"], result["shared_preparation_seconds"]
     assert isinstance(seconds, float)
-    assert 0.1 <= seconds < 1
+    assert isinstance(preparation, float)
+    assert preparation >= 1
+    assert 0.1 <= seconds - preparation < 1
 
 
+def handed_out(names: list[str], count: int) -> list[list[str]]:
+    scheduler = import_module("xdist.scheduler").WorkStealingScheduling(
+        Mock(getvalue=Mock(return_value=["popen"] * count))
+    )
+    workers = [Mock(shutting_down=False) for _ in range(count)]
+    for worker in workers:
+        scheduler.add_node(worker)
+        scheduler.add_node_collection(worker, names)
+    scheduler.schedule()
+    return [[names[index] for index in scheduler.node2pending[worker]] for worker in workers]
+
+
+@pytest.mark.parametrize(
+    ("workers", "expected"),
+    [
+        pytest.param(2, [["b1", "a2", "b2"], ["a1", "a0", "b0"]], id="even"),
+        pytest.param(4, [["a2"], ["a0"], ["b1", "b2"], ["a1", "b0"]], id="uneven"),
+    ],
+)
 def test_every_worker_starts_with_slow_tests_and_ends_with_quick_ones(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int, expected: list[list[str]]
 ) -> None:
     slow = {"test_a.py::test_1": 90.0, "test_b.py::test_1": 80.0}
     write_table(tmp_path, {"test_a.py": 4.0, "test_b.py": 2.0} | slow)
@@ -348,7 +375,7 @@ def test_every_worker_starts_with_slow_tests_and_ends_with_quick_ones(
         (tmp_path / f"test_{letter}.py").touch()
     monkeypatch.setenv("PYRACAST_TEST_SHARD_OUTPUT", str(tmp_path))
     config = controller_config(tmp_path, pytest.PytestPluginManager())
-    config.workerinput = {"workerid": "gw0", "workercount": 2}
+    config.workerinput = {"workerid": "gw0", "workercount": workers}
     selection = PartSelection("1/2", config)
     selection.units = [
         unit
@@ -364,7 +391,18 @@ def test_every_worker_starts_with_slow_tests_and_ends_with_quick_ones(
     selection.pytest_collection_modifyitems(config, items)
 
     names = [item.nodeid.removeprefix("test_").replace(".py::test_", "") for item in items]
-    assert [names[:3], names[3:]] == [["a1", "a0", "b0"], ["b1", "a2", "b2"]]
+    assert handed_out(names, workers) == expected
+
+
+def result_of(
+    state: str, seconds: float = 1.0, *, reason: str | None = None, preparation: float = 0.0
+) -> dict[str, object]:
+    return {
+        "outcome": state,
+        "reason": reason,
+        "seconds": seconds,
+        "shared_preparation_seconds": preparation,
+    }
 
 
 def write_shard(
@@ -380,7 +418,7 @@ def write_shard(
     output.mkdir(parents=True)
     measured = measured_seconds(durations or root / DURATIONS)
     modules = sorted(set(map(module_of, nodes)))
-    units = shared_out(modules, measured, count)[index - 1]
+    units = pytest_shard.shared_out(modules, measured, count)[index - 1]
     own_modules = {unit.module for unit in units}
     selected = sorted(selected_seconds(nodes, units, measured))
     manifest = {
@@ -393,11 +431,7 @@ def write_shard(
     }
     (output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (output / "results.json").write_text(
-        json.dumps(
-            {node: {"outcome": "passed", "reason": None, "seconds": 1.0} for node in selected}
-            if results is None
-            else results
-        ),
+        json.dumps(dict.fromkeys(selected, result_of("passed")) if results is None else results),
         encoding="utf-8",
     )
     data = CoverageData(basename=str(output / "coverage.dat"))
@@ -411,11 +445,27 @@ def indexed(outputs: list[Path]) -> dict[int, Path]:
     return dict(enumerate(outputs, start=1))
 
 
+def test_a_slow_test_the_sharing_forgets_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nodes = ["tests/a.py::test_quick", "tests/a.py::test_slow", "tests/b.py::test_quick"]
+    write_table(tmp_path, {"tests/a.py": 5.0, "tests/b.py": 5.0, nodes[1]: 45.0})
+
+    def forgetful(*arguments: Any) -> list[list[Unit]]:
+        return [[unit for unit in part if not unit.slow_test] for part in shared_out(*arguments)]
+
+    monkeypatch.setattr(pytest_shard, "shared_out", forgetful)
+    outputs = [write_shard(tmp_path, index, nodes) for index in (1, 2)]
+
+    with pytest.raises(ValueError, match=r"No shard ran \['tests/a\.py::test_slow'\]"):
+        validate_shards(indexed(outputs), 2, durations=tmp_path / DURATIONS, inventory=nodes)
+
+
 def test_combining_checks_each_executed_test_against_its_selection(tmp_path: Path) -> None:
     nodes = ["tests/a.py::test_first", "tests/b.py::test_second"]
     outputs = [write_shard(tmp_path, index, nodes) for index in (1, 2)]
-    passed = {"outcome": "passed", "reason": None, "seconds": 1.0}
-    skipped = {"outcome": "skipped", "reason": "environment unavailable", "seconds": 0.1}
+    passed = result_of("passed")
+    skipped = result_of("skipped", 0.1, reason="environment unavailable")
     (outputs[0] / "results.json").write_text(json.dumps({nodes[0]: passed}), encoding="utf-8")
     second = outputs[1] / "results.json"
     second.write_text(json.dumps({nodes[1]: skipped}), encoding="utf-8")
@@ -431,7 +481,7 @@ def test_combining_rejects_a_test_run_twice_or_outside_its_selection(
 ) -> None:
     nodes = ["tests/a.py::test_first", "tests/b.py::test_second"]
     outputs = [write_shard(tmp_path, index, nodes) for index in (1, 2)]
-    passed = {"outcome": "passed", "reason": None, "seconds": 1.0}
+    passed = result_of("passed")
     (outputs[0] / "results.json").write_text(json.dumps({nodes[0]: passed}), encoding="utf-8")
     results = {
         "duplicate": {nodes[0]: passed, nodes[1]: passed},
@@ -511,12 +561,11 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
     first, second = (write_shard(parts, index, nodes) for index in (1, 2))
     monkeypatch.setattr(check, "__file__", str(tmp_path / "scripts/check.py"))
     (tmp_path / "pyproject.toml").write_text("[tool.coverage.report]\nfail_under = 100\n")
-    passed = {"outcome": "passed", "reason": None}
     executed = {
-        first: {nodes[0]: passed | {"seconds": 0.1234}},
+        first: {nodes[0]: result_of("passed", 20.1234, preparation=20)},
         second: {
-            nodes[1]: {"outcome": "skipped", "reason": "fixture", "seconds": 0.2345},
-            nodes[2]: passed | {"seconds": 45},
+            nodes[1]: result_of("skipped", 0.2345, reason="fixture"),
+            nodes[2]: result_of("passed", 45),
         },
     }
     for output, results in executed.items():
@@ -678,7 +727,7 @@ def test_recorder_reports_failures_immediately_and_writes_final_outcomes(
         session=Mock(spec=pytest.Session), exitstatus=pytest.ExitCode.OK
     )
     assert read_manifest(tmp_path / "results.json") == {
-        node: {"outcome": outcome, "reason": reason, "seconds": 0.25 * len(phases)}
+        node: result_of(outcome, 0.25 * len(phases), reason=reason)
     }
 
 
@@ -1241,6 +1290,7 @@ def test_a_crash_report_is_recorded_as_a_crashed_test(
             failed=True,
             skipped=False,
             duration=0.0,
+            user_properties=[],
             longrepr=f"worker 'gw0' crashed while running '{node}'",
         )
     )
@@ -1248,9 +1298,7 @@ def test_a_crash_report_is_recorded_as_a_crashed_test(
         session=Mock(spec=pytest.Session), exitstatus=pytest.ExitCode.TESTS_FAILED
     )
 
-    assert read_manifest(tmp_path / "results.json") == {
-        node: {"outcome": "crashed", "reason": None, "seconds": 0.5}
-    }
+    assert read_manifest(tmp_path / "results.json") == {node: result_of("crashed", 0.5)}
     details = unescape(summary.read_text(encoding="utf-8"))
     assert "Failed tests (1):" in details
     assert f"- {node} [worker ended]: {WORKER_ENDED}\n" in details
@@ -1294,12 +1342,11 @@ def test_exact_multiple_of_mean_gets_exact_piece_count(tmp_path: Path) -> None:
 
 
 @pytest.fixture
-def hosted_shares() -> list[list[Unit]]:
+def hosted_shares(pytestconfig: pytest.Config) -> list[list[Unit]]:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
     assert part_count == 14
-    root = Path(__file__).resolve().parents[1]
-    modules = [path.relative_to(root).as_posix() for path in (root / "tests").rglob("test_*.py")]
-    return shared_out(sorted(modules), measured_seconds(root / DURATIONS), part_count)
+    measured = measured_seconds(pytestconfig.rootpath / DURATIONS)
+    return shared_out(suite_modules(pytestconfig), measured, part_count)
 
 
 def test_the_hosted_parts_hold_every_slice_of_every_module_exactly_once(
@@ -1311,6 +1358,7 @@ def test_the_hosted_parts_hold_every_slice_of_every_module_exactly_once(
             slices.setdefault(unit.module, []).append((unit.slot, unit.pieces))
 
     assert "tests/test_pytest_shard.py" in slices
+    assert not any(module.startswith("tests/e2e/") for module in slices)
     for module, held in slices.items():
         assert sorted(held) == [(slot, len(held)) for slot in range(len(held))], module
 
@@ -1583,10 +1631,6 @@ CLOSER_NODES = ["tests/a.py::test_first", "tests/b.py::test_second"]
 TEST_LIMIT = '[tool.pytest]\ntimeout = "360"\n'
 
 
-def result_of(state: str, seconds: float = 1.0) -> dict[str, object]:
-    return {"outcome": state, "reason": None, "seconds": seconds}
-
-
 def closer_checkout(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1790,12 +1834,13 @@ def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
     measured = {"tests/a.py": 1.0} | ({"tests/b.py": 1.0} if case == "balanced" else {})
     table.write_text(json.dumps(measured), encoding="utf-8")
     first, second = (200.0, 190.0) if case == "balanced" else (250.0, 200.0)
+    preparation = 20.0
     write_shard(
         parts,
         1,
         CLOSER_NODES,
         durations=table,
-        results={CLOSER_NODES[0]: result_of("passed", first)},
+        results={CLOSER_NODES[0]: result_of("passed", first, preparation=preparation)},
     )
     write_shard(
         parts,
@@ -1808,7 +1853,7 @@ def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
     assert close_parts(tmp_path) == (1 if case == "red" else 0)
 
     summary = step_file(tmp_path, "summary.md")
-    assert f"Part 1: {first:.0f} s" in summary
+    assert f"Part 1: {first - preparation:.0f} s" in summary
     assert f"Part 2: {second:.0f} s" in summary
     refresh = "Refresh tests/support/test-durations.json from this run's test-durations artifact."
     unbalanced = case == "unbalanced" or case in UNBOUNDED_TABLES

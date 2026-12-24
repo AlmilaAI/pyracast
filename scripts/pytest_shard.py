@@ -20,11 +20,14 @@ else:
     from ci_summary import append_summary, literal_markdown, plain_text
 
 DURATIONS = Path("tests/support/test-durations.json")
+# Browser scenarios run in their own job: the parts neither import nor weigh them.
+BROWSER_SCENARIOS = "tests/e2e"
 ARTIFACT = re.compile(r"python-part-([1-9][0-9]*)")
 # A test this slow is placed by its own time: slices of its module would be uneven.
 SLOW_TEST_SECONDS = 30
 # pytest-django sets these up one after the other for the first database test of a worker.
 SHARED_PREPARATION = ("django_db_modify_db_settings", "django_db_setup")
+SHARED_PREPARATION_SECONDS = "shared_preparation_seconds"
 TEST_PHASES = ("setup", "call", "teardown")
 WORKER_ENDED = "worker ended"
 FAILURE_PHASES = (*TEST_PHASES, WORKER_ENDED)
@@ -50,10 +53,15 @@ def module_of(name: str) -> str:
 
 def suite_modules(config: pytest.Config) -> list[str]:
     root = config.rootpath
+    browser = root / BROWSER_SCENARIOS
     return sorted(
-        path.relative_to(root).as_posix()
-        for directory in config.getini("testpaths") or ["."]
-        for path in (root / directory).rglob("test_*.py")
+        {
+            path.relative_to(root).as_posix()
+            for directory in config.getini("testpaths") or ["."]
+            for pattern in config.getini("python_files")
+            for path in (root / directory).rglob(pattern)
+            if not path.is_relative_to(browser)
+        }
     )
 
 
@@ -139,10 +147,10 @@ class PartSelection:
         self.measured = measured_seconds(config.rootpath / DURATIONS)
         self.units = shared_out(self.modules, self.measured, self.count)[self.index - 1]
         others = set(self.modules) - {unit.module for unit in self.units}
-        self.other_parts = {config.rootpath / module for module in others}
+        self.not_run_here = {config.rootpath / path for path in (BROWSER_SCENARIOS, *others)}
 
     def pytest_ignore_collect(self, collection_path: Path) -> bool | None:
-        return True if collection_path in self.other_parts else None
+        return True if collection_path in self.not_run_here else None
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(
@@ -158,9 +166,12 @@ class PartSelection:
             (item for item in items if item.nodeid in seconds),
             key=lambda item: -seconds[item.nodeid],
         )
-        # xdist hands each worker an even run of the order, so each starts slow and ends quick.
+        # xdist cuts the order into one run for each worker, the shorter runs first, so each worker
+        # starts slow and ends quick.
         workers = worker["workercount"]
-        items[:] = [item for first in range(workers) for item in slowest_first[first::workers]]
+        items[:] = [
+            item for first in reversed(range(workers)) for item in slowest_first[first::workers]
+        ]
         manifest = {
             "index": self.index,
             "count": self.count,
@@ -176,7 +187,7 @@ class PartSelection:
 
 
 class SharedPreparation:
-    """Leave out of a test's time what its worker waited for the database all its tests share."""
+    """Record how much of a test's time prepared the database that all its worker's tests share."""
 
     def __init__(self) -> None:
         self.seconds = 0.0
@@ -195,7 +206,7 @@ class SharedPreparation:
     @pytest.hookimpl(wrapper=True)
     def pytest_runtest_makereport(self) -> Generator[None, pytest.TestReport, pytest.TestReport]:
         report = yield
-        report.duration = max(0.0, report.duration - self.seconds)
+        report.user_properties.append((SHARED_PREPARATION_SECONDS, self.seconds))
         self.seconds = 0.0
         return report
 
@@ -259,6 +270,11 @@ class TestOutcome(TypedDict):
     outcome: str
     reason: str | None
     seconds: float
+    shared_preparation_seconds: float
+
+
+def own_seconds(outcome: TestOutcome) -> float:
+    return max(0.0, outcome["seconds"] - outcome["shared_preparation_seconds"])
 
 
 class ShardResults:
@@ -275,10 +291,16 @@ class ShardResults:
                 "outcome": "incomplete",
                 "reason": None,
                 "seconds": 0.0,
+                "shared_preparation_seconds": 0.0,
             }
         elif report.when == "setup":
             previous.update({"outcome": "duplicate", "reason": None})
         previous["seconds"] += report.duration
+        previous["shared_preparation_seconds"] += sum(
+            cast("float", value)
+            for name, value in report.user_properties
+            if name == SHARED_PREPARATION_SECONDS
+        )
         if previous["outcome"] == "duplicate":
             return
         if report.when not in TEST_PHASES:
@@ -403,7 +425,9 @@ def recorded_outcomes(output: Path, results: dict[str, object]) -> dict[str, Tes
     for node, result in results.items():
         if not isinstance(result, dict) or not valid_outcome(result):
             raise ValueError(f"{output.name} has an invalid outcome: {node}")
-        if not valid_seconds(result.get("seconds")):
+        if not all(
+            valid_seconds(result.get(key)) for key in ("seconds", SHARED_PREPARATION_SECONDS)
+        ):
             raise ValueError(f"{output.name} has invalid elapsed seconds: {node}")
     return cast("dict[str, TestOutcome]", results)
 
@@ -450,7 +474,7 @@ class PartEvidence:
 
     @property
     def seconds(self) -> float:
-        return sum(outcome["seconds"] for outcome in self.results.values())
+        return sum(own_seconds(outcome) for outcome in self.results.values())
 
 
 @dataclass(frozen=True)
@@ -478,7 +502,7 @@ class ShardEvidence:
     def durations(self) -> dict[str, float]:
         totals = dict.fromkeys(map(module_of, self.results), 0.0)
         for node, outcome in self.results.items():
-            seconds = outcome["seconds"]
+            seconds = own_seconds(outcome)
             name = node if seconds >= SLOW_TEST_SECONDS else module_of(node)
             totals[name] = totals.get(name, 0.0) + seconds
         return {name: round(seconds, 3) for name, seconds in sorted(totals.items())}
@@ -565,4 +589,7 @@ def validate_shards(
             incomplete[index] = reason
         else:
             parts.append(PartEvidence(index, output / "coverage.dat", results))
+    # The parts and their shares come from one calculation; only this notices a test it left out.
+    if not incomplete and (left_out := sorted(set(collected) - executed)):
+        raise ValueError(f"No shard ran {left_out}")
     return ShardEvidence(parts, collected, incomplete)
