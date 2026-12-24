@@ -683,6 +683,11 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
     market_code = serializers.SerializerMethodField(
         help_text="The plant's live or held market code and registered name; null when none."
     )
+    readings_unavailable = serializers.BooleanField(
+        default=False,
+        help_text="True while the plant's readings cannot be read: its market code and forecast "
+        "reasons are unknown, not absent.",
+    )
 
     @extend_schema_field(PlantParametersOutput(allow_null=True))
     def get_parameters(self, plant: Plant) -> dict[str, Any] | None:
@@ -706,6 +711,8 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
 
     @extend_schema_field(MarketCodeOutput(allow_null=True))
     def get_market_code(self, plant: Plant) -> dict[str, str] | None:
+        if getattr(plant, "readings_unavailable", False):
+            return None
         try:
             connection = plant.epiasconnection
         except EpiasConnection.DoesNotExist:
@@ -723,6 +730,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "current_configuration",
             "parameters",
             "market_code",
+            "readings_unavailable",
             "parameters_revision",
             "forecast_interval_minutes",
             "capacity",
@@ -1260,6 +1268,11 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
     production_by_upload = serializers.BooleanField(default=False)
     old_production_day = serializers.DateField(allow_null=True, default=None)
+    readings_unavailable = serializers.BooleanField(
+        default=False,
+        help_text="True while the plant's readings cannot be read: what the page tells from them "
+        "(old production, latest usable day, reasons for the wait) is unknown.",
+    )
     forecast_update = ForecastUpdateOutput()
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
