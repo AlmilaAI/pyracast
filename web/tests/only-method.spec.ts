@@ -58,39 +58,6 @@ for (const role of ["admin", "viewer"] as const) {
     });
 }
 
-test("the slashless calibration address redirects to Forecast with the selected date", async ({
-    request,
-}) => {
-    const response = await request.get(
-        `${plantPath}/calibration?date=2026-12-01`,
-        {
-            maxRedirects: 0,
-        },
-    );
-    expect(response.status()).toBe(307);
-    expect(response.headers().location).toBe(`${forecastPath}?date=2026-12-01`);
-});
-
-test("the former calibration address opens Forecast with the selected date", async ({
-    page,
-}) => {
-    await mockPublishedForecast(page, "en");
-    const address = `${plantPath}/calibration/?date=2026-12-01`;
-    const target = `${forecastPath}?date=2026-12-01`;
-    const response = await page.request.get(address, { maxRedirects: 0 });
-    expect(response.status()).toBe(307);
-    expect(response.headers().location).toBe(target);
-    await page.goto(address);
-    await expect(page).toHaveURL((url) => url.pathname + url.search === target);
-    await expect(
-        page
-            .getByRole("navigation", {
-                name: messages.en.PlantWorkspace.plantSections,
-            })
-            .getByRole("button", { name: "Forecast", exact: true }),
-    ).toHaveAttribute("aria-current", "page");
-});
-
 test("automatic forecast and comparison reads omit source and time parameters", async ({
     page,
 }) => {

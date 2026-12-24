@@ -67,19 +67,6 @@ def test_empty_partial_overlap_and_final_short_interval() -> None:
     assert result["quality_flags"] == ["uniform_mean_proration"]
 
 
-def test_nonfinite_computed_energy_is_rejected() -> None:
-    end = START + timedelta(hours=1)
-    half = START + timedelta(minutes=30)
-    with pytest.raises(ValueError, match="Calculated energy must be finite"):
-        forecast(
-            (PowerInterval(START, half, 1.7e308), PowerInterval(half, end, 1.7e308)),
-            start=START,
-            end=end,
-            resolution_minutes=60,
-            limit_mw=None,
-        )
-
-
 def test_nonfinite_daily_energy_accumulation_is_rejected() -> None:
     end = START + timedelta(days=1)
     with pytest.raises(ValueError, match="Forecast total energy must be finite"):

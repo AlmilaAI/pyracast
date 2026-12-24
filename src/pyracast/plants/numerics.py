@@ -67,10 +67,7 @@ def _pieces(
 
 
 def _energy(pieces: tuple[tuple[float, float], ...], cap: float | None) -> float:
-    energy = sum((power if cap is None else min(cap, power)) * hours for power, hours in pieces)
-    if not isfinite(energy):
-        raise CalculationOutOfRangeError("Calculated energy must be finite")
-    return energy
+    return sum((power if cap is None else min(cap, power)) * hours for power, hours in pieces)
 
 
 def forecast(

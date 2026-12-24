@@ -1130,8 +1130,8 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     broker2.close()
     assert live_calls == 2
 
-    MorningOpportunity.objects.update(status=MorningOpportunityStatus.SUPERSEDED)
-    # Expired ProductionImportJob purged in phase 4 (retention) unblocks phase 7 (background).
+    # Expired ProductionImportJob purged in phase 4 (retention) unblocks phase 7 (background). The
+    # method phase stays out: the morning look it opens would be live work of its own.
     MorningOpportunity.objects.filter(status=MorningOpportunityStatus.PENDING).update(
         status=MorningOpportunityStatus.SUPERSEDED
     )
@@ -1194,7 +1194,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     broker3 = StubBroker()
     actors3 = register_actors(broker3)
     for name, operation in phases(actors3, at):
-        if name == "collection":
+        if name in {"method", "collection"}:
             continue
         assert not operation().error
     assert broker3.queues[RETROSPECTIVE_UNIT.queue].qsize() == 1
