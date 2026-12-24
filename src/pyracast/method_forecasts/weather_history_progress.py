@@ -38,7 +38,7 @@ from .weather_extension_estimate import PointExtensionEstimate, estimate_point_w
 from .weather_extension_planning import archive_floors, extension_plan
 from .weather_extension_preview import WeatherEstimate
 from .weather_extension_preview import initial_requests as extension_estimate
-from .weather_feed_planning import ordinary_repairs
+from .weather_feed_planning import Work, ordinary_repairs
 from .weather_feeds import (
     PointFields,
     active_feeds,
@@ -305,20 +305,31 @@ def _span(item: HistoryItem) -> Span:
     return item.model, item.kind, item.window.start
 
 
-def _repair_wait(
-    now: datetime, *, stop_reason: str, repair_limit_month: date | None, month_spent: bool
-) -> WeatherHistoryProgress:
-    if stop_reason:
-        return WeatherHistoryProgress("stopped", stop_reason=stop_reason)
-    if repair_limit_month == month_start(now):
-        return WeatherHistoryProgress("repair_limit", available_at=next_month_start(now))
-    if month_spent:
-        return WeatherHistoryProgress("month_limit", available_at=next_month_start(now))
-    return WeatherHistoryProgress("queued")
+@dataclass(frozen=True)
+class RepairHold:
+    """What keeps the repairs of a point from being asked for, whenever each is due."""
+
+    now: datetime
+    stop_reason: str
+    repair_limit_month: date | None
+    month_spent: bool
+
+    def wait(self, work: Work) -> WeatherHistoryProgress:
+        due = work.due or self.now
+        resumes = next_month_start(self.now)
+        if self.stop_reason:
+            return WeatherHistoryProgress("stopped", stop_reason=self.stop_reason)
+        if due < resumes and self.repair_limit_month == month_start(self.now):
+            return WeatherHistoryProgress("repair_limit", available_at=resumes)
+        if due < resumes and self.month_spent:
+            return WeatherHistoryProgress("month_limit", available_at=resumes)
+        if due > self.now:
+            return WeatherHistoryProgress("next_attempt", available_at=due)
+        return WeatherHistoryProgress("queued")
 
 
 def _point_repairs(feed: WeatherFeed, now: datetime) -> dict[Span, WeatherHistoryProgress]:
-    """What holds back each repair the point still needs once its time has come."""
+    """What each repair the point still needs waits for."""
     point = point_fields(feed)
     spend = WeatherPointSpend.objects.get(**point)
     month_spent = not history_budget(now).remaining
@@ -330,21 +341,21 @@ def _point_repairs(feed: WeatherFeed, now: datetime) -> dict[Span, WeatherHistor
         if spend.extension_status == WeatherExtensionStatus.STOPPED
         else ""
     )
-    ordinary = _repair_wait(
+    ordinary = RepairHold(
         now,
         stop_reason=feed_stop,
         repair_limit_month=feed.repair_limit_month,
         month_spent=month_spent,
     )
-    earlier = _repair_wait(
+    earlier = RepairHold(
         now,
         stop_reason=earlier_stop,
         repair_limit_month=spend.extension_repair_limit_month,
         month_spent=month_spent or spend.extension_monthly_blocked_month == month_start(now),
     )
     plan = extension_plan(feed, admitted_spans(point), now, archive_floors(feed.mode))
-    return {_span(work.item): earlier for work in plan.work} | {
-        _span(work.item): ordinary for work in ordinary_repairs(feed, now)
+    return {_span(work.item): earlier.wait(work) for work in plan.work} | {
+        _span(work.item): ordinary.wait(work) for work in ordinary_repairs(feed, now)
     }
 
 
@@ -357,20 +368,23 @@ class SetAsideSpan:
 
 def set_aside_spans(now: datetime) -> list[SetAsideSpan]:
     """Spans with bad answers until they are answered or no plant needs them any more."""
-    feeds = {(feed.latitude, feed.longitude): feed for feed in active_feeds()}
-    repairs: dict[int, dict[Span, WeatherHistoryProgress]] = {}
-    spans = []
-    for item in set_aside_items():
-        wait: WeatherHistoryProgress | None = None
-        if item.due_at and item.due_at > now:
-            wait = WeatherHistoryProgress("next_attempt", available_at=item.due_at)
-        elif feed := feeds.get((item.latitude, item.longitude)):
-            if feed.pk not in repairs:
-                repairs[feed.pk] = _point_repairs(feed, now)
-            wait = repairs[feed.pk].get((item.model, item.kind, item.first_hour))
-        if wait:
-            spans.append(SetAsideSpan(item, unanswered_reason(item.last_validated_outcome), wait))
-    return spans
+    items = list(set_aside_items())
+    points = {(item.latitude, item.longitude) for item in items}
+    repairs = {
+        (*point, *span): wait
+        for feed in active_feeds()
+        if (point := (feed.latitude, feed.longitude)) in points
+        for span, wait in _point_repairs(feed, now).items()
+    }
+    return [
+        SetAsideSpan(item, unanswered_reason(item.last_validated_outcome), wait)
+        for item in items
+        if (
+            wait := repairs.get(
+                (item.latitude, item.longitude, item.model, item.kind, item.first_hour)
+            )
+        )
+    ]
 
 
 def _set_aside(now: datetime, issue: str) -> dict[str, object]:
