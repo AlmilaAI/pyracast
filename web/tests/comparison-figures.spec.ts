@@ -171,3 +171,4 @@ test("an hour with a curtailed quarter keeps its production and has no error", (
         scored: false,
     });
 });
+// trial

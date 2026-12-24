@@ -59,3 +59,4 @@ test("balanceGroupPeriodLabel formats single-day, range, ongoing and upcoming pe
         ),
     ).toBe('periodUpcoming:{"start":"2026-07-01"}');
 });
+// trial

@@ -472,3 +472,4 @@ test("an installed window shows no install entry", async ({ page }) => {
     ).toBeVisible();
     await expect(page.locator("main")).not.toContainText("Install app");
 });
+// trial

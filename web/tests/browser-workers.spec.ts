@@ -10,3 +10,4 @@ test("the mocked browser suite registers no worker", async ({ page }) => {
     });
     expect(registered).toBe(0);
 });
+// trial

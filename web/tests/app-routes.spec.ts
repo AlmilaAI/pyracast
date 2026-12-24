@@ -664,3 +664,4 @@ test("a tab adopts another account signed in in a second tab at its focus read a
     await expect(page.getByText(secondUser.email).first()).toBeVisible();
     await expect(page.getByText(user.email)).toHaveCount(0);
 });
+// trial

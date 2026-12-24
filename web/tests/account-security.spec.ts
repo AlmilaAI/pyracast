@@ -904,3 +904,4 @@ test("an address change whose pending state cannot be read offers a new address"
     await change.getByText("Change email", { exact: true }).click();
     await expect(change.getByLabel("New email address")).toBeEditable();
 });
+// trial

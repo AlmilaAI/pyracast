@@ -407,3 +407,4 @@ test("dismissing a console paste error leaves the next button under the pointer"
         await close(server);
     }
 });
+// trial

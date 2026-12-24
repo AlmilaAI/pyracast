@@ -138,3 +138,4 @@ test("a catalogue loads once and resolves to the full messages of its language",
     expect(await loadCatalogue("tr")).toBe(await first);
     expect(await loadCatalogue("en")).toEqual(messages.en);
 });
+// trial
