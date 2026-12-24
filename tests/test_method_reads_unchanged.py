@@ -198,6 +198,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issued_forecasts",
         },
         "notifications/report_data.py": {"issue_choice", "issued_forecasts"},
+        "outreach/evidence.py": {"MethodIssue", "MethodIssueOrigin", "issued_forecasts"},
         "platform_admin/read_models.py": {"issued_forecasts", "latest_current_issue_at"},
         "platform_admin/records.py": {"MethodIssue", "plants_methodissue"},
         "schema_objects.py": tables,
