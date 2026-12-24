@@ -2,6 +2,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Barrier
+from typing import cast
 
 import httpx
 import pytest
@@ -32,7 +33,7 @@ from pyracast.method_forecasts.weather_accounts import (
 )
 from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter
 from pyracast.notifications.preparation import compose
-from pyracast.openmeteo.access import Road, configured_access
+from pyracast.openmeteo.access import ROADS, Mode, Road, configured_access
 from pyracast.openmeteo.client import ExchangeOutcome
 from pyracast.openmeteo.fetch import fetch_from_files
 from pyracast.openmeteo.series import HourWindow, Model
@@ -296,6 +297,8 @@ def test_an_answer_that_is_not_the_run_closes_nothing_and_counts_as_the_hours_pr
 
 def test_probe_asks_for_a_run_that_the_paid_service_had(morning: Morning) -> None:
     _refuse_morning(morning)
+    roads = cast("dict[Mode, tuple[Road, ...]]", ROADS)
+    morning.monkeypatch.setitem(roads, Mode.PAID, (Road.PAID, Road.DWD))
     centre_keeps(GATE_ICON)
     window = HourWindow(GATE_ICON, GATE_ICON + 3 * DAY)
     road = configured_access().by(Road.DWD)
