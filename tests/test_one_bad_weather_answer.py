@@ -1,12 +1,16 @@
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from itertools import pairwise
 
 import httpx
 import pytest
 from django.urls import reverse
 
-from pyracast.hosted_weather.models import HostedRunRecheck
+from pyracast.hosted_weather.models import HostedRunRecheck, WeatherFeed, WeatherHistorySettings
+from pyracast.method_forecasts.weather_history_spending import month_start
 from pyracast.openmeteo.series import Model
+from tests.support.weather_accounts import seed_calls
 from tests.support.weather_loads import (
     DAY,
     HOUR,
@@ -103,6 +107,131 @@ def test_a_span_that_stays_unreadable_is_set_aside_while_the_history_goes_on(
     assert "The response could not be read" in page
 
 
+def settings_page(weather: WeatherScenario) -> str:
+    response = weather.client.get(
+        reverse("admin:workspace_settings"), headers={"Accept-Language": "en"}
+    )
+    return " ".join(response.content.decode().split())
+
+
+@dataclass(frozen=True)
+class SetAside:
+    weather: WeatherScenario
+    feed: WeatherFeed
+    key: WeatherKey
+
+    def turn(self) -> None:
+        self.weather.reconcile()
+        for message in self.weather.publish_weather():
+            self.weather.deliver(message.args[0])
+
+    def asked(self) -> int:
+        return sum(request_key(request) == self.key for _, request in self.weather.requests)
+
+    def settings(self) -> str:
+        return settings_page(self.weather)
+
+
+@pytest.fixture
+def set_aside(weather: WeatherScenario) -> SetAside:
+    """A span asked for once, unreadable, and due again an hour later."""
+    weather.clock.now = datetime(2026, 12, 31, 10, tzinfo=UTC)
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
+    feed = new_load(weather, missing_keys(weather, {key}))
+    weather.answer = lambda _: httpx.Response(200, json={"hourly": ["odd"]})
+    span = SetAside(weather, feed, key)
+    span.turn()
+    assert span.asked() == 1
+    return span
+
+
+def test_a_span_held_back_by_the_repair_limit_stays_listed_until_it_is_answered(
+    set_aside: SetAside,
+) -> None:
+    weather = set_aside.weather
+    WeatherHistorySettings.objects.update(calls_per_point_repair_month=1)
+    for hours in (2, 7):
+        weather.clock.advance(hours * HOUR)
+        set_aside.turn()
+    assert set_aside.asked() == 2
+
+    page = set_aside.settings()
+    assert "Set aside after bad answers" in page
+    assert (
+        "The response could not be read · Monthly repair limit reached · Resumes 1 Jan 2027" in page
+    )
+    assert "The plant has nothing to do." in page
+
+    weather.answer = weather_answer
+    weather.clock.now = datetime(2027, 1, 1, 1, tzinfo=UTC)
+    for _ in range(3):
+        set_aside.turn()
+        weather.clock.advance(HOUR)
+    assert set_aside.asked() == 3
+    assert "Set aside after bad answers" not in set_aside.settings()
+
+
+def _spend_the_month(span: SetAside) -> None:
+    seed_calls(month_start(span.weather.clock.now), 10_000)
+
+
+def _stop_the_point(span: SetAside) -> None:
+    WeatherFeed.objects.filter(pk=span.feed.pk).update(
+        status="stopped",
+        stop_reason="request_refused",
+        stopped_at=span.weather.clock.now,
+        stop_generation=1,
+        next_work_at=None,
+        next_work_tier=None,
+    )
+
+
+STOPPED = "Stopped: The weather service refused the requests"
+
+
+@pytest.mark.parametrize(
+    ("hold", "hours", "says"),
+    [
+        pytest.param(_spend_the_month, 0, "Monthly limit reached · Resumes 1 ", id="month-spent"),
+        pytest.param(_spend_the_month, 6, "Monthly limit reached · Resumes 1 ", id="due-in-month"),
+        pytest.param(_stop_the_point, 0, STOPPED, id="stopped"),
+        pytest.param(_stop_the_point, 6, STOPPED, id="due-while-stopped"),
+        pytest.param(lambda _: None, 0, "Next attempt: 31 Dec 2026, 14:00", id="not-yet-due"),
+        pytest.param(lambda _: None, 6, "Scheduled for weather collection", id="next-in-turn"),
+    ],
+)
+def test_a_set_aside_span_says_what_it_waits_for(
+    set_aside: SetAside, hold: Callable[[SetAside], None], hours: int, says: str
+) -> None:
+    hold(set_aside)
+    set_aside.weather.clock.advance(hours * HOUR)
+
+    assert f"The response could not be read · {says}" in set_aside.settings()
+
+
+def test_a_span_due_after_the_monthly_reset_names_its_own_time(set_aside: SetAside) -> None:
+    _spend_the_month(set_aside)
+    HostedRunRecheck.objects.filter(last_validated_outcome="malformed_response").update(
+        due_at=datetime(2027, 1, 30, 11, tzinfo=UTC)
+    )
+
+    assert "The response could not be read · Next attempt: 30 Jan 2027, 14:00" in (
+        set_aside.settings()
+    )
+
+
+@pytest.mark.parametrize("hours", [0, 6], ids=["not-yet-due", "due"])
+def test_a_span_that_the_point_no_longer_needs_leaves_the_list(
+    set_aside: SetAside, hours: int
+) -> None:
+    set_aside.weather.clock.advance(hours * HOUR)
+    WeatherFeed.objects.filter(pk=set_aside.feed.pk).update(
+        entry_first_day=set_aside.feed.entry_until_day - DAY
+    )
+
+    assert "Set aside after bad answers" not in set_aside.settings()
+
+
 def test_a_service_that_answers_nothing_readable_stops_the_feed(weather: WeatherScenario) -> None:
     keys = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + n * DAY)) for n in range(12)}
     load = new_load(weather, missing_keys(weather, keys))
@@ -113,3 +242,7 @@ def test_a_service_that_answers_nothing_readable_stops_the_feed(weather: Weather
         weather.clock.now = load.next_attempt_at or weather.clock.now
     assert (load.status, load.stop_reason) == ("stopped", "unreadable_response")
     assert len(weather.requests) == 6
+
+    page = settings_page(weather)
+    assert "The response could not be read · Stopped: The response could not be read" in page
+    assert "Next attempt" not in page
