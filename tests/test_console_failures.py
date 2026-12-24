@@ -49,7 +49,7 @@ from tests.support.admin_setup import (
 )
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import totp_code
-from tests.support.domain import FakeAdapter, System, make_system
+from tests.support.domain import FakeAdapter, ProviderSystem, make_system, with_provider_site
 from tests.support.historical_reference_import import system_for_import
 from tests.support.metering import PROVIDER_PLANT
 from tests.support.plant_operations import make_plant
@@ -108,7 +108,7 @@ def plant_url(region: Region) -> str:
     return reverse("admin:workspace_plant", args=(region.pk,))
 
 
-def binding_action(system: System, action: str, **changes: object) -> dict[str, object]:
+def binding_action(system: ProviderSystem, action: str, **changes: object) -> dict[str, object]:
     return {
         "action": action,
         "expected_revision": system.region.revision,
@@ -613,7 +613,7 @@ def turkish(client: Client, path: str) -> str:
 
 
 def test_the_console_names_plant_and_job_states_in_turkish() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     CollectionJob.objects.filter(binding=system.binding).update(status="stale")
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
     client, _ = verified_admin()

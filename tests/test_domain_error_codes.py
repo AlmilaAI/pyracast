@@ -182,7 +182,7 @@ def test_plant_forecast_outside_its_range_is_coded(monkeypatch: pytest.MonkeyPat
 
 def test_stale_production_correction_is_a_coded_conflict(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     path = (
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
         "production/changes/"

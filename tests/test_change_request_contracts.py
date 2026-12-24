@@ -337,7 +337,7 @@ def test_rejected_production_history_preserves_decision_time_context(
     assert configuration is not None
     source = configuration, provider(case.system, case.plant)
     acquisition(source)
-    start, end = local_day_bounds(DAY, case.system.binding.timezone)
+    start, end = local_day_bounds(DAY, case.system.region.timezone)
     request = submit_production(
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
@@ -374,7 +374,7 @@ def test_reverting_the_only_manual_half_hour_restores_a_complete_provider_hour(
     configuration = case.plant.current_configuration
     assert configuration is not None
     acquisition((configuration, provider(case.system, case.plant)))
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     legacy = ProductionObservation.objects.create(
         plant=case.plant,
         configuration=configuration,
@@ -401,7 +401,7 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, end = local_day_bounds(DAY, case.system.binding.timezone)
+    start, end = local_day_bounds(DAY, case.system.region.timezone)
     slot10 = start + timedelta(hours=10)
     slot11 = start + timedelta(hours=11)
     configuration = case.plant.current_configuration
@@ -525,7 +525,7 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h10 = start + timedelta(hours=10)
     h10_30 = h10 + timedelta(minutes=30)
     h11 = h10 + timedelta(hours=1)
@@ -894,7 +894,7 @@ def test_changing_a_revert_proposed_outcome_invalidates_review_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     slot10 = start + timedelta(hours=10)
     slot11 = start + timedelta(hours=11)
     configuration = case.plant.current_configuration
@@ -970,7 +970,7 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, end = local_day_bounds(DAY, case.system.binding.timezone)
+    start, end = local_day_bounds(DAY, case.system.region.timezone)
     h09 = start + timedelta(hours=9)
     h09_30 = h09 + timedelta(minutes=30)
     h10 = start + timedelta(hours=10)
@@ -1180,7 +1180,7 @@ def test_set_only_proposal_review_context_omits_proposed_and_revert_effective(
     case = make_request_case(monkeypatch)
     configuration = case.plant.current_configuration
     assert configuration is not None
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     request = submit_production(
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
@@ -1207,7 +1207,7 @@ def test_member_revert_proposal_refuses_when_settlement_changes_displayed_outcom
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
     h14 = start + timedelta(hours=14)
@@ -1422,7 +1422,7 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h14 = start + timedelta(hours=14)
     h14_30 = h14 + timedelta(minutes=30)
     h15 = start + timedelta(hours=15)
@@ -1738,7 +1738,7 @@ def test_intervening_admin_removal_refuses_new_revert_proposal_while_retry_repla
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
     h12 = start + timedelta(hours=12)
@@ -1853,7 +1853,7 @@ def test_hourly_revert_over_mixed_quality_pre_meter_half_hours_preserves_both_in
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h12 = start + timedelta(hours=12)
     h12_30 = h12 + timedelta(minutes=30)
     h13 = start + timedelta(hours=13)
@@ -1936,7 +1936,7 @@ def test_decided_requests_in_pre_release_format_return_null_revert_effective_and
     decision: str,
 ) -> None:
     case = make_request_case(monkeypatch)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
     cfg = case.plant.current_configuration
@@ -2008,7 +2008,7 @@ def test_a_member_revert_offers_the_value_entered_under_a_previous_code(
     from tests.support.production_changes import edit, write
 
     case = make_request_case(monkeypatch)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     slot = start + timedelta(hours=10)
     plant = case.plant
     write(case.system, plant, [edit(slot, 1)])

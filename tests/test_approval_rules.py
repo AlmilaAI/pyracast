@@ -39,7 +39,16 @@ from pyracast.regions.operations import configure_binding, request_location_chan
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    System,
+    declared_start,
+    make_system,
+    plant_today,
+    with_provider_site,
+)
 from tests.support.meter_periods import Meter, attach
 from tests.support.plant_operations import make_plant
 
@@ -74,7 +83,7 @@ def decision_url(region: Region) -> str:
     return reverse("admin:workspace_decision", args=(region.pk,))
 
 
-def validated(system: System) -> System:
+def validated(system: ProviderSystem) -> ProviderSystem:
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
     return system
 
@@ -176,8 +185,9 @@ def test_a_suspended_plant_is_reinstated_by_approval(monkeypatch: pytest.MonkeyP
     client, _ = verified_admin()
     client.post(decision_url(system.region), review_decision(system.region, "suspend"))
 
+    page = client.get(plant_url(system.region))
     response = client.post(
-        plant_url(system.region), {**page_actions(client, system.region), "action": "approve"}
+        plant_url(system.region), {**form_fields(page.content, "approve"), "action": "approve"}
     )
 
     assert response.status_code == 302
@@ -298,10 +308,10 @@ def customer_edit(system: System, plant: Plant, **changes: Any) -> None:
     )
 
 
-def edited_while_approved_then_back_in_review() -> tuple[System, Plant, SiteBinding]:
+def edited_while_approved_then_back_in_review() -> tuple[ProviderSystem, Plant, SiteBinding]:
     """Submitted at 100 MW and approved, edited to 150 MW while approved, then back in review
     with a replacement binding; the first submission row still holds 100 MW."""
-    system = make_system()
+    system = with_provider_site(make_system())
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -415,7 +425,7 @@ def test_the_values_a_review_page_shows_are_the_values_its_approval_activates(
     assert activated(plant) == (replacement.pk, 3, shown)
 
 
-def refused_after_an_edit_to_175() -> tuple[System, Plant, SiteBinding, Client, Any]:
+def refused_after_an_edit_to_175() -> tuple[ProviderSystem, Plant, SiteBinding, Client, Any]:
     system, plant, replacement = edited_while_approved_then_back_in_review()
     client, _ = verified_admin()
     seen = page_actions(client, system.region)
@@ -545,7 +555,7 @@ def test_the_review_page_names_the_plant_from_the_read_its_values_and_hash_come_
 
 
 def test_layout_change_after_review_opens_refuses_approval() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     member_client = Client()
     member_client.force_login(system.member)
     created = member_client.post(
@@ -687,7 +697,7 @@ def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves
     assert status_of(system.region) == RegionStatus.APPROVED
 
 
-def _market_review(bound: bool) -> tuple[System, Plant, Client]:
+def _market_review(bound: bool) -> tuple[ProviderSystem, Plant, Client]:
     system = admin_system()
     if bound:
         validated(system)

@@ -40,7 +40,7 @@ from tests.support.delivery_health import (
     recent_forecast,
     weather_issue,
 )
-from tests.support.domain import make_system
+from tests.support.domain import make_system, with_provider_site
 from tests.support.job_states import fail_meter_requirements
 from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
@@ -73,7 +73,6 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant, _ = connected(monkeypatch, mounting_type="tracking")
-    recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     EpiasCollectionJob.objects.update(status="succeeded")
@@ -98,7 +97,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=NOW,
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,
@@ -148,6 +147,7 @@ def test_health_filter_lists_only_affected_plants_and_preserves_search(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, _, _ = connected(monkeypatch)
+    system = with_provider_site(system)
     recent_forecast(system)
     system.account.authentication_failed_revision = system.account.credential_revision
     system.account.save(update_fields=["authentication_failed_revision"])
@@ -195,7 +195,6 @@ def test_weather_key_alarm_links_to_the_affected_plant(
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
-    recent_forecast(system)
     weather_issue(plant, facts, NOW, refused=True)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     client, _ = verified_admin()
@@ -337,7 +336,6 @@ def test_a_morning_update_check_links_to_its_plant_and_says_why_it_is_listed(
     reason: str,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
-    recent_forecast(system)
     method_job_of(plant, key)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     client, _ = verified_admin()
@@ -368,8 +366,7 @@ def test_a_morning_update_check_links_to_its_plant_and_says_why_it_is_listed(
 def test_the_plant_list_gives_the_reason_of_each_failed_morning_update(
     monkeypatch: pytest.MonkeyPatch, code: str, reason: str
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    recent_forecast(system)
+    _system, plant = neutral_plant(monkeypatch)
     method_job_of(plant, "failed_method_jobs")
     MethodSlotJob.objects.filter(plant=plant).update(last_error=code)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -437,7 +434,7 @@ def test_metering_periods_publication_waits_and_email_content_are_distinct(
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=NOW,
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,
@@ -470,7 +467,6 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
         TODAY - timedelta(days=1),
         AS_OF,
         name="Plant awaiting plan confirmation",
-        site_id="awaiting-plan-confirmation",
         latitude=38,
         provider_plant_id=788,
         plant_eic="40W000000000788C",
@@ -918,8 +914,7 @@ def test_workspace_people_never_reach_the_console_lists_of_waiting_steps(
 def test_a_standing_restore_hold_is_the_first_health_item(
     monkeypatch: pytest.MonkeyPatch, language: str, label: str, help_text: str
 ) -> None:
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     monkeypatch.setattr(timezone, "now", lambda: NOW)

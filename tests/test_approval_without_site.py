@@ -41,7 +41,7 @@ from tests.support.ob4 import (
     site_free_approval,
 )
 from tests.support.ob4 import site_free as site_free
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_provider_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -309,7 +309,7 @@ def test_a_plant_cannot_gain_its_first_provider_site(site_free: SiteFree) -> Non
 def test_a_replacement_site_reopens_a_plant_approved_after_a_move(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     region = system.region
     correct_location(
         Platform(system.admin),

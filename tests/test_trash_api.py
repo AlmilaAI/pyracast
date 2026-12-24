@@ -88,7 +88,7 @@ def test_a_partly_purged_region_leaves_the_trash_and_keeps_its_deletion_date(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = make_plant(monkeypatch)
-    waiting, _ = sibling(system)
+    waiting = sibling(system)
     client = Client()
     client.force_login(system.member)
     tenant = f"/api/tenants/{system.tenant.pk}/"
@@ -148,7 +148,7 @@ def test_a_bin_row_carries_the_plant_name_and_location_of_the_deleted_plant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    location, _ = sibling(system)
+    location = sibling(system)
     Region.objects.filter(pk=system.region.pk).update(name="Location name")
     client = Client()
     client.force_login(system.member)

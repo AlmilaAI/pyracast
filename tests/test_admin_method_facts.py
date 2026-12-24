@@ -12,7 +12,6 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
-from pyracast.forecasts.validation import validate_binding
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -34,7 +33,7 @@ from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import FakeAdapter, System, make_system, provider_key
+from tests.support.domain import System, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -309,10 +308,7 @@ def test_initial_history_starts_within_the_last_year_and_after_production(
         PlantParameters(name="Tracker", production_start=start),
         Values(80, 100, start, mounting_type="tracking"),
     )
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
     plant.refresh_from_db()
     operator = import_module("pyracast.method_forecasts.operator")
 

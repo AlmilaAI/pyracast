@@ -67,7 +67,7 @@ from tests.support.morning import weather
 from tests.support.notifications import LOCAL_MAIL, attached_sheet, freeze, member_set
 from tests.support.ob4 import APPROVED_AT, MORNING, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -319,7 +319,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
     monkeypatch: pytest.MonkeyPatch,
     reader: Literal["day_selection", "email", "console", "missing_alert"],
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     facts = _forecast_facts(plant, system.admin)
     yesterday, tomorrow = FORECAST_DAY - DAY, FORECAST_DAY + DAY
     old_past = issue(facts, yesterday, MORNING - 2 * DAY, 10)

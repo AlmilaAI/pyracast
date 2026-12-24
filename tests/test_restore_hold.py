@@ -42,11 +42,11 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.transmitting import TransmittingMail, transmitting_mail
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import decide_review
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import correct_location, submit_region
+from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
-from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import PASSWORD, Clock, submit
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import System, make_system
@@ -611,9 +611,8 @@ def test_a_plant_suspended_and_reinstated_around_the_lift_never_sends_a_suppress
     now.at = local("10:50")
     lift(archive.plant.operator, archive.recovery, local("10:40"))
     now.at = local("10:55")
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, now.at, verified_market_code=False
-    )
+    system.region.refresh_from_db()
+    set_review_status(system.region, RegionStatus.APPROVED, now=now.at)
 
     published = dispatch(monkeypatch)
 

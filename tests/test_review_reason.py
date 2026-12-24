@@ -12,17 +12,16 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError
-from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import PlantCapacityRow
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import configure_binding, submit_region
 from pyracast.regions.review import SETUP_CHANGED
-from tests.support.admin_setup import admin_system, form_fields, review_snapshot, submitted_plant
+from tests.support.admin_setup import form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import FakeAdapter, System, make_system, plant_today
+from tests.support.domain import System, make_system, plant_today, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -45,11 +44,6 @@ def resubmit(actor: User, system: System, **body: Any) -> Any:
     return resubmit_region(
         Member(actor), system.tenant.pk, system.region.pk, expected_revision=expected
     )
-
-
-def validated(system: System) -> System:
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
-    return system
 
 
 def member_client(user: User) -> Client:
@@ -120,7 +114,7 @@ def console_notices(client: Client, url: str, data: dict[str, object]) -> list[s
 
 def approval_post(client: Client, region: Region) -> dict[str, object]:
     page = client.get(reverse("admin:workspace_plant", args=(region.pk,)))
-    return {**form_fields(page.content, "validate"), "action": "approve"}
+    return {**form_fields(page.content, "approve"), "action": "approve"}
 
 
 def status_of(region: Region) -> str:
@@ -137,7 +131,7 @@ def status_of(region: Region) -> str:
 def test_a_review_decision_changes_the_status_and_writes_one_audit_line(
     approved: bool, decision: str, status: str, action: str
 ) -> None:
-    system = make_system(approved=approved)
+    system = with_provider_site(make_system(approved=approved))
     client, operator = verified_admin()
 
     client.post(
@@ -246,12 +240,12 @@ def test_an_undecided_plant_has_no_review_and_an_approval_has_no_reason() -> Non
         None,
         None,
     )
-    validated(system)
+    submitted_plant(system)
 
     approve_region(
         system.admin,
         system.region.pk,
-        system.binding.pk,
+        None,
         timezone.now(),
         verified_market_code=False,
     )
@@ -262,7 +256,7 @@ def test_an_undecided_plant_has_no_review_and_an_approval_has_no_reason() -> Non
 
 
 def test_the_console_refuses_a_rejection_without_a_reason() -> None:
-    system = admin_system()
+    system = make_system()
     client, _ = verified_admin()
     url = reverse("admin:workspace_decision", args=(system.region.pk,))
 
@@ -277,7 +271,7 @@ def test_the_console_refuses_a_rejection_without_a_reason() -> None:
 
 
 def test_the_console_asks_for_the_reason_and_shows_the_earlier_one_on_a_resubmission() -> None:
-    system = admin_system()
+    system = make_system()
     submitted_plant(system)
     client, _ = verified_admin()
     page = reverse("admin:workspace_plant", args=(system.region.pk,))
@@ -293,7 +287,7 @@ def test_the_console_asks_for_the_reason_and_shows_the_earlier_one_on_a_resubmis
 
 
 def test_a_rejected_plant_accepts_edits_of_its_declaration() -> None:
-    system = admin_system()
+    system = make_system()
     plant = submitted_plant(system)
     decide(system, ReviewDecision.REJECT)
     client = member_client(system.member)
@@ -321,7 +315,7 @@ def test_a_rejected_plant_accepts_edits_of_its_declaration() -> None:
 
 
 def test_a_rejected_plant_is_resubmitted_through_the_review_table_with_an_audit_line() -> None:
-    system = admin_system()
+    system = make_system()
     submitted_plant(system)
     decide(system, ReviewDecision.REJECT)
     region = Region.objects.get(pk=system.region.pk)
@@ -406,7 +400,7 @@ def test_only_a_workspace_administrator_can_resubmit() -> None:
 
 
 def test_a_resubmission_racing_an_approval_from_the_rejected_page_never_approves() -> None:
-    system = validated(admin_system())
+    system = make_system()
     submitted_plant(system)
     decide(system, ReviewDecision.REJECT)
     seen = review_snapshot(system.region.pk)
@@ -416,7 +410,7 @@ def test_a_resubmission_racing_an_approval_from_the_rejected_page_never_approves
             approve_region(
                 system.admin,
                 system.region.pk,
-                system.binding.pk,
+                None,
                 timezone.now(),
                 seen=seen,
                 verified_market_code=False,
@@ -472,7 +466,7 @@ def test_two_concurrent_resubmissions_reopen_the_review_once() -> None:
 
 
 def test_reject_read_edit_resubmit_and_approve_through_the_real_api() -> None:
-    system = validated(admin_system())
+    system = make_system()
     plant = submitted_plant(system)
     operator, _ = verified_admin()
     customer = member_client(system.member)
@@ -536,7 +530,7 @@ def test_a_rolled_back_resubmission_leaves_the_plant_rejected() -> None:
 
 
 def test_a_resubmitted_plant_whose_revision_moves_keeps_no_earlier_approved_binding() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     # The schema admits a rejected row that still names an approved binding.
     Region.objects.filter(pk=system.region.pk).update(status=RegionStatus.REJECTED)
 
@@ -559,7 +553,7 @@ def test_a_resubmitted_plant_whose_revision_moves_keeps_no_earlier_approved_bind
         approve_region(
             system.admin,
             system.region.pk,
-            system.binding.pk,
+            None,
             timezone.now(),
             verified_market_code=False,
         )
