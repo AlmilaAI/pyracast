@@ -17,6 +17,8 @@ x-process: &process
     - path: ${RUNTIME_ENV_FILE:-/run/pyracast/runtime.env}
       format: raw
   environment: &application-environment
+    # A process has one processor at most; more threads only cost memory.
+    OPENBLAS_NUM_THREADS: "1"
     DJANGO_SETTINGS_MODULE: pyracast.production
     PYRACAST_DEBUG: "0"
     PYRACAST_FIXTURE_PROVIDER: "0"
