@@ -23,7 +23,8 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, System, declared_start, with_provider_site
+from tests.support.domain import NOW, System, declared_start
+from tests.support.provider_rows import with_provider_rows
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -42,7 +43,7 @@ def test_forecast_reads_do_not_wait_for_row_locks_held_elsewhere(
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     series_reads.issue(1)
-    account = with_provider_site(system).account
+    account = with_provider_rows(system).account
     pk = {Region: system.region.pk, Plant: plant.pk, ProviderAccount: account.pk}[model]
     client = Client()
     client.force_login(system.member)
@@ -139,8 +140,6 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
     monkeypatch: pytest.MonkeyPatch, series_reads: SeriesReads, writer: str
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    if writer == "account":
-        with_provider_site(system)
     scope = (
         Member(system.member),
         system.tenant.pk,

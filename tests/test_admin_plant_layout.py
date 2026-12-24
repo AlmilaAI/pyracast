@@ -28,10 +28,10 @@ from pyracast.plants.capacity import (
 from pyracast.plants.layout import method_serves_plant
 from pyracast.plants.models import MethodIssueStatus, Plant, PlantCapacity
 from pyracast.platform_admin.layout_forms import ArrayPowerField
-from tests.support.admin_setup import admin_system, submitted_plant
+from tests.support.admin_setup import submitted_plant
 from tests.support.api import verified_admin
 from tests.support.delivery_health import dispatched
-from tests.support.domain import NOW
+from tests.support.domain import NOW, make_system
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.plant_operations import make_plant
 
@@ -536,7 +536,7 @@ def test_pending_plant_details_preserves_custom_layout_and_zero_or_unknown_expor
     export_limit_mode: str,
     expected_export_limit: float | None,
 ) -> None:
-    system = admin_system()
+    system = make_system()
     plant = submitted_plant(system)
     admin_client, _ = verified_admin()
     layout_url = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))

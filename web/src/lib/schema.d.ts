@@ -1685,8 +1685,7 @@ export interface components {
          */
         DcPowerUnitEnum: "MWp" | "kWp";
         /**
-         * @description * `collection` - Collection
-         *     * `method` - Shadow forecasts
+         * @description * `method` - Shadow forecasts
          *     * `reconcile` - Plant preparation
          *     * `background` - Background work
          *     * `outage_detection` - Outage detection
@@ -1696,7 +1695,6 @@ export interface components {
          * @enum {string}
          */
         DispatcherPhaseEnum:
-            | "collection"
             | "method"
             | "reconcile"
             | "background"
@@ -1764,21 +1762,15 @@ export interface components {
          *     * `throttled` - Throttled
          *     * `session_busy` - Session Busy
          *     * `invitation_rate_limited` - Invitation Rate Limited
-         *     * `provider_throttled` - Provider Throttled
-         *     * `quota_exhausted` - Quota Exhausted
          *     * `server_error` - Server Error
-         *     * `provider_unavailable` - Provider Unavailable
          *     * `busy` - Busy
          *     * `database_conflict` - Database Conflict
          *     * `request_timeout` - Request Timeout
-         *     * `provider_authentication_failed` - Provider Authentication Failed
          *     * `maintenance` - Maintenance
          *     * `request_too_large` - Request Too Large
-         *     * `forecast_sources_changed` - Forecast Sources Changed
          *     * `configuration_unavailable` - Configuration Unavailable
          *     * `location_already_has_plant` - Location Already Has Plant
          *     * `plant_submission_required` - Plant Submission Required
-         *     * `estimated_actuals_unavailable` - Estimated Actuals Unavailable
          *     * `location_unchanged` - Location Unchanged
          *     * `location_already_exists` - Location Already Exists
          *     * `calculation_out_of_range` - Calculation Out Of Range
@@ -1860,21 +1852,15 @@ export interface components {
             | "throttled"
             | "session_busy"
             | "invitation_rate_limited"
-            | "provider_throttled"
-            | "quota_exhausted"
             | "server_error"
-            | "provider_unavailable"
             | "busy"
             | "database_conflict"
             | "request_timeout"
-            | "provider_authentication_failed"
             | "maintenance"
             | "request_too_large"
-            | "forecast_sources_changed"
             | "configuration_unavailable"
             | "location_already_has_plant"
             | "plant_submission_required"
-            | "estimated_actuals_unavailable"
             | "location_unchanged"
             | "location_already_exists"
             | "calculation_out_of_range"
@@ -4076,7 +4062,6 @@ export interface components {
             late: boolean | null;
             /** Format: double */
             source_age_seconds: number | null;
-            stale: boolean | null;
             /** Format: date-time */
             sent_at: string | null;
             recipient_count: number | null;

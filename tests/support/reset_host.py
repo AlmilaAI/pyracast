@@ -1,5 +1,4 @@
 import dataclasses
-import gzip
 import hashlib
 import json
 import os
@@ -131,12 +130,6 @@ class FakeCommands:
         self.throwaway: dict[str, int] = {}
         self.verification_counts: dict[str, int] | None = None
         self.restore_drops_a_table = False
-        self.solcast: list[object] = [
-            {"id": 11, "provider": "solcast", "raw_payload": {"forecasts": []}},
-            {"id": 12, "provider": "solcast", "raw_payload": {"estimated_actuals": []}},
-        ]
-        self.solcast_count: int | None = None
-        self.gzip_damage: str | None = None
         self.queues = {"default": 3, "default.DQ": 1, "notifications.XQ": 2}
         self.queues_refill = False
         self.ready = True
@@ -208,8 +201,6 @@ class FakeCommands:
             stdout = HOLD_RECOVERY + "\n"
         elif command[1].endswith("runtime_secrets.py"):
             (self.environment / "runtime.env").write_text("PGUSER=pyracast_app\n")
-        elif command[0] == "gzip":
-            self.compress(Path(command[-1]))
         elif "ps" in command and "--all" in command:
             stdout = "".join(f"{container.identifier}\n" for container in self.broker_containers)
         elif "ps" in command:
@@ -229,9 +220,6 @@ class FakeCommands:
                 if self.restore_drops_a_table:
                     restored.popitem()
                 self.live = restored
-        elif any(argument.startswith("COPY (") for argument in command):
-            rows = "".join(json.dumps(row) + "\n" for row in self.solcast)
-            kwargs["stdout"].write(rows.encode())
         elif "psql" in command:
             stdout = self.psql(command)
         elif "rabbitmqctl" in command:
@@ -281,22 +269,9 @@ class FakeCommands:
             return "".join(f"{name} {count}\n" for name, count in sorted(counts.items()))
         if any("pg_roles" in argument for argument in command):
             return self.roles + "\n"
-        if any(argument.startswith("SELECT count(*) FROM forecasts_") for argument in command):
-            return f"{len(self.solcast) if self.solcast_count is None else self.solcast_count}\n"
         if "DROP DATABASE IF EXISTS pyracast WITH (FORCE)" in command:
             self.live = {}
         return ""
-
-    def compress(self, source: Path) -> None:
-        packed = gzip.compress(source.read_bytes())
-        if self.gzip_damage == "truncated":
-            packed = packed[: len(packed) // 2]
-        elif self.gzip_damage == "corrupt":
-            packed = b"PK" + packed[2:]
-        elif self.gzip_damage == "empty":
-            packed = b""
-        source.with_name(source.name + ".gz").write_bytes(packed)
-        source.unlink()
 
     def rabbitmq(self, command: list[str]) -> str:
         if "purge_queue" in command and not self.queues_refill:

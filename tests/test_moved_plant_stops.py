@@ -63,7 +63,6 @@ def move(site: StandingPlant) -> None:
     approve_region(
         site.system.admin,
         region.pk,
-        None,
         timezone.now(),
         verified_market_code=reviewed_market_code(site.plant) or False,
     )

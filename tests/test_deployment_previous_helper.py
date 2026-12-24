@@ -1,4 +1,3 @@
-import contextlib
 import dataclasses
 import functools
 import gzip
@@ -7,7 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -44,6 +43,8 @@ TARGET = "d" * 40 + "-0123456789ab"
 OTHER_TARGET = "e" * 40 + "-0123456789ab"
 # The release a prepared archive was dumped from, other than the one current names.
 PREPARED_UNDER = "f" * 40 + "-0123456789ab"
+# The released helper keeps this export beside a prepared archive and refuses a record without it.
+RELEASED_EXPORT = ARCHIVE.removesuffix(".dump") + ".solcast.jsonl.gz"
 UNCHANGED = BrokerEvidence(BrokerVerdict.UNCHANGED)
 # Table counts of a database whose ledger the previous release serves ("current"), one that names
 # migrations of a newer release ("newer") and a recreated, empty one.
@@ -225,19 +226,13 @@ class Maintenance:
         self.host.state.mkdir(exist_ok=True)
         archive = reset_database.archive_path(self.host, ARCHIVE)
         archive.write_text(json.dumps(self.ledger()), encoding="utf-8")
-        export = reset_database.export_name(ARCHIVE)
-        exported = reset_database.archive_path(self.host, export)
-        exported.write_bytes(gzip.compress(b""))
-        solcast = reset_database.SolcastExport(
-            object=export, sha256=reset_database.file_sha256(exported), rows=0
-        )
         record = reset_database.Record(
             object=ARCHIVE,
             sha256=reset_database.file_sha256(archive),
             counts=reset_database.parse_counts(COUNTS[self.ledger()]),
-            solcast=solcast,
         )
         reset_database.save_record(self.host, record)
+        self.keep_released_export()
         session = reset_database.Session(
             marker=identity,
             object=ARCHIVE,
@@ -246,6 +241,16 @@ class Maintenance:
             quiet_since_dump=True,
         )
         reset_database.save_session(self.host, session)
+
+    def keep_released_export(self) -> None:
+        path = reset_database.archive_path(self.host, RELEASED_EXPORT)
+        path.write_bytes(gzip.compress(b""))
+        record = reset_database.record_path(self.host, ARCHIVE)
+        kept = {"object": RELEASED_EXPORT, "sha256": reset_database.file_sha256(path), "rows": 0}
+        record.write_text(
+            json.dumps(json.loads(record.read_text(encoding="utf-8")) | {"solcast": kept}),
+            encoding="utf-8",
+        )
 
     def reset(self) -> None:
         session = reset_database.current_session(self.host)
@@ -331,15 +336,16 @@ def run_helper(root: Path, state: Path, arguments: str) -> subprocess.CompletedP
     )
 
 
-@contextlib.contextmanager
-def counted_copy(_host: reset_database.Host, archive: Path) -> Iterator[Callable[[str], str]]:
-    yield lambda _sql: COUNTS[json.loads(archive.read_text(encoding="utf-8"))]
-
-
 @pytest.fixture(autouse=True)
 def unsynced(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reset_database, "sync", lambda path: None)
-    monkeypatch.setattr(reset_database, "throwaway_copy", counted_copy)
+    monkeypatch.setattr(
+        reset_database,
+        "verify_archive",
+        lambda _host, archive: reset_database.parse_counts(
+            COUNTS[json.loads(archive.read_text(encoding="utf-8"))]
+        ),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -640,12 +646,10 @@ def test_a_dump_the_throwaway_cannot_restore_is_not_kept(
     maintenance = Maintenance(tmp_path / "host")
     maintenance.release(migrates=False)
 
-    def broken(
-        _host: reset_database.Host, archive: Path
-    ) -> contextlib.AbstractContextManager[Callable[[str], str]]:
+    def broken(_host: reset_database.Host, archive: Path) -> dict[str, int]:
         raise subprocess.CalledProcessError(1, ["pg_restore"], stderr=archive.name)
 
-    monkeypatch.setattr(reset_database, "throwaway_copy", broken)
+    monkeypatch.setattr(reset_database, "verify_archive", broken)
 
     with pytest.raises(subprocess.CalledProcessError):
         release_record.record_session(maintenance.host, maintenance.record, TARGET)
@@ -701,7 +705,7 @@ def test_the_end_of_a_successful_release_removes_its_pre_release_archives_and_th
         [
             reset_database.archive_path(maintenance.host, ARCHIVE).name,
             reset_database.record_path(maintenance.host, ARCHIVE).name,
-            reset_database.archive_path(maintenance.host, reset_database.export_name(ARCHIVE)).name,
+            reset_database.archive_path(maintenance.host, RELEASED_EXPORT).name,
         ]
     )
     assert str(maintenance.host.state) in capsys.readouterr().out

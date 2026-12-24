@@ -193,57 +193,6 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
         await page.setViewportSize({ width: 1440, height: 1000 });
     });
 
-    await page
-        .locator("summary")
-        .filter({ hasText: "Replace connection" })
-        .click();
-    const accountMode = page.getByLabel("Solcast account for this plant");
-    const quota = page.getByLabel("New account daily request limit");
-    const apiKey = page.getByLabel("Solcast API key");
-    await accountMode.selectOption("new");
-    await expect(quota).toBeVisible();
-    await quota.fill("");
-    expect(
-        await quota.evaluate(
-            (element) => (element as HTMLInputElement).validity.valueMissing,
-        ),
-    ).toBe(true);
-    await quota.fill("10");
-    await page
-        .getByLabel("New Solcast account identity")
-        .fill("browser-review-account");
-    await page
-        .getByLabel("New account service authorization reference")
-        .fill("Browser fixture authorization");
-    await apiKey.fill("browser-only-private-key");
-    await page.getByLabel("Installation date").fill("2020-01-01");
-    await page.getByLabel("I verified a horizontal reference").check();
-    const referenceSettings = page
-        .locator("summary")
-        .filter({ hasText: "Advanced reference settings" });
-    await referenceSettings.click();
-    const azimuth = page.getByLabel("Azimuth (degrees):", { exact: true });
-    await azimuth.fill("-1");
-    await referenceSettings.click();
-    await page
-        .getByRole("button", { name: "Save private setup", exact: true })
-        .click();
-    await expect(azimuth).toBeVisible();
-    await expect(azimuth).toBeFocused();
-    await azimuth.fill("0");
-    await accountMode.selectOption("existing");
-    await expect(quota).not.toBeVisible();
-    expect(
-        await quota.evaluate(
-            (element) => (element as HTMLInputElement).willValidate,
-        ),
-    ).toBe(false);
-    await expect(apiKey).toBeDisabled();
-    await page
-        .locator("summary")
-        .filter({ hasText: "Replace connection" })
-        .click();
-
     await page.setViewportSize({ width: 375, height: 812 });
     await checkPage(page, testInfo, "admin-plant-mobile");
     await page
@@ -301,13 +250,6 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
         page.getByRole("button", { name: /retry|resend/i }),
     ).toHaveCount(0);
     await checkPage(page, testInfo, "admin-operations-desktop");
-    await page
-        .getByRole("link", { name: "Provider accounts", exact: true })
-        .click();
-    await expect(
-        page.getByRole("heading", { name: "Provider accounts", level: 1 }),
-    ).toBeVisible();
-    await checkPage(page, testInfo, "admin-provider-accounts-desktop");
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await expect(
         page.getByRole("heading", { name: "Settings", exact: true }),

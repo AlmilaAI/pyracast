@@ -34,12 +34,17 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import RegionLocationChangeRequest
 from tests.support.change_request_boundaries import incident_values, make_request_case
-from tests.support.domain import NOW, ProviderSystem, System, with_provider_site
+from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT, member_set, prepare_without_wait
-from tests.support.plant_operations import publish_snapshot, snapshot_for
+from tests.support.provider_rows import (
+    ProviderSystem,
+    publish_snapshot,
+    snapshot_for,
+    with_provider_rows,
+)
 from tests.support.weather_acquisitions import grid_change
 
 MARKER_FORECAST = 913.5827
@@ -116,7 +121,7 @@ def metered_upload(system: System, plant: Plant) -> ProductionObservation:
 @pytest.fixture
 def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     case = make_request_case(monkeypatch)
-    system, plant = with_provider_site(case.system), case.plant
+    system, plant = with_provider_rows(case.system), case.plant
     plant.name = "Boundary Ridge Solar"
     plant.save(update_fields=("name",))
     system.member.email = MEMBER_ADDRESS

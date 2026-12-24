@@ -47,7 +47,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, declared_start
+from tests.support.domain import NOW, declared_start, make_system
 from tests.support.method_issues import capacity_of
 from tests.support.production_changes import provider, revert_token
 from tests.support.provisional_measurements import DAY, acquisition
@@ -975,7 +975,7 @@ def _tiered_request_case(
     from pyracast.plants.models import LicenceKind, MeasurementBasis, SellerKind
     from pyracast.plants.operations import create_plant
     from pyracast.plants.regime import InitialRegime
-    from tests.support.domain import make_system, username
+    from tests.support.domain import username
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True, label=label)

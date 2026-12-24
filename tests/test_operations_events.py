@@ -617,7 +617,7 @@ def test_the_delivery_alert_is_labelled_by_its_lasting_checks_and_repeats_every_
         "release_blocked": ("recovery", "State"),
         "delivery": ("checks", "Checks"),
     }
-    assert line["jsonPayload"]["checks"] == "overdue_collections"
+    assert line["jsonPayload"]["checks"] == "overdue_method_jobs"
     assert alert_rates()["delivery"] == "14400s"
     assert alert_descriptions()["delivery"] == (
         "Delivery checks have failed for twenty minutes; the line names them in checks, with "
@@ -631,12 +631,12 @@ def test_the_delivery_line_names_its_lasting_checks_and_both_queue_lists() -> No
     ]
 
     assert EVENTS["pyracast_delivery_unhealthy"].sample == {
-        "alarms": {"overdue_collections": 1},
+        "alarms": {"overdue_method_jobs": 1},
         "dispatch_phases": [],
         "broker_unreachable": False,
         "missing_queues": [],
         "unconsumed_queues": [],
-        "checks": "overdue_collections",
+        "checks": "overdue_method_jobs",
     }
     assert {call.fields for call in writes()["pyracast_delivery_unhealthy"]} == {
         frozenset(EVENTS["pyracast_delivery_unhealthy"].sample),

@@ -1346,7 +1346,7 @@ def test_no_heal_fires_on_a_normal_or_slow_morning(watched: Host, tmp_path: Path
     middleware = importlib.import_module("pyracast.background.liveness_middleware")
     directory = tmp_path / "worker-liveness"
     directory.mkdir()
-    actor = "collect_forecast"
+    actor = "collect_epias"
     liveness.mark_busy(directory, 1, actor, middleware.liveness_bound(actor).total_seconds())
     at_its_bound = deadlines.ACTORS[actor].longest_run.total_seconds()
     worker = "unhealthy" if liveness.stuck_actors(directory, at_its_bound) else "healthy"

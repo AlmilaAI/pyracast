@@ -41,7 +41,7 @@ from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
@@ -60,6 +60,7 @@ from tests.support.notifications import (
     store,
     ties,
 )
+from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -297,7 +298,7 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
         )
         ReminderSchedule.objects.filter(pk=schedule.pk).update(region=region)
     else:
-        account = with_provider_site(system).account
+        account = with_provider_rows(system).account
         assert ProviderAccount.objects.filter(pk=account.pk).update(daily_quota=1) == 1
     delivered = process_notification(delivery.pk, SLOT)
     assert delivered is (change in {"inactive", "membership", "schedule", "quota"})
@@ -443,8 +444,8 @@ def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.Monkey
     payload = reminder_schedule_payload(schedule, next_slot)
     assert isinstance(payload["deliveries"], list)
     deliveries = {row["id"]: row for row in payload["deliveries"]}
-    assert deliveries[ids[0]]["stale"] is True
-    assert deliveries[missed.pk]["stale"] is None
+    assert deliveries[ids[0]]["forecast_status"] == "saved_complete"
+    assert deliveries[missed.pk]["forecast_status"] is None
 
 
 def test_worker_drops_a_pending_reminder_once_its_local_day_ended() -> None:
@@ -500,7 +501,7 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
 
 def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
     system, _ = configured()
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     schedule = configure_reminders(
         Member(system.member),
         system.tenant.pk,

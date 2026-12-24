@@ -3,10 +3,8 @@ from datetime import time, timedelta
 import pytest
 from django.core import mail
 from django.test import Client
-from django.utils.translation import override
 
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
-from pyracast.notifications.formats import energy_number
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
@@ -17,7 +15,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     PublishedSeries,
 )
-from tests.support.domain import NOW, ProviderSystem, System, with_provider_site
+from tests.support.domain import NOW, System
 from tests.support.method_email import (
     HOUR,
     TODAY,
@@ -29,17 +27,22 @@ from tests.support.method_email import (
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import enroll
-from tests.support.notification_preparation import complete_saved
 from tests.support.notification_report_data import report_delivery
 from tests.support.notifications import (
     SLOT,
     attached_sheet,
-    cache_saved_days,
     prepare_without_wait,
     ready,
 )
-from tests.support.performance_history import estimated_actuals
-from tests.support.plant_operations import publish_snapshot, snapshot_for, stored_calibration
+from tests.support.provider_rows import (
+    ProviderSystem,
+    estimated_actuals,
+    publish_snapshot,
+    saved_forecast,
+    snapshot_for,
+    stored_calibration,
+    with_provider_rows,
+)
 from tests.support.series_reads import SeriesReads, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -51,7 +54,7 @@ NO_FIGURES = "Tomorrow's forecast is not ready yet."
 def morning_email(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
-    system, plant, delivery = report_delivery(monkeypatch, with_snapshot=False)
+    system, plant, delivery = report_delivery(monkeypatch)
     return system, plant, delivery, enroll(system, plant, monkeypatch)
 
 
@@ -62,7 +65,6 @@ def add_provider_data(system: ProviderSystem, plant: Plant) -> tuple[ForecastSna
         for day, power in ((TODAY, 0.43), (TOMORROW, 0.57))
     )
     actuals = estimated_actuals(system, TODAY, 0.68, SLOT - timedelta(minutes=1))
-    cache_saved_days(actuals, NOW)
     assert ForecastIssuance.objects.filter(plant=plant, snapshot__in=snapshots).count() == 2
     CollectionJob.objects.create(
         binding=system.binding,
@@ -84,7 +86,7 @@ def test_the_message_depends_only_on_live_issues(
     selected = issue(facts, TOMORROW, slot, 71)
     before = prepared_message(delivery.pk, delivery.scheduled_for)
 
-    add_provider_data(with_provider_site(system), plant)
+    add_provider_data(with_provider_rows(system), plant)
     retrospective = SeriesReads(system, plant, facts, Client())
     retrospective.retrospective(
         (TODAY - local_day(0)).days, time(10, 50), calculated_at=SLOT - HOUR
@@ -105,46 +107,6 @@ def test_the_message_depends_only_on_live_issues(
     assert delivery.prepared_message["report_context"]["days"][1]["normal"]["energy_mwh"] == 142
 
 
-@pytest.mark.parametrize("language", ["en", "tr"])
-def test_provider_data_cannot_supply_figures_without_an_issue(
-    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    language: str,
-) -> None:
-    system, plant, delivery, _ = morning_email
-    snapshots = add_provider_data(with_provider_site(system), plant)
-    irradiance_totals = {
-        value
-        for snapshot in snapshots
-        for payload in snapshot.forecastresult.daily_payloads.values()
-        if (value := payload.get("energy_kwh_m2")) is not None
-    }
-    electrical_totals = {
-        value
-        for issuance in ForecastIssuance.objects.filter(plant=plant, snapshot__in=snapshots)
-        for payload in issuance.payloads.values()
-        for daily in (payload, payload.get("daylight") or {})
-        if (value := daily.get("energy_mwh")) is not None and value > 0
-    }
-    assert irradiance_totals
-    assert electrical_totals
-    with override(language):
-        rendered_totals = {energy_number(total) for total in irradiance_totals | electrical_totals}
-    delivery.language = language
-    prepare_without_wait(delivery, delivery.scheduled_for)
-    assert delivery.prepared_message is not None
-    frozen = delivery.prepared_message
-    assert delivery.forecast_kind == "unavailable"
-    expected = {
-        "en": NO_FIGURES,
-        "tr": "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil.",
-    }
-    assert expected[language] in frozen["body"]
-    assert "attachment_base64" not in frozen
-    assert delivery.method_issue_id is delivery.snapshot_id is None
-    for field in ("subject", "body", "html", "report_context"):
-        assert all(total not in str(frozen[field]) for total in rendered_totals)
-
-
 def test_region_without_plant_receives_the_no_figures_message() -> None:
     delivery = ready()
     prepare_without_wait(delivery, delivery.scheduled_for)
@@ -160,7 +122,7 @@ def test_the_email_sends_the_update_figure_while_provider_jobs_are_pending(
     morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     plain, _, delivery, facts = morning_email
-    system = with_provider_site(plain)
+    system = with_provider_rows(plain)
     assert not ForecastSnapshot.objects.exists()
     for at in (SLOT - UPDATE_LEAD, SLOT):
         CollectionJob.objects.create(
@@ -181,21 +143,8 @@ def test_enqueue_leaves_the_delivery_without_a_snapshot(
     morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     system, _, existing, _ = morning_email
-    snapshot = complete_saved(with_provider_site(system))
+    snapshot = saved_forecast(with_provider_rows(system))
     existing.delete()
     delivery = NotificationDelivery.objects.get(pk__in=enqueue_due(SLOT))
     assert snapshot.collected_at < delivery.scheduled_for
     assert delivery.snapshot_id is None
-
-
-def test_preparing_a_pending_delivery_replaces_its_snapshot_with_an_issue(
-    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-) -> None:
-    system, _, delivery, facts = morning_email
-    delivery.snapshot = complete_saved(with_provider_site(system))
-    delivery.save(update_fields=("snapshot",))
-    selected = issue(facts, TOMORROW, delivery.scheduled_for - UPDATE_LEAD, 70)
-    prepare_without_wait(delivery, delivery.scheduled_for)
-    delivery.refresh_from_db()
-    assert delivery.snapshot_id is None
-    assert delivery.method_issue_id == selected.pk

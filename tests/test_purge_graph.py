@@ -112,7 +112,7 @@ from pyracast.plants.models import (
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, trash_region
-from tests.support.domain import NOW, System, provider_key
+from tests.support.domain import NOW, System
 from tests.support.market_directory import publish
 from tests.support.meter_periods import CODE, OTHER_CODE
 from tests.support.metering import FixtureClient
@@ -121,8 +121,9 @@ from tests.support.method_issues import VERSION, capacity_of, enroll, pending_sl
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
-from tests.support.plant_operations import make_plant, make_provider_plant, snapshot_for
+from tests.support.plant_operations import make_plant
 from tests.support.production_files import import_file
+from tests.support.provider_rows import make_plant_with_provider_rows, snapshot_for
 from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
 from tests.support.weather_acquisitions import platform_observations
@@ -414,7 +415,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     from tests.support.method_email import issue as held_issue
     from tests.support.plant_operations import record_answered_partial_loss
 
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     publication = PublishedSeries.objects.create(
         plant=plant,
         series=VERSION,
@@ -962,7 +963,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     stable_workbook: None,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-only-WEATHER"
     if keep_neighbor:
         neighbor, remaining = make_plant(monkeypatch, label="retained")
         revised_observation(neighbor, remaining, 2)

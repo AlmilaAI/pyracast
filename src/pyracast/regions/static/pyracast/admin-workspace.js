@@ -19,8 +19,6 @@ document.addEventListener(
   (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    const group = target.closest("[data-account-group]");
-    if (group instanceof HTMLElement) group.hidden = false;
     let disclosure = target.closest("details");
     while (disclosure) {
       disclosure.open = true;
@@ -31,7 +29,7 @@ document.addEventListener(
 );
 
 // A form is sent once. The pressed button stays enabled: disabling it would drop its
-// name and value (for example action=validate) from the submitted data.
+// name and value (for example action=approve) from the submitted data.
 document.addEventListener("submit", (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
@@ -46,28 +44,6 @@ window.addEventListener("pageshow", () => {
     delete form.dataset.submitting;
   });
 });
-const setupForm = document.querySelector("[data-setup-form]");
-if (setupForm instanceof HTMLFormElement) {
-  const control = setupForm.elements.namedItem(setupForm.dataset.accountModeName);
-  if (control instanceof HTMLSelectElement) {
-    const syncAccountGroups = () => {
-      const mode = control.value;
-      setupForm.querySelectorAll("[data-account-group]").forEach((group) => {
-        const relevant = !mode || group.dataset.accountGroup === mode;
-        const hasError = group.querySelector(".errorlist, [aria-invalid='true']");
-        group.hidden = !relevant && !hasError;
-        group.querySelectorAll("input, select, textarea").forEach((field) => {
-          field.disabled = group.hidden;
-        });
-      });
-      setupForm.querySelectorAll("[data-new-account-required] input").forEach((field) => {
-        field.required = mode === "new";
-      });
-    };
-    setupForm.addEventListener("change", syncAccountGroups);
-    syncAccountGroups();
-  }
-}
 
 // The workspace uses the same coordinate rule, pinned by the shared paste cases.
 const axisDegrees = [

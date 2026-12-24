@@ -30,7 +30,6 @@ def test_dispatcher_touches_its_heartbeat_before_every_cycle_even_after_a_failed
     monkeypatch.setattr(command, "record_dispatch_phase", MagicMock())
     monkeypatch.setattr(command, "make_broker", MagicMock)
     stub_actors(monkeypatch)
-    monkeypatch.setattr(command, "dispatch_revalidations", MagicMock(return_value=0))
     monkeypatch.setattr(command, "RETENTION", ())
     for name in (
         "purge_expired",
@@ -40,7 +39,7 @@ def test_dispatcher_touches_its_heartbeat_before_every_cycle_even_after_a_failed
     ):
         monkeypatch.setattr(command, name, MagicMock())
     monkeypatch.setattr(
-        command, "dispatch_collections", MagicMock(side_effect=[ConnectionError, PhaseOutcome()])
+        command, "dispatch_method_issues", MagicMock(side_effect=[ConnectionError, PhaseOutcome()])
     )
     heartbeat = tmp_path / "dispatcher-heartbeat"
     stop_file = tmp_path / "stop"
@@ -81,7 +80,7 @@ def test_the_heartbeat_is_renewed_only_after_the_broker_answers(
         "dispatch_notifications",
     ):
         monkeypatch.setattr(command, name, MagicMock(return_value=0))
-    monkeypatch.setattr(command, "dispatch_collections", MagicMock(return_value=PhaseOutcome()))
+    monkeypatch.setattr(command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome()))
     heartbeat = tmp_path / "dispatcher-heartbeat"
     stop_file = tmp_path / "stop"
     # Per round: whether the broker is reachable, and whether a phase lost the connection.

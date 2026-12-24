@@ -20,10 +20,11 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, with_provider_site
+from tests.support.domain import NOW, System
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
 from tests.support.plant_operations import make_plant
+from tests.support.provider_rows import with_provider_rows
 from tests.support.trash_operations import sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -39,12 +40,6 @@ def _location_taken(system: System, monkeypatch: pytest.MonkeyPatch) -> None:
     other = sibling(system)
     Region.objects.filter(pk=other.pk).update(
         latitude=system.region.latitude + 0.0000004, longitude=system.region.longitude
-    )
-
-
-def _purge_started(system: System, monkeypatch: pytest.MonkeyPatch) -> None:
-    Region.objects.filter(pk=system.region.pk).update(
-        purge_started_at=NOW, purge_plant_ids=[], purge_bindings=[]
     )
 
 
@@ -101,7 +96,7 @@ def test_a_purge_logs_one_record_naming_what_it_removed_without_names_places_or_
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     Region.objects.filter(pk=system.region.pk).update(
         name="Secret Valley", latitude=12.345678, longitude=98.765432
     )
@@ -142,7 +137,7 @@ def test_a_purge_over_several_cycles_logs_what_its_first_cycle_found(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     caplog.set_level(logging.INFO, logger="pyracast.trash")
     monkeypatch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 1)

@@ -55,7 +55,8 @@ from tests.support.market_prices import leave_out_prices
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_periods import Meter, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected, day_data
-from tests.support.plant_operations import make_plant, make_provider_plant, snapshot_for
+from tests.support.plant_operations import make_plant
+from tests.support.provider_rows import make_plant_with_provider_rows, snapshot_for
 from tests.support.trash_operations import (
     remaining_purge_work,
     revised_observation,
@@ -115,7 +116,7 @@ def test_a_failing_region_purge_does_not_stop_later_regions_and_is_deferred(
 def test_a_purge_beyond_its_budget_resumes_next_run_and_later_phases_still_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     for offset in range(3):
         snapshot_for(system, NOW.date() - timedelta(days=offset + 1))
     revised_observation(system, plant, 2)

@@ -765,7 +765,6 @@ def test_reapproving_suspended_region_with_unchanged_configuration_reopens_meter
     approve_region(
         system.admin,
         system.region.pk,
-        None,
         NOW,
         verified_market_code=reviewed_market_code(plant),
     )
