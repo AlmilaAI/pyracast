@@ -38,6 +38,7 @@ from tests.support.plant_capacity import (
     MORNING,
     SECOND,
     STEP,
+    TODAY,
     CapacitySite,
     make_capacity_site,
     period,
@@ -144,6 +145,20 @@ def test_workspace_console_displays_the_current_row_panel_capacity(
     response = operator.get(url)
     assert response.status_code == 200, response.content
     assert b"130.48" in response.content
+
+
+def test_a_capacity_list_that_starts_after_the_plants_today_shows_no_panel_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = make_capacity_site(monkeypatch, [period(TODAY, 100, 130)])
+    Region.objects.filter(pk=site.system.region.pk).update(timezone="Pacific/Pago_Pago")
+    operator, _ = verified_admin()
+    response = operator.get(reverse("admin:workspace_tenant", args=(site.system.tenant.pk,)))
+    assert response.status_code == 200, response.content
+    assert (
+        b'<td data-label="Panel capacity (MWp)"><span class="muted">Not set</span></td>'
+        in response.content
+    )
 
 
 def test_a_purge_stopped_after_a_trashed_plants_capacity_keeps_the_workspace_console(
