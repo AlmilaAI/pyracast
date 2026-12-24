@@ -449,6 +449,12 @@ def test_issue_power_intervals_validates_its_input() -> None:
             15,
         )
 
+    day = {"start": start.isoformat(), "end": end.isoformat(), "intervals": [valid_q1, valid_q2]}
+    assert issue_power_intervals(day, 15) == (
+        PowerInterval(start, q1_end, 4.0),
+        PowerInterval(q1_end, end, 2.0),
+    )
+
 
 def _assert_equal_scenario_day_figures(
     normal_60: dict[str, object],

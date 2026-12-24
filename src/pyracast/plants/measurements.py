@@ -254,9 +254,8 @@ def _legacy_select_manual(
     *,
     start: datetime,
     end: datetime,
-    observation_id_cutoff: int | None = None,
 ) -> list[ProductionObservation]:
-    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
+    heads_query = observation_heads(cutoff=cutoff)
     eligible = list(
         heads_query.filter(
             _legacy_manual_scope(configurations, run, measurement_basis),
@@ -338,28 +337,16 @@ def select_measurements(
     end: datetime,
     cutoff: datetime,
     *,
-    observation_id_cutoff: int | None = None,
-    code_run: int | None = None,
-    configuration_only: bool = False,
     production_snapshot_ids: list[int] | None = None,
-    incident_revision_ids: list[int] | None = None,
-    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
-    marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> tuple[list[Measurement], list[int]]:
     selection = _select_sources(
         [configuration],
         start,
         end,
         cutoff,
-        observation_id_cutoff=observation_id_cutoff,
-        code_run=code_run,
-        configuration_only=configuration_only,
         production_snapshot_ids=production_snapshot_ids,
-        incident_revision_ids=incident_revision_ids,
-        evidence=evidence,
         policy=policy,
-        marks_outage=marks_outage,
     )[configuration.pk]
     return selection.effective, selection.snapshot_ids
 
@@ -448,9 +435,6 @@ def _select_sources(
     end: datetime,
     cutoff: datetime,
     *,
-    observation_id_cutoff: int | None = None,
-    code_run: int | None = None,
-    configuration_only: bool = False,
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_withdrawal_ids: list[int] | None = None,
@@ -462,39 +446,24 @@ def _select_sources(
     plant_id = configurations[0].plant_id
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
     fallback_manual: list[ProductionObservation] = []
-    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-    if configuration_only:
-        for observation in heads_query.filter(
-            configuration_id__in=manual,
-            is_reverted=False,
-            starts_at__lt=end,
-            ends_at__gt=start,
-            ends_at__lte=cutoff,
-        ).order_by("starts_at", "id"):
-            manual[observation.configuration_id].append(observation)
-    elif uses_scoped_manual_policy(policy):
+    if uses_scoped_manual_policy(policy):
         selected_manual = select_manual_observations(
             plant_id,
             configurations[-1].measurement_basis,
             cutoff,
             start=start,
             end=end,
-            observation_id_cutoff=observation_id_cutoff,
         )
         for row in configurations:
             manual[row.pk] = selected_manual
     else:
-        if code_run is not None:
-            active_run = code_run
-            active_configs = list(configurations)
-        else:
-            starts = _code_run_starts(plant_id, {row.code_run for row in configurations})
-            active_run = _resolved_run(configurations[-1].code_run, starts, cutoff)
-            active_configs = [
-                row
-                for row in configurations
-                if _resolved_run(row.code_run, starts, cutoff) == active_run
-            ]
+        starts = _code_run_starts(plant_id, {row.code_run for row in configurations})
+        active_run = _resolved_run(configurations[-1].code_run, starts, cutoff)
+        active_configs = [
+            row
+            for row in configurations
+            if _resolved_run(row.code_run, starts, cutoff) == active_run
+        ]
         active_basis = configurations[-1].measurement_basis
         # Active-run entries stay scoped to their own configuration for pairing and provider
         # masking; eligible pre-meter fallbacks keep their original configuration for pairing
@@ -506,7 +475,6 @@ def _select_sources(
             cutoff,
             start=start,
             end=end,
-            observation_id_cutoff=observation_id_cutoff,
         ):
             if observation.code_run == active_run:
                 manual[observation.configuration_id].append(observation)
@@ -519,8 +487,7 @@ def _select_sources(
                 manual[target].append(observation)
                 fallback_manual.append(observation)
     if (
-        not configuration_only
-        and uses_scoped_manual_policy(policy)
+        uses_scoped_manual_policy(policy)
         and configurations[-1].measurement_basis != MeasurementBasis.NET_EXPORT
     ):
         providers: dict[int, tuple[list[Measurement], list[int]]] = {

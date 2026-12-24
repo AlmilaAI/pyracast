@@ -1203,7 +1203,7 @@ def test_renumbering_and_a_code_switch_keep_the_entries_below(
     assert ([(row.starts_at, row.energy_mwh) for row in hours], dropped) == (kept[:2], 1)
     assert [
         (row.starts_at, float(row.energy_mwh))
-        for row in select_manual_observations(plant.pk, basis, later)
+        for row in select_manual_observations(plant.pk, basis, later, start=start, end=later)
     ] == kept
     saved = write(system, plant, [edit(start, 3)])
     preview = preview_production_changes(

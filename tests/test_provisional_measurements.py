@@ -255,9 +255,9 @@ def test_any_manual_quality_suppresses_provider_hour_with_pinned_watermark(
     source: tuple[PlantConfiguration, EpiasConnection], quality: str
 ) -> None:
     configuration, _ = source
-    snapshot = acquisition(source, values=["9"])
+    acquisition(source, values=["9"])
     start, end = local_day_bounds(DAY, configuration.timezone)
-    manual = ProductionObservation.objects.create(
+    ProductionObservation.objects.create(
         plant=configuration.plant,
         configuration=configuration,
         measurement_basis=configuration.measurement_basis,
@@ -271,11 +271,6 @@ def test_any_manual_quality_suppresses_provider_hour_with_pinned_watermark(
     rows, ids = select_measurements(configuration, start, end, NOW)
     assert ids == []
     assert [(row.energy_mwh, row.quality, row.source) for row in rows] == [(1, quality, "manual")]
-    before_manual, ids = select_measurements(
-        configuration, start, end, NOW, observation_id_cutoff=manual.pk - 1
-    )
-    assert ids == [snapshot.pk]
-    assert [row.energy_mwh for row in before_manual] == [9]
 
 
 @pytest.mark.parametrize("boundary", ["snapshot", "job"])

@@ -137,10 +137,6 @@ def test_correction_survives_imports_and_revert_uses_latest_provider(
     assert result["intervals"][10]["observation"] is None
     assert not result["intervals"][10]["can_revert"]
     assert ProductionObservation.objects.filter(plant=plant).count() == 3
-    # Older fits retain the exact revision even when every write shares a timestamp.
-    pinned, _ = select_measurements(config, start, end, NOW, observation_id_cutoff=first)
-    assert pinned[10].energy_mwh == 3.5
-    assert pinned[10].pk == first
 
 
 def test_as_of_correction_and_revert_preserve_old_measurements(
