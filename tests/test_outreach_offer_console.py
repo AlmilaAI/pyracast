@@ -314,6 +314,8 @@ def test_a_price_is_read_as_it_is_written(typed: str, price: str | None) -> None
         ({"valid_until": "2027-08-01"}, "valid_until"),
         ({"ends_on": "2027-01-15"}, "valid_until"),
         ({"opening": "Hatayı %40 azaltır."}, "opening"),  # noqa: RUF001 -- Turkish copy.
+        ({"opening": "Hatayı yüzde kırk azaltır."}, "opening"),  # noqa: RUF001 -- Turkish copy.
+        ({"plant_name": "Göl GES %40"}, "plant_name"),
         ({"opening": "Bedel 70.000 TL olur."}, "opening"),
         ({"opening": "Bedel 70.000TL olur."}, "opening"),
         ({"opening": "Bedel yetmiş bin lira olur."}, "opening"),
