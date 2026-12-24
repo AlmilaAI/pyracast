@@ -32,6 +32,7 @@ services:
       - smoke-gateway:/data
   header-probe:
     image: ${BACKEND_IMAGE}
+    init: true
     entrypoint: [python, -c]
     command:
       - |

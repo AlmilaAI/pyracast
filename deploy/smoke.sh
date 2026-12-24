@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-[[ $# == 5 ]] || { echo 'Usage: smoke.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE' >&2; exit 2; }
+[[ $# == 6 && $6 =~ ^(service|recovery)$ ]] || {
+  echo 'Usage: smoke.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE service|recovery' >&2
+  exit 2
+}
 export BACKEND_IMAGE=$1 WEB_IMAGE=$2 GATEWAY_IMAGE=$3 POSTGRES_IMAGE=$4 RABBITMQ_IMAGE=$5
+# Each part starts the stack for itself; together they check everything the images must do.
+readonly part=$6
 root=$(cd "$(dirname "$0")/.." && pwd)
 temporary=$(mktemp -d)
 cleanup() {
@@ -110,6 +115,7 @@ runtime_connects() {
     'import django; django.setup(); from django.db import connection; connection.ensure_connection()'
 }
 runtime_connects
+if [[ $part == service ]]; then
 # Password changes log nothing even while the server logs, samples and parses every statement.
 superuser=("${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d pyracast)
 logging=(log_statement log_min_duration_statement log_transaction_sample_rate debug_print_parse)
@@ -138,8 +144,10 @@ database_log=$("${compose[@]}" logs --no-log-prefix postgres)
 [[ $database_log == *smoke-logged-probe* ]]
 [[ $database_log != *SCRAM-SHA-256* && $database_log != *smoke-rotated* ]]
 [[ $database_log != *smoke-owner-rotated* && $database_log != *'ALTER ROLE pyracast_'* ]]
+fi
 "${compose[@]}" run --rm --no-deps migrate
 "${bootstrap[@]}" converge "$temporary" "$temporary"
+if [[ $part == service ]]; then
 "${compose[@]}" run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING
 no_broker=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_RABBITMQ_URL=)
 refused=0
@@ -152,16 +160,19 @@ deploy_check=$("${no_weather_key[@]}" migrate pyracast check --deploy --fail-lev
 refused=0
 missing_broker=$("${no_broker[@]}" worker 2>&1) || refused=$?
 [[ $refused != 0 && $missing_broker == *PYRACAST_RABBITMQ_URL* ]]
+fi
 "${compose[@]}" up -d --wait --wait-timeout 180
 # The ephemeral CA has no revocation service; Schannel still verifies its chain and hostname.
 tls_curl=(curl --silent --show-error --ssl-revoke-best-effort --cacert "$temporary/ca.pem")
 secure_curl=("${tls_curl[@]}" --fail)
+ready() { [[ $("${secure_curl[@]}" https://localhost:18443/health/ready/) == ok ]]; }
+ready
+if [[ $part == service ]]; then
 "${secure_curl[@]}" https://localhost:18443/ >/dev/null
 untrusted_status=0
 curl --silent --ssl-revoke-best-effort --output /dev/null https://localhost:18443/ || untrusted_status=$?
 [[ $untrusted_status == 60 ]]
 "${secure_curl[@]}" https://localhost:18443/static/admin/css/base.css >/dev/null
-[[ $("${secure_curl[@]}" https://localhost:18443/health/ready/) == ok ]]
 [[ $("${secure_curl[@]}" https://localhost:18444/health/ready/) == ok ]]
 # The gateway owns the transport headers; each appears once with exactly this value.
 exact_headers() {
@@ -383,6 +394,7 @@ from django.utils import translation
 with translation.override("tr"):
     assert translation.gettext("Continue to sign in") == "Giri\u015fe devam et"
 '
+fi
 "${compose[@]}" exec -T api python - <<'PY'
 import os
 import time
@@ -471,6 +483,16 @@ while time.monotonic() < deadline:
     time.sleep(0.5)
 assert plant.stops_unjudged_since is None, 'No worker finished the queued job.'
 PY
+"${compose[@]}" exec -T api python - <<'PY'
+import django
+django.setup()
+from allauth.mfa.models import Authenticator
+from django.contrib.auth.models import User
+from pyracast.accounts.mfa import MFAAdapter
+Authenticator.objects.create(user=User.objects.get(username='container-smoke'), type='totp',
+                             data={'secret': MFAAdapter().encrypt('smoke-totp-seed')})
+PY
+if [[ $part == service ]]; then
 cookies="$temporary/cookies"
 csrf_token=$("${secure_curl[@]}" --cookie-jar "$cookies" https://localhost:18443/api/session/ \
   | "${compose[@]}" exec -T api python -c '
@@ -498,15 +520,6 @@ errors = json.load(sys.stdin)["errors"]
 assert [error["code"] for error in errors] == ["email_password_mismatch"], errors
 ' < "$temporary/sign-in.json"
 [[ $("${secure_curl[@]}" https://localhost:18443/app/) == *'<title>Pyracast</title>'* ]]
-"${compose[@]}" exec -T api python - <<'PY'
-import django
-django.setup()
-from allauth.mfa.models import Authenticator
-from django.contrib.auth.models import User
-from pyracast.accounts.mfa import MFAAdapter
-Authenticator.objects.create(user=User.objects.get(username='container-smoke'), type='totp',
-                             data={'secret': MFAAdapter().encrypt('smoke-totp-seed')})
-PY
 uv run --no-project --python 3.15.2 python - "$temporary" "$root" <<'PY'
 import importlib.util
 import json
@@ -558,7 +571,9 @@ PY
 for service in dispatcher worker background notifications; do
   [[ $(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")") == 0 ]]
 done
+fi
 
+if [[ $part == recovery ]]; then
 # The smoke substitutes bucket upload, runtime secrets, systemctl, public readiness and Windows locking.
 "${compose[@]}" exec -T api python - <<'PY'
 import django
@@ -609,7 +624,6 @@ reset_tool=(uv run --no-project --python 3.15.2 python "$temporary/reset_tool.py
 application_running() {
   "${compose[@]}" ps --services --status running api web dispatcher worker background notifications
 }
-ready() { [[ $("${secure_curl[@]}" https://localhost:18443/health/ready/) == ok ]]; }
 "${reset_tool[@]}" prepare
 [[ -f "$temporary/release-blocked" ]]
 [[ -z $(application_running) ]]
@@ -683,6 +697,9 @@ except ProgrammingError:
 else:
     raise SystemExit('Runtime role unexpectedly owns DDL permission after the restore')
 PY
+fi
+
+if [[ $part == service ]]; then
 # Authenticated Origin Pulls: once the host names the edge's authority, a handshake needs its certificate.
 "${compose[@]}" run --rm -T --no-deps --entrypoint python api - > "$temporary/edge.json" <<'PY'
 import datetime
@@ -722,8 +739,8 @@ _, stranger_certificate, stranger_key = issue('Pyracast smoke stranger')
 print(json.dumps({'authority': authority, 'certificate': certificate, 'key': key,
                   'stranger_certificate': stranger_certificate, 'stranger_key': stranger_key}))
 PY
-for part in authority certificate key stranger_certificate stranger_key; do
-  jq -er ".$part" "$temporary/edge.json" > "$temporary/edge-$part.pem"
+for field in authority certificate key stranger_certificate stranger_key; do
+  jq -er ".$field" "$temporary/edge.json" > "$temporary/edge-$field.pem"
 done
 chmod 644 "$temporary/edge-authority.pem"
 edge_authority="$temporary/edge-authority.pem"
@@ -764,4 +781,10 @@ observed=$("${probe_origin_pull[@]}" --attempts 3 --interval 1 2>&1) || refused=
 refused_handshake "${edge[@]}"
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 gateway
 ready
-echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, graceful idle shutdown with a clean exit, the maintenance notice, database reset and restore, and Authenticated Origin Pulls with an accepted and a rejected authority passed.'
+fi
+case $part in
+  service)
+    echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, a restored backup, graceful idle shutdown with a clean exit, and Authenticated Origin Pulls with an accepted and a rejected authority passed.' ;;
+  recovery)
+    echo 'Database roles, a queued job taken by the worker, the maintenance notice, and database reset, first migration and restore passed.' ;;
+esac
