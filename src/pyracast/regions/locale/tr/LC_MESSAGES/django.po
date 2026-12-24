@@ -2586,12 +2586,8 @@ msgstr "Son istek"
 msgid "Last review decision"
 msgstr "Son inceleme kararı"
 
-msgid ""
-"Last run %(run)s UTC · arrived %(arrival)s UTC · %(kept)s runs · %(gaps)s "
-"missing or late"
-msgstr ""
-"Son çalıştırma %(run)s UTC · geliş %(arrival)s UTC · %(kept)s çalıştırma · "
-"%(gaps)s eksik veya geç"
+msgid "Last run %(run)s UTC · arrived %(arrival)s UTC"
+msgstr "Son çalıştırma %(run)s UTC · geliş %(arrival)s UTC"
 
 msgid "Last seen"
 msgstr "Son görülme"
@@ -3257,6 +3253,9 @@ msgstr "Kayıtlı değişiklik yok."
 
 msgid "No request today."
 msgstr "Bugün istek yok."
+
+msgid "No run yet"
+msgstr "Henüz çalıştırma yok"
 
 msgid "No saved past-day estimate used this observation."
 msgstr "Bu gözlemi kullanan kayıtlı geçmiş gün tahmini yok."
@@ -7079,6 +7078,9 @@ msgstr[1] "ve %(count)s gün daha"
 
 msgid "before %(end)s"
 msgstr "%(end)s öncesi"
+
+msgid "days held: %(days)s · missing: %(missing)s"
+msgstr "eldeki gün: %(days)s · eksik: %(missing)s"
 
 msgid "failed"
 msgstr "başarısız"

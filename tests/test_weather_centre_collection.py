@@ -1,5 +1,6 @@
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -7,14 +8,17 @@ import numpy as np
 import psycopg
 import pytest
 from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from pytest_django import DjangoAssertNumQueries
 
 from pyracast.background.failures import Deferrals
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, reads
 from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.reading import content
 from pyracast.weather_centres.reading.child import MOST_SECONDS, LateRun, ReadRun
 from pyracast.weather_centres.runs import (
     Road,
@@ -34,7 +38,6 @@ from tests.support.weather_centres import ENSEMBLE_RUN, MET_OFFICE_RUN, CentreSt
 
 pytestmark = pytest.mark.django_db
 
-DISPATCH = collection._dispatch
 DAY = date(2026, 12, 25)
 MORNING = datetime(2026, 12, 24, 5, 46, tzinfo=UTC)
 EVENING = datetime(2026, 12, 23, 21, 0, tzinfo=UTC)
@@ -43,9 +46,10 @@ LAYOUT = {"shape": [1, 1, 2], "per_unit": 16}
 
 
 @pytest.fixture(autouse=True)
-def collecting(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(collection, "_dispatch", DISPATCH)
+def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Here they are asked, each test with a memory of its own and few days of history."""
     monkeypatch.setattr(collection, "_deferred", Deferrals(collection.RETRY_AFTER))
+    monkeypatch.setattr(collection, "_tries", Counter())
     monkeypatch.setattr(collection, "HISTORY_DAYS", 3)
 
 
@@ -131,20 +135,59 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
     found = runs_from(NIGHT)
 
     assert found[:3] == [ensemble_run(DAY), evening_run(DAY), cloud_run(DAY)]
-    assert found[3:6] == [morning_run(before), ensemble_run(before), cloud_run(before)]
+    assert found[3:6] == [morning_run(before), ensemble_run(before), evening_run(before)]
     assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
     assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 2
 
 
 @pytest.mark.usefixtures("feed")
-def test_evening_run_is_history_only_where_the_morning_run_was_late() -> None:
-    before = DAY - timedelta(days=1)
-    assert evening_run(before) not in runs_from(NIGHT)
+def test_evening_run_is_history_only_where_the_morning_run_is_not_kept() -> None:
+    late, kept, refused = (DAY - timedelta(days=back) for back in (1, 2, 3))
+    keep(morning_run(late), gap="late")
+    keep(morning_run(kept))
 
-    keep(morning_run(before), gap="late")
+    found = runs_from(NIGHT)
 
-    assert evening_run(before) in runs_from(NIGHT)
-    assert morning_run(before) not in runs_from(NIGHT)
+    assert evening_run(late) in found
+    assert morning_run(late) not in found
+    assert evening_run(kept) not in found
+    assert found.index(morning_run(refused)) < found.index(evening_run(refused))
+
+
+@pytest.mark.usefixtures("feed")
+def test_runs_that_fail_do_not_keep_the_older_ones_from_their_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(collection, "HISTORY_DAYS", 60)
+    monkeypatch.setattr(collection, "RETRY_OLD_AFTER", timedelta(minutes=2))
+    for run in runs_from(NIGHT):
+        if run.starts_at >= NIGHT - collection.GAP_AFTER:
+            keep(run)
+    actor = MagicMock()
+    for tick in range(240):
+        collection.dispatch_centre_run(actor, now=NIGHT + tick * timedelta(seconds=30))
+
+    sent = {Run.of_job(call.args[0]) for call in actor.send.call_args_list}
+
+    assert ensemble_run(DAY - timedelta(days=60)) in sent
+    assert morning_run(DAY - timedelta(days=60)) in sent
+
+
+@pytest.mark.usefixtures("feed")
+@pytest.mark.parametrize(
+    ("moment", "expected"),
+    [("05:45:00", 0), ("05:46:00", 1), ("05:49:50", 0), ("05:50:00", 0), ("06:09:00", 0)],
+)
+def test_dispatcher_asks_the_database_only_while_a_run_may_start(
+    moment: str, expected: int
+) -> None:
+    now = datetime.combine(MORNING, time.fromisoformat(moment), UTC)
+    with CaptureQueriesContext(connection) as asked:
+        collection.dispatch_centre_run(MagicMock(), now=now)
+
+    statements = [query["sql"] for query in asked.captured_queries]
+    assert bool(statements) == bool(expected)
+    assert any("statement_timeout" in statement for statement in statements) == bool(expected)
 
 
 @pytest.mark.usefixtures("feed")
@@ -190,6 +233,17 @@ def test_run_is_sent_once_and_again_after_a_pause() -> None:
     ):
         collection.dispatch_centre_run(actor, now=later)
         assert Run.of_job(actor.send.call_args.args[0]) == run
+
+
+@pytest.mark.usefixtures("feed")
+def test_question_for_the_next_run_costs_the_same_with_more_runs_kept(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    for run in [None, *runs_from(NIGHT)[:4]]:
+        if run:
+            keep(run)
+        with django_assert_num_queries(6):
+            assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 1
 
 
 @pytest.mark.usefixtures("feed")
@@ -391,6 +445,26 @@ def test_message_that_waited_into_the_quiet_minutes_reads_nothing(
     assert asked.asked == []
 
 
+def test_wait_for_the_database_counts_against_the_last_look(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = roads(aws=NOT_READY)
+
+    def held_after(second: int) -> Callable[[Run], bool]:
+        def held(_: Run) -> bool:
+            at(MORNING.replace(minute=49, second=second))
+            return False
+
+        return held
+
+    for second in (30, 45):
+        at(MORNING.replace(minute=49, second=25))
+        monkeypatch.setattr(collection, "_held", held_after(second))
+        collection.deliver_centre_run(morning_run(DAY).job)
+
+    assert asked.asked == [(Road.AWS, 30, True)]
+
+
 @pytest.mark.usefixtures("feed")
 def test_clouds_are_read_at_the_points_of_the_plants(
     at: Callable[[datetime], None], roads: Callable[..., Roads]
@@ -437,9 +511,12 @@ def test_forecast_reads_the_light_and_clouds_of_a_place(
     assert held is not None
     assert held[2, 6:10].tolist() == [3, 20, 20, 2]
     assert reads.clouds_at(clouds, 39.0, 35.0) is None
-    for latitude, ring in ((45.0, 0), (41.9, 2)):
-        with pytest.raises(ValueError, match="outside"):
-            reads.light_at(met_office, latitude, 30.0, ring=ring)
+    for latitude in (content.SOUTH, content.NORTH):
+        for longitude in (content.WEST, content.EAST):
+            assert np.isfinite(reads.light_at(met_office, latitude, longitude, ring=2)).all()
+            assert np.isfinite(reads.light_at(ensemble, latitude, longitude)).all()
+    with pytest.raises(ValueError, match="outside"):
+        reads.light_at(met_office, 43.0, 30.0)
 
 
 def test_newest_run_of_each_day_is_read_and_gaps_are_left_out() -> None:
@@ -477,17 +554,24 @@ def test_database_refuses_a_run_that_is_neither_whole_nor_a_gap(fields: dict[str
 
 def test_settings_tell_the_state_of_each_source() -> None:
     client, _ = verified_admin()
-    before = DAY - timedelta(days=1)
+    before, gone = DAY - timedelta(days=1), DAY - timedelta(days=2)
     keep(morning_run(DAY))
     keep(evening_run(before))
     keep(morning_run(before), gap="late")
-    keep(ensemble_run(before), gap="missing")
+    for run in (ensemble_run(before), ensemble_run(DAY)):
+        keep(run, gap="missing")
+    for run in (morning_run(gone), evening_run(gone)):
+        keep(run, gap="missing")
 
     page = client.get(reverse("admin:workspace_settings"))
 
     text = " ".join(page.content.decode().split())
-    assert "Met Office global model" in text
-    assert "ECMWF ensemble" not in text
-    assert (
-        "Last run 24 Dec 00:00 UTC · arrived 24 Dec 05:45 UTC · 2 runs · 1 missing or late" in text
-    )
+    for source, state in (
+        ("ECMWF ensemble", "No run yet · days held: 0 · missing: 2"),
+        (
+            "Met Office global model",
+            "Last run 24 Dec 00:00 UTC · arrived 24 Dec 05:45 UTC · days held: 2 · missing: 1",
+        ),
+        ("ECMWF cloud layers", "No run yet · days held: 0 · missing: 0"),
+    ):
+        assert f'<strong>{source}</strong> <p class="row-meta">{state}</p>' in text

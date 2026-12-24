@@ -21,16 +21,21 @@ def runs_by_day(source: Source, first: date, last: date) -> dict[date, CentreRun
 @dataclass(frozen=True)
 class SourceState:
     source: Source
-    last: CentreRun
-    kept: int
-    gaps: int
+    last: CentreRun | None
+    days: int
+    days_missing: int
 
 
 def source_states() -> list[SourceState]:
-    """The last run of each source, how many were kept and how many never came in time."""
-    counts = CentreRun.objects.values("source").annotate(
-        kept=Count("pk", filter=Q(gap="")), gaps=Count("pk", filter=~Q(gap=""))
-    )
+    """The last run of each source, the days it is held for and those without any run in time."""
+    days = {
+        source: (held, asked - held)
+        for source, held, asked in CentreRun.objects.values("source")
+        .annotate(
+            held=Count("day", distinct=True, filter=Q(gap="")), asked=Count("day", distinct=True)
+        )
+        .values_list("source", "held", "asked")
+    }
     last = {
         run.source: run
         for run in CentreRun.objects.filter(gap="")
@@ -38,11 +43,7 @@ def source_states() -> list[SourceState]:
         .order_by("source", "-starts_at")
         .distinct("source")
     }
-    return [
-        SourceState(Source(row["source"]), last[row["source"]], row["kept"], row["gaps"])
-        for row in counts.order_by("source")
-        if row["source"] in last
-    ]
+    return [SourceState(source, last.get(source), *days.get(source, (0, 0))) for source in Source]
 
 
 def _values(run: CentreRun) -> Values:
