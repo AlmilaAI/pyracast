@@ -955,14 +955,11 @@
         "viewForecast": "Tahmini göster"
     },
     "EmailRefusal": {
-        "pageTitle": "Bu e-postalar dursun",
         "question": "Tanıtım ve teklif e-postaları dursun mu?",
         "stopped": "Bu e-postalar durdu",
-        "loading": "Yükleniyor…",
         "unavailable": "Bu bağlantı çalışmıyor. E-postayı yanıtlayın, size bir daha yazmayalım.",
         "noMoreTo": "{address} adresine bir daha yazmayız.",
         "forecastGoesOn": "Tahmin e-postası alıyorsanız o sürer.",
-        "failed": "Kaydedilemedi",
         "confirm": "Evet, dursun"
     }
 }
