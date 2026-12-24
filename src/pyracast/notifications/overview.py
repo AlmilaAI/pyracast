@@ -8,6 +8,7 @@ from django.db.models import F, Q
 from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
 from pyracast.notifications.models import (
+    ForecastUpdates,
     NotificationDelivery,
     NotificationDeliveryError,
     PreparedMessageKind,
@@ -36,7 +37,10 @@ from pyracast.notifications.recipients import (
     stored_choices,
     workspace,
 )
-from pyracast.notifications.send_window import REGULAR_SEND_TIME
+from pyracast.notifications.regular_plan import next_slot
+from pyracast.plants.models import Plant
+from pyracast.plants.plan_source import MARKET_ZONE, files_plan
+from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.regions.models import Region
 
 STATE_OF_PAUSE: dict[str, ReminderState] = {
@@ -89,6 +93,7 @@ class ReminderAddresses:
 class ReminderDelivery:
     id: int
     scheduled_for: datetime
+    is_update: bool
     status: str
     last_error: str
     forecast_status: str | None
@@ -112,6 +117,9 @@ class ReminderOverview:
     hide_recipients: bool
     language: str
     send_time: str
+    updates: ForecastUpdates
+    next_send_at: datetime | None
+    files_plan: bool
     recipient_limit: int
     recipient_count: int
     workspace_member_count: int
@@ -202,6 +210,7 @@ def _delivery(
     return ReminderDelivery(
         id=delivery.pk,
         scheduled_for=delivery.scheduled_for,
+        is_update=delivery.is_update,
         status=delivery.status,
         last_error=delivery.last_error,
         forecast_status=delivery.forecast_kind or None,
@@ -272,6 +281,13 @@ _INTERNAL_UPDATE = ~Q(gate="") & (
 )
 
 
+def _files_plan(region: Region, now: datetime) -> bool:
+    plant = with_latest_regime(Plant.objects.filter(region=region)).first()
+    tomorrow = now.astimezone(MARKET_ZONE).date() + timedelta(days=1)
+    regime = plant_regime(plant) if plant else None
+    return files_plan(region.timezone, regime[1] if regime else (), tomorrow)
+
+
 def reminder_overview(
     schedule: ReminderSchedule, now: datetime, *, administrator: bool
 ) -> ReminderOverview:
@@ -310,7 +326,12 @@ def reminder_overview(
         include_workspace_members=schedule.include_workspace_members,
         hide_recipients=schedule.hide_recipients,
         language=schedule.language,
-        send_time=REGULAR_SEND_TIME.strftime("%H:%M"),
+        send_time=schedule.send_time.strftime("%H:%M"),
+        updates=ForecastUpdates(schedule.updates),
+        next_send_at=next_slot(schedule, now)
+        if assessment.state == ReminderState.SENDING
+        else None,
+        files_plan=_files_plan(schedule.region, now),
         recipient_limit=limit,
         recipient_count=len(assessment.recipients),
         workspace_member_count=len(members.addresses),

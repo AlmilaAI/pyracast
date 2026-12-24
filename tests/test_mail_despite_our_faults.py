@@ -17,8 +17,8 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications import jobs, preparation
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
+from pyracast.notifications.models import ForecastUpdates, ReminderSchedule
 from pyracast.notifications.models import NotificationDelivery as Delivery
-from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.plants.incident_forecasts import overlay_records
@@ -233,10 +233,12 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     assert (row.gate, row.status, row.method_issue_id) == ("", "sent", issued.pk)
 
 
+@pytest.mark.parametrize("updates", list(ForecastUpdates))
 def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_read(
-    morning: Morning,
+    morning: Morning, updates: str
 ) -> None:
     m = morning
+    ReminderSchedule.objects.update(updates=updates)
     _publish(m)
     m.outage(at("08:50"))
 

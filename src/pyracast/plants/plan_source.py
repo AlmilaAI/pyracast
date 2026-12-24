@@ -9,7 +9,14 @@ from typing import Protocol
 
 from pyracast.epias import TIMEZONE
 from pyracast.plants.capacity import in_force
-from pyracast.plants.models import LicenceKind, MeasurementBasis, Plant, PlantConfiguration
+from pyracast.plants.models import (
+    GridLevel,
+    LicenceKind,
+    MeasurementBasis,
+    Plant,
+    PlantConfiguration,
+    SellerKind,
+)
 from pyracast.plants.regime import RegimeRow
 
 MARKET_ZONE = TIMEZONE
@@ -71,6 +78,20 @@ def is_plan_day(
         return True
     active = in_force(regime_rows, target_date)
     return active is not None and active.licence_kind == LicenceKind.LICENSED
+
+
+def files_plan(timezone_name: str, regime_rows: Sequence[RegimeRow], target_date: date) -> bool:
+    """Whether somebody files a production plan with the plant's forecast, also where nothing is
+    recorded yet; `is_plan_day` asks for a plan to compare with."""
+    if timezone_name != MARKET_ZONE.key:
+        return False
+    row = in_force(regime_rows, target_date)
+    return (
+        row is None
+        or row.licence_kind == LicenceKind.LICENSED
+        or row.grid_level == GridLevel.TRANSMISSION
+        or row.seller == SellerKind.AGGREGATOR
+    )
 
 
 @dataclass(frozen=True, slots=True)

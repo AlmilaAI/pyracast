@@ -14889,6 +14889,9 @@
                         "type": "string",
                         "format": "date-time"
                     },
+                    "is_update": {
+                        "type": "boolean"
+                    },
                     "status": {
                         "$ref": "#/components/schemas/NotificationDeliveryStatusEnum"
                     },
@@ -14965,6 +14968,7 @@
                     "forecast_complete",
                     "forecast_status",
                     "id",
+                    "is_update",
                     "last_error",
                     "late",
                     "recipient_count",
@@ -15008,6 +15012,12 @@
                     },
                     "hide_recipients": {
                         "type": "boolean"
+                    },
+                    "send_time": {
+                        "$ref": "#/components/schemas/SendTimeEnum"
+                    },
+                    "updates": {
+                        "$ref": "#/components/schemas/UpdatesEnum"
                     },
                     "address_roles": {
                         "type": "array",
@@ -15087,7 +15097,18 @@
                         "$ref": "#/components/schemas/LanguageEnum"
                     },
                     "send_time": {
-                        "type": "string"
+                        "$ref": "#/components/schemas/SendTimeEnum"
+                    },
+                    "updates": {
+                        "$ref": "#/components/schemas/UpdatesEnum"
+                    },
+                    "next_send_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "files_plan": {
+                        "type": "boolean"
                     },
                     "recipient_limit": {
                         "type": "integer"
@@ -15125,16 +15146,19 @@
                     "addresses",
                     "deliveries",
                     "enabled",
+                    "files_plan",
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
                     "member_set",
+                    "next_send_at",
                     "recipient_count",
                     "recipient_limit",
                     "recipient_limit_exceeded",
                     "revision",
                     "send_time",
                     "state",
+                    "updates",
                     "workspace_member_count"
                 ]
             },
@@ -15160,7 +15184,18 @@
                         "$ref": "#/components/schemas/LanguageEnum"
                     },
                     "send_time": {
-                        "type": "string"
+                        "$ref": "#/components/schemas/SendTimeEnum"
+                    },
+                    "updates": {
+                        "$ref": "#/components/schemas/UpdatesEnum"
+                    },
+                    "next_send_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "files_plan": {
+                        "type": "boolean"
                     },
                     "recipient_limit": {
                         "type": "integer"
@@ -15203,16 +15238,19 @@
                     "deliveries",
                     "disclosure",
                     "enabled",
+                    "files_plan",
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
                     "member_set",
+                    "next_send_at",
                     "recipient_count",
                     "recipient_limit",
                     "recipient_limit_exceeded",
                     "revision",
                     "send_time",
                     "state",
+                    "updates",
                     "workspace_member_count"
                 ]
             },
@@ -15541,6 +15579,35 @@
                 ],
                 "type": "string",
                 "description": "* `self` - The plant's own company\n* `incumbent_supplier` - Incumbent supplier\n* `aggregator` - Aggregator\n* `none` - Nobody — all used on site\n* `other` - Other"
+            },
+            "SendTimeEnum": {
+                "enum": [
+                    "09:00",
+                    "09:30",
+                    "10:00",
+                    "10:30",
+                    "11:00",
+                    "11:30",
+                    "12:00",
+                    "12:30",
+                    "13:00",
+                    "13:30",
+                    "14:00",
+                    "14:30",
+                    "15:00",
+                    "15:30",
+                    "16:00",
+                    "16:30",
+                    "17:00",
+                    "17:30",
+                    "18:00",
+                    "18:30",
+                    "19:00",
+                    "19:30",
+                    "20:00"
+                ],
+                "type": "string",
+                "description": "* `09:00` - 09:00\n* `09:30` - 09:30\n* `10:00` - 10:00\n* `10:30` - 10:30\n* `11:00` - 11:00\n* `11:30` - 11:30\n* `12:00` - 12:00\n* `12:30` - 12:30\n* `13:00` - 13:00\n* `13:30` - 13:30\n* `14:00` - 14:00\n* `14:30` - 14:30\n* `15:00` - 15:00\n* `15:30` - 15:30\n* `16:00` - 16:00\n* `16:30` - 16:30\n* `17:00` - 17:00\n* `17:30` - 17:30\n* `18:00` - 18:00\n* `18:30` - 18:30\n* `19:00` - 19:00\n* `19:30` - 19:30\n* `20:00` - 20:00"
             },
             "SessionOutput": {
                 "type": "object",
@@ -16228,6 +16295,11 @@
                 "enum": ["MWh", "kWh"],
                 "type": "string",
                 "description": "* `MWh` - MWh\n* `kWh` - kWh"
+            },
+            "UpdatesEnum": {
+                "enum": ["none", "plan"],
+                "type": "string",
+                "description": "* `none` - Do not send again\n* `plan` - Send again until 15:30"
             },
             "UserOutput": {
                 "type": "object",

@@ -59,6 +59,7 @@ class ForecastMail:
     due_line: str = ""
     outages_url: str = ""
     production_upload_url: str = ""
+    settings_url: str = ""
 
 
 def text_heading(plant: str) -> str:
@@ -364,6 +365,7 @@ def render_no_forecast(
         "action_label": _("Open plant in Pyracast"),
         "url": mail.plant_url,
         "footer": mail.footer,
+        "settings_url": mail.settings_url,
     }
     return {
         "subject": resolved_subject,
@@ -481,6 +483,7 @@ def _render_report_bodies(
         "action_label": _("Open forecast in Pyracast"),
         "url": forecast_day_url(mail.plant_url, tomorrow.day),
         "footer": mail.footer,
+        "settings_url": mail.settings_url,
     }
     return {
         "subject": resolved_subject,

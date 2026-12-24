@@ -69,6 +69,11 @@ from tests.support.notifications import SLOT, attached_sheet, member_set
 TZ = "Europe/Istanbul"
 ZONE = ZoneInfo(TZ)
 ORIGIN = "https://pyracast.example"
+FOOTERS = {
+    "en": "The workspace administrators choose the send time, the updates and the recipients.",
+    "tr": "Gönderim saatini, güncellemeleri ve al\u0131c\u0131lar\u0131 "
+    "çal\u0131şma alan\u0131 yöneticileri belirler.",
+}
 
 
 def _hourly_payload(day: date, values: list[float]) -> dict[str, object]:
@@ -224,9 +229,7 @@ def test_forecast_email_presentation_is_plain_and_carries_tomorrow_hours_and_pre
             report_context=ctx,
             stale=False,
             mail=ForecastMail(
-                footer="The workspace administrators choose who receives this email."
-                if language == "en"
-                else "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler.",
+                footer=FOOTERS[language],
                 plant_url=f"{ORIGIN}/app/w/3/plants/3/forecast/",
                 outages_url=f"{ORIGIN}/app/w/3/plants/3/outages/",
             ),
@@ -683,9 +686,7 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
             report_context=ctx,
             stale=True,
             mail=ForecastMail(
-                footer="The workspace administrators choose who receives this email."
-                if language == "en"
-                else "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler.",
+                footer=FOOTERS[language],
                 plant_url=f"{ORIGIN}/app/w/3/plants/3/forecast/",
                 outages_url=f"{ORIGIN}/app/w/3/plants/3/outages/",
                 due_line="Sent late (due at 08:00)."
@@ -950,11 +951,7 @@ def test_shortened_footer_and_due_line(language: str) -> None:
             if language == "en"
             else "Geç gönderildi (planlanan saat 08:00)."
         )
-        assert reminder_footer() == (
-            "The workspace administrators choose who receives this email."
-            if language == "en"
-            else "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler."
-        )
+        assert reminder_footer() == FOOTERS[language]
 
 
 @pytest.mark.django_db(transaction=True)

@@ -1,10 +1,8 @@
-from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-import httpx
 import pytest
 from django.core import mail
 from django.core.mail import EmailMessage
@@ -18,16 +16,25 @@ from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue, runtime
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications import send_window
-from pyracast.notifications.jobs import pending_notification_ids, process_notification
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.models import DEFAULT_SEND_TIME, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.reminder_slot import method_waiting
-from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import regular_deadline, regular_slot
-from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.plants.models import MethodIssueVersion
 from tests.support.deferrals import reset_deferrals
 from tests.support.late_morning import plant_at_the_same_point
+from tests.support.mail_day import (
+    ISTANBUL,
+    NEVER,
+    at,
+    clocks,
+    dispatch,
+    held_before,
+    icon_arrives,
+    mails,
+    quiet,
+    todays_email,
+)
 from tests.support.method_issues import VERSION
 from tests.support.morning import (
     DAY,
@@ -35,93 +42,15 @@ from tests.support.morning import (
     ICON,
     MINUTE,
     REFERENCE,
-    TODAY,
     TOMORROW,
     Morning,
-    is_gate,
     morning_version,
-    weather,
 )
 from tests.support.morning import morning as morning
 from tests.support.notification_transmission import replying
 from tests.support.notifications import member_set
-from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-ISTANBUL = ZoneInfo("Europe/Istanbul")
-NEVER = "23:59"
-QUIET_CHECKS = (
-    "overdue_notifications",
-    "regular_mail_not_planned",
-    "overdue_method_jobs",
-    "overdue_forecast_updates",
-)
-
-
-def at(clock: str, day: date = TODAY) -> datetime:
-    return datetime.combine(day, time.fromisoformat(clock), ISTANBUL).astimezone(UTC)
-
-
-def clocks(first: str, last: str, day: date = TODAY) -> list[datetime]:
-    """Every minute around the email, every fifth one before and after."""
-    start, end = at(first, day), at(last, day)
-    minutes = [start + n * MINUTE for n in range((end - start) // MINUTE + 1)]
-    return [
-        moment
-        for moment in minutes
-        if moment == start
-        or moment.minute % 5 == 0
-        or at("08:50", day) <= moment <= at("09:12", day)
-    ]
-
-
-def held_before(morning: Morning) -> None:
-    enqueue_due(REFERENCE - MINUTE)
-    morning.hold_previous()
-    morning_version(morning)
-
-
-def icon_arrives(morning: Morning, clock: str) -> None:
-    def answer(request: httpx.Request) -> httpx.Response:
-        late = is_gate(request, ICON) and morning.now < at(clock)
-        return verified_absence(request) if late else weather(request)
-
-    morning.transport(answer)
-
-
-def mails(moment: datetime) -> list[str]:
-    ids = dict.fromkeys((*enqueue_due(moment), *pending_notification_ids(moment)))
-    return [
-        f"{moment.astimezone(ISTANBUL):%H:%M}" for pk in ids if process_notification(pk, moment)
-    ]
-
-
-def dispatch(
-    morning: Morning,
-    first: str,
-    last: str,
-    *,
-    each: Callable[[datetime], None] = lambda _: None,
-    day: date = TODAY,
-) -> list[str]:
-    """The dispatcher and the workers at each clock; the clock of each email that left."""
-    left = []
-    for moment in clocks(first, last, day):
-        each(moment)
-        morning.cycle(moment)
-        left += mails(morning.now)
-    return left
-
-
-def quiet(moment: datetime) -> None:
-    window = Window(moment, 5 * MINUTE)
-    for key in QUIET_CHECKS:
-        assert not listed(check(key), window).exists(), (key, moment)
-
-
-def todays_email() -> NotificationDelivery:
-    return NotificationDelivery.objects.get(gate="", scheduled_for__date=TODAY)
 
 
 def regular_email() -> NotificationDelivery:
@@ -393,10 +322,11 @@ def test_the_day_of_the_change_and_the_next_bring_one_email_each(
 
     with replying(reply) as sent:
         with morning.monkeypatch.context() as old:
-            old.setattr(send_window, "REGULAR_SEND_TIME", time(9, 30))
+            ReminderSchedule.objects.update(send_time=time(9, 30))
             old.setattr(send_window, "REGULAR_WAIT", 25 * MINUTE)
             left = dispatch(morning, "08:40", last)
         planned = todays_email()
+        ReminderSchedule.objects.update(send_time=DEFAULT_SEND_TIME)
         left += dispatch(morning, released, f"{int(released[:2]) + 1}:00")
         assert todays_email() == planned
         assert planned.scheduled_for == at("09:30")
@@ -461,6 +391,6 @@ def test_without_a_forecast_only_an_update_waits_for_a_look_for_late_weather(
 @pytest.mark.parametrize("day", [date(2027, 3, 28), date(2027, 7, 1), date(2027, 10, 31)])
 def test_the_email_of_a_plant_abroad_leaves_at_nine_of_its_own_time(day: date) -> None:
     berlin = ZoneInfo("Europe/Berlin")
-    slot = regular_slot(day, "Europe/Berlin")
+    slot = regular_slot(day, "Europe/Berlin", DEFAULT_SEND_TIME)
     assert slot == datetime.combine(day, time(9), berlin)
     assert regular_deadline(slot) - slot == timedelta(minutes=6)

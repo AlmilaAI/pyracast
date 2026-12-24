@@ -51,7 +51,7 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
                 return True
     if schedule.enabled:
         for day in (row.target_date - DAY, row.target_date):
-            slot = regular_slot(day, region.timezone)
+            slot = regular_slot(day, region.timezone, schedule.send_time)
             if (
                 slot <= now
                 or slot < max(region.approved_at, schedule.effective_from)
