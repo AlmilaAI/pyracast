@@ -8918,7 +8918,7 @@
                     "email": {
                         "$ref": "#/components/schemas/EmailEnum"
                     },
-                    "leaves_by": {
+                    "leaves_at": {
                         "type": "string",
                         "format": "time",
                         "nullable": true
@@ -8934,7 +8934,7 @@
                     "all_day_reaches",
                     "email",
                     "files_plan",
-                    "leaves_by"
+                    "leaves_at"
                 ]
             },
             "ChangeRequestKindEnum": {

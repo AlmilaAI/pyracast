@@ -52,7 +52,7 @@ class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
 
 class ChangeFollowUpOutput(serializers.Serializer[dict[str, Any]]):
     email = serializers.ChoiceField(choices=NextEmail.choices)
-    leaves_by = serializers.TimeField(format="%H:%M", allow_null=True)
+    leaves_at = serializers.TimeField(format="%H:%M", allow_null=True)
     files_plan = serializers.BooleanField()
     all_day_reaches = serializers.BooleanField()
 

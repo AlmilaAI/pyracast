@@ -2066,12 +2066,10 @@ test("a failed refresh after proposing a return gives a titled receipt until the
     await row.getByText("Back in service").click();
     data.failed = 500;
     await row.getByText("Send for approval").click();
-    const receipt = page
-        .getByRole("status")
-        .filter({
-            hasText:
-                "Panel repair: Sent for approval. The forecast stays as it is until an administrator approves.",
-        });
+    const receipt = page.getByRole("status").filter({
+        hasText:
+            "Panel repair: Sent for approval. The forecast stays as it is until an administrator approves.",
+    });
     await expect(receipt).toBeFocused();
     await expect(page.locator(".pending-approval")).toHaveCount(0);
     const banner = page

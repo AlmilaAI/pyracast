@@ -32,8 +32,8 @@ class ChangeFollowUp:
     """What a person who changed the forecast can count on today."""
 
     email: NextEmail
-    # On the plant's clock.
-    leaves_by: time | None
+    # On the plant's clock; an update leaves by then.
+    leaves_at: time | None
     files_plan: bool
     # Updates throughout the day would still bring the change today.
     all_day_reaches: bool = False
@@ -57,9 +57,9 @@ def change_follow_up(plant: Plant, days: Collection[date], now: datetime) -> Cha
         return ChangeFollowUp(NextEmail.REGULAR, slot.time(), files_plan)
     if zone != MARKET_ZONE or last_email(schedule, today + DAY, now) is None:
         return nothing
-    if leaves_by := _update_leaves_by(schedule.updates, days, today, now):
-        return ChangeFollowUp(NextEmail.UPDATE, leaves_by, files_plan)
-    all_day = _update_leaves_by(ForecastUpdates.DAY, days, today, now)
+    if leaves_at := _last_update_time(schedule.updates, days, today, now):
+        return ChangeFollowUp(NextEmail.UPDATE, leaves_at, files_plan)
+    all_day = _last_update_time(ForecastUpdates.DAY, days, today, now)
     return ChangeFollowUp(
         NextEmail.NONE, None, files_plan, all_day_reaches=files_plan and all_day is not None
     )
@@ -70,7 +70,7 @@ def _is_sending(schedule: ReminderSchedule) -> bool:
     return assessment.state == ReminderState.SENDING
 
 
-def _update_leaves_by(
+def _last_update_time(
     updates: str, days: Collection[date], today: date, now: datetime
 ) -> time | None:
     if updates != ForecastUpdates.DAY and today + DAY not in days:

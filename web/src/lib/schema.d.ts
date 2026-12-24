@@ -1391,7 +1391,7 @@ export interface components {
         ChangeFollowUpOutput: {
             email: components["schemas"]["EmailEnum"];
             /** Format: time */
-            leaves_by: string | null;
+            leaves_at: string | null;
             files_plan: boolean;
             all_day_reaches: boolean;
         };

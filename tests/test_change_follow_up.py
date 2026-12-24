@@ -19,7 +19,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 NOBODY_WRITES = {
     "email": "none",
-    "leaves_by": None,
+    "leaves_at": None,
     "files_plan": True,
     "all_day_reaches": False,
 }
@@ -58,7 +58,7 @@ def enter(m: Morning, moment: datetime, outage: dict[str, Any]) -> dict[str, Any
         plant_path(m) + "outages/", outage, content_type="application/json"
     )
     assert answer.status_code == 201, answer.content
-    return answer.json()
+    return dict(answer.json())
 
 
 def begin(m: Morning, **choices: Any) -> None:
@@ -70,7 +70,7 @@ def begin(m: Morning, **choices: Any) -> None:
 def update_by(clock: str) -> dict[str, Any]:
     return {
         "email": "update",
-        "leaves_by": clock,
+        "leaves_at": clock,
         "files_plan": True,
         "all_day_reaches": False,
     }
@@ -112,7 +112,7 @@ def test_the_receipt_of_an_outage_says_what_email_follows_and_that_email_leaves(
     assert left[0] == "09:00"
     if expected["email"] == "update":
         assert len(left) == 2
-        assert left[1] <= expected["leaves_by"]
+        assert left[1] <= expected["leaves_at"]
     elif updates != "plan" or clock != "15:24":
         assert left == ["09:00"]
 
@@ -133,7 +133,7 @@ def test_before_the_daily_email_the_change_travels_with_it(morning: Morning) -> 
     assert receipt["change_follow_up"] == {
         **NOBODY_WRITES,
         "email": "regular",
-        "leaves_by": "09:00",
+        "leaves_at": "09:00",
     }
 
 

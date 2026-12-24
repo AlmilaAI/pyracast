@@ -576,7 +576,7 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
     plant = make_plant(system)
     viewer = add_viewer(system)
     first_day = date(2026, 12, 7)
-    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0))
+    set_clock(monkeypatch, local_dt(first_day, 10, 0))
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
 
     admin_client = Client()
@@ -595,7 +595,8 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
         expected_return_on=date(2026, 12, 16),
     )
 
-    # On 14 Dec: "Still so" caps next ask at 16 Dec (not 21 Dec).
+    # A week after the day was given, "Still so" caps the next ask at 16 Dec (not 21 Dec).
+    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0))
     still_so = admin_client.post(
         still_open_url(system, plant, loss.pk),
         {"expected_revision": 1, "question": "still_so", "previous_answer_id": None},
@@ -778,8 +779,7 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
     assert awake_20["open_loss_question"] == "expected_return"
     assert awake_20["expected_return_on"] == "2026-12-20"
 
-    # Conversely, editing available_dc_mw while setting a new future expected day breaks the hold
-    # and asks still_so immediately.
+    # A changed loss that is saved with its expected day is a new word on it, and rests as well.
     set_clock(monkeypatch, local_dt(date(2026, 12, 16), 12, 0))
     changed_state = admin_client.put(
         f"{outages_url(system, plant)}{loss.pk}/",
@@ -791,7 +791,8 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
     )
     assert changed_state.status_code == 200, changed_state.content
     row_after_state_change = admin_client.get(outages_url(system, plant)).json()["results"][0]
-    assert row_after_state_change["open_loss_question"] == "still_so"
+    assert row_after_state_change["open_loss_question"] is None
+    assert row_after_state_change["open_loss_next_ask_on"] == "2026-12-20"
     assert row_after_state_change["expected_return_on"] == "2026-12-20"
 
     # Setting a past/today expected_return_on (2026-12-15) after a 16 Dec Still so (on a loss with
@@ -930,13 +931,9 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
     pre_delivery = queue_forecast_slot(schedule, (day_14 - TODAY).days)
     queued = queue_forecast_slot(schedule, (day_16 - TODAY).days)
 
-    # Before 16 Dec (on 14 Dec), a future expected_return_on changes ZERO mail bytes compared
-    # to the same loss with expected_return_on=None.
+    # A future expected_return_on ends the question about its loss and is itself in no email.
     pre_at = local_dt(day_14, 9, 0, zone)
-    ctx_without_future = compose(pre_delivery, pre_at).context
-    msg_without_future = render_message(
-        pre_delivery, ctx_without_future, prepared_at=pre_at, stale=False
-    )
+    assert len(cast(list[Any], compose(pre_delivery, pre_at).context["open_losses"])) == 2
     ctx_still_so_on_16 = compose(queued, send_at).context
     msg_still_so_on_16 = render_message(
         queued, ctx_still_so_on_16, prepared_at=send_at, stale=False
@@ -961,10 +958,11 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
     ctx_with_future = compose(pre_delivery, pre_at).context
     msg_with_future = render_message(pre_delivery, ctx_with_future, prepared_at=pre_at, stale=False)
     pre_losses = cast(list[dict[str, Any]], ctx_with_future["open_losses"])
-    assert len(pre_losses) == 2
-    assert all(item["expected_return_on"] is None for item in pre_losses)
-    assert msg_with_future.body == msg_without_future.body
-    assert msg_with_future.alternatives == msg_without_future.alternatives
+    assert [item["effect"] for item in pre_losses] == ["stations_out"]
+    with translation.override(language):
+        due = assumed_day(day_16)
+    for body in (str(msg_with_future.body), unescape(str(msg_with_future.alternatives[0][0]))):
+        assert due not in body.replace("\xa0", " ")
 
     # On 16 Dec: mail carries one still_so line beside one expected_return line; delivered as ONE
     # shared message to To/Cc/Bcc recipients.
@@ -1357,8 +1355,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     assert refreshed_third["body"] == sent_body
     assert refreshed_third["html"] == str(seen_corrected[0].alternatives[0][0])
     assert [item["effect"] for item in refreshed_third["report_context"]["open_losses"]] == [
-        "stations_out",
-        "reduced_capacity",
+        "stations_out"
     ]
     assert all(
         item["expected_return_on"] is None

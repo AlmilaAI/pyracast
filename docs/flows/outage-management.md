@@ -32,7 +32,7 @@ found is in [full-stops.md](full-stops.md).
 - For administrators (or editing support visits), “Still so” or “Still out”, “Still stopped” and “Not yet”
   append an `OpenLossAnswer` (`POST .../still-open/`) without a revision or forecast change. The question rests seven
   plant days (or until an earlier expected return day), returning at plant midnight; entering or moving that day
-  rests it alike, an edit that keeps the day does not. The hold follows the
+  rests it alike, an edit of the note alone does not. The hold follows the
   recorded loss state (`loss_state_key`): a change of it, a return, a cancellation or a reopen ends the hold
   without reviving earlier answers. Read-only support visits get one refusal (`403 support_read_only`) at the
   support-strip editing switch.
