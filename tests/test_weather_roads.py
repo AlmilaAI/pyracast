@@ -25,7 +25,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
-from pyracast.hosted_weather.roads import denied_everywhere
+from pyracast.hosted_weather.roads import denied_everywhere, weather_refusal
 from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.fetching import LAST_REQUEST_START
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
@@ -33,7 +33,7 @@ from pyracast.method_forecasts.morning_schedule import schedule_morning_opportun
 from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter, fetch_outage_light
 from pyracast.notifications.preparation import compose
-from pyracast.openmeteo.access import Mode, configured_access
+from pyracast.openmeteo.access import Mode, Road, configured_access
 from pyracast.openmeteo.client import (
     Endpoint,
     ExchangeKind,
@@ -234,13 +234,14 @@ def test_a_key_paused_during_a_check_leaves_the_rest_to_the_free_road(morning: M
     assert (row.all_gates_settled, row.outcomes) == (True, {})
 
 
-def test_a_paused_key_and_a_refused_free_road_leave_no_access(morning: Morning) -> None:
+def test_a_paused_key_and_a_refused_free_road_leave_only_the_store(morning: Morning) -> None:
     morning_version(morning)
     WeatherService.objects.filter(mode="paid").update(admission_paused=True)
     morning.transport(lambda _: key_refusal(403))
     morning.cycle(REFERENCE + TICK)
     assert _roads(morning) == ["free"]
-    assert denied_everywhere(Mode.PAID) == "provider_access_denied"
+    assert not denied_everywhere(Mode.PAID)
+    assert weather_refusal(Mode.PAID)
     assert delivery_health(morning.now).alarms["weather_without_access"] == 1
 
 
@@ -259,14 +260,15 @@ def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
     assert "Weather now comes from the free access." in client.get(page).content.decode()
 
     morning.transport(lambda _: key_refusal(403))
-    morning.cycle(REFERENCE + DAY + TICK)
+    for at in WINDOW:
+        morning.cycle(at + DAY + TICK)
     assert _roads(morning) == ["free"]
     alarms = delivery_health(morning.now).alarms
     assert (alarms["weather_history_stopped"], alarms["weather_without_access"]) == (1, 1)
     held = _tomorrows_icon_run(morning, REFERENCE + DAY)
     assert held == GATE_ICON.isoformat()
     text = client.get(f"{page}?issue=weather_without_access").content.decode()
-    assert "No weather access left" in text
+    assert "Paid and free weather access refused" in text
 
     morning.transport(_by_road(lambda _: key_refusal(401)))
     morning.now += 2 * HOUR
@@ -436,7 +438,7 @@ def test_a_rate_limit_on_the_free_road_waits_and_leaves_the_paid_account_alone(
     morning.transport(_by_road(lambda _: key_refusal(401), lambda _: busy))
     deliver_morning_opportunity(MorningOpportunity.objects.get().pk)
     limits = dict(WeatherService.objects.values_list("mode", "rate_limited_until"))
-    assert limits == {"paid": None, "free": REFERENCE + HOUR / 60}
+    assert limits == {"paid": None, "store": None, "free": REFERENCE + HOUR / 60}
     assert (_open("paid"), _open("free")) == (["authentication_failed"], [])
     assert _roads(morning) == ["paid", "free"]
 
@@ -461,7 +463,7 @@ def test_the_free_day_ends_first_for_history_and_last_for_the_morning(
         calls=used,
         billed_weight=used,
     )
-    road = configured_access().by(Mode.FREE)
+    road = configured_access().by(Road.FREE)
     decisions = {
         "morning": admission(service, road, item_spec("single_run"), Usage.MORNING, REFERENCE),
         "history": admission(service, road, item_spec("single_run"), Usage.ENTRY, REFERENCE),
@@ -471,7 +473,7 @@ def test_the_free_day_ends_first_for_history_and_last_for_the_morning(
 
 
 def test_a_satellite_request_under_way_counts_once_against_the_free_day(morning: Morning) -> None:
-    road = configured_access().by(Mode.FREE)
+    road = configured_access().by(Road.FREE)
     service = WeatherService.objects.select_related("active_terms").get(mode="free")
     WeatherUsage.objects.create(
         service=service,
@@ -615,7 +617,7 @@ def test_the_key_never_reaches_the_free_road(
         sent.append(request)
         return httpx.Response(302, headers={"Location": "https://customer-api.open-meteo.com/v1"})
 
-    road = configured_access().by(Mode.FREE)
+    road = configured_access().by(Road.FREE)
     assert (road.key, road.mode, road.road) == ("", "paid", "free")
     with (
         open_client(httpx.MockTransport(redirect), before_send=lambda: None) as client,

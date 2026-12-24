@@ -15,7 +15,7 @@ import httpx
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
 from pyracast.provider_retry import retry_after_within_a_day, retryable_status
 
-from .access import Access, Mode, sensitive_variables
+from .access import Access, Mode, Road, sensitive_variables
 
 MAX_QUERY_HOURS = 336
 FORECAST_PATH = "/v1/forecast"
@@ -38,15 +38,16 @@ class Endpoint(StrEnum):
     SATELLITE = "satellite"
 
 
-HOSTS: Mapping[tuple[Mode, Endpoint], str] = {
-    (Mode.FREE, Endpoint.FORECAST): "api.open-meteo.com",
-    (Mode.FREE, Endpoint.PREVIOUS_RUNS): "previous-runs-api.open-meteo.com",
-    (Mode.FREE, Endpoint.SINGLE_RUNS): "single-runs-api.open-meteo.com",
-    (Mode.FREE, Endpoint.SATELLITE): "satellite-api.open-meteo.com",
-    (Mode.PAID, Endpoint.SATELLITE): "customer-satellite-api.open-meteo.com",
-    (Mode.PAID, Endpoint.FORECAST): "customer-api.open-meteo.com",
-    (Mode.PAID, Endpoint.PREVIOUS_RUNS): "customer-previous-runs-api.open-meteo.com",
-    (Mode.PAID, Endpoint.SINGLE_RUNS): "customer-single-runs-api.open-meteo.com",
+HOSTS: Mapping[tuple[Road, Endpoint], str] = {
+    (Road.FREE, Endpoint.FORECAST): "api.open-meteo.com",
+    (Road.FREE, Endpoint.PREVIOUS_RUNS): "previous-runs-api.open-meteo.com",
+    (Road.FREE, Endpoint.SINGLE_RUNS): "single-runs-api.open-meteo.com",
+    (Road.FREE, Endpoint.SATELLITE): "satellite-api.open-meteo.com",
+    (Road.STORE, Endpoint.SINGLE_RUNS): "openmeteo.s3.amazonaws.com",
+    (Road.PAID, Endpoint.SATELLITE): "customer-satellite-api.open-meteo.com",
+    (Road.PAID, Endpoint.FORECAST): "customer-api.open-meteo.com",
+    (Road.PAID, Endpoint.PREVIOUS_RUNS): "customer-previous-runs-api.open-meteo.com",
+    (Road.PAID, Endpoint.SINGLE_RUNS): "customer-single-runs-api.open-meteo.com",
 }
 
 

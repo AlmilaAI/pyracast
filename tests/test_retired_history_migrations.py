@@ -568,9 +568,11 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
             service.mode: service
             for service in WeatherService.objects.using(alias).select_related("active_terms")
         }
-        assert set(services) == {"paid", "free"}
-        assert WeatherTerms.objects.using(alias).count() == 2
-        paid, free = services["paid"], services["free"]
+        assert set(services) == {"paid", "store", "free"}
+        assert WeatherTerms.objects.using(alias).count() == 3
+        paid, free, store = services["paid"], services["free"], services["store"]
+        assert store.active_terms is not None
+        assert (store.active_terms.service_id, store.active_terms.verified) == (store.pk, True)
         assert paid.unverified_opening_weight == 100000
         assert free.unverified_opening_weight is None
         assert paid.active_terms is not None
@@ -789,7 +791,7 @@ def test_non_retired_backward_migrations_stay_reversible(migrated_template_datab
         )
         assert ("hosted_weather", "0017_satellite_backfill_usage") not in _ledger_keys(db)
         call_command(
-            "migrate", "hosted_weather", "0018", database=alias, interactive=False, verbosity=0
+            "migrate", "hosted_weather", "0019", database=alias, interactive=False, verbosity=0
         )
         assert _ledger_keys(db) == before_ledger
         assert read_catalog(db) == before_catalog
@@ -879,6 +881,17 @@ SEED_POINTS = (
             "hosted_weather_weatherarchivefloor": 8,
             "hosted_weather_weatherservice": 2,
             "hosted_weather_weatherterms": 2,
+        },
+        False,
+    ),
+    SeedPoint(
+        "hosted_weather",
+        "0019_weather_store_road",
+        {
+            "hosted_weather_weatherhistorysettings": 1,
+            "hosted_weather_weatherarchivefloor": 8,
+            "hosted_weather_weatherservice": 3,
+            "hosted_weather_weatherterms": 3,
         },
         False,
     ),

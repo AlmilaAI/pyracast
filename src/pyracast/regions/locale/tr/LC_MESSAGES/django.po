@@ -3108,9 +3108,6 @@ msgstr ""
 "Geçmiş ve tanı için doğrulanmış güvenli kapasite sınırı kayıtlı değil. "
 "İşletme tahminleri korunan beşte birlik payı kullanır."
 
-msgid "No weather access left"
-msgstr "Hava verisine erişim kalmadı"
-
 msgid "No weather collection point needs attention."
 msgstr "Dikkat gerektiren hava verisi toplama noktası yok."
 
@@ -3310,6 +3307,13 @@ msgstr ""
 "Yalnızca dosyadaki bilgiler kontrol edilir. Eksik bilgiler doğrulanmış "
 "sayılmaz."
 
+msgid ""
+"Only the morning forecasts can still get new weather; past days and "
+"satellite light wait. Check the payment or the key now."
+msgstr ""
+"Yeni hava verisini yalnızca sabah tahminleri alabilir; geçmiş günler ve uydu"
+" ışınımı bekler. Ödemeyi veya anahtarı hemen kontrol edin."
+
 msgctxt "grid status"
 msgid "Open"
 msgstr "Açık"
@@ -3455,6 +3459,9 @@ msgstr "Sayfa %(number)s / %(total)s"
 
 msgid "Paid account"
 msgstr "Ücretli hesap"
+
+msgid "Paid and free weather access refused"
+msgstr "Ücretli ve ücretsiz hava verisi erişimi reddedildi"
 
 msgid "Panel arrays"
 msgstr "Panel dizileri"
@@ -5398,15 +5405,6 @@ msgstr ""
 
 msgid "The pages did not match."
 msgstr "Sayfalar eşleşmedi."
-
-msgid ""
-"The paid and the free weather access are both refused, so forecasts use the "
-"weather already stored, which lasts about one more morning. Check the "
-"payment or the key now."
-msgstr ""
-"Ücretli ve ücretsiz hava verisi erişiminin ikisi de reddedildi; tahminler "
-"kayıtlı hava verisini kullanıyor, bu da yaklaşık bir sabah daha yeter. "
-"Ödemeyi veya anahtarı hemen kontrol edin."
 
 msgid "The passkey could not be confirmed. Try again."
 msgstr "Geçiş anahtarı doğrulanamadı. Tekrar deneyin."

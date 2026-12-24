@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -36,6 +37,7 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.weather_loads import verified_absence
+from tests.support.weather_roads import Answer, asked, refused, weather_roads
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -59,14 +61,29 @@ def clocks(first: str, last: str) -> list[datetime]:
     return [at(first) + n * MINUTE for n in range((at(last) - at(first)) // MINUTE + 1)]
 
 
-def arriving(morning: Morning, runs: Mapping[Member, str]) -> None:
-    """Each named run answers from its time on; every other run is there."""
+def published(morning: Morning, runs: Mapping[Member, str]) -> Answer:
+    """Each named run is there from its time on; every other run always."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         late = any(is_gate(request, m) and morning.now < at(clock) for m, clock in runs.items())
         return verified_absence(request) if late else weather(request)
 
-    morning.transport(answer)
+    return answer
+
+
+def in_the_store(morning: Morning, runs: Mapping[Member, str]) -> Answer:
+    answer = published(morning, runs)
+
+    def read(request: httpx.Request) -> httpx.Response:
+        found = answer(request)
+        return found if found.status_code == 200 else httpx.Response(404)
+
+    return read
+
+
+def arriving(morning: Morning, runs: Mapping[Member, str]) -> None:
+    answer = published(morning, runs)
+    weather_roads(morning, in_the_store(morning, runs), paid=answer, free=answer)
 
 
 def before_the_email(morning: Morning, runs: Mapping[Member, str]) -> None:
@@ -112,29 +129,31 @@ def quiet(moment: datetime) -> None:
 
 
 @pytest.mark.parametrize(
-    ("arrival", "leaves", "carried"),
+    ("arrival", "leaves", "carried", "looks", "in_vain"),
     [
-        ("08:40", "09:30", True),
-        ("09:31", "09:35", True),
-        ("09:46", "09:50", True),
-        ("09:51", "09:50", False),
-        ("09:59", "09:50", False),
-        (NEVER, "09:50", False),
+        ("08:40", "09:30", True, 0, 0),
+        ("09:31", "09:35", True, 2, 1),
+        ("09:46", "09:50", True, 5, 4),
+        ("09:51", "09:50", False, 6, 5),
+        ("09:59", "09:50", False, 6, 6),
+        (NEVER, "09:50", False, 6, 6),
     ],
 )
 def test_the_one_email_leaves_with_the_late_run_or_after_the_last_look_for_it(
-    morning: Morning, arrival: str, leaves: str, carried: bool
+    morning: Morning, arrival: str, leaves: str, carried: bool, looks: int, in_vain: int
 ) -> None:
     before_the_email(morning, {ICON: arrival})
-    asked = len(morning.received)
+    before = len(morning.received)
 
     assert dispatch(morning, "09:30", "10:05", each=quiet) == [leaves]
 
     assert len(mail.outbox) == 1
     assert (runs_of_the_email()[ICON] == GATE_ICON.isoformat()) is carried
-    later = morning.received[asked:]
-    assert all(is_gate(request, ICON) for request in later)
-    assert len(later) == {"08:40": 0, "09:31": 2, "09:46": 5}.get(arrival, 6)
+    assert all(is_gate(request, ICON) for request in morning.received[before:])
+    # A look asks the services after the paid one only for a run that the paid one still lacks.
+    assert Counter(road for road, _ in asked(morning)[before:]) == Counter(
+        paid=looks, store=in_vain, free=in_vain
+    )
     assert "Sent late" not in str(mail.outbox[0].body)
 
 
@@ -160,13 +179,45 @@ def test_one_of_two_late_runs_is_carried_while_the_other_is_awaited(morning: Mor
     assert runs[GFS] != GATE_ICON.isoformat()
 
 
-def test_refused_weather_access_does_not_hold_the_email(morning: Morning) -> None:
-    before_the_email(morning, {ICON: NEVER})
-    morning.transport(lambda _: httpx.Response(403))
-    morning.cycle(at("09:30"))
-    assert morning.job().key_refused
+@pytest.mark.parametrize(
+    ("store", "free", "leaves", "carried"),
+    [
+        (NEVER, "08:40", "09:30", True),
+        (NEVER, "09:31", "09:35", True),
+        ("09:46", NEVER, "09:50", True),
+        (NEVER, NEVER, "09:50", False),
+    ],
+)
+def test_a_refused_key_leaves_the_email_to_what_the_other_roads_bring(
+    morning: Morning, store: str, free: str, leaves: str, carried: bool
+) -> None:
+    morning.hold_previous()
+    morning_version(morning)
+    weather_roads(
+        morning, in_the_store(morning, {ICON: store}), free=published(morning, {ICON: free})
+    )
+    for moment in (*WINDOW, at("09:25")):
+        morning.cycle(moment)
 
-    assert dispatch(morning, "09:31", "10:00") == ["09:31"]
+    assert dispatch(morning, "09:30", "10:00", each=quiet) == [leaves]
+
+    assert (runs_of_the_email()[ICON] == GATE_ICON.isoformat()) is carried
+
+
+@pytest.mark.parametrize(("returns", "leaves"), [("09:33", "09:35"), (NEVER, "09:50")])
+def test_both_services_refused_the_email_waits_only_while_the_store_may_still_answer(
+    morning: Morning, returns: str, leaves: str
+) -> None:
+    before_the_email(morning, {ICON: NEVER})
+
+    def store(request: httpx.Request) -> httpx.Response:
+        return weather(request) if morning.now >= at(returns) else httpx.Response(503)
+
+    weather_roads(morning, store, free=refused)
+
+    assert dispatch(morning, "09:30", "10:00") == [leaves]
+
+    assert (runs_of_the_email()[ICON] == GATE_ICON.isoformat()) is (returns != NEVER)
 
 
 def test_a_lost_worker_and_a_restart_cost_neither_the_wait_nor_the_email(
@@ -241,11 +292,11 @@ def test_the_email_of_a_morning_that_brings_no_forecast_leaves_in_time_with_the_
 def test_plants_at_one_place_wait_together_on_one_request(morning: Morning) -> None:
     other = plant_at_the_same_point(morning)
     before_the_email(morning, {ICON: "09:33"})
-    asked = len(morning.received)
+    before = len(morning.received)
 
     dispatch(morning, "09:30", "09:40")
 
-    assert len(morning.received) - asked == 2
+    assert [road for road, _ in asked(morning)[before:]] == ["paid", "store", "free", "paid"]
     assert MethodSlotJob.objects.filter(plant=other, slot_at=REFERENCE, status="succeeded").exists()
 
 

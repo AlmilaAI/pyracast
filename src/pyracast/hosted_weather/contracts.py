@@ -6,7 +6,7 @@ from functools import cache
 from math import isfinite
 from typing import TYPE_CHECKING, cast
 
-from pyracast.openmeteo.access import ROADS, Mode
+from pyracast.openmeteo.access import ROADS, Mode, Road
 from pyracast.openmeteo.client import FIXED_PARAMS, FORECAST_PATH, HOSTS, Endpoint
 from pyracast.openmeteo.series import HOUR, VARIABLES, Model, Variable
 
@@ -57,7 +57,8 @@ VALUE_ARRAYS = tuple(STORED_COLUMNS.values())
 
 def weather_hosts(mode: str, endpoint: str) -> frozenset[str]:
     """Every host that may have answered a request of the contract."""
-    return frozenset(HOSTS[road, Endpoint(endpoint)] for road in ROADS[Mode(mode)])
+    hosts = (HOSTS.get((road, Endpoint(endpoint))) for road in ROADS[Mode(mode)])
+    return frozenset(filter(None, hosts))
 
 
 def contract_digest(value: object) -> str:
@@ -77,7 +78,7 @@ def _profile(mode: str, model: str, kind: str) -> dict[str, object]:
         "model": model,
         "applicable_domains": list(Model(model).domains),
         "endpoint": endpoint,
-        "host": HOSTS[Mode(mode), endpoint],
+        "host": HOSTS[Road(mode), endpoint],
         "path": FORECAST_PATH,
         "kind": kind,
         "lead_days": lead,

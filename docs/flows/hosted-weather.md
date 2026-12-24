@@ -3,10 +3,13 @@
 [Irradiance units and missingness](../IRRADIANCE.md) apply to every run.
 
 ## Access and requests
-- Production requires `PYRACAST_OPENMETEO_API_KEY`. While the paid service does not serve,
-  the same requests go to the free hosts without it (`ROADS` in `src/pyracast/openmeteo/access.py`): mode and
-  contract stay paid, the run keeps the host and the receipt the charged service. Paid readers exclude
-  debug's free runs. Scrub keys from logs and reject echoes.
+- Production requires `PYRACAST_OPENMETEO_API_KEY`. While the paid service does not serve, the
+  next road in `ROADS` (`src/pyracast/openmeteo/access.py`) is asked: for a morning's runs the provider's
+  public store, then, as for all else, the free hosts without the key. Any road can be first with a new
+  run, so each look asks all of them for one still missing. Mode and contract stay paid; the run keeps
+  the host and the receipt the road. Paid readers exclude debug's free runs. Scrub keys from logs and reject echoes.
+- A process with its own time and memory limits reads the store (`src/pyracast/openmeteo/public_store`),
+  since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
   Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
   satellite backfill share the rest (backfill bypasses the monthly history guard, yields to morning work and
@@ -16,15 +19,15 @@
 ## Which weather is held
 - Derive the zone at six decimals and the request point at hundredths, ties away from zero,
   without zero signs.
-- Reuse requires the same point, mode and versioned contract pinning product, model, domains,
-  endpoint, lead or cycle, interval, fields, units, timing, grid, height and processing.
-  Multi-domain replies omit per-hour domains.
+- Reuse requires the same point, mode and versioned contract
+  (`src/pyracast/hosted_weather/contracts.py`).
 - Immutable runs keep numerical digests; separate evidence binds cell, height, receipt and
   contract. Altitude comes from the first compatible run in the configured mode with valid metadata and
   a daylight hour holding all required values (any such hour in polar night).
 - Readers record availability after commit, no earlier than receipt. Dispatch recovers missing publications.
-  Unpublished or late answers prevent duplicate purchases without qualifying at cutoff. Administrators may withdraw a reviewed observation; issued forecasts, frozen mail and replay survive. Dependent automatic altitudes recheck before reuse. Named gaps allow one
-  budgeted repair; other withdrawals preserve rechecks; repeated withdrawn values and fixed leads stay gaps.
+  Unpublished or late answers prevent duplicate purchases without qualifying at cutoff. Administrators may
+  withdraw a reviewed observation; issued forecasts, frozen mail and replay survive. Dependent automatic
+  altitudes recheck before reuse. Named gaps allow one budgeted repair; other withdrawals preserve rechecks; repeated withdrawn values and fixed leads stay gaps.
 - For each named run and local day, choose the newest version covering every daylight hour with
   three radiation components and temperature; never join versions. Zero counts; the rest is optional. Repairs
   use the request point and returned height; forecasts use the actual site and altitude, keeping extra gaps.
@@ -41,9 +44,9 @@
   `MorningOpportunity` seals committed evidence before the next boundary; late answers wait.
 - Terms and opening balances set billing periods; until verified, count trailing 31 days plus
   today and the exposure buffer in Settings (clearing it pauses discretionary spending).
-  History also obeys UTC monthly, lifetime entry and monthly repair guards.
-- Equal eligible answers confirm freshness without new versions or availability changes. Competing late named replies must keep known values and grid
-  provenance while adding usable daylight hours; other conflicts stay unselected. Fixed slots stay final.
+  History also obeys lifetime entry and monthly repair guards, on the paid road the UTC monthly one.
+- Equal eligible answers confirm freshness without new versions or availability changes. Competing late named replies must
+  keep known values and grid provenance while adding usable daylight hours; other conflicts stay unselected.
 
 ## Point feeds
 - Supported ordinary sites open a paid rounded-point feed on approval or quiet discovery, covering 365 prior
@@ -52,7 +55,7 @@
   and readings never alter feeds, coverage or purchases.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
-  in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.
+  in `src/pyracast/hosted_weather/plan.py`.
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata cannot authorize spending.
