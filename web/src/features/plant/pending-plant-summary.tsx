@@ -6,6 +6,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { contactEmail } from "@/lib/public-metadata";
 import { routes } from "@/lib/routes";
+import { AppLink } from "@/ui/app-link";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -19,7 +20,11 @@ import {
 } from "@/features/portfolio/registration-summary-rows";
 import { ContactText } from "@/ui/contact-email";
 import { ForecastNoticeLine } from "./forecast-notice-line";
-import { formatForecastReason, sufficientFileRequest } from "./forecast-notice";
+import {
+    asksForFile,
+    formatForecastReason,
+    sufficientFileRequest,
+} from "./forecast-notice";
 import { formatLayoutDirection } from "./workspace/layout-direction";
 
 export function PendingPlantSummary({
@@ -406,6 +411,18 @@ export function PendingPlantSummary({
                                 exportLimitLabel,
                                 onboarding("add"),
                             )}
+                        </p>
+                    )}
+                    {canWrite && reasons.some(asksForFile) && (
+                        <p>
+                            <AppLink
+                                href={routes.productionImport(
+                                    scope.tenant_id,
+                                    scope.region_id,
+                                )}
+                            >
+                                {config("forecastNotice.upload_file")}
+                            </AppLink>
                         </p>
                     )}
                 </Notice>

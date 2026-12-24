@@ -165,13 +165,14 @@ def platform_observations(point: Point) -> None:
     WeatherIncident.objects.create(
         service=service,
         generation=1,
-        kind="unknown_denial",
-        scope="account",
-        scope_key="account",
-        site_scoped_origin=True,
+        kind="pricing_underestimated",
+        scope="endpoint",
+        scope_key="endpoint:single_runs:single_runs",
+        endpoint="single_runs",
+        exchange_kind="single_runs",
         opened_at=AT,
         last_observed_at=AT,
-        credential_generation=1,
+        observed_weight=2,
     )
     service.incident_sequence = 1
     service.save()

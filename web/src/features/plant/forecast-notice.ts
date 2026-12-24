@@ -80,9 +80,11 @@ function reasonText(
                     return config(
                         !canWrite
                             ? "forecastNotice.no_production_data_file_readonly"
-                            : reason.after_approval
-                              ? "forecastNotice.no_production_data_file_after_approval"
-                              : "forecastNotice.no_production_data",
+                            : !reason.after_approval
+                              ? "forecastNotice.no_production_data"
+                              : surface === "registration"
+                                ? "forecastNotice.no_production_data_file_after_sending"
+                                : "forecastNotice.no_production_data_file_after_approval",
                     );
                 case "production_file_or_market_code":
                 case null:
@@ -92,6 +94,10 @@ function reasonText(
                             `forecastNotice.no_production_data_${remedy === "market_code" ? remedy : "either"}${canWrite ? "_direct" : "_readonly"}`,
                         );
                     return config("forecastNotice.no_production_data");
+                case "production_file_received":
+                    return config(
+                        `forecastNotice.no_production_data_${remedy}${surface === "pending" || reason.after_approval ? "_pending" : ""}`,
+                    );
                 case "market_code_connect":
                 case "market_code_correct":
                     return config(
@@ -139,6 +145,10 @@ export const asksForFile = ({ code, remedy }: ForecastReason) =>
     code === "no_production_data" &&
     (remedy === "production_file" ||
         remedy === "production_file_or_market_code");
+
+/** Whether a new plant's production comes by file, asked for or already received. */
+export const takesFile = (reason: ForecastReason) =>
+    asksForFile(reason) || reason.remedy === "production_file_received";
 
 export function sufficientFileRequest(
     reasons: readonly ForecastReason[],

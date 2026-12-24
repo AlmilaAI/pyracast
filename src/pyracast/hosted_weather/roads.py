@@ -32,15 +32,26 @@ def open_road(mode: Mode, endpoint: Endpoint) -> Road:
     return next_open_road(mode, first, endpoint) or first
 
 
+def _refusal(mode: Mode, endpoint: Endpoint) -> str:
+    reasons = []
+    for road in ROADS[mode]:
+        reason = _closed(road, endpoint)
+        if not reason:
+            return ""
+        reasons.append(reason)
+    return reasons[0]
+
+
 def weather_refusal(mode: Mode) -> str:
     """Why no road brings the history; empty while one is open."""
-    return _closed(open_road(mode, HISTORY_ENDPOINT), HISTORY_ENDPOINT)
+    return _refusal(mode, HISTORY_ENDPOINT)
 
 
 def denied_everywhere(mode: Mode) -> str:
-    """What the first service answered when every one of them has refused us."""
-    denials = [provider_denial(road) for road in ROADS[mode]]
-    return denials[0] if all(denials) else ""
+    """What a service answered when it refused us and no other road is open."""
+    if not open_denials(*ROADS[mode]).exists() or not _refusal(mode, Endpoint.SINGLE_RUNS):
+        return ""
+    return next(filter(None, map(provider_denial, ROADS[mode])), "")
 
 
 def no_road_open(mode: Mode) -> Q:

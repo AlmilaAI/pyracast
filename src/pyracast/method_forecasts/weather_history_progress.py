@@ -93,13 +93,15 @@ def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
         **counts,
     ).get(mode="paid")
     result = {name: int(getattr(service, name)) for name in conditions}
+    condition = weather_credential_condition(service)
     result["weather_history_stopped"] = (
         result.get("weather_history_stopped", 0)
         + int(service.open_incidents)
         + int(service.closings >= RETURNING_REFUSALS)
-        + int(bool(weather_credential_condition(service)))
+        + int(bool(condition))
     )
-    result["weather_without_access"] = int(bool(weather_refusal(Mode.PAID)))
+    paid_closed = service.open_incidents or condition
+    result["weather_without_access"] = int(bool(paid_closed and weather_refusal(Mode.PAID)))
     return result
 
 

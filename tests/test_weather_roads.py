@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime
 from threading import Barrier
 from typing import Any
@@ -14,6 +15,7 @@ from django.urls import reverse
 from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.capacity import Admission, admission, item_spec
 from pyracast.hosted_weather.coordination import ARMED_CLAIM_TTL, sweep_expired_weather_claims
+from pyracast.hosted_weather.grid_changes import classify_run_comparability
 from pyracast.hosted_weather.models import (
     HostedRun,
     MorningOpportunity,
@@ -23,16 +25,19 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
+from pyracast.hosted_weather.roads import denied_everywhere
 from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.fetching import LAST_REQUEST_START
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
 from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
-from pyracast.method_forecasts.weather_requests import fetch_outage_light
+from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter, fetch_outage_light
 from pyracast.notifications.preparation import compose
-from pyracast.openmeteo.access import Road, configured_access
+from pyracast.openmeteo.access import Mode, Road, configured_access
 from pyracast.openmeteo.client import (
     Endpoint,
+    ExchangeKind,
+    ExchangeSpec,
     OpenMeteoError,
     get_json,
     open_client,
@@ -149,6 +154,7 @@ def test_a_paid_service_that_does_not_serve_leaves_the_morning_whole(
     assert {(run.mode, run.version, run.request["host"]) for run in runs} == {
         ("paid", 1, "single-runs-api.open-meteo.com")
     }
+    assert {classify_run_comparability(run, run.evidence) for run in runs} == {"comparable"}
     assert (_open("paid"), _open("free")) == (incidents, [])
     assert (_calls("paid"), _calls("free")) == (1, MEMBERS)
 
@@ -188,6 +194,54 @@ def test_a_key_refused_at_the_last_check_still_brings_the_newest_run_into_the_ma
     assert issue
     assert issue.target_date == TOMORROW
     assert issue.inputs["target_runs"][ICON]["initialised_at"] == GATE_ICON.isoformat()
+
+
+def test_a_run_published_late_comes_by_the_free_road_while_the_paid_service_asks_to_wait(
+    morning: Morning,
+) -> None:
+    schedule_morning_opportunities(REFERENCE)
+    busy = httpx.Response(503, headers={"Retry-After": "3600"})
+    morning.transport(
+        _by_road(
+            lambda _: busy,
+            lambda r: verified_absence(r) if is_gate(r, ICON) else weather(r),
+        )
+    )
+    first = MorningOpportunity.objects.get()
+    deliver_morning_opportunity(first.pk)
+    first.refresh_from_db()
+    assert (first.all_gates_settled, first.blocked_until) == (False, None)
+
+    morning.transport(_by_road(lambda _: busy))
+    morning.now = WINDOW[1]
+    deliver_morning_opportunity(MorningOpportunity.objects.get(check_at=WINDOW[1]).pk)
+    assert _roads(morning) == ["free"]
+    assert MorningOpportunity.objects.get(check_at=WINDOW[1]).all_gates_settled
+
+
+def test_a_key_paused_during_a_check_leaves_the_rest_to_the_free_road(morning: Morning) -> None:
+    schedule_morning_opportunities(REFERENCE)
+
+    def pause_after_the_first(request: httpx.Request) -> httpx.Response:
+        WeatherService.objects.filter(mode="paid").update(admission_paused=True)
+        return weather(request)
+
+    morning.transport(_by_road(pause_after_the_first))
+    row = MorningOpportunity.objects.get()
+    deliver_morning_opportunity(row.pk)
+    row.refresh_from_db()
+    assert _roads(morning) == ["paid", *["free"] * (MEMBERS - 1)]
+    assert (row.all_gates_settled, row.outcomes) == (True, {})
+
+
+def test_a_paused_key_and_a_refused_free_road_leave_no_access(morning: Morning) -> None:
+    morning_version(morning)
+    WeatherService.objects.filter(mode="paid").update(admission_paused=True)
+    morning.transport(lambda _: key_refusal(403))
+    morning.cycle(REFERENCE + TICK)
+    assert _roads(morning) == ["free"]
+    assert denied_everywhere(Mode.PAID) == "provider_access_denied"
+    assert delivery_health(morning.now).alarms["weather_without_access"] == 1
 
 
 def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
@@ -417,6 +471,29 @@ def test_the_free_day_ends_first_for_history_and_last_for_the_morning(
     assert granted == allowed
 
 
+def test_a_satellite_request_under_way_counts_once_against_the_free_day(morning: Morning) -> None:
+    road = configured_access().by(Road.FREE)
+    service = WeatherService.objects.select_related("active_terms").get(mode="free")
+    WeatherUsage.objects.create(
+        service=service,
+        utc_date=REFERENCE.date(),
+        usage_class=Usage.MORNING,
+        calls=1,
+        billed_weight=1,
+    )
+    WeatherUsage.objects.create(
+        service=service,
+        utc_date=REFERENCE.date(),
+        usage_class=Usage.SATELLITE,
+        calls=7998,
+        billed_weight=7998,
+    )
+    spec = ExchangeSpec(Mode.PAID, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, 24)
+    DatabaseExchangeMeter(road, Usage.SATELLITE, lambda: REFERENCE).prepare(spec, REFERENCE)
+    decision = admission(service, road, item_spec("single_run"), Usage.MORNING, REFERENCE)
+    assert isinstance(decision, Admission)
+
+
 @pytest.mark.parametrize("refusal", ["satellites", "account"])
 def test_satellite_light_takes_the_free_road_by_itself(morning: Morning, refusal: str) -> None:
     morning_version(morning)
@@ -452,6 +529,32 @@ def test_satellite_light_takes_the_free_road_by_itself(morning: Morning, refusal
     assert set(_roads(morning)) == {"paid" if refusal == "satellites" else "free"}
 
 
+@pytest.mark.parametrize(("time_left", "hosts"), [(True, ["paid", "free"]), (False, ["paid"])])
+def test_an_unanswered_satellite_request_changes_road_only_within_the_jobs_time(
+    morning: Morning, time_left: bool, hosts: list[str]
+) -> None:
+    received: list[str] = []
+    provider = satellite_provider(steady(400, 400))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        received.append("paid" if _paid(request) else "free")
+        if _paid(request):
+            return _timeout(request)
+        return provider.handler(request)  # type: ignore[return-value]
+
+    start = REFERENCE.replace(hour=0, minute=0) - DAY
+    with nullcontext() if time_left else pytest.raises(OpenMeteoError):
+        fetch_outage_light(
+            SatelliteRequest(39.0, 35.0, start, start + DAY),
+            configured_access(),
+            now=lambda: morning.now,
+            usage=Usage.SATELLITE,
+            transport=httpx.MockTransport(answer),
+            within_time=lambda: time_left,
+        )
+    assert received == hosts
+
+
 def test_a_new_plants_history_goes_on_without_the_paid_account(scenario: WeatherScenario) -> None:
     missing = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + n * DAY)) for n in range(2)}
     load = new_load(scenario, missing_keys(scenario, missing))
@@ -481,6 +584,23 @@ def test_history_requests_without_an_answer_take_the_roads_in_turn(
     scenario.answer = weather_answer
     scenario.slice(load.pk)
     assert [_paid(request) for _, request in scenario.requests] == [True, False, True]
+    load.refresh_from_db()
+    assert load.failures == 0
+
+
+def test_history_stays_on_the_paid_road_while_the_free_one_has_no_room(
+    scenario: WeatherScenario,
+) -> None:
+    missing = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))}
+    load = new_load(scenario, missing_keys(scenario, missing))
+    scenario.answer = _timeout
+    scenario.slice(load.pk)
+    scenario.clock.advance(HOUR)
+    scenario.reconcile()
+    WeatherService.objects.filter(mode="free").update(rate_limited_until=scenario.clock.now + HOUR)
+    scenario.answer = weather_answer
+    scenario.slice(load.pk)
+    assert [_paid(request) for _, request in scenario.requests] == [True, True]
     load.refresh_from_db()
     assert load.failures == 0
 

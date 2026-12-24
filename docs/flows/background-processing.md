@@ -42,17 +42,16 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - `PRODUCTION_IMPORT` runs on `retrospective` at tier −1, for internal workspaces after ordinary work;
   reading and writing claim separately, and completion requests preparation once.
 - Cancelling a claim fences its worker until lease end. An upload expires 24 hours after it came or was
-  confirmed; terminal jobs clear uploads and keep refused rows.
+  confirmed, 30 days after where it waits for its plant's approval, until which no worker takes it;
+  terminal jobs clear uploads and keep refused rows.
 - Job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
   `pyracast.background.deadlines.ACTORS`. Lock loss ends quietly and escaped
   exceptions dead-letter. Time limits activate after `process_boot` (`worker`);
   missing broker URLs error outside development.
 - Equal morning deadlines rotate by workspace then plant on committed claims; window checks precede
-  catch-up. Morning and market actors share top prefetch priority. The market
-  permit protects deadlines within 30 minutes before rotating; claims recheck priority, and reservations or
-  duplicates earn no turn.
-- Background admission probes up to five candidates per group, skips locked rows, uses point service time for
-  shared weather, and ranks ordinary work first; import read and write each count at claim.
+  catch-up. The market permit protects deadlines within 30 minutes before rotating.
+- Background admission skips locked rows, uses point service time for shared weather, and ranks
+  ordinary work first; import read and write each count at claim.
 - `uv run --locked python scripts/measure_capacity.py --profile all --json` benchmarks job tables.
 
 ## Shared meter work

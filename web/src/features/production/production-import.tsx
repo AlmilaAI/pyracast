@@ -638,6 +638,7 @@ export function ProductionImport({
     footerAction,
     primaryUpload = false,
     historyLoading = false,
+    awaitsApproval = false,
     editing,
 }: {
     scope: PlantScope;
@@ -648,6 +649,7 @@ export function ProductionImport({
     footerAction?: ReactNode;
     primaryUpload?: boolean;
     historyLoading?: boolean;
+    awaitsApproval?: boolean;
     editing: boolean;
 }) {
     const plant = useExportPlant();
@@ -663,13 +665,14 @@ export function ProductionImport({
     const { active, latest } = reading.data ?? {};
     const job = active ?? (String(latest?.id) === hidden ? null : latest);
     const reviewing = job?.status === "review";
+    const held = awaitsApproval && job?.status === "queued";
     // A value being typed stays in view, and so does the day for a reader who cannot answer the review.
     const dayShown = !reviewing || editing || !write;
     const previous = useRef<number | null>(null);
     const changed = useEffectEvent(onChanged);
     const reload = useEffectEvent(() => reading.retry());
     const working = BUSY.has(action.kind);
-    const polling = Boolean(active && active.status !== "review" && !working);
+    const polling = Boolean(active && !reviewing && !held && !working);
     useEffect(() => {
         if (!reading.loading && !historyLoading)
             focusFragmentTarget("production-import");
@@ -716,6 +719,7 @@ export function ProductionImport({
                 reading.replace({ active: null, latest: result });
             }
             setAction({ kind: "idle" });
+            if (awaitsApproval) onChanged();
         } catch (error) {
             report(error);
         }
@@ -751,7 +755,8 @@ export function ProductionImport({
         }
     }
     const path = job?.id ? { ...scope, job_id: job.id } : null;
-    const running = job?.status === "writing" || job?.status === "queued";
+    const running =
+        job?.status === "writing" || (job?.status === "queued" && !held);
     const progress = job?.progress as Progress | undefined;
     const controls = job && (
         <>
@@ -844,7 +849,14 @@ export function ProductionImport({
                     <div className="import-panel">
                         {job.status !== "review" && (
                             <div role="status" id="import-status">
-                                <ImportStatus job={job} status={job.status} />
+                                {held ? (
+                                    t("held")
+                                ) : (
+                                    <ImportStatus
+                                        job={job}
+                                        status={job.status}
+                                    />
+                                )}
                             </div>
                         )}
                         {running && progress && (

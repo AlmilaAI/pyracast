@@ -712,6 +712,14 @@ CASES: dict[str, Case] = {
         "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin.",
         domain("ConflictError", "production_import_stale_review"),
     ),
+    "production_import_waiting_limit": Case(
+        409,
+        "Five production files already wait for approval in this workspace. "
+        "Upload this one once a plant is approved.",
+        "Bu çal\u0131şma alan\u0131nda beş üretim dosyas\u0131 zaten onay bekliyor. "
+        "Bunu bir santral onayland\u0131ktan sonra yükleyin.",
+        domain("ConflictError", "production_import_waiting_limit"),
+    ),
     "unsupported_import_format": Case(
         400,
         "Choose a CSV or Excel (.xlsx) file.",

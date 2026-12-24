@@ -171,7 +171,10 @@ class ProbeMeter(DatabaseExchangeMeter):
 
 
 def dispatch_access_probe(actor: Actor[[int], None], *, now: datetime) -> int:
-    return sum(_dispatch(actor, road, now) for road in ROADS[Mode.PAID])
+    roads = ROADS[Mode.PAID]
+    refusals = refused_access(*roads) | refused_satellites(*roads)
+    refused = set(refusals.values_list("service__mode", flat=True))
+    return sum(_dispatch(actor, road, now) for road in roads if road in refused)
 
 
 def _dispatch(actor: Actor[[int], None], road: Road, now: datetime) -> int:

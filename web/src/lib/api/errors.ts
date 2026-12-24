@@ -134,6 +134,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     pending_request_limit: true,
     production_implausible: true,
     production_import_in_progress: true,
+    production_import_waiting_limit: true,
     production_import_stale_review: true,
     unsupported_import_format: true,
     import_file_too_large: true,

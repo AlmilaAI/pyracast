@@ -16,6 +16,7 @@ from pyracast.hosted_weather.accounting import (
 )
 from pyracast.hosted_weather.capacity import (
     ACCESS_CODES,
+    CREDENTIAL_ERRORS,
     Admission,
     admission,
     lock_service,
@@ -129,13 +130,20 @@ class PendingExchange:
         settle_receipt(receipt, outcome, max(received_at, self.meter.clock()))
 
 
+ROAD_CLOSED = (*ACCESS_CODES.values(), *CREDENTIAL_ERRORS, "provider_refused", "request_refused")
+
+
 def _another_road_may_serve(error: OpenMeteoError) -> bool:
-    return error.code in (*ACCESS_CODES.values(), "provider_refused") or (
+    return error.code in ROAD_CLOSED or (
         error.code == "provider_request_failed" and error.status_code != 429
     )
 
 
-def _by_open_road[Light](access: Access, fetch: Callable[[Access], Light]) -> Light:
+def _by_open_road[Light](
+    access: Access,
+    fetch: Callable[[Access], Light],
+    within_time: Callable[[], bool] = lambda: True,
+) -> Light:
     road = open_road(access.mode, Endpoint.SATELLITE)
     while True:
         try:
@@ -143,7 +151,7 @@ def _by_open_road[Light](access: Access, fetch: Callable[[Access], Light]) -> Li
         except OpenMeteoError as error:
             onward = (
                 next_open_road(access.mode, road, Endpoint.SATELLITE)
-                if _another_road_may_serve(error)
+                if _another_road_may_serve(error) and within_time()
                 else None
             )
             if onward is None:
@@ -179,6 +187,7 @@ def fetch_outage_light(
     now: Callable[[], datetime],
     usage: Usage,
     transport: httpx.BaseTransport | None = None,
+    within_time: Callable[[], bool] = lambda: True,
 ) -> SatelliteLight:
     return _by_open_road(
         access,
@@ -189,6 +198,7 @@ def fetch_outage_light(
             transport=transport,
             meter=DatabaseExchangeMeter(road, usage, now),
         ),
+        within_time,
     )
 
 
