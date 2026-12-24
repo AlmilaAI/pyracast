@@ -12,6 +12,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
+from pyracast.orchestration import reconcile
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import Plant
@@ -169,6 +170,8 @@ def test_settled_refused_plant_without_dirty_mark_is_not_selected_or_locked_on_s
         settled_at=now - timedelta(hours=1),
     )
     Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=None)
+    # The planner of past days locks any quiet plant for its own work.
+    monkeypatch.setattr(reconcile, "reconcile_retrospective", lambda *_args, **_kwargs: None)
 
     broker = StubBroker()
     actors = register_actors(broker)
