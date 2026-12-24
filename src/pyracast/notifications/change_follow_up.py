@@ -1,17 +1,23 @@
-from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db import models
 
+from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts.forecast_update_impact import ChangeAhead
+from pyracast.notifications.delivery_ends import last_told_of_today
 from pyracast.notifications.models import ForecastUpdates, ReminderSchedule, ReminderState
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.overview import assess, region_files_plan
 from pyracast.notifications.recipients import workspace
 from pyracast.notifications.regular_plan import next_slot
-from pyracast.notifications.send_window import last_safe_dispatch_at, takes_changes
-from pyracast.notifications.update_assessment import last_email
+from pyracast.notifications.send_window import (
+    last_safe_dispatch_at,
+    takes_changes,
+    update_due_at,
+)
+from pyracast.notifications.update_assessment import first_tradable_hour, last_email
 from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, MarketGate, gate_window
 
@@ -39,9 +45,10 @@ class ChangeFollowUp:
     all_day_reaches: bool = False
 
 
-def change_follow_up(plant: Plant, days: Collection[date], now: datetime) -> ChangeFollowUp | None:
-    """`days` are today and tomorrow, as far as their hours to come change."""
-    if not days:
+def change_follow_up(
+    plant: Plant, change: ChangeAhead | None, now: datetime
+) -> ChangeFollowUp | None:
+    if change is None:
         return None
     files_plan = region_files_plan(plant.region, now)
     nothing = ChangeFollowUp(NextEmail.NONE, None, files_plan)
@@ -51,15 +58,14 @@ def change_follow_up(plant: Plant, days: Collection[date], now: datetime) -> Cha
     if schedule is None or not _is_sending(schedule):
         return nothing
     zone = ZoneInfo(plant.region.timezone)
-    today = now.astimezone(zone).date()
     slot = next_slot(schedule, now).astimezone(zone)
-    if slot.date() == today:
+    if now < slot and slot.date() == now.astimezone(zone).date():
         return ChangeFollowUp(NextEmail.REGULAR, slot.time(), files_plan)
-    if zone != MARKET_ZONE or last_email(schedule, today + DAY, now) is None:
+    if zone != MARKET_ZONE or change.figures_until is None:
         return nothing
-    if leaves_at := _last_update_time(schedule.updates, days, today, now):
+    if leaves_at := _last_update_time(schedule, schedule.updates, change.figures_until, now):
         return ChangeFollowUp(NextEmail.UPDATE, leaves_at, files_plan)
-    all_day = _last_update_time(ForecastUpdates.DAY, days, today, now)
+    all_day = _last_update_time(schedule, ForecastUpdates.DAY, change.figures_until, now)
     return ChangeFollowUp(
         NextEmail.NONE, None, files_plan, all_day_reaches=files_plan and all_day is not None
     )
@@ -71,18 +77,28 @@ def _is_sending(schedule: ReminderSchedule) -> bool:
 
 
 def _last_update_time(
-    updates: str, days: Collection[date], today: date, now: datetime
+    schedule: ReminderSchedule, updates: str, figures_until: datetime, now: datetime
 ) -> time | None:
-    if updates != ForecastUpdates.DAY and today + DAY not in days:
-        return None
-    windows = (
-        gate_window(gate, today + DAY) for gate in MarketGate if takes_changes(updates, gate)
-    )
-    return next(
+    """When the update leaves at the latest: one of tomorrow, or of today's hours that can still be
+    traded once it leaves, which only updates throughout the day carry."""
+    today = now.astimezone(MARKET_ZONE).date()
+    window = next(
         (
-            window.cutoff_at.astimezone(MARKET_ZONE).time()
-            for window in windows
-            if now + TIME_TO_MAIL <= last_safe_dispatch_at(window)
+            window
+            for gate in MarketGate
+            if takes_changes(updates, gate)
+            and now + TIME_TO_MAIL
+            <= last_safe_dispatch_at(window := gate_window(gate, today + DAY))
         ),
         None,
     )
+    email = last_email(schedule, today + DAY, now)
+    if window is None or email is None:
+        return None
+    if figures_until <= local_day_bounds(today, MARKET_ZONE.key)[1] and (
+        updates != ForecastUpdates.DAY
+        or last_told_of_today(email) is None
+        or figures_until <= first_tradable_hour(update_due_at(window, now) + TIME_TO_MAIL)
+    ):
+        return None
+    return window.cutoff_at.astimezone(MARKET_ZONE).time()

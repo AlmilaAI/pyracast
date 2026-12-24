@@ -260,7 +260,7 @@ def _today_key(
     mail: Delivery, plant_id: int, today: date, zone: str, at: datetime
 ) -> TodayKey | None:
     ends_at = local_day_bounds(today, zone)[1]
-    ahead_from = _next_hour(at + TRADE_LEAD)
+    ahead_from = first_tradable_hour(at)
     identity = forward_identity(plant_id, today, at) if ahead_from < ends_at else None
     if identity is None:
         return None
@@ -275,7 +275,8 @@ def _today_key(
     )
 
 
-def _next_hour(moment: datetime) -> datetime:
+def first_tradable_hour(at: datetime) -> datetime:
+    moment = at + TRADE_LEAD
     whole = moment.replace(minute=0, second=0, microsecond=0)
     return whole if whole == moment else whole + timedelta(hours=1)
 

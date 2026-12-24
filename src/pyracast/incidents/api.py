@@ -58,14 +58,13 @@ class ChangeFollowUpOutput(serializers.Serializer[dict[str, Any]]):
 
 
 def change_receipts(plant: Plant, impacts: Sequence[ForecastUpdateImpact]) -> dict[str, Any]:
-    """What a saved change does to the forecast and who hears of it; a repeated request says
-    neither. Call it once the change is committed."""
+    """What a saved change does to the forecast and who hears of it, once it is committed."""
     if not impacts:
         return {}
     (impact,) = impacts
     return {
         "forecast_update": impact.receipt(),
-        "change_follow_up": change_follow_up(plant, impact.days_ahead, timezone.now()),
+        "change_follow_up": change_follow_up(plant, impact.ahead, timezone.now()),
     }
 
 
@@ -394,7 +393,7 @@ class IncidentsView(ScopedView[PlantIncident]):
             for period in (first, *values.pop("further_periods"))
         ]
         impacts: list[ForecastUpdateImpact] = []
-        row, *_further = operations.create_incidents(
+        rows = operations.create_incidents(
             *scope,
             periods=periods,
             check_impact=impact_checker(
@@ -402,8 +401,12 @@ class IncidentsView(ScopedView[PlantIncident]):
             ),
             **values,
         )
+        plant = self.plant()
+        if not impacts:
+            # A repeated request: its first answer may never have reached the person.
+            impacts.append(created_incidents_impact(plant, rows, timezone.now()))
         return Response(
-            IncidentOutput(row, context=change_receipts(self.plant(), impacts)).data, status=201
+            IncidentOutput(rows[0], context=change_receipts(plant, impacts)).data, status=201
         )
 
 

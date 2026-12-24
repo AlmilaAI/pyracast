@@ -8,6 +8,7 @@ from django.test import Client
 
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.local_time import local_day_bounds
+from pyracast.notifications.models import NotificationDelivery
 from tests.support.mail_day import at, day_of
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
@@ -162,6 +163,12 @@ def test_a_plant_without_a_plan_is_not_offered_updates_throughout_the_day(
     [
         ("plan", at("13:00"), at("16:00"), TELL_OR_FOLLOW_THE_DAY),
         ("day", at("13:00"), at("16:00"), update_by("12:25")),
+        # Hours that can no longer be traded once an update could leave reach no email.
+        ("plan", at("11:00"), at("13:00"), TELL),
+        ("day", at("11:00"), at("13:00"), TELL),
+        ("day", at("11:00"), at("14:00"), update_by("12:25")),
+        # After sunset there is nothing to forecast.
+        ("day", at("19:00"), at("23:00"), None),
         # Neither hours that are over nor days without a filed forecast concern anybody today.
         ("plan", at("07:00"), at("10:00"), None),
         ("day", at("07:00"), at("10:00"), None),
@@ -182,6 +189,75 @@ def test_only_hours_still_to_come_today_or_tomorrow_ask_for_an_email(
     receipt = enter(m, at("11:00"), stop(since, until))
 
     assert receipt["change_follow_up"] == expected
+
+
+def test_hours_whose_trade_closes_while_the_update_waits_reach_no_email(morning: Morning) -> None:
+    m = morning
+    begin(m, updates="day")
+    receipts: list[dict[str, Any]] = []
+
+    left = day_of(
+        m,
+        steps={
+            "11:20": lambda: receipts.append(enter(m, at("11:20"), stop(at("13:00"), at("14:00"))))
+        },
+    )
+
+    assert receipts[0]["change_follow_up"] == TELL
+    assert left == ["09:00"]
+
+
+@pytest.mark.parametrize("updates", ["plan", "day"])
+def test_an_outage_of_unknown_effect_moves_no_figure_and_so_no_update(
+    morning: Morning, updates: str
+) -> None:
+    m = morning
+    begin(m, updates=updates)
+    receipts: list[dict[str, Any]] = []
+    unknown = {**stop(at("10:00"), None), "effect": "unknown"}
+
+    left = day_of(m, steps={"11:00": lambda: receipts.append(enter(m, at("11:00"), unknown))})
+
+    assert receipts[0]["change_follow_up"] == TELL
+    assert left == ["09:00"]
+
+
+def test_todays_hours_reach_no_update_when_no_email_carried_today(morning: Morning) -> None:
+    m = morning
+    begin(m, updates="day")
+    day_of(m, last="11:00")
+    NotificationDelivery.objects.update(
+        today_issue=None,
+        today_issue_version=None,
+        today_overlay_revision_ids=None,
+        today_served_minutes=None,
+    )
+
+    receipt = enter(m, at("11:00"), stop(at("13:00"), at("16:00")))
+
+    assert receipt["change_follow_up"] == TELL
+
+
+def test_an_email_already_on_its_way_is_not_promised_the_change(morning: Morning) -> None:
+    m = morning
+    begin(m)
+    m.regular()
+
+    receipt = enter(m, SLOT + MINUTE, TOMORROWS_STOP)
+
+    assert receipt["change_follow_up"] == NOBODY_WRITES
+
+
+def test_a_repeated_request_says_again_what_follows(morning: Morning) -> None:
+    m = morning
+    begin(m)
+    day_of(m, last="16:00")
+    outage = {**TOMORROWS_STOP, "idempotency_key": str(uuid4())}
+
+    first, repeated = (enter(m, at("16:00"), outage) for _ in range(2))
+
+    assert first["change_follow_up"] == TELL_OR_FOLLOW_THE_DAY
+    assert repeated == first
 
 
 def test_stations_back_in_service_are_told_like_a_loss(morning: Morning) -> None:
