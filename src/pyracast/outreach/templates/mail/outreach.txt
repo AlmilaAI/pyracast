@@ -1,5 +1,7 @@
 {% autoescape off %}{{ message }}
-
+{% if comparison %}{% include "mail/comparison.txt" %}{% endif %}{% if closing %}
+{{ closing }}
+{% endif %}
 Saygılarımla,
 
 {{ sender.name }}

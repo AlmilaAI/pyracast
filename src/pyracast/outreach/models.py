@@ -1,9 +1,11 @@
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 from pyracast.accounts.models import Tenant
 from pyracast.db import choices_check, lease_check
+from pyracast.plants.models import Plant
+from pyracast.regions.models import NAME_MAX_LENGTH
 
 
 class ContactReason(models.TextChoices):
@@ -56,6 +58,9 @@ class Contact(models.Model):
 
 class OutreachKind(models.TextChoices):
     OWN_TEXT = "own_text"
+    COMPARISON = "comparison"
+    # The hourly table of a comparison, sent when its reader asked for it.
+    TABLE = "table"
 
 
 class OutreachStatus(models.TextChoices):
@@ -83,6 +88,7 @@ class HeldBack(models.TextChoices):
     STOPPED = "stopped"
     REFUSED = "refused"
     NOT_OF_THE_FIRM = "not_of_the_firm"
+    PLANT_GONE = "plant_gone"
     SENDER_INCOMPLETE = "sender_incomplete"
     NOT_CONNECTED = "not_connected"
     CREDENTIAL_REFUSED = "credential_refused"
@@ -99,10 +105,57 @@ class OutreachOutcome(models.TextChoices):
     NO_MORE_MAIL = "no_more_mail"
 
 
+class Comparison(models.Model):
+    """What mails say about one plant beside its own plan. Written once: a later correction of
+    the readings changes neither the figures nor the table."""
+
+    plant = models.ForeignKey(Plant, on_delete=models.SET_NULL, null=True)
+    plant_name = models.CharField(max_length=NAME_MAX_LENGTH)
+    # First days of the chosen period's first and last month.
+    first_month = models.DateField()
+    last_month = models.DateField()
+    # Whether anyone can read the production; if not, only members of the workspace see it.
+    public = models.BooleanField()
+    statement = models.JSONField()
+    table = models.BinaryField()
+    table_name = models.CharField(max_length=80)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(first_month__lte=F("last_month")), name="%(class)s_period_chk"
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Comparison {self.pk}"
+
+    def belongs_to(self, tenant_id: int | None) -> bool:
+        """Now, not when it was written: a plant can move to another workspace or the trash."""
+        return (
+            self.plant_id is not None
+            and tenant_id is not None
+            and (
+                Plant.objects.active()
+                .filter(pk=self.plant_id, region__tenant_id=tenant_id)
+                .exists()
+            )
+        )
+
+    def says_the_same_as(self, other: Comparison) -> bool:
+        return (self.plant_id, self.first_month, self.last_month, self.statement) == (
+            other.plant_id,
+            other.first_month,
+            other.last_month,
+            other.statement,
+        )
+
+
 class OutreachMail(models.Model):
     """One mail to one person; the row is its own queue entry and its own record."""
 
-    kind = models.CharField(max_length=8, choices=OutreachKind, default=OutreachKind.OWN_TEXT)
+    kind = models.CharField(max_length=10, choices=OutreachKind, default=OutreachKind.OWN_TEXT)
     # The form that wrote it: one row for each person, however often the form is sent.
     submission = models.UUIDField()
     copy_of = models.ForeignKey("self", on_delete=models.CASCADE, null=True)
@@ -119,6 +172,9 @@ class OutreachMail(models.Model):
     address = models.EmailField(max_length=254)
     subject = models.CharField(max_length=120)
     message = models.TextField()
+    comparison = models.ForeignKey(Comparison, on_delete=models.PROTECT, null=True)
+    # Stands after the figures of the comparison.
+    closing = models.CharField(max_length=300, blank=True, default="")
     # What the reader gets, frozen when the operator sends it.
     sender_name = models.CharField(max_length=80, blank=True, default="")
     text = models.TextField(blank=True, default="")
@@ -162,6 +218,10 @@ class OutreachMail(models.Model):
                 condition=Q(contact__isnull=True) | Q(member__isnull=True),
                 name="%(class)s_recipient_chk",
             ),
+            models.CheckConstraint(
+                condition=Q(kind=OutreachKind.OWN_TEXT) | Q(comparison__isnull=False),
+                name="%(class)s_comparison_chk",
+            ),
             models.UniqueConstraint(
                 fields=("submission", "address"),
                 condition=Q(copy_of__isnull=True),
@@ -178,6 +238,10 @@ class OutreachMail(models.Model):
 
     def __str__(self) -> str:
         return f"Outreach mail {self.pk}: {self.status}"
+
+    @property
+    def for_the_team_only(self) -> bool:
+        return self.comparison is not None and not self.comparison.public
 
     @property
     def workspace_deleted(self) -> bool:

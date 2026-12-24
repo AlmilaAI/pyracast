@@ -75,6 +75,8 @@ class ForecastReport(MailIdentity):
     old_production_day: date | None = None
     assumed_state: AssumedState | None = None
     update_lead: str = ""
+    update_details: tuple[str, ...] = ()
+    only_today_changed: bool = False
     previous_total: float | None = None
     later_mail_by: datetime | None = None
     open_losses: tuple[OpenLossPrompt, ...] = ()
@@ -389,7 +391,7 @@ def open_loss_prompts(rows: Sequence[Mapping[str, Any]]) -> tuple[OpenLossPrompt
     return tuple(_open_loss_prompt(row) for row in rows)
 
 
-def _report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
+def report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
     return tuple(
         _day(
             date.fromisoformat(row["date"]),
@@ -408,7 +410,7 @@ def _report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
 
 def tomorrow_total(context: Mapping[str, Any]) -> float | None:
     """The total of tomorrow an email with this context showed."""
-    return figure(_report_days(context)[-1]).value
+    return figure(report_days(context)[-1]).value
 
 
 def present_report(
@@ -439,11 +441,13 @@ def present_report(
         if isinstance(state := context.get("assumed_state"), Mapping)
         else None,
         update_lead=cast(str, context.get("update_lead", "")),
+        update_details=tuple(cast(list[str], context.get("update_details", []))),
+        only_today_changed=context.get("only_today_changed") is True,
         previous_total=cast(float | None, context.get("previous_total_mwh")),
         later_mail_by=datetime.fromisoformat(later)
         if isinstance(later := context.get("later_mail_by"), str)
         else None,
-        days=_report_days(context),
+        days=report_days(context),
         display_units=DisplayUnits.from_payload(
             cast(Mapping[str, Any] | None, context.get("display_units"))
         ),

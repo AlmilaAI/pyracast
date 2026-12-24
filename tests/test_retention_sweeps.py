@@ -45,6 +45,7 @@ def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
         "abandoned_signups": timedelta(days=7),
         "abandoned_production_imports": timedelta(0),
         "deleted_workspace_notes": timedelta(0),
+        "unused_comparisons": timedelta(0),
         "finished_mail": timedelta(days=7),
         "closed_invitations": timedelta(days=90),
         "rendered_reminder_mail": timedelta(days=90),

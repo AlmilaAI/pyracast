@@ -20,6 +20,7 @@
     </dl>
     <details class="disclosure"><summary>{% translate "The email" %}</summary><iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_preview' row.mail.pk %}" title="{% translate "The email as its reader sees it" %}"></iframe></details>
   </section>
+  {% if table_sendable %}<form method="post" action="{% url 'admin:workspace_email_table' row.mail.pk %}">{% csrf_token %}<button type="submit" class="btn">{% translate "Send the hourly table" %}</button></form>{% endif %}
   {% if form %}<form method="post" class="panel form">{% csrf_token %}
     {% include "admin/workspace/field.html" with field=form.outcome %}
     {% include "admin/workspace/field.html" with field=form.note %}

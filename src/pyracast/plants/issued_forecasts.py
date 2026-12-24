@@ -847,6 +847,24 @@ def _retrospective_issues(
     )
 
 
+def recalculated_issues(
+    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
+) -> dict[date, MethodIssue]:
+    """The one estimate of each day before the first live forecast."""
+    estimates = _retrospective_issues(plant_id, first, last, today, known_by=known_by)
+    return {issue.target_date: issue for issue in estimates.only(*_COMPARISON_FIGURE_FIELDS)}
+
+
+def counted_outage_ids(estimates: Collection[MethodIssue]) -> dict[date, list[int]]:
+    """The outage revisions each estimate read; one that names none knew only that morning's."""
+    pinned = (
+        MethodIssue.objects.customer_visible()
+        .filter(pk__in=[row.pk for row in estimates], inputs__has_key="incident_revision_ids")
+        .values_list("target_date", KeyTransform("incident_revision_ids", "inputs"))
+    )
+    return dict(pinned)
+
+
 def _one_estimate_per_day(estimates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     # Never the one closest to the production: that would improve the past by hindsight.
     return (

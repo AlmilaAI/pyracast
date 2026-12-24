@@ -1,11 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
 import pytest
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, OperationalError, connection, transaction
 from django.db.transaction import TransactionManagementError
 
 from pyracast.accounts.models import Tenant
-from pyracast.db import read_snapshot
+from pyracast.db import no_query_after, read_snapshot
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -53,3 +54,11 @@ def test_read_snapshot_must_open_its_own_transaction() -> None:
         read_snapshot(),
     ):
         pass
+
+
+def test_a_block_that_ran_too_long_asks_nothing_more() -> None:
+    with no_query_after(timedelta(minutes=1)):
+        assert not Tenant.objects.exists()
+    with pytest.raises(OperationalError, match="too long"), no_query_after(timedelta(seconds=-1)):
+        Tenant.objects.exists()
+    assert not Tenant.objects.exists()

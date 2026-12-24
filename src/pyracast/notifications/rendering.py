@@ -117,6 +117,14 @@ def _subject(report: ForecastReport, shown: Figure) -> str:
     if shown.gap == "missing":
         return no_forecast_subject(report, tomorrow.day)
     values = _subject_values(report, tomorrow.day)
+    if report.only_today_changed:
+        return (
+            pgettext(
+                "forecast mail update subject",
+                "%(plant)s: today's forecast updated, tomorrow unchanged · %(workspace)s",
+            )
+            % values
+        )
     if report.update_lead:
         return (
             pgettext(
@@ -465,6 +473,7 @@ def _render_report_bodies(
         **resolved_loss_prompt,
         **_zero_price_question(report, mail),
         "update_lead": report.update_lead,
+        "update_details": report.update_details,
         **_production_warning(report, mail),
         "subject": resolved_subject,
         "preheader": _preheader(tomorrow_shown, str(days[0]["value"]), report.unit),
@@ -480,7 +489,9 @@ def _render_report_bodies(
         "stale_time": stale_time,
         "due_line": mail.due_line,
         "action_label": _("Open forecast in Pyracast"),
-        "url": forecast_day_url(mail.plant_url, tomorrow.day),
+        "url": forecast_day_url(
+            mail.plant_url, today.day if report.only_today_changed else tomorrow.day
+        ),
         "footer": mail.footer,
         "settings_url": mail.settings_url,
     }
