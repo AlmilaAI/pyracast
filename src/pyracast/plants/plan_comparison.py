@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal, localcontext
@@ -72,7 +72,7 @@ def _made_at(option: ForecastOption, zone: ZoneInfo) -> time | None:
 def match_plan_to_forecast(
     compared_plan: IntervalEnergies,
     compared_forecast: Mapping[IntervalKey, Decimal | None],
-    newest_first: Iterable[ForecastOption],
+    newest_first: Sequence[ForecastOption],
     zone: ZoneInfo,
 ) -> PlanForecastMatch | None:
     if sum(planned > 0 for planned in compared_plan.values()) < MIN_POSITIVE_PLAN_HOURS:
@@ -80,15 +80,20 @@ def match_plan_to_forecast(
     quantum = Decimal(1).scaleb(-max(_decimal_places(value) for value in compared_plan.values()))
     if _plan_equals_forecast(compared_plan, compared_forecast, quantum=quantum):
         return PlanForecastMatch("compared")
-    for option in newest_first:
+    # The plant copied the forecast that first said these figures, not an update that kept them.
+    clocks: list[time] = []
+    equal_before: dict[int, bool] = {}
+    for option in reversed(newest_first):
+        equal = option.intervals is not None and _plan_equals_forecast(
+            compared_plan, option.intervals, quantum=quantum
+        )
         clock = _made_at(option, zone)
-        if (
-            clock is not None
-            and option.intervals is not None
-            and _plan_equals_forecast(compared_plan, option.intervals, quantum=quantum)
-        ):
-            return PlanForecastMatch("other", clock.isoformat(timespec="minutes"))
-    return None
+        if equal and clock is not None and not equal_before.get(option.forecast_id, False):
+            clocks.append(clock)
+        equal_before[option.forecast_id] = equal
+    if not clocks:
+        return None
+    return PlanForecastMatch("other", max(clocks).isoformat(timespec="minutes"))
 
 
 def rounded_decimal(value: Decimal, *, quantum: Decimal) -> Decimal:

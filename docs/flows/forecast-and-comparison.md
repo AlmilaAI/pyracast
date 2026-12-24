@@ -59,7 +59,8 @@
   rounded values (`src/pyracast/plants/plan_comparison.py`). The KGÜP is the first version filed. Paired days set
   `plan_matches_forecast` when every compared hour equals the compared forecast or any version made before 15:30,
   rounded half-up to plan decimals (0–3) with `>= 4` positive plan hours: a compared match shows one shared card
-  row, a note and no highlights; another match names its clock and keeps them. Times
+  row, a note and no highlights; another match names the clock
+  that first said these figures and keeps them. Times
   `>= 15:30` score the current version (`plan_state="late"`) without KGÜP
   columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
