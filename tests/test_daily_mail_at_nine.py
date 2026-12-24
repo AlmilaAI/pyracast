@@ -247,7 +247,7 @@ def test_a_calculation_that_runs_at_nine_is_waited_for(morning: Morning) -> None
     ("recovers", "leaves", "kind"),
     [
         ("08:56", "09:00", "current"),
-        ("09:04", "09:05", "current"),
+        ("09:01", "09:02", "current"),
         (NEVER, "09:06", "saved_complete"),
     ],
 )
@@ -255,12 +255,10 @@ def test_a_failed_calculation_is_repeated_and_holds_the_email_for_minutes_at_mos
     morning: Morning, recovers: str, leaves: str, kind: str
 ) -> None:
     held_before(morning)
-    icon_arrives(morning, "08:40")
+    icon_arrives(morning, NEVER)
     morning.cycle(REFERENCE - DAY)
     calculation_fails_until(morning, recovers)
-    morning.monkeypatch.setattr(
-        runtime, "next_retry_at", lambda now, attempts: now + (attempts + 2) * MINUTE
-    )
+    morning.monkeypatch.setattr(runtime, "next_retry_at", lambda now, _attempts: now + 4 * MINUTE)
 
     assert dispatch(morning, "08:40", "09:20", each=quiet) == [leaves]
 
@@ -286,14 +284,15 @@ def test_a_refused_first_send_is_repeated_before_ten_past_nine(
     morning: Morning, held: bool
 ) -> None:
     held_before(morning)
-    icon_arrives(morning, "08:40")
+    icon_arrives(morning, NEVER)
     morning.monkeypatch.setattr(
         provider_retry, "draw_jitter_seconds", lambda: provider_retry.MAX_JITTER_SECONDS
     )
+    morning.cycle(REFERENCE - DAY)
     if held:
         calculation_fails_until(morning, NEVER)
         morning.monkeypatch.setattr(
-            runtime, "next_retry_at", lambda now, attempts: now + (attempts + 2) * MINUTE
+            runtime, "next_retry_at", lambda now, _attempts: now + 4 * MINUTE
         )
     attempts: list[datetime] = []
 
@@ -356,9 +355,9 @@ def test_an_outage_saved_around_nine_reaches_the_plant(
 ) -> None:
     held_before(morning)
     icon_arrives(morning, NEVER)
-    CollectionJob.objects.update(status="succeeded")
 
     def outage(moment: datetime) -> None:
+        CollectionJob.objects.update(status="succeeded")
         if moment == at(saved):
             morning.outage(at("00:00"), None, panels_mw=60)
         quiet(moment)
