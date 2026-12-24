@@ -22,7 +22,7 @@ from tests.support.pinned_losses import pinned
 from tests.support.series_reads import SeriesReads, local_day, official_day, official_mapping
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db(databases=["default", "auth_cache"], transaction=True)
 
 ZONE = ZoneInfo("Europe/Istanbul")
 DAYLIGHT = range(6, 19)
