@@ -101,7 +101,16 @@ PURGED = frozenset(
     }
 )
 # Retain quota and delivery outcomes after clearing private references.
-DETACHED = frozenset({"forecasts.RequestAttempt", "notifications.OutboundMail"})
+DETACHED = frozenset(
+    {
+        "forecasts.RequestAttempt",
+        "notifications.OutboundMail",
+        "outreach.Comparison",
+        # They reach the plant only through the comparison, which stays without its hourly values.
+        "outreach.OutreachMail",
+        "outreach.MailRefusal",
+    }
+)
 
 
 def sibling(system: System) -> tuple[Region, SiteBinding]:

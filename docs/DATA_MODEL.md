@@ -1969,6 +1969,18 @@ erDiagram
 
 ```mermaid
 erDiagram
+    outreach_comparison {
+        bigint id PK
+        varchar_200 plant_name
+        date first_month
+        date last_month
+        boolean public
+        jsonb statement
+        bytea table
+        varchar_80 table_name
+        timestamp_with_time_zone created_at
+        bigint plant_id FK "nullable; references plants_plant.id"
+    }
     outreach_contact {
         bigint id PK
         varchar_120 firm_name
@@ -1991,7 +2003,7 @@ erDiagram
     }
     outreach_outreachmail {
         bigint id PK
-        varchar_8 kind
+        varchar_10 kind
         uuid submission
         boolean of_workspace
         varchar_200 firm_name
@@ -2021,6 +2033,8 @@ erDiagram
         bigint copy_of_id FK "nullable; references outreach_outreachmail.id"
         integer member_id FK "nullable; references auth_user.id"
         bigint tenant_id FK "nullable; references accounts_tenant.id"
+        varchar_300 closing
+        bigint comparison_id FK "nullable; references outreach_comparison.id"
     }
     outreach_senderdetails {
         smallint id PK
@@ -2034,6 +2048,7 @@ erDiagram
         timestamp_with_time_zone updated_at
         integer updated_by_id FK "references auth_user.id"
     }
+    plants_plant |o--o{ outreach_comparison : "plant_id"
     auth_user ||--o{ outreach_contact : "created_by_id"
     accounts_tenant |o--o{ outreach_contact : "tenant_id"
     auth_user |o--o{ outreach_mailrefusal : "recorded_by_id"
@@ -2043,10 +2058,15 @@ erDiagram
     outreach_outreachmail |o--o{ outreach_outreachmail : "copy_of_id"
     auth_user |o--o{ outreach_outreachmail : "member_id"
     accounts_tenant |o--o{ outreach_outreachmail : "tenant_id"
+    outreach_comparison |o--o{ outreach_outreachmail : "comparison_id"
     auth_user ||--o{ outreach_senderdetails : "updated_by_id"
 ```
 
 ### Constraints and indexes
+
+#### `outreach_comparison`
+
+- `comparison_period_chk`: `CHECK ("first_month" <= ("last_month"))`
 
 #### `outreach_contact`
 
@@ -2062,10 +2082,11 @@ erDiagram
 
 #### `outreach_outreachmail`
 
+- `outreachmail_comparison_chk`: `CHECK (("kind" = 'own_text' OR "comparison_id" IS NOT NULL))`
 - `outreachmail_due_idx`: `INDEX ("planned_at", "id") WHERE "status" IN ('planned', 'sending')`
 - `outreachmail_frozen_chk`: `CHECK ((("planned_at" IS NULL AND "status" = 'draft') OR ("planned_at" IS NOT NULL AND "status" IN ('planned', 'sending', 'sent', 'uncertain') AND NOT ("text" = '') AND NOT ("html" = ''))))`
-- `outreachmail_held_back_chk`: `CHECK ("held_back" IN ('', 'stopped', 'refused', 'not_of_the_firm', 'sender_incomplete', 'not_connected', 'credential_refused', 'address_rejected', 'daily_limit', 'not_sent', 'day_over', 'restored'))`
-- `outreachmail_kind_chk`: `CHECK ("kind" IN ('own_text'))`
+- `outreachmail_held_back_chk`: `CHECK ("held_back" IN ('', 'stopped', 'refused', 'not_of_the_firm', 'plant_gone', 'sender_incomplete', 'not_connected', 'credential_refused', 'address_rejected', 'daily_limit', 'not_sent', 'day_over', 'restored'))`
+- `outreachmail_kind_chk`: `CHECK ("kind" IN ('own_text', 'comparison', 'table'))`
 - `outreachmail_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('sending', 'uncertain')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('sending')))))`
 - `outreachmail_outcome_chk`: `CHECK ("outcome" IN ('', 'answered', 'not_delivered', 'no_more_mail'))`
 - `outreachmail_recipient_chk`: `CHECK (("contact_id" IS NULL OR "member_id" IS NULL))`

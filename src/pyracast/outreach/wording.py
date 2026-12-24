@@ -13,7 +13,10 @@ _FIGURES = re.compile(
     r"|(?:\d[\d.,]*\s*)?mwh\b",
     re.IGNORECASE,
 )
-_CLAIMS = re.compile(r"\bgaranti\w*|\ben iyi\w*|\bTL\b", re.IGNORECASE)
+_CLAIMS = re.compile(
+    r"\bgaranti\w*|\ben iyi\w*|\bTL\b|\bdaha (?:az|iyi|yakın|doğru)\w*",  # noqa: RUF001 -- Turkish copy.
+    re.IGNORECASE,
+)
 
 
 def readable(text: str) -> str:
