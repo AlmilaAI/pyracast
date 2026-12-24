@@ -271,14 +271,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     create_worker.assert_called_once_with(
         broker,
         worker_threads=2,
-        queues={
-            "default",
-            "epias",
-            "method",
-            "retrospective",
-            "outages",
-            "outreach",
-        },
+        queues={"default", "epias", "method", "retrospective", "outages", "outreach"},
     )
     notification_registration.assert_called_once_with(broker)
     mail_registration.assert_called_once_with(broker)

@@ -1,10 +1,18 @@
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import timedelta
+from time import monotonic
 from typing import Any
 
 from django.apps.registry import Apps
-from django.db import IntegrityError, connection, migrations, models, transaction
+from django.db import (
+    IntegrityError,
+    OperationalError,
+    connection,
+    migrations,
+    models,
+    transaction,
+)
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 from django.db.migrations.state import ProjectState
@@ -260,3 +268,18 @@ def limited_savepoint(limit: timedelta) -> Iterator[None]:
         _limit_statements(limit)
         yield
         transaction.set_rollback(True)
+
+
+@contextmanager
+def no_query_after(limit: timedelta) -> Iterator[None]:
+    """Refuse further queries once the block has run for `limit`. With the same limit for each
+    statement, all of its reads together end within twice that time."""
+    deadline = monotonic() + limit.total_seconds()
+
+    def in_time(execute: Callable[..., Any], *query: Any) -> Any:
+        if monotonic() > deadline:
+            raise OperationalError("The reads of this block took too long.")
+        return execute(*query)
+
+    with connection.execute_wrapper(in_time):
+        yield

@@ -2,8 +2,9 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from pyracast.plants.capacity import Row
 from pyracast.plants.issue_choice import forward_issues_with_version
-from pyracast.plants.issued_forecasts import issues_by_id, versions_by_id
+from pyracast.plants.issued_forecasts import capacity_rows_for_source, issues_by_id, versions_by_id
 from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueVersion
 
@@ -50,6 +51,10 @@ def forward_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity 
 class PinnedDay:
     issue: MethodIssue
     version: MethodIssueVersion | None
+
+    @property
+    def capacity_rows(self) -> tuple[Row, ...]:
+        return capacity_rows_for_source(self.issue, self.version)
 
 
 def pinned_days(plant_id: int, keys: Collection[IssueKey]) -> dict[IssueKey, PinnedDay]:

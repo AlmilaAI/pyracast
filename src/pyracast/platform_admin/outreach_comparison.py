@@ -1,0 +1,224 @@
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+from typing import TYPE_CHECKING
+
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.http import Http404, HttpRequest, HttpResponse
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
+from django.utils import timezone, translation
+from django.utils.translation import gettext as _
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
+
+from pyracast.errors import ConflictError, ErrorCode
+from pyracast.outreach import departure, operations
+from pyracast.outreach.comparisons import (
+    Compared,
+    comparable_plants,
+    compare_plant,
+    reason_text,
+    uses_us,
+)
+from pyracast.outreach.evidence import next_to_close
+from pyracast.outreach.figures import Origin, Period, Verdict
+from pyracast.outreach.models import TRANSMITTED, Comparison, OutreachKind, OutreachMail
+from pyracast.outreach.people import chosen, firm_of
+from pyracast.outreach.statement import month_name, span_name
+from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.platform_admin.forms import form_data, submitted
+from pyracast.platform_admin.outreach import (
+    SECTION,
+    _addressees,
+    _chosen_firm,
+    _guarded,
+    _platform,
+    firm_query,
+)
+from pyracast.platform_admin.outreach_comparison_forms import (
+    CLOSING_SENTENCES,
+    Closing,
+    ComparisonForm,
+    comparison_text,
+    table_text,
+)
+
+if TYPE_CHECKING:
+    from pyracast.platform_admin.site import PlatformAdminSite
+
+
+@dataclass(frozen=True)
+class PeriodRow:
+    label: str
+    period: Period
+    sendable: bool
+
+    @property
+    def span(self) -> str:
+        return span_name(self.period.first, self.period.last)
+
+    @property
+    def result(self) -> str:
+        if self.period.verdict == Verdict.CLOSER:
+            return _("%(percent)s percent less") % {"percent": self.period.percent}
+        return "" if self.sendable else _("Not suitable")
+
+    @property
+    def reason(self) -> str:
+        return reason_text(self.period)
+
+
+def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow]:
+    if compared is None:
+        return []
+    labels = (_("Last month"), _("Last 3 months"), _("Longest period"))
+    return [
+        PeriodRow(label, period, period.may_be_sent(to_a_user=to_a_user))
+        for label, period in zip(labels, compared.figures.offered, strict=True)
+    ]
+
+
+@require_http_methods(["GET", "POST"])
+def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
+    firm = _chosen_firm(request)
+    addressees = _addressees(request, firm)
+    if not addressees:
+        messages.error(request, _("Choose at least one person."))
+        return redirect(f"{reverse('admin:workspace_email_people')}?{firm_query(firm)}")
+    plants = list(comparable_plants(firm))
+    asked = request.GET.get("plant", "")
+    plant = next((plant for plant in plants if str(plant.pk) == asked), None)
+    if not plants or (asked and plant is None):
+        raise Http404
+    if len(plants) == 1:
+        plant = plants[0]
+    now, to_a_user, compared = timezone.now(), uses_us(firm), None
+    if plant is not None:
+        try:
+            compared = compare_plant(plant, now)
+        except ValidationError as refusal:
+            messages.error(request, " ".join(refusal.messages))
+    rows = _period_rows(compared, to_a_user=to_a_user)
+    sendable = [index for index, row in enumerate(rows) if row.sendable]
+    form = ComparisonForm(
+        form_data(request),
+        sendable=sendable,
+        to_a_user=to_a_user,
+        initial={
+            "submission": uuid.uuid4(),
+            "seen": compared.seen if compared else "",
+            "period": sendable[0] if sendable else None,
+        },
+    )
+
+    def write() -> HttpResponse:
+        data = form.cleaned_data
+        if compared is None or data["seen"] != compared.seen:
+            raise ConflictError(
+                ErrorCode.CONFLICT,
+                _("The figures changed after you opened this page. Look at them again."),
+            )
+        period = rows[data["period"]].period
+        with translation.override("tr"):
+            span = span_name(period.first, period.last)
+        subject, message = comparison_text(compared.plant.name, span)
+        written = operations.write_drafts(
+            _platform(request),
+            data["submission"],
+            addressees,
+            subject,
+            message,
+            kind=OutreachKind.COMPARISON,
+            closing=CLOSING_SENTENCES[Closing(data["closing"])],
+            comparison=compared.freeze(period),
+        )
+        return redirect("admin:workspace_email_look", submission=written)
+
+    if response := submitted(request, form, write):
+        return response
+    next_month, closes_on = next_to_close(departure.local(now).date())
+    text_page = f"{reverse('admin:workspace_email_text')}?{request.GET.urlencode()}"
+    return site.workspace_response(
+        request,
+        SECTION,
+        _("What do we send?"),
+        {
+            "form": form,
+            "seen": compared.seen if compared else "",
+            "firm": firm,
+            "names": [person.label for person in addressees],
+            "plants": plants,
+            "plant": plant,
+            "asked": [(key, value) for key in ("firm", "to") for value in request.GET.getlist(key)],
+            "compared": compared,
+            "rows": rows,
+            "sendable": bool(sendable),
+            "recalculated": any(
+                row.sendable and row.period.origin == Origin.RECALCULATED for row in rows
+            ),
+            "next_month": month_name(next_month),
+            "closes_on": closes_on,
+            "text_page": text_page,
+            "introduction": f"{text_page}&introduce={plant.pk}" if plant else "",
+        },
+        status=400 if request.method == "POST" else 200,
+        template="email_comparison",
+    )
+
+
+@require_POST
+def write_table(request: HttpRequest, mail_id: int) -> HttpResponse:
+    """The next mail to a reader who asked for the hours behind the figures."""
+    mail = get_object_or_404(
+        OutreachMail.objects.exclude(kind=OutreachKind.TABLE),
+        pk=mail_id,
+        copy_of=None,
+        status__in=TRANSMITTED,
+    )
+    comparison = get_object_or_404(Comparison, pk=mail.comparison_id)
+    # One table for each mail, however often the button is pressed.
+    submission = uuid.uuid5(mail.submission, f"table of mail {mail.pk}")
+    if not OutreachMail.objects.filter(submission=submission).exists():
+        key = f"contact-{mail.contact_id}" if mail.contact_id else f"member-{mail.member_id}"
+        people = [
+            person for person in chosen(firm_of(mail), {key}) if person.address == mail.address
+        ]
+        if not people:
+            messages.error(request, _("This person can get no emails from us any more."))
+            return redirect("admin:workspace_email", mail_id=mail.pk)
+        subject, message = table_text(comparison.plant_name)
+        try:
+            operations.write_drafts(
+                _platform(request),
+                submission,
+                people,
+                subject,
+                message,
+                kind=OutreachKind.TABLE,
+                comparison=comparison,
+            )
+        except ValidationError as refusal:
+            messages.error(request, " ".join(refusal.messages))
+            return redirect("admin:workspace_email", mail_id=mail.pk)
+    return redirect("admin:workspace_email_look", submission=submission)
+
+
+@require_GET
+def table(request: HttpRequest, comparison_id: int) -> HttpResponse:
+    comparison = get_object_or_404(Comparison.objects.exclude(table=b""), pk=comparison_id)
+    return HttpResponse(
+        bytes(comparison.table),
+        content_type=XLSX_MIME,
+        headers={"Content-Disposition": f'attachment; filename="{comparison.table_name}"'},
+    )
+
+
+def routes(site: PlatformAdminSite) -> tuple[tuple[str, Callable[..., HttpResponse], str], ...]:
+    pages: tuple[tuple[str, Callable[..., HttpResponse], str], ...] = (
+        ("emails/comparison/", partial(new_comparison, site=site), "workspace_email_comparison"),
+        ("emails/<int:mail_id>/table/", write_table, "workspace_email_table"),
+        ("emails/comparisons/<int:comparison_id>/", table, "workspace_email_comparison_table"),
+    )
+    return tuple((path, _guarded(view, site), name) for path, view, name in pages)

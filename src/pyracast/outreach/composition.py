@@ -7,7 +7,7 @@ from django.template.loader import render_to_string
 from django.utils import translation
 
 from pyracast.outreach import mailbox
-from pyracast.outreach.models import SenderDetails
+from pyracast.outreach.models import OutreachKind, OutreachMail, SenderDetails
 
 REFUSAL_PATH = "/app/stop-emails/"
 
@@ -22,13 +22,21 @@ def refusal_address() -> str:
     return f"{settings.PYRACAST_PUBLIC_ORIGIN}{REFUSAL_PATH}"
 
 
-def compose(subject: str, message: str, sender: SenderDetails | None) -> Composed:
+def _paragraphs(text: str) -> list[list[str]]:
+    return [part.splitlines() for part in re.split(r"\n\s*\n", text.strip())]
+
+
+def compose(mail: OutreachMail, sender: SenderDetails | None) -> Composed:
     """The mail as it is read. Its refusal link carries no token yet, so previews, test copies
     and the stored text can refuse nothing."""
     context = {
-        "subject": subject,
-        "message": message,
-        "paragraphs": [part.splitlines() for part in re.split(r"\n\s*\n", message.strip())],
+        "subject": mail.subject,
+        "message": mail.message,
+        "paragraphs": _paragraphs(mail.message),
+        "comparison": mail.comparison.statement
+        if mail.comparison is not None and mail.kind != OutreachKind.TABLE
+        else None,
+        "closing": mail.closing,
         "sender": sender,
         "sender_mailbox": mailbox.address(),
         "refusal_url": refusal_address(),
