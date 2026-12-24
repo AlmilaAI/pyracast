@@ -258,7 +258,7 @@ def test_the_morning_alarm_reads_eligible_live_issues_after_the_deadline(
             job = pending_slot(plant, REFERENCE)
             if case == "failure":
                 type(job).objects.filter(pk=job.pk).update(status="succeeded", finished_at=DUE)
-                weather_issue(plant, facts, REFERENCE, refused=False)
+                weather_issue(plant, facts, REFERENCE)
             if case == "catch-up":
                 catch_up = REFERENCE.replace(hour=6, minute=25)
                 held_issue(

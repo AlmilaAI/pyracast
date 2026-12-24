@@ -3140,6 +3140,11 @@ export interface components {
             production_by_upload?: boolean;
             /** Format: date */
             old_production_day?: string | null;
+            /**
+             * @description True while the plant's readings cannot be read: what the page tells from them (old production, latest usable day, reasons for the wait) is unknown.
+             * @default false
+             */
+            readings_unavailable?: boolean;
             forecast_update: components["schemas"]["ForecastUpdateOutput"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
@@ -3186,6 +3191,11 @@ export interface components {
             /** @description The plant's live or held market code and registered name; null when none. */
             readonly market_code:
                 components["schemas"]["MarketCodeOutput"] | null;
+            /**
+             * @description True while the plant's readings cannot be read: its market code and forecast reasons are unknown, not absent.
+             * @default false
+             */
+            readings_unavailable?: boolean;
             readonly parameters_revision: number;
             readonly forecast_interval_minutes: components["schemas"]["ForecastIntervalMinutesEnum"];
             readonly capacity: components["schemas"]["CapacityOutput"];
@@ -3234,6 +3244,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]
@@ -4317,6 +4329,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]
@@ -4358,6 +4372,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]

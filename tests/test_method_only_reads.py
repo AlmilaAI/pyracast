@@ -20,6 +20,7 @@ FORECAST_KEYS = {
     "provisional_record_days",
     "production_by_upload",
     "old_production_day",
+    "readings_unavailable",
     "forecast_update",
     "forecast_reasons",
     "plant_id",

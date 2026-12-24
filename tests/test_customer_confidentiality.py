@@ -94,6 +94,7 @@ CUSTOMER_FIELDS = {
     "provisional_record_days",
     "production_by_upload",
     "old_production_day",
+    "readings_unavailable",
     "simulated",
     "configuration_assumed",
     "actor",

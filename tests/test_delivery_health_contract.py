@@ -36,7 +36,6 @@ COUNTERS = (
     "weather_history_no_data",
     "weather_history_load_limit",
     "weather_grid_cell_changed",
-    "weather_key_refused",
     "market_response_changed",
     "open_market_incidents",
     "paused_market_incidents",

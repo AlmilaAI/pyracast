@@ -154,7 +154,6 @@ LISTED_BECAUSE = {
     "invalid_reminder_recipients": gettext_lazy(
         "A saved forecast email recipient is not a valid address."
     ),
-    "weather_key_refused": gettext_lazy("The weather data key was refused at the latest update."),
     "market_response_changed": gettext_lazy(
         "The latest market answer did not match what the collection reads."
     ),

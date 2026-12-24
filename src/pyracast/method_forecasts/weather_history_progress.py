@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
@@ -15,6 +15,8 @@ from pyracast.hosted_weather.models import (
     DEFAULT_HISTORY_POINT_ENTRY_CALLS,
     DEFAULT_HISTORY_POINT_REPAIR_CALLS,
     HISTORY_NO_DATA_THRESHOLD,
+    HostedRunRecheck,
+    WeatherExtensionStatus,
     WeatherFeed,
     WeatherFeedStatus,
     WeatherHistorySettings,
@@ -22,6 +24,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
     WeatherService,
 )
+from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.rechecks import set_aside_items
 from pyracast.hosted_weather.roads import weather_refusal
@@ -30,9 +33,12 @@ from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
 from pyracast.regions.models import RegionLocationChangeRequest
 
+from .weather_extension_discovery import admitted_spans
 from .weather_extension_estimate import PointExtensionEstimate, estimate_point_weather
+from .weather_extension_planning import archive_floors, extension_plan
 from .weather_extension_preview import WeatherEstimate
 from .weather_extension_preview import initial_requests as extension_estimate
+from .weather_feed_planning import Work, ordinary_repairs
 from .weather_feeds import (
     PointFields,
     active_feeds,
@@ -234,7 +240,7 @@ def weather_history_progress(plant: Plant | None, now: datetime) -> WeatherHisto
     if feed.entry_limit_reached:
         return progress("entry_limit")
     if feed.repair_limit_month == month_start(now):
-        return progress("repair_limit")
+        return progress("repair_limit", next_month_start(now))
     if quote.ready == quote.total:
         return progress("waiting" if quote.waiting or not quote.total else "ready")
     if (
@@ -292,17 +298,100 @@ def extension_progress_groups(
     return attention, waiting
 
 
+type Span = tuple[str, str, datetime]
+
+
+def _span(item: HistoryItem) -> Span:
+    return item.model, item.kind, item.window.start
+
+
+@dataclass(frozen=True)
+class RepairHold:
+    """What keeps the repairs of a point from being asked for, whenever each is due."""
+
+    now: datetime
+    stop_reason: str
+    repair_limit_month: date | None
+    month_spent: bool
+
+    def wait(self, work: Work) -> WeatherHistoryProgress:
+        due = work.due or self.now
+        resumes = next_month_start(self.now)
+        if self.stop_reason:
+            return WeatherHistoryProgress("stopped", stop_reason=self.stop_reason)
+        if due < resumes and self.repair_limit_month == month_start(self.now):
+            return WeatherHistoryProgress("repair_limit", available_at=resumes)
+        if due < resumes and self.month_spent:
+            return WeatherHistoryProgress("month_limit", available_at=resumes)
+        if due > self.now:
+            return WeatherHistoryProgress("next_attempt", available_at=due)
+        return WeatherHistoryProgress("queued")
+
+
+def _point_repairs(feed: WeatherFeed, now: datetime) -> dict[Span, WeatherHistoryProgress]:
+    """What each repair the point still needs waits for."""
+    point = point_fields(feed)
+    spend = WeatherPointSpend.objects.get(**point)
+    month_spent = not history_budget(now).remaining
+    feed_stop = weather_refusal(Mode.PAID) or (
+        feed.stop_reason if feed.status == WeatherFeedStatus.STOPPED else ""
+    )
+    earlier_stop = feed_stop or (
+        spend.extension_stop_reason
+        if spend.extension_status == WeatherExtensionStatus.STOPPED
+        else ""
+    )
+    ordinary = RepairHold(
+        now,
+        stop_reason=feed_stop,
+        repair_limit_month=feed.repair_limit_month,
+        month_spent=month_spent,
+    )
+    earlier = RepairHold(
+        now,
+        stop_reason=earlier_stop,
+        repair_limit_month=spend.extension_repair_limit_month,
+        month_spent=month_spent or spend.extension_monthly_blocked_month == month_start(now),
+    )
+    plan = extension_plan(feed, admitted_spans(point), now, archive_floors(feed.mode))
+    return {_span(work.item): earlier.wait(work) for work in plan.work} | {
+        _span(work.item): ordinary.wait(work) for work in ordinary_repairs(feed, now)
+    }
+
+
+@dataclass(frozen=True)
+class SetAsideSpan:
+    item: HostedRunRecheck
+    stop: str
+    wait: WeatherHistoryProgress
+
+
+def set_aside_spans(now: datetime) -> list[SetAsideSpan]:
+    """Spans with bad answers until they are answered or no plant needs them any more."""
+    items = list(set_aside_items())
+    points = {(item.latitude, item.longitude) for item in items}
+    repairs = {
+        (*point, *span): wait
+        for feed in active_feeds()
+        if (point := (feed.latitude, feed.longitude)) in points
+        for span, wait in _point_repairs(feed, now).items()
+    }
+    return [
+        SetAsideSpan(item, unanswered_reason(item.last_validated_outcome), wait)
+        for item in items
+        if (
+            wait := repairs.get(
+                (item.latitude, item.longitude, item.model, item.kind, item.first_hour)
+            )
+        )
+    ]
+
+
 def _set_aside(now: datetime, issue: str) -> dict[str, object]:
     if issue:
         return {}
-    items = set_aside_items(now)
-    shown = items[:SET_ASIDE_SHOWN]
-    return {
-        "set_aside_items": [
-            {"item": item, "stop": unanswered_reason(item.last_validated_outcome)} for item in shown
-        ],
-        "set_aside_count": items.count(),
-    }
+    spans = set_aside_spans(now)
+    return {"set_aside_spans": spans[:SET_ASIDE_SHOWN], "set_aside_count": len(spans)}
 
 
 def attention_context(now: datetime, issue: str) -> dict[str, object]:

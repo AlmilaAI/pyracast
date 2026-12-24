@@ -26,7 +26,6 @@ COUNTERS = [
     ("morning_weather_late", "review", "plants"),
     ("weather_unreadable", "review", "plants"),
     ("weather_grid_cell_changed", "review", "grid"),
-    ("weather_key_refused", "action", "plants"),
     ("market_response_changed", "action", "plants"),
     ("open_market_incidents", "action", "market"),
     ("paused_market_incidents", "review", "market"),
