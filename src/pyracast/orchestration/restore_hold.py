@@ -21,6 +21,7 @@ from pyracast.notifications.jobs import settle_archive_deliveries
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.outbox import settle_archive_mail, settle_interrupted_mail
 from pyracast.notifications.scheduler import missing_slots, restored_cutoff
+from pyracast.outreach.queue import settle_after_restore
 from pyracast.regions.models import Region, active_region
 from pyracast.trash import PURGE_WARNING_LEAD, postpone_purges, purge_due_of
 
@@ -57,6 +58,7 @@ def hold_after_restore(archive: str, now: datetime) -> Held:
             hold = RestoreHold.objects.get(pk=standing.pk)
         settle_archive_deliveries()
         settle_interrupted_mail(now)
+        settle_after_restore(now)
         Session.objects.all().delete()
         UserSession.objects.all().delete()
         end_open_visits(now)

@@ -179,6 +179,11 @@ KEPT = {
     "incidents.OpenLossAnswer.actor": HISTORY,
     "incidents.OutageCandidate.reviewed_by": HISTORY,
     "notifications.ReminderSchedule.configured_by": HISTORY,
+    "outreach.Contact.created_by": HISTORY,
+    "outreach.OutreachMail.author": HISTORY,
+    "outreach.OutreachMail.member": "a sent mail stays as the record its reader may ask for",
+    "outreach.MailRefusal.recorded_by": HISTORY,
+    "outreach.SenderDetails.updated_by": HISTORY,
     "metering.EicVerification.operator": "the worker rechecks operator authority before connecting",
     "metering.PlantCodeProposal.proposed_by": HISTORY,
     "metering.PlantCodeProposal.accepted_by": HISTORY,
@@ -223,8 +228,8 @@ def rows_holding(values: tuple[str, ...]) -> list[str]:
             if not isinstance(field, models.CharField | models.TextField | models.JSONField):
                 continue
             text = Cast(field.attname, models.TextField())
-            matches = reduce(or_, (models.Q(text__icontains=value) for value in values))
-            if model._base_manager.annotate(text=text).filter(matches).exists():
+            matches = reduce(or_, (models.Q(row_text__icontains=value) for value in values))
+            if model._base_manager.annotate(row_text=text).filter(matches).exists():
                 found.append(f"{model._meta.db_table}.{field.column}")
     # Session data is signed and encoded; its decoded content is what a reader recovers.
     if any(

@@ -26,6 +26,19 @@ MAILS: dict[str, dict[str, Any]] = {
         "device": "Firefox",
         "ip": "192.0.2.1",
     },
+    "mail/outreach.html": {
+        "subject": "Trial",
+        "paragraphs": [["Hello,"], ["First line", "Second line"]],
+        "sender": {
+            "name": "Alex",
+            "phone": "0500",
+            "address": "1 Street",
+            "registration_number": "1",
+        },
+        "sender_mailbox": "alex@post.example",
+        "refusal_url": URL,
+        "privacy_url": URL,
+    },
     "mail/test_message.html": {},
     "mail/workspace_invitation.html": {
         "subject": "You are invited to Tenant",

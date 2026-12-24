@@ -1,0 +1,11 @@
+{% autoescape off %}{{ message }}
+
+Saygılarımla,
+
+{{ sender.name }}
+Pyracast{% if sender.phone %} · {{ sender.phone }}{% endif %}{% if sender_mailbox %}
+{{ sender_mailbox }}{% endif %}
+
+{{ sender.address }}{% if sender.registration_number %} · {{ sender.registration_number }}{% endif %}
+Bu konularda e-posta almak istemiyorsanız: {{ refusal_url }}
+Aydınlatma metni: {{ privacy_url }}{% endautoescape %}

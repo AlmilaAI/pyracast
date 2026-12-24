@@ -1298,6 +1298,16 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         every(INVITATION_UNAVAILABLE),
         body(lambda _pair, _values: {"token": "unknown-invitation"}),
     ),
+    ("api/email-refusals/", "POST"): unscoped(
+        "The token is a capability for its bearer: tests/test_outreach.py.",
+        every(NOT_FOUND),
+        body(lambda _pair, _values: {"token": "unknown-refusal"}),
+    ),
+    ("api/email-refusals/preview/", "POST"): unscoped(
+        "The token is a capability for its bearer: tests/test_outreach.py.",
+        every(NOT_FOUND),
+        body(lambda _pair, _values: {"token": "unknown-refusal"}),
+    ),
     (CHANGE_REQUESTS, "GET"): read(
         {**TENANT_SLOTS, "query:plant_id": plant},
         listing(lambda objects: {objects.proposal.pk}),
@@ -1920,6 +1930,7 @@ AMOUNT = "An amount, a count or a currency code."
 STATION = "A station number within the path's plant's own station count."
 FILE = "The name and digest of the caller's own file."
 CAPABILITY = "The token is a capability for its bearer: tests/test_invitation_{}.py."
+REFUSAL_CAPABILITY = "The token is a capability for its bearer: tests/test_outreach.py."
 INCIDENT_VALUES = (
     "/title",
     "/notes",
@@ -1993,6 +2004,8 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ("api/tenants/", "POST", "body:/name"): TEXT,
     ("api/invitations/accept/", "POST", "body:/token"): CAPABILITY.format("acceptance"),
     ("api/invitations/preview/", "POST", "body:/token"): CAPABILITY.format("preview"),
+    ("api/email-refusals/", "POST", "body:/token"): REFUSAL_CAPABILITY,
+    ("api/email-refusals/preview/", "POST", "body:/token"): REFUSAL_CAPABILITY,
     (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST", "body:/review_fingerprint"): VERSION,
     (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST", "body:/reason"): TEXT,
     (INVITATIONS, "POST", "body:/email"): INVITEE,

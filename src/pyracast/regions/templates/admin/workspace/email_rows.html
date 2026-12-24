@@ -1,0 +1,6 @@
+{% load i18n %}{% if rows %}<ul class="rows">{% for row in rows %}<li class="row">
+  <div class="row-main"><a class="row-title" href="{% url 'admin:workspace_email' row.mail.pk %}">{% if not hide_firm %}{{ row.mail.firm_name }} · {% endif %}{{ row.mail.subject }}</a>
+    <p class="row-meta">{{ row.who }} · {% if row.mail.finished_at %}<time datetime="{{ row.mail.finished_at|date:'c' }}">{{ row.mail.finished_at|date:"j M H:i" }}</time>{% else %}{{ row.departure }}{% endif %}</p>
+    {% if row.mail.note %}<p class="row-meta">{{ row.mail.note|truncatechars:120 }}</p>{% endif %}</div>
+  <span class="badge badge--{{ row.state.badge }}">{{ row.state.label }}</span>
+</li>{% endfor %}</ul>{% else %}<p class="empty">{% translate "No emails yet." %}</p>{% endif %}

@@ -135,6 +135,7 @@ def test_the_workers_panel_shows_phases_and_queues(
         ("method", 0, 0, 0),
         ("retrospective", 0, 0, 0),
         ("outages", 0, 0, 0),
+        ("outreach", 0, 0, 0),
     ]
     for phase in ("Plant preparation", "Background work", "Outage detection"):
         assert f">{text(language, phase)}</th>" in content
@@ -185,6 +186,7 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
         ("method", 0, 0, False),
         ("retrospective", 0, 0, False),
         ("outages", None, None, True),
+        ("outreach", 0, 0, False),
     ]
     assert rabbitmq.attempts == 1
 

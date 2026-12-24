@@ -32,6 +32,7 @@ from pyracast.platform_admin import (
     grid_review,
     layout_views,
     market_collection,
+    outreach,
     pages,
     passkeys,
     plant_review,
@@ -125,23 +126,30 @@ class PlatformAdminSite(admin.AdminSite):
             reading = request.method in SAFE_METHODS
             if has_mfa_evidence(request, within=CONSOLE_PROOF if reading else CONFIRMATION):
                 return view(request, *args, **kwargs)
-            destination = console_destination(
-                request, request.get_full_path() if reading else request.headers.get("Referer")
-            )
-            response = self.confirmation(
-                request,
-                ConfirmationForm(user=request.user),
-                destination,
-                status=403,
-                refused=not reading,
-            )
-            if not reading:
-                response.headers["X-Console-Confirmation"] = reverse(
-                    "admin:workspace_confirm", query={"next": destination, "refused": "1"}
-                )
-            return response
+            return self.demand_confirmation(request)
 
         return cast(V, update_wrapper(confirmed, view))
+
+    def demand_confirmation(
+        self, request: HttpRequest, *, cancel: str | None = None
+    ) -> TemplateResponse:
+        reading = request.method in SAFE_METHODS
+        destination = console_destination(
+            request, request.get_full_path() if reading else request.headers.get("Referer")
+        )
+        response = self.confirmation(
+            request,
+            ConfirmationForm(user=request.user),
+            destination,
+            status=403,
+            refused=not reading,
+            cancel=cancel,
+        )
+        if not reading:
+            response.headers["X-Console-Confirmation"] = reverse(
+                "admin:workspace_confirm", query={"next": destination, "refused": "1"}
+            )
+        return response
 
     def each_context(self, request: HttpRequest) -> dict[str, Any]:
         context = super().each_context(request)
@@ -160,7 +168,7 @@ class PlatformAdminSite(admin.AdminSite):
         }
 
     def get_urls(self) -> list[URLPattern | URLResolver]:
-        console = (
+        console: tuple[tuple[str, Callable[..., Any], str], ...] = (
             ("plants/", partial(pages.plants, site=self), "workspace_plants"),
             (
                 "market-collection/",
@@ -287,6 +295,7 @@ class PlatformAdminSite(admin.AdminSite):
                 partial(tenant_views.member_removal, site=self),
                 "workspace_member_removal",
             ),
+            *outreach.routes(self),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
             ("password_change/", RedirectView.as_view(url="/app/account/"), "password_change"),
         )
@@ -372,6 +381,7 @@ class PlatformAdminSite(admin.AdminSite):
         *,
         status: int,
         refused: bool = False,
+        cancel: str | None = None,
     ) -> TemplateResponse:
         opens = has_mfa_evidence(request, within=CONSOLE_PROOF)
         return self.workspace_response(
@@ -383,7 +393,7 @@ class PlatformAdminSite(admin.AdminSite):
             {
                 "form": form if form is not None else ConfirmationForm(user=request.user),
                 "next": destination,
-                "cancel": destination if opens else APPLICATION,
+                "cancel": cancel or (destination if opens else APPLICATION),
                 "refused": refused,
             },
             status=status,
