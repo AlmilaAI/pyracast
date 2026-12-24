@@ -17,8 +17,8 @@ _ORIGINS = {
         "son tahmindir. Sonradan değiştirilmedi."
     ),
     Origin.RECALCULATED: (
-        "Buradaki tahminlerimiz o günlerde gönderilmedi. Yöntemimizle, her sabah elde olan hava "
-        "verisinden sonradan hesaplandı."  # noqa: RUF001 -- Turkish copy.
+        "Buradaki tahminlerimiz o günlerde gönderilmedi. Yöntemimizle, her gün için bir gün önceki "
+        "sabah elde olan hava verisinden sonradan hesaplandı."  # noqa: RUF001 -- Turkish copy.
     ),
 }
 _PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu’ndan."  # noqa: RUF001 -- Turkish copy.
@@ -36,6 +36,8 @@ class Block(TypedDict):
     ours_width: int
     coverage: str
     later_outages: str
+    # Where the title draws none, both errors stand in the same weight.
+    no_conclusion: bool
 
 
 class Statement(TypedDict):
@@ -75,11 +77,11 @@ _VERDICTS = {
 def _what_stopped(period: Period) -> str:
     sizes_known = {out.share is not None for out in period.stops}
     if sizes_known == {True, False}:
-        part = "santralin en az onda biri veya büyüklüğü bilinmeyen bir bölümü"
+        part = "kurulu gücün en az %10’u veya büyüklüğü bilinmeyen bir bölümü"  # noqa: RUF001 -- Turkish copy.
         return f"{part} durdu ya da kısıtlandı"  # noqa: RUF001 -- Turkish copy.
     if sizes_known == {False}:
         return "büyüklüğü bilinmeyen bir kesinti ya da kısıtlama vardı"  # noqa: RUF001 -- Turkish copy.
-    return "santralin en az onda biri durdu ya da kısıtlandı"  # noqa: RUF001 -- Turkish copy.
+    return "kurulu gücün en az %10’u durdu ya da kısıtlandı"  # noqa: RUF001 -- Turkish copy.
 
 
 def verdict_text(period: Period) -> str:
@@ -150,6 +152,7 @@ def _block(period: Period, largest: Decimal, *, with_origin: bool) -> Block:
         ours_width=width(ours),
         coverage=coverage_text(period),
         later_outages=_later_outages(period),
+        no_conclusion=period.verdict in (Verdict.STOPPED, Verdict.UNDECIDED),
     )
 
 
@@ -164,6 +167,7 @@ def _block_without_errors(period: Period) -> Block:
         ours_width=0,
         coverage="",
         later_outages="",
+        no_conclusion=True,
     )
 
 

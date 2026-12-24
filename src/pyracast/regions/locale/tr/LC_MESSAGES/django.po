@@ -186,11 +186,15 @@ msgstr ""
 
 #, python-format
 msgid "%(next_month)s can be compared from %(date)s."
-msgstr "%(next_month)s, %(date)s gününden başlayarak karşılaştırılabilir."
+msgstr "%(next_month)s, %(date)s günü hesaplanır."
 
 #, python-format
 msgid "%(percent)s percent less"
 msgstr "yüzde %(percent)s daha az"
+
+#, python-format
+msgid "%(price)s + VAT"
+msgstr "%(price)s + KDV"
 
 msgid "%(provider)s · %(identity)s · key revision %(revision)s"
 msgstr "%(provider)s · %(identity)s · anahtar revizyonu %(revision)s"
@@ -213,6 +217,10 @@ msgid ""
 msgstr ""
 "%(wanted)s günün %(usable)s kadarı kullanılabilir · %(held)s zaten mevcut · "
 "%(bought)s alındı · %(left)s kaldı"
+
+#, python-format
+msgid "%(vat_rate)s %% VAT is added. One invoice, 30 days to pay."
+msgstr "Yüzde %(vat_rate)s KDV eklenir. Tek fatura, 30 gün vade."
 
 msgid ""
 "%(words)s words. An email of up to %(long_text)s words is read more often."
@@ -312,6 +320,10 @@ msgid "A refused weather request was accepted again on %(when)s."
 msgstr ""
 "Reddedilen hava verisi isteği %(when)s tarihinde yeniden kabul edildi."
 
+msgid ""
+"A reminder is written once, seven days after an offer without an answer."
+msgstr "Hatırlatma bir kez, yanıtsız tekliften yedi gün sonra yazılır."
+
 msgid "A saved forecast email recipient is not a valid address."
 msgstr "Kayıtlı bir tahmin e-postası alıcısı geçerli bir adres değil."
 
@@ -321,6 +333,9 @@ msgid ""
 msgstr ""
 "Zamanlanan bir gölge güncellemesi vaktinden 60 dakika sonra hâlâ eksik veya "
 "tamamlanmadı. Müşteriler etkilenmez."
+
+msgid "A sentence of your own"
+msgstr "Kendi cümleniz"
 
 msgid "A service authorization reference is required."
 msgstr "Hizmet yetkilendirme referansı gereklidir."
@@ -357,6 +372,13 @@ msgstr "Gidecekler"
 msgid "Above the plant's capacity"
 msgstr "Santralin kurulu gücünün üstünde"
 
+msgid "Acceptance"
+msgstr "Kabul"
+
+msgid "Accepted"
+msgstr "Kabul edildi"
+
+msgctxt "offer"
 msgid "Accepted"
 msgstr "Kabul edildi"
 
@@ -539,6 +561,12 @@ msgstr "AC veya DC güç esası gereklidir."
 msgid "An API key is required for a Solcast account."
 msgstr "Solcast hesabı için bir API anahtarı gereklidir."
 
+msgid "An answer to this offer is recorded; no reminder is sent."
+msgstr "Bu teklifin yanıtı kaydedildi; hatırlatma gönderilmez."
+
+msgid "An empty page"
+msgstr "Boş sayfa"
+
 msgid ""
 "An enabled EPİAŞ production connection is checked automatically for a "
 "matching official plan."
@@ -549,6 +577,9 @@ msgstr ""
 msgid "An explicit PT30M or PT60M interval period is required."
 msgstr ""
 "30 veya 60 dakikalık periyot bilgisi gerekli. Dosyada yoksa periyodu seçin."
+
+msgid "An offer goes to one person. Choose one."
+msgstr "Teklif tek kişiye gider. Birini seçin."
 
 msgid ""
 "An outage record states %(value)s %(unit)s of panels in service from "
@@ -690,6 +721,10 @@ msgstr "Günde en çok %(limit)s e-posta gider; o gün için %(left)s yer kaldı
 
 msgid "Attached"
 msgstr "Ekte"
+
+msgctxt "file"
+msgid "Attached"
+msgstr "Ek"
 
 msgid "Attempt limit reached"
 msgstr "Deneme sınırına ulaşıldı"
@@ -876,6 +911,12 @@ msgstr "Değişiklik talepleri"
 msgid "Change the EIC code"
 msgstr "EIC kodunu değiştir"
 
+msgid "Change the answer"
+msgstr "Yanıtı değiştir"
+
+msgid "Change the offer"
+msgstr "Teklifi değiştir"
+
 msgid "Change the text"
 msgstr "Yazıyı değiştir"
 
@@ -1032,6 +1073,9 @@ msgstr "Başladığı günden sonraki bir gün seçin."
 msgid "Choose a day between %(first)s and %(last)s."
 msgstr "%(first)s ile %(last)s arasında bir gün seçin."
 
+msgid "Choose a day from today to six months ahead."
+msgstr "Bugünden altı ay sonrasına kadar bir gün seçin."
+
 msgid "Choose a market unit from the catalog results."
 msgstr "Katalog sonuçlarından bir piyasa birimi seçin."
 
@@ -1126,6 +1170,9 @@ msgstr "Devre dışı istasyonlar veya azalan panel gücü için tam günler se�
 msgid "Choose yes or no."
 msgstr "Evet veya hayır seçin."
 
+msgid "Chosen"
+msgstr "Seçili"
+
 msgid "Clear"
 msgstr "Temizle"
 
@@ -1202,6 +1249,9 @@ msgstr "Firmanın adı"
 msgctxt "console"
 msgid "Compare"
 msgstr "Karşılaştır"
+
+msgid "Comparison"
+msgstr "Karşılaştırma"
 
 msgid "Complete the plant's technical details before sending it for approval."
 msgstr "Santrali onaya göndermeden önce teknik bilgilerini tamamlayın."
@@ -1322,6 +1372,9 @@ msgstr "Devam: e-postaya bak"
 msgid "Contract"
 msgstr "Sözleşme"
 
+msgid "Copy it from the email you received."
+msgstr "Gelen e-postadan kopyalayın."
+
 msgid "Correct location"
 msgstr "Konumu düzelt"
 
@@ -1412,11 +1465,18 @@ msgstr "Görüntülenen veriler"
 msgid "Date before the capacity record"
 msgstr "Kurulu güç kaydından önceki tarih"
 
+msgid "Date of the answer"
+msgstr "Yanıtın tarihi"
+
 msgid "Day"
 msgstr "Gün"
 
 msgid "Dead letters"
 msgstr "Teslim edilemeyen mesajlar"
+
+msgctxt "offer"
+msgid "Declined"
+msgstr "İstemiyor"
 
 msgid "Delayed account and invitation emails"
 msgstr "Geciken hesap ve davet e-postaları"
@@ -1743,6 +1803,9 @@ msgstr ""
 msgid "End the active support visit before writing emails."
 msgstr "E-posta yazmadan önce açık destek ziyaretini bitirin."
 
+msgid "Ended for new terms"
+msgstr "Yeni koşul için kapandı"
+
 msgid "Energy (MWh)"
 msgstr "Enerji (MWh)"
 
@@ -1941,6 +2004,10 @@ msgstr ""
 msgid "Expected interval objects."
 msgstr "Dosyadaki kayıt biçimi geçersiz."
 
+msgid "Expired"
+msgstr "Süresi doldu"
+
+msgctxt "offer"
 msgid "Expired"
 msgstr "Süresi doldu"
 
@@ -2249,6 +2316,9 @@ msgstr "Geçmiş günler için üretim tahmini"
 msgid "Generation type"
 msgstr "Üretim türü"
 
+msgid "Goes to one person; choose one in step 1"
+msgstr "Tek kişiye gider; 1. adımda bir kişi seçin"
+
 msgid ""
 "Google accepts no more emails from this mailbox today. Choose the next "
 "workday."
@@ -2357,6 +2427,9 @@ msgstr ""
 "Etkilenen tahminleri inceledim ve bu gözlemi gelecekteki kullanımlardan geri"
 " çekmek istiyorum."
 
+msgid "I looked in my inbox; there is no answer"
+msgstr "Gelen kutuma baktım, yanıt yok"
+
 msgid "I registered"
 msgstr "Kaydoldum"
 
@@ -2383,10 +2456,10 @@ msgid "Import historical data"
 msgstr "Geçmiş verileri yükle"
 
 msgid ""
-"In more than 2% of the hours a tenth of the plant or more, or a part of "
-"unknown size, was stopped or limited."
+"In more than 2% of the hours at least 10% of the installed capacity, or a "
+"part of unknown size, was stopped or limited."
 msgstr ""
-"Saatlerin %2’sinden fazlasında santralin en az onda biri veya büyüklüğü "
+"Saatlerin %2’sinden fazlasında kurulu gücün en az %10’u veya büyüklüğü "
 "bilinmeyen bir bölümü durdu veya kısıtlandı."
 
 msgid "In progress"
@@ -2593,6 +2666,14 @@ msgstr "Adrese ulaşmadı"
 msgid "It is leaving now and can no longer be stopped."
 msgstr "Şu an gidiyor, artık durdurulamaz."
 
+msgid ""
+"It is not known whether this offer left, so it counts as sent. Look in the "
+"mailbox's sent folder; if it is not there, record that it did not reach the "
+"address."
+msgstr ""
+"Bu teklifin gidip gitmediği bilinmiyor; gitmiş sayılır. Posta kutusunun "
+"gönderilenler klasörüne bakın. Orada yoksa adrese ulaşmadığını kaydedin."
+
 msgid "It runs in the background; you can close this page."
 msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
 
@@ -2607,6 +2688,9 @@ msgstr "Anahtar revizyonu"
 
 msgid "Kind"
 msgstr "Tür"
+
+msgid "Kind of email"
+msgstr "E-posta türü"
 
 msgid "Language"
 msgstr "Dil"
@@ -2789,6 +2873,9 @@ msgstr "Boylam (°)"
 
 msgid "Look and send"
 msgstr "Bak ve gönder"
+
+msgid "Look in your inbox first."
+msgstr "Önce gelen kutunuza bakın."
 
 msgid "Losses"
 msgstr "Kayıplar"
@@ -3067,6 +3154,9 @@ msgstr "Dosyada saat farkı belirtilmemiş. Dosyanın saat dilimini seçin."
 msgid "Name (optional)"
 msgstr "Ad (isteğe bağlı)"
 
+msgid "Needed for an acceptance."
+msgstr "Kabul için gerekli."
+
 msgid "Needed if they asked us to write."
 msgstr "Yazmamızı kendisi istediyse gerekli."
 
@@ -3139,6 +3229,12 @@ msgstr "Etkin EPİAŞ bağlantısı yok."
 
 msgid "No active approved plants currently use this weather point."
 msgstr "Bu hava noktasını kullanan etkin onaylı santral yok."
+
+msgid "No answer is recorded for seven days."
+msgstr "Yedi gündür yanıt kaydedilmedi."
+
+msgid "No answer recorded"
+msgstr "Yanıt kaydedilmedi"
 
 msgid "No changes"
 msgstr "Değişiklik yok"
@@ -3233,7 +3329,7 @@ msgid "No pending invitations. Invite people under Members."
 msgstr "Bekleyen davet yok. Kişileri Üyeler bölümünden davet edin."
 
 msgid "No period of this plant can be sent now."
-msgstr "Bu santralin hiçbir dönemi şimdi gönderilemez."
+msgstr "Bu santralin şimdi gönderilebilecek dönemi yok."
 
 msgid "No plant has been submitted for this location."
 msgstr "Bu konum için santral başvurusu yapılmamış."
@@ -3419,6 +3515,16 @@ msgstr "Bağlı değil"
 msgid "Not declared"
 msgstr "Tanımlanmamış"
 
+msgid "Not deleted: this email had already begun to leave."
+msgstr "Silinmedi: bu e-postanın gönderimi başlamıştı."
+
+msgid ""
+"Not deleted: this email is no longer a draft. It leaves %(time)s; stop it "
+"here."
+msgstr ""
+"Silinmedi: bu e-posta artık taslak değil. Gidiş: %(time)s. Buradan "
+"durdurabilirsiniz."
+
 msgid "Not in the team"
 msgstr "Ekipte olmayanlar"
 
@@ -3446,6 +3552,9 @@ msgstr "Planlanmadı"
 msgid "Not sent"
 msgstr "Gönderilmedi"
 
+msgid "Not sent yet"
+msgstr "Henüz gitmedi"
+
 msgid "Not sent: Google accepts no more emails from this mailbox today."
 msgstr "Gitmedi: Google bugün bu kutudan başka e-posta kabul etmiyor."
 
@@ -3455,17 +3564,23 @@ msgstr "Gitmedi: Google bu e-postayı kabul etmedi."
 msgid "Not sent: Google refused the mailbox. Connect it again."
 msgstr "Gitmedi: Google posta kutusunu kabul etmedi. Yeniden bağlayın."
 
+msgid "Not sent: an answer to the offer was recorded."
+msgstr "Gitmedi: teklifin yanıtı kaydedildi."
+
 msgid "Not sent: its day ended before it could leave."
 msgstr "Gitmedi: gideceği gün bitti."
 
 msgid "Not sent: the mail server could not be reached."
 msgstr "Gitmedi: posta sunucusuna ulaşılamadı."
 
-msgid "Not sent: the mailbox is not connected."
-msgstr "Gitmedi: posta kutusu bağlı değil."
+msgid "Not sent: the mailbox is not connected or is another one now."
+msgstr "Gitmedi: posta kutusu bağlı değil ya da değişti."
+
+msgid "Not sent: the offer's last day has passed."
+msgstr "Gitmedi: teklifin süresi doldu."
 
 msgid "Not sent: the plant no longer belongs to this company."
-msgstr "Gönderilmedi: santral artık bu firmanın değil."
+msgstr "Gitmedi: santral artık bu firmanın değil."
 
 msgid "Not sent: the sender's details are missing."
 msgstr "Gitmedi: gönderen bilgileri eksik."
@@ -3539,6 +3654,28 @@ msgstr "Şimdi: %(day)s · %(clock)s"
 msgid "Observation ID"
 msgstr "Gözlem numarası"
 
+msgid "Offer"
+msgstr "Teklif"
+
+#, python-format
+msgid "Offer %(number)s"
+msgstr "Teklif %(number)s"
+
+#, python-format
+msgid ""
+"Offer %(number)s holds this plant for an overlapping period. Record its end "
+"first."
+msgstr ""
+"Bu santral için aynı dönemde %(number)s No’lu teklif açık. Önce onun "
+"sonucunu kaydedin."
+
+#, python-format
+msgid "Offer %(number)s: record the answer there"
+msgstr "Teklif %(number)s: yanıtı orada kaydedin"
+
+msgid "Offers that bind you"
+msgstr "Sizi bağlayan teklifler"
+
 msgid "Official EPİAŞ UEVÇB catalog reference"
 msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
 
@@ -3571,6 +3708,10 @@ msgstr "En eski bekleyen"
 
 msgid "Onboarding"
 msgstr "Kurulum"
+
+#, python-format
+msgid "Once it leaves, the offer binds you until %(day)s."
+msgstr "Gidince teklif %(day)s gününe kadar sizi bağlar."
 
 msgid "One bounded recheck has been scheduled for this incident."
 msgstr "Bu sorun için tek bir sınırlı yeniden kontrol planlandı."
@@ -3676,6 +3817,13 @@ msgstr "İşlemler"
 msgid "Operations (mornings and scans): %(calls)s calls · %(weight)s weight"
 msgstr "İşletme (sabahlar ve taramalar): %(calls)s çağrı · %(weight)s ağırlık"
 
+msgid ""
+"Optional. It takes no digits, prices, percentages or words on who was "
+"closer. It stands before the offer in the email."
+msgstr ""
+"İsteğe bağlı. Rakam, fiyat, yüzde ve “daha iyi” gibi karşılaştırma "
+"yazılamaz. E-postada tekliften önce durur."
+
 msgid "Ordinary"
 msgstr "Normal"
 
@@ -3705,7 +3853,7 @@ msgstr "Sahada başka üretim"
 
 #, python-format
 msgid "Our forecast is missing on %(gap)s of %(days)s days."
-msgstr "%(days)s günden %(gap)s günde tahminimiz eksik."
+msgstr "%(days)s günün %(gap)s gününde tahminimiz eksik."
 
 msgid "Our forecasts began within this month."
 msgstr "Tahminlerimiz bu ayın içinde başladı."
@@ -4068,6 +4216,9 @@ msgstr "Güç referans kapasitesinin içinde kalıyor"
 msgid "Preparation"
 msgstr "Hazırlık"
 
+msgid "Prepare the reminder"
+msgstr "Hatırlatmayı hazırla"
+
 msgid "Preparing"
 msgstr "Hazırlanıyor"
 
@@ -4079,6 +4230,15 @@ msgstr "Önceki"
 
 msgid "Previous day, %(time)s plant time"
 msgstr "Önceki gün, santral saatiyle %(time)s"
+
+msgid "Price"
+msgstr "Bedel"
+
+msgid "Price of the period without VAT (TL)"
+msgstr "Dönemin bedeli, KDV hariç (TL)"
+
+msgid "Price, period and terms, with a PDF"
+msgstr "Bedel, dönem ve koşullar; PDF ekli"
 
 msgid "Private connection"
 msgstr "Özel bağlantı"
@@ -4110,7 +4270,7 @@ msgstr "Üretim verisi bağlantısı"
 
 #, python-format
 msgid "Production data is missing on %(gap)s of %(days)s days."
-msgstr "%(days)s günden %(gap)s günde üretim verisi eksik."
+msgstr "%(days)s günün %(gap)s gününde üretim verisi eksik."
 
 msgid "Production file details updated"
 msgstr "Üretim dosyası bilgileri güncellendi"
@@ -4137,7 +4297,7 @@ msgstr "Üretim geçmişi yetersiz"
 
 #, python-format
 msgid "Production hours do not match the sun on %(gap)s of %(days)s days."
-msgstr "%(days)s günden %(gap)s günde üretim saatleri güneşe uymuyor."
+msgstr "%(days)s günün %(gap)s gününde üretim saatleri güneşe uymuyor."
 
 msgid "Production import cancelled"
 msgstr "Üretim içe aktarma iptal edildi"
@@ -4173,7 +4333,7 @@ msgstr "Üretim planı içe aktarma işlemi tamamlandı"
 
 #, python-format
 msgid "Production readings are wrong on %(gap)s of %(days)s days."
-msgstr "%(days)s günden %(gap)s günde üretim okuması yanlış."
+msgstr "%(days)s günün %(gap)s gününde üretim okuması yanlış."
 
 msgid "Production records changed"
 msgstr "Üretim kayıtları değişti"
@@ -4534,6 +4694,13 @@ msgstr "Eksik kalan dönemler"
 msgid ""
 "Remaining room: %(ops)s operations · %(non_ops)s history and diagnostics"
 msgstr "Kalan kapasite: %(ops)s işletme · %(non_ops)s geçmiş ve tanı"
+
+msgid "Reminder"
+msgstr "Hatırlatma"
+
+#, python-format
+msgid "Reminder of offer %(number)s"
+msgstr "Hatırlatma · Teklif %(number)s"
 
 msgid "Remove"
 msgstr "Kaldır"
@@ -4909,6 +5076,9 @@ msgstr "Yetki kalktı"
 msgid "Role"
 msgstr "Rol"
 
+msgid "Role in the company"
+msgstr "Şirketteki görevi"
+
 msgid "Rolling usage (31 days)"
 msgstr "Kayan kullanım (31 gün)"
 
@@ -4959,6 +5129,12 @@ msgstr "Açılış bakiyesini kaydet"
 
 msgid "Save private setup"
 msgstr "Özel kurulumu kaydet"
+
+msgid "Save the answer"
+msgstr "Yanıtı kaydet"
+
+msgid "Save the note"
+msgstr "Notu kaydet"
 
 msgid "Save unverified buffer"
 msgstr "Doğrulanmamış payı kaydet"
@@ -5091,9 +5267,6 @@ msgstr "Seçilen saat dilimi dosyadaki saat dilimiyle uyuşmuyor."
 
 msgid "Send %(counter)s emails"
 msgstr "%(counter)s e-postayı gönder"
-
-msgid "Send a comparison with the KGÜP"
-msgstr "KGÜP karşılaştırması gönder"
 
 msgid "Send invitation"
 msgstr "Davet gönder"
@@ -5539,6 +5712,9 @@ msgstr ""
 msgid "Switch connection"
 msgstr "Bağlantıyı değiştir"
 
+msgid "Talking"
+msgstr "Görüşülüyor"
+
 msgid "Target day"
 msgstr "Hedef gün"
 
@@ -5577,6 +5753,9 @@ msgstr "EPİAŞ santral kimliği ile EIC eşleşmedi. Her iki kimliği denetleyi
 msgid "The JSON export is nested too deeply."
 msgstr "JSON dosyasının iç içe yapısı desteklenen sınırı aşıyor."
 
+msgid "The KGÜP beside our forecast, hour by hour"
+msgstr "KGÜP ile tahminimiz, saat saat"
+
 msgid "The KGÜP was closer to the production than we were."
 msgstr "KGÜP üretime bizden yakındı."
 
@@ -5592,6 +5771,12 @@ msgid ""
 msgstr ""
 "Adres boş. Kanun her tanıtım e-postasında istiyor; yazmadan gönderemezsiniz."
 
+msgid "The answer came between the day of the offer and today."
+msgstr "Yanıtın tarihi teklif günü ile bugün arasında olmalı."
+
+msgid "The answer changed after you opened this page. Open it again."
+msgstr "Bu sayfayı açtıktan sonra yanıt değişti. Sayfayı yeniden açın."
+
 msgid "The capacities are equal; there is nothing to rescale."
 msgstr "Kapasiteler eşit; ölçeklenecek bir şey yok."
 
@@ -5602,6 +5787,9 @@ msgstr ""
 
 msgid "The company is not in the list"
 msgstr "Firma listede yok"
+
+msgid "The company's full legal name"
+msgstr "Firmanın tam unvanı"
 
 msgid "The company's general address, such as info@, not a person's name"
 msgstr "Firmanın genel adresi (info@ gibi, bir kişinin adı olmayan)"
@@ -5686,6 +5874,9 @@ msgstr "Alıcının göreceği e-posta"
 msgid "The email changed after you opened this page. Look at it again."
 msgstr "Siz sayfayı açtıktan sonra e-posta değişti. Yeniden bakın."
 
+msgid "The end comes after the start, at most three years."
+msgstr "Bitiş başlangıçtan sonra ve en çok üç yıl içinde olmalı."
+
 msgid "The figures changed after you opened this page. Look at them again."
 msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 
@@ -5710,7 +5901,7 @@ msgstr "Dosya daha önce içe aktarılmadı"
 
 #, python-format
 msgid "The first KGÜP is missing on %(gap)s of %(days)s days."
-msgstr "%(days)s günden %(gap)s günde ilk KGÜP eksik."
+msgstr "%(days)s günün %(gap)s gününde ilk KGÜP eksik."
 
 msgid "The forecast data changed while loading. Try again."
 msgstr "Tahmin verisi yüklenirken değişti. Tekrar deneyin."
@@ -5835,6 +6026,21 @@ msgid ""
 msgstr ""
 "İnverter istasyonu sayısı %(date)s günü değişiyor. Bu günden önceki günleri "
 "ve bu günden itibaren olan günleri ayrı kesintiler olarak kaydedin."
+
+#, python-format
+msgid "The offer ended on %(day)s, before this answer. Send a new offer."
+msgstr "Teklif bu yanıttan önce, %(day)s günü doldu. Yeni teklif gönderin."
+
+msgid "The offer ends before its period does."
+msgstr "Teklifin son günü dönemin bitişinden sonra olamaz."
+
+msgid ""
+"The offer left from another mailbox. Connect that one to send the reminder."
+msgstr ""
+"Teklif başka bir posta kutusundan gitti. Hatırlatma için o kutuyu bağlayın."
+
+msgid "The offer's last day has passed. Change its dates first."
+msgstr "Teklifin süresi doldu. Önce tarihlerini değiştirin."
 
 msgid ""
 "The official plan exceeded ten times the plant's registered power ceiling, "
@@ -5978,6 +6184,10 @@ msgstr "Olası kesinti değişti. Güncel kanıtları inceleyip tekrar deneyin."
 
 msgid "The preview expired or is invalid. Preview the file again."
 msgstr "Önizleme geçersiz veya süresi dolmuş. Dosyayı yeniden kontrol edin."
+
+#, python-format
+msgid "The price is between %(lowest)s and %(highest)s."
+msgstr "Bedel %(lowest)s ile %(highest)s arasında olmalı."
 
 msgid "The provider account has no recorded service authorization."
 msgstr "Sağlayıcı hesabının kayıtlı bir hizmet yetkilendirmesi yok."
@@ -6139,6 +6349,9 @@ msgstr ""
 msgid "The selected results are already saved."
 msgstr "Seçilen sonuçlar zaten kayıtlı."
 
+msgid "The sentence in the answer"
+msgstr "Yanıttaki cümle"
+
 msgid "The settings changed. Reload this page before saving."
 msgstr "Ayarlar değişti. Kaydetmeden önce bu sayfayı yeniden yükleyin."
 
@@ -6272,8 +6485,17 @@ msgstr "Bu değerler şu günden beri geçerli"
 msgid "These values apply from (optional)"
 msgstr "Bu değerler şu günden beri geçerli (isteğe bağlı)"
 
+msgid "They accepted"
+msgstr "Kabul etti"
+
 msgid "They answered"
 msgstr "Yanıt geldi"
+
+msgid "They answered: record it"
+msgstr "Yanıt gelmiş, sonucu gir"
+
+msgid "They asked in writing for other terms; this offer ends"
+msgstr "Yazıyla başka koşul istedi; bu teklif kapanır"
 
 msgid "They asked us to write"
 msgstr "Yazmamızı kendisi istedi"
@@ -6281,6 +6503,9 @@ msgstr "Yazmamızı kendisi istedi"
 #, python-format
 msgid "They count as %(weight)s calls."
 msgstr "Kotadan %(weight)s çağrı düşer."
+
+msgid "They do not want it; the offer ends"
+msgstr "İstemiyor; teklif kapanır"
 
 msgid ""
 "They may have arrived and are never resent. The person can request an "
@@ -6422,6 +6647,9 @@ msgstr "Bu adres bizim."
 msgid "This is required for a new account."
 msgstr "Yeni hesap için bu alan zorunludur."
 
+msgid "This is the only reminder of this offer."
+msgstr "Bu teklif için tek hatırlatma budur."
+
 msgid ""
 "This layout is not forecast yet. Saving keeps the record whole and lists "
 "this plant for review."
@@ -6472,6 +6700,9 @@ msgid ""
 "page."
 msgstr "Bu kayıt zaten incelenmiş veya kanıtları sayfayla eşleşmiyor."
 
+msgid "This offer was sent; it can no longer be changed."
+msgstr "Bu teklif gönderildi; artık değiştirilemez."
+
 msgid "This outage is no longer ongoing."
 msgstr "Bu kesinti artık devam etmiyor."
 
@@ -6519,6 +6750,9 @@ msgstr "Bu santral EPİAŞ'a bağlı değil."
 
 msgid "This plant is not one of the company's."
 msgstr "Bu santral firmanın santrallerinden biri değil."
+
+msgid "This plant no longer belongs to the company."
+msgstr "Bu santral artık firmanın değil."
 
 msgid ""
 "This plant's capacity changed after you opened this page. Reload to see the "
@@ -6698,6 +6932,9 @@ msgstr "Belirtilmedi"
 msgid "Until it is connected, emails are prepared but not sent."
 msgstr "Bağlanana kadar e-posta hazırlanır ama gitmez."
 
+msgid "Until when is the offer valid?"
+msgstr "Teklif ne zamana kadar geçerli?"
+
 msgid "Unverified prior exposure buffer (weight)"
 msgstr "Doğrulanmamış önceki tüketim payı (ağırlık)"
 
@@ -6778,6 +7015,10 @@ msgstr "Tahmin e-postasında kullanılıyor"
 
 msgid "Used this month: %(used)s of %(limit)s"
 msgstr "Bu ay kullanılan: %(used)s / %(limit)s"
+
+msgctxt "offer"
+msgid "Valid until"
+msgstr "Son geçerli gün"
 
 msgid "Validate"
 msgstr "Doğrula"
@@ -6907,6 +7148,9 @@ msgstr "Yazmamızı istemiyor"
 
 msgid "Warnings"
 msgstr "Uyarılar"
+
+msgid "We are talking"
+msgstr "Görüşüyoruz"
 
 msgid "Weather access refused (cause unconfirmed)"
 msgstr "Hava verisi erişimi reddedildi (neden doğrulanmadı)"
@@ -7048,6 +7292,9 @@ msgstr "Ne olacak"
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
 
+msgid "Who accepted?"
+msgstr "Kabul eden"
+
 msgid "Whole period (%(first)s – %(last)s)"
 msgstr "Tüm dönem (%(first)s – %(last)s)"
 
@@ -7160,11 +7407,11 @@ msgstr ""
 msgid "Write only. It is never shown again."
 msgstr "Yalnızca yazılır. Bir daha gösterilmez."
 
+msgid "Write the price like 84.000 or 84.000,50."
+msgstr "Bedeli 84.000 veya 84.000,50 gibi yazın."
+
 msgid "Write what they asked and when."
 msgstr "Ne istediğini ve zamanını yazın."
-
-msgid "Write your own text"
-msgstr "Kendi yazım"
 
 msgid "Write your text."
 msgstr "Yazınızı yazın."
@@ -7204,6 +7451,9 @@ msgstr "Gidene kadar durdurabilirsiniz."
 msgid "You can stop it until then."
 msgstr "O zamana kadar durdurabilirsiniz."
 
+msgid "You cannot withdraw the offer before this day."
+msgstr "Bu tarihe kadar tekliften dönemezsiniz."
+
 msgid "You do not have permission for this action."
 msgstr "Bu işlem için yetkiniz yok."
 
@@ -7215,6 +7465,9 @@ msgstr "Hesabınızda e-posta adresi yok."
 
 msgid "Your name"
 msgstr "Adınız"
+
+msgid "Your own text"
+msgstr "Kendi yazım"
 
 msgid "Your registration"
 msgstr "Kaydınız"
@@ -7264,7 +7517,7 @@ msgid "of"
 msgstr "/"
 
 msgid "our error beside the first KGÜP"
-msgstr "ilk KGÜP’ün yanında bizim hatamız"
+msgstr "ilk KGÜP’e göre hatamız"
 
 msgid "passed"
 msgstr "geçti"
@@ -7301,6 +7554,10 @@ msgstr "yarın %(time)s"
 
 msgid "too few weather runs arrived."
 msgstr "yeterli hava tahmini gelmedi."
+
+#, python-format
+msgid "valid until %(day)s"
+msgstr "%(day)s gününe kadar geçerli"
 
 msgid "with the link in the email"
 msgstr "e-postadaki bağlantıyla"
@@ -7339,3 +7596,9 @@ msgid ""
 msgstr ""
 "“%(verdict)s” elle yazılamaz. Kimin daha yakın olduğunu yalnız karşılaştırma"
 " söyler."
+
+#, python-format
+msgid ""
+"“%(word)s” cannot stand here. Write this sentence without numbers and "
+"prices."
+msgstr "“%(word)s” buraya yazılamaz. Cümleyi sayı ve bedel olmadan yazın."

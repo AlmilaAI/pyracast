@@ -1,0 +1,16 @@
+{% extends "mail/outreach.txt" %}{% block body %}{{ greeting }}
+
+{% if message %}{{ message }}
+
+{% endif %}{{ offer.plant_name }} için {{ offer.years }} üretim tahmini hizmeti teklifimizi (No {{ offer.number }}) ekte sunuyoruz.
+
+{{ offer.price_label }} {{ offer.net }} + KDV
+Bugünkü {{ offer.vat }} KDV ile {{ offer.total }}
+{{ offer.period }}, tek fatura, 30 gün vade
+
+Ertesi günün saatlik üretim tahminini, belirlediğiniz saatte her gün e-postayla göndeririz. Tahmin {% if offer.reads_plan %}KGÜP bildirim saatine{% else %}saat 15.30’a{% endif %} kadar belirgin biçimde değişirse yenisini göndeririz.
+
+Uygunsa, şirketinizi temsile yetkili kişinin bu e-postayı “Teklifi ve hizmet koşullarını kabul ediyoruz” diye yanıtlaması, adını ve görevini eklemesi yeterlidir.
+
+Teklif {{ offer.valid }} günü sonuna kadar geçerlidir; kabul tarihi bedeli ve dönemi değiştirmez. Sorumluluk sınırı ve iade kuralları dâhil hizmet koşulları, ekteki teklifin 2. sayfasındadır.
+{% endblock %}

@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from django.contrib.auth.models import User
+from django.template.loader import render_to_string
 from django.test import override_settings
 from django.utils import timezone
 from openpyxl import load_workbook
@@ -312,7 +313,7 @@ def test_a_small_part_out_all_month_is_named_and_no_stop(series_reads: SeriesRea
 @pytest.mark.parametrize(
     ("effect", "out", "what"),
     [
-        (OutageEffect.PLANT_STOPPED, 92, "santralin en az onda biri durdu"),
+        (OutageEffect.PLANT_STOPPED, 92, "kurulu gücün en az %10’u durdu"),  # noqa: RUF001 -- Turkish copy.
         (OutageEffect.UNKNOWN, "Bilinmiyor", "büyüklüğü bilinmeyen bir kesinti"),
     ],
 )
@@ -341,7 +342,11 @@ def test_a_stop_is_told_with_its_hours(
     told = f"{len(month.counted)} saatin {stopped} saatinde {what}"
     assert told in verdict_text(month)
     comparison = freeze(plant)
-    assert told in comparison.statement["blocks"][0]["title"]
+    block = comparison.statement["blocks"][0]
+    assert told in block["title"]
+    assert block["no_conclusion"]
+    drawn = render_to_string("mail/comparison.html", {"comparison": comparison.statement})
+    assert f'font-size:15px;">{block["ours"]}</td>' in drawn
     table = load_workbook(BytesIO(bytes(comparison.table)))["Saatler"]
     assert {row[8] for row in table.iter_rows(min_row=2, values_only=True)} == {None, out}
 

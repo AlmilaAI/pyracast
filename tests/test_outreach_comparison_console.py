@@ -13,7 +13,7 @@ from django.utils import timezone
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach import evidence, queue
-from pyracast.outreach.models import Comparison, OutreachKind, OutreachMail
+from pyracast.outreach.models import Comparison, Contact, OutreachKind, OutreachMail
 from pyracast.outreach.people import Firm
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
@@ -81,7 +81,12 @@ def opened(plant: ComparedPlant) -> tuple[Client, User, dict[str, object]]:
 def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesReads) -> None:
     plant = recalculated_plant(series_reads)
     client, member, whom = opened(plant)
-    assert "Send a comparison" in text(client.get(page("email_text", **whom)))
+    for kind in ("email_comparison", "email_offer", "email_text"):
+        shown = client.get(page(kind, **whom))
+        assert [(choice.address, choice.chosen) for choice in shown.context["kinds"]] == [
+            (page(other, **whom), other == kind)
+            for other in ("email_comparison", "email_offer", "email_text")
+        ]
     shown = client.get(page("email_comparison", **whom), headers=TURKISH)
     body = text(shown)
     assert "Geçen ay: yüzde 25 daha az" in body
@@ -97,6 +102,11 @@ def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesRead
     assert mail.subject.endswith(": Ekim 2026 tahmin karşılaştırması")  # noqa: RUF001 -- Turkish copy.
     preview = text(client.get(page("email_draft_preview", mail.submission)))
     assert "hatamız %25 daha az" in preview  # noqa: RUF001 -- Turkish copy.
+    assert (
+        f'font-weight:bold;">{Comparison.objects.get().statement["blocks"][0]["ours"]}' in preview
+    )
+    assert "Sayın Ayşe Gök,</p>" in preview  # noqa: RUF001 -- Turkish copy.
+    assert "üretim tahminini gönderiyoruz" not in preview
     assert "Excel olarak göndereyim mi?" in preview
     comparison = Comparison.objects.get()
     file = client.get(page("email_comparison_table", comparison.pk))
@@ -158,7 +168,7 @@ def test_a_company_that_uses_us_gets_its_report_in_a_month_with_gaps(
     client, _member, whom = opened(plant)
     shown = client.get(page("email_comparison", **whom), headers=TURKISH)
     body = text(shown)
-    assert "31 günden 7 günde üretim verisi eksik" in body
+    assert "31 günün 7 gününde üretim verisi eksik" in body
     assert "Uygun değil" not in body
     client.post(page("email_comparison", **whom), answers(shown, period="0"))
     assert "bir sonuç için veri yeterli değil" in str(Comparison.objects.get().statement)
@@ -179,13 +189,56 @@ def test_a_stranger_gets_a_lead_or_no_figure(
     assert refused.status_code == 400
 
     introduction = client.get(shown.context["introduction"])
-    assert "30 gün ücretsiz" in text(introduction)
-    own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
-    ticked = client.post(
-        page("email_text", **whom), own | {"plant": plant.read.plant.pk}, headers=TURKISH
+    assert "30 gün ücretsiz deneyip KGÜP’ünüzle" in text(introduction)  # noqa: RUF001 -- Turkish copy.
+    assert "size borç doğurmaz" in text(introduction)
+    # The figures cannot be sent, so there is no list to add them from.
+    assert "plant" not in introduction.context["form"].fields
+    monkeypatch.setattr("pyracast.platform_admin.outreach.reads_plan", lambda *_of: False)
+    unplanned = text(client.get(shown.context["introduction"]))
+    assert "deneyip gerçekleşen üretimle kendiniz" in unplanned
+
+
+def test_a_text_greets_one_named_person(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = recalculated_plant(series_reads)
+    client, _member, whom = opened(plant)
+    monkeypatch.setattr("pyracast.platform_admin.outreach_comparison.uses_us", lambda _firm: False)
+    shown = client.get(page("email_comparison", **whom))
+    client.post(page("email_comparison", **whom), answers(shown))
+    assert OutreachMail.objects.get().message.startswith(
+        "Sayın Ayşe Gök,\n\nGüneş santrallerine ertesi günün saatlik üretim tahminini "  # noqa: RUF001 -- Turkish copy.
+        "gönderiyoruz; "
     )
-    assert "gönderilemez" in text(ticked, 400)
+    form = client.get(page("email_text", **whom)).context["form"]
+    assert form.initial["message"] == "Sayın Ayşe Gök,\n\n"  # noqa: RUF001 -- Turkish copy.
+    empty = {"submission": str(uuid4()), "subject": "Deneme", "message": "Sayın Ayşe Gök,"}  # noqa: RUF001 -- Turkish copy.
+    assert "Write your text." in text(client.post(page("email_text", **whom), empty), 400)
+    add_contact(User.objects.get(email="deniz@operator.example"), plant.firm, "mehmet@gol.example")
+    both = f"&to=contact-{Contact.objects.get().pk}"
+    form = client.get(page("email_text", **whom) + both).context["form"]
+    assert form.initial["message"] == "Merhaba,\n\n"
+
+
+def test_a_refused_month_leaves_the_text_and_takes_the_choice_back(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = recalculated_plant(series_reads, without_output=DAYS[:7])
+    client, _member, whom = opened(plant)
+    monkeypatch.setattr("pyracast.platform_admin.outreach.uses_us", lambda _firm: False)
+    own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
+    address = page("email_text", **whom)
+    refused = client.post(address, own | {"plant": plant.read.plant.pk}, headers=TURKISH)
+    body = text(refused, 400)
+    form = refused.context["form"]
+    assert "31 günün 7 gününde üretim verisi eksik" in str(form["plant"].errors)
+    assert '<option value="" selected>Karşılaştırma yok</option>' in body  # noqa: RUF001 -- Turkish copy.
     assert not OutreachMail.objects.exists()
+
+    kept = {name: form[name].value() for name in (*own, "plant")}
+    assert kept == own | {"plant": ""}
+    client.post(address, kept)
+    assert OutreachMail.objects.get().comparison is None
 
 
 def test_an_own_text_can_carry_last_month(series_reads: SeriesReads) -> None:
@@ -237,11 +290,28 @@ def test_with_several_plants_none_is_read_before_one_is_chosen(
     assert "Choose at least one person" in text(nobody)
 
 
+def test_an_offer_is_no_choice_for_several_people() -> None:
+    client, operator = operator_console()
+    firm = Firm("Göl Örnek")
+    for address in ("mehmet@gol.example", "ayse@gol.example"):
+        add_contact(operator, firm, address)
+    both = "".join(f"&to=contact-{contact.pk}" for contact in firm.contacts())
+    shown = client.get(page("email_text", name=firm.name) + both, headers=TURKISH)
+    body = text(shown)
+    assert "Tek kişiye gider; 1. adımda bir kişi seçin" in body  # noqa: RUF001 -- Turkish copy.
+    assert reverse("admin:workspace_email_offer") not in body
+    assert [bool(kind.address) for kind in shown.context["kinds"]] == [False, True]
+
+
 def test_a_company_without_a_workspace_has_no_plant_to_compare() -> None:
     client, operator = operator_console()
     firm = Firm("Göl Örnek")
     add_contact(operator, firm, "mehmet@gol.example")
     (contact,) = firm.contacts()
     whom = {"name": firm.name, "to": f"contact-{contact.pk}"}
-    assert "Send a comparison" not in text(client.get(page("email_text", **whom)))
+    kinds = client.get(page("email_text", **whom)).context["kinds"]
+    assert [kind.address for kind in kinds] == [
+        page("email_offer", **whom),
+        page("email_text", **whom),
+    ]
     text(client.get(page("email_comparison", **whom)), 404)

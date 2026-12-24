@@ -9,8 +9,46 @@ from typing import Any
 import pytest
 from django.template.loader import render_to_string
 
+from tests.support.offers import OFFER
+
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://testserver/app/w/1/"
+OUTREACH_MAIL: dict[str, Any] = {
+    "subject": "Trial",
+    "paragraphs": [["Hello,"], ["First line", "Second line"]],
+    "sender": {
+        "name": "Alex",
+        "phone": "0500",
+        "address": "1 Street",
+        "registration_number": "1",
+    },
+    "sender_mailbox": "alex@post.example",
+    "refusal_url": URL,
+    "privacy_url": URL,
+}
+COMPARISON: dict[str, Any] = {
+    "origin": "Calculated later.",
+    "heading": "Plant, mean absolute error:",
+    "blocks": [
+        {
+            "title": "October 2026",
+            "origin": "Sent each day",
+            "plan": "3.57 MWh",
+            "plan_width": 100,
+            "ours": "2.74 MWh",
+            "ours_width": 77,
+            "coverage": "All 31 days",
+            "later_outages": "One outage",
+        }
+    ],
+    "source": "Public data.",
+}
+OFFER_MAIL = OUTREACH_MAIL | {
+    "greeting": "Hello,",
+    "message": "First line",
+    "offer": OFFER,
+    "sent_on": "24 Ekim 2026",
+}
 MAILS: dict[str, dict[str, Any]] = {
     "account/email/email_confirmation_message.html": {"code": "012345", "code_timeout_minutes": 10},
     "account/email/login_code_message.html": {"code": "012345", "code_timeout_minutes": 10},
@@ -26,19 +64,9 @@ MAILS: dict[str, dict[str, Any]] = {
         "device": "Firefox",
         "ip": "192.0.2.1",
     },
-    "mail/outreach.html": {
-        "subject": "Trial",
-        "paragraphs": [["Hello,"], ["First line", "Second line"]],
-        "sender": {
-            "name": "Alex",
-            "phone": "0500",
-            "address": "1 Street",
-            "registration_number": "1",
-        },
-        "sender_mailbox": "alex@post.example",
-        "refusal_url": URL,
-        "privacy_url": URL,
-    },
+    "mail/offer.html": OFFER_MAIL,
+    "mail/offer_reminder.html": OFFER_MAIL,
+    "mail/outreach.html": OUTREACH_MAIL | {"comparison": COMPARISON, "closing": "Last sentence?"},
     "mail/test_message.html": {},
     "mail/workspace_invitation.html": {
         "subject": "You are invited to Tenant",
@@ -80,6 +108,7 @@ MAILS: dict[str, dict[str, Any]] = {
         "footer": "Footer",
     },
 }
+FRAME = re.compile(r'{% extends "mail/(?:base|outreach)\.html" %}')
 TEXT = {"h1", "p", "span"}
 VOID = {"br", "hr", "img", "input", "link", "meta"}
 PAINTED = ("color", "background-color")
@@ -264,7 +293,7 @@ def frame_templates() -> set[str]:
             next(folder for folder in path.parents if folder.name == "templates")
         ).as_posix()
         for path in (ROOT / "src").glob("**/templates/**/*.html")
-        if '{% extends "mail/base.html" %}' in path.read_text(encoding="utf-8")
+        if FRAME.match(path.read_text(encoding="utf-8"))
     }
 
 
@@ -304,6 +333,19 @@ def test_every_visible_text_is_readable_on_its_background(template: str, dark: b
     for node in texts:
         pair = shown(node, "background-color", rules), shown(node, "color", rules)
         assert contrast(*pair) >= 4.5, (pair, node.tag, node.attributes)
+
+
+def test_the_bars_of_a_comparison_stand_out_on_a_dark_card() -> None:
+    html = render_to_string("mail/outreach.html", MAILS["mail/outreach.html"])
+    rules = dark_rules(html)
+    bars: dict[str, list[float]] = {name: [] for name in ("mail-bar-plan", "mail-bar-ours")}
+    for node in Tree(html).nodes:
+        for name in node.classes & bars.keys():
+            card = next(each for each in node.lineage() if "mail-card" in each.classes)
+            bars[name].append(
+                contrast(*(shown(each, "background-color", rules) for each in (node, card)))
+            )
+    assert all(ratios and min(ratios) >= 4.5 for ratios in bars.values()), bars
 
 
 def test_the_dark_rules_reach_the_code_the_notice_text_and_the_button_link() -> None:
