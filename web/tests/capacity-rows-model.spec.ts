@@ -296,4 +296,3 @@ test("layout and inverter capacity changes count as different row values", async
         ).toBe(false);
     }
 });
-// trial

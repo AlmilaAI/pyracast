@@ -981,4 +981,3 @@ test("an online event immediately recovers a failed refresh", async ({
         expect(requests).toEqual([progressUrl]);
     });
 });
-// trial

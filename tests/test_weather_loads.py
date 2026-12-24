@@ -3706,4 +3706,3 @@ def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for
     assert weather.feeds(custom).get().status == "active"
     assert weather.feeds(fixed_ac).get().status == "active"
     assert weather.requests == []
-# trial

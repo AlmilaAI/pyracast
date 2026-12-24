@@ -416,4 +416,3 @@ test("a first production read that failed offers Retry, which reads the day agai
         page.getByRole("button", { name: /^Edit 08:00/ }),
     ).toBeVisible();
 });
-// trial

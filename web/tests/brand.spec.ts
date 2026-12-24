@@ -240,4 +240,3 @@ test("actions take the brand's petrol while the forecast keeps its chart colour"
         "rgb(17, 105, 109)",
     );
 });
-// trial

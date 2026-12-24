@@ -115,4 +115,3 @@ test("the touch icon is a fully opaque 180 px PNG", () => {
     expect(`${header.width}x${header.height}`).toBe("180x180");
     expect(translucentPixels(header)).toEqual([]);
 });
-// trial

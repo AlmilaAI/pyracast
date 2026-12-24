@@ -1809,4 +1809,3 @@ test("an expired stage signals only the credential named by the verification res
         `GET ${addKey}`,
     ]);
 });
-// trial

@@ -191,4 +191,3 @@ test("only the registering module mentions a worker and only the app layout moun
         importers: sourcesContaining("@/lib/worker-registration"),
     }).toEqual(REGISTERING);
 });
-// trial

@@ -231,4 +231,3 @@ test("issued forecasts take precedence and dates clear the old figures while loa
     }
     await expect(estimateTag).toHaveCount(0);
 });
-// trial

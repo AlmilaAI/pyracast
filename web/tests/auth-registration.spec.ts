@@ -1199,4 +1199,3 @@ for (const [next, target] of [
         await expect.poll(() => requested).toEqual([target]);
     });
 }
-// trial

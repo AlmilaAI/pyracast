@@ -3949,4 +3949,3 @@ def test_capacity_refusal_is_private_and_a_larger_neighbor_uses_the_same_edition
     assert add_capacity_row(first, left, **expand()).status_code == 200
     assert delivery_health(NOW).counts["official_schedule_capacity_refused"] == 0
     assert OfficialEdition.objects.get(product="plan").pk == edition.pk
-# trial

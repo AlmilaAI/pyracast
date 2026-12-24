@@ -559,4 +559,3 @@ test("a chosen forecast time absent from the range's offered times stays in the 
         "07:50",
     ]);
 });
-// trial

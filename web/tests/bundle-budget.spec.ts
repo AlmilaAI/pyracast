@@ -209,4 +209,3 @@ test("two on-demand entries that resolve to one chunk fail the measurement", () 
         rmSync(dist, { recursive: true, force: true });
     }
 });
-// trial
