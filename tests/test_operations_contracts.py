@@ -50,6 +50,7 @@ from pyracast.accounts.authentication import login_identity
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.forecasts.historical_upload import MAX_UPLOAD_BYTES
 from pyracast.mail import gmail
+from pyracast.method_forecasts import background_admission
 from pyracast.orchestration import kinds
 from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.management.commands.check_delivery_health import (
@@ -199,12 +200,13 @@ def test_every_actor_queue_is_consumed_by_exactly_one_compose_worker() -> None:
     assert set(choices or ()) == queues
 
 
-def test_a_stuck_worker_is_stopped_at_once_because_each_runs_one_thread() -> None:
+def test_live_work_and_mail_run_one_thread_and_background_work_one_for_each_place() -> None:
     services = compose_services()
     consuming_mail = []
-    for name in ("worker", "notifications"):
+    places = background_admission.WEATHER_POINTS + background_admission.COMPUTATIONS
+    for name, threads in (("worker", 1), ("notifications", 1), ("background", places)):
         command = services[name]["command"]
-        assert command[command.index("--threads") + 1] == "1"
+        assert int(command[command.index("--threads") + 1]) == threads
     for name, service in services.items():
         command = service.get("command", [])
         if command[:2] == ["pyracast", "worker"]:
@@ -215,6 +217,12 @@ def test_a_stuck_worker_is_stopped_at_once_because_each_runs_one_thread() -> Non
 
     assert consuming_mail == ["notifications"]
     assert tuple(consuming_mail) == watchdog.MAIL_SERVICES
+
+
+def test_the_containers_fit_a_host_of_eight_gibibytes() -> None:
+    limits = [service["mem_limit"] for service in compose_services().values()]
+
+    assert sum(int(limit.removesuffix("m")) for limit in limits) <= 6 * 1024
 
 
 def test_the_worker_command_takes_a_liveness_directory(tmp_path: Path) -> None:
@@ -455,7 +463,14 @@ def test_only_the_lines_of_the_containers_that_run_the_application_count_as_secu
         for name in compose_services()
     }
 
-    assert application == {"api", "worker", "notifications", "dispatcher", "migrate"}
+    assert application == {
+        "api",
+        "worker",
+        "background",
+        "notifications",
+        "dispatcher",
+        "migrate",
+    }
     assert counted == {name: [name in application] * 2 for name in compose_services()}
     for container in ("/pyracast-api", "/pyracast-api-1x", "/other-api-1", "/pyracast-api-run-"):
         assert not matches(terms, shipped_entry(line, container))
@@ -1155,7 +1170,7 @@ def test_release_drains_producers_and_workers_while_the_site_still_serves() -> N
 
     assert [group for _, group in drain] == [
         ("dispatcher",),
-        ("worker", "notifications"),
+        ("worker", "background", "notifications"),
         ("api", "web"),
     ]
 
@@ -1179,7 +1194,9 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     assert script.index(guard) < script.index(migrate)
     assert script.count("release_record.py") == 7
     serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving'
-    start = script.index('"${compose[@]}" up -d --wait --wait-timeout 180\nready\n')
+    start = script.index(
+        '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0\nready\n'
+    )
     assert script.index(migrate) < script.index(serving, script.index(migrate)) < start
     assert script.count(host.PRERELEASE_RECORD) == 2
     assert (
@@ -1233,6 +1250,16 @@ def test_a_successful_release_ends_the_maintenance_session_without_risking_the_r
     assert path.index(install) < path.index("finish_maintenance")
     assert path.index("promoted=1") < path.index("finish_maintenance")
     assert path.index("finish_maintenance") < path.index('echo "Release $revision is healthy."')
+
+
+def test_background_starts_only_once_the_host_recovers_with_a_release_that_knows_it() -> None:
+    script = installer()
+    beside_the_previous = script.index("--scale background=0\n")
+    current = script.index("mv -Tf /opt/pyracast/current.next /opt/pyracast/current\n")
+    alone = script.index("up -d --no-deps --wait --wait-timeout 180 background\n")
+
+    assert beside_the_previous < current < script.index("promoted=1\n") < alone
+    assert alone < script.rindex("finish_maintenance\n")
 
 
 def test_every_printed_recovery_reads_the_maintenance_session() -> None:
@@ -1394,7 +1421,7 @@ def test_each_release_reads_the_secrets_staged_for_it() -> None:
 def test_the_new_gateway_answers_with_the_notice_before_api_and_web_stop() -> None:
     script = installer()
     edge = '"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway'
-    drain = script.index('  "${old[@]}" stop -t 660 worker notifications\n')
+    drain = script.index('  "${compose[@]}" stop -t 660 worker background notifications\n')
     stop = script.index('  "${compose[@]}" stop -t 100 api web\n')
     cleanup = script.index('"${compose[@]}" stop -t 100 api web || stopped=0')
 

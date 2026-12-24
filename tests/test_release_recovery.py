@@ -172,7 +172,7 @@ def stop_order(host: Host) -> list[list[str]]:
     compose = reset_database.compose(host)
     return [
         [*compose, "stop", "-t", "660", "dispatcher"],
-        [*compose, "stop", "-t", "660", "worker", "notifications"],
+        [*compose, "stop", "-t", "660", "worker", "background", "notifications"],
         [*compose, "stop", "-t", "100", "api", "web"],
         reset_database.status_command(host),
     ]

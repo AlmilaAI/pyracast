@@ -1,11 +1,23 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from itertools import islice
-from typing import Any, cast
+from typing import cast
 
-from django.db.models import CharField, Exists, F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import (
+    Case,
+    CharField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    SmallIntegerField,
+    Subquery,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from pyracast.accounts.fairness import band, rotation
@@ -30,14 +42,18 @@ from pyracast.plants.models import (
 from pyracast.plants.models import (
     ProductionImportJobStatus as ImportStatus,
 )
+from pyracast.regions.customer_order import CustomerRank, plant_rank
+from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window
 
 from .background_admission import (
+    RESOURCES,
     BackgroundKind,
     CycleAdmission,
+    Resource,
     actionable_production_import,
+    may_start,
     ordinary_background_due,
-    quiet,
     ready_forecast_updates,
     ready_production_imports,
     ready_weather,
@@ -45,6 +61,7 @@ from .background_admission import (
 from .background_admission import (
     due_background_epias_jobs as due_background_epias_jobs,
 )
+from .feed_ranks import meter_feed_rank, point_rank
 from .models import RetrospectiveUnit, UnitStatus
 from .morning_schedule import morning_opportunity_open
 from .retrospective import due_units
@@ -59,24 +76,14 @@ from .weather_history_spending import BackgroundAllowance, background_allowance,
 class Candidate:
     kind: BackgroundKind
     job_id: int
-    entity_id: int
     tier: int
-    issued: bool
-    served_at: datetime | None
+    customer_rank: int = CustomerRank.SILENT
     extension: bool = False
-
-    def rank(self) -> tuple[int, bool, bool, datetime | None, bool, int]:
-        return (
-            self.tier,
-            self.tier == 0 and self.issued,
-            self.served_at is not None,
-            self.served_at,
-            self.kind == BackgroundKind.PRODUCTION,
-            self.entity_id,
-        )
 
 
 MAX_RESERVATION_PROBES = 5
+# A file of a plant that waits for approval lets the other work of its rank pass this long.
+UNAPPROVED_FILE_PATIENCE = timedelta(hours=1)
 
 
 def _affordable(
@@ -91,7 +98,10 @@ def _affordable(
 
 def _weather_candidates(now: datetime) -> Iterator[Candidate]:
     rows = ready_weather(now).order_by(
-        "next_work_tier", F("last_served_at").asc(nulls_first=True), "pk"
+        point_rank(WeatherFeed.objects.all()),
+        "next_work_tier",
+        F("last_served_at").asc(nulls_first=True),
+        "pk",
     )
     probe = list(rows[:MAX_RESERVATION_PROBES])
     if not probe or not (allowance := background_allowance(now)).endpoints:
@@ -105,14 +115,7 @@ def _weather_candidates(now: datetime) -> Iterator[Candidate]:
         )
     )
     for row in selected:
-        yield Candidate(
-            BackgroundKind.WEATHER,
-            row.pk,
-            row.pk,
-            cast(int, row.next_work_tier),
-            False,
-            row.last_served_at,
-        )
+        yield Candidate(BackgroundKind.WEATHER, row.pk, cast(int, row.next_work_tier))
 
 
 def _ready_weather_extensions(now: datetime) -> QuerySet[WeatherFeed]:
@@ -135,7 +138,9 @@ def _ready_weather_extensions(now: datetime) -> QuerySet[WeatherFeed]:
             Exists(spend),
         )
         .annotate(extension_served=Subquery(spend.values("extension_last_served_at")))
-        .order_by(F("extension_served").asc(nulls_first=True), "pk")
+        .order_by(
+            point_rank(WeatherFeed.objects.all()), F("extension_served").asc(nulls_first=True), "pk"
+        )
     )
 
 
@@ -161,47 +166,67 @@ def _extension_candidates(now: datetime, admission: CycleAdmission | None) -> It
         )
     )
     for row in selected:
-        yield Candidate(
-            BackgroundKind.WEATHER,
-            row.pk,
-            row.pk,
-            3,
-            False,
-            getattr(row, "extension_served", None),
-            extension=True,
-        )
+        yield Candidate(BackgroundKind.WEATHER, row.pk, 3, extension=True)
 
 
 def _production_candidates(now: datetime) -> Iterator[Candidate]:
     rows = (
         due_background_epias_jobs(now)
         .order_by(
+            meter_feed_rank("period__collection"),
             F("period__collection__last_served_at").asc(nulls_first=True),
             "period__collection_id",
             "available_at",
             "pk",
         )
-        .values_list("pk", "period__collection_id", "period__collection__last_served_at")
+        .values_list("pk", flat=True)
     )
-    for job_id, collection_id, served_at in rows[:MAX_RESERVATION_PROBES]:
-        yield Candidate(BackgroundKind.PRODUCTION, job_id, collection_id, 0, False, served_at)
+    for job_id in rows[:MAX_RESERVATION_PROBES]:
+        yield Candidate(BackgroundKind.PRODUCTION, job_id, 0)
 
 
-def _private(
-    rows: QuerySet[Any], kind: BackgroundKind, internal: bool, tier: int, *, issued: bool = False
-) -> Iterator[Candidate]:
-    path = "plant"
-    workspace = path + "__region__tenant"
-    turns = rotation(band(kind, internal), workspace + "_id", path + "_id")
-    order = ("available_at", "pk")
-    selected = (
-        rows.filter(**{workspace + "__is_internal": internal})
-        .alias(**turns)
-        .order_by("workspace_wrap", workspace + "_id", "plant_wrap", path + "_id", *order)
-        .values_list("pk", path + "_id", path + "__last_background_served_at")
+def _import_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
+    rows = (
+        ready_production_imports(now)
+        .filter(plant__region__tenant__is_internal=internal)
+        .alias(
+            **rotation(
+                band(BackgroundKind.PRODUCTION_IMPORT, internal),
+                "plant__region__tenant_id",
+                "plant_id",
+            )
+        )
+        .annotate(
+            customer_rank=plant_rank("plant"),
+            tier=Case(
+                When(
+                    approved_at_current_revision("plant__region__")
+                    | Q(created_at__lte=now - UNAPPROVED_FILE_PATIENCE),
+                    then=Value(-1),
+                ),
+                default=Value(3),
+                output_field=SmallIntegerField(),
+            ),
+        )
+        .order_by(
+            "tier",
+            "customer_rank",
+            F("workspace_wrap"),
+            "plant__region__tenant_id",
+            F("plant_wrap"),
+            "plant_id",
+            "available_at",
+            "pk",
+        )
+        .values_list("pk", "tier", "customer_rank")
     )
-    for job, plant, served in selected[:MAX_RESERVATION_PROBES]:
-        yield Candidate(kind, job, plant, tier, issued, served)
+    for job_id, tier, rank in rows[:MAX_RESERVATION_PROBES]:
+        yield Candidate(BackgroundKind.PRODUCTION_IMPORT, job_id, 10 if internal else tier, rank)
+
+
+def waiting_files(now: datetime) -> Iterator[Candidate]:
+    """What may start beside the morning's other work."""
+    return _import_candidates(now, internal=False)
 
 
 def past_day_candidates(now: datetime) -> QuerySet[RetrospectiveUnit]:
@@ -211,7 +236,9 @@ def past_day_candidates(now: datetime) -> QuerySet[RetrospectiveUnit]:
     return (
         rows.filter(request__plant__region__tenant__is_internal=internal)
         .alias(**rotation(scope, "request__plant__region__tenant_id", "request__plant_id"))
+        .annotate(customer_rank=plant_rank("request__plant"))
         .order_by(
+            "customer_rank",
             F("workspace_wrap"),
             "request__plant__region__tenant_id",
             F("plant_wrap"),
@@ -226,32 +253,10 @@ def past_day_candidates(now: datetime) -> QuerySet[RetrospectiveUnit]:
     )
 
 
-def _past_day_probes(now: datetime, batch: slice) -> Iterator[Candidate]:
-    rows = past_day_candidates(now).values_list(
-        "pk",
-        "request__plant_id",
-        "request__plant__last_background_served_at",
-        "request__plant__region__tenant__is_internal",
-    )
-    for job, plant, served, internal in rows[batch]:
-        yield Candidate(BackgroundKind.PAST_DAY, job, plant, 12 if internal else 2, False, served)
-
-
-def _past_day_candidate(now: datetime) -> Candidate | None:
-    return next(_past_day_probes(now, slice(1)), None)
-
-
-def _preparation(now: datetime) -> Iterator[Candidate]:
-    weather = list(_weather_candidates(now))
-    production = list(_production_candidates(now))
-    for tier in (0, 1):
-        points = [item for item in weather if item.tier == tier]
-        jobs = production if tier == 0 else []
-        # Compare the two lane heads without reordering peers within either lane.
-        while points and jobs:
-            yield (points if points[0].rank() < jobs[0].rank() else jobs).pop(0)
-        yield from points
-        yield from jobs
+def _past_day_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
+    rows = past_day_candidates(now).filter(request__plant__region__tenant__is_internal=internal)
+    for job_id, rank in rows.values_list("pk", F("customer_rank"))[:MAX_RESERVATION_PROBES]:
+        yield Candidate(BackgroundKind.PAST_DAY, job_id, 12 if internal else 2, rank)
 
 
 def _forecast_update_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
@@ -261,7 +266,9 @@ def _forecast_update_candidates(now: datetime, *, internal: bool) -> Iterator[Ca
         ready_forecast_updates(now, ForecastUpdateLane.BACKGROUND)
         .filter(plant__region__tenant__is_internal=internal)
         .alias(**rotation(scope, "plant__region__tenant_id", "plant_id"))
+        .annotate(customer_rank=plant_rank("plant"))
         .order_by(
+            "customer_rank",
             "priority_band",
             F("workspace_wrap"),
             "plant__region__tenant_id",
@@ -273,31 +280,35 @@ def _forecast_update_candidates(now: datetime, *, internal: bool) -> Iterator[Ca
             "due_since",
             "pk",
         )
-        .values_list("pk", "plant_id", "plant__last_background_served_at")
+        .values_list("pk", "customer_rank")
     )
-    for job_id, plant_id, served_at in rows[:MAX_RESERVATION_PROBES]:
-        yield Candidate(BackgroundKind.FORECAST_UPDATE, job_id, plant_id, tier, False, served_at)
+    for job_id, rank in rows[:MAX_RESERVATION_PROBES]:
+        yield Candidate(BackgroundKind.FORECAST_UPDATE, job_id, tier, rank)
+
+
+def _computation_candidates(now: datetime, *, internal: bool) -> list[Candidate]:
+    return sorted(
+        (
+            *_import_candidates(now, internal=internal),
+            *_forecast_update_candidates(now, internal=internal),
+            *_past_day_candidates(now, internal=internal),
+        ),
+        # Somebody waits for a file, and an upload ends unread after a day.
+        key=lambda candidate: (candidate.tier >= 0, candidate.customer_rank, candidate.tier),
+    )
 
 
 def ranked_background_candidates(
-    now: datetime, *, admission: CycleAdmission | None = None
+    now: datetime, resource: Resource, *, admission: CycleAdmission | None = None
 ) -> Iterator[Candidate]:
-    yield from _private(ready_production_imports(now), BackgroundKind.PRODUCTION_IMPORT, False, -1)
-    yield from _preparation(now)
-    yield from _forecast_update_candidates(now, internal=False)
-    past = _past_day_candidate(now)
-    if past and past.tier == 2:
-        yield past
-        yield from _past_day_probes(now, slice(1, MAX_RESERVATION_PROBES))
-    extensions = list(_extension_candidates(now, admission))
-    if extensions:
-        yield from extensions
-        return
-    yield from _private(ready_production_imports(now), BackgroundKind.PRODUCTION_IMPORT, True, 10)
-    yield from _forecast_update_candidates(now, internal=True)
-    if past and past.tier == 12:
-        yield past
-        yield from _past_day_probes(now, slice(1, MAX_RESERVATION_PROBES))
+    if resource == Resource.WEATHER:
+        yield from _weather_candidates(now)
+        yield from _extension_candidates(now, admission)
+    elif resource == Resource.MARKET:
+        yield from _production_candidates(now)
+    else:
+        yield from _computation_candidates(now, internal=False)
+        yield from _computation_candidates(now, internal=True)
 
 
 def reserve_background_candidate(
@@ -354,10 +365,16 @@ def reserve_background_candidate(
         extension=candidate.extension,
     ):
         return False
-    if not quiet(timezone.now(), admission=admission):
+    is_file = candidate.kind == BackgroundKind.PRODUCTION_IMPORT
+    if not may_start(
+        timezone.now(),
+        RESOURCES[candidate.kind],
+        admission=admission,
+        file_rank=candidate.customer_rank if is_file else None,
+    ):
         return False
     decision_at = timezone.now()
-    if in_update_window(decision_at):
+    if in_update_window(decision_at) and not is_file:
         return False
     row.dispatched_at = decision_at
     row.save(update_fields=("dispatched_at",))

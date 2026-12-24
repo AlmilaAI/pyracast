@@ -27,6 +27,7 @@ APPLICATION_SERVICES = (
     "api",
     "web",
     "worker",
+    "background",
     "notifications",
     "dispatcher",
     "gateway",
@@ -39,8 +40,8 @@ STOPPED = ("missing", "exited", "created")
 # The services that consume the mail queue; deploy/compose.yaml runs each with one thread.
 MAIL_SERVICES = ("notifications",)
 # Their container check reads busy threads, so it is run again right before a stop.
-THREAD_SERVICES = ("worker", *MAIL_SERVICES)
-# Each worker runs one thread: once its check fails again, nothing healthy runs in the process.
+THREAD_SERVICES = ("worker", "background", *MAIL_SERVICES)
+# A failed check means a stuck thread; what else runs in `background` may be repeated.
 HEAL_STOP_SECONDS = 60
 # Kept after a heal's actions for the inspection that judges them.
 INSPECTION_SECONDS = 10

@@ -40,6 +40,7 @@ from pyracast.method_forecasts import issue as issue_mod
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
+    Resource,
     may_claim_background,
     ready_forecast_updates,
 )
@@ -711,7 +712,7 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
     assert _claim_state(999_999_999) is None
 
     # 2. Admission blocks forward and background claims when busy / quiet.
-    with patch.object(runtime_mod, "forward_updates_held", return_value=True):
+    with patch.object(runtime_mod, "customer_work_held", return_value=True):
         assert _claim_state(state.pk) is None
     ForecastUpdateState.objects.filter(pk=state.pk).update(lane=ForecastUpdateLane.BACKGROUND)
     with patch.object(runtime_mod, "may_claim_background", return_value=False):
@@ -1018,19 +1019,13 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     # Forward dispatch guards: no ready, lock contended, held, vanished, in_flight.
     with patch.object(bg_mod, "try_forward_update_lock", return_value=False):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
-    with patch.object(bg_mod, "forward_updates_held", return_value=True):
+    with patch.object(bg_mod, "customer_work_held", return_value=True):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
-    # Running live work keeps the update unreserved.
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.RUNNING,
-        lease_token=uuid4(),
-        lease_expires_at=now + timedelta(minutes=5),
-    )
+    # A forecast of the same rank that waits keeps the update unreserved.
+    waiting = pending_slot(rp.plant, now)
     assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     assert not ForecastUpdateState.objects.filter(dispatched_at__isnull=False).exists()
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
+    waiting.delete()
     with patch.object(
         bg_mod,
         "ready_forecast_updates",
@@ -1054,7 +1049,7 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     rp.system.tenant.is_internal = True
     rp.system.tenant.save(update_fields=("is_internal",))
     assert may_claim_background(now, BackgroundKind.FORECAST_UPDATE, state.pk) is True
-    candidates = list(ranked_background_candidates(now))
+    candidates = list(ranked_background_candidates(now, Resource.COMPUTATION))
     assert any(
         c.kind == BackgroundKind.FORECAST_UPDATE and c.job_id == state.pk for c in candidates
     )
@@ -1068,7 +1063,7 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     assert reconcile_forecast_updates(now, admission=admission_idle) is False
     assert admission_idle.ready_forward_updates is False
     assert bg_mod.dispatch_background(bg_actors, now=now) == 0
-    assert list(ranked_background_candidates(now)) == []
+    assert list(ranked_background_candidates(now, Resource.COMPUTATION)) == []
 
 
 def test_display_changed_comparison_figure_issue_choice_and_admin_edges(

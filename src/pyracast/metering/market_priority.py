@@ -29,6 +29,7 @@ from pyracast.metering.models import (
 from pyracast.metering.requirements import checks_yesterday
 from pyracast.plants.models import active_plant
 from pyracast.plants.morning_work import method_work_due
+from pyracast.regions.customer_order import plant_rank
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import update_windows
 
@@ -307,7 +308,7 @@ def _candidate(
             "pk",
         )
     else:
-        rows = rows.order_by(*order, field, "pk")
+        rows = rows.order_by(plant_rank(path), *order, field, "pk")
     row = rows.values_list("pk", field, *order).first()
     return Candidate(kind, row[0], tier, row[1], internal, tuple(row[2:])) if row else None
 
@@ -380,6 +381,10 @@ def candidate_for(kind: str, work_id: int, now: datetime) -> Candidate:
     return Candidate(kind, work_id, 2 if kind == DISCOVERY else 3, now, internal_job(kind, work_id))
 
 
+def _past_readings_wait(now: datetime) -> bool:
+    return due_requirements(now).filter(background=True).exists()
+
+
 def _leading_band(
     now: datetime,
     plans: QuerySet[OfficialScheduleJob],
@@ -439,7 +444,12 @@ def _leading_band(
         )
         if directory:
             return Candidate(DIRECTORY, directory.pk, 3, directory.available_at)
-    if history := _candidate(plans, PLAN, 4, internal, now):
+    # A forecast learns from past readings; past plans only serve the comparison.
+    if (
+        allowed
+        and (history := _candidate(plans, PLAN, 4, internal, now))
+        and not _past_readings_wait(now)
+    ):
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)
@@ -475,6 +485,6 @@ def leading(
     ordinary = _leading_band(now, plans, meters, public, price, False, allowed, skipped, reserved)
     if ordinary or not allowed:
         return ordinary
-    if price and not due_requirements(now).filter(background=True).exists():
+    if price and not _past_readings_wait(now):
         return price
     return _leading_band(now, plans, meters, public, None, True, allowed, skipped, reserved)

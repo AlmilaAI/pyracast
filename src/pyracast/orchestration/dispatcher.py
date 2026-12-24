@@ -56,6 +56,8 @@ from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judge
 from pyracast.notifications.outbox import requested_mail
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
 from pyracast.orchestration.background import (
+    BackgroundActors,
+    BackgroundRefill,
     dispatch_background,
     dispatch_forward_forecast_updates,
 )
@@ -270,6 +272,16 @@ def _outages(judge: Actor[[int], None], now: datetime) -> PhaseOutcome:
     return PhaseOutcome(published=published, error=failure)
 
 
+def _background_actors(actors: Mapping[str, Actor[[int], None]]) -> BackgroundActors:
+    return {
+        BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
+        BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
+        BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
+        BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor],
+        BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
+    }
+
+
 def phases(
     actors: Mapping[str, Actor[[int], None]], now: datetime, *, sweep_turn: int | None = None
 ) -> tuple[Phase, ...]:
@@ -317,16 +329,7 @@ def phases(
                             actors[FORECAST_UPDATE_FORWARD.actor], now=now
                         )
                     )
-                    + dispatch_background(
-                        {
-                            BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
-                            BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
-                            BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
-                            BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor],
-                            BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
-                        },
-                        admission=admission,
-                    )
+                    + dispatch_background(_background_actors(actors), admission=admission)
                 )
             ),
         ),
@@ -398,6 +401,11 @@ def _wait_publishing_mail(
     return False
 
 
+def _publish_between_cycles(mail: Actor[[int], None], refill: BackgroundRefill) -> None:
+    publish_outbound_mail(mail)
+    refill()
+
+
 def _cycle(
     actors: Mapping[str, Actor[[int], None]], *, loop: bool, sweep_turn: int | None
 ) -> Callable[[], object] | None:
@@ -417,7 +425,7 @@ def _cycle(
         failures = dispatch_cycle(actors, timezone.now(), sweep_turn=sweep_turn)
         if failures and not loop:
             raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
-        return partial(publish_outbound_mail, mail)
+        return partial(_publish_between_cycles, mail, BackgroundRefill(_background_actors(actors)))
     logger.info(
         "dispatch_held_after_restore recovery=%s restored_at=%s",
         hold.recovery,

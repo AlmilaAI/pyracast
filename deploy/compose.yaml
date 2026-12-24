@@ -173,7 +173,7 @@ services:
 
   worker:
     <<: *process
-    command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, default, calibration, epias, method, retrospective, outages]
+    command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, default, calibration, epias, method, outages]
     stop_grace_period: 660s
     mem_limit: 768m
     cpus: 1.0
@@ -185,6 +185,19 @@ services:
       retries: 3
       start_period: 60s
       start_interval: 5s
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  # One thread for each place in method_forecasts/background_admission.py.
+  background:
+    <<: *process
+    command: [pyracast, worker, --threads, "5", --liveness-dir, /tmp/worker-liveness, --queues, retrospective]
+    stop_grace_period: 660s
+    mem_limit: 1024m
+    cpus: 1.0
+    pids_limit: 100
+    healthcheck: *busy-thread-check
     depends_on:
       postgres: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
@@ -205,7 +218,7 @@ services:
     <<: *process
     command: [pyracast, dispatch, --loop, --poll-seconds, "30", --heartbeat-file, /tmp/dispatcher-heartbeat]
     stop_grace_period: 660s
-    mem_limit: 256m
+    mem_limit: 384m
     cpus: 0.5
     pids_limit: 100
     # 300 s is check_delivery_health's default lag.
@@ -251,7 +264,7 @@ services:
     volumes:
       - ${DATA_ROOT:-/var/lib/pyracast}/postgres:/var/lib/postgresql
     tmpfs: ["/tmp:uid=70,gid=70,mode=0700,size=32m", "/var/run/postgresql:uid=70,gid=70,mode=0770,size=16m"]
-    mem_limit: 768m
+    mem_limit: 1536m
     pids_limit: 100
     networks: [application]
     stop_grace_period: 120s

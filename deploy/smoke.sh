@@ -538,9 +538,9 @@ PY
 [[ -z $(docker volume ls --quiet --filter label=pyracast.rehearsal) ]]
 "${compose[@]}" exec -T api pyracast dispatch
 "${compose[@]}" stop -t 30 dispatcher
-"${compose[@]}" stop -t 30 worker notifications
+"${compose[@]}" stop -t 30 worker background notifications
 # Each drained and exited by itself; a container stopped by SIGKILL exits with 137.
-for service in dispatcher worker notifications; do
+for service in dispatcher worker background notifications; do
   [[ $(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")") == 0 ]]
 done
 
@@ -592,7 +592,7 @@ raise SystemExit(reset_database.main([str(temporary / 'host.json'), *sys.argv[3:
 PY
 reset_tool=(uv run --no-project --python 3.15.2 python "$temporary/reset_tool.py" "$root" "$temporary")
 application_running() {
-  "${compose[@]}" ps --services --status running api web dispatcher worker notifications
+  "${compose[@]}" ps --services --status running api web dispatcher worker background notifications
 }
 ready() { [[ $("${secure_curl[@]}" https://localhost:18443/health/ready/) == ok ]]; }
 "${reset_tool[@]}" prepare
@@ -648,7 +648,7 @@ else:
 PY
 # A release that fails after maintenance began leaves the application stopped; restore recovers it.
 "${compose[@]}" stop -t 660 dispatcher
-"${compose[@]}" stop -t 660 worker notifications
+"${compose[@]}" stop -t 660 worker background notifications
 "${compose[@]}" stop -t 100 api web
 "${reset_tool[@]}" restore --confirm "$object"
 [[ ! -e "$temporary/release-blocked" ]]

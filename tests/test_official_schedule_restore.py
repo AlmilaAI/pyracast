@@ -9,6 +9,7 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
+    MeterRequirement,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleMapping,
@@ -105,6 +106,7 @@ def test_automatic_seeding_respects_precedence_and_does_not_reopen_terminal_work
         },
     )
     stored_snapshot(manual, TODAY, NOW - DAY, digest="0" * 64)
+    MeterRequirement.objects.filter(background=True).update(available_at=NOW + DAY)
     shadowed = OfficialScheduleJob.objects.create(
         mapping=automatic,
         target_date=TODAY - DAY,

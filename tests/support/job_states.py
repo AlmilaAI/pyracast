@@ -133,6 +133,8 @@ def _eligible_market_work(
     plans = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
     if not allowed:
         plans = plans.exclude(mapping__plant__region__tenant__is_internal=True)
+    if not allowed or due_requirements(now).filter(background=True).exists():
+        plans = plans.filter(Q(retry_until__gt=now) | Q(recheck_requested_at__isnull=False))
     eligible.update((PLAN, pk) for pk in plans.values_list("pk", flat=True))
 
     discoveries = ScheduleDiscoveryJob.objects.filter(due(now))

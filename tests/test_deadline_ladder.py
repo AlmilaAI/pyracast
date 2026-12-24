@@ -178,7 +178,7 @@ def test_the_drain_outlasts_every_actor_and_the_stop_grace_outlasts_the_drain() 
         assert longest <= deadlines.DRAIN, name
     assert deadlines.STOP_GRACE > deadlines.DRAIN
     services = compose_services()
-    for name in ("worker", "notifications", "dispatcher"):
+    for name in ("worker", "background", "notifications", "dispatcher"):
         assert duration(services[name]["stop_grace_period"]) >= deadlines.STOP_GRACE, name
 
 
@@ -195,13 +195,14 @@ def test_the_smoke_drains_the_dispatcher_before_its_consumers() -> None:
             re.M,
         )
     ]
-    background = [stop for stop in stops if {"dispatcher", "worker", "notifications"} & set(stop)]
+    consumers = {"worker", "background", "notifications"}
+    background = [stop for stop in stops if {"dispatcher", *consumers} & set(stop)]
 
     assert background
     for index, stop in enumerate(background):
         if "dispatcher" in stop:
             assert stop == ("dispatcher",)
-            assert set(background[index + 1]) == {"worker", "notifications"}
+            assert set(background[index + 1]) == consumers
 
 
 def test_the_dispatcher_polls_well_inside_its_heartbeat_lag() -> None:
@@ -245,7 +246,7 @@ def test_a_dispatcher_without_a_broker_is_restarted_within_the_outage_bound() ->
     )
 
 
-@pytest.mark.parametrize("service", ["worker", "notifications"])
+@pytest.mark.parametrize("service", ["worker", "background", "notifications"])
 def test_a_worker_is_checked_on_the_background_cadence_against_its_own_busy_records(
     service: str,
 ) -> None:
