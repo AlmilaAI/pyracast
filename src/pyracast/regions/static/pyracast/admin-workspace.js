@@ -246,3 +246,14 @@ document.querySelectorAll("[data-coordinate-fields]").forEach((group) => {
     });
   });
 });
+
+// A mail preview is as tall as its mail; a closed disclosure has no height until it opens.
+document.querySelectorAll("iframe.mail-view").forEach((frame) => {
+  const fit = () => {
+    const height = frame.contentDocument?.documentElement.scrollHeight ?? 0;
+    if (height > 0) frame.style.height = `${height + 2}px`;
+  };
+  frame.addEventListener("load", fit);
+  frame.closest("details")?.addEventListener("toggle", fit);
+  fit();
+});

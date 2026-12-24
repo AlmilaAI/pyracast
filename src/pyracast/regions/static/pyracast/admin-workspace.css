@@ -935,6 +935,10 @@ a.stat:hover {
 .callout p + p {
     margin-top: 8px;
 }
+.callout > .btn,
+.callout > form {
+    margin-top: 12px;
+}
 .notice--warning,
 .callout--warn {
     border-color: var(--amber-684);
@@ -1088,6 +1092,7 @@ a.stat:hover {
 }
 .field input[type="checkbox"],
 .field input[type="radio"] {
+    flex: none;
     width: 24px;
     height: 24px;
     margin: 0;
@@ -1429,4 +1434,29 @@ a.stat:hover {
     .badge::before {
         forced-color-adjust: none;
     }
+}
+.mail-view {
+    display: block;
+    width: 100%;
+    min-height: 420px;
+    margin-bottom: 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--cream-39);
+}
+.field fieldset label > .cell {
+    flex: 1;
+}
+.field fieldset label:has(> .cell) {
+    padding: 4px 0;
+}
+.field label:has(input:disabled) {
+    color: var(--muted);
+}
+.facts--first {
+    margin-top: 0;
+}
+.facts--first > div:first-child {
+    padding-top: 0;
+    border-top: 0;
 }

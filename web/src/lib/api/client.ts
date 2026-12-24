@@ -94,6 +94,7 @@ export function apiUrl<P extends PathFor<"get">>(
 // POSTs that change nothing: a lost answer is a failed read, not an unconfirmed change.
 const READS: ReadonlySet<string> = new Set<PathFor<"post">>([
     "/api/invitations/preview/",
+    "/api/email-refusals/preview/",
     "/api/tenants/{tenant_id}/sites/location-check/",
     "/api/tenants/{tenant_id}/sites/preview/",
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/",

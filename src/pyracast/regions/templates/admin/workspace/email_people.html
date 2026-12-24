@@ -1,0 +1,57 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
+{% block lead %}<p class="lead">{% translate "Step 1 of 3" %}</p>{% endblock %}
+{% block content %}
+{% if not firm %}
+  <form method="get" class="panel filters" role="search">
+    <div class="field"><label for="email-search">{% translate "Search a company or person" %}</label>
+      <input type="search" id="email-search" name="q" value="{{ search }}" maxlength="200" autocomplete="off"></div>
+    <div class="filters-actions"><button type="submit" class="btn">{% translate "Search" %}</button></div>
+  </form>
+  {% if search %}<section class="panel" aria-labelledby="found-title">
+    <div class="panel-head"><h2 id="found-title">{% translate "Companies" %}</h2></div>
+    {% if found %}<ul class="rows">{% for company, query in found %}<li class="row"><div class="row-main"><a class="row-title" href="?{{ query }}">{{ company.name }}</a></div></li>{% endfor %}</ul>
+    {% else %}<p class="empty">{% translate "No company matches this search." %}</p>{% endif %}
+  </section>{% endif %}
+  <details class="disclosure"{% if search and not found %} open{% endif %}><summary>{% translate "The company is not in the list" %}</summary>
+    <form method="get" class="form">{% include "admin/workspace/field.html" with field=firm_form.name %}
+      <div class="form-actions"><button type="submit" class="btn">{% translate "Continue" %}</button></div></form>
+  </details>
+{% else %}
+  <div class="form-page">
+  <form method="get" action="{% url 'admin:workspace_email_text' %}" class="panel form">
+    <input type="hidden" name="{% if firm.tenant_id %}firm{% else %}name{% endif %}" value="{% if firm.tenant_id %}{{ firm.tenant_id|unlocalize }}{% else %}{{ firm.name }}{% endif %}">
+    <fieldset class="group"><legend>{{ firm.name }}</legend>
+      {% if team %}<div class="field"><fieldset><legend>{% translate "Team" %}</legend>
+        {% if team|length > 1 and team_selectable %}<label><input type="checkbox" name="to" value="team"{% if "team" in selected %} checked{% endif %}><span class="cell"><span>{% translate "The whole team" %}</span><span class="row-meta">{% blocktranslate count counter=team|length %}{{ counter }} person{% plural %}{{ counter }} people{% endblocktranslate %}</span></span></label>{% endif %}
+        {% for person in team %}{% include "admin/workspace/email_person.html" %}{% endfor %}
+      </fieldset></div>{% endif %}
+      {% if contacts %}<div class="field"><fieldset><legend>{% if team %}{% translate "Not in the team" %}{% else %}{% translate "People" %}{% endif %}</legend>
+        {% for person in contacts %}{% include "admin/workspace/email_person.html" %}{% endfor %}
+      </fieldset></div>{% endif %}
+      {% if not team and not contacts %}<p class="empty">{% translate "Nobody to write to here yet. Add a person below." %}</p>{% endif %}
+    </fieldset>
+    <div class="form-actions">{% if team or contacts %}<button type="submit" class="btn btn--primary">{% translate "Continue" %}</button>{% endif %}
+      <a class="text-link" href="{% url 'admin:workspace_email_people' %}">{% translate "Another company" %}</a></div>
+  </form>
+  {% for contact in unchecked %}<form method="post" class="callout callout--warn" action="{% url 'admin:workspace_email_contact_register' contact.pk %}">{% csrf_token %}
+    <p>{% blocktranslate with address=contact.address year=register_fine.year|unlocalize amount=register_fine.amount %}{{ address }} is not checked in İYS, the state's register for promotional emails. The fine starts at {{ amount }} TL in {{ year }}.{% endblocktranslate %}</p>
+    <button type="submit" class="btn">{% translate "I checked it" %}</button></form>{% endfor %}
+  <details class="disclosure"{% if form.is_bound or not team and not contacts %} open{% endif %}><summary>{% translate "Add a person" %}</summary>
+    {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title"><h2 id="errors-title">{% translate "Review the form" %}</h2>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
+    <form method="post" class="form">{% csrf_token %}
+      {% include "admin/workspace/field.html" with field=form.name %}
+      {% include "admin/workspace/field.html" with field=form.address %}
+      {% if form.asks_about_domain %}<div class="field field--check{% if form.domain_confirmed.errors %} field--error{% endif %}">{{ form.domain_confirmed }}<label for="{{ form.domain_confirmed.id_for_label }}">{{ form.domain_confirmed.label }}</label></div>{% endif %}
+      {% include "admin/workspace/field.html" with field=form.reason %}
+      {% include "admin/workspace/field.html" with field=form.request %}
+      <p class="callout callout--warn">{% blocktranslate with year=personal_data_fine.year|unlocalize amount=personal_data_fine.amount %}If you found an employee's address on the web, do not write; call first. The personal data fine starts at {{ amount }} TL in {{ year }}.{% endblocktranslate %}</p>
+      <div class="form-actions"><button type="submit" class="btn">{% translate "Add the person" %}</button></div>
+    </form>
+  </details>
+  </div>
+{% endif %}
+{% endblock %}

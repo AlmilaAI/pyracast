@@ -1,0 +1,428 @@
+"""What the platform operator does with these mails; every step takes the operator's lock and is
+refused during a support visit."""
+
+import hashlib
+import uuid
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
+from django.contrib.auth.models import User
+from django.contrib.contenttypes.models import ContentType
+from django.db import models, transaction
+from django.utils import timezone
+from django.utils.translation import gettext as _
+
+from pyracast.accounts.addresses import plain_address
+from pyracast.accounts.authorization import Platform, lock_platform_operator
+from pyracast.accounts.models import Tenant
+from pyracast.accounts.support import has_live_support_visit
+from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
+from pyracast.outreach import departure, mailbox
+from pyracast.outreach.composition import Composed, compose
+from pyracast.outreach.models import (
+    COMMITTED,
+    TRANSMITTED,
+    Contact,
+    ContactReason,
+    HeldBack,
+    OutreachMail,
+    OutreachOutcome,
+    OutreachStatus,
+    RefusalSource,
+    SenderDetails,
+)
+from pyracast.outreach.people import Firm, Person, firm_of, own_address, team, unfamiliar_domain
+from pyracast.outreach.queue import day_ended, lock_day, return_to_draft
+from pyracast.outreach.refusals import record_mail_refusal, refused
+
+DAILY_MAILS = 10
+
+
+class When(models.TextChoices):
+    SOON = "soon"
+    WORKDAY = "workday"
+
+
+def _operator(access: Platform) -> User:
+    operator = lock_platform_operator(access.user.pk)
+    if operator is None:
+        raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
+    if has_live_support_visit(operator.pk):
+        raise DomainError(
+            ErrorCode.SUPPORT_READ_ONLY, _("End the active support visit before writing emails.")
+        )
+    return operator
+
+
+def _log(operator: User, subject: models.Model, flag: int, message: str) -> None:
+    LogEntry.objects.create(
+        user=operator,
+        content_type=ContentType.objects.get_for_model(type(subject)),
+        object_id=str(subject.pk),
+        object_repr=str(subject),
+        action_flag=flag,
+        change_message=message,
+    )
+
+
+@dataclass(frozen=True)
+class NewContact:
+    name: str
+    address: str
+    reason: ContactReason
+    request: str = ""
+    domain_confirmed: bool = False
+
+
+@transaction.atomic
+def add_contact(access: Platform, firm: Firm, entry: NewContact) -> Contact:
+    operator = _operator(access)
+    if firm.tenant_id is not None:
+        Tenant.objects.select_for_update(no_key=True).get(pk=firm.tenant_id)
+    address = plain_address(entry.address.strip().lower())
+    if own_address(address):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("This is one of our own addresses."), field="address"
+        )
+    if address in {member.address for member in team(firm)}:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("This person is already in the team."), field="address"
+        )
+    if unfamiliar_domain(firm, address) and not entry.domain_confirmed:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("The company's other addresses end differently. Check it and tick the box below."),
+            field="domain_confirmed",
+        )
+    if known := firm.contacts().filter(address=address).first():
+        return known
+    contact = Contact.objects.create(
+        tenant_id=firm.tenant_id,
+        firm_name="" if firm.tenant_id is not None else firm.name,
+        address=address,
+        name=entry.name,
+        reason=entry.reason,
+        request=entry.request,
+        created_by=operator,
+        created_at=timezone.now(),
+    )
+    _log(operator, contact, ADDITION, "Added a contact.")
+    return contact
+
+
+@transaction.atomic
+def record_iys_check(access: Platform, contact_id: int) -> None:
+    operator = _operator(access)
+    contact = Contact.objects.select_for_update().get(pk=contact_id)
+    contact.iys_checked_at = timezone.now()
+    contact.save(update_fields=["iys_checked_at"])
+    _log(operator, contact, CHANGE, "Checked the address in the consent register.")
+
+
+@transaction.atomic
+def delete_contact(access: Platform, contact_id: int) -> None:
+    operator = _operator(access)
+    contact = Contact.objects.select_for_update().get(pk=contact_id)
+    _log(operator, contact, DELETION, "Deleted a contact.")
+    contact.delete()
+
+
+@transaction.atomic
+def write_drafts(
+    access: Platform, submission: uuid.UUID, people: Sequence[Person], subject: str, message: str
+) -> uuid.UUID:
+    """One mail for each person; the same form sent again only changes the text of its drafts."""
+    operator = _operator(access)
+    lock_day()
+    if written := list(_batch(submission)):
+        if {(firm_of(mail), mail.address) for mail in written} != {
+            (person.firm, person.address) for person in people
+        }:
+            raise ConflictError(
+                ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
+            )
+        return _rewrite(submission, subject, message)
+    now = timezone.now()
+    for person in people:
+        mail = OutreachMail.objects.create(
+            submission=submission,
+            tenant_id=person.firm.tenant_id,
+            of_workspace=person.firm.tenant_id is not None,
+            firm_name=person.firm.name,
+            contact=person.contact,
+            member_id=person.member_id,
+            recipient_name=person.name,
+            address=person.address,
+            subject=subject,
+            message=message,
+            author=operator,
+            created_at=now,
+        )
+        _log(operator, mail, ADDITION, "Wrote a draft.")
+    return submission
+
+
+def _batch(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
+    return OutreachMail.objects.filter(submission=submission, copy_of=None).order_by("pk")
+
+
+def drafts(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
+    return _batch(submission).filter(status=OutreachStatus.DRAFT)
+
+
+def _rewrite(submission: uuid.UUID, subject: str, message: str) -> uuid.UUID:
+    """Drafts that share their submission share their text: beside mails that keep the old one,
+    the rewritten drafts move to a submission of their own, which this returns."""
+    mails = list(_batch(submission).select_for_update())
+    changed = [
+        mail
+        for mail in mails
+        if mail.status == OutreachStatus.DRAFT
+        and (mail.subject, mail.message) != (subject, message)
+    ]
+    if changed and any(mail.status != OutreachStatus.DRAFT for mail in mails):
+        submission = uuid.uuid4()
+    for mail in changed:
+        mail.submission, mail.subject, mail.message = submission, subject, message
+        mail.revision += 1
+        mail.save(update_fields=["submission", "subject", "message", "revision"])
+    return submission
+
+
+@transaction.atomic
+def rewrite_drafts(
+    access: Platform, submission: uuid.UUID, subject: str, message: str
+) -> uuid.UUID:
+    _operator(access)
+    lock_day()
+    return _rewrite(submission, subject, message)
+
+
+@transaction.atomic
+def delete_drafts(access: Platform, submission: uuid.UUID) -> int:
+    operator = _operator(access)
+    waiting = list(drafts(submission).select_for_update())
+    for mail in waiting:
+        _log(operator, mail, DELETION, "Deleted a draft.")
+        mail.delete()
+    return len(waiting)
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What the operator looks at before sending; `seen` names exactly this."""
+
+    mails: tuple[OutreachMail, ...]
+    composed: Composed
+    workday: datetime
+    seen: str
+
+
+def offer(mails: Sequence[OutreachMail], sender: SenderDetails | None, now: datetime) -> Offer:
+    composed = compose(mails[0].subject, mails[0].message, sender)
+    workday = departure.next_workday(now)
+    shown = (
+        *((mail.pk, mail.revision) for mail in mails),
+        composed.html,
+        workday.isoformat(),
+    )
+    return Offer(tuple(mails), composed, workday, hashlib.sha256(repr(shown).encode()).hexdigest())
+
+
+def places_left(moment: datetime) -> int:
+    start = departure.day_start(moment)
+    taken = OutreachMail.objects.filter(
+        copy_of=None,
+        status__in=COMMITTED,
+        planned_at__gte=start,
+        planned_at__lt=start + timedelta(days=1),
+    ).count()
+    return max(DAILY_MAILS - taken, 0)
+
+
+def _sender_for_sending() -> SenderDetails:
+    sender = SenderDetails.objects.filter(pk=1).first()
+    if sender is None:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("Complete the sender's details first."), status=409
+        )
+    if not mailbox.connected():
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("The mailbox is not connected. Emails are prepared but not sent."),
+            status=409,
+        )
+    return sender
+
+
+def _refuse_ended_day(sender: SenderDetails, planned_at: datetime) -> None:
+    if day_ended(sender, planned_at):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Google accepts no more emails from this mailbox today. Choose the next workday."),
+        )
+
+
+def _plan(
+    mail: OutreachMail, composed: Composed, sender: SenderDetails, planned_at: datetime
+) -> None:
+    mail.sender_name, mail.text, mail.html = sender.name, composed.text, composed.html
+    mail.status, mail.held_back, mail.planned_at = OutreachStatus.PLANNED, "", planned_at
+
+
+@transaction.atomic
+def plan_mails(
+    access: Platform, submission: uuid.UUID, seen: str, when: When
+) -> list[OutreachMail]:
+    """Every draft of the form, or none; an empty list when they were sent before."""
+    operator = _operator(access)
+    lock_day()
+    waiting = list(drafts(submission).select_for_update())
+    if not waiting:
+        return []
+    sender = _sender_for_sending()
+    now = timezone.now()
+    looked_at = offer(waiting, sender, now)
+    if looked_at.seen != seen:
+        raise ConflictError(
+            ErrorCode.CONFLICT, _("The email changed after you opened this page. Look at it again.")
+        )
+    if when == When.SOON:
+        planned_at = departure.soon(now)
+        _refuse_ended_day(sender, planned_at)
+    else:
+        planned_at = looked_at.workday
+    for mail in waiting:
+        if refused(mail.address):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("%(address)s does not want our emails.") % {"address": mail.address},
+            )
+    left = places_left(planned_at)
+    if len(waiting) > left:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("At most %(limit)s emails leave on one day; %(left)s places are left on this one.")
+            % {"limit": DAILY_MAILS, "left": left},
+        )
+    for mail in waiting:
+        _plan(mail, looked_at.composed, sender, planned_at)
+        mail.save()
+        _log(operator, mail, CHANGE, f"Planned for {planned_at.isoformat()}.")
+    return waiting
+
+
+@transaction.atomic
+def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMail | None:
+    """The mail as it is, to the operator's own address; its refusal link stays dead."""
+    operator = _operator(access)
+    waiting = list(drafts(submission).select_for_update())
+    if not waiting:
+        return None
+    sender = _sender_for_sending()
+    now = timezone.now()
+    looked_at = offer(waiting, sender, now)
+    if looked_at.seen != seen:
+        raise ConflictError(
+            ErrorCode.CONFLICT, _("The email changed after you opened this page. Look at it again.")
+        )
+    if not operator.email:
+        raise DomainError(ErrorCode.INVALID_REQUEST, _("Your account has no email address."))
+    planned_at = departure.after_the_morning(now)
+    _refuse_ended_day(sender, planned_at)
+    original = waiting[0]
+    if open_copy := OutreachMail.objects.filter(
+        copy_of=original, status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING)
+    ).first():
+        return open_copy
+    copy = OutreachMail(
+        kind=original.kind,
+        submission=submission,
+        copy_of=original,
+        firm_name=original.firm_name,
+        recipient_name=original.recipient_name,
+        address=operator.email.lower(),
+        subject=original.subject,
+        message=original.message,
+        author=operator,
+        created_at=now,
+    )
+    _plan(copy, looked_at.composed, sender, planned_at)
+    copy.save()
+    _log(operator, copy, ADDITION, "Sent a copy to the operator.")
+    return copy
+
+
+@transaction.atomic
+def stop(access: Platform, mail_ids: Collection[int]) -> tuple[list[OutreachMail], int]:
+    """The mails it stopped, and how many were too late. The mail server is reached only after
+    the transmit marker, and the row lock lets either this or the marker come first."""
+    operator = _operator(access)
+    lock_day()
+    stopped, late = [], 0
+    for mail in OutreachMail.objects.select_for_update().filter(pk__in=mail_ids).order_by("pk"):
+        if mail.status == OutreachStatus.PLANNED or (
+            mail.status == OutreachStatus.SENDING and mail.transmit_started_at is None
+        ):
+            return_to_draft(mail, HeldBack.STOPPED)
+            _log(operator, mail, CHANGE, "Stopped.")
+            stopped.append(mail)
+        elif mail.status != OutreachStatus.DRAFT:
+            late += 1
+    return stopped, late
+
+
+@transaction.atomic
+def record_outcome(
+    access: Platform, mail_id: int, outcome: OutreachOutcome | None, note: str
+) -> None:
+    operator = _operator(access)
+    mail = OutreachMail.objects.select_for_update().get(
+        pk=mail_id, copy_of=None, status__in=TRANSMITTED
+    )
+    mail.outcome, mail.note = outcome or "", note
+    mail.save(update_fields=["outcome", "note"])
+    if outcome == OutreachOutcome.NO_MORE_MAIL:
+        record_mail_refusal(mail, RefusalSource.TOLD, timezone.now(), recorded_by=operator.pk)
+    _log(operator, mail, CHANGE, "Recorded the outcome.")
+
+
+@dataclass(frozen=True)
+class Signature:
+    name: str
+    phone: str
+    address: str
+    registration_number: str = ""
+
+
+@transaction.atomic
+def save_sender(access: Platform, signature: Signature) -> None:
+    operator = _operator(access)
+    sender, _created = SenderDetails.objects.update_or_create(
+        pk=1,
+        defaults={
+            "name": signature.name,
+            "phone": signature.phone,
+            "address": signature.address,
+            "registration_number": signature.registration_number,
+            "updated_by": operator,
+            "updated_at": timezone.now(),
+        },
+    )
+    _log(operator, sender, CHANGE, "Changed the sender's details.")
+
+
+@transaction.atomic
+def record_iys_registration(access: Platform) -> None:
+    operator = _operator(access)
+    sender = SenderDetails.objects.select_for_update().filter(pk=1).first()
+    if sender is None:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("Complete the sender's details first."), status=409
+        )
+    if sender.iys_registered_on is None:
+        sender.iys_registered_on = departure.local(timezone.now()).date()
+        sender.save(update_fields=["iys_registered_on"])
+        _log(operator, sender, CHANGE, "Registered with the consent register.")

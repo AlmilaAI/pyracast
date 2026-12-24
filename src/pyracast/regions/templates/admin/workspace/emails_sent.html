@@ -1,0 +1,9 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
+{% block content %}<section class="panel">
+  {% include "admin/workspace/email_rows.html" with rows=sent %}
+  {% include "admin/workspace/email_pager.html" %}
+</section>{% endblock %}
