@@ -52,7 +52,7 @@ def test_every_compose_service_runs_an_image_the_release_names() -> None:
     ("script", "before", "after"),
     [
         ("scan-images.sh", "", ""),
-        ("smoke.sh", "", ""),
+        ("smoke.sh", "", " service|recovery"),
         ("install-release.sh", "SHA ", " BUNDLE MIGRATION_JSON"),
     ],
 )

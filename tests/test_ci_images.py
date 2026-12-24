@@ -82,7 +82,7 @@ esac
     assert [value for verb, value in calls if verb == "sleep"] == waits
     assert sum(verb == "pull" for verb, _ in calls) == pulls
     obtained = present or failures < 5
-    assert [verb for verb, _ in calls].count("run") == int(obtained)
+    assert [verb for verb, _ in calls].count("run") == len(ci_images.IMAGES) * int(obtained)
     assert outcome.returncode == (3 if obtained else 1)
     assert ("TLS handshake timeout" in outcome.stderr) == (pulls > 0 and failures > 0)
 
