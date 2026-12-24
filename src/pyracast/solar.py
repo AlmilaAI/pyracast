@@ -73,13 +73,10 @@ def summarize_daylight(
     start: datetime,
     end: datetime,
     energy_windows: TimeWindows,
-    unit: Literal["mwh", "kwh_m2"],
-    input_windows: Iterable[tuple[datetime, datetime]] | None = None,
 ) -> dict[str, object]:
     """Integrate validated native means, retaining complete daylight boundary intervals."""
     coverage = valid_coverage = energy_coverage = timedelta()
     energy = 0.0
-    scale = 3600 if unit == "mwh" else 3_600_000
     start, end = start.astimezone(UTC), end.astimezone(UTC)
     for begin, stop, value in intervals:
         begin, stop = max(start, begin.astimezone(UTC)), min(end, stop.astimezone(UTC))
@@ -94,7 +91,7 @@ def summarize_daylight(
             if begin < right and stop > left:
                 covered = min(stop, right) - max(begin, left)
                 energy_coverage += covered
-                energy += value * (covered.total_seconds() / scale)
+                energy += value * (covered.total_seconds() / 3600)
     duration = sum((right - left for left, right in daylight.windows), timedelta())
     energy_duration = sum(
         (
@@ -107,7 +104,7 @@ def summarize_daylight(
     complete = timedelta() < duration == valid_coverage and energy_coverage == energy_duration
     if not isfinite(energy):
         raise ValueError("Daylight energy must be finite")
-    result: dict[str, object] = {
+    return {
         "policy": DAYLIGHT_POLICY,
         "energy_scope": "whole_native_intervals",
         "status": daylight.status,
@@ -122,20 +119,9 @@ def summarize_daylight(
         "valid_coverage_seconds": valid_coverage.total_seconds(),
         "coverage_fraction": valid_coverage / duration if duration else None,
         "complete": complete,
-        f"energy_{unit}": energy if complete else None,
-        f"partial_energy_{unit}": energy,
+        "energy_mwh": energy if complete else None,
+        "partial_energy_mwh": energy,
     }
-    if input_windows is not None:
-        input_coverage = sum(
-            (
-                _daylight_overlap(daylight, max(start, begin), min(end, stop))
-                for begin, stop in daylight_energy_windows(daylight, input_windows)
-            ),
-            timedelta(),
-        )
-        result["input_coverage_seconds"] = input_coverage.total_seconds()
-        result["input_coverage_fraction"] = input_coverage / duration if duration else None
-    return result
 
 
 def daylight_window(day: date, timezone: str, latitude: float, longitude: float) -> Daylight:

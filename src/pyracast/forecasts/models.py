@@ -55,12 +55,6 @@ class SnapshotSourceKind(models.TextChoices):
     ESTIMATED_ACTUALS = "estimated_actuals", "Estimated actuals"
 
 
-class CollectionInactiveReason(models.TextChoices):
-    NOT_APPROVED = "not_approved", "Not approved"
-    NOT_VALIDATED = "not_validated", "Not validated"
-    BINDING_NOT_CURRENT = "binding_not_current", "Binding not current"
-
-
 class CollectionJobError(models.TextChoices):
     HISTORY_WINDOW_CLOSED = "history_window_closed", gettext_lazy("History window closed")
     ATTEMPTS_EXHAUSTED = "attempts_exhausted", gettext_lazy("Attempts exhausted")
