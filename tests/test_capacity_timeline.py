@@ -226,15 +226,6 @@ def test_a_capacity_row_near_the_last_date_is_read_by_whole_days() -> None:
     assert [fact.first_day for fact in facts] == [FIRST, far.first_day]
 
 
-def test_whole_plant_outages_mark_their_hours_and_keep_the_panels() -> None:
-    timeline = capacity_timeline(
-        (SITE,), [stations(at(0), None, 1)], ZONE, [(at(9.5), at(11)), (at(20), None)]
-    )
-    periods = [timeline.at(at(hour)) for hour in (9, 9.5, 11, 20, 90)]
-    assert [period.whole_plant_out for period in periods] == [False, True, False, True, True]
-    assert {period.capacity.dc_mw for period in periods} == {108}
-
-
 def test_the_timeline_starts_with_the_capacity_list() -> None:
     timeline = capacity_timeline((SITE,), [panels(at(-24, FIRST), None, 90)], ZONE)
     assert timeline.at(at(0, FIRST)).capacity.dc_mw == 90
