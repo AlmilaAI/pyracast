@@ -132,9 +132,6 @@ def neutral_plant(
     system.region.longitude = 35.0
     system.region.save(update_fields=("latitude", "longitude"))
     system.region.refresh_from_db()
-    system.binding.latitude = 39.0
-    system.binding.longitude = 35.0
-    system.binding.save(update_fields=("latitude", "longitude"))
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         latitude=system.region.latitude,

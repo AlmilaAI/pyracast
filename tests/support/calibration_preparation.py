@@ -8,13 +8,13 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.solar import daylight_window
-from tests.support.domain import System
+from tests.support.domain import ProviderSystem
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_files import enter_observations
 
 
 def add_days(
-    system: System,
+    system: ProviderSystem,
     plant: Plant,
     first: int,
     count: int,

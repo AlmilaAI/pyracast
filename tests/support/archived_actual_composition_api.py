@@ -2,14 +2,14 @@ from datetime import date, timedelta
 
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
-from tests.support.domain import System
+from tests.support.domain import ProviderSystem
 from tests.support.plant_operations import half_hours, snapshot_for
 
 DAY = date(2026, 11, 8)
 
 
 def acquired_actuals(
-    system: System, first_hour: int, last_hour: int, power_kw: float
+    system: ProviderSystem, first_hour: int, last_hour: int, power_kw: float
 ) -> ForecastSnapshot:
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     acquired = start + timedelta(hours=last_hour, minutes=5)

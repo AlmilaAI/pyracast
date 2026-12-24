@@ -14,7 +14,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.plant_operations import ready_run
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_files import enter_observations
@@ -48,7 +48,7 @@ def declare_native_sources(run: CalibrationRun) -> None:
     )
 
 
-def evaluated_run(system: System, plant: Plant) -> CalibrationRun:
+def evaluated_run(system: ProviderSystem, plant: Plant) -> CalibrationRun:
     run = ready_run(system, plant)
     run.window_start, run.window_end = date(2026, 10, 9), date(2026, 11, 7)
     run.assessment = "evaluated"
@@ -75,7 +75,7 @@ def promote(plant_id: int, run: CalibrationRun) -> bool:
         return promote_automatic_calibration(plant, run, NOW)
 
 
-def import_fit_history(system: System, plant: Plant) -> None:
+def import_fit_history(system: ProviderSystem, plant: Plant) -> None:
     """Thirty days of hourly production with their actuals; the import requests the run."""
     rows: list[ObservationInput] = []
     for offset in range(30):

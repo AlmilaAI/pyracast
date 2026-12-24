@@ -16,7 +16,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayStatus, Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
@@ -237,7 +236,6 @@ def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
 def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     system.member.email = "forecast@example.com"
     system.member.save(update_fields=("email",))
     EmailAddress.objects.create(
