@@ -20,6 +20,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.security import CONSOLE_PROOF
 from pyracast.forecasts.models import CollectionJob
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts import retrospective as retrospective_reads
@@ -1077,7 +1078,7 @@ def test_preview_counts_the_work_that_start_records(monkeypatch: pytest.MonkeyPa
     assert list(RetrospectiveRequest.objects.values_list("pk", flat=True)) == [prior.pk]
     request = start(system, facts, previous, DAY)
     assert request.units.filter(outcome="").count() == 1
-    monkeypatch.setattr(time, "time", lambda: sign_in + 3601)
+    monkeypatch.setattr(time, "time", lambda: sign_in + CONSOLE_PROOF.seconds())
     assert client.get(url, selection).status_code == 403
 
 

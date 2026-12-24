@@ -41,11 +41,8 @@ from tests.support.step_up import call, with_proof
 
 pytestmark = pytest.mark.django_db
 CONFIRMATION = "admin/workspace/confirm.html"
-# Sign-out, confirm/ and the support entry check their own proof; passkey removal answers with
-# its own page (test_operator_passkeys.py pins which passkey it then asks for).
-UNGUARDED = {"logout", "workspace_confirm", "workspace_support_open"}
-REMOVAL = "workspace_passkey_removal"
-REMOVAL_PAGE = "admin/workspace/passkey_removal.html"
+# Sign-out needs no proof and confirm/ takes one.
+UNGUARDED = {"logout", "workspace_confirm"}
 REDIRECTS = {"login"}
 SAMPLES = {"app_label": "regions", "url": "unknown/"}
 SESSION_TABLES = ('"django_session"', '"usersessions_usersession"')
@@ -88,7 +85,7 @@ def writes(queries: CaptureQueriesContext) -> list[str]:
 
 
 def test_the_routes_that_need_no_confirmation_are_console_routes() -> None:
-    assert {name for _route, name in ROUTES} >= UNGUARDED | REDIRECTS | {REMOVAL}
+    assert {name for _route, name in ROUTES} >= UNGUARDED | REDIRECTS
 
 
 def stale_admin(evidence: str) -> tuple[Client, User]:
@@ -100,22 +97,14 @@ def stale_admin(evidence: str) -> tuple[Client, User]:
 def test_a_console_write_with_an_expired_proof_is_refused_and_stores_nothing(
     route: str, name: str, evidence: str
 ) -> None:
-    client, user = stale_admin(evidence)
+    client, _ = stale_admin(evidence)
     address = concrete(route)
-    if name == REMOVAL:
-        keys = [PasskeyDevice().seed(user, label) for label in ("Computer", "Phone")]
-        address = reverse(f"admin:{REMOVAL}", args=[keys[0].pk])
     client.get("/admin/")
 
     with CaptureQueriesContext(connection) as queries:
         response = client.post(address, {"action": "approve", "language": "tr"})
 
-    if name == REMOVAL:
-        assert response.status_code == 403
-        assert REMOVAL_PAGE in {template.name for template in response.templates}
-        assert writes(queries) == []
-        assert Authenticator.objects.filter(pk__in=[key.pk for key in keys]).count() == 2
-    elif name in REDIRECTS:
+    if name in REDIRECTS:
         assert response.status_code == 302
         assert writes(queries) == []
     elif name in UNGUARDED:
