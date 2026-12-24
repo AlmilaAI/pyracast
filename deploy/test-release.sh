@@ -298,7 +298,7 @@ case "$MODE:$*" in
   killed-promoted-recovery-fails:*' up --detach --wait --wait-timeout 180 postgres rabbitmq') exit 1 ;;
   recovered:*' run --rm --no-deps migrate') if [[ $RUN == 1 ]]; then exit 43; fi ;;
   recovered:*'current/deploy/compose.yaml up -d --wait --wait-timeout 180') if [[ $RUN == 2 ]]; then exit 57; fi ;;
-  health:*'releases/'*' up -d --wait --wait-timeout 180') exit 44 ;;
+  health:*'releases/'*' up -d --wait --wait-timeout 180 --scale background=0') exit 44 ;;
   cancelled:*' run --rm --no-deps migrate')
     touch /migration-entered
     for _ in $(seq 1 300); do
@@ -327,7 +327,7 @@ case "$*" in
     cp "$PREVIOUS_SECRETS/runtime.env" /resumed-with
     touch /app-running
     ;;
-  *' up -d --wait --wait-timeout 180') connects "$RELEASE_SECRETS"; touch /app-running ;;
+  *' up -d --wait --wait-timeout 180 --scale background=0') connects "$RELEASE_SECRETS"; touch /app-running ;;
   *' run --rm --no-deps api python -c import django'*) connects "$RELEASE_SECRETS" ;;
   *' config --format json') printf '{"services": {"postgres": {"image": "postgres@sha256:fixture"}}}\n' ;;
   *' config --format json --no-env-resolution')
@@ -1362,7 +1362,7 @@ PY
             if [[ $MODE =~ ^(health|tls|response)$ ]]; then
               session_names postgres/fixture-prerelease-1.dump unproven
               served=$(grep -n "^python3 $new_release/deploy/release_record.py /etc/pyracast/host.json serving$" /calls | cut -d: -f1)
-              started=$(grep -n "$new_release/deploy/compose.yaml up -d --wait --wait-timeout 180$" /calls | head -n 1 | cut -d: -f1)
+              started=$(grep -n "$new_release/deploy/compose.yaml up -d --wait --wait-timeout 180 --scale background=0$" /calls | head -n 1 | cut -d: -f1)
               [[ -n $served && -n $started && $served -lt $started ]]
             else
               session_names postgres/fixture-prerelease-1.dump quiet
@@ -1565,7 +1565,8 @@ PY
           / run --rm --no-deps migrate$/ { if (!broker) exit 1; migration=NR }
           / migrate pyracast migrate --check$/ { if (!migration) exit 1; checked=NR }
           /^curl / { if (!reconverged) exit 1; ready=NR }
-          /^systemctl enable --now / { if (!ready) exit 1; installed=NR }
+          / up -d --no-deps --wait --wait-timeout 180 background$/ { if (!ready) exit 1; background=NR }
+          /^systemctl enable --now / { if (!background) exit 1; installed=NR }
           /^systemctl start pyracast.service$/ { if (!installed || !finished) exit 1 }
           END { if (!reset || !postgres || !switched || !backup || !broker || !migration || !ready || !installed || !reconverged) exit 1 }
         ' /calls

@@ -1194,7 +1194,9 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     assert script.index(guard) < script.index(migrate)
     assert script.count("release_record.py") == 7
     serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving'
-    start = script.index('"${compose[@]}" up -d --wait --wait-timeout 180\nready\n')
+    start = script.index(
+        '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0\nready\n'
+    )
     assert script.index(migrate) < script.index(serving, script.index(migrate)) < start
     assert script.count(host.PRERELEASE_RECORD) == 2
     assert (
@@ -1248,6 +1250,16 @@ def test_a_successful_release_ends_the_maintenance_session_without_risking_the_r
     assert path.index(install) < path.index("finish_maintenance")
     assert path.index("promoted=1") < path.index("finish_maintenance")
     assert path.index("finish_maintenance") < path.index('echo "Release $revision is healthy."')
+
+
+def test_background_starts_only_once_the_host_recovers_with_a_release_that_knows_it() -> None:
+    script = installer()
+    beside_the_previous = script.index("--scale background=0\n")
+    current = script.index("mv -Tf /opt/pyracast/current.next /opt/pyracast/current\n")
+    alone = script.index("up -d --no-deps --wait --wait-timeout 180 background\n")
+
+    assert beside_the_previous < current < script.index("promoted=1\n") < alone
+    assert alone < script.rindex("finish_maintenance\n")
 
 
 def test_every_printed_recovery_reads_the_maintenance_session() -> None:

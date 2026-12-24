@@ -348,7 +348,9 @@ rm -f "$secrets/migration.env"
 if (( recorded == 1 )); then
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
 fi
-"${compose[@]}" up -d --wait --wait-timeout 180
+# Until this release is current, the host recovers with the previous one, which may not know
+# `background` and would leave it running.
+"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0
 ready
 if (( gated == 0 )); then edge_answers; fi
 # A mail failure must not undo a healthy release; the warning reaches the release log.
@@ -359,6 +361,7 @@ ln -sfn "$release" /opt/pyracast/current.next
 mv -Tf /opt/pyracast/current.next /opt/pyracast/current
 sync -f /opt/pyracast
 promoted=1
+"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background
 # The marker keeps the old units from starting until the new ones match the promoted scripts.
 bash "$release/deploy/install-units.sh" install "$release"
 finish_maintenance
