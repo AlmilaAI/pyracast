@@ -19,17 +19,12 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import assert_scale_invariant
-from tests.support.domain import (
-    System,
-    declared_start,
-    make_system,
-    plant_today,
-    with_provider_site,
-)
+from tests.support.domain import System, declared_start, make_system, plant_today
 from tests.support.errors import raises_code
 from tests.support.ob4 import SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
-from tests.support.plant_operations import make_plant, make_provider_plant
+from tests.support.plant_operations import make_plant
+from tests.support.provider_rows import make_plant_with_provider_rows, with_provider_rows
 from tests.support.sites import submit_site
 from tests.support.trash_operations import provider_sibling_plant, sibling
 
@@ -76,7 +71,7 @@ def test_an_approved_plant_remains_editable_with_a_disabled_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     system.account.enabled = False
     system.account.save(update_fields=("enabled",))
     revised = revise_plant(
@@ -213,7 +208,7 @@ def test_a_rejected_location_without_a_plant_records_the_setup_for_its_resubmiss
 def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_the_plants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_provider_plant(monkeypatch)
+    system, _ = make_plant_with_provider_rows(monkeypatch)
     added = 0
 
     def seed(count: int) -> None:
@@ -292,11 +287,7 @@ def _region_in(system: System, state: str, *, with_plant: bool) -> Region:
             PlantParameters(production_start=plant_today(), name="Plant"),
             Values(5, 5),
         )
-    if state == "connection_stopped":
-        account = with_provider_site(system).account
-        account.credential_revision += 1
-        account.save(update_fields=("credential_revision",))
-    elif state in {"suspended", "rejected"}:
+    if state in {"suspended", "rejected"}:
         decision = "suspend" if state == "suspended" else "reject"
         decide_review(system.admin, system.region.pk, decision, reason="Decided.")
     return system.region

@@ -674,7 +674,7 @@ def test_an_older_day_with_a_manual_mapping_today_shows_progress_only_if_it_can_
         if reason == OfficialScheduleDiscoveryError.UNMATCHED:
             assert decide_review(system.admin, plant.region_id, "suspend", reason="Supersede")
             supersede_official_schedule_job(sup_job, now=NOW, competing=(), expect_next=None)
-            approve_region(system.admin, plant.region_id, None, NOW, verified_market_code=False)
+            approve_region(system.admin, plant.region_id, NOW, verified_market_code=False)
         else:
             supersede_official_schedule_job(sup_job, now=NOW, competing=(), expect_next=None)
     client, _ = verified_admin()

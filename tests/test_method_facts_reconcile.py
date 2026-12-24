@@ -20,12 +20,9 @@ from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import (
-    CollectionJob,
-    CollectionJobStatus,
     DispatcherPhase,
     DispatcherStatus,
 )
-from pyracast.forecasts.validation import validate_binding
 from pyracast.hosted_weather.models import (
     HostedRun,
     WeatherFeed,
@@ -96,7 +93,7 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.delivery_health import answering_broker
-from tests.support.domain import FakeAdapter, System, make_system, provider_key, with_provider_site
+from tests.support.domain import System, make_system
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_facts import CELL_A, QUIET_NOW, START, make_site, seed_run
 from tests.support.method_issues import capacity_of
@@ -112,7 +109,7 @@ CELL_B = (39.9334, 32.8597)
 
 @pytest.fixture(autouse=True)
 def paid_weather(settings: LazySettings) -> None:
-    settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-only-WEATHER"
 
 
 def _actors() -> dict[str, Actor[[int], None]]:
@@ -169,7 +166,7 @@ def _move_and_reapprove(
         longitude=longitude,
     )
     approve_location_change(admin, change.pk, expected_revision=region.revision)
-    approve_region(admin, region.pk, None, at, verified_market_code=False)
+    approve_region(admin, region.pk, at, verified_market_code=False)
     region.refresh_from_db()
 
 
@@ -1208,10 +1205,10 @@ def test_reapproval_and_restore_keep_the_original_approval_day(
     monkeypatch.setattr(timezone, "now", lambda: now)
     member, admin, tenant, region, plant = make_site(approved=False, first_day=PRODUCTION)
     now = APPROVAL
-    approve_region(admin, region.pk, None, now, verified_market_code=False)
+    approve_region(admin, region.pk, now, verified_market_code=False)
     now += 3 * DAY
     assert decide_review(admin, region.pk, "suspend", reason="Check equipment")
-    approve_region(admin, region.pk, None, now, verified_market_code=False)
+    approve_region(admin, region.pk, now, verified_market_code=False)
     now += 2 * DAY
     trash_region(WorkspaceMember(member), tenant.pk, region.pk)
     restore_region(WorkspaceMember(member), tenant.pk, region.pk)
@@ -1343,7 +1340,7 @@ def test_training_starts_at_private_midnight_and_preserves_missing_weather(
     monkeypatch.setattr(timezone, "now", lambda: now)
     system = make_system()
     plant = _register_tracker(system)
-    approve_region(system.admin, system.region.pk, None, now, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, now, verified_market_code=False)
     plant.refresh_from_db()
     now += 4 * DAY
     _archive(plant, now)
@@ -1462,34 +1459,17 @@ def test_ready_weather_alone_cannot_qualify_an_undeclared_array_direction(
     assert operator.reconcile_method_facts(QUIET_NOW) == []
 
 
-def test_same_cell_move_requires_fresh_facts_while_rebinding_keeps_them(
+def test_same_cell_move_requires_fresh_facts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.hosted_weather.models import WeatherPurchaseAttempt
-    from pyracast.regions.operations import configure_binding
     from tests.support.method_issues import enroll, neutral_plant
 
-    plain, plant = neutral_plant(monkeypatch)
-    system = with_provider_site(plain)
+    system, plant = neutral_plant(monkeypatch)
     member, admin, tenant, region = system.member, system.admin, system.tenant, system.region
     facts = enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
     seed_run(39, 35)
-    binding = configure_binding(
-        admin,
-        region.pk,
-        provider_account_id=system.account.pk,
-        site_id="new",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    validate_binding(admin, binding.pk, FakeAdapter(), QUIET_NOW - HOUR)
-    approve_region(admin, region.pk, binding.pk, QUIET_NOW, verified_market_code=False)
-    CollectionJob.objects.filter(binding__region=region).update(
-        status=CollectionJobStatus.SUCCEEDED
-    )
-    region.refresh_from_db()
-    plant.refresh_from_db()
     assert (
         proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID).current_facts
         == facts

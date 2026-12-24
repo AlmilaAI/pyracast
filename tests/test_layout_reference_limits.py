@@ -6,7 +6,7 @@ import pytest
 from pyracast.epias import EpiasCall, EpiasError
 from pyracast.metering import plausibility
 from pyracast.plants.capacity import Row
-from tests.support.plant_operations import make_provider_plant
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -14,7 +14,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_plausibility_ceiling_falls_back_on_zero_export(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, plant = make_provider_plant(monkeypatch)
+    _, plant = make_plant(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
     monkeypatch.setattr(

@@ -1,4 +1,3 @@
-import json
 from datetime import timedelta
 from typing import Any, cast
 from uuid import uuid4
@@ -6,7 +5,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
 from django.urls import reverse
 from django.utils import timezone
@@ -22,10 +20,7 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceRole,
 )
-from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.epias import EpiasClient
-from pyracast.forecasts.models import HistoricalReferenceImport, RequestAttempt
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.market_priority import DIRECTORY
 from pyracast.metering.models import (
@@ -40,7 +35,6 @@ from pyracast.metering.models import (
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.notifications.models import NotificationSettings
 from pyracast.plants.models import Plant
-from pyracast.providers import SolcastProvider
 from pyracast.regions.models import (
     LocationChangeStatus,
     Region,
@@ -49,15 +43,12 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_setup import (
-    admin_system,
     form_fields,
     review_fields,
-    setup_input,
     submitted_plant,
 )
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, FakeAdapter, ProviderSystem
-from tests.support.historical_reference_import import system_for_import
+from tests.support.domain import NOW, make_system
 from tests.support.market_directory import check_proposal
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.metering_settlement import link_settlement
@@ -98,55 +89,19 @@ def test_starting_a_past_day_calculation_stores_it_and_returns_to_the_page(
     assert response["Location"] == f"{url}?request={saved.pk}"
 
 
-def binding_action(system: ProviderSystem, action: str, **changes: object) -> dict[str, object]:
-    return {
-        "action": action,
-        "expected_revision": system.region.revision,
-        "binding_id": system.binding.pk,
-        "credential_revision": system.account.credential_revision,
-        **review_fields(system),
-        **changes,
-    }
-
-
-def validated(system: ProviderSystem) -> ProviderSystem:
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
-    return system
-
-
-def test_configuring_a_plant_saves_its_provider_setup_and_returns_to_the_plant() -> None:
-    system = admin_system()
-    client, _ = verified_admin()
-
-    response = client.post(plant_url(system.region), setup_input(system, site_id="moved-site"))
-
-    assert (response.status_code, response["Location"]) == (302, plant_url(system.region))
-    system.region.refresh_from_db()
-    current = SiteBinding.objects.get(region=system.region, region_revision=system.region.revision)
-    assert current.site_id == "moved-site"
-
-
-def test_validating_a_plant_spends_one_request_and_returns_to_the_plant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = admin_system()
-    monkeypatch.setattr(SolcastProvider, "validate", lambda self, binding: None)
-    client, _ = verified_admin()
-
-    response = client.post(plant_url(system.region), binding_action(system, "validate"))
-
-    assert (response.status_code, response["Location"]) == (302, plant_url(system.region))
-    assert RequestAttempt.objects.get().outcome == "succeeded"
-    system.binding.refresh_from_db()
-    assert system.binding.validated_at is not None
-
-
 def test_approving_a_plant_records_the_approval_and_returns_to_the_plant() -> None:
-    system = validated(admin_system())
+    system = make_system()
     submitted_plant(system)
     client, _ = verified_admin()
 
-    response = client.post(plant_url(system.region), binding_action(system, "approve"))
+    response = client.post(
+        plant_url(system.region),
+        {
+            "action": "approve",
+            "expected_revision": system.region.revision,
+            **review_fields(system),
+        },
+    )
 
     assert (response.status_code, response["Location"]) == (
         302,
@@ -154,26 +109,6 @@ def test_approving_a_plant_records_the_approval_and_returns_to_the_plant() -> No
     )
     system.region.refresh_from_db()
     assert system.region.status == RegionStatus.APPROVED
-
-
-def test_clearing_a_provider_delay_removes_it_and_returns_to_the_account() -> None:
-    system = admin_system()
-    blocked_until = timezone.now() + timedelta(hours=2)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(request_blocked_until=blocked_until)
-    client, _ = verified_admin()
-    account_url = reverse("admin:workspace_provider_account", args=(system.account.pk,))
-
-    response = client.post(
-        f"{account_url}delay/",
-        {
-            "expected_revision": system.account.credential_revision,
-            "expected_blocked_until": blocked_until.isoformat(),
-            "provider_recovered": "on",
-        },
-    )
-
-    assert (response.status_code, response["Location"]) == (302, account_url)
-    assert ProviderAccount.objects.get(pk=system.account.pk).request_blocked_until is None
 
 
 def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_the_plant(
@@ -330,7 +265,7 @@ def decision(region: Region, action: str, **changes: object) -> dict[str, object
 def test_a_review_decision_changes_the_status_and_returns_to_the_plant(
     monkeypatch: pytest.MonkeyPatch, approved: bool, action: str, status: str
 ) -> None:
-    system = make_plant(monkeypatch)[0] if approved else admin_system()
+    system = make_plant(monkeypatch)[0] if approved else make_system()
     system.region.refresh_from_db()
     client, _ = verified_admin()
 
@@ -393,7 +328,7 @@ def site_fields(**changes: object) -> dict[str, object]:
 
 
 def test_editing_plant_details_saves_them_and_returns_to_the_plant() -> None:
-    system = admin_system()
+    system = make_system()
     plant = submitted_plant(system)
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant_details", args=(system.region.pk,))
@@ -411,40 +346,6 @@ def test_editing_plant_details_saves_them_and_returns_to_the_plant() -> None:
     assert (response.status_code, response["Location"]) == (302, plant_url(system.region))
     plant.refresh_from_db()
     assert plant.name == "Renamed plant"
-
-
-def history_file() -> SimpleUploadedFile:
-    rows = [{"period_end": "2026-11-07T23:00:00+02:00", "period": "PT30M", "pv_power_rooftop": 0.5}]
-    return SimpleUploadedFile(
-        "history.json",
-        json.dumps({"estimated_actuals": rows}).encode(),
-        content_type="application/json",
-    )
-
-
-def test_a_historical_preview_stores_nothing_and_its_save_returns_to_the_import(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = system_for_import(monkeypatch)
-    Plant.objects.create(region=system.region, name="Reference plant")
-    client, _ = verified_admin()
-    url = reverse("admin:workspace_historical_import", args=(system.region.pk,))
-
-    preview = client.post(url, {"action": "preview", "file": history_file()})
-    assert preview.status_code == 200
-    assert not HistoricalReferenceImport.objects.exists()
-
-    saved = client.post(
-        url,
-        {
-            "action": "save",
-            "file": history_file(),
-            "preview_token": preview.context["preview_token"],
-            "settings_confirmed": "on",
-        },
-    )
-    assert (saved.status_code, saved["Location"]) == (302, url)
-    assert HistoricalReferenceImport.objects.count() == 1
 
 
 def test_saving_settings_stores_the_limit_and_returns_to_settings() -> None:

@@ -4,14 +4,10 @@ from types import SimpleNamespace
 import pytest
 
 from pyracast.forecasts.models import (
-    CollectionJob,
     DispatcherPhase,
     DispatcherStatus,
-    ForecastResult,
-    ForecastSnapshot,
 )
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
-from tests.support.domain import ProviderSystem
 from tests.support.method_issues import capacity_of
 
 NOW = datetime(2026, 11, 12, 13, tzinfo=UTC)
@@ -41,23 +37,6 @@ def weather_issue(plant: Plant, facts: PlantMethodFacts, at: datetime) -> Method
         status="too_few_members",
         inputs={"provider_outcomes": {}},
     )
-
-
-def recent_forecast(system: ProviderSystem, at: datetime = NOW) -> ForecastSnapshot:
-    job = CollectionJob.objects.get(binding=system.binding)
-    job.status = "succeeded"
-    job.save(update_fields=("status",))
-    snapshot = ForecastSnapshot.objects.create(
-        job=job,
-        binding=system.binding,
-        raw_payload={},
-        normalized_intervals=[],
-        source_kind="forecast",
-        collected_at=at,
-        available_at=at,
-    )
-    ForecastResult.objects.create(snapshot=snapshot, payload={}, published_at=at)
-    return snapshot
 
 
 class _EmptyQueues:

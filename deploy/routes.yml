@@ -23,7 +23,7 @@ http:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && (Path(`/admin`) || PathPrefix(`/admin/`))'
       entryPoints: [websecure, local]
       priority: 100
-      middlewares: [security, client-rate, client-in-flight, admin-body-limit, maintenance-api, compression]
+      middlewares: [security, client-rate, client-in-flight, api-body-limit, maintenance-api, compression]
       service: backend
     backend:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && (PathPrefix(`/static/`) || PathPrefix(`/health/`))'
@@ -86,7 +86,7 @@ http:
       errors: {status: ["502"], statusRewrites: {"502": 503}, service: maintenance, query: /api}
     maintenance-page:
       errors: {status: ["502"], statusRewrites: {"502": 503}, service: maintenance, query: /page}
-    # The API limit is Django's DATA_UPLOAD_MAX_MEMORY_SIZE; admin uploads reach 7 MiB.
+    # The API limit, also of the console, is Django's DATA_UPLOAD_MAX_MEMORY_SIZE.
     production-import-body-limit:
       buffering:
         maxRequestBodyBytes: 8388608
@@ -94,10 +94,6 @@ http:
     api-body-limit:
       buffering:
         maxRequestBodyBytes: 2621440
-        memRequestBodyBytes: 1048576
-    admin-body-limit:
-      buffering:
-        maxRequestBodyBytes: 8388608
         memRequestBodyBytes: 1048576
     page-body-limit:
       buffering:

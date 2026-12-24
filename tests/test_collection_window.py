@@ -1,10 +1,9 @@
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from pyracast.collection_window import nightly_window
-from pyracast.forecasts.timing import ForecastTiming, next_forecast_slot
 from pyracast.metering.requirements import _covers_full_period
 
 
@@ -41,19 +40,6 @@ def test_retry_does_not_start_at_deadline_when_the_entire_window_is_skipped(
 
     monkeypatch.setattr("pyracast.collection_window.local_slot", skipped_window)
     assert nightly_window(date(2026, 1, 1), "UTC") is None
-
-
-def test_next_forecast_slot_uses_the_utc_morning_across_a_clock_change() -> None:
-    now = datetime(2026, 3, 28, 12, tzinfo=UTC)
-    timing = ForecastTiming((time(5, 40, tzinfo=UTC),), now - timedelta(days=1), 1)
-
-    assert next_forecast_slot(now, timing) == datetime(2026, 3, 29, 5, 40, tzinfo=UTC)
-
-
-def test_next_forecast_slot_is_no_earlier_than_the_approval_boundary() -> None:
-    now = datetime(2026, 1, 1, tzinfo=UTC)
-    timing = ForecastTiming((time(5, 40, tzinfo=UTC),), now + timedelta(days=4, hours=6), 1)
-    assert next_forecast_slot(now, timing) == datetime(2026, 1, 6, 5, 40, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(

@@ -13,7 +13,6 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRunRecheck, MorningOpportunity
 from pyracast.incidents.operations import save_incident
 from pyracast.method_forecasts.gate import gate_run
@@ -23,11 +22,9 @@ from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
 from pyracast.notifications.send_window import REGULAR_WAIT
 from pyracast.openmeteo.access import Mode
-from pyracast.orchestration.kinds import COLLECTION
 from pyracast.plants.models import MethodIssue
 from pyracast.regions.operations import correct_location
 from pyracast.solar import daylight_window
-from tests.support.domain import with_provider_site
 from tests.support.late_morning import (
     FINAL,
     LATE,
@@ -696,30 +693,6 @@ def test_a_calculation_failure_after_a_location_move_ends_the_job_without_failur
     assert len(morning.received) == len(Member)
     assert not morning.rows().exists()
     assert not morning.checks().exists()
-
-
-def test_a_provider_job_is_held_only_during_the_morning_window(morning: Morning) -> None:
-    provider = with_provider_site(morning.system)
-    morning_version(morning)
-    morning.transport(late_icon)
-    morning.cycle(REFERENCE + TICK)
-    morning.cycle(WINDOW[1] + TICK)
-    sent = morning.cycle(WINDOW[2] + TICK)
-    provider_jobs = CollectionJob.objects.filter(binding=provider.binding, scheduled_for=REFERENCE)
-    assert set(provider_jobs.values_list("endpoint", flat=True)) == {
-        "forecasts",
-        "estimated_actuals",
-    }
-    provider_ids = set(provider_jobs.values_list("pk", flat=True))
-    assert provider_ids.isdisjoint(sent[COLLECTION.queue])
-    morning.cycle(REFERENCE + 15 * MINUTE + TICK)
-    sent = morning.cycle(REFERENCE + 16 * MINUTE)
-    assert provider_ids.issubset(sent[COLLECTION.queue])
-    later = REFERENCE + 70 * MINUTE
-    sent = morning.cycle(later + TICK)
-    forecast = provider_jobs.get(endpoint="forecasts")
-    assert forecast.pk in sent[COLLECTION.queue]
-    assert not CollectionJob.objects.filter(binding=provider.binding, scheduled_for=later).exists()
 
 
 @pytest.mark.parametrize("missing", [False, True])

@@ -403,15 +403,11 @@ def wait_for_jobs(timeout: float = DRAIN.total_seconds()) -> None:
     if not apps.ready:
         django.setup()
     from pyracast.accounts.models import OutboundMail
-    from pyracast.forecasts.models import CollectionJob
     from pyracast.metering.models import EpiasCollectionJob
     from pyracast.notifications.models import NotificationDelivery
 
     deadline = time.monotonic() + timeout
-    while any(
-        model.objects.filter(status="running").exists()
-        for model in (CollectionJob, EpiasCollectionJob)
-    ) or any(
+    while EpiasCollectionJob.objects.filter(status="running").exists() or any(
         model.objects.filter(status="sending").exists()
         for model in (NotificationDelivery, OutboundMail)
     ):

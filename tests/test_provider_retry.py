@@ -6,14 +6,6 @@ from typing import Any, cast
 import pytest
 
 from pyracast import provider_retry
-from pyracast.background.clock import Clock
-from pyracast.connections.contracts import ProviderError
-from pyracast.forecasts.models import CollectionJob, RequestAttempt, RequestPurpose
-from pyracast.forecasts.quota import (
-    RequestDeferredError,
-    record_provider_failure,
-    reserve_account_request,
-)
 from pyracast.method_forecasts.weather_history_attempts import FailedAttempt, failed_attempt
 from pyracast.provider_retry import (
     MAX_JITTER_SECONDS,
@@ -21,9 +13,11 @@ from pyracast.provider_retry import (
     checked_jitter_seconds,
     next_retry_at,
     retry_after_seconds,
+    retry_delay,
 )
-from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
-from tests.support.jobs import calculate, collect
+from tests.support.domain import NOW
+
+MAX_RETRY_SECONDS = 315_537_897_599
 
 
 def test_retry_after_two_days_is_not_shortened() -> None:
@@ -61,45 +55,6 @@ def test_pathological_hint_saturates_to_the_last_representable_instant(
     from zoneinfo import ZoneInfo
 
     assert retry_at.astimezone(ZoneInfo("Europe/Istanbul")).year == 9999
-
-
-@pytest.mark.django_db(transaction=True)
-def test_long_throttling_hint_blocks_every_new_account_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    system = with_provider_site(make_system(approved=True))
-    job = CollectionJob.objects.get()
-
-    def fail() -> None:
-        raise ProviderError("private", status_code=429, retry_after_seconds=172800)
-
-    assert not collect(job.pk, FakeAdapter(fail), calculate, NOW)
-    job.refresh_from_db()
-    assert job.available_at == NOW + timedelta(days=2)
-    with pytest.raises(RequestDeferredError) as caught:
-        reserve_account_request(
-            system.account, NOW + timedelta(days=1), purpose=RequestPurpose.VALIDATION
-        )
-    assert caught.value.available_at == NOW + timedelta(days=2)
-    assert RequestAttempt.objects.filter(purpose="forecast").count() == 1
-
-
-@pytest.mark.django_db(transaction=True)
-def test_pathological_throttling_hint_remains_a_durable_safe_deferral() -> None:
-    system = with_provider_site(make_system())
-    delay = retry_after_seconds("9" * 128)
-    record_provider_failure(
-        system.account, ProviderError("private", status_code=429, retry_after_seconds=delay), NOW
-    )
-    system.account.refresh_from_db()
-    assert system.account.request_blocked_until == datetime.max.replace(tzinfo=UTC) - timedelta(
-        days=1
-    )
-    with pytest.raises(RequestDeferredError):
-        reserve_account_request(
-            system.account, NOW + timedelta(days=365), purpose=RequestPurpose.VALIDATION
-        )
 
 
 def test_checked_jitter_seconds_and_fixture_accept_only_whole_seconds_in_range(
@@ -166,3 +121,58 @@ def test_weather_failed_attempt_tracks_reset_stop_timezone_and_max_cap() -> None
 def test_weather_failed_attempt_rejects_invalid_jitter(invalid: object) -> None:
     with pytest.raises(ValueError, match="jitter_seconds"):
         FailedAttempt(1).retry_at(NOW, jitter_seconds=cast(Any, invalid))
+
+
+@pytest.mark.parametrize("jitter", [0, 30])
+@pytest.mark.parametrize(
+    ("attempts", "base"),
+    [
+        (0, 30),
+        (1, 60),
+        (2, 120),
+        (3, 240),
+        (4, 480),
+        (5, 960),
+        (6, 1920),
+        (7, 1920),
+        (100, 1920),
+    ],
+)
+def test_retry_delay_attempt_ladder_caps_exponent_before_adding_jitter(
+    attempts: int, base: int, jitter: int
+) -> None:
+    assert retry_delay(attempts, jitter_seconds=jitter) == timedelta(seconds=base + jitter)
+
+
+@pytest.mark.parametrize("jitter", [0, 30])
+@pytest.mark.parametrize(
+    ("attempts", "retry_after", "minimum_seconds", "base"),
+    [
+        (1, None, 0, 60),
+        (1, 0, 0, 60),
+        (1, 10, 0, 60),
+        (1, 60, 0, 60),
+        (1, 900, 0, 900),
+        (1, 172800, 0, 172800),
+        (1, MAX_RETRY_SECONDS + 500, 0, MAX_RETRY_SECONDS),
+        (1, None, 1800, 1800),
+        (1, None, 2400, 2400),
+        (6, None, 2400, 2400),
+        (1, 2400, 1800, 2400),
+        (1, 900, 1800, 1800),
+    ],
+)
+def test_retry_jitter_is_bounded_and_preserves_provider_minimum(
+    attempts: int, retry_after: int | None, minimum_seconds: int, base: int, jitter: int
+) -> None:
+    assert retry_delay(
+        attempts, retry_after, minimum_seconds=minimum_seconds, jitter_seconds=jitter
+    ) == timedelta(seconds=base + jitter)
+
+
+@pytest.mark.parametrize("invalid", [-1, 31, True, False, 0.5])
+def test_retry_delay_rejects_invalid_jitter(invalid: object) -> None:
+    with pytest.raises(ValueError, match="jitter_seconds"):
+        checked_jitter_seconds(cast(Any, invalid))
+    with pytest.raises(ValueError, match="jitter_seconds"):
+        retry_delay(1, jitter_seconds=cast(Any, invalid))

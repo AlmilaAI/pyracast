@@ -22,10 +22,7 @@ POPEN = subprocess.Popen
 
 OBJECT = "postgres/2026/11/20/20261120T030000Z-hourly-0123456789abcdef.dump"
 COUNTS = {"django_migrations": 40, "plants_plant": 3}
-SECRETS = (
-    "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n"
-    "mfa_authenticator: 0 primary, 1 fallback, 0 unreadable\n"
-)
+SECRETS = "mfa_authenticator: 1 primary, 1 fallback, 0 unreadable\n"
 BOOTSTRAP = "-- bootstrap fixture\nSELECT 1;\n"
 FLOOR = int(10**12 * backup.FREE_FLOOR_FRACTION)
 
@@ -383,7 +380,7 @@ def test_a_failed_step_is_recorded_and_reported_and_the_throwaway_is_removed(
     if failure == "counts":
         docker.counts = "django_migrations 40\nplants_plant 2\n"
     if failure == "secrets-none":
-        docker.secrets = "connections_provideraccount: 0 primary, 0 fallback, 0 unreadable\n"
+        docker.secrets = ""
 
     assert rehearsed.run() == 1
 

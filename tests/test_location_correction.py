@@ -14,7 +14,7 @@ from pyracast.regions.models import (
     RegionStatus,
 )
 from pyracast.regions.operations import correct_location, request_location_change
-from tests.support.domain import make_system, with_provider_site
+from tests.support.domain import make_system
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -51,7 +51,7 @@ def test_location_correction_requests_and_approves_in_one_step() -> None:
 
 
 def test_location_correction_refusals_change_nothing() -> None:
-    system = with_provider_site(make_system())
+    system = make_system(approved=True)
     revision = system.region.revision
     with pytest.raises(PermissionDenied):
         correct_location(

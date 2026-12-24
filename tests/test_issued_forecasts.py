@@ -10,8 +10,7 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     PlantConfiguration,
 )
-from pyracast.regions.operations import configure_binding
-from tests.support.domain import NOW, plant_today, with_provider_site
+from tests.support.domain import NOW, plant_today
 from tests.support.invariants import stored_again
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll, neutral_plant
 from tests.support.series_reads import SeriesReads, local_day
@@ -21,29 +20,6 @@ from tests.support.trash_operations import sibling_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 
 METHOD = ForecastSeries.OPEN_BLEND_V2
-
-
-def test_email_can_read_an_issue_from_a_replaced_binding_at_the_same_location(
-    series_reads: SeriesReads,
-) -> None:
-    from pyracast.plants.issued_forecasts import issued_days
-
-    read = series_reads
-    day = local_day(0)
-    earlier = read.issue(0, issued_at=NOW)
-    system = read.system
-    system = with_provider_site(system)
-    replacement = configure_binding(
-        system.admin,
-        system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="replacement",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-
-    assert replacement.pk != system.binding.pk
-    assert issued_days(read.plant.pk, day, day, known_by=NOW)[day].issue == earlier
 
 
 def test_issue_options_and_pick_loading_use_a_statement_each(

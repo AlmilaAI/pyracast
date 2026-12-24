@@ -69,8 +69,6 @@
                   <p class="row-meta">{{ plant.company }}{% if plant.name != plant.plant_name %} · {{ plant.name }}{% endif %}</p>
                   <p class="row-meta">{% translate "Submitted" %} <time datetime="{{ plant.created_at|date:'c' }}">{{ plant.created_at|date:"j M Y, H:i" }}</time></p>
                 </div>
-                {% if plant.connection %}<p class="row-side"><span class="label">{% translate "Connection" %}</span>
-                  <span class="badge badge--{{ plant.connection|slugify }}">{% translate plant.connection %}</span></p>{% endif %}
               </li>
             {% endfor %}
           </ul>

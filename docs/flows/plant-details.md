@@ -67,6 +67,6 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Location
 - Service continues during a proposed move; approval moves the site and requires renewed review. Never-approved
-  plants without a Solcast site move immediately.
+  plants move immediately.
 - Known location errors warrant immediate suspension. Platform corrections supersede pending moves and return
   the plant to review; workers close obsolete jobs on claim or publication.
