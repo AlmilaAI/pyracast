@@ -3,6 +3,8 @@ from typing import ClassVar
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
+from pyracast.schema_objects import operations
+
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [("notifications", "0031_mail_time_and_updates")]
@@ -57,4 +59,5 @@ class Migration(migrations.Migration):
                 name="notificationdelivery_gate_chk",
             ),
         ),
+        *operations("notifications", "0032_updates_throughout_the_day"),
     ]
