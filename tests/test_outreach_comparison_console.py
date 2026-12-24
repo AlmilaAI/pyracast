@@ -185,12 +185,27 @@ def test_a_stranger_gets_a_lead_or_no_figure(
 
     introduction = client.get(shown.context["introduction"])
     assert "30 gün ücretsiz" in text(introduction)
+
+
+def test_a_refused_month_leaves_the_text_and_takes_the_choice_back(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = recalculated_plant(series_reads, without_output=DAYS[:7])
+    client, _member, whom = opened(plant)
+    monkeypatch.setattr("pyracast.platform_admin.outreach.uses_us", lambda _firm: False)
     own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
-    ticked = client.post(
-        page("email_text", **whom), own | {"plant": plant.read.plant.pk}, headers=TURKISH
-    )
-    assert "gönderilemez" in text(ticked, 400)
+    address = page("email_text", **whom)
+    refused = client.post(address, own | {"plant": plant.read.plant.pk}, headers=TURKISH)
+    body = text(refused, 400)
+    form = refused.context["form"]
+    assert "31 günün 7 gününde üretim verisi eksik" in str(form["plant"].errors)
+    assert '<option value="" selected>Karşılaştırma yok</option>' in body  # noqa: RUF001 -- Turkish copy.
     assert not OutreachMail.objects.exists()
+
+    kept = {name: form[name].value() for name in (*own, "plant")}
+    assert kept == own | {"plant": ""}
+    client.post(address, kept)
+    assert OutreachMail.objects.get().comparison is None
 
 
 def test_an_own_text_can_carry_last_month(series_reads: SeriesReads) -> None:
@@ -240,6 +255,19 @@ def test_with_several_plants_none_is_read_before_one_is_chosen(
 
     nobody = client.get(page("email_comparison", firm=tenant.pk), follow=True)
     assert "Choose at least one person" in text(nobody)
+
+
+def test_an_offer_is_no_choice_for_several_people() -> None:
+    client, operator = operator_console()
+    firm = Firm("Göl Örnek")
+    for address in ("mehmet@gol.example", "ayse@gol.example"):
+        add_contact(operator, firm, address)
+    both = "".join(f"&to=contact-{contact.pk}" for contact in firm.contacts())
+    shown = client.get(page("email_text", name=firm.name) + both, headers=TURKISH)
+    body = text(shown)
+    assert "Tek kişiye gider; 1. adımda bir kişi seçin" in body  # noqa: RUF001 -- Turkish copy.
+    assert reverse("admin:workspace_email_offer") not in body
+    assert [bool(kind.address) for kind in shown.context["kinds"]] == [False, True]
 
 
 def test_a_company_without_a_workspace_has_no_plant_to_compare() -> None:

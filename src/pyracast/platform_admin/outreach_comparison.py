@@ -163,7 +163,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             "next_month": month_name(next_month),
             "closes_on": closes_on,
             "back": whom,
-            "kinds": kind_choices(request, firm, OutreachKind.COMPARISON),
+            "kinds": kind_choices(request, firm, OutreachKind.COMPARISON, len(addressees)),
             "introduction": f"{text_page}&introduce={plant.pk}" if plant else "",
         },
         status=400 if request.method == "POST" else 200,

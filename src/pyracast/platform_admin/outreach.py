@@ -332,14 +332,21 @@ def _same_people(request: HttpRequest) -> str:
 class KindChoice:
     label: str
     explanation: str
-    address: str
+    address: str | None
     chosen: bool
 
 
-def kind_choices(request: HttpRequest, firm: Firm, chosen_kind: OutreachKind) -> list[KindChoice]:
-    """The kinds of mail for the same people."""
+def kind_choices(
+    request: HttpRequest, firm: Firm, chosen_kind: OutreachKind, people: int
+) -> list[KindChoice]:
+    """The kinds of mail for the same people; one that cannot go to them has no address."""
+    offer = (
+        (_("Price, period and terms, with a PDF"), "email_offer")
+        if people == 1
+        else (_("Goes to one person; choose one in step 1"), None)
+    )
     kinds = [
-        (OutreachKind.OFFER, _("Offer"), _("Price, period and terms, with a PDF"), "email_offer"),
+        (OutreachKind.OFFER, _("Offer"), *offer),
         (OutreachKind.OWN_TEXT, _("Your own text"), _("An empty page"), "email_text"),
     ]
     if comparable_plants(firm).exists():
@@ -348,7 +355,10 @@ def kind_choices(request: HttpRequest, firm: Firm, chosen_kind: OutreachKind) ->
     query = _same_people(request)
     return [
         KindChoice(
-            label, explanation, f"{reverse(f'admin:workspace_{page}')}?{query}", kind == chosen_kind
+            label,
+            explanation,
+            f"{reverse(f'admin:workspace_{page}')}?{query}" if page else None,
+            kind == chosen_kind,
         )
         for kind, label, explanation, page in kinds
     ]
@@ -400,7 +410,7 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             "firm": firm,
             "names": [p.label for p in addressees],
             "back": whom,
-            "kinds": kind_choices(request, firm, OutreachKind.OWN_TEXT),
+            "kinds": kind_choices(request, firm, OutreachKind.OWN_TEXT, len(addressees)),
         },
         section=SECTION,
     )

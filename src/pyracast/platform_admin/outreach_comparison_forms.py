@@ -98,6 +98,13 @@ class OwnTextForm(TextForm):
                 label=gettext_lazy("Add last month's comparison with the KGÜP"),
             )
 
+    def add_error(self, field: str | None, error: Any) -> None:
+        """A refused comparison is no longer chosen: the next press sends the text alone."""
+        super().add_error(field, error)
+        if field == "plant":
+            # Unpacking a QueryDict gives lists; its items are the values.
+            self.data = dict(self.data.items()) | {"plant": ""}
+
 
 class ClosingTextForm(TextForm):
     """The figures stand between the text and this sentence."""

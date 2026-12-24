@@ -2304,6 +2304,9 @@ msgstr "Geçmiş günler için üretim tahmini"
 msgid "Generation type"
 msgstr "Üretim türü"
 
+msgid "Goes to one person; choose one in step 1"
+msgstr "Tek kişiye gider; 1. adımda bir kişi seçin"
+
 msgid ""
 "Google accepts no more emails from this mailbox today. Choose the next "
 "workday."
