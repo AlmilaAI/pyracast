@@ -1151,9 +1151,6 @@ msgstr "Kod kayıtlı haliyle onaylandı"
 msgid "Code run changed"
 msgstr "Kod dönemi değişti"
 
-msgid "Collected, not used in forecasts yet"
-msgstr "Toplanıyor, henüz tahminde kullanılmıyor"
-
 msgid "Collecting"
 msgstr "Toplanıyor"
 
@@ -2248,6 +2245,9 @@ msgstr "Geçmiş günler için üretim tahmini"
 
 msgid "Generation type"
 msgstr "Üretim türü"
+
+msgid "German ICON model"
+msgstr "Alman ICON modeli"
 
 msgid ""
 "Google accepts no more emails from this mailbox today. Choose the next "
@@ -4362,6 +4362,9 @@ msgstr "Ham değer"
 
 msgid "Read from file"
 msgstr "Dosyadan oku"
+
+msgid "Read from the weather centres"
+msgstr "Hava merkezlerinden okunan"
 
 msgid "Reading this plant took too long. Try again."
 msgstr "Bu santralin verisini okumak çok uzun sürdü. Yeniden deneyin."

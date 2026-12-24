@@ -1,8 +1,14 @@
 # Runs of the weather centres
 
-Three more sources are collected and kept, and no forecast reads them yet: ten members of the ECMWF
-ensemble and the Met Office global model over one box around every plant, and the cloud layers of the ECMWF
-9 km model at the weather points of the plants. All are free public files.
+Four sources are read from free public files and kept. The forecast uses the German ICON run of 00 UTC,
+read at the weather points of the plants. No forecast reads the others yet: ten members of the ECMWF
+ensemble and the Met Office global model over one box around every plant, and the cloud layers of the
+ECMWF 9 km model at the weather points.
+
+- The ICON run is there about three hours after its start, often before the hosted service has it. Its light,
+  temperature and wind equal the hosted answer to the last digit, in the hours with sun. A forecast
+  [asks for it](hosted-weather.md#access-and-requests) after the paid service; without it the other roads
+  are asked as before.
 
 - `CentreRun` holds one row a run: its road, times, size and digest, and the packed values with the meaning of
   their axes, or why there are none (`src/pyracast/weather_centres/models.py`). A first row is never replaced.

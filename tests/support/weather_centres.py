@@ -7,12 +7,20 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from email.utils import format_datetime
+from itertools import chain
 from pathlib import Path
 
 import httpx
 import pytest
 
-from pyracast.weather_centres.reading import child, cloud_layers, ensemble, met_office, roads
+from pyracast.weather_centres.reading import (
+    child,
+    cloud_layers,
+    ensemble,
+    icon,
+    met_office,
+    roads,
+)
 from pyracast.weather_centres.runs import Road, Run, Source
 from tests.support.public_store import StoredObject, part_of, refusal, served, whole
 
@@ -24,7 +32,15 @@ MET_OFFICE_RUN = Run(Source.MET_OFFICE, datetime(2026, 12, 18, tzinfo=UTC))
 EARLIER_CLOCK_RUN = Run(Source.MET_OFFICE, datetime(2026, 1, 20, 18, tzinfo=UTC))
 CLOUD_RUN = Run(Source.CLOUD_LAYERS, datetime(2026, 12, 19, 12, tzinfo=UTC))
 CLOUD_POINTS = [(38.81, 29.94), (37.19, 36.68)]
-HELD_HOURS = "met_office.HOURS = (5,); ensemble.MEMBERS = (1, 2); ensemble.ENDS = range(6, 13, 3)"
+# Every hour's file of the first hours of two runs, with the values away from the two points set to
+# the field's lowest, and what the hosted service's store answers for the finished runs.
+ICON = json.loads(gzip.decompress(FIXTURE.with_name("icon.json.gz").read_bytes()))
+ICON_POINTS = [(float(latitude), float(longitude)) for latitude, longitude in ICON["points"]]
+ICON_FILES = "opendata.dwd.de"
+HELD_HOURS = (
+    "met_office.HOURS = (5,); ensemble.MEMBERS = (1, 2); ensemble.ENDS = range(6, 13, 3); "
+    f"icon.STAMPS = {ICON['runs'][0]['stamps']}"
+)
 _SECOND_ROADS = {
     roads.ADDRESSES[Source.ENSEMBLE, Road.GOOGLE]: roads.ADDRESSES[Source.ENSEMBLE, Road.AWS],
     f"{roads.ADDRESSES[Source.MET_OFFICE, Road.AWS]}/global-deterministic-10km": (
@@ -45,8 +61,12 @@ class CentreStores:
         self.busy = 0
         self.down: set[str] = set()
         self.most_requests = 10_000
-        for url, held in json.loads(gzip.decompress(FIXTURE.read_bytes())).items():
+        for url, held in chain(
+            json.loads(gzip.decompress(FIXTURE.read_bytes())).items(), ICON["objects"].items()
+        ):
             pieces = tuple((at, b64decode(piece)) for at, piece in held["pieces"])
+            if same := self.objects.get(_key(url)):
+                pieces += same.pieces
             stored = StoredObject(held["size"], pieces, held["etag"], held["changed"])
             for first, second in _SECOND_ROADS.items():
                 if url.startswith(first):
@@ -107,6 +127,7 @@ def hold_few_hours(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(met_office, "HOURS", (5,))
     monkeypatch.setattr(ensemble, "MEMBERS", (1, 2))
     monkeypatch.setattr(ensemble, "ENDS", range(6, 13, 3))
+    monkeypatch.setattr(icon, "STAMPS", ICON["runs"][0]["stamps"])
 
 
 @contextmanager
@@ -127,7 +148,8 @@ def opened(stores: CentreStores, monkeypatch: pytest.MonkeyPatch) -> Iterator[No
                 sys.executable,
                 "-I",
                 "-c",
-                f"import runpy; from {package} import ensemble, met_office, roads; {HELD_HOURS}; "
+                f"import runpy; from {package} import ensemble, icon, met_office, roads; "
+                f"{HELD_HOURS}; "
                 f"roads.ADDRESSES = {plain!r}; roads.TOKEN_ADDRESS = {token!r}; "
                 f"runpy.run_module({package!r}, run_name='__main__')",
             ),

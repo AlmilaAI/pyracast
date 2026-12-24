@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
@@ -16,12 +16,15 @@ from pyracast.forecast_method.contract import (
     FloatArray,
     HourlyWeather,
     Member,
+    MemberRun,
     MethodInput,
     MethodOutput,
     PanelArray,
     Site,
+    WeatherHour,
 )
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v4
+from pyracast.forecast_method.weather_selection import daylight_starts
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.correction_file import SharedCorrection
 from pyracast.shared_correction.hourly_inputs import weather_inputs
@@ -132,6 +135,32 @@ def test_the_recent_run_rests_on_the_last_thirty_counted_days(
         record_days,
         recent_from,
     )
+
+
+@pytest.mark.parametrize("version", [open_blend_v4, new_base, corrected])
+def test_german_run_without_the_hours_of_night_gives_the_same_forecast(
+    version: Callable[[MethodInput], MethodOutput], share_of_a_tenth: dict[str, FloatArray]
+) -> None:
+    inputs = BASE_CASES["counted_300"]().inputs
+
+    def by_day(run: MemberRun) -> MemberRun:
+        if run.member != Member.ICON_GLOBAL:
+            return run
+        lit = daylight_starts(inputs.plant.site, tuple(hour.start for hour in run.hours))
+        return replace(
+            run,
+            hours=tuple(
+                hour if hour.start in lit else WeatherHour(hour.start, None, None, None, None, None)
+                for hour in run.hours
+            ),
+        )
+
+    without = replace(
+        inputs, runs=tuple(map(by_day, inputs.runs)), history=tuple(map(by_day, inputs.history))
+    )
+
+    assert without != inputs
+    assert version(without) == version(inputs)
 
 
 def test_similar_hours_are_asked_from_forty_hours_on() -> None:
