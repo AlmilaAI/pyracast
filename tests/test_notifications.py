@@ -263,7 +263,9 @@ def test_calendar_dst_gaps_folds_and_midnight() -> None:
     ],
 )
 def test_worker_checks_resource_policy_independently_of_configurer(change: str) -> None:
-    delivery = ready()
+    system, _ = configured()
+    (delivery_id,) = enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
     schedule = delivery.schedule
     store(schedule, ["external@example.com"])
     freeze(delivery, ["external@example.com"])
@@ -295,9 +297,8 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
         )
         ReminderSchedule.objects.filter(pk=schedule.pk).update(region=region)
     else:
-        ProviderAccount.objects.filter(sitebinding__region_id=schedule.region_id).update(
-            daily_quota=1
-        )
+        account = with_provider_site(system).account
+        assert ProviderAccount.objects.filter(pk=account.pk).update(daily_quota=1) == 1
     delivered = process_notification(delivery.pk, SLOT)
     assert delivered is (change in {"inactive", "membership", "schedule", "quota"})
     delivery.refresh_from_db()

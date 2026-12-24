@@ -20,6 +20,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, REMINDER, register_actors
 from pyracast.plants.models import Plant, PlantMethodFacts
+from tests.support.domain import with_provider_site
 from tests.support.method_email import issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import (
@@ -49,6 +50,7 @@ SAVED_FORECAST_LINE = "The forecast could not be updated."
 def morning_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
     monkeypatch.setattr(job_clock, "time", SimpleNamespace(monotonic=lambda: 0.0))
     system, plant = neutral_plant(monkeypatch)
+    with_provider_site(system)
     facts = enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch, weather)

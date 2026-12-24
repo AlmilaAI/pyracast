@@ -28,7 +28,7 @@ from tests.support.domain import NOW, make_system, with_provider_site
 @pytest.mark.django_db(transaction=True)
 def test_rabbitmq_delivery_publishes_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: NOW))
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     broker = make_broker()
     original = COLLECTION.make_actor(broker)
