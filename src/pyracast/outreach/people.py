@@ -75,10 +75,19 @@ def _domain(address: str) -> str:
     return address.rpartition("@")[2].lower()
 
 
-def own_address(address: str) -> bool:
+def own_addresses(addresses: Collection[str]) -> set[str]:
     """Ours: the sending domains and every platform account, also in a firm's workspace."""
-    ours = {_domain(parseaddr(settings.DEFAULT_FROM_EMAIL)[1]), _domain(mailbox.address())}
-    return _domain(address) in ours or platform_accounts().filter(email__iexact=address).exists()
+    domains = {_domain(parseaddr(settings.DEFAULT_FROM_EMAIL)[1]), _domain(mailbox.address())}
+    accounts = {email.lower() for email in platform_accounts().values_list("email", flat=True)}
+    return {
+        address
+        for address in addresses
+        if _domain(address) in domains or address.lower() in accounts
+    }
+
+
+def own_address(address: str) -> bool:
+    return bool(own_addresses([address]))
 
 
 def regions_mailing_their_firm(region_ids: Collection[int]) -> set[int]:
@@ -88,18 +97,18 @@ def regions_mailing_their_firm(region_ids: Collection[int]) -> set[int]:
     ).select_related("region")
     typed = explicit_recipients(schedule.pk for schedule in schedules)
     members = workspaces(schedule.region.tenant_id for schedule in schedules)
-    return {
-        schedule.region_id
-        for schedule in schedules
-        if any(
-            not own_address(address)
-            for address in effective(
+    recipients = {
+        schedule.region_id: set(
+            effective(
                 schedule.include_workspace_members,
                 typed.get(schedule.pk, []),
                 members[schedule.region.tenant_id],
             )
         )
+        for schedule in schedules
     }
+    ours = own_addresses(set[str]().union(*recipients.values()))
+    return {region_id for region_id, addresses in recipients.items() if addresses - ours}
 
 
 def team(firm: Firm) -> list[Person]:

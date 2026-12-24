@@ -9,10 +9,12 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.mail import EmailMultiAlternatives
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from pypdf import PdfReader
+from pytest_django import DjangoAssertNumQueries
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -35,7 +37,7 @@ from pyracast.outreach.models import (
     SenderDetails,
 )
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of
-from pyracast.outreach.people import Firm
+from pyracast.outreach.people import Firm, regions_mailing_their_firm
 from pyracast.outreach.refusals import refuse_by_link
 from pyracast.plants.models import LicenceKind, Plant
 from pyracast.plants.plan_source import PLAN_GATE_DEADLINE
@@ -228,6 +230,28 @@ def test_silence_ends_the_forecast_emails_only_where_the_firm_gets_them(
     ).composed
     assert "Kabul gelmezse ücret doğmaz" in composed.text
     assert ("tahmin e-postaları sona erer" in composed.text) == ends  # noqa: RUF001 -- Turkish copy.
+
+
+def test_a_list_of_plants_is_asked_in_as_many_queries_as_one(
+    operator: User, firm: Firm, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    for name in ("Second GES", "Third GES"):
+        plant_of(firm, name)
+    first, second, third = Region.objects.order_by("pk")
+    for region, address in (
+        (first, "filer@plan.example"),
+        (second, operator.email.upper()),
+        (third, "owner@plan.example"),
+    ):
+        _typed(address)(
+            operator,
+            ReminderSchedule.objects.create(region=region, enabled=True, effective_from=NOON),
+        )
+    with CaptureQueriesContext(connection) as alone:
+        assert regions_mailing_their_firm([first.pk]) == {first.pk}
+    with django_assert_num_queries(len(alone)):
+        mailing = regions_mailing_their_firm([first.pk, second.pk, third.pk])
+    assert mailing == {first.pk, third.pk}
 
 
 def test_an_older_draft_leaves_with_the_terms_of_the_day_it_is_sent(
