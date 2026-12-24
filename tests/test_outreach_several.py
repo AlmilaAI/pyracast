@@ -162,6 +162,20 @@ def test_a_second_company_joins_the_same_page(console: Client) -> None:
     assert next(k for k in text_page.context["kinds"] if k.label == "Teklif").address is None
 
 
+def test_the_whole_team_is_offered_while_one_of_it_can_be_written_to(console: Client) -> None:
+    firm, _member = firm_with_team("Örnek Enerji")
+    _other_firm, colleague = firm_with_team("Yayla Örnek")
+    tenant = Tenant.objects.get(pk=firm.tenant_id or 0)
+    Membership.objects.create(tenant=tenant, user=colleague, role=WorkspaceRole.VIEWER)
+    mails = OutreachMail.objects.filter(submission=draft(operator(), firm))
+    page = url("email_people") + whole_teams([firm])
+    offered = []
+    for mail in mails.order_by("pk"):
+        record_mail_refusal(mail, RefusalSource.LINK, NOON)
+        offered.append('name="to" value="team" checked' in text(console.get(page)))
+    assert offered == [True, False]
+
+
 def test_the_register_check_keeps_the_other_companies(console: Client) -> None:
     first, member = firm_with_team("Örnek Enerji")
     query = f"firm={first.tenant_id}&to=member-{member.pk}&name=Yayla"
