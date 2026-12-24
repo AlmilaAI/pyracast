@@ -33,7 +33,7 @@ from pyracast.platform_admin.read_models import (
     recent_work_context,
 )
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.delivery_health import (
     NOW,
     answering_broker,
@@ -1001,7 +1001,7 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     assert revoke_official_schedule(mapping.pk, actor=system.admin)
     member = Client()
     member.force_login(system.member)
-    stale, _ = verified_admin(confirmed=False)
+    stale, _ = expired_admin()
     for unauthorized in (member, stale):
         assert unauthorized.post(stop, data).status_code in (302, 403)
         assert OfficialResource.objects.get().state == "active"

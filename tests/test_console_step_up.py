@@ -3,7 +3,7 @@ import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -20,7 +20,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import URLPattern, URLResolver, reverse
 
 from pyracast.accounts import middleware as account_middleware
-from pyracast.accounts import processes
+from pyracast.accounts.console_proof import has_console_proof
 from pyracast.accounts.models import Language, UserLanguagePreference
 from pyracast.languages import LANGUAGE_COOKIE
 from pyracast.notifications.models import NotificationSettings
@@ -34,7 +34,7 @@ from tests.support.account_sessions import (
     session_cookie,
     session_key,
 )
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.auth_lifecycle import PASSWORD, totp_code
 from tests.support.passkeys import CONFIRM, PasskeyDevice
 from tests.support.step_up import call, with_proof
@@ -49,8 +49,8 @@ REMOVAL_PAGE = "admin/workspace/passkey_removal.html"
 REDIRECTS = {"login"}
 SAMPLES = {"app_label": "regions", "url": "unknown/"}
 SESSION_TABLES = ('"django_session"', '"usersessions_usersession"')
-BOUND = settings.ACCOUNT_REAUTHENTICATION_TIMEOUT
-STALE = ["missing", "expired"]
+BOUND = settings.PYRACAST_CONSOLE_PROOF_SECONDS
+STALE = ["sign-in", "confirmation"]
 
 
 def console_routes(
@@ -92,15 +92,12 @@ def test_the_routes_that_need_no_confirmation_are_console_routes() -> None:
 
 
 def stale_admin(evidence: str) -> tuple[Client, User]:
-    client, user = verified_admin(confirmed=False)
-    if evidence == "expired":
-        with_proof(client, user, "mfa", age=BOUND, reauthenticated=True, **factor_of(user))
-    return client, user
+    return verified_admin(confirmed=evidence == "confirmation", proof_age=BOUND)
 
 
 @pytest.mark.parametrize("evidence", STALE)
 @pytest.mark.parametrize(("route", "name"), ROUTES, ids=[route for route, _ in ROUTES])
-def test_a_console_write_without_recent_mfa_evidence_is_refused_and_stores_nothing(
+def test_a_console_write_with_an_expired_proof_is_refused_and_stores_nothing(
     route: str, name: str, evidence: str
 ) -> None:
     client, user = stale_admin(evidence)
@@ -131,8 +128,8 @@ def test_a_console_write_without_recent_mfa_evidence_is_refused_and_stores_nothi
 @pytest.mark.parametrize(
     "action", ["epias_connect", "epias_reconnect", "epias_retry", "epias_disconnect", "approve"]
 )
-def test_plant_review_actions_require_recent_passkey_confirmation(action: str) -> None:
-    client, user = verified_admin()
+def test_plant_review_actions_require_a_current_passkey_proof(action: str) -> None:
+    client, user = expired_admin()
     key = PasskeyDevice().seed(user, "Console")
     with_proof(client, user, "mfa", age=BOUND, reauthenticated=True, type=key.type, id=key.pk)
     address = reverse("admin:workspace_plant", args=(1,))
@@ -143,8 +140,8 @@ def test_plant_review_actions_require_recent_passkey_confirmation(action: str) -
 
 
 @pytest.mark.parametrize("method", ["put", "patch", "delete"])
-def test_every_unsafe_method_needs_recent_mfa_evidence(method: str) -> None:
-    client, _ = verified_admin(confirmed=False)
+def test_every_unsafe_method_needs_a_current_proof(method: str) -> None:
+    client, _ = expired_admin()
 
     assert refused(getattr(client, method)(reverse("admin:workspace_settings")))
 
@@ -156,7 +153,7 @@ def test_a_refused_console_save_returns_to_the_stored_limit_without_replaying(
     evidence: str, factor: str
 ) -> None:
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
-    client, user = verified_admin(confirmed=False)
+    client, user = expired_admin()
     Authenticator.objects.filter(user=user).delete()
     device = PasskeyDevice() if factor == "passkey" else None
     if device is None:
@@ -164,9 +161,8 @@ def test_a_refused_console_save_returns_to_the_stored_limit_without_replaying(
         code = RecoveryCodes.activate(user).generate_codes()[0]
     else:
         device.seed(user, "Phone")
-    with_proof(client, user, "mfa", age=0, reauthenticated=False, **factor_of(user))
-    if evidence == "expired":
-        with_proof(client, user, "mfa", age=BOUND, reauthenticated=True, **factor_of(user))
+    confirmed = evidence == "confirmation"
+    with_proof(client, user, "mfa", age=BOUND, reauthenticated=confirmed, **factor_of(user))
 
     path = reverse("admin:workspace_settings")
     confirm = reverse("admin:workspace_confirm")
@@ -221,29 +217,31 @@ def factor_of(user: User) -> dict[str, Any]:
     return {"type": authenticator.type, "id": authenticator.pk}
 
 
-EVIDENCE: dict[str, tuple[str, float, bool, bool]] = {
-    "sign-in only": ("mfa", 0, False, False),
-    "confirmed now": ("mfa", 0, True, True),
-    "confirmed within the bound": ("mfa", BOUND - 5, True, True),
-    "confirmed at the bound": ("mfa", BOUND, True, False),
-    "confirmed in the future": ("mfa", -60, True, False),
-    "confirmed by password": ("password", 0, True, False),
+# Evidence: method, age, whether it is a confirmation, and what it opens: console, password change.
+CHANGE_WINDOW = settings.ACCOUNT_REAUTHENTICATION_TIMEOUT
+EVIDENCE: dict[str, tuple[str, float, bool, bool, bool]] = {
+    "signed in now": ("mfa", 0, False, True, False),
+    "confirmed now": ("mfa", 0, True, True, True),
+    "confirmed inside the change window": ("mfa", CHANGE_WINDOW - 5, True, True, True),
+    "confirmed at the change window": ("mfa", CHANGE_WINDOW, True, True, False),
+    "confirmed at the console window": ("mfa", BOUND, True, False, False),
+    "confirmed in the future": ("mfa", -60, True, False, False),
+    "confirmed by password": ("password", 0, True, False, False),
 }
 
 
 @pytest.mark.django_db(databases=["default", "auth_cache"], transaction=True)
 @pytest.mark.parametrize("evidence", EVIDENCE)
-def test_the_console_and_the_api_agree_on_recent_mfa_evidence(evidence: str) -> None:
-    method, age, reauthenticated, recent = EVIDENCE[evidence]
+def test_a_password_change_needs_a_newer_proof_than_the_console(evidence: str) -> None:
+    method, age, reauthenticated, console_opens, password_changes = EVIDENCE[evidence]
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
-    client, user = verified_admin(confirmed=False)
+    client, user = expired_admin()
     user.set_password(PASSWORD)
     user.save(update_fields=["password"])
     client.force_login(user)
-    with_proof(client, user, "mfa", age=0, reauthenticated=False, **factor_of(user))
+    with_proof(client, user, "mfa", age=BOUND, reauthenticated=False, **factor_of(user))
     extra = factor_of(user) if method == "mfa" else {}
-    if evidence != "sign-in only":
-        with_proof(client, user, method, age=age, reauthenticated=reauthenticated, **extra)
+    with_proof(client, user, method, age=age, reauthenticated=reauthenticated, **extra)
 
     console = client.post(
         reverse("admin:workspace_settings"), {"max_recipients": 8, "expected_max_recipients": 5}
@@ -257,18 +255,13 @@ def test_the_console_and_the_api_agree_on_recent_mfa_evidence(evidence: str) -> 
 
     assert api.status_code == 401
     user.refresh_from_db()
-    if recent:
-        assert api.json()["meta"]["password_changed"] is True
-        assert user.check_password(PASSWORD + "-new")
-        assert console.status_code == 302
-        assert NotificationSettings.objects.get().max_recipients == 8
-    else:
+    assert refused(console) is not console_opens
+    assert NotificationSettings.objects.get().max_recipients == (8 if console_opens else 5)
+    assert user.check_password(PASSWORD + "-new" if password_changes else PASSWORD)
+    if not password_changes:
         assert [error["code"] for error in api.json()["errors"]] == [
             "mfa_reauthentication_required"
         ]
-        assert user.check_password(PASSWORD)
-        assert refused(console)
-        assert NotificationSettings.objects.get().max_recipients == 5
 
 
 def test_evidence_of_a_removed_authenticator_is_not_recent() -> None:
@@ -293,17 +286,18 @@ def test_evidence_of_a_removed_authenticator_is_not_recent() -> None:
     assert refused(console)
 
 
-def confirmation_link(path: str) -> bytes:
-    return f'href="{reverse("admin:workspace_confirm")}?next={quote(path, safe="")}"'.encode()
-
-
-def test_console_pages_offer_the_confirmation_before_a_form_is_filled() -> None:
+@pytest.mark.parametrize("factor", ["passkey", "authenticator"])
+def test_a_console_page_shows_no_notice_about_a_confirmation(factor: str) -> None:
     client, user = verified_admin(confirmed=False)
-    path = reverse("admin:workspace_settings")
+    if factor == "passkey":
+        Authenticator.objects.filter(user=user).delete()
+        PasskeyDevice().seed(user, "Phone")
+        with_proof(client, user, "mfa", age=0, reauthenticated=False, **factor_of(user))
 
-    assert confirmation_link(path) in client.get(path).content
-    with_proof(client, user, "mfa", age=0, reauthenticated=True, **factor_of(user))
-    assert confirmation_link(path) not in client.get(path).content
+    page = client.get(reverse("admin:index"))
+
+    assert page.status_code == 200
+    assert reverse("admin:workspace_confirm").encode() not in page.content
 
 
 @pytest.fixture
@@ -328,11 +322,12 @@ CODE_LIMITS = pytest.mark.django_db(databases=["default", "auth_cache"], transac
 
 @CODE_LIMITS
 def test_confirming_with_the_authenticator_allows_console_writes(
-    operator: tuple[Client, str, float],
+    operator: tuple[Client, str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, secret, now = operator
     confirm = reverse("admin:workspace_confirm")
     settings_path = reverse("admin:workspace_settings")
+    later(monkeypatch, BOUND)
 
     page = client.get(confirm, {"next": settings_path})
     wrong = client.post(confirm, {"code": wrong_code(secret, now), "next": settings_path})
@@ -426,7 +421,7 @@ CONSOLE_CHANGES: dict[str, Callable[[User], object]] = {
 
 @CODE_LIMITS
 @pytest.mark.parametrize("change", ["unchanged", *CONSOLE_CHANGES])
-def test_a_console_confirmation_holds_only_while_the_credential_state_it_was_given_under_holds(
+def test_a_console_proof_holds_only_while_the_credential_state_it_was_given_under_holds(
     operator: tuple[Client, str, float], change: str
 ) -> None:
     client, secret, now = operator
@@ -455,7 +450,8 @@ def test_a_console_confirmation_holds_only_while_the_credential_state_it_was_giv
         assert client.get("/api/session/").json()["user"] is None
         return
     assert refused(response)
-    assert client.get(reverse("admin:index")).status_code == 200
+    assert refused(client.get(reverse("admin:index")))
+    assert client.get("/api/session/").json()["user"] is not None
 
 
 # Credential changes another session commits while a console write runs, with that session's
@@ -482,8 +478,8 @@ CHANGES_ELSEWHERE: dict[str, tuple[Callable[[Client], Any], int]] = {
 def test_a_console_write_that_passed_its_check_completes_and_the_next_one_is_refused(
     operator: tuple[Client, str, float], monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    # A console write of business data checks its confirmation as its request starts: a
-    # credential change committed later ends the confirmation for the next request.
+    # A console write of business data checks its proof before its view runs: a credential
+    # change committed later ends the proof for the next request.
     client, secret, now = operator
     user = User.objects.get(username="operator")
     user.set_password(PASSWORD)
@@ -504,16 +500,17 @@ def test_a_console_write_that_passed_its_check_completes_and_the_next_one_is_ref
     other = Client(enforce_csrf_checks=True)
     other.force_login(user)
     with_proof(other, user, "mfa", age=0, reauthenticated=True, **factor_of(user))
-    checked = processes.end_stale_reauthentication
+    checked = has_console_proof
     answers: list[int] = []
     commit, answer = CHANGES_ELSEWHERE[change]
 
-    def changed_after_the_check(request: Any) -> None:
-        checked(request)
+    def changed_after_the_check(request: Any) -> bool:
+        proven = checked(request)
         if request.path == settings_path and not answers:
             elsewhere(lambda: answers.append(commit(other).status_code))
+        return proven
 
-    monkeypatch.setattr(processes, "end_stale_reauthentication", changed_after_the_check)
+    monkeypatch.setattr("pyracast.platform_admin.site.has_console_proof", changed_after_the_check)
 
     response = client.post(settings_path, {"max_recipients": 8, "expected_max_recipients": 5})
     following = client.post(settings_path, {"max_recipients": 9, "expected_max_recipients": 8})
@@ -556,19 +553,19 @@ def test_the_confirmation_answers_only_get_and_post(method: str) -> None:
     assert getattr(client, method)(reverse("admin:workspace_confirm")).status_code == 405
 
 
-def test_a_refused_write_offers_to_return_to_the_page_it_came_from() -> None:
-    client, _ = verified_admin(confirmed=False)
+def test_a_refused_write_returns_to_its_page_or_leaves_the_console() -> None:
+    client, _ = expired_admin()
     origin = reverse("admin:workspace_settings")
 
     response = client.post(origin, {}, HTTP_REFERER=f"http://testserver{origin}")
 
     assert refused(response)
     assert f'name="next" value="{origin}"'.encode() in response.content
-    assert cancel_destination(response) == origin
+    assert cancel_destination(response) == "/app/"
 
 
-def test_a_language_choice_is_a_confirmed_write_and_signing_out_needs_no_confirmation() -> None:
-    client, user = verified_admin(confirmed=False)
+def test_a_language_choice_needs_a_current_proof_and_signing_out_needs_none() -> None:
+    client, user = expired_admin()
     choice = {"language": "tr", "next": "/admin/"}
 
     stale = client.post(reverse("admin:workspace_language"), choice)
@@ -597,35 +594,41 @@ def cancel_destination(response: Any) -> str:
 
 
 @pytest.mark.parametrize("confirmed", [False, True], ids=["signed in", "confirmed"])
-@pytest.mark.parametrize(("elapsed", "opens"), [(3599, True), (3600, False), (3601, False)])
-def test_a_console_page_opens_only_within_an_hour_of_the_last_authenticator_proof(
-    confirmed: bool, elapsed: int, opens: bool, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("method", ["get", "post"])
+@pytest.mark.parametrize(
+    ("elapsed", "opens"), [(119 * 60, True), (7199, True), (7200, False), (121 * 60, False)]
+)
+def test_the_console_is_read_and_changed_for_two_hours_after_a_proof(
+    confirmed: bool, method: str, elapsed: int, opens: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
     proved = time.time()
     monkeypatch.setattr(time, "time", lambda: proved)
     client, _ = verified_admin(confirmed=confirmed)
     path = reverse("admin:workspace_settings")
     monkeypatch.setattr(time, "time", lambda: proved + elapsed)
 
-    response = client.get(path)
+    change = {"max_recipients": 8, "expected_max_recipients": 5}
+    response = getattr(client, method)(path, change, HTTP_REFERER=path)
 
+    changed = opens and method == "post"
+    assert NotificationSettings.objects.get().max_recipients == (8 if changed else 5)
     if opens:
-        assert response.status_code == 200
-        assert CONFIRMATION not in {template.name for template in response.templates}
+        assert response.status_code == (302 if method == "post" else 200)
         return
     assert refused(response)
-    assert f'name="next" value="{path}"'.encode() in response.content
-    assert b"Nothing was saved." not in response.content
+    assert response.context["next"].partition("?")[0] == path
+    assert (b"Nothing was saved." in response.content) is (method == "post")
 
 
 @CODE_LIMITS
-def test_after_an_hour_the_code_page_cancels_to_the_application_and_a_code_opens_the_page_asked(
+def test_after_two_hours_the_code_page_cancels_to_the_application_and_a_code_opens_the_page_asked(
     operator: tuple[Client, str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, secret, now = operator
     path = reverse("admin:workspace_settings")
     confirm = reverse("admin:workspace_confirm")
-    later(monkeypatch, 3600)
+    later(monkeypatch, BOUND)
 
     asked = client.get(path)
     wrong = client.post(confirm, {"code": wrong_code(secret, now), "next": path})
@@ -640,20 +643,16 @@ def test_after_an_hour_the_code_page_cancels_to_the_application_and_a_code_opens
     assert client.get(path).status_code == 200
 
 
-@pytest.mark.parametrize(
-    ("setting", "method"),
-    [("PYRACAST_CONSOLE_PROOF_SECONDS", "get"), ("ACCOUNT_REAUTHENTICATION_TIMEOUT", "post")],
-    ids=["read", "write"],
-)
+@pytest.mark.parametrize("method", ["get", "post"], ids=["read", "write"])
 def test_a_shortened_proof_window_applies_to_the_next_console_request(
-    setting: str, method: str, monkeypatch: pytest.MonkeyPatch
+    method: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, _ = verified_admin(confirmed=True)
     path = reverse("admin:workspace_settings")
     later(monkeypatch, 120)
 
     assert not refused(getattr(client, method)(path))
-    with override_settings(**{setting: 60}):
+    with override_settings(PYRACAST_CONSOLE_PROOF_SECONDS=60):
         assert refused(getattr(client, method)(path))
 
 

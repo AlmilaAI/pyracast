@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from pyracast.accounts import authorization, session_tag
 from pyracast.accounts.audit import SecurityEvent, record_security_event
+from pyracast.accounts.console_proof import has_console_passkey_proof
 from pyracast.accounts.models import (
     SupportChange,
     SupportClosing,
@@ -21,13 +22,7 @@ from pyracast.accounts.models import (
     SupportVisit,
     Tenant,
 )
-from pyracast.accounts.processes import end_stale_reauthentication
-from pyracast.accounts.security import (
-    CONFIRMATION,
-    has_mfa_evidence,
-    has_passkey_evidence,
-    holds_passkey,
-)
+from pyracast.accounts.security import has_mfa_evidence, holds_passkey
 
 VISIT_LENGTH = timedelta(minutes=30)
 VISIT_HEADER = "X-Support-Visit"
@@ -244,12 +239,6 @@ class Switch(Enum):
     STALE_PROOF = "stale_proof"
 
 
-def has_current_passkey_confirmation(request: HttpRequest) -> bool:
-    # The caller holds the account row lock through the operation this confirmation authorizes.
-    end_stale_reauthentication(request)
-    return has_passkey_evidence(request, within=CONFIRMATION)
-
-
 @transaction.atomic
 def switch_editing(request: HttpRequest, visit: SupportVisit, editing: bool) -> Switch:
     current = _locked_open_visit(request, visit)
@@ -257,7 +246,7 @@ def switch_editing(request: HttpRequest, visit: SupportVisit, editing: bool) -> 
         return Switch.ENDED
     if editing and not holds_passkey(request.user):
         return Switch.NO_PASSKEY
-    if editing and not has_current_passkey_confirmation(request):
+    if editing and not has_console_passkey_proof(request):
         return Switch.STALE_PROOF
     if is_editing(current) != editing:
         SupportEditing.objects.create(visit=current, at=timezone.now(), editing=editing)

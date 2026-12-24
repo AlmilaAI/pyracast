@@ -61,7 +61,7 @@ from pyracast.plants.production_changes import (
 )
 from pyracast.platform_admin.read_models import waiting_step_actions
 from tests.support.admin_setup import form_fields, submitted_plant
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import check_proposal, publish
@@ -1456,7 +1456,7 @@ def test_market_collection_refuses_active_subscriptions_visits_and_workspace_rol
     assert stop not in body
     assert link.eic in body
     assert client.post(stop, action).status_code == 409
-    unconfirmed, _ = verified_admin(confirmed=False)
+    unconfirmed, _ = expired_admin()
     assert unconfirmed.post(stop, action).status_code == 403
     visitor, _ = operator_in_visit(system.tenant)
     assert visitor.get(page).status_code == 200

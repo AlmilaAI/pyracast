@@ -30,7 +30,7 @@ const printDraft = "/drafts/print/";
 const language = "/admin/language/";
 
 const initialLimit = 24;
-const confirmationWindowMs = 300_000;
+const proofWindowMs = 7_200_000;
 const keptKey = { id: "a2VwdA", name: "Laptop" };
 const removableKey = { id: "c3BhcmU", name: "Spare key" };
 const newKey = { id: "bmV3", name: "New device key" };
@@ -71,7 +71,7 @@ function document(heading: string, body: string) {
 
 function guardedConsole(freshFor: number, content: string) {
     return `<main data-console-passkey-confirm="${answer}"
-      data-console-passkey-fresh-for="${freshFor}" data-console-passkey-window="${confirmationWindowMs}">
+      data-console-passkey-fresh-for="${freshFor}" data-console-passkey-window="${proofWindowMs}">
       <template data-console-passkey-feedback><div>${feedback}</div></template>
       ${content}
     </main>`;
@@ -320,7 +320,7 @@ async function serveConsole({
                 return sendPage(
                     document(
                         "Edit draft",
-                        draftEditor(session.proof ? confirmationWindowMs : 0),
+                        draftEditor(session.proof ? proofWindowMs : 0),
                     ),
                 );
             }
@@ -363,7 +363,7 @@ async function serveConsole({
                 return redirect(response, settings);
             }
             if (requestLine === `GET ${workspace}`) {
-                const freshFor = session.proof ? confirmationWindowMs : 0;
+                const freshFor = session.proof ? proofWindowMs : 0;
                 return sendPage(
                     document(
                         "Test workspace",
@@ -399,7 +399,7 @@ async function serveConsole({
                             kind: "removal",
                             freshFor:
                                 session.proof === keptKey.id
-                                    ? confirmationWindowMs
+                                    ? proofWindowMs
                                     : 0,
                         }),
                     ),
@@ -1587,7 +1587,7 @@ test("one pending confirmation resumes only the chosen action until the page pro
     expect(console.requests).toEqual([...saveRequests, `POST ${saveDraft}`]);
     expect(device.assertions).toEqual([keptKey.id]);
 
-    await page.clock.fastForward(confirmationWindowMs);
+    await page.clock.fastForward(proofWindowMs);
     await draft.fill("A later save");
     const confirmedAgain = page.waitForResponse(
         (response) =>
@@ -1606,6 +1606,54 @@ test("one pending confirmation resumes only the chosen action until the page pro
         `POST ${saveDraft}`,
     ]);
     expect(device.assertions).toEqual([keptKey.id, keptKey.id]);
+});
+
+test("a page opened after a passkey sign-in saves without another press for two hours", async ({
+    page,
+    startConsole,
+}) => {
+    const console = await startConsole({ confirmedWithKeptKey: true });
+    const device = await mockPasskeys(page);
+    await page.goto(`${console.origin}${drafts}`);
+    await page.clock.fastForward(proofWindowMs - 60_000);
+    await page.getByRole("textbox", { name: "Named draft" }).fill("Late save");
+    await page.getByRole("button", { name: "Save draft" }).press("Enter");
+    await expect(
+        page
+            .frameLocator('[title="Draft result"]')
+            .getByRole("heading", { name: "Draft received" }),
+    ).toBeVisible();
+    expect(console.requests).toEqual([`GET ${drafts}`, `POST ${saveDraft}`]);
+    expect(device.assertions).toEqual([]);
+});
+
+test("a page left open while the computer slept asks for the passkey before it saves", async ({
+    page,
+    startConsole,
+}) => {
+    const console = await startConsole({ confirmedWithKeptKey: true });
+    const device = await mockPasskeys(page);
+    await page.goto(`${console.origin}${drafts}`);
+    // Only the wall clock moves, as in a browser whose monotonic clock stops in sleep.
+    await page.clock.setSystemTime(
+        (await page.evaluate(() => Date.now())) + proofWindowMs,
+    );
+    await page
+        .getByRole("textbox", { name: "Named draft" })
+        .fill("After lunch");
+    await page.getByRole("button", { name: "Save draft" }).press("Enter");
+    await expect(
+        page
+            .frameLocator('[title="Draft result"]')
+            .getByRole("heading", { name: "Draft received" }),
+    ).toBeVisible();
+    expect(console.requests).toEqual([
+        `GET ${drafts}`,
+        `GET ${answer}`,
+        `POST ${answer}`,
+        `POST ${saveDraft}`,
+    ]);
+    expect(device.assertions).toEqual([keptKey.id]);
 });
 
 test("search, print and shell actions bypass the inline confirmation", async ({

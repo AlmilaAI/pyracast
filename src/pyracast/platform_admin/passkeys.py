@@ -35,7 +35,7 @@ from pyracast.accounts.security import (
     CONFIRMATION,
     CONSOLE_PROOF,
     has_mfa_evidence,
-    latest_passkey_confirmation,
+    latest_passkey_proof,
 )
 from pyracast.accounts.session_cookie import persist
 
@@ -185,7 +185,7 @@ def removal(
     if result is Removal.REMOVED:
         messages.success(request, _("Passkey removed."))
         return redirect("admin:workspace_passkeys")
-    proof = latest_passkey_confirmation(request)
+    proof = latest_passkey_proof(request, within=CONFIRMATION)
     fresh_for = (
         0
         if proof is None or proof.authenticator_id == authenticator_id

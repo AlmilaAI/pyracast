@@ -122,7 +122,7 @@ def test_an_operator_uses_passkeys_in_the_console_under_csp(
             BROWSER_CONSOLE_CREDENTIAL=credential,
             BROWSER_CONSOLE_LAST_KEY=str(key_id),
             BROWSER_CONSOLE_PROOF_CLOCK=str(proof_offset),
-            BROWSER_CONSOLE_PROOF_SECONDS=str(settings.ACCOUNT_REAUTHENTICATION_TIMEOUT),
+            BROWSER_CONSOLE_PROOF_SECONDS=str(settings.PYRACAST_CONSOLE_PROOF_SECONDS),
             BROWSER_CONSOLE_FORM_TENANT=str(system.tenant.pk),
             BROWSER_CONSOLE_REVIEW_PLANT=str(review.pk),
             BROWSER_CONSOLE_REFERENCE_PLANT=str(system.region.pk),
