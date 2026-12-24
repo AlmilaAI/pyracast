@@ -1150,6 +1150,9 @@ msgstr "Devre dışı olan istasyonları seçin."
 msgid "Choose the verified basis"
 msgstr "Doğrulanmış esası seçin"
 
+msgid "Choose tomorrow or an earlier day."
+msgstr "Yarını veya daha önceki bir günü seçin."
+
 msgid "Choose up to %(days)s day."
 msgid_plural "Choose up to %(days)s days."
 msgstr[0] "En çok %(days)s gün seçebilirsiniz."

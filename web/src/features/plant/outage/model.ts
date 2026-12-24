@@ -14,7 +14,13 @@ export type OutageChange =
           further?: Period[];
       }
     | { action: "update"; outage: Outage; values: OutageInput }
-    | { action: "resolve"; outage: Outage; ends_at: string }
+    | {
+          action: "resolve";
+          outage: Outage;
+          ends_at: string;
+          // Left out when everything the record names is back.
+          stations_back?: number[];
+      }
     | { action: "cancel"; outage: Outage; reason: string };
 
 export type Stale = { before: Outage; current: Outage };

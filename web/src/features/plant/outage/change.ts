@@ -14,7 +14,14 @@ export function contentOf(change: OutageChange) {
         ...(change.action === "create" && change.further?.length
             ? { further_periods: change.further }
             : {}),
-        ...(change.action === "resolve" ? { ends_at: change.ends_at } : {}),
+        ...(change.action === "resolve"
+            ? {
+                  ends_at: change.ends_at,
+                  ...(change.stations_back
+                      ? { stations_back: change.stations_back }
+                      : {}),
+              }
+            : {}),
         // The server strips the reason before it compares a proposal with an earlier one.
         ...(change.action === "cancel"
             ? { reason: serverTrim(change.reason) }
@@ -51,4 +58,19 @@ export function staleVersion(error: unknown, id: number): OutageRow | null {
         return null;
     const current = error.body.current;
     return isOutage(current) && current.id === id ? current : null;
+}
+
+export type Repeats = (change: OutageChange) => boolean;
+
+export function repeatsWith(
+    repeats: Repeats,
+    changeOf: (data: FormData) => OutageChange,
+) {
+    return (data: FormData) => {
+        try {
+            return repeats(changeOf(data));
+        } catch {
+            return false;
+        }
+    };
 }

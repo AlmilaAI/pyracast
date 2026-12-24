@@ -15506,6 +15506,15 @@
                     "ends_at": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "stations_back": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 100,
+                            "minimum": 1
+                        },
+                        "maxItems": 100
                     }
                 },
                 "required": ["ends_at", "expected_revision"]

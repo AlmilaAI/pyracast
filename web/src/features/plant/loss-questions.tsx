@@ -39,18 +39,14 @@ export function LossQuestions({
         resource.data?.proposal_unavailable_reason === "pending_request_limit";
     const items =
         resource.data?.results.filter((row) => {
-            const { upper } = openLossPlacement(row, {
-                propose,
-                hasCard,
-                timezone: props.timezone,
-            });
+            const { upper } = openLossPlacement(row, { propose, hasCard });
             return (
                 !!upper &&
                 (upper.kind === "waiting_return" ||
                     direct ||
                     !!upper.link ||
                     (!hasCard && limit) ||
-                    (propose && !limit && returnOpen(row, props.timezone)))
+                    (propose && !limit && returnOpen(row)))
             );
         }) ?? [];
     // Keep the announcement mounted when the last answer removes its record.

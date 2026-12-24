@@ -233,10 +233,24 @@ def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -
     if end is None:
         return
     _validate_end(start, end)
-    if end > now:
-        if not can_be_planned:
-            raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
-        _validate_planned_time("ends_at", end, now, zone)
+    if can_be_planned:
+        if end > now:
+            _validate_planned_time("ends_at", end, now, zone)
+    else:
+        _refuse_later_end(values["effect"], end, now, zone)
+
+
+def _refuse_later_end(effect: str, end: datetime, now: datetime, zone: ZoneInfo) -> None:
+    """A partial loss covers whole days: one repaired today can end at the coming midnight."""
+    if effect in PARTIAL_EFFECTS:
+        if end > local_day_bounds(now.astimezone(zone).date(), zone.key)[1]:
+            raise DomainError(
+                ErrorCode.INCIDENT_ENDS_IN_FUTURE,
+                _("Choose tomorrow or an earlier day."),
+                field="ends_at",
+            )
+    elif end > now:
+        raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
 
 
 def _refuse_start_before_production(
@@ -586,8 +600,7 @@ def prepare_incident_finish(
         )
     else:
         _validate_end(row.starts_at, ends_at)
-        if ends_at > now:
-            raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
+        _refuse_later_end(row.effect, ends_at, now, ZoneInfo(plant.region.timezone))
         row.ends_at = ends_at
         row.ended_from_production = actor is None
         _refuse_overlap(plant, row, field="ends_at")
@@ -624,6 +637,71 @@ def finish_incident(
         if check_impact is not None:
             check_impact(plant, row)
         return _write(plant, row, actor)
+
+
+def return_stations(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    incident_id: int,
+    expected_revision: int,
+    ends_at: datetime,
+    stations_back: list[int],
+    check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None,
+) -> PlantIncident:
+    """Some stations of an open record are back: they get an ended record of their own, and the
+    record stays open for the rest, so every past day keeps all the stations that were out."""
+    with transaction.atomic():
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        plant = lock_incident_plant(tenant_id, region_id, plant_id)
+        row = PlantIncident.objects.select_for_update().get(pk=incident_id, plant=plant)
+        if row.revision != expected_revision:
+            raise StaleIncidentError(row)
+        if not is_open_loss(row):
+            raise DomainError(ErrorCode.INCIDENT_CLOSED)
+        if not set(stations_back) < set(row.stations_out):
+            raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="stations_back")
+        now = timezone.now()
+        today = plant_today(plant, now)
+        recorded = {name: getattr(row, name) for name in INCIDENT_VALUES}
+        expected = row.expected_return_on
+        back = prepare_incident(
+            actor,
+            plant,
+            values={
+                **recorded,
+                "stations_out": stations_back,
+                "ends_at": ends_at,
+                "expected_return_on": None,
+            },
+        )
+        rest = prepare_incident(
+            actor,
+            plant,
+            incident_id=incident_id,
+            expected_revision=expected_revision,
+            values={
+                **recorded,
+                "stations_out": [
+                    number for number in row.stations_out if number not in stations_back
+                ],
+                "expected_return_on": expected if expected and expected > today else None,
+            },
+        )
+        if check_impact is not None:
+            check_impact(plant, (back, rest))
+        # In this order no moment between the two revisions reads fewer stations out than were.
+        _write(plant, back, actor)
+        _write(plant, rest, actor)
+        OpenLossAnswer.objects.create(
+            revision=rest.revisions.get(revision=rest.revision),
+            actor=actor,
+            answered_at=now,
+            answered_on=today,
+        )
+        return rest
 
 
 def end_stop_from_production(plant: Plant, row: PlantIncident, resumed_at: datetime) -> None:

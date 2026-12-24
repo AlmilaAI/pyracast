@@ -86,6 +86,9 @@ export async function submitOutageChange(
                 body: {
                     expected_revision,
                     ends_at: change.ends_at,
+                    ...(change.stations_back
+                        ? { stations_back: change.stations_back }
+                        : {}),
                     ...confirm,
                 },
             },
