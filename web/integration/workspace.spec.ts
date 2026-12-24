@@ -34,6 +34,14 @@ async function expectShownTotal(shown: Locator, energyMwh: number) {
     expect(Math.abs(figure - energyMwh)).toBeLessThanOrEqual(0.005);
 }
 
+function plantClock(instant: string): string {
+    return new Intl.DateTimeFormat("sv-SE", {
+        timeZone: "Europe/Istanbul",
+        dateStyle: "short",
+        timeStyle: "short",
+    }).format(new Date(instant));
+}
+
 test("a customer manages one plant site through the real API", async ({
     page,
 }, testInfo) => {
@@ -178,7 +186,11 @@ test("a customer manages one plant site through the real API", async ({
                     energy_mwh: number;
                     windows: { start: string; end: string }[];
                 };
-                intervals: { start: string; end: string }[];
+                intervals: {
+                    start: string;
+                    end: string;
+                    energy_mwh: number;
+                }[];
             };
         };
         expect(forecast.result.daylight.complete).toBe(true);
@@ -209,13 +221,21 @@ test("a customer manages one plant site through the real API", async ({
                     Date.parse(row.end) > Date.parse(window.start),
             ),
         );
-        expect(rows).toHaveLength(daylightHours.length);
-        const positive = rows.filter(
-            (row) => Number(row["Forecast (MWh)"]) > 0,
+        expect(daylightHours.length).toBeGreaterThan(0);
+        expect(daylightHours.length).toBeLessThan(
+            hourlyForecast.intervals.length,
         );
-        expect(positive).toHaveLength(12);
-        expect(positive[0]?.Start).toMatch(/ 06:00$/);
-        expect(positive.at(-1)?.End).toMatch(/ 18:00$/);
+        expect(rows.map((row) => [row.Start, row.End])).toEqual(
+            daylightHours.map((row) => [
+                plantClock(row.start),
+                plantClock(row.end),
+            ]),
+        );
+        for (const [index, row] of daylightHours.entries())
+            expect(rows[index]?.["Forecast (MWh)"]).toBeCloseTo(
+                row.energy_mwh,
+                2,
+            );
         return rows.length;
     }
     const fileHours = await expectDaylightForecastFile();
