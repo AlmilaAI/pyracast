@@ -360,7 +360,7 @@ test("each registration step names the answers it still needs", () => {
         dc_capacity_text: "1200",
         permitted_power_mode: "enter",
         permitted_power_text: "1000",
-        surplus_to_grid: "",
+        zero_export_device: "",
         production_start: "2026-01-02",
         site_equipment: "none",
     };
@@ -419,7 +419,7 @@ test("each registration step names the answers it still needs", () => {
             whole: "1000",
             decimal: 1,
         },
-        surplus_to_grid: "chooseOne",
+        zero_export_device: "chooseOne",
         production_start: "productionStartNotFuture",
     });
     expect(
@@ -493,7 +493,7 @@ test("forecast notices follow server facts, role and the date of the refusal", (
             reasonFor("export_limit_below_inverter_capacity"),
             options,
         ),
-    ).toBe("forecastNotice.export_limit_below_inverter_capacity");
+    ).toBe("forecastNotice.export_limit_below_inverter_capacity_settings");
     expect(
         formatForecastReason(
             config,
@@ -575,7 +575,7 @@ test("registration summary row order and labels share one canonical definition",
         "licence",
         "dc_power",
         "permitted_power",
-        "surplus",
+        "zero_export",
         "production_start",
         "equipment",
     ]);
@@ -750,7 +750,7 @@ test("readiness maps server actions without deriving them from capacity", () => 
         ],
         [
             "export_limit_below_inverter_capacity",
-            "export_limit_below_inverter_capacity",
+            "export_limit_below_inverter_capacity_settings",
             "export_limit_below_inverter_capacity",
         ],
         ["export_limit_zero", "export_limit_zero", "export_limit_zero"],

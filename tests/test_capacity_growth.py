@@ -23,7 +23,7 @@ from pyracast.plants.registration_rules import (
     RegistrationAnswers,
     RegistrationLicenceChoice,
     SiteEquipmentChoice,
-    SurplusToGrid,
+    ZeroExportDevice,
     build_registration,
 )
 from tests.support.method_issues import HISTORY_FROM, capacity_of, enrol_capacity, fake_version
@@ -177,7 +177,7 @@ def test_a_raised_permitted_power_lifts_the_forecast_past_the_assumed_inverter_p
             permitted_power_mw=10.0,
             production_start=HISTORY_FROM,
             site_equipment=SiteEquipmentChoice.NONE,
-            surplus_to_grid=SurplusToGrid.YES,
+            zero_export_device=ZeroExportDevice.NO,
         ),
         latitude=39.0,
         today=TODAY,

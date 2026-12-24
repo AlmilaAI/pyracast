@@ -475,6 +475,9 @@ function CapacityEditor({
         exportSource !== undefined && exportSource.export_limit_mw === 0;
     const unknownExportLimit =
         exportSource !== undefined && exportSource.export_limit_mw === null;
+    const meteredAtInverters =
+        plant.parameters?.measurement_basis === "ac_generation";
+    const optionalExportLimit = unknownExportLimit || meteredAtInverters;
     const exportLimitReadOnly = lockedZeroExportLimit
         ? format.recordedQuantityScaled(0, inputUnits.power, inputUnits.scale)
         : undefined;
@@ -517,7 +520,7 @@ function CapacityEditor({
             first_day: formText(data, "first_day"),
             export_limit_mw: lockedZeroExportLimit
                 ? 0
-                : unknownExportLimit && parsedExportLimit === undefined
+                : optionalExportLimit && parsedExportLimit === undefined
                   ? null
                   : parsedExportLimit === undefined ||
                       Number.isNaN(parsedExportLimit)
@@ -844,7 +847,14 @@ function CapacityEditor({
                             confirmedDecimals={confirmedDecimals}
                             dotIssues={dotIssues}
                             exportLimitReadOnly={exportLimitReadOnly}
-                            exportLimitUnknown={unknownExportLimit}
+                            exportLimitOptional={optionalExportLimit}
+                            exportLimitHint={
+                                meteredAtInverters
+                                    ? labels("exportLimitDeviceHint")
+                                    : unknownExportLimit
+                                      ? labels("exportLimitUnknownHint")
+                                      : undefined
+                            }
                             onChange={(field, value) => {
                                 setDotIssues((prev) => ({
                                     ...prev,

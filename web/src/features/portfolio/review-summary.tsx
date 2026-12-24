@@ -350,8 +350,9 @@ export function ReviewSummary({
         equip === "none"
             ? t("equipmentNoneSummary")
             : t(`equipmentOption.${equip}`);
-    const surplusTitle = (surplus: DraftAnswers["surplus_to_grid"]): string =>
-        surplus ? t(`surplusOption.${surplus}`) : "";
+    const zeroExportTitle = (
+        answer: DraftAnswers["zero_export_device"],
+    ): string => (answer ? t(`zeroExportOption.${answer}`) : "");
 
     const formatPower = (mw: number, suffix: "" | " AC"): string => {
         const value = format.recorded(powerInUnit(mw, powerUnit));
@@ -1035,8 +1036,7 @@ export function ReviewSummary({
                 item !== "inverter_capacity" &&
                 !data.forecast_reasons.some((r) =>
                     item === "export_limit"
-                        ? r.code === "export_limit_not_known" ||
-                          r.missing_field === "agreement_and_export_limit"
+                        ? r.code === "export_limit_not_known"
                         : r.remedy === "market_code",
                 ),
         );
@@ -1176,10 +1176,10 @@ export function ReviewSummary({
             step: "size",
         },
         ...(answers.licence_choice === "unlicensed_own_site" &&
-        answers.surplus_to_grid
+        answers.zero_export_device
             ? {
-                  surplus: {
-                      value: surplusTitle(answers.surplus_to_grid),
+                  zero_export: {
+                      value: zeroExportTitle(answers.zero_export_device),
                       step: "size" as const,
                   },
               }
@@ -1232,15 +1232,6 @@ export function ReviewSummary({
         if (data.grid_level)
             entries.grid_level = {
                 value: label("GridLevel", data.grid_level),
-            };
-        if (
-            data.export_limit_source === "assumed" &&
-            data.export_limit_mw !== null
-        )
-            entries.export_limit = {
-                value: formatPower(data.export_limit_mw, ""),
-                onChange: () => onEditStep("size", "surplus_to_grid"),
-                changeLabel: t("changeSurplusAnswer"),
             };
         return keys.flatMap((key) => {
             const entry = entries[key];

@@ -37,7 +37,7 @@
         "oldProductionRecordAdvice": "Yeni dosyayı yüklerseniz tahmin yeniden güçlenir.",
         "latestUsableProductionImport": "Üretim dosyası yükle",
         "provisionalForecast": "Geçici tahmin: santralin {days} günlük üretimiyle hesaplandı.",
-        "forecastEmailLater": "Tahmin e-postası 14 günden sonra başlar.",
+        "forecastEmailLater": "Tahmin e-postası 14 günlük üretimle başlar.",
         "inService": "Devrede: {state}",
         "stateSince": "{state} ({day}'dan beri)",
         "inServiceWithStations": "{working}/{count} istasyon, {panels}",

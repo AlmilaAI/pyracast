@@ -29,7 +29,7 @@ export type PanelDirectionValue =
 export type RegistrationLicenceValue =
     "licensed" | "unlicensed_own_site" | "unlicensed_all_grid";
 export type RegistrationSellerValue = "self" | "aggregator" | "other";
-export type SurplusToGridValue = "yes" | "no" | "not_sure";
+export type ZeroExportDeviceValue = "no" | "yes" | "not_sure";
 export type SiteEquipmentValue =
     "none" | "storage" | "other_generation" | "both";
 
@@ -59,7 +59,7 @@ export type DraftAnswers = {
     dc_capacity_text: string;
     permitted_power_mode: "enter" | "not_sure" | "";
     permitted_power_text: string;
-    surplus_to_grid: SurplusToGridValue | "";
+    zero_export_device: ZeroExportDeviceValue | "";
     production_start: string;
     site_equipment: SiteEquipmentValue;
 };
@@ -165,7 +165,7 @@ function isValidDraft(value: unknown): value is StoredDraft {
         "dc_capacity_text",
         "permitted_power_mode",
         "permitted_power_text",
-        "surplus_to_grid",
+        "zero_export_device",
         "production_start",
         "site_equipment",
     ];

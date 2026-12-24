@@ -111,7 +111,6 @@ class MissingPowerField(TextChoices):
     AGREEMENT_POWER = "agreement_power"
     EXPORT_LIMIT = "export_limit"
     INVERTER_CAPACITY = "inverter_capacity"
-    AGREEMENT_AND_EXPORT_LIMIT = "agreement_and_export_limit"
 
 
 class ProgressBasis(TextChoices):
@@ -134,6 +133,13 @@ class HistoryProgress:
     meter_hours: int
     required_meter_hours: int
     as_of: date
+
+    @property
+    def is_short(self) -> bool:
+        return (
+            self.meter_days < self.required_meter_days
+            or self.meter_hours < self.required_meter_hours
+        )
 
 
 @dataclass(frozen=True)
@@ -175,6 +181,13 @@ class PlantReadinessInput:
     @property
     def has_live_forecast(self) -> bool:
         return self.region_status == RegionStatus.APPROVED and self.has_ever_issued
+
+    @property
+    def production_comes_by_file(self) -> bool:
+        return self.measurement_basis == MeasurementBasis.AC_GENERATION or (
+            self.market_code.connection_state == "none"
+            and self.market_code.proposal_state != "accepted"
+        )
 
 
 def select_joint_member_progress(
@@ -253,13 +266,11 @@ def _layout_reasons(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
         limit = row.export_limit_mw
         inverter = row.inverter_capacity_mw
         if not net and (inverter is None or not isfinite(inverter) or inverter <= 0):
-            field = MissingPowerField.INVERTER_CAPACITY
-            if own_site:
-                field = (
-                    MissingPowerField.AGREEMENT_AND_EXPORT_LIMIT
-                    if limit is None
-                    else MissingPowerField.AGREEMENT_POWER
-                )
+            field = (
+                MissingPowerField.AGREEMENT_POWER
+                if state.preview and own_site
+                else MissingPowerField.INVERTER_CAPACITY
+            )
             add(ForecastReason(code.MISSING_INVERTER_CAPACITY, writer, day, field))
         if net and limit is None:
             field = {
@@ -354,11 +365,23 @@ def _approved_waiting[T: (bool, Q)](*, refused: T, computable: T, qualified: T, 
     return refused | (computable & qualified & unissued)
 
 
-def _gathering_history(stored: StoredHistoryProgress | None) -> ForecastReason:
-    return ForecastReason(
-        ForecastWaitCode.GATHERING_HISTORY,
-        progress=build_history_progress(stored) if stored else None,
-    )
+def _gathering_history(state: PlantReadinessInput) -> ForecastReason:
+    """A market meter fills the missing days by itself; a file never does, so a longer one is
+    asked for unless one is already on its way."""
+    progress = build_history_progress(state.stored_progress) if state.stored_progress else None
+    reason = ForecastReason(ForecastWaitCode.GATHERING_HISTORY, progress=progress)
+    if (
+        progress is not None
+        and progress.is_short
+        and state.production_comes_by_file
+        and not state.has_confirmed_file
+    ):
+        return replace(
+            reason,
+            actor=ForecastReasonActor.WORKSPACE_ADMIN,
+            remedy=ProductionDataRemedy.PRODUCTION_FILE,
+        )
+    return reason
 
 
 def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
@@ -380,7 +403,7 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
             ),
         )
     if approved and refusal is None and state.has_ever_issued and state.stored_progress:
-        return (_gathering_history(state.stored_progress),)
+        return (_gathering_history(state),)
     if approved and not _approved_waiting(
         refused=refusal is not None,
         computable=refusal is None,
@@ -400,7 +423,7 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
         elif state.has_open_weather_history:
             reasons.append(ForecastReason(ForecastWaitCode.DOWNLOADING_WEATHER_HISTORY))
         elif state.has_meter_evidence:
-            reasons.append(_gathering_history(state.stored_progress))
+            reasons.append(_gathering_history(state))
     return tuple(sorted(reasons, key=_action_order))
 
 

@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -125,7 +125,11 @@ def _keeping_layout(row: Row, source: Row, stations: tuple[CapacityStation, ...]
     provenance = dict(source.provenance)
     if permitted != source.export_limit_mw:
         provenance.pop("export_limit_mw", None)
-    if provenance.get("inverter_capacity_mw") == "assumed" and _is_permitted_power(source, row):
+    if (
+        provenance.get("inverter_capacity_mw") == "assumed"
+        and permitted is not None
+        and permitted > (inverter or 0)
+    ):
         inverter = permitted
     return replace(
         row,
@@ -138,12 +142,14 @@ def _keeping_layout(row: Row, source: Row, stations: tuple[CapacityStation, ...]
     )
 
 
-def _is_permitted_power(source: Row, row: Row) -> bool:
-    """A limit below the assumed inverter power is one on what leaves an own site, not the power
-    the plant was permitted."""
-    return bool(row.export_limit_mw) and (source.export_limit_mw or 0) >= (
-        source.inverter_capacity_mw or 0
-    )
+def _check_export_limit(limit: float | None, held: Collection[float | None], basis: str) -> None:
+    """Zero belongs to a device only Pyracast records or removes. A plant metered at its inverters
+    needs no limit, so a wrong one can be cleared."""
+    if limit in held or (limit is not None and limit > 0):
+        return
+    if limit is None and basis == MeasurementBasis.AC_GENERATION and 0 not in held:
+        return
+    raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
 
 
 def _prepare_workspace_operation(
@@ -151,6 +157,7 @@ def _prepare_workspace_operation(
     base: tuple[Row, ...],
     before: tuple[Row, ...],
     plant: Plant,
+    measurement_basis: str,
 ) -> Operation:
     if isinstance(operation, DeclareLayout):
         raise DomainError(ErrorCode.INVALID_REQUEST)
@@ -159,9 +166,7 @@ def _prepare_workspace_operation(
         row = _with_corrections_since(
             operation.row, in_force(base, operation.row.first_day), inherited
         )
-        limit = row.export_limit_mw
-        if (limit is None or limit <= 0) and limit != inherited.export_limit_mw:
-            raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
+        _check_export_limit(row.export_limit_mw, (inherited.export_limit_mw,), measurement_basis)
         highest = PlantCapacityRow.objects.filter(capacity__plant=plant).aggregate(
             last=Max("entry")
         )["last"]
@@ -180,15 +185,11 @@ def _prepare_workspace_operation(
         target = next((row for row in before if row.entry == operation.row.entry), None)
         base_target = next((row for row in base if row.entry == operation.row.entry), None)
         if target is not None:
-            limit = operation.row.export_limit_mw
-            if (
-                (limit is None or limit <= 0)
-                and limit != target.export_limit_mw
-                and (base_target is None or limit != base_target.export_limit_mw)
-            ):
-                raise DomainError(
-                    ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw"
-                )
+            _check_export_limit(
+                operation.row.export_limit_mw,
+                [row.export_limit_mw for row in (target, base_target) if row is not None],
+                measurement_basis,
+            )
             if not operation.row.arrays:
                 return Correct(_keeping_layout(operation.row, target, target.stations))
             return Correct(
@@ -235,7 +236,9 @@ def save_capacity(
                 raise DomainError(ErrorCode.INVALID_REQUEST, field="revision")
             base = capacity_rows(original)
         if origin == CapacityOrigin.WORKSPACE:
-            operation = _prepare_workspace_operation(operation, base, before, plant)
+            operation = _prepare_workspace_operation(
+                operation, base, before, plant, record.measurement_basis
+            )
         now = timezone.now()
         after = apply(
             operation,

@@ -11416,11 +11416,10 @@
                     "licence_power",
                     "agreement_power",
                     "export_limit",
-                    "inverter_capacity",
-                    "agreement_and_export_limit"
+                    "inverter_capacity"
                 ],
                 "type": "string",
-                "description": "* `licence_power` - Licence Power\n* `agreement_power` - Agreement Power\n* `export_limit` - Export Limit\n* `inverter_capacity` - Inverter Capacity\n* `agreement_and_export_limit` - Agreement And Export Limit"
+                "description": "* `licence_power` - Licence Power\n* `agreement_power` - Agreement Power\n* `export_limit` - Export Limit\n* `inverter_capacity` - Inverter Capacity"
             },
             "MountCardEnum": {
                 "enum": ["roof", "ground_fixed", "tracker", "other"],
@@ -13188,11 +13187,11 @@
                         "minimum": 0,
                         "nullable": true
                     },
-                    "surplus_to_grid": {
+                    "zero_export_device": {
                         "nullable": true,
                         "oneOf": [
                             {
-                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                                "$ref": "#/components/schemas/ZeroExportDeviceEnum"
                             },
                             {
                                 "$ref": "#/components/schemas/NullEnum"
@@ -14948,17 +14947,6 @@
                         "format": "double",
                         "nullable": true
                     },
-                    "export_limit_source": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/ValueSourceEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
                     "seller": {
                         "$ref": "#/components/schemas/SellerKindEnum"
                     },
@@ -15009,7 +14997,6 @@
                 "required": [
                     "arrays",
                     "export_limit_mw",
-                    "export_limit_source",
                     "forecast_reasons",
                     "grid_level",
                     "grid_level_source",
@@ -16132,11 +16119,11 @@
                         "minimum": 0,
                         "nullable": true
                     },
-                    "surplus_to_grid": {
+                    "zero_export_device": {
                         "nullable": true,
                         "oneOf": [
                             {
-                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                                "$ref": "#/components/schemas/ZeroExportDeviceEnum"
                             },
                             {
                                 "$ref": "#/components/schemas/NullEnum"
@@ -16248,11 +16235,11 @@
                         "minimum": 0,
                         "nullable": true
                     },
-                    "surplus_to_grid": {
+                    "zero_export_device": {
                         "nullable": true,
                         "oneOf": [
                             {
-                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                                "$ref": "#/components/schemas/ZeroExportDeviceEnum"
                             },
                             {
                                 "$ref": "#/components/schemas/NullEnum"
@@ -16342,11 +16329,6 @@
                     }
                 },
                 "required": ["editing"]
-            },
-            "SurplusToGridEnum": {
-                "enum": ["yes", "no", "not_sure"],
-                "type": "string",
-                "description": "* `yes` - Yes\n* `no` - No\n* `not_sure` - Not sure"
             },
             "TariffTimeStructureEnum": {
                 "enum": ["single_rate", "time_of_use"],
@@ -16566,6 +16548,11 @@
                 "enum": ["admin", "viewer"],
                 "type": "string",
                 "description": "* `admin` - Administrator\n* `viewer` - Viewer"
+            },
+            "ZeroExportDeviceEnum": {
+                "enum": ["no", "yes", "not_sure"],
+                "type": "string",
+                "description": "* `no` - No\n* `yes` - Yes, nothing goes to the grid\n* `not_sure` - Not sure"
             },
             "ZeroPriceHoursOutput": {
                 "type": "object",

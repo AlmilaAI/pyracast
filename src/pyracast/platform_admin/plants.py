@@ -53,7 +53,7 @@ from pyracast.plants.registration_rules import (
     PanelDirection,
     RegistrationLicenceChoice,
     SiteEquipmentChoice,
-    SurplusToGrid,
+    ZeroExportDevice,
 )
 from pyracast.plants.site_api import (
     SiteInput,
@@ -303,10 +303,12 @@ class NewSiteForm(_PlantFormBase):
         required=False,
         error=POSITIVE_CAPACITY,
     )
-    surplus_to_grid = forms.ChoiceField(
-        label=gettext_lazy("Does the surplus go to the grid? (own site first)"),
+    zero_export_device = forms.ChoiceField(
+        label=gettext_lazy(
+            "Is there a device that stops energy going to the grid? (own site first)"
+        ),
         required=False,
-        choices=[("", gettext_lazy("Not applicable")), *SurplusToGrid.choices],
+        choices=[("", gettext_lazy("Not applicable")), *ZeroExportDevice.choices],
         error_messages={"invalid_choice": CHOOSE_ONE},
     )
     production_start = forms.DateField(

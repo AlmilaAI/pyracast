@@ -10,24 +10,35 @@ type Options = {
     surface: "registration" | "pending" | "settings" | "forecast";
     canWrite: boolean;
     locale: string;
-    inverterLabel?: string;
     omitDatePrefix?: boolean;
 };
 
-function progressText(
+function gatheringText(
     config: Translator,
-    p: NonNullable<ForecastReason["progress"]>,
+    { progress, remedy }: ForecastReason,
+    canWrite: boolean,
 ) {
-    return config("forecastNotice.gathering_history_progress", {
-        days: Math.min(p.meter_days, p.required_meter_days),
-        requiredDays: p.required_meter_days,
-    });
+    if (!progress) return config("forecastNotice.gathering_history");
+    const days = {
+        days: Math.min(progress.meter_days, progress.required_meter_days),
+        requiredDays: progress.required_meter_days,
+    };
+    if (remedy === "production_file" && days.days < days.requiredDays)
+        return [
+            config("forecastNotice.gathering_history_file", days),
+            canWrite && config("forecastNotice.longer_file"),
+        ]
+            .filter(Boolean)
+            .join(" ");
+    return days.days > 0
+        ? config("forecastNotice.gathering_history_progress", days)
+        : config("forecastNotice.gathering_history");
 }
 
 export function unknownPowerText(
     onboarding: Translator,
     reason: Pick<ForecastReason, "code" | "missing_field">,
-    { locale, inverterLabel, surface, canWrite }: Options,
+    { locale, surface, canWrite }: Options,
 ) {
     const field = reason.missing_field;
     const pending = surface === "pending" && canWrite;
@@ -41,21 +52,10 @@ export function unknownPowerText(
                       ? "licensedPowerQuestion"
                       : "unlicensedPowerQuestion",
               );
-    const own = reason.code === "missing_inverter_capacity";
-    const details = [
-        own && pending && inverterLabel ? lower(inverterLabel) : null,
-        (
-            own
-                ? pending && field === "agreement_and_export_limit"
-                : field !== "export_limit"
-        )
-            ? lower(limit)
-            : null,
-    ]
-        .filter(Boolean)
-        .join(", ");
+    const namesLimit =
+        reason.code === "export_limit_not_known" && field !== "export_limit";
     return onboarding("unknownPowerNotice", {
-        field: `${locale === "tr" ? head : lower(head)}${details ? ` (${details})` : ""}`,
+        field: `${locale === "tr" ? head : lower(head)}${namesLimit ? ` (${lower(limit)})` : ""}`,
         pending: pending ? "yes" : "no",
     });
 }
@@ -70,9 +70,7 @@ function reasonText(
     const registration = surface === "pending" || surface === "registration";
     switch (reason.code) {
         case "gathering_history":
-            return reason.progress && reason.progress.meter_days > 0
-                ? progressText(config, reason.progress)
-                : config("forecastNotice.gathering_history");
+            return gatheringText(config, reason, canWrite);
         case "no_production_data": {
             const remedy = reason.remedy;
             switch (remedy) {
@@ -137,6 +135,12 @@ function reasonText(
             if (registration)
                 return onboarding("zeroExportLimitForecastNotice");
             break;
+        case "export_limit_below_inverter_capacity":
+            return config(
+                canWrite
+                    ? "forecastNotice.export_limit_below_inverter_capacity_settings"
+                    : "forecastNotice.export_limit_below_inverter_capacity",
+            );
     }
     return config(`forecastNotice.${reason.code}`);
 }
@@ -177,9 +181,12 @@ export function productionActionsFor({
     remedy,
     after_approval,
 }: ForecastReason): readonly ProductionAction[] {
-    return code === "no_production_data" && !after_approval
-        ? (productionActions[remedy ?? "production_file_or_market_code"] ?? [])
-        : [];
+    const asked =
+        remedy ??
+        (code === "no_production_data"
+            ? "production_file_or_market_code"
+            : undefined);
+    return asked && !after_approval ? (productionActions[asked] ?? []) : [];
 }
 
 const weatherReasons: readonly ForecastReason["code"][] = [

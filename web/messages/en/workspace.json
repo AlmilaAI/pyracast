@@ -72,10 +72,10 @@
         "unlicensedPowerQuestion": "Power in the connection agreement",
         "enterPowerInUnit": "Enter power ({unit})",
         "notSure": "Not sure",
-        "surplusQuestion": "Does the surplus go to the grid?",
-        "surplusOption": {
-            "yes": "Yes",
+        "zeroExportQuestion": "Is there a device that stops energy going to the grid?",
+        "zeroExportOption": {
             "no": "No",
+            "yes": "Yes, nothing goes to the grid",
             "not_sure": "Not sure"
         },
         "productionStartLabel": "When did the plant start producing?",
@@ -145,19 +145,17 @@
             "market_code": "EIC code: production data comes with it"
         },
         "otherMountForecastNotice": "No forecast for this mounting yet. Pyracast will read your description.",
-        "zeroExportLimitForecastNotice": "No forecast yet when no surplus goes to the grid.",
+        "zeroExportLimitForecastNotice": "No forecast yet when a device stops energy going to the grid.",
         "reviewFooter": "The first forecast needs at least 7 days of market meter readings; past days count too.",
         "inverterCapacityHint": "The forecast never exceeds it and falls with it in an outage. The AC total of all inverters, on the single-line diagram.",
-        "inverterBelowPermitted": "Below the power in the {kind, select, licensed {licence} other {connection agreement}}: is this the total of all inverters?",
-        "changeSurplusAnswer": "Change the surplus answer"
+        "inverterBelowPermitted": "Below the power in the {kind, select, licensed {licence} other {connection agreement}}: is this the total of all inverters?"
     },
     "PendingPlant": {
         "submittedRecord": "Submitted record",
         "inReview": "Pyracast is reviewing your details; we will email you the result.",
         "inReviewReadonly": "Pyracast is reviewing your details.",
         "forecastEmailAfterApproval": "When the plant is approved, the forecast email is switched on for the person who added it.",
-        "directionSupportAction": "Write to Pyracast ({contact}) with the direction your panels face.",
-        "missingExportLimit": "Export limit not known"
+        "directionSupportAction": "Write to Pyracast ({contact}) with the direction your panels face."
     },
     "PlantConfiguration": {
         "plantName": "Plant name",
@@ -181,6 +179,7 @@
             "unsupported_site_equipment": "Forecasts are not yet available while storage or other generation shares this meter.",
             "datedStepPrefix": "From {date}: {message}",
             "export_limit_below_inverter_capacity": "Forecasts are not yet available while the grid export limit is below the inverter capacity.",
+            "export_limit_below_inverter_capacity_settings": "Forecasts are not yet available while the grid export limit is below the inverter capacity. If no device applies this limit, clear it in Settings → Technical details.",
             "export_limit_zero": "Forecasts are not yet available when the grid export limit is zero.",
             "in_review": "Forecasts wait while Pyracast reviews this plant.",
             "no_production_data": "No production data yet.",
@@ -203,7 +202,7 @@
             "no_production_data_production_file_received": "We have your production file; it is being saved.",
             "no_production_data_production_file_received_pending": "We have your production file; it is saved once the plant is approved.",
             "no_production_data_file_readonly": "No production data yet. The workspace administrator needs to upload a production file on the Production screen.",
-            "production_file_length": "The last 14 days of hourly production are enough for a forecast. A file of three months or longer also shows your past days in Comparison.",
+            "production_file_length": "The file should cover at least the last three weeks of hourly production. A file of three months or longer also shows your past days in Comparison.",
             "add_code": "Add EIC code",
             "confirm_code": "Confirm EIC code",
             "check_code": "Check EIC code",
@@ -214,10 +213,13 @@
             "downloading_weather_history": "Downloading weather history for the plant's location.",
             "gathering_history": "Gathering history before the first forecast.",
             "gathering_history_progress": "Gathering history for the first forecast: {days, number} of {requiredDays, plural, one {# day} other {# days}}.",
+            "gathering_history_file": "The forecast needs {requiredDays, plural, one {# day} other {# days}} of production; there {days, plural, one {is # day} other {are # days}} so far.",
+            "longer_file": "Upload a production file of at least the last three weeks.",
             "production_above_power": "The production records do not match the declared power. Check the plant's power."
         },
         "exportLimitSetByPyracast": "Set by Pyracast. If it should change, write to Pyracast: {contact}",
         "exportLimitUnknownHint": "Not known — leave empty or enter a value above 0.",
+        "exportLimitDeviceHint": "Enter it only if a device limits what goes to the grid. If the inverter capacity changed, correct it in Technical details.",
         "stationAcClearedHint": "Saving a different value clears the stations' AC values.",
         "productionStart": "Production start date",
         "eicCode": "EIC code",
