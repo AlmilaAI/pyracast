@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from threading import Lock
-from time import monotonic, sleep
+from time import monotonic
 
 import httpx
 import numpy as np
@@ -27,7 +27,6 @@ MAX_PART_BYTES = 1024 * 1024
 # The description of a file stands in its last kilobyte.
 _TAIL_BYTES = 2048
 _DOCUMENT_BYTES = 256 * 1024
-_BUSY_PAUSE_SECONDS = 0.5
 _MAX_CHUNK_VALUES = 100_000
 _FILE_ERRORS = (ValueError, RuntimeError, IndexError, TypeError)
 
@@ -61,8 +60,8 @@ class Limits:
     bytes: int
     part_bytes: int
     seconds: float
-    # Ask again while the time lasts: a busy store refuses requests that it serves a moment later.
-    patient: bool = False
+    # A pause before a busy store is asked again, while the time lasts; without it a refusal stands.
+    pause: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +75,7 @@ class _Part:
 class StoreObjects:
     """Parts of the store's objects, read within one limit of time, requests and bytes.
 
-    Different objects may be read side by side.
+    Objects and their parts may be read side by side.
     """
 
     def __init__(self, client: httpx.Client, limits: Limits | None = None) -> None:
@@ -88,12 +87,19 @@ class StoreObjects:
             seconds=HTTP_BODY_SECONDS,
         )
         self._started = monotonic()
-        self.newest_change: datetime | None = None
+        self._changes: set[datetime | None] = set()
         # The first part read of each object, which fixes its size and version.
         self._held: dict[str, _Part] = {}
         self._requests = 0
         self.bytes = 0
         self._counting = Lock()
+
+    @property
+    def newest_change(self) -> datetime | None:
+        """When the store last changed what was read so far; none if it does not say for a part."""
+        with self._counting:
+            changes = {change for change in self._changes if change}
+            return max(changes) if changes and None not in self._changes else None
 
     def document(self, path: str) -> object:
         try:
@@ -125,11 +131,12 @@ class StoreObjects:
         if held and start + count > held.size:
             raise unreadable()
         part = self._read(path, f"{start}-{start + count - 1}", held.version if held else "")
+        # Of parts asked for side by side the first to arrive fixes the version.
+        first = self._held.setdefault(path, part)
         if (part.start, len(part.body)) != (start, count) or (
-            held and (held.size, held.version) != (part.size, part.version)
+            (first.size, first.version) != (part.size, part.version)
         ):
             raise unreadable()
-        self._held.setdefault(path, part)
         return part.body
 
     def _read(self, path: str, span: str, version: str = "") -> _Part:
@@ -137,9 +144,9 @@ class StoreObjects:
             try:
                 return self._read_once(path, span, version)
             except OpenMeteoError as error:
-                if not self._limits.patient or (error.status_code or 0) < 500:
+                if self._limits.pause is None or (error.status_code or 0) < 500:
                     raise
-            sleep(_BUSY_PAUSE_SECONDS)
+            self._limits.pause()
 
     def _read_once(self, path: str, span: str, version: str) -> _Part:
         with self._counting:
@@ -170,8 +177,7 @@ class StoreObjects:
         changed = _changed_at(response)
         with self._counting:
             self.bytes += len(body)
-            if changed and (self.newest_change is None or changed > self.newest_change):
-                self.newest_change = changed
+            self._changes.add(changed)
         place = re.fullmatch(
             r"bytes ([0-9]+)-[0-9]+/([0-9]+)", response.headers.get("Content-Range", "")
         )

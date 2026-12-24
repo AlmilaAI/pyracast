@@ -5,7 +5,7 @@ from datetime import datetime
 import numpy as np
 import numpy.typing as npt
 
-# The box that holds every plant, with 25 cells around each.
+# The box that holds every plant.
 NORTH, SOUTH, WEST, EAST = 42.0, 36.0, 26.0, 45.0
 MOST_LIGHT = 1500
 

@@ -2,6 +2,8 @@
 
 from collections.abc import Sequence
 from datetime import datetime
+from functools import partial
+from time import sleep
 
 import httpx
 
@@ -36,6 +38,7 @@ MET_OFFICE_FOLDERS = {Road.AWS: "global-deterministic-10km", Road.AZURE: "global
 # Azure gives everybody a read token for an hour, without an account.
 TOKEN_ADDRESS = "https://planetarycomputer.microsoft.com/api/sas/v1/token/ukmoeuwest/deterministic"  # noqa: S105
 _MEGABYTE = 1024 * 1024
+_BUSY_PAUSE_SECONDS = 0.5
 
 
 def limits(seconds: float) -> Limits:
@@ -44,7 +47,7 @@ def limits(seconds: float) -> Limits:
         bytes=160 * _MEGABYTE,
         part_bytes=4 * _MEGABYTE,
         seconds=seconds,
-        patient=True,
+        pause=partial(sleep, _BUSY_PAUSE_SECONDS),
     )
 
 

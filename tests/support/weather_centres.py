@@ -32,6 +32,7 @@ _SECOND_ROADS = {
     ),
 }
 _TOKEN = "sv=2026&sig=anybody"  # noqa: S105
+_AZURE = httpx.URL(roads.ADDRESSES[Source.MET_OFFICE, Road.AZURE]).host
 _TOKEN_ADDRESS = roads.TOKEN_ADDRESS.removeprefix("https://")
 
 
@@ -63,7 +64,7 @@ class CentreStores:
         if self.busy:
             self.busy -= 1
             return refusal(503, "SlowDown")
-        if host.endswith("blob.core.windows.net"):
+        if host == _AZURE:
             if request.url.query.decode() != _TOKEN:
                 return refusal(409, "PublicAccessNotPermitted")
             if request.headers["Range"].startswith("bytes=-"):

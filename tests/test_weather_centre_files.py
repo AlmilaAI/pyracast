@@ -3,9 +3,11 @@ import resource
 import runpy
 import sys
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import StringIO
-from threading import Event
+from threading import Barrier, Event
 from time import monotonic
 from typing import cast
 
@@ -17,7 +19,7 @@ import pytest
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.cells import Site
 from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.openmeteo.public_store.objects import StoredArray
+from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects
 from pyracast.weather_centres.reading import child, cloud_layers, met_office, order, roads
 from pyracast.weather_centres.reading.child import LateRun, ReadRun, read_apart
 from pyracast.weather_centres.reading.content import Content, LateRunError
@@ -34,7 +36,7 @@ from pyracast.weather_centres.runs import (
 )
 from pyracast.weather_centres.values import ValuesError, digest, packed, unpacked
 from tests.support import weather_centres as recorded
-from tests.support.public_store import damaged, whole
+from tests.support.public_store import damaged, part_of, whole
 from tests.support.weather_centres import (
     CLOUD_POINTS,
     CLOUD_RUN,
@@ -102,8 +104,8 @@ def test_met_office_gives_total_and_direct_light(stores: CentreStores, road: Roa
     content = _read(MET_OFFICE_RUN, road)
 
     # An independent reading of the same files, the mean of 25 cells around 38.37 N 43.22 E.
-    assert content.values.shape == (2, 1, 66, 140)
-    assert content.values[:, 0, 25:30, 122:127].mean(axis=(1, 2)) == pytest.approx(
+    assert content.values.shape == (2, 1, 69, 141)
+    assert content.values[:, 0, 25:30, 123:128].mean(axis=(1, 2)) == pytest.approx(
         [62.125, 31.4325], abs=1e-4
     )
     assert content.layout["light_is"] == "at_the_stamp"
@@ -129,7 +131,7 @@ def test_clock_of_the_met_office_changed_with_one_run(
     starts_at: datetime, light_is: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorded.hold_few_hours(monkeypatch)
-    box = np.zeros((66, 140), dtype=np.float32)
+    box = np.zeros((69, 141), dtype=np.float32)
     monkeypatch.setattr(met_office, "_field", lambda *_: (box, "13"))
     objects = type("Objects", (), {"newest_change": None})()
 
@@ -227,6 +229,11 @@ def _file_of_another_hour(stores: CentreStores) -> None:
         stores.objects[key] = earlier
 
 
+def _file_of_another_field(stores: CentreStores) -> None:
+    for key in stores.named(LAST_MET_OFFICE):
+        stores.objects[key.replace("_direct_", "_total_")] = stores.objects[key]
+
+
 def _damaged_file(stores: CentreStores) -> None:
     stores.change(LAST_MET_OFFICE, **_whole(bytes(20_000)))
 
@@ -243,7 +250,8 @@ def _damaged_values(stores: CentreStores) -> None:
 
 
 @pytest.mark.parametrize(
-    "spoil", [_file_of_another_hour, _damaged_file, _short_file, _damaged_values]
+    "spoil",
+    [_file_of_another_hour, _file_of_another_field, _damaged_file, _short_file, _damaged_values],
 )
 def test_spoilt_met_office_file_gives_no_values(
     stores: CentreStores, spoil: Callable[[CentreStores], None]
@@ -292,10 +300,29 @@ def test_run_with_impossible_light_gives_no_values(
     assert _failure(ENSEMBLE_RUN) == UNREADABLE
 
 
-def test_run_whose_age_is_unknown_gives_no_values(stores: CentreStores) -> None:
-    stores.change("", changed="")
+@pytest.mark.parametrize("ending", ["", "total_downward_at_surface.nc"])
+def test_run_with_a_file_of_unknown_age_gives_no_values(stores: CentreStores, ending: str) -> None:
+    stores.change(ending, changed="")
 
     assert _failure(MET_OFFICE_RUN) == UNREADABLE
+
+
+def test_file_that_changes_between_parts_asked_for_side_by_side_gives_no_values() -> None:
+    both_asked = Barrier(2)
+
+    def replaced(request: httpx.Request) -> httpx.Response:
+        place = both_asked.wait(10)
+        return part_of(replace(whole(bytes(200)), etag=f'"{place}"'), request)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(replaced), base_url="https://store.test"
+    ) as client:
+        objects = StoreObjects(client)
+        with ThreadPoolExecutor(2) as pool:
+            parts = [pool.submit(objects.part, "messages", at, 100) for at in (0, 100)]
+
+    errors = [part.exception() for part in parts]
+    assert sorted(str(error) for error in errors) == ["None", UNREADABLE]
 
 
 @pytest.mark.parametrize("run", [ENSEMBLE_RUN, MET_OFFICE_RUN])
@@ -323,9 +350,7 @@ def test_late_run_of_the_met_office_costs_one_file(stores: CentreStores) -> None
 def test_busy_store_is_asked_again_and_a_refusal_ends_the_road(
     stores: CentreStores, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pyracast.openmeteo.public_store import objects
-
-    monkeypatch.setattr(objects, "_BUSY_PAUSE_SECONDS", 0)
+    monkeypatch.setattr(roads, "_BUSY_PAUSE_SECONDS", 0)
     stores.busy = 5
     assert _read(ENSEMBLE_RUN).values.shape == (2, 2, 25, 77)
 

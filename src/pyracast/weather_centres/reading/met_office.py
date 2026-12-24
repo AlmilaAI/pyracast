@@ -18,9 +18,16 @@ from pyracast.openmeteo.public_store.objects import (
 from ..runs import Run
 from .content import Content, LateRunError, axis
 
+# What the files are called, and the field inside.
 FIELDS = {
-    "total": "radiation_flux_in_shortwave_total_downward_at_surface",
-    "direct": "radiation_flux_in_shortwave_direct_downward_at_surface",
+    "total": (
+        "radiation_flux_in_shortwave_total_downward_at_surface",
+        "surface_downwelling_shortwave_flux_in_air",
+    ),
+    "direct": (
+        "radiation_flux_in_shortwave_direct_downward_at_surface",
+        "surface_direct_downwelling_shortwave_flux_in_air",
+    ),
 }
 HOURS = range(3, 18)
 STREAMS = 8
@@ -28,8 +35,8 @@ _PAGE = 16 * 1024
 _GRID = (1920, 2560)
 _LATITUDE_STEP, _LONGITUDE_STEP = 180 / 1920, 360 / 2560
 _FIRST_LATITUDE, _FIRST_LONGITUDE = -90 + _LATITUDE_STEP / 2, -180 + _LONGITUDE_STEP / 2
-# From 35.86 to 41.95 N, where the file's next block of rows begins, and 25.80 to 45.35 E.
-_ROWS, _COLUMNS = slice(1342, 1408), slice(1463, 1603)
+# The box and the two cells around a place on its edge: 35.86 to 42.23 N, 25.66 to 45.35 E.
+_ROWS, _COLUMNS = slice(1342, 1411), slice(1462, 1603)
 # Measured against satellite light: until this run a value was the mean of the hour that begins
 # at its stamp, from it on it is the light at the stamp itself. The files do not say so.
 AT_THE_STAMP_FROM = datetime(2026, 1, 21, 12, tzinfo=UTC)
@@ -74,13 +81,12 @@ def _path(run: Run, folder: str, hour: int, name: str) -> str:
 
 
 def _field(
-    objects: StoreObjects, run: Run, path: str, hour: int
+    objects: StoreObjects, run: Run, path: str, hour: int, field: str
 ) -> tuple[npt.NDArray[np.float32], str]:
     remote = _RemoteFile(objects, path)
     try:
         held = pyfive.File(remote)
-        name = next(name for name in held if name.startswith("surface_"))
-        light = held[name]
+        light = held[field]
         said = (
             light.shape,
             light.attrs["units"],
@@ -108,11 +114,11 @@ def _field(
 
 
 def read_met_office(objects: StoreObjects, run: Run, folder: str, by: datetime) -> Content:
-    wanted = [(hour, name) for name in FIELDS.values() for hour in HOURS]
+    wanted = [(hour, *names) for names in FIELDS.values() for hour in HOURS]
 
-    def read(item: tuple[int, str]) -> tuple[npt.NDArray[np.float32], str]:
-        hour, name = item
-        return _field(objects, run, _path(run, folder, hour, name), hour)
+    def read(item: tuple[int, str, str]) -> tuple[npt.NDArray[np.float32], str]:
+        hour, name, field = item
+        return _field(objects, run, _path(run, folder, hour, name), hour, field)
 
     last = wanted.pop()
     # The last file first: it comes last, and a run that came too late is not worth the others.
