@@ -17,8 +17,10 @@ from pyracast.plants.models import MeasurementBasis, MethodIssue, MethodIssueVer
 from tests.support.budgets import count_queries
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
+from tests.support.meter_periods import meter_source
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity
 from tests.support.pinned_losses import pinned
+from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import SeriesReads, local_day, official_day, official_mapping
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -94,6 +96,36 @@ def test_a_plan_copied_before_an_update_is_still_recognised_and_both_clocks_are_
     assert day["plan_matches_forecast"] == match
 
 
+def test_a_copied_plan_names_the_clock_at_which_its_figures_were_first_said(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset, filed in ((-2, 30), (-1, 28)):
+        read.meter(offset, 0, by_hour=dict.fromkeys(DAYLIGHT, 24.0))
+        official_day(read, mapping, offset, energy=dict.fromkeys(DAYLIGHT, Decimal(filed)))
+        before = offset - 1
+        morning = read.issue(
+            offset,
+            issued_at=_clock(before, 8, 40),
+            power_mw=0,
+            by_hour=dict.fromkeys(DAYLIGHT, 30.0),
+        )
+        _update(morning, 1, _clock(before, 11, 5))
+        _update(morning, 2, _clock(before, 14, 12), dict.fromkeys(DAYLIGHT, 28.0))
+        for hour, energy in ((9, 28.0), (12, 25.0)):
+            read.issue(
+                offset,
+                issued_at=_clock(before, hour, 50),
+                power_mw=0,
+                by_hour=dict.fromkeys(DAYLIGHT, energy),
+            )
+
+    kept, updated = read.compare(-2, -1)
+    assert kept["plan_matches_forecast"] == {"kind": "other", "forecast_time": "08:40"}
+    assert updated["plan_matches_forecast"] == {"kind": "other", "forecast_time": "14:12"}
+
+
 def test_an_update_that_changed_no_figure_is_not_named(series_reads: SeriesReads) -> None:
     read = series_reads
     for offset in (-2, -1):
@@ -116,20 +148,24 @@ def _five_stations_out(read: SeriesReads, first: date, end: date | None) -> Any:
 
 def _stations_out(read: SeriesReads, first: date, end: date | None, **earlier: int) -> Any:
     start, _ = local_day_bounds(first, ZONE.key)
+    ends_at = None if end is None else local_day_bounds(end, ZONE.key)[0]
+    return _outage(
+        read, start, ends_at, effect="stations_out", stations_out=[1, 2, 3, 4, 5], **earlier
+    )
+
+
+def _outage(read: SeriesReads, starts_at: datetime, ends_at: datetime | None, **said: Any) -> Any:
+    unsaid: dict[str, Any] = {"kind": "inverter", "stations_out": [], "available_dc_mw": None}
     return save_incident(
         Member(read.system.member),
         read.system.tenant.pk,
         read.system.region.pk,
         read.plant.pk,
-        kind="inverter",
         title="Fault",
         notes="",
-        starts_at=start,
-        ends_at=None if end is None else local_day_bounds(end, ZONE.key)[0],
-        effect="stations_out",
-        stations_out=[1, 2, 3, 4, 5],
-        available_dc_mw=None,
-        **earlier,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        **{**unsaid, **said},
     )
 
 
@@ -198,6 +234,57 @@ def test_the_stations_of_many_days_cost_no_read_for_each_day(series_reads: Serie
     assert 0 < few == count_queries(lambda: compared(-8))
 
 
+def test_stations_added_later_are_not_read_into_an_earlier_forecast(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    enrol_capacity(
+        read.plant,
+        read.system.admin,
+        NOW - timedelta(days=9),
+        (Row(1, HISTORY_FROM, 76, 100, 20), Row(2, local_day(-2), 76, 120, 30)),
+    )
+    start, _ = local_day_bounds(local_day(-5), ZONE.key)
+    record = _outage(read, start, None, effect="reduced_capacity", available_dc_mw=80)
+    for offset in range(-4, 0):
+        read.meter(offset, 20)
+        issue = pinned(read.issue(offset), record)
+        if offset < -2:
+            until = {**issue.inputs, "capacity_until": local_day(offset).isoformat()}
+            stored_again(issue, inputs=until)
+
+    states = [day["assumed_state"] for day in read.compare(-4, -1)]
+    assert [state["stations_in_service"] for state in states] == [20, 20, 30, 30]
+    assert states == [read.forecast(offset)["assumed_state"] for offset in range(-4, 0)]
+
+
+def _stopped_at_noon(read: SeriesReads) -> None:
+    _outage(read, _clock(-1, 12, 0), _clock(-1, 13, 0), kind="grid", effect="plant_stopped")
+
+
+def test_the_file_names_no_source_of_an_hour_that_is_not_counted(series_reads: SeriesReads) -> None:
+    read = series_reads
+    configuration = read.plant.current_configuration
+    assert configuration is not None
+    source = (configuration, meter_source(read.plant, read.system.member))
+    acquisition(source, day=local_day(-1), values=["24"] * 24)
+    settled: list[str | None] = [None if hour == 12 else "24" for hour in range(24)]
+    acquisition(source, "settlement_injection", day=local_day(-1), values=settled)
+    read.issue(-1)
+    _stopped_at_noon(read)
+
+    day = local_day(-1).isoformat()
+    response = read.client.get(
+        read.path("performance/export"), {"start_date": day, "end_date": day}
+    )
+    book = load_workbook(BytesIO(response.content))
+    try:
+        said = {row[0]: row[1] for row in book.worksheets[0].values}
+    finally:
+        book.close()
+    assert said["Production"] == "Settlement (UEVM)"
+
+
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) -> None:
     read = series_reads
@@ -206,20 +293,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
     _update(issue, 1, _clock(-2, 14, 12), dict.fromkeys(DAYLIGHT, 25.0))
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     official_day(read, mapping, -1, energy=dict.fromkeys(DAYLIGHT, Decimal(27)))
-    save_incident(
-        Member(read.system.member),
-        read.system.tenant.pk,
-        read.system.region.pk,
-        read.plant.pk,
-        kind="grid",
-        title="Stop",
-        notes="",
-        starts_at=_clock(-1, 12, 0),
-        ends_at=_clock(-1, 13, 0),
-        effect="plant_stopped",
-        stations_out=[],
-        available_dc_mw=None,
-    )
+    _stopped_at_noon(read)
     day = {"start_date": local_day(-1).isoformat(), "end_date": local_day(-1).isoformat()}
     answer = read.read("performance", **day)
     counted, daylight = answer["compared_intervals"], answer["daylight_intervals"]
