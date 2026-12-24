@@ -22,17 +22,13 @@ from dramatiq.middleware.time_limit import TimeLimitExceeded
 
 from pyracast.background import broker as broker_module
 from pyracast.background.failures import (
-    PhaseOutcome,
     queue_depth,
     queue_full,
     queued_messages,
 )
-from pyracast.forecasts import runtime
-from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import (
-    COLLECTION,
     METERING,
     METHOD_ISSUE,
     OUTBOUND_MAIL,
@@ -71,12 +67,12 @@ def test_the_worker_arms_each_actor_time_limit(monkeypatch: pytest.MonkeyPatch) 
             raise
 
     def register(target: Broker) -> None:
-        dramatiq.actor(broker=target, actor_name="overrun", time_limit=50, max_retries=0)(
-            overrun
-        ).send()
+        dramatiq.actor(
+            broker=target, actor_name="overrun", queue_name="epias", time_limit=50, max_retries=0
+        )(overrun).send()
 
     monkeypatch.setattr(command, "make_broker", lambda: broker)
-    stub_actors(monkeypatch, collect_forecast=register)
+    stub_actors(monkeypatch, collect_epias=register)
     monkeypatch.setattr(ShutdownRequest, "wait", lambda _self, _timeout=None: interrupted.wait(3))
 
     call_command("worker", threads=1)
@@ -106,38 +102,6 @@ def test_the_worker_records_a_running_job_in_its_liveness_directory(
     call_command("worker", threads=1, liveness_dir=tmp_path)
 
     assert len(recorded) == 1
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_a_message_of_a_removed_job_is_dropped_and_the_next_one_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    broker = StubBroker()
-    ran = threading.Event()
-
-    def register(target: Broker) -> None:
-        judge = dramatiq.actor(
-            broker=target, actor_name="judge_stops", queue_name="outages", max_retries=0
-        )(lambda _plant_id: ran.set())
-        queued = judge.message(1).copy(actor_name="detect_outages")
-        broker.enqueue(queued)
-        broker.enqueue(queued.copy(args=(), kwargs={"unknown": 1}))
-        judge.send(1)
-
-    monkeypatch.setattr(command, "make_broker", lambda: broker)
-    stub_actors(monkeypatch, judge_stops=register)
-
-    def drained(_self: ShutdownRequest, _timeout: float | None = None) -> bool:
-        broker.join("outages", timeout=3000)
-        return True
-
-    monkeypatch.setattr(ShutdownRequest, "wait", drained)
-
-    call_command("worker", threads=1, liveness_dir=tmp_path)
-
-    assert ran.is_set()
-    assert broker.dead_letters == []
-    assert [entry for entry in caplog.records if entry.levelno >= logging.ERROR] == []
     assert list(tmp_path.iterdir()) == []
 
 
@@ -195,24 +159,6 @@ def test_development_uses_the_local_broker_without_a_url(
     assert constructor.call_args.kwargs["url"].startswith("amqp://guest:guest@127.0.0.1:5672/%2F?")
 
 
-def test_a_queue_ten_batches_deep_receives_no_more_collections(
-    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
-) -> None:
-    broker = StubBroker()
-    actor = COLLECTION.make_actor(broker)
-    for identifier in range(1000):
-        actor.send(identifier)
-    monkeypatch.setattr(runtime, "enqueue_due", MagicMock())
-    monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[3, 5]))
-    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
-
-    outcome = runtime.dispatch_collections(actor, NOW, held_back=awaiting_method_issue)
-
-    assert outcome == PhaseOutcome(published=0)
-    assert broker.queues[actor.queue_name].qsize() == 1000
-    assert f"publication_skipped queue={actor.queue_name} depth=1000" in pyracast_logs.text
-
-
 def market_round(
     actor: Actor[[int], None], monkeypatch: pytest.MonkeyPatch
 ) -> Callable[[], object]:
@@ -263,16 +209,6 @@ def rabbitmq(monkeypatch: pytest.MonkeyPatch) -> FakeRabbitmq:
     return install_fake_rabbitmq(monkeypatch)
 
 
-def collection_round(
-    broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch
-) -> Callable[[], object]:
-    actor = COLLECTION.make_actor(broker)
-    monkeypatch.setattr(runtime, "enqueue_due", MagicMock())
-    monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[3, 5]))
-    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
-    return partial(runtime.dispatch_collections, actor, NOW, held_back=awaiting_method_issue)
-
-
 def metering_round(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> Callable[[], object]:
     return market_round(METERING.make_actor(broker), monkeypatch)
 
@@ -303,7 +239,6 @@ def mail_tick(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> Callab
 
 
 PUBLISHERS = {
-    "default": collection_round,
     "epias": metering_round,
     "notifications": reminder_round,
     "mail": mail_tick,
@@ -338,20 +273,20 @@ def test_an_unreadable_queue_depth_still_sends_and_the_next_round_publishes(
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
     broker = RabbitmqBroker(url="amqp://broker.invalid/", confirm_delivery=True)
-    publish = collection_round(broker, monkeypatch)
+    publish = metering_round(broker, monkeypatch)
     rabbitmq.reachable = False
 
-    outcome = publish()
+    with contextlib.suppress(Exception):
+        publish()
 
-    assert outcome == PhaseOutcome(published=0, error="ConnectionClosed")
-    assert "queue_depth_unavailable queue=default" in pyracast_logs.text
+    assert "queue_depth_unavailable queue=epias" in pyracast_logs.text
     actor = METHOD_ISSUE.make_actor(broker)
     assert queued_messages(actor, logging.getLogger("pyracast")) == 0
     assert "queue_depth_unavailable queue=method" in pyracast_logs.text
     assert rabbitmq.attempts > 2
     rabbitmq.reachable = True
-    assert publish() == PhaseOutcome(published=2)
-    assert rabbitmq.published("default") == 2
+    assert publish() == 2
+    assert rabbitmq.published("epias") == 2
 
 
 def test_the_queue_depth_comes_from_the_broker_holding_the_queue(

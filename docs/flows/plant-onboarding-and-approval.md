@@ -12,6 +12,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and unlicensed distribution grid level; `POST /api/tenants/<id>/sites/preview/` previews those derived values
   and forecast eligibility before submission (`array_overrides` apply only to roof and fixed-ground arrays;
   tracker assumptions stay read-only and are corrected through support).
+- The review step takes the inverter AC optionally. Where the plant feeds its own site first, the agreement
+  power is assumed until one is given; elsewhere it stays unknown, since the export limit is no substitute.
 - The review and pending summary read ordered reasons from `src/pyracast/method_forecasts/readiness.py`.
   Missing production data appears alongside dated layout problems. Administrators can correct inputs;
   viewers see who can act.
@@ -34,13 +36,13 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - Only the console decides. The customer corrects a rejected plant in Settings, its location by a change
   request, and sends it for approval again.
 - The first approval also switches the [forecast email](forecast-email.md) on.
-- A changed Solcast site or a moved location returns an approved plant to review; changed technical details
+- A moved location returns an approved plant to review; changed technical details
   take effect at once ([plant-details](plant-details.md)). Settings lets the administrator confirm, correct or
   withdraw a code before or after approval. Cancelling a correction keeps the proposal and any confirmation.
   After approval the dispatcher attempts connection while the confirmed local evidence still matches.
   An existing connection continues until a switch succeeds.
 - One snapshot supplies the review page, declarations and market identity.
-  Approval rechecks them under lock, with or without a site. A change refuses the submission and presents
+  Approval rechecks them under lock. A change refuses the submission and presents
   the current evidence for review. The approval event records that market identity or its absence.
 - A live connection takes precedence. A separate pending replacement remains outside that approval.
   Approval leaves open EIC proposals untouched.
@@ -49,8 +51,7 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   alone is insufficient. Use of the same code by other plants has no effect on approval.
 - The approver checks two things no calculation finds: the panels' direction, and the inverter AC, without
   which a recorded partial outage does not lower a new plant's forecast at noon.
-- Approval needs no Solcast site. With one, it needs a validation under the account's current key and queues
-  the first forecast collection ([solcast-collection](solcast-collection.md)).
+- Approval needs a declared plant.
 - Reject and suspend need a reason the customer reads. Each decision mails the workspace administrators; a
   repeated one records and mails nothing.
 - Approval forms identify connected meters or qualifying proposals by code, registered name and IDs;

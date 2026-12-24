@@ -12,35 +12,27 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.forecasts.models import (
-    CollectionJob,
     DispatcherPhase,
     DispatcherStatus,
-    ForecastSnapshot,
 )
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase
-from pyracast.plants.models import MethodIssueOrigin, Plant
+from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import (
     NOW,
     answering_broker,
     dispatched,
-    recent_forecast,
-    weather_issue,
 )
-from tests.support.domain import FakeAdapter, System, make_system, with_provider_site
-from tests.support.invariants import stored_again
+from tests.support.domain import System, make_system
 from tests.support.metering import connected
-from tests.support.method_issues import enroll, neutral_plant
+from tests.support.method_issues import neutral_plant
 from tests.support.notifications import store
-from tests.support.providers import replace_key
 from tests.support.restore_hold import hold, lift
-from tests.support.retrospective import held_issue
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -87,47 +79,6 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
     assert len(queries) <= 11
 
 
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(
-    "case", ["refused", "cleared", "past-window", "after-report-time", "trashed", "pending"]
-)
-def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
-    monkeypatch: pytest.MonkeyPatch, case: str
-) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
-    reference = NOW.replace(hour=5, minute=40)
-    held_issue(
-        facts,
-        day=reference.date() + timedelta(days=1),
-        slot=reference,
-        issued_at=reference,
-        origin=MethodIssueOrigin.LIVE,
-    )
-    for phase in DispatcherPhase.values:
-        record_dispatch_phase(phase, NOW)
-    at = NOW - (timedelta(days=1, seconds=1) if case == "past-window" else timedelta(hours=2))
-    for offset in range(3):
-        weather_issue(plant, facts, at, refused=case != "after-report-time", offset=offset)
-    weather_issue(plant, facts, NOW, refused=False, retrospective=True)
-    if case == "cleared":
-        weather_issue(plant, facts, NOW - timedelta(hours=1), refused=False)
-    if case == "after-report-time":
-        weather_issue(plant, facts, NOW + timedelta(seconds=1), refused=True)
-    if case == "trashed":
-        Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
-    if case == "pending":
-        Region.objects.filter(pk=system.region.pk).update(status="pending")
-
-    report = delivery_health(NOW, timedelta(minutes=5))
-
-    alarm = case in ("refused", "after-report-time")
-    assert report.counts["weather_key_refused"] == int(alarm)
-    assert ("weather_key_refused" in report.alarms) is alarm
-    assert report.counts["steps_waiting_for_platform_admin"] == int(case == "pending")
-    assert report.healthy is (not alarm and case != "pending")
-
-
 @pytest.mark.django_db
 def test_missing_failed_and_stale_dispatch_phases_are_reported() -> None:
     assert delivery_health(NOW, timedelta(minutes=5)).unhealthy_phases == list(
@@ -135,15 +86,15 @@ def test_missing_failed_and_stale_dispatch_phases_are_reported() -> None:
     )
     for name in DispatcherPhase.values:
         record_dispatch_phase(name, NOW - timedelta(minutes=1))
-    record_dispatch_phase("collection", NOW, "ConnectionError")
+    record_dispatch_phase("notifications", NOW, "ConnectionError")
     record_dispatch_phase("metering", NOW - timedelta(minutes=6))
     report = delivery_health(NOW, timedelta(minutes=5))
     assert report.healthy is False
-    assert report.unhealthy_phases == ["collection", "metering"]
-    assert DispatcherStatus.objects.get(phase="collection").succeeded_at == NOW - timedelta(
+    assert report.unhealthy_phases == ["notifications", "metering"]
+    assert DispatcherStatus.objects.get(phase="notifications").succeeded_at == NOW - timedelta(
         minutes=1
     )
-    for name in ("collection", "metering"):
+    for name in ("notifications", "metering"):
         record_dispatch_phase(name, NOW)
     assert delivery_health(NOW, timedelta(minutes=5)).healthy is True
     record_dispatch_phase("retention", NOW, "OperationalError")
@@ -157,33 +108,6 @@ def test_first_dispatch_failure_has_no_success_timestamp_and_invalid_phase_is_re
     assert delivery_health(NOW, timedelta(minutes=5)).healthy is False
     with pytest.raises(IntegrityError), transaction.atomic():
         record_dispatch_phase("not-a-phase", NOW)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_delivery_health_reports_waiting_work_and_blocked_credentials_without_secrets() -> None:
-    system = with_provider_site(make_system(approved=True))
-    job = CollectionJob.objects.get()
-    job.available_at = NOW - timedelta(minutes=10)
-    job.save(update_fields=("available_at",))
-    account = system.account
-    account.encrypted_api_key = "encrypted:v1:private-health-test-key"
-    account.authentication_failed_revision = account.credential_revision
-    account.request_blocked_until = NOW + timedelta(minutes=2)
-    account.save(
-        update_fields=(
-            "encrypted_api_key",
-            "authentication_failed_revision",
-            "request_blocked_until",
-        )
-    )
-    report = delivery_health(NOW, timedelta(minutes=5))
-    assert report.counts["overdue_collections"] == 1
-    assert report.counts["blocked_provider_credentials"] == 1
-    assert report.counts["provider_cooldowns"] == 1
-    assert account.encrypted_api_key not in json.dumps(report.as_json())
-    Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
-    report = delivery_health(NOW, timedelta(minutes=5))
-    assert report.counts["blocked_provider_credentials"] == report.counts["provider_cooldowns"] == 0
 
 
 @pytest.mark.django_db(transaction=True)
@@ -231,29 +155,10 @@ def test_incomplete_and_interrupted_deliveries_remain_visible_to_monitoring() ->
 
 
 @pytest.mark.django_db(transaction=True)
-def test_long_cooldown_stale_forecasts_and_missed_delivery_are_not_healthy() -> None:
-    system = with_provider_site(make_system(approved=True))
+def test_a_missed_delivery_is_not_healthy() -> None:
+    system = make_system(approved=True)
     for name in DispatcherPhase.values:
         record_dispatch_phase(name, NOW)
-    snapshot = recent_forecast(system)
-    system.account.request_blocked_until = NOW + timedelta(days=2)
-    system.account.save(update_fields=("request_blocked_until",))
-    report = delivery_health(NOW, timedelta(minutes=5))
-    assert report.counts["provider_cooldowns"] == 1
-    assert report.healthy is False
-    system.account.request_blocked_until = None
-    system.account.save(update_fields=("request_blocked_until",))
-    stored_again(
-        ForecastSnapshot.objects.get(pk=snapshot.pk), collected_at=NOW - timedelta(hours=27)
-    )
-    report = delivery_health(NOW, timedelta(minutes=5))
-    assert report.counts["regions_without_recent_forecasts"] == 1
-    assert report.healthy is False
-    system.account.daily_quota = 1
-    system.account.save(update_fields=("daily_quota",))
-    assert (
-        delivery_health(NOW, timedelta(minutes=5)).counts["regions_without_recent_forecasts"] == 1
-    )
     schedule = ReminderSchedule.objects.create(
         configured_by=system.member, region=system.region, enabled=True, effective_from=NOW
     )
@@ -479,24 +384,6 @@ def test_interrupted_metering_is_unhealthy_even_with_recent_forecasts_and_health
 
 
 @pytest.mark.django_db(transaction=True)
-def test_credential_rotation_requires_validation_before_health_recovers() -> None:
-    system = with_provider_site(make_system(approved=True))
-    recent_forecast(system)
-    for phase in DispatcherPhase.values:
-        record_dispatch_phase(phase, NOW)
-    assert delivery_health(NOW, timedelta(minutes=5)).healthy is True
-    replace_key(system.admin, system.account.pk, "test-only-rotated-health-key")
-    report = delivery_health(NOW, timedelta(minutes=5))
-    assert report.counts["regions_without_recent_forecasts"] == 0
-    assert report.counts["unvalidated_provider_credentials"] == 1
-    assert report.healthy is False
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    report = delivery_health(NOW, timedelta(minutes=5))
-    assert report.counts["unvalidated_provider_credentials"] == 0
-    assert report.healthy is True
-
-
-@pytest.mark.django_db(transaction=True)
 def test_invalid_saved_recipient_is_an_explicit_health_failure_without_disclosure() -> None:
     system = make_system(approved=True)
     for phase in DispatcherPhase.values:
@@ -518,11 +405,11 @@ def test_invalid_saved_recipient_is_an_explicit_health_failure_without_disclosur
 
 @pytest.mark.django_db
 def test_dispatch_phase_stores_duration_and_published_count() -> None:
-    record_dispatch_phase("collection", NOW, duration_ms=1250, published=4)
+    record_dispatch_phase("method", NOW, duration_ms=1250, published=4)
     record_dispatch_phase("retention", NOW, "OperationalError", duration_ms=8)
     rows = {row.phase: row for row in DispatcherStatus.objects.all()}
-    assert (rows["collection"].duration_ms, rows["collection"].published) == (1250, 4)
-    assert rows["collection"].succeeded_at == NOW
+    assert (rows["method"].duration_ms, rows["method"].published) == (1250, 4)
+    assert rows["method"].succeeded_at == NOW
     assert (rows["retention"].duration_ms, rows["retention"].published) == (8, None)
     assert rows["retention"].succeeded_at is None
 

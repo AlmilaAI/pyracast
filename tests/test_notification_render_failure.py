@@ -13,10 +13,10 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.preparation import ProductionDays, prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
-from tests.support.domain import with_provider_site
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, configured, prepare_without_wait, ready, saved
+from tests.support.notifications import SLOT, configured, prepare_without_wait, ready
+from tests.support.provider_rows import saved_forecast, with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -163,7 +163,7 @@ def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    snapshot = saved(with_provider_site(system))
+    snapshot = saved_forecast(with_provider_rows(system))
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepare_without_wait(delivery, SLOT)

@@ -12,3 +12,5 @@ How screens read and write: `web/src/lib/api`, `web/src/lib/idempotency.ts`, `we
   key.
 - Lint keeps colours and spacing to the design tokens, imports pointing down and route changes on the leave
   guard. Every date, time and number a person reads comes from `web/src/lib/format`.
+- The forecast and the outages never wait for the plant's readings: what a screen tells from them is read
+  apart, within a time limit, and `readings_unavailable` in the answer means not known, never absent.

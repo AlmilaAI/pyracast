@@ -34,7 +34,6 @@ from tests.support.notifications import (
     SLOT,
     attached_sheet,
     prepare_without_wait,
-    reminder_schedule_payload,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -178,7 +177,7 @@ def test_email_shows_both_days_from_the_latest_update(
         "yesterdays-issue-after-the-morning",
     ],
 )
-def test_email_and_history_mark_an_issue_current_only_in_its_own_morning(
+def test_email_marks_an_issue_current_only_in_its_own_morning(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     reference: datetime,
     composed: datetime,
@@ -208,9 +207,6 @@ def test_email_and_history_mark_an_issue_current_only_in_its_own_morning(
         )
         is stale
     )
-    history = reminder_schedule_payload(delivery.schedule, composed)["deliveries"]
-    assert isinstance(history, list)
-    assert history[0]["stale"] is stale
 
 
 @pytest.mark.parametrize("earlier", [timedelta(hours=1), timedelta(days=1)])

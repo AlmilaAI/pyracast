@@ -27,6 +27,7 @@ from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
 from pyracast.metering.subscriptions import reconcile_projections
 from pyracast.plants.models import CalibrationRun
 from pyracast.plants.production import native_production_days
+from tests.support.domain import NOW
 from tests.support.job_states import complete_meter_requirements
 from tests.support.meter_acquisition import Fetcher, ProductionAdmission
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
@@ -854,3 +855,35 @@ def test_settlement_identity_lookup_avoids_requests_outside_night_window(
     monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", unexpected_client)
     reconcile_market_directory(NEXT_NIGHT + timedelta(minutes=offset))
     assert not DirectoryRefresh.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("nightly", "status", "outcome"),
+    [(False, None, "network"), (True, None, "network"), (False, 403, "http_4xx")],
+)
+def test_a_final_epias_failure_never_retries(
+    monkeypatch: pytest.MonkeyPatch, nightly: bool, status: int | None, outcome: str
+) -> None:
+    connected(monkeypatch)
+    job = EpiasCollectionJob.objects.first()
+    assert job is not None
+    req = job.requirement
+    assert req
+    if nightly:
+        req.retry_until = NOW + timedelta(hours=6)
+        req.background = False
+        req.save()
+
+    calls = []
+
+    def fail(plant: EpiasPlant, day: date) -> EpiasDay:
+        calls.append(day)
+        raise EpiasError("private", retryable=False, http_status=status)
+
+    assert not run_admitted_epias_job(job.pk, fetch=fail, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=fail, now=NOW + timedelta(hours=1))
+    assert calls == [job.target_date]
+    job.refresh_from_db()
+    req.refresh_from_db()
+    assert (req.status, req.attempts, req.last_error) == ("failed", 1, outcome)
+    assert (job.status, job.attempts) == ("superseded", 0)

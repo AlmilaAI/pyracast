@@ -188,7 +188,6 @@ def last_email(schedule: ReminderSchedule, day: date, at: datetime) -> Delivery 
             MAY_HAVE_ARRIVED,
             schedule=schedule,
             region_revision=schedule.region.approved_revision,
-            snapshot_id__isnull=True,
             transmit_started_at__lte=at,
         )
         .defer("prepared_message")

@@ -4,14 +4,10 @@ from types import SimpleNamespace
 import pytest
 
 from pyracast.forecasts.models import (
-    CollectionJob,
     DispatcherPhase,
     DispatcherStatus,
-    ForecastResult,
-    ForecastSnapshot,
 )
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
-from tests.support.domain import ProviderSystem
 from tests.support.method_issues import capacity_of
 
 NOW = datetime(2026, 11, 12, 13, tzinfo=UTC)
@@ -24,15 +20,7 @@ def dispatched(at: datetime = NOW) -> None:
         )
 
 
-def weather_issue(
-    plant: Plant,
-    facts: PlantMethodFacts,
-    at: datetime,
-    *,
-    refused: bool,
-    offset: int = 1,
-    retrospective: bool = False,
-) -> MethodIssue:
+def weather_issue(plant: Plant, facts: PlantMethodFacts, at: datetime) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=plant,
         capacity=capacity_of(plant),
@@ -41,34 +29,14 @@ def weather_issue(
         version="open-blend-v2",
         slot_at=at,
         reference_at=at,
-        target_date=at.date() + timedelta(days=offset),
+        target_date=at.date() + timedelta(days=1),
         cutoff_at=at,
         issued_at=at,
         mode="paid",
-        origin="retrospective" if retrospective else "live",
-        status="issued" if retrospective else "too_few_members",
-        payloads={} if retrospective else None,
-        steps=[] if retrospective else None,
-        outage_scenarios={} if retrospective else None,
-        inputs={"provider_outcomes": {"access": "provider_access_denied"} if refused else {}},
+        origin="live",
+        status="too_few_members",
+        inputs={"provider_outcomes": {}},
     )
-
-
-def recent_forecast(system: ProviderSystem, at: datetime = NOW) -> ForecastSnapshot:
-    job = CollectionJob.objects.get(binding=system.binding)
-    job.status = "succeeded"
-    job.save(update_fields=("status",))
-    snapshot = ForecastSnapshot.objects.create(
-        job=job,
-        binding=system.binding,
-        raw_payload={},
-        normalized_intervals=[],
-        source_kind="forecast",
-        collected_at=at,
-        available_at=at,
-    )
-    ForecastResult.objects.create(snapshot=snapshot, payload={}, published_at=at)
-    return snapshot
 
 
 class _EmptyQueues:

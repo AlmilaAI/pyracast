@@ -10,26 +10,21 @@ from django.db import IntegrityError, models, transaction
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import Membership, OutboundMail
+from pyracast.background import deadlines
 from pyracast.epias import EpiasDay, EpiasError, EpiasPlant
-from pyracast.forecasts.jobs.claim import LEASE_DURATION, claim
-from pyracast.forecasts.jobs.ready import pending_job_ids
-from pyracast.forecasts.models import CollectionJob
-from pyracast.forecasts.scheduler import enqueue_due
+from pyracast.metering.acquisition import expire_requirements
 from pyracast.metering.jobs import pending_epias_ids
-from pyracast.metering.models import DirectoryRefresh, EpiasCollectionJob
+from pyracast.metering.models import DirectoryRefresh, EpiasCollectionJob, MeterRequirement
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
+from tests.support.domain import NOW, make_system
 from tests.support.invariants import lease_violations
-from tests.support.jobs import calculate, collect
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import connected, day_data, disconnect, foreground_jobs_ready_at
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
-from tests.support.plant_operations import make_provider_plant, stored_calibration
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -45,7 +40,7 @@ CLEAN = dict.fromkeys(
     ),
     0,
 )
-EXPIRED = NOW + LEASE_DURATION + timedelta(seconds=1)
+EXPIRED = NOW + deadlines.LEASE + timedelta(seconds=1)
 UNAVAILABLE = {
     "format": "plain",
     "kind": "unavailable",
@@ -53,11 +48,6 @@ UNAVAILABLE = {
     "body": "Tomorrow's saved forecast could not be prepared.",
     "prepared_at": NOW.isoformat(),
 }
-
-
-def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    with_provider_site(make_system(approved=True))
-    return CollectionJob.objects.get()
 
 
 def _directory_refresh(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -72,16 +62,8 @@ def _epias_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _public_check(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    from pyracast.metering.models import MeterRequirement
-
     connected(monkeypatch)
     return MeterRequirement.objects.earliest("pk")
-
-
-def _calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return stored_calibration(
-        *make_provider_plant(monkeypatch), status="pending", completed_at=None
-    )
 
 
 def _delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -100,11 +82,9 @@ def _prepared(delivery: NotificationDelivery) -> NotificationDelivery:
 
 
 ROWS: list[tuple[Callable[[pytest.MonkeyPatch], models.Model], str, str]] = [
-    (_collection_job, "running", "collectionjob_lease_chk"),
     (_directory_refresh, "running", "directoryrefresh_lease_chk"),
     (_epias_job, "running", "epiascollectionjob_lease_chk"),
     (_public_check, "running", "meterrequirement_lease_chk"),
-    (_calibration_run, "running", "calibrationrun_lease_chk"),
     (_delivery, "sending", "notificationdelivery_lease_chk"),
     (_outbound_mail, "sending", "outboundmail_lease_chk"),
 ]
@@ -161,73 +141,6 @@ def test_an_uncertain_delivery_keeps_or_drops_its_whole_lease(
     assert lease_violations() == CLEAN
 
 
-def test_an_expired_collection_lease_on_a_superseded_binding_is_released_as_stale() -> None:
-    system = with_provider_site(make_system(approved=True))
-    job = CollectionJob.objects.get()
-    assert claim(job.pk, NOW) is not None
-    Region.objects.filter(pk=system.region.pk).update(status="suspended")
-
-    assert claim(job.pk, EXPIRED) is None
-
-    job.refresh_from_db()
-    assert (job.status, job.lease_token, job.lease_expires_at) == ("stale", None, None)
-    assert lease_violations() == CLEAN
-
-
-def test_collection_lease_writers_keep_the_lease_with_the_running_status() -> None:
-    system = with_provider_site(make_system(approved=True))
-    job = CollectionJob.objects.get()
-    assert claim(job.pk, NOW) is not None
-    assert lease_violations() == CLEAN
-    assert pending_job_ids(EXPIRED) == [job.pk]
-
-    def fail() -> None:
-        raise ValueError("provider down")
-
-    assert not collect(job.pk, FakeAdapter(fail), calculate, EXPIRED)
-    job.refresh_from_db()
-    assert job.status == "retry"
-    assert lease_violations() == CLEAN
-    assert collect(job.pk, FakeAdapter(), calculate, job.available_at)
-    assert lease_violations() == CLEAN
-
-    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
-    running, waiting = (
-        CollectionJob.objects.create(
-            binding=system.binding,
-            scheduled_for=morning + timedelta(days=days),
-            target_date=morning.date() + timedelta(days=days + 1),
-            available_at=morning,
-        )
-        for days in (0, 1)
-    )
-    assert claim(running.pk, morning) is not None
-    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-    assert set(
-        CollectionJob.objects.filter(pk__in=(waiting.pk, running.pk)).values_list(
-            "status", flat=True
-        )
-    ) == {"stale"}
-    assert lease_violations() == CLEAN
-
-
-def test_the_scheduler_requeues_a_cancelled_current_slot_without_a_lease() -> None:
-    with_provider_site(make_system(approved=True))
-    morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
-    enqueue_due(morning)
-    current = CollectionJob.objects.filter(endpoint="forecasts", scheduled_for=morning)
-    current.update(status="stale")
-
-    assert current.get().pk in enqueue_due(morning)
-
-    assert current.values_list("status", "lease_token", "lease_expires_at").get() == (
-        "pending",
-        None,
-        None,
-    )
-    assert lease_violations() == CLEAN
-
-
 def test_metering_lease_writers_keep_the_lease_with_the_running_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -241,9 +154,6 @@ def test_metering_lease_writers_keep_the_lease_with_the_running_status(
     assert not run_epias_job(second.pk, fetch=fail, now=NOW)
     assert lease_violations() == CLEAN
     assert claim_epias_job(third.pk, NOW) is not None
-    from pyracast.metering.acquisition import expire_requirements
-    from pyracast.metering.models import MeterRequirement
-
     assert third.requirement_id is not None
     MeterRequirement.objects.filter(pk=third.requirement_id).update(retry_until=EXPIRED)
     expire_requirements(EXPIRED)

@@ -13,13 +13,14 @@ from pyracast.forecasts.models import (
     RequestAttempt,
 )
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, make_system, with_provider_site
+from tests.support.domain import NOW, make_system
+from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_approved_binding_cannot_cross_tenant_regions() -> None:
-    system = with_provider_site(make_system())
+    system = with_provider_rows(make_system())
     other = Region.objects.create(
         tenant=Tenant.objects.create(name="Other"),
         name="Other site",
@@ -52,13 +53,13 @@ def test_approved_binding_cannot_cross_tenant_regions() -> None:
 def test_binding_rejects_invalid_physical_metadata(
     changes: dict[str, Any], constraint: str
 ) -> None:
-    system = with_provider_site(make_system())
+    system = with_provider_rows(make_system())
     with pytest.raises(IntegrityError, match=constraint), transaction.atomic():
         SiteBinding.objects.filter(pk=system.binding.pk).update(**changes)
 
 
 def test_request_account_and_job_must_match_the_binding() -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     job = CollectionJob.objects.get(binding=system.binding)
     account = ProviderAccount.objects.create(provider="fixture", external_account_id="other")
     other_binding = SiteBinding.objects.create(
@@ -100,7 +101,7 @@ def test_request_account_and_job_must_match_the_binding() -> None:
 
 
 def test_historical_job_cannot_use_an_import_from_another_binding() -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     other_binding = SiteBinding.objects.create(
         region=system.region,
         region_revision=system.region.revision + 1,
@@ -145,7 +146,7 @@ def test_historical_job_cannot_use_an_import_from_another_binding() -> None:
 def test_snapshot_requires_a_complete_increasing_coverage_pair(
     bounds: tuple[datetime | None, datetime | None],
 ) -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     job = CollectionJob.objects.get(binding=system.binding)
     stored: dict[str, Any] = {
         "job": job,
@@ -173,7 +174,7 @@ def test_snapshot_requires_a_complete_increasing_coverage_pair(
 def test_snapshot_names_whether_it_holds_a_forecast_or_estimated_actuals(
     source_kind: str | None,
 ) -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     job = CollectionJob.objects.get(binding=system.binding)
     values: dict[str, Any] = {} if source_kind is None else {"source_kind": source_kind}
     with (

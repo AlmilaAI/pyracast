@@ -119,41 +119,6 @@
   {% endif %}
   {% if show_official_schedules %}{% include "admin/workspace/official_operations.html" %}{% endif %}
 
-  {% if show_collections %}
-  <section class="panel" aria-labelledby="collections-title">
-    <div class="panel-head"><h2 id="collections-title">{% translate "Data collection" %}</h2><p class="row-meta">{% if collections %}{% blocktranslate with first=collections_page.start_index last=collections_page.end_index total=collections_page.paginator.count %}Showing {{ first }}–{{ last }} of {{ total }}{% endblocktranslate %}{% endif %}</p></div>
-    {% if collections %}
-      <div class="table-wrap" role="region" aria-labelledby="collections-title" tabindex="0">
-        <table class="table table--stack">
-          <thead>
-            <tr><th scope="col">{% translate "Plant" %}</th><th scope="col">{% translate "Data" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Scheduled for" %}</th><th scope="col">{% translate "Attempts" %}</th><th scope="col">{% translate "Last error" %}</th></tr>
-          </thead>
-          <tbody>
-            {% for job in collections %}
-              <tr>
-                <th scope="row" data-label="{% translate "Plant" %}">
-                  <span class="cell">
-                    <a class="row-title" href="{{ job.review_url }}">{{ job.plant_name }}</a>
-                    <span class="row-meta">{{ job.company }}</span>
-                  </span>
-                </th>
-                <td data-label="{% translate "Data" %}"><span class="cell"><span>{{ job.kind }}</span><span class="row-meta">{{ job.target_date|date:"j M Y" }}</span></span></td>
-                <td data-label="{% translate "Status" %}"><span class="badge badge--{{ job.status|slugify }}">{{ job.status_label }}</span></td>
-                <td data-label="{% translate "Scheduled for" %}"><time datetime="{{ job.scheduled_for|date:'c' }}">{{ job.scheduled_for|date:"j M Y, H:i" }}</time></td>
-                <td data-label="{% translate "Attempts" %}">{{ job.attempts }}</td>
-                <td data-label="{% translate "Last error" %}">{% if job.error_label %}{{ job.error_label }}{% else %}<span class="muted">{% translate "None" %}</span>{% endif %}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}
-      <p class="empty">{% translate "No collection jobs yet." %}</p>
-    {% endif %}
-    {% include "admin/workspace/work_pager.html" with page=collections_page links=collections_links label=_("Collection job pages") %}
-  </section>
-  {% endif %}
-
   {% if show_metering %}
   <section class="panel" aria-labelledby="metering-title">
     <div class="panel-head"><h2 id="metering-title">{% translate "EPİAŞ production collection" %}</h2><p class="row-meta">{% if metering %}{% blocktranslate with first=metering_page.start_index last=metering_page.end_index total=metering_page.paginator.count %}Showing {{ first }}–{{ last }} of {{ total }}{% endblocktranslate %}{% endif %}</p></div>
@@ -246,23 +211,6 @@
       </div>
     {% else %}
       <p class="empty">{% translate "Message broker could not be read; queue counts are not shown." %}</p>
-    {% endif %}
-    <h3 id="requests-title">{% translate "Provider requests per plant" %}</h3>
-    {% if provider_requests %}
-      <div class="table-wrap" role="region" aria-labelledby="requests-title" tabindex="0">
-        <table class="table table--stack">
-          <thead><tr><th scope="col">{% translate "Plant" %}</th><th scope="col">{% translate "Today (UTC)" %}</th><th scope="col">{% translate "Busiest UTC day of the last 7" %}</th></tr></thead>
-          <tbody>
-            {% for row in provider_requests %}<tr>
-              <th scope="row" data-label="{% translate "Plant" %}">{{ row.plant_name }}</th>
-              <td data-label="{% translate "Today (UTC)" %}">{{ row.today }}</td>
-              <td data-label="{% translate "Busiest UTC day of the last 7" %}">{{ row.busiest_day }}</td>
-            </tr>{% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}
-      <p class="empty">{% translate "No provider requests in the last 7 days." %}</p>
     {% endif %}
   </section>
   {% endif %}

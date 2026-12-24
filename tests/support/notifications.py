@@ -8,7 +8,6 @@ from email.message import EmailMessage as ParsedMessage
 from email.parser import BytesParser
 from io import BytesIO
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
@@ -20,14 +19,6 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
-from pyracast.calculation import calculate
-from pyracast.connections.contracts import ProviderData
-from pyracast.forecasts.models import (
-    CollectionJob,
-    ForecastResult,
-    ForecastSnapshot,
-)
-from pyracast.intervals import NormalizedInterval
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
@@ -52,7 +43,7 @@ from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.notifications.serializers import ReminderOutput
 from tests.smtp_server import Script, loopback_smtp
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
-from tests.support.domain import NOW, ProviderSystem, System, make_system
+from tests.support.domain import NOW, System, make_system
 
 SLOT = NOW + timedelta(days=1) - timedelta(hours=7)
 SENDER = "Pyracast <reminders@example.com>"
@@ -187,58 +178,6 @@ def configured(
         now=NOW,
     )
     return system, schedule
-
-
-def saved(
-    system: ProviderSystem, when: datetime = NOW, *, intervals: list[dict[str, Any]] | None = None
-) -> ForecastSnapshot:
-    job = CollectionJob.objects.create(
-        binding=system.binding,
-        scheduled_for=when - timedelta(minutes=1),
-        target_date=when.date() + timedelta(days=1),
-        available_at=when,
-        status="succeeded",
-    )
-    snapshot = ForecastSnapshot.objects.create(
-        job=job,
-        binding=system.binding,
-        raw_payload={},
-        normalized_intervals=[
-            {
-                "start": (SLOT + timedelta(days=offset)).isoformat(),
-                "end": (SLOT + timedelta(days=offset, minutes=30)).isoformat(),
-                "power_kw": 0.3,
-                "sunlight": "day",
-            }
-            for offset in (0, 1)
-        ]
-        if intervals is None
-        else intervals,
-        collected_at=when,
-        available_at=when,
-        source_kind="forecast",
-    )
-    cache_saved_days(snapshot, when)
-    return snapshot
-
-
-def cache_saved_days(snapshot: ForecastSnapshot, when: datetime = NOW) -> None:
-    data = ProviderData(
-        snapshot.raw_payload,
-        NormalizedInterval.from_rows(snapshot.normalized_intervals),
-        snapshot.issued_at,
-        snapshot.collected_at,
-        source_kind="forecast",
-    )
-    days = (
-        SLOT.astimezone(ZoneInfo(snapshot.binding.timezone)).date() + timedelta(days=offset)
-        for offset in (0, 1)
-    )
-    payloads = {day.isoformat(): calculate(snapshot.binding, day, data) for day in days}
-    ForecastResult.objects.update_or_create(
-        snapshot=snapshot,
-        defaults={"payload": {}, "daily_payloads": payloads, "published_at": when},
-    )
 
 
 def ready(recipients: Sequence[str] = ("default@example.com",)) -> NotificationDelivery:

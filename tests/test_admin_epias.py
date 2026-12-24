@@ -60,15 +60,16 @@ from pyracast.plants.production_changes import (
     change_production,
 )
 from pyracast.platform_admin.read_models import waiting_step_actions
-from tests.support.admin_setup import admin_system, form_fields, submitted_plant
+from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import check_proposal, publish
 from tests.support.meter_periods import attach, release
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import import_file
+from tests.support.provider_rows import with_provider_rows
 from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -433,7 +434,7 @@ def test_connection_mutations_enforce_csrf(monkeypatch: pytest.MonkeyPatch, acti
 
 
 def test_pending_or_missing_plant_disables_connection_without_provider_io() -> None:
-    system = admin_system()
+    system = make_system()
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     page = client.get(url)
@@ -508,7 +509,7 @@ def test_both_approval_forms_show_current_eic_without_controlling_approval(
         monkeypatch, approved=False, eic="" if outcome == "blank" else CONSOLE_EIC
     )
     if site_bound:
-        site = with_provider_site(system)
+        site = with_provider_rows(system)
         SiteBinding.objects.filter(pk=site.binding.pk).update(
             validated_at=NOW,
             validated_credential_revision=site.account.credential_revision,
@@ -852,7 +853,7 @@ def test_console_review_excludes_other_plants_with_the_same_code(
         code=CONSOLE_EIC,
         from_creation=True,
     )
-    approve_region(operator, other_region.pk, None, NOW, verified_market_code=False)
+    approve_region(operator, other_region.pk, NOW, verified_market_code=False)
     other = Plant.objects.get(region=other_region)
     for claimant in (plant, other):
         lookup = _lookup_for(claimant)

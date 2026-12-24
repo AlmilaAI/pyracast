@@ -14,20 +14,11 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy, gettext_noop
+from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.models import Tenant
-from pyracast.connections.models import SiteBinding
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.budget import OPEN as OPEN_COLLECTIONS
-from pyracast.forecasts.models import (
-    CollectionEndpoint,
-    CollectionJobError,
-    CollectionJobStatus,
-    ForecastSnapshot,
-    SnapshotSourceKind,
-)
 from pyracast.json_transforms import KT
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
 from pyracast.metering.market_controls import RECHECK_WAIT
@@ -70,7 +61,6 @@ from pyracast.notifications.recipients import OPEN_DELIVERIES, delivery_recipien
 from pyracast.orchestration.delivery_health import (
     DISPATCH_LAG,
     TABLES,
-    BindingRequests,
     Check,
     HealthReport,
     PhaseState,
@@ -142,18 +132,15 @@ class PlantSummary:
     status: str
     status_label: StrOrPromise
     created_at: datetime
-    connection: str
     latest_issue_at: datetime | None
     review_url: str
     issue_reasons: tuple[str, ...] = ()
-    issue_time: datetime | None = None
     issue_actions: tuple[IssueAction, ...] = ()
 
 
 PLANT_SCOPES: frozenset[Scope] = frozenset({"plants", "sites"})
 OPERATION_SCOPES: frozenset[Scope] = frozenset(
     {
-        "collections",
         "deliveries",
         "metering",
         "production_imports",
@@ -168,15 +155,9 @@ LISTED_BECAUSE = {
     "invalid_reminder_recipients": gettext_lazy(
         "A saved forecast email recipient is not a valid address."
     ),
-    "unvalidated_provider_credentials": gettext_lazy(
-        "The provider key changed and the connection is not validated."
-    ),
-    "blocked_provider_credentials": gettext_lazy("The provider rejected the current key."),
-    "weather_key_refused": gettext_lazy("The weather data key was refused at the latest update."),
     "market_response_changed": gettext_lazy(
         "The latest market answer did not match what the collection reads."
     ),
-    "provider_cooldowns": gettext_lazy("Provider delay until"),
     "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
 }
@@ -199,63 +180,21 @@ def own_check(issue: str, scopes: frozenset[Scope]) -> Check | None:
 
 class WorkspaceAnnotations(TypedDict):
     workspace_plant_name: str | None
-    workspace_has_provider_history: bool
-    workspace_binding_id: int | None
-    workspace_binding_health: str | None
-    workspace_validated_at: datetime | None
-    workspace_validated_revision: int | None
-    workspace_credential_revision: int | None
-    workspace_account_enabled: bool | None
-    workspace_authorized_at: datetime | None
-    workspace_authentication_failed_revision: int | None
-    workspace_request_blocked_until: datetime | None
-    workspace_last_collected_at: datetime | None
     workspace_latest_issue_at: datetime | None
 
 
-def workspace_regions(
-    *, include_current_binding: bool = True
-) -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations]]:
-    history = SiteBinding.objects.filter(region_id=OuterRef("pk"))
-    regions = (
+def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations]]:
+    return (
         Region.objects.active()
         .select_related("tenant")
         .annotate(
             workspace_plant_name=Subquery(
                 Plant.objects.filter(region_id=OuterRef("pk")).order_by("pk").values("name")[:1]
             ),
-            workspace_has_provider_history=Exists(history),
             workspace_latest_issue_at=latest_current_issue_at(OuterRef("pk")),
         )
+        .order_by("-created_at", "-pk")
     )
-    binding = history.filter(region_revision=OuterRef("revision"))
-    snapshot = ForecastSnapshot.objects.filter(
-        binding_id=OuterRef("approved_binding_id"),
-        source_kind=SnapshotSourceKind.FORECAST,
-        job__status=CollectionJobStatus.SUCCEEDED,
-        forecastresult__isnull=False,
-    ).order_by("-collected_at", "-pk")
-    if not include_current_binding:
-        binding = binding.none()
-        snapshot = snapshot.none()
-    return regions.annotate(
-        workspace_binding_id=Subquery(binding.values("pk")[:1]),
-        workspace_binding_health=Subquery(binding.values("health")[:1]),
-        workspace_validated_at=Subquery(binding.values("validated_at")[:1]),
-        workspace_validated_revision=Subquery(binding.values("validated_credential_revision")[:1]),
-        workspace_credential_revision=Subquery(
-            binding.values("provider_account__credential_revision")[:1]
-        ),
-        workspace_account_enabled=Subquery(binding.values("provider_account__enabled")[:1]),
-        workspace_authorized_at=Subquery(binding.values("provider_account__authorized_at")[:1]),
-        workspace_authentication_failed_revision=Subquery(
-            binding.values("provider_account__authentication_failed_revision")[:1]
-        ),
-        workspace_request_blocked_until=Subquery(
-            binding.values("provider_account__request_blocked_until")[:1]
-        ),
-        workspace_last_collected_at=Subquery(snapshot.values("collected_at")[:1]),
-    ).order_by("-created_at", "-pk")
 
 
 def late_weather_reasons(window: Window) -> dict[int, tuple[str, ...]]:
@@ -532,24 +471,15 @@ def listed_because(
     region: WithAnnotations[Region, WorkspaceAnnotations],
     now: datetime,
     details: tuple[str, ...],
-) -> tuple[tuple[str, ...], datetime | None]:
+) -> tuple[str, ...]:
     if issue == "tomorrow_missing":
         update = missing_tomorrow_reference(now)
         day = local_day(update, region.timezone) + timedelta(days=1)
         return (
             _("No new forecast for %(day)s. Morning update: %(update)s")
             % {"day": date_format(day, "j M"), "update": _moment(update)},
-        ), None
-    if details:
-        return details, None
-    if issue == "regions_without_recent_forecasts":
-        if region.workspace_last_collected_at is None:
-            return (_("No provider forecast yet."),), None
-        return (_("Last provider forecast"),), region.workspace_last_collected_at
-    reason = str(LISTED_BECAUSE.get(issue, PRESENTATION[issue].help))
-    return (reason,), (
-        region.workspace_request_blocked_until if issue == "provider_cooldowns" else None
-    )
+        )
+    return details or (str(LISTED_BECAUSE.get(issue, PRESENTATION[issue].help)),)
 
 
 def summarize_plant(
@@ -561,29 +491,7 @@ def summarize_plant(
     actions: tuple[IssueAction, ...] = (),
 ) -> PlantSummary:
     now = now if now is not None else timezone.now()
-    issue_reasons, issue_time = (
-        listed_because(issue, region, now, details) if issue and not actions else ((), None)
-    )
-    connection = gettext_noop("Healthy")
-    if region.workspace_binding_id is None:
-        connection = gettext_noop("Not configured") if region.workspace_has_provider_history else ""
-    elif (
-        not region.workspace_account_enabled
-        or region.workspace_authorized_at is None
-        or region.workspace_binding_health == "error"
-        or region.workspace_authentication_failed_revision == region.workspace_credential_revision
-    ):
-        connection = gettext_noop("Needs attention")
-    elif (
-        region.workspace_request_blocked_until is not None
-        and region.workspace_request_blocked_until > now
-    ):
-        connection = gettext_noop("Provider delay")
-    elif (
-        region.workspace_validated_at is None
-        or region.workspace_validated_revision != region.workspace_credential_revision
-    ):
-        connection = gettext_noop("Needs validation")
+    issue_reasons = listed_because(issue, region, now, details) if issue and not actions else ()
     return PlantSummary(
         id=region.pk,
         name=region.name,
@@ -592,7 +500,6 @@ def summarize_plant(
         status=region.status,
         status_label=RegionStatus(region.status).label,
         created_at=region.created_at,
-        connection=connection,
         latest_issue_at=region.workspace_latest_issue_at,
         review_url=reverse(
             "admin:workspace_plant",
@@ -600,7 +507,6 @@ def summarize_plant(
             fragment="production-data-title" if issue == "meter_identity_contradictions" else None,
         ),
         issue_reasons=issue_reasons,
-        issue_time=issue_time,
         issue_actions=actions,
     )
 
@@ -655,7 +561,6 @@ def plant_list_context(
         ]
         return {
             "plants": plants,
-            "shows_connection": any(plant.connection for plant in plants),
             "page_obj": page_obj,
             "q": query,
             "status": status,
@@ -947,25 +852,18 @@ def _plant_activity(region_id: int, limit: int) -> list[tuple[datetime, str, int
 
 
 def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
-    """Audit events of live plants and, on the overview, of provider accounts; for one plant, its
-    plant events merged in, newest first."""
-    events = AuditEvent.objects.filter(
-        Q(active_region("region__"), region__isnull=False) | Q(provider_account__isnull=False)
-    )
+    """Audit events of live plants; for one plant, its plant events merged in, newest first."""
+    events = AuditEvent.objects.filter(active_region("region__"), region__isnull=False)
     if region_id is None:
         rows = events.order_by("-created_at", "-pk").values(
-            "action",
-            "created_at",
-            "region__name",
-            "actor__username",
-            "provider_account__external_account_id",
+            "action", "created_at", "region__name", "actor__username"
         )[:limit]
         return [
             ActivityRow(
                 str(AuditAction(row["action"]).label),
                 row["created_at"],
                 row["actor__username"] or "",
-                row["region__name"] or row["provider_account__external_account_id"] or "",
+                row["region__name"],
             )
             for row in rows
         ]
@@ -988,13 +886,11 @@ def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> 
 
 # The column each operations list is ordered and windowed by.
 WORK_ORDER: Mapping[Scope, str] = {
-    "collections": "created_at",
     "deliveries": "scheduled_for",
     "metering": "scheduled_for",
     "production_imports": "created_at",
 }
 WORK_REGION: Mapping[Scope, str] = {
-    "collections": "binding__region_id",
     "deliveries": "schedule__region_id",
     "metering": "plant__region_id",
     "production_imports": "plant__region_id",
@@ -1004,7 +900,6 @@ WORK_PAGE_SIZE = 20
 # Rows in these statuses stay listed whatever their age. A metering job awaiting publication is
 # never claimed again: a later night's job asks EPIAS for the same period anew.
 OPEN_WORK: Mapping[Scope, tuple[str, ...]] = {
-    "collections": OPEN_COLLECTIONS,
     "deliveries": OPEN_DELIVERIES,
     "metering": (EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
     "production_imports": OPEN_IMPORT_STATUSES,
@@ -1020,11 +915,6 @@ def _work_tables(
         return TABLES[scope]()
 
     tables: dict[Scope, QuerySet[Any]] = {
-        "collections": rows("collections")
-        .annotate(
-            display_plant_name=first_plant_name("binding__region_id", "binding__region__name")
-        )
-        .select_related("binding__region__tenant"),
         "deliveries": rows("deliveries")
         .annotate(
             display_plant_name=first_plant_name("schedule__region_id", "schedule__region__name")
@@ -1039,25 +929,6 @@ def _work_tables(
             table if region_id is None else table.filter(**{WORK_REGION[scope]: region_id})
         ).order_by(f"-{WORK_ORDER[scope]}", "-pk")
         for scope, table in tables.items()
-    }
-
-
-def _collection_row(row: Any) -> dict[str, Any]:
-    return {
-        "id": row.pk,
-        "plant_name": row.display_plant_name,
-        "company": row.binding.region.tenant.name,
-        "status": row.status,
-        "kind": _("Forecast")
-        if row.endpoint == CollectionEndpoint.FORECASTS
-        else _("Past estimates"),
-        "target_date": row.target_date,
-        "status_label": CollectionJobStatus(row.status).label,
-        "scheduled_for": row.scheduled_for,
-        "last_error": row.last_error,
-        "error_label": error_label(CollectionJobError, row.last_error),
-        "attempts": row.attempts,
-        "review_url": reverse("admin:workspace_plant", args=(row.binding.region_id,)),
     }
 
 
@@ -1167,7 +1038,6 @@ def _production_import_row(job: Any) -> dict[str, Any]:
 
 
 WORK_ROWS: Mapping[Scope, Callable[[Any], dict[str, Any]]] = {
-    "collections": _collection_row,
     "deliveries": _delivery_row,
     "metering": _metering_row,
     "production_imports": _production_import_row,
@@ -1232,18 +1102,6 @@ def work_pages(
     context["work_window"] = "" if section else "recent" if recent else "all"
     context["window_links"] = {"recent": _window_url(query, ""), "all": _window_url(query, "all")}
     return context
-
-
-def provider_request_rows(requests: tuple[BindingRequests, ...]) -> list[dict[str, Any]]:
-    names = dict(
-        SiteBinding.objects.filter(pk__in=[item.binding_id for item in requests])
-        .annotate(display_plant_name=first_plant_name("region_id", "region__name"))
-        .values_list("pk", "display_plant_name")
-    )
-    return [
-        {"plant_name": names[item.binding_id], "today": item.today, "busiest_day": item.busiest_day}
-        for item in requests
-    ]
 
 
 def _official_operations(selected: Check | None, now: datetime, query: QueryDict) -> dict[str, Any]:
@@ -1350,7 +1208,6 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         ],
         "health_filter": presented(issue, health.counts[issue]) if selected else dispatch,
         "forecast_updates": _forecast_updates_panel(now),
-        "show_collections": not section or section == "collections",
         "show_deliveries": not section or section == "deliveries",
         "show_metering": not section or section == "metering",
         "show_production_imports": not section or section == "production_imports",
@@ -1367,7 +1224,6 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
             for state in health.phases
         ],
         "broker": health.broker,
-        "provider_requests": provider_request_rows(health.requests[:20]),
         **(
             _official_operations(selected, now, query or QueryDict())
             if not section or section == "official_schedules"
@@ -1412,19 +1268,15 @@ def review_history(region_id: int) -> dict[str, Any]:
     }
 
 
-def review_context(region_id: int, *, include_current_binding: bool = True) -> dict[str, Any]:
-    region = workspace_regions(include_current_binding=include_current_binding).get(pk=region_id)
+def review_context(region_id: int) -> dict[str, Any]:
+    region = workspace_regions().get(pk=region_id)
     summary = summarize_plant(region)
-    work = recent_work_context(region.pk, limit=5, scopes=("collections", "deliveries"))
+    work = recent_work_context(region.pk, limit=5, scopes=["deliveries"])
     return {
         "plant_summary": summary,
-        "has_provider_history": region.workspace_has_provider_history,
-        "recent_collections": work["collections"],
         "recent_deliveries": work["deliveries"],
         "recent_activity": recent_activity_context(region.pk),
-        "region_records": region_records(
-            region.pk, has_provider_history=region.workspace_has_provider_history
-        ),
+        "region_records": region_records(region.pk),
         "review_history": review_history(region.pk),
         "review_form": ReviewDecisionForm(
             initial={"expected_revision": region.revision, "expected_status": region.status}

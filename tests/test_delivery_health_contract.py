@@ -5,14 +5,16 @@ import pytest
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 
-from pyracast.forecasts.models import CollectionJob, DispatcherPhase, DispatcherStatus
+from pyracast.accounts.mail_intents import enqueue_mail
+from pyracast.accounts.models import OutboundMailKind
+from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus
 from pyracast.metering.models import EpiasJobError, EpiasJobStatus, OfficialScheduleJob
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.orchestration.delivery_health import CHECKS, delivery_health
 from pyracast.plants.models import Plant
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import NOW, answering_broker, dispatched, recent_forecast
-from tests.support.domain import System, make_system, with_provider_site
+from tests.support.delivery_health import NOW, answering_broker, dispatched
+from tests.support.domain import System, make_system
 from tests.support.notifications import store
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
@@ -34,11 +36,6 @@ COUNTERS = (
     "weather_history_no_data",
     "weather_history_load_limit",
     "weather_grid_cell_changed",
-    "unvalidated_provider_credentials",
-    "regions_without_recent_forecasts",
-    "provider_cooldowns",
-    "blocked_provider_credentials",
-    "weather_key_refused",
     "market_response_changed",
     "open_market_incidents",
     "paused_market_incidents",
@@ -51,9 +48,6 @@ COUNTERS = (
     "overdue_method_jobs",
     "interrupted_method_jobs",
     "failed_method_jobs",
-    "overdue_collections",
-    "interrupted_collections",
-    "failed_collections",
     "overdue_notifications",
     "interrupted_notifications",
     "failed_notifications",
@@ -139,8 +133,7 @@ def test_the_printed_report_keeps_every_key_with_its_type_on_an_empty_database(
 def test_the_printed_report_keeps_every_key_with_its_type_on_degraded_and_healthy_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = with_provider_site(make_system(approved=True))
-    recent_forecast(system)
+    system = make_system(approved=True)
     for phase in DispatcherPhase.values:
         DispatcherStatus.objects.update_or_create(
             phase=phase, defaults={"attempted_at": NOW, "succeeded_at": NOW, "last_error": ""}
@@ -154,21 +147,19 @@ def test_the_printed_report_keeps_every_key_with_its_type_on_degraded_and_health
         ReminderSchedule.objects.create(region=system.region, enabled=True, effective_from=NOW),
         ["not-an-address"],
     )
-    CollectionJob.objects.create(
-        binding=system.binding,
-        target_date=NOW.date(),
-        scheduled_for=NOW - timedelta(hours=3),
-        available_at=NOW - timedelta(hours=3),
+    enqueue_mail(
+        OutboundMailKind.PASSWORD_CHANGED,
+        "member@example.com",
+        language="en",
+        expires_at=NOW + timedelta(days=1),
+        now=NOW - timedelta(hours=3),
     )
-    system.account.request_blocked_until = NOW + timedelta(minutes=1)
-    system.account.save(update_fields=("request_blocked_until",))
     report, failed = printed_report(monkeypatch)
 
     assert_contract(report, failed)
     assert failed is True
     assert report["invalid_reminder_recipients"] == 1
-    assert report["overdue_collections"] == 1
-    assert report["provider_cooldowns"] == 1
+    assert report["overdue_outbound_mail"] == 1
 
 
 @pytest.mark.django_db(transaction=True)

@@ -53,7 +53,6 @@ class ActorBound:
 
 
 ACTORS: dict[str, ActorBound] = {
-    "collect_forecast": ActorBound(LEASE, TIME_LIMIT),
     "collect_morning_weather": ActorBound(LEASE, TIME_LIMIT),
     "check_weather_access": ActorBound(LEASE, TIME_LIMIT),
     "issue_method_forecast": ActorBound(LEASE, TIME_LIMIT),
@@ -71,7 +70,6 @@ ACTORS: dict[str, ActorBound] = {
     "collect_official_publication": ActorBound(LEASE, TIME_LIMIT),
     "collect_first_kgup": ActorBound(LEASE, TIME_LIMIT),
     "discover_first_kgup": ActorBound(LEASE, TIME_LIMIT),
-    "revalidate_provider_account": ActorBound(LEASE, TIME_LIMIT),
     "send_forecast_reminder": ActorBound(LEASE, None),
     "send_outbound_mail": ActorBound(LEASE, None),
     # Cut after its marker it ends as "not known": it may not hold the worker of the forecasts.
