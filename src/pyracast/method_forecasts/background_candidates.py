@@ -296,15 +296,14 @@ def _computation_candidates(now: datetime, *, internal: bool) -> list[Candidate]
 def ranked_background_candidates(
     now: datetime, resource: Resource, *, admission: CycleAdmission | None = None
 ) -> Iterator[Candidate]:
-    match resource:
-        case Resource.WEATHER:
-            yield from _weather_candidates(now)
-            yield from _extension_candidates(now, admission)
-        case Resource.MARKET:
-            yield from _production_candidates(now)
-        case Resource.COMPUTATION:
-            yield from _computation_candidates(now, internal=False)
-            yield from _computation_candidates(now, internal=True)
+    if resource == Resource.WEATHER:
+        yield from _weather_candidates(now)
+        yield from _extension_candidates(now, admission)
+    elif resource == Resource.MARKET:
+        yield from _production_candidates(now)
+    else:
+        yield from _computation_candidates(now, internal=False)
+        yield from _computation_candidates(now, internal=True)
 
 
 def reserve_background_candidate(
