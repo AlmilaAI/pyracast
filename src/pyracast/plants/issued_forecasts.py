@@ -842,6 +842,14 @@ def _retrospective_issues(
     )
 
 
+def recalculated_issues(
+    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
+) -> dict[date, MethodIssue]:
+    """The one estimate of each day before the first live forecast."""
+    estimates = _retrospective_issues(plant_id, first, last, today, known_by=known_by)
+    return {issue.target_date: issue for issue in estimates.only(*_COMPARISON_FIGURE_FIELDS)}
+
+
 def _one_estimate_per_day(estimates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     # Never the one closest to the production: that would improve the past by hindsight.
     return (
