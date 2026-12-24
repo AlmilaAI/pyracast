@@ -8,13 +8,13 @@ from pyracast.incidents.evidence import pinned_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.issued_days import PinnedDay, forward_identity, pinned_days
 from pyracast.method_forecasts.production_record import READ_LIMIT
+from pyracast.notifications.delivery_ends import last_told_of_today
 from pyracast.notifications.mail_changes import UpdateCause
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import overlay_record_signature
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.notifications.update_assessment import partial_losses
 from pyracast.plants.incident_forecasts import overlay_records
-from pyracast.plants.issued_forecasts import capacity_rows_for_source
 from pyracast.plants.models import IssueVersionReason, MethodIssueVersion, Plant
 
 logger = logging.getLogger(__name__)
@@ -41,15 +41,12 @@ def _calculation_causes(
     told: PinnedDay, current: PinnedDay, bounds: tuple[datetime, datetime]
 ) -> set[UpdateCause]:
     causes = set(_versions_since(told, current))
-    if told.issue.pk == current.issue.pk:
-        return causes
-    causes.add(UpdateCause.WEATHER)
+    if told.issue.pk != current.issue.pk:
+        causes.add(UpdateCause.WEATHER)
     plant_id = current.issue.plant_id
     if partial_losses(plant_id, told, *bounds) != partial_losses(plant_id, current, *bounds):
         causes.add(UpdateCause.OUTAGE)
-    if capacity_rows_for_source(told.issue, told.version) != capacity_rows_for_source(
-        current.issue, current.version
-    ):
+    if told.capacity_rows != current.capacity_rows:
         causes.add(UpdateCause.CAPACITY)
     return causes
 
@@ -85,13 +82,14 @@ def _update_causes(delivery: NotificationDelivery, now: datetime) -> tuple[Updat
     plant_id = Plant.objects.values_list("pk", flat=True).get(region_id=delivery.schedule.region_id)
     zone = delivery.schedule.region.timezone
     today, tomorrow = slot_days(delivery)
+    told_today = last_told_of_today(prior) or prior
     causes: set[UpdateCause] = set()
     for day, issue_id, version_id, overlays in (
         (
             today,
-            prior.today_issue_id,
-            prior.today_issue_version_id,
-            prior.today_overlay_revision_ids,
+            told_today.today_issue_id,
+            told_today.today_issue_version_id,
+            told_today.today_overlay_revision_ids,
         ),
         (
             tomorrow,
