@@ -4382,6 +4382,35 @@ test("a looked at or emptied inverter power stays the assumption", async ({
     expect(calls.createdPayloads[0]).not.toHaveProperty("inverter_capacity_mw");
 });
 
+test("an emptied inverter power shows the assumption while the summary cannot refresh", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await openOwnSiteReview(page, "1000");
+    const review = page.locator(".review-summary");
+    const change = page.getByRole("button", {
+        name: "Change: Inverter capacity",
+    });
+    const input = page.locator('input[name="inverter_capacity"]');
+    await change.click();
+    await input.fill("1200");
+    await input.press("Enter");
+    await expect(review.getByText("1,200\u00a0kW AC")).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeEnabled();
+
+    await page.route("**/api/tenants/1/sites/preview/", (route) =>
+        route.fulfill({ status: 500, json: {} }),
+    );
+    await change.click();
+    await input.fill("");
+    await input.press("Enter");
+    await expect(review.getByText(/Your change is kept/)).toBeVisible();
+    await expect(review.getByText("1,000\u00a0kW AC")).toBeVisible();
+    await expect(review.getByText("1,200\u00a0kW AC")).toHaveCount(0);
+});
+
 test("an inverter power being typed goes with the unit it was typed in", async ({
     page,
 }) => {

@@ -942,9 +942,14 @@ export function ReviewSummary({
 
     const renderInverterCapacity = (data: PreviewOutput) => {
         const subject = rowLabels.inverter_capacity;
+        const assumedMw =
+            answers.licence_choice === "unlicensed_own_site"
+                ? permittedMw
+                : undefined;
         const shownMw =
-            (preview.kind === "ready" ? undefined : inverterCapacityMw) ??
-            data.inverter_capacity_mw;
+            preview.kind === "ready"
+                ? data.inverter_capacity_mw
+                : (inverterCapacityMw ?? assumedMw ?? null);
         const editing = editor.kind === "inverter" ? editor : null;
         const setText = (text: string) =>
             setEditor({ kind: "inverter", text, edited: true });
