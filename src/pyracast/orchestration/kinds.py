@@ -35,6 +35,7 @@ from pyracast.method_forecasts.weather_history_delivery import deliver_weather_f
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.plants.models import ForecastUpdateLane
 from pyracast.plants.production_import_runtime import deliver_production_import
+from pyracast.weather_centres.collection import deliver_centre_run
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,7 @@ PRODUCTION_IMPORT = JobKind(
     priority=80,
 )
 WEATHER_FEED = JobKind("deliver_weather_feed", BACKGROUND_QUEUE, deliver_weather_feed, priority=80)
+CENTRE_RUN = JobKind("collect_centre_run", BACKGROUND_QUEUE, deliver_centre_run, priority=80)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 KINDS = (
     COLLECTION,
@@ -147,6 +149,7 @@ KINDS = (
     WEATHER_FEED,
     PRODUCTION_IMPORT,
     STOP_JUDGEMENT,
+    CENTRE_RUN,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 # The mail queue has a worker service of its own (deploy/compose.yaml), as BACKGROUND_QUEUE has.

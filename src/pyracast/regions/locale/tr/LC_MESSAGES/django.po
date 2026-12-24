@@ -1050,6 +1050,9 @@ msgstr "Kod kayıtlı haliyle onaylandı"
 msgid "Code run changed"
 msgstr "Kod dönemi değişti"
 
+msgid "Collected, not used in forecasts yet"
+msgstr "Toplanıyor, henüz tahminde kullanılmıyor"
+
 msgid "Collecting"
 msgstr "Toplanıyor"
 
@@ -1406,6 +1409,12 @@ msgstr "Dosyada aynı sütun birden fazla kez tanımlanmış."
 
 msgid "Duration"
 msgstr "Süre"
+
+msgid "ECMWF cloud layers"
+msgstr "ECMWF bulut katmanları"
+
+msgid "ECMWF ensemble"
+msgstr "ECMWF topluluk tahmini"
 
 msgid "EIC accepted: %(name)s"
 msgstr "EIC kabul edildi: %(name)s"
@@ -2415,6 +2424,13 @@ msgstr "Son istek"
 msgid "Last review decision"
 msgstr "Son inceleme kararı"
 
+msgid ""
+"Last run %(run)s UTC · arrived %(arrival)s UTC · %(kept)s runs · %(gaps)s "
+"missing or late"
+msgstr ""
+"Son çalıştırma %(run)s UTC · geliş %(arrival)s UTC · %(kept)s çalıştırma · "
+"%(gaps)s eksik veya geç"
+
 msgid "Last seen"
 msgstr "Son görülme"
 
@@ -2715,6 +2731,9 @@ msgstr "Mesaj kuyruğu yanıt vermiyor"
 
 msgid "Message queues without a worker"
 msgstr "İşçisi olmayan mesaj kuyrukları"
+
+msgid "Met Office global model"
+msgstr "Met Office küresel modeli"
 
 msgid "Meter feeds"
 msgstr "Sayaç akışları"

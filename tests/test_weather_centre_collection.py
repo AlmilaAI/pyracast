@@ -1,0 +1,493 @@
+from collections.abc import Callable, Iterator, Sequence
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from unittest.mock import MagicMock
+
+import numpy as np
+import psycopg
+import pytest
+from django.db import IntegrityError, connection, transaction
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.background.failures import Deferrals
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.weather_centres import collection, reads
+from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.reading.child import MOST_SECONDS, LateRun, ReadRun
+from pyracast.weather_centres.runs import (
+    Road,
+    Run,
+    Source,
+    cloud_run,
+    ensemble_run,
+    evening_run,
+    last_look,
+    morning_run,
+)
+from pyracast.weather_centres.values import digest, packed
+from tests.support import weather_centres as recorded
+from tests.support.api import verified_admin
+from tests.support.method_issues import open_point_feed
+from tests.support.weather_centres import ENSEMBLE_RUN, MET_OFFICE_RUN, CentreStores
+
+pytestmark = pytest.mark.django_db
+
+DISPATCH = collection._dispatch
+DAY = date(2026, 12, 25)
+MORNING = datetime(2026, 12, 24, 5, 46, tzinfo=UTC)
+EVENING = datetime(2026, 12, 23, 21, 0, tzinfo=UTC)
+NIGHT = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
+LAYOUT = {"shape": [1, 1, 2], "per_unit": 16}
+
+
+@pytest.fixture(autouse=True)
+def collecting(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collection, "_dispatch", DISPATCH)
+    monkeypatch.setattr(collection, "_deferred", Deferrals(collection.RETRY_AFTER))
+    monkeypatch.setattr(collection, "HISTORY_DAYS", 3)
+
+
+@pytest.fixture
+def feed() -> None:
+    open_point_feed(38.81, 29.94, "Europe/Istanbul", MORNING)
+
+
+@pytest.fixture
+def at(monkeypatch: pytest.MonkeyPatch) -> Callable[[datetime], None]:
+    return lambda moment: monkeypatch.setattr(timezone, "now", lambda: moment)
+
+
+def answer(run: Run, light: Sequence[float] = (100, 200)) -> ReadRun:
+    return ReadRun(
+        published_at=last_look(run.day) - timedelta(minutes=5),
+        first_seen_at=last_look(run.day) - timedelta(minutes=4),
+        downloaded_bytes=7_000_000,
+        layout=LAYOUT,
+        content=packed(np.array(light, dtype=np.float64), 16),
+    )
+
+
+type Said = ReadRun | LateRun | str
+
+
+class Roads:
+    """What each road says, and how it was asked."""
+
+    def __init__(self, said: dict[Road, Said]) -> None:
+        self.said = said
+        self.asked: list[tuple[Road, float, bool]] = []
+        self.points: list[tuple[float, float]] = []
+
+    def __call__(
+        self,
+        run: Run,
+        road: Road,
+        points: list[tuple[float, float]],
+        *,
+        by: datetime,
+        seconds: float,
+        wait: bool,
+    ) -> ReadRun | LateRun:
+        assert by == last_look(run.day)
+        self.asked.append((road, round(seconds), wait))
+        self.points = points
+        said = self.said[road]
+        if isinstance(said, str):
+            raise OpenMeteoError(said, retryable=True)
+        return said
+
+
+@pytest.fixture
+def roads(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Roads]:
+    def say(**said: Said) -> Roads:
+        roads = Roads({Road(name): value for name, value in said.items()})
+        monkeypatch.setattr(collection, "read_apart", roads)
+        return roads
+
+    return say
+
+
+def keep(run: Run, *, gap: str = "") -> None:
+    row = collection._row(run, Road.AWS, answer(run))
+    if gap:
+        row = CentreRun(source=run.source, starts_at=run.starts_at, day=run.day, gap=gap)
+    row.read_at = timezone.now()
+    row.save()
+
+
+def runs_from(now: datetime) -> list[Run]:
+    found: list[Run] = []
+    while run := collection.next_run(now, without=tuple(run.job for run in found)):
+        found.append(run)
+    return found
+
+
+@pytest.mark.usefixtures("feed")
+def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
+    before = DAY - timedelta(days=1)
+
+    found = runs_from(NIGHT)
+
+    assert found[:3] == [ensemble_run(DAY), evening_run(DAY), cloud_run(DAY)]
+    assert found[3:6] == [morning_run(before), ensemble_run(before), cloud_run(before)]
+    assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
+    assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 2
+
+
+@pytest.mark.usefixtures("feed")
+def test_evening_run_is_history_only_where_the_morning_run_was_late() -> None:
+    before = DAY - timedelta(days=1)
+    assert evening_run(before) not in runs_from(NIGHT)
+
+    keep(morning_run(before), gap="late")
+
+    assert evening_run(before) in runs_from(NIGHT)
+    assert morning_run(before) not in runs_from(NIGHT)
+
+
+@pytest.mark.usefixtures("feed")
+@pytest.mark.parametrize(
+    ("clock", "expected"),
+    [
+        ((5, 26), "history"),
+        ((5, 28), ""),
+        ((5, 45), ""),
+        ((5, 46), "morning"),
+        ((5, 49), "morning"),
+        ((5, 50), ""),
+        ((6, 10), ""),
+        ((6, 11), "history"),
+    ],
+)
+def test_minutes_before_the_mail_belong_to_the_run_of_the_morning(
+    clock: tuple[int, int], expected: str
+) -> None:
+    found = runs_from(MORNING.replace(hour=clock[0], minute=clock[1]))
+
+    assert (found == [morning_run(DAY)]) == (expected == "morning")
+    assert bool(found) == bool(expected)
+
+
+def test_nothing_is_collected_before_a_plant_has_weather() -> None:
+    assert runs_from(NIGHT) == []
+
+
+@pytest.mark.usefixtures("feed")
+def test_run_is_sent_once_and_again_after_a_pause() -> None:
+    actor = MagicMock()
+
+    for _ in range(2):
+        assert collection.dispatch_centre_run(actor, now=NIGHT) == 1
+    first, second = (Run.of_job(call.args[0]) for call in actor.send.call_args_list)
+    assert (first, second) == (ensemble_run(DAY), evening_run(DAY))
+
+    for later, run in (
+        (NIGHT + timedelta(minutes=6), ensemble_run(DAY)),
+        (MORNING, morning_run(DAY)),
+        (MORNING + timedelta(seconds=30), morning_run(DAY)),
+    ):
+        collection.dispatch_centre_run(actor, now=later)
+        assert Run.of_job(actor.send.call_args.args[0]) == run
+
+
+@pytest.mark.usefixtures("feed")
+def test_old_run_that_was_not_read_rests_an_hour() -> None:
+    old = morning_run(DAY - timedelta(days=3))
+    for run in runs_from(NIGHT):
+        if run != old:
+            keep(run)
+
+    assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 1
+    assert collection.dispatch_centre_run(MagicMock(), now=NIGHT + timedelta(minutes=59)) == 0
+    assert collection.dispatch_centre_run(MagicMock(), now=NIGHT + timedelta(minutes=61)) == 1
+
+
+@pytest.mark.usefixtures("feed")
+def test_failure_to_send_stays_in_the_log(pyracast_logs: pytest.LogCaptureFixture) -> None:
+    actor = MagicMock()
+    actor.send.side_effect = OSError
+
+    assert collection.dispatch_centre_run(actor, now=NIGHT) == 0
+    assert "centre_run_not_sent error_type=OSError" in pyracast_logs.text
+
+
+@pytest.fixture
+def elsewhere() -> Iterator[None]:
+    """Another worker reads a run."""
+    settings = connection.settings_dict
+    with psycopg.connect(
+        host=settings["HOST"],
+        port=settings["PORT"],
+        user=settings["USER"],
+        password=settings["PASSWORD"],
+        dbname=settings["NAME"],
+    ) as other:
+        other.execute("SELECT pg_advisory_lock(%s)", [collection._READING_LOCK])
+        yield
+
+
+@pytest.mark.usefixtures("feed", "elsewhere")
+def test_one_run_is_read_at_a_time(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    asked = roads()
+    at(NIGHT)
+
+    assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 0
+    collection.deliver_centre_run(ensemble_run(DAY).job)
+
+    assert asked.asked == []
+
+
+def test_run_is_kept_with_its_provenance(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    run = ensemble_run(DAY)
+    asked = roads(google=answer(run))
+    at(NIGHT)
+
+    collection.deliver_centre_run(run.job)
+
+    row = CentreRun.objects.get()
+    assert (row.source, row.starts_at, row.day, row.road, row.gap) == (
+        1,
+        run.starts_at,
+        DAY,
+        "google",
+        "",
+    )
+    assert row.sha256 == digest(answer(run).content)
+    assert (row.published_at, row.first_seen_at, row.read_at) == (
+        answer(run).published_at,
+        answer(run).first_seen_at,
+        NIGHT,
+    )
+    assert (row.downloaded_bytes, row.layout) == (7_000_000, LAYOUT)
+    assert asked.asked == [(Road.GOOGLE, MOST_SECONDS / 2, False)]
+
+
+def test_run_read_again_keeps_the_first_values(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = ensemble_run(DAY)
+    at(NIGHT)
+    roads(google=answer(run))
+    collection.deliver_centre_run(run.job)
+    asked = roads(google=answer(run, (1, 2)))
+    collection.deliver_centre_run(run.job)
+    assert asked.asked == []
+
+    # A worker that had asked before the first one kept its values.
+    monkeypatch.setattr(collection, "_held", lambda _: False)
+    collection.deliver_centre_run(run.job)
+
+    assert CentreRun.objects.get().sha256 == digest(answer(run).content)
+
+
+def test_worker_that_ends_in_the_middle_leaves_the_run_to_the_next(
+    at: Callable[[datetime], None],
+    roads: Callable[..., Roads],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = ensemble_run(DAY)
+    at(NIGHT)
+    monkeypatch.setattr(collection, "read_apart", MagicMock(side_effect=SystemExit))
+    with pytest.raises(SystemExit):
+        collection.deliver_centre_run(run.job)
+    assert not CentreRun.objects.exists()
+
+    roads(google=answer(run))
+    collection.deliver_centre_run(run.job)
+
+    assert CentreRun.objects.get().gap == ""
+
+
+@pytest.mark.parametrize("first", [NOT_READY, "invalid_provider_schema", "provider_request_failed"])
+def test_second_road_serves_what_the_first_refuses(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], first: str
+) -> None:
+    run = ensemble_run(DAY)
+    at(NIGHT)
+    asked = roads(google=first, aws=answer(run))
+
+    collection.deliver_centre_run(run.job)
+
+    assert CentreRun.objects.get().road == "aws"
+    assert asked.asked == [
+        (Road.GOOGLE, MOST_SECONDS / 2, False),
+        (Road.AWS, MOST_SECONDS, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("aws", "azure", "days", "gap"),
+    [
+        (NOT_READY, NOT_READY, 0, None),
+        (NOT_READY, NOT_READY, 3, "missing"),
+        ("invalid_provider_schema", NOT_READY, 0, None),
+        ("invalid_provider_schema", "invalid_provider_schema", 3, "unreadable"),
+        ("provider_request_failed", NOT_READY, 3, None),
+        ("late", "late", 0, "late"),
+        ("late", NOT_READY, 0, None),
+        ("late", NOT_READY, 3, "late"),
+        ("late", "provider_request_failed", 3, None),
+    ],
+)
+def test_gap_is_kept_only_when_no_road_will_have_the_run(
+    at: Callable[[datetime], None],
+    roads: Callable[..., Roads],
+    aws: str,
+    azure: str,
+    days: int,
+    gap: str | None,
+) -> None:
+    run = morning_run(DAY)
+    published = last_look(DAY) + timedelta(minutes=10)
+    late = LateRun(published)
+    at(MORNING.replace(hour=7) + timedelta(days=days))
+    roads(aws=late if aws == "late" else aws, azure=late if azure == "late" else azure)
+
+    collection.deliver_centre_run(run.job)
+
+    assert [row.gap for row in CentreRun.objects.all()] == ([] if gap is None else [gap])
+    if gap == "late":
+        assert CentreRun.objects.get().published_at == published
+
+
+@pytest.mark.parametrize(("minute", "seconds"), [(46, 160), (48, 120)])
+def test_morning_waits_on_one_road_and_ends_at_the_last_look(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], minute: int, seconds: int
+) -> None:
+    run = morning_run(DAY)
+    asked = roads(aws=NOT_READY)
+    at(MORNING.replace(minute=minute))
+
+    collection.deliver_centre_run(run.job)
+
+    assert asked.asked == [(Road.AWS, seconds, True)]
+    assert MORNING.replace(minute=minute) + timedelta(seconds=seconds) <= last_look(DAY)
+    assert not CentreRun.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("run", "moment"),
+    [
+        (morning_run(DAY), MORNING.replace(minute=49, second=50)),
+        (morning_run(DAY), MORNING.replace(minute=51)),
+        (ensemble_run(DAY), MORNING),
+        (ensemble_run(DAY), MORNING.replace(minute=29)),
+    ],
+)
+def test_message_that_waited_into_the_quiet_minutes_reads_nothing(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], run: Run, moment: datetime
+) -> None:
+    asked = roads()
+    at(moment)
+
+    collection.deliver_centre_run(run.job)
+
+    assert asked.asked == []
+
+
+@pytest.mark.usefixtures("feed")
+def test_clouds_are_read_at_the_points_of_the_plants(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    asked = roads(aws=answer(cloud_run(DAY)))
+    at(EVENING)
+
+    collection.deliver_centre_run(cloud_run(DAY).job)
+
+    assert asked.points == [(38.81, 29.94)]
+    assert CentreRun.objects.get().source == Source.CLOUD_LAYERS
+
+
+@pytest.fixture
+def stored(
+    at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> Callable[[Run], CentreRun]:
+    """A run as the reader of its own keeps it, from the recorded files."""
+
+    def store(run: Run) -> CentreRun:
+        monkeypatch.setattr(collection, "_points", lambda _: recorded.CLOUD_POINTS)
+        at(last_look(run.day) + timedelta(hours=2))
+        with recorded.opened(CentreStores(), monkeypatch):
+            collection.deliver_centre_run(run.job)
+        return CentreRun.objects.get(source=run.source, starts_at=run.starts_at)
+
+    return store
+
+
+def test_forecast_reads_the_light_and_clouds_of_a_place(
+    stored: Callable[[Run], CentreRun],
+) -> None:
+    ensemble, met_office = stored(ENSEMBLE_RUN), stored(MET_OFFICE_RUN)
+    clouds = stored(recorded.CLOUD_RUN)
+
+    assert reads.light_at(ensemble, 38.81, 29.94).tolist() == [
+        pytest.approx([230.625, 218.5], abs=0.13),
+        pytest.approx([376.25, 364.0], abs=0.13),
+    ]
+    assert reads.light_at(met_office, 38.374, 43.2182, ring=2)[:, 0].tolist() == pytest.approx(
+        [62.125, 31.4325], abs=1e-4
+    )
+    held = reads.clouds_at(clouds, 37.19, 36.68)
+    assert held is not None
+    assert held[2, 6:10].tolist() == [3, 20, 20, 2]
+    assert reads.clouds_at(clouds, 39.0, 35.0) is None
+    for latitude, ring in ((45.0, 0), (41.9, 2)):
+        with pytest.raises(ValueError, match="outside"):
+            reads.light_at(met_office, latitude, 30.0, ring=ring)
+
+
+def test_newest_run_of_each_day_is_read_and_gaps_are_left_out() -> None:
+    before = DAY - timedelta(days=1)
+    for run in (evening_run(DAY), morning_run(DAY), evening_run(before)):
+        keep(run)
+    keep(morning_run(before), gap="late")
+
+    held = reads.runs_by_day(Source.MET_OFFICE, before, DAY)
+
+    assert {day: run.starts_at for day, run in held.items()} == {
+        before: evening_run(before).starts_at,
+        DAY: morning_run(DAY).starts_at,
+    }
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"source": 9},
+        {"gap": "unknown"},
+        {"road": "post"},
+        {"gap": "late"},
+        {"road": ""},
+        {"content": None},
+        {"sha256": "short"},
+    ],
+)
+def test_database_refuses_a_run_that_is_neither_whole_nor_a_gap(fields: dict[str, Any]) -> None:
+    keep(ensemble_run(DAY))
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        CentreRun.objects.update(**fields)
+
+
+def test_settings_tell_the_state_of_each_source() -> None:
+    client, _ = verified_admin()
+    before = DAY - timedelta(days=1)
+    keep(morning_run(DAY))
+    keep(evening_run(before))
+    keep(morning_run(before), gap="late")
+    keep(ensemble_run(before), gap="missing")
+
+    page = client.get(reverse("admin:workspace_settings"))
+
+    text = " ".join(page.content.decode().split())
+    assert "Met Office global model" in text
+    assert "ECMWF ensemble" not in text
+    assert (
+        "Last run 24 Dec 00:00 UTC · arrived 24 Dec 05:45 UTC · 2 runs · 1 missing or late" in text
+    )

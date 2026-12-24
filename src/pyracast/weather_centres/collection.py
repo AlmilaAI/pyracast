@@ -1,0 +1,257 @@
+"""Collects the runs of the weather centres in the background, one at a time.
+
+No forecast waits for it: a failure leaves a line in the log and the run is asked for again.
+"""
+
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from time import monotonic
+
+from django.db import close_old_connections, connection
+from django.utils import timezone
+from dramatiq import Actor
+
+from pyracast.background.failures import Deferrals, queue_full
+from pyracast.hosted_weather.models import WeatherFeed
+from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.update_clock import update_windows
+
+from .models import CentreRun, Gap
+from .reading.child import MOST_SECONDS, ReadRun, read_apart
+from .runs import (
+    DAY,
+    ROADS,
+    Road,
+    Run,
+    Source,
+    cloud_run,
+    ensemble_run,
+    evening_run,
+    last_look,
+    morning_run,
+)
+from .values import digest
+
+logger = logging.getLogger(__name__)
+# What a forecast reads back: similar hours of a whole year, so also those of a plant's first day.
+HISTORY_DAYS = 365
+# The clouds are only read for the day ahead.
+CLOUD_HISTORY_DAYS = 1
+# From a run's start until its files have been there, as measured in December 2026.
+USUAL_DELAY = {
+    Source.ENSEMBLE: timedelta(hours=6, minutes=45),
+    Source.MET_OFFICE: timedelta(hours=5, minutes=45),
+    Source.CLOUD_LAYERS: timedelta(hours=8, minutes=30),
+}
+# From 05:46 until the last look, the only reading of the morning.
+MORNING_WAIT = timedelta(minutes=4)
+LEAST_SECONDS = 20
+# Sources publish late by hours, never by days.
+GAP_AFTER = timedelta(days=2)
+RETRY_AFTER = timedelta(minutes=5)
+RETRY_OLD_AFTER = timedelta(hours=1)
+# Advisory lock "PYWC": one reading at a time, held by the connection of the worker that reads.
+_READING_LOCK = 0x50595743
+_FAILURES = {NOT_READY: Gap.MISSING, "invalid_provider_schema": Gap.UNREADABLE}
+
+_deferred = Deferrals(RETRY_AFTER)
+
+
+def _waited_for(run: Run, now: datetime) -> bool:
+    """Whether this is the run that arrives minutes before the last look, and its minutes."""
+    return (
+        run.source == Source.MET_OFFICE
+        and run.starts_at.hour == 0
+        and last_look(run.day) - MORNING_WAIT <= now < last_look(run.day)
+    )
+
+
+def _seconds_for(run: Run, now: datetime) -> float:
+    """How long a reading may take that starts now; 0 when it may not start."""
+    if _waited_for(run, now):
+        left = min((last_look(run.day) - now).total_seconds(), MOST_SECONDS)
+        return left if left >= LEAST_SECONDS else 0
+    if now < run.starts_at + USUAL_DELAY[run.source]:
+        return 0
+    return 0 if update_windows(now, timedelta(seconds=MOST_SECONDS)) else MOST_SECONDS
+
+
+def _wanted(now: datetime) -> Iterator[Run]:
+    """The runs that a forecast could read, newest day first."""
+    newest = now.astimezone(UTC).date() + 2 * DAY
+    late = set(
+        CentreRun.objects.filter(
+            source=Source.MET_OFFICE, starts_at__hour=0, day__gt=newest - (HISTORY_DAYS + 2) * DAY
+        )
+        .exclude(gap="")
+        .values_list("day", flat=True)
+    )
+    for back in range(HISTORY_DAYS + 2):
+        day = newest - back * DAY
+        yield morning_run(day)
+        yield ensemble_run(day)
+        # The run of the evening stands in on mornings when the later one was not there in time.
+        if now < last_look(day) or day in late:
+            yield evening_run(day)
+        if back <= CLOUD_HISTORY_DAYS + 1:
+            yield cloud_run(day)
+
+
+def next_run(now: datetime, *, without: tuple[int, ...] = ()) -> Run | None:
+    if not WeatherFeed.objects.filter(mode=Mode.PAID).exists():
+        return None
+    held = set(CentreRun.objects.values_list("source", "starts_at"))
+    return next(
+        (
+            run
+            for run in _wanted(now)
+            if (run.source, run.starts_at) not in held
+            and run.job not in without
+            and _seconds_for(run, now)
+        ),
+        None,
+    )
+
+
+@contextmanager
+def _only_reading() -> Iterator[bool]:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(%s)", [_READING_LOCK])
+        taken = bool(cursor.fetchone()[0])
+    try:
+        yield taken
+    finally:
+        if taken:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_unlock(%s)", [_READING_LOCK])
+
+
+def dispatch_centre_run(actor: Actor[[int], None], *, now: datetime) -> int:
+    """Sends the next run to a worker; a failure stays here, as no forecast reads the runs."""
+    try:
+        return _dispatch(actor, now)
+    except Exception as error:
+        logger.warning("centre_run_not_sent error_type=%s", type(error).__name__)
+        close_old_connections()
+        return 0
+
+
+def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
+    with _only_reading() as free:
+        if not free:
+            return 0
+    run = next_run(now, without=tuple(_deferred.active(now)))
+    if run is None or queue_full(actor, logger):
+        return 0
+    if not _waited_for(run, now):
+        old = run.starts_at < now - GAP_AFTER
+        _deferred.defer(run.job, now, until=now + RETRY_OLD_AFTER if old else None)
+    actor.send(run.job)
+    return 1
+
+
+def deliver_centre_run(job: int) -> None:
+    run = Run.of_job(job)
+    with _only_reading() as free:
+        now = timezone.now()
+        seconds = _seconds_for(run, now)
+        if not free or not seconds or _held(run):
+            return
+        started = monotonic()
+        row = _read(run, now, seconds)
+        if row is None:
+            return
+        row.seconds = round(monotonic() - started, 1)
+        row.read_at = timezone.now()
+        # A run that two workers read keeps the values of the first.
+        CentreRun.objects.bulk_create([row], ignore_conflicts=True)
+    logger.info(
+        "centre_run_kept source=%s run=%s road=%s gap=%s seconds=%s bytes=%s",
+        run.source.name,
+        run.starts_at.isoformat(),
+        row.road,
+        row.gap,
+        row.seconds,
+        row.downloaded_bytes,
+    )
+
+
+def _held(run: Run) -> bool:
+    return CentreRun.objects.filter(source=run.source, starts_at=run.starts_at).exists()
+
+
+def _points(run: Run) -> list[tuple[float, float]]:
+    if run.source != Source.CLOUD_LAYERS:
+        return []
+    feeds = WeatherFeed.objects.filter(mode=Mode.PAID).order_by("latitude", "longitude")
+    return [
+        (float(latitude), float(longitude))
+        for latitude, longitude in feeds.values_list("latitude", "longitude").distinct()
+    ]
+
+
+def _roads(run: Run, *, waiting: bool) -> tuple[Road, ...]:
+    # The second road has the run of the morning an hour after the last look.
+    return ROADS[run.source][:1] if waiting else ROADS[run.source]
+
+
+def _read(run: Run, now: datetime, seconds: float) -> CentreRun | None:
+    """The run over the first road that has it, or its gap once no road will have it."""
+    waiting = _waited_for(run, now)
+    roads = _roads(run, waiting=waiting)
+    until = monotonic() + seconds
+    points = _points(run)
+    gaps: list[Gap] = []
+    published_at = None
+    for left, road in zip(range(len(roads), 0, -1), roads, strict=True):
+        try:
+            answer = read_apart(
+                run,
+                road,
+                points,
+                by=last_look(run.day),
+                seconds=(until - monotonic()) / left,
+                wait=waiting,
+            )
+        except OpenMeteoError as error:
+            logger.warning(
+                "centre_run_not_read source=%s run=%s road=%s code=%s",
+                run.source.name,
+                run.starts_at.isoformat(),
+                road.value,
+                error.code,
+            )
+            if error.code in _FAILURES:
+                gaps.append(_FAILURES[error.code])
+            continue
+        if isinstance(answer, ReadRun):
+            return _row(run, road, answer)
+        gaps.append(Gap.LATE)
+        published_at = published_at or answer.published_at
+    if len(gaps) < len(ROADS[run.source]) or (
+        set(gaps) != {Gap.LATE} and now < run.starts_at + GAP_AFTER
+    ):
+        return None
+    gap = next(gap for gap in Gap if gap in gaps)
+    return CentreRun(
+        source=run.source, starts_at=run.starts_at, day=run.day, gap=gap, published_at=published_at
+    )
+
+
+def _row(run: Run, road: Road, answer: ReadRun) -> CentreRun:
+    return CentreRun(
+        source=run.source,
+        starts_at=run.starts_at,
+        day=run.day,
+        road=road.value,
+        published_at=answer.published_at,
+        first_seen_at=answer.first_seen_at,
+        downloaded_bytes=answer.downloaded_bytes,
+        layout=dict(answer.layout),
+        sha256=digest(answer.content),
+        content=answer.content,
+    )

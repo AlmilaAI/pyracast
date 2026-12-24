@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n l10n %}
+{% load i18n l10n tz %}
 {% block title %}{% translate "Settings" %}{% endblock %}
 {% block heading %}{% translate "Settings" %}{% endblock %}
 {% block content %}
@@ -123,6 +123,15 @@
         <li>
           <strong>{{ row.item.latitude|unlocalize }}, {{ row.item.longitude|unlocalize }}</strong> · {{ row.item.model }} · {{ row.item.first_hour|date:"j M Y, H:i T" }}
           <p class="row-meta">{{ row.reason }} · {% blocktranslate with when=row.item.due_at|date:"j M Y, H:i T" %}Next attempt: {{ when }}{% endblocktranslate %}</p>
+        </li>
+      {% endfor %}</ul>
+    {% endif %}
+    {% if collected_sources %}
+      <h3>{% translate "Collected, not used in forecasts yet" %}</h3>
+      <ul class="plain-list">{% for item in collected_sources %}
+        <li>
+          <strong>{{ item.name }}</strong>
+          <p class="row-meta">{% blocktranslate with run=item.state.last.starts_at|utc|date:"j M H:i" arrival=item.state.last.published_at|utc|date:"j M H:i" kept=item.state.kept gaps=item.state.gaps %}Last run {{ run }} UTC · arrived {{ arrival }} UTC · {{ kept }} runs · {{ gaps }} missing or late{% endblocktranslate %}</p>
         </li>
       {% endfor %}</ul>
     {% endif %}
