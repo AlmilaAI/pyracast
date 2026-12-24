@@ -99,7 +99,8 @@ def test_an_hour_typed_before_the_meter_code_changed_returns_to_the_meter(
     event = PlantEvent.objects.filter(action=PlantEventAction.PRODUCTION_CHANGED).latest("pk")
     assert event.details["created_ids"] == saved["ids"] == [after.pk]
 
-    assert write(system, plant, [removal(row)]) == saved
+    repeated = write(system, plant, [removal(row)])
+    assert repeated == saved
     assert ProductionObservation.objects.count() == 2
     write(system, plant, [edit(TEN, 4)])
     assert energy(plant) == 4
@@ -115,7 +116,8 @@ def test_a_correction_over_an_earlier_entry_is_taken_back_before_that_entry(
     meter_reports(plant, "3")
     correction = edit(TEN, 6, revision_id=typed)
     saved = write(system, plant, [correction])
-    assert write(system, plant, [correction]) == saved
+    repeated = write(system, plant, [correction])
+    assert repeated == saved
     corrected = shown(plant)
     assert (energy(plant), corrected["revision_id"]) == (6, saved["ids"][0])
     with pytest.raises(ConflictError):
