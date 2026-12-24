@@ -1165,10 +1165,6 @@ def test_first_morning_waits_for_actual_recording_at_each_point(
     assert plant_morning_to_open(late.pk, slot + DAY) == slot + DAY
 
 
-def _approve_binding(system: System, now: datetime) -> None:
-    set_review_status(system.region, RegionStatus.APPROVED, now=now)
-
-
 def _register_tracker(system: System) -> Plant:
     return create_plant(
         WorkspaceMember(system.member),
@@ -1185,7 +1181,7 @@ def test_empty_location_uses_plant_creation_despite_a_later_edit(
     now = datetime(2024, 6, 1, 10, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
     system = make_system()
-    _approve_binding(system, now)
+    set_review_status(system.region, RegionStatus.APPROVED, now=now)
     now = APPROVAL
     plant = _register_tracker(system)
     now += 4 * DAY
@@ -1347,7 +1343,7 @@ def test_training_starts_at_private_midnight_and_preserves_missing_weather(
     monkeypatch.setattr(timezone, "now", lambda: now)
     system = make_system()
     plant = _register_tracker(system)
-    _approve_binding(system, now)
+    approve_region(system.admin, system.region.pk, None, now, verified_market_code=False)
     plant.refresh_from_db()
     now += 4 * DAY
     _archive(plant, now)
