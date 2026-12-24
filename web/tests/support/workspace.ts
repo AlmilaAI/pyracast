@@ -719,7 +719,7 @@ type ReminderStore = {
     hide: boolean;
     choices: Map<number, Role>;
     sendTime: Schemas["SendTimeEnum"];
-    updates: Schemas["UpdatesEnum"];
+    updates: Schemas["ForecastUpdatesEnum"];
     revision: number;
 };
 type Frozen = "recipients" | "recipient_roles" | "recipient_count";
@@ -738,7 +738,7 @@ export type ReminderOptions = {
     typed?: Record<string, Role | (TypedChoice & { ties?: number[] })>;
     state?: Schemas["ReminderStateEnum"];
     sendTime?: Schemas["SendTimeEnum"];
-    updates?: Schemas["UpdatesEnum"];
+    updates?: Schemas["ForecastUpdatesEnum"];
     nextSendAt?: string;
     filesPlan?: boolean;
 };

@@ -20,7 +20,12 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import recipient_limit, recipient_refusal
 from pyracast.notifications.recipients import effective_recipients
-from pyracast.notifications.regular_plan import due_slots, plan_regular, sending_since
+from pyracast.notifications.regular_plan import (
+    due_slots,
+    plan_regular,
+    sending_since,
+    time_is_over,
+)
 from pyracast.notifications.reminder_slot import (
     record_too_short,
     regular_deliveries,
@@ -152,6 +157,9 @@ def _reopen_settled(
     schedules: list[ReminderSchedule], now: datetime, cutoff: datetime | None
 ) -> list[int]:
     """Today's regular emails skipped as provisional whose forecast of tomorrow is settled now."""
+    schedules = [schedule for schedule in schedules if time_is_over(schedule, now)]
+    if not schedules:
+        return []
     skipped = NotificationDelivery.objects.filter(
         SKIPPED_AS_PROVISIONAL,
         schedule__in=schedules,

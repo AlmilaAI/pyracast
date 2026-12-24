@@ -9934,6 +9934,11 @@
                 "type": "string",
                 "description": "* `none` - none\n* `updated` - updated\n* `updating` - updating\n* `failed` - failed"
             },
+            "ForecastUpdatesEnum": {
+                "enum": ["none", "plan"],
+                "type": "string",
+                "description": "* `none` - Do not send again\n* `plan` - Send again until 15:30"
+            },
             "ForecastWaitCodeEnum": {
                 "enum": [
                     "missing_inverter_capacity",
@@ -15017,7 +15022,7 @@
                         "$ref": "#/components/schemas/SendTimeEnum"
                     },
                     "updates": {
-                        "$ref": "#/components/schemas/UpdatesEnum"
+                        "$ref": "#/components/schemas/ForecastUpdatesEnum"
                     },
                     "address_roles": {
                         "type": "array",
@@ -15100,7 +15105,7 @@
                         "$ref": "#/components/schemas/SendTimeEnum"
                     },
                     "updates": {
-                        "$ref": "#/components/schemas/UpdatesEnum"
+                        "$ref": "#/components/schemas/ForecastUpdatesEnum"
                     },
                     "next_send_at": {
                         "type": "string",
@@ -15187,7 +15192,7 @@
                         "$ref": "#/components/schemas/SendTimeEnum"
                     },
                     "updates": {
-                        "$ref": "#/components/schemas/UpdatesEnum"
+                        "$ref": "#/components/schemas/ForecastUpdatesEnum"
                     },
                     "next_send_at": {
                         "type": "string",
@@ -16295,11 +16300,6 @@
                 "enum": ["MWh", "kWh"],
                 "type": "string",
                 "description": "* `MWh` - MWh\n* `kWh` - kWh"
-            },
-            "UpdatesEnum": {
-                "enum": ["none", "plan"],
-                "type": "string",
-                "description": "* `none` - Do not send again\n* `plan` - Send again until 15:30"
             },
             "UserOutput": {
                 "type": "object",

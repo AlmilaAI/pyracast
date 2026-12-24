@@ -46,6 +46,10 @@ def due_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:
     ]
 
 
+def time_is_over(schedule: ReminderSchedule, now: datetime) -> bool:
+    return _local_slot(schedule, now, schedule.send_time) <= now
+
+
 def next_slot(schedule: ReminderSchedule, now: datetime) -> datetime:
     today = _local_slot(schedule, now, schedule.send_time)
     if now < today and not regular_deliveries(schedule, [today], now):
