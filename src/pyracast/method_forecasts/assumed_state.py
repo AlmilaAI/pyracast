@@ -7,7 +7,6 @@ from typing import Any, Self
 from zoneinfo import ZoneInfo
 
 from pyracast.background.failures import limited_read
-from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.capacity_timeline import (
     DAY,
@@ -25,6 +24,7 @@ from pyracast.plants.capacity import begun_by, local_day
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_source
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
+from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
 
 logger = logging.getLogger(__name__)
 

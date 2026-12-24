@@ -45,7 +45,7 @@ from pyracast.plants.preparation import prepare_requested_calibrations
 from pyracast.regions.workspaces import open_workspace
 from tests.support.calibration_automation import evaluated_run, import_fit_history
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, ProviderSystem, System, make_system, with_provider_site
 from tests.support.lock_order import (
     CALIBRATION_LOCK_ORDER,
     PERSON,
@@ -275,7 +275,9 @@ def due_check(
     return lambda: prepare_due_calibrations(NOW + timedelta(days=1))
 
 
-def enabling(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> Callable[[], object]:
+def enabling(
+    monkeypatch: pytest.MonkeyPatch, system: ProviderSystem, plant: Plant
+) -> Callable[[], object]:
     evaluated_run(system, plant)
     return lambda: automated(system, plant)
 
@@ -286,7 +288,7 @@ def claim(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> Call
 
 
 def publication(
-    monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
+    monkeypatch: pytest.MonkeyPatch, system: ProviderSystem, plant: Plant
 ) -> Callable[[], object]:
     automated(system, plant)
     import_fit_history(system, plant)
@@ -320,7 +322,7 @@ def reclamation(
 
 
 def requested_preparation(
-    monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
+    monkeypatch: pytest.MonkeyPatch, system: ProviderSystem, plant: Plant
 ) -> Callable[[], object]:
     automated(system, plant)
     evaluated_run(system, plant)
@@ -349,11 +351,11 @@ def requested_preparation(
 )
 def test_workspace_lock_order(
     monkeypatch: pytest.MonkeyPatch,
-    operation: Callable[[pytest.MonkeyPatch, System, Plant], Callable[[], object]],
+    operation: Callable[[pytest.MonkeyPatch, ProviderSystem, Plant], Callable[[], object]],
     locks_person: bool,
 ) -> None:
     system, plant, _linked = connected(monkeypatch)
-    run = operation(monkeypatch, system, plant)
+    run = operation(monkeypatch, with_provider_site(system), plant)
 
     with lock_order() as order:
         run()

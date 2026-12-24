@@ -24,7 +24,7 @@ from pyracast.incidents.evidence import (
     has_incident_revisions as has_incident_revisions,
 )
 from pyracast.incidents.evidence import select_incidents
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
 from pyracast.plants.forecasting import (
     forecast_daylight,

@@ -30,7 +30,7 @@ from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.regions.models import AuditEvent, Region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.jobs import calculate, collect, publish
 from tests.support.providers import replace_key
 
@@ -38,7 +38,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_duplicate_delivery_publishes_one_immutable_vintage() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     assert collect(job.pk, FakeAdapter(), calculate, NOW)
     assert not collect(job.pk, FakeAdapter(), calculate, NOW)
@@ -51,7 +51,7 @@ def test_duplicate_delivery_publishes_one_immutable_vintage() -> None:
 
 
 def test_interrupted_lease_can_be_reclaimed_and_old_owner_cannot_publish() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     first = claim(job.pk, NOW)
     assert first is not None
@@ -75,7 +75,7 @@ def test_interrupted_lease_can_be_reclaimed_and_old_owner_cannot_publish() -> No
 
 
 def test_expired_lease_cannot_persist_or_publish_even_without_redelivery() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     lease = claim(job.pk, NOW)
     assert lease is not None
@@ -89,7 +89,7 @@ def test_expired_lease_cannot_persist_or_publish_even_without_redelivery() -> No
 
 
 def test_snapshot_reused_after_calculation_failure_without_second_provider_request() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail(binding: SiteBinding, target_date: object, data: ProviderData) -> dict[str, object]:
@@ -105,7 +105,7 @@ def test_snapshot_reused_after_calculation_failure_without_second_provider_reque
 
 
 def test_estimated_actuals_snapshot_cannot_be_published_after_restart() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     lease = claim(job.pk, NOW)
     assert lease is not None
@@ -127,7 +127,7 @@ def test_estimated_actuals_snapshot_cannot_be_published_after_restart() -> None:
 def test_collection_reserves_quota_after_time_spent_claiming(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     clock = [0.0]
     original_claim = claim
@@ -149,7 +149,7 @@ def test_collection_reserves_quota_after_time_spent_claiming(
 
 
 def test_provider_retries_consume_quota_and_fail_after_bounded_attempts() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -165,7 +165,7 @@ def test_provider_retries_consume_quota_and_fail_after_bounded_attempts() -> Non
 
 
 def test_quota_backoff_survives_until_next_utc_day() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     job = CollectionJob.objects.get()
     assert not collect(job.pk, FakeAdapter(), calculate, NOW)
@@ -179,7 +179,7 @@ def test_quota_backoff_survives_until_next_utc_day() -> None:
 def test_quota_retry_after_midnight_waits_for_the_following_utc_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     before_midnight = NOW.replace(hour=23, minute=59, second=59)
     after_midnight = before_midnight + timedelta(seconds=2)
@@ -212,7 +212,7 @@ def test_quota_retry_after_midnight_waits_for_the_following_utc_day(
 def test_failure_backoff_starts_after_the_failed_operation_finishes(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     clock = [0.0]
     monkeypatch.setattr(monotonic_clock, "time", SimpleNamespace(monotonic=lambda: clock[0]))
@@ -239,7 +239,7 @@ def test_failure_backoff_starts_after_the_failed_operation_finishes(
 
 @pytest.mark.parametrize("change", ["suspended", "revision", "credential", "disabled"])
 def test_stale_binding_is_rejected_before_network(change: str) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     if change == "suspended":
         decide_review(system.admin, system.region.pk, ReviewDecision.SUSPEND, reason="Paused.")
     elif change == "revision":
@@ -256,7 +256,7 @@ def test_stale_binding_is_rejected_before_network(change: str) -> None:
 
 
 def test_approval_change_during_network_prevents_publication_but_preserves_snapshot() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def suspend() -> None:
@@ -271,7 +271,7 @@ def test_approval_change_during_network_prevents_publication_but_preserves_snaps
 
 
 def test_stale_worker_fetch_cannot_overwrite_reclaimed_lease() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def steal() -> None:
@@ -282,7 +282,7 @@ def test_stale_worker_fetch_cannot_overwrite_reclaimed_lease() -> None:
 
 
 def test_an_expired_running_lease_is_reclaimed_and_naive_now_rejected() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     CollectionJob.objects.filter(pk=job.pk).update(
         status="running", lease_token=uuid.uuid4(), lease_expires_at=NOW
@@ -300,7 +300,7 @@ def test_an_expired_running_lease_is_reclaimed_and_naive_now_rejected() -> None:
 
 
 def test_scheduler_deduplicates_the_morning_and_recovers_a_missed_slot() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
     jobs = enqueue_due(morning)
     assert len(jobs) == 3
@@ -318,7 +318,7 @@ def test_scheduler_deduplicates_the_morning_and_recovers_a_missed_slot() -> None
 
 
 def test_scheduler_ignores_unvalidated_bindings_and_future_first_slots() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     Region.objects.filter(pk=system.region.pk).update(approved_binding=system.binding)
     assert enqueue_due(NOW) == []
     first_slot = NOW + timedelta(days=1)
@@ -346,7 +346,7 @@ def test_scheduler_ignores_unvalidated_bindings_and_future_first_slots() -> None
 
 
 def test_concurrent_quota_reservations_share_one_account_budget() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     barrier = Barrier(2)
 
@@ -368,7 +368,7 @@ def test_concurrent_quota_reservations_share_one_account_budget() -> None:
 
 
 def test_concurrent_approvals_share_atomic_first_job() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     CollectionJob.objects.all().delete()
     Region.objects.filter(pk=system.region.pk).update(
         status="pending", approved_binding=None, approved_revision=None, approved_at=None
@@ -396,7 +396,7 @@ def test_concurrent_approvals_share_atomic_first_job() -> None:
 
 
 def test_concurrent_job_claims_have_a_single_lease_owner() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     barrier = Barrier(2)
 
@@ -414,7 +414,7 @@ def test_concurrent_job_claims_have_a_single_lease_owner() -> None:
 
 
 def test_publication_rejects_snapshot_from_another_job() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     first = CollectionJob.objects.get()
     morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
     first.scheduled_for = morning - timedelta(minutes=1)
@@ -441,7 +441,7 @@ def test_publication_rejects_snapshot_from_another_job() -> None:
 def test_publication_holds_account_lock_against_credential_rotation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     lease = claim(job.pk, NOW)
     assert lease is not None
@@ -491,7 +491,7 @@ def test_publication_holds_account_lock_against_credential_rotation(
 def test_lease_expiration_includes_time_waiting_for_publication_locks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     lease = claim(job.pk, NOW)
     assert lease is not None

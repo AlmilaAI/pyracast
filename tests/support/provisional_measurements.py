@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,

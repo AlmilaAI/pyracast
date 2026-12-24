@@ -15,7 +15,7 @@ from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.jobs.collect import persist_snapshot
 from pyracast.forecasts.models import CollectionJob
 from pyracast.intervals import NormalizedInterval
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.calibration_runs import pin_inputs
@@ -31,12 +31,12 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.training import run_calibration
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.historical_production_identity import record_identity
 from tests.support.jobs import publish
 from tests.support.meter_acquisition import bind_projection, install_store
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
-from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
+from tests.support.plant_operations import make_provider_plant, publish_snapshot, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
 
@@ -69,7 +69,7 @@ def reported(
 def test_provisional_fit_freezes_sources_then_settlement_prepares_a_new_candidate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     connection = EpiasConnection.objects.create(
@@ -160,7 +160,7 @@ def test_provisional_fit_freezes_sources_then_settlement_prepares_a_new_candidat
 def test_last_publication_prepares_once_when_seven_daylight_days_become_matched(
     monkeypatch: pytest.MonkeyPatch, last_source: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     connection = EpiasConnection.objects.create(
@@ -297,8 +297,8 @@ def test_last_publication_prepares_once_when_seven_daylight_days_become_matched(
 
 def fitted_production(
     monkeypatch: pytest.MonkeyPatch, *, settled: bool = False
-) -> tuple[System, Plant, EpiasConnection, CalibrationRun]:
-    system, plant = make_plant(monkeypatch)
+) -> tuple[ProviderSystem, Plant, EpiasConnection, CalibrationRun]:
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     connection = EpiasConnection.objects.create(

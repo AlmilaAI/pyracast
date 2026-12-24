@@ -15,7 +15,6 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, Member, Platform
 from pyracast.epias import EpiasClient, EpiasError, EpiasPlant
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.code_state import (
     FoundProposal,
     NeedsReviewProposal,
@@ -82,7 +81,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import restore_region, trash_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import UNRELATED, check_proposal, publish
 from tests.support.metering import connect
 
@@ -420,8 +419,7 @@ def test_connect_and_remove_proposal_boundary_states() -> None:
         _connect_proposal(plant, None, prop, ActedBy.system(), accepted_version=pre_accept_version)
     assert activation.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
 
-    validate_binding(op, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(op, system.region.pk, system.binding.pk, NOW, verified_market_code=False)
+    approve_region(op, system.region.pk, None, NOW, verified_market_code=False)
     plant.refresh_from_db()
 
     # Retired proposal with current state version raises StalePlantCodeError.

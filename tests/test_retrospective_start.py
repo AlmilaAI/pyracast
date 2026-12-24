@@ -29,6 +29,7 @@ from tests.support.concurrency import (
     committed_elsewhere,
     row_locked_elsewhere,
 )
+from tests.support.domain import with_provider_site
 from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.plant_operations import set_plant_mounting
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
@@ -46,6 +47,7 @@ def test_past_forecasts_keep_the_morning_time_during_provider_faults(
     from pyracast.method_forecasts.retrospective import computable_period
 
     system, plant, _ = retrospective_plant(monkeypatch)
+    system = with_provider_site(system)
     changes = {"enabled": False} if fault == "disabled" else {"daily_quota": 1}
     type(system.account).objects.filter(pk=system.account.pk).update(**changes)
 
@@ -538,7 +540,7 @@ def test_a_region_without_enrolled_work_has_no_calculable_period(
     from tests.support.trash_operations import sibling
 
     system, plant = neutral_plant(monkeypatch)
-    other, _ = sibling(system)
+    other = sibling(system)
     with read_snapshot():
         assert retrospective_page(other.pk, NOW) is None
         page = retrospective_page(system.region.pk, NOW)

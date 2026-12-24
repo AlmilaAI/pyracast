@@ -6,7 +6,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import create_incidents
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import MarketPrice, PriceSeries
 from pyracast.plants.models import MethodIssue
 from tests.support.invariants import stored_again

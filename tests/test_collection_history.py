@@ -19,9 +19,9 @@ from pyracast.forecasts.models import (
     RequestAttempt,
 )
 from pyracast.forecasts.scheduler import enqueue_due
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.providers import SolcastProvider
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.history_provider import HistoricalFixture, no_calculation
 from tests.support.jobs import calculate, collect
 from tests.support.providers import binding_for, replace_key
@@ -31,7 +31,7 @@ NIGHT = NOW.replace(hour=0)
 
 
 def test_daily_actuals_request_archives_seven_completed_days_per_immutable_vintage() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     initial_forecast = CollectionJob.objects.get()
     enqueue_due(NIGHT)
     history = CollectionJob.objects.get(endpoint="estimated_actuals")
@@ -65,7 +65,7 @@ def test_daily_actuals_request_archives_seven_completed_days_per_immutable_vinta
 
 
 def test_failed_initial_history_is_backfilled_again_next_day() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     enqueue_due(NIGHT)
     first = CollectionJob.objects.get(endpoint="estimated_actuals")
 
@@ -86,7 +86,7 @@ def test_failed_initial_history_is_backfilled_again_next_day() -> None:
 
 @pytest.mark.parametrize("endpoint", ["forecasts", "estimated_actuals"])
 def test_successful_retry_clears_current_error_and_preserves_request_history(endpoint: str) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     enqueue_due(NIGHT)
     moment = NIGHT if endpoint == "estimated_actuals" else NOW
     job = CollectionJob.objects.get(endpoint=endpoint)
@@ -118,7 +118,7 @@ def test_successful_retry_clears_current_error_and_preserves_request_history(end
 
 
 def test_history_restart_reuses_saved_snapshot_without_request() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     enqueue_due(NIGHT)
     history = CollectionJob.objects.get(endpoint="estimated_actuals")
     lease = claim(history.pk, NIGHT)
@@ -136,7 +136,7 @@ def test_history_restart_reuses_saved_snapshot_without_request() -> None:
 
 
 def test_unsupported_and_mismatched_history_are_bounded_failures() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     enqueue_due(NIGHT)
     history = CollectionJob.objects.get(endpoint="estimated_actuals")
     assert not collect(history.pk, FakeAdapter(), no_calculation, NIGHT)
@@ -154,7 +154,7 @@ def test_unsupported_and_mismatched_history_are_bounded_failures() -> None:
 
 
 def test_daily_history_keeps_completed_seven_day_window_and_preserves_raw() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     enqueue_due(NIGHT)
     initial = CollectionJob.objects.get(endpoint="estimated_actuals")
     assert collect(initial.pk, HistoricalFixture(), no_calculation, NIGHT)
@@ -197,7 +197,7 @@ def test_solcast_actuals_requests_only_required_bounded_lookback(days: int, hour
 
 
 def test_concurrent_daytime_schedulers_create_forecasts_without_history() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     barrier = Barrier(2)
 
     def enqueue() -> list[int]:
@@ -216,7 +216,7 @@ def test_concurrent_daytime_schedulers_create_forecasts_without_history() -> Non
 
 
 def test_forecast_and_history_share_atomic_account_quota() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     forecast = CollectionJob.objects.get()
     CollectionJob.objects.filter(pk=forecast.pk).update(available_at=NIGHT, scheduled_for=NIGHT)
     enqueue_due(NIGHT)
@@ -246,7 +246,7 @@ def test_forecast_and_history_share_atomic_account_quota() -> None:
 
 
 def test_empty_initial_actuals_response_does_not_finish_backfill() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     enqueue_due(NIGHT)
     first = CollectionJob.objects.get(endpoint="estimated_actuals")
 
@@ -273,7 +273,7 @@ def test_empty_initial_actuals_response_does_not_finish_backfill() -> None:
 def test_history_revalidation_rearms_stale_job_without_resetting_attempts() -> None:
     from pyracast.forecasts.validation import validate_binding
 
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     enqueue_due(NIGHT)
     history = CollectionJob.objects.get(endpoint="estimated_actuals")
     replace_key(system.admin, system.account.pk, "test-only-revalidated-key")

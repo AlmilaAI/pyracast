@@ -17,7 +17,15 @@ from pyracast.forecasts.validation import validate_binding
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key, seed_binding
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    make_system,
+    provider_key,
+    seed_binding,
+    with_provider_site,
+)
 from tests.support.history_provider import HistoricalFixture
 from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key
@@ -32,7 +40,7 @@ def utc(day: date, hour: int, minute: int = 0) -> datetime:
 
 
 def plant(
-    system: System,
+    system: ProviderSystem,
     index: int,
     *,
     validated: datetime,
@@ -62,9 +70,9 @@ def plant(
 
 def collecting_account(
     count: int, *, replaced: bool = True, timezone: str = "Europe/Istanbul"
-) -> tuple[System, list[SiteBinding]]:
+) -> tuple[ProviderSystem, list[SiteBinding]]:
     """Plants approved and collected at NOW, the first of them the system's own."""
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     Region.objects.filter(pk=system.region.pk).update(timezone=timezone)
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone=timezone)
     system.region.refresh_from_db()
@@ -80,17 +88,17 @@ def collecting_account(
     return system, plants
 
 
-def account(system: System) -> ProviderAccount:
+def account(system: ProviderSystem) -> ProviderAccount:
     return ProviderAccount.objects.get(pk=system.account.pk)
 
 
-def used(system: System, moment: datetime) -> int:
+def used(system: ProviderSystem, moment: datetime) -> int:
     return RequestAttempt.objects.filter(
         provider_account=system.account, utc_day=moment.astimezone(UTC).date()
     ).count()
 
 
-def spend_until(system: System, moment: datetime, total: int) -> None:
+def spend_until(system: ProviderSystem, moment: datetime, total: int) -> None:
     for _ in range(total - used(system, moment)):
         RequestAttempt.objects.create(
             provider_account=system.account,
@@ -100,7 +108,7 @@ def spend_until(system: System, moment: datetime, total: int) -> None:
         )
 
 
-def current_plants(system: System) -> list[SiteBinding]:
+def current_plants(system: ProviderSystem) -> list[SiteBinding]:
     revision = account(system).credential_revision
     return [
         binding
@@ -139,13 +147,13 @@ def resent_after_a_provider_failure(plants: list[SiteBinding], moment: datetime,
     return sum(requests[job] + (job in counted) - 1 for job in failed)
 
 
-def assert_current_plants_keep_their_forecasts(system: System, moment: datetime) -> None:
+def assert_current_plants_keep_their_forecasts(system: ProviderSystem, moment: datetime) -> None:
     quota = account(system).daily_quota
     need = sum(budget.forecast_need(binding, moment, quota) for binding in current_plants(system))
     assert used(system, moment) + need <= quota, moment
 
 
-def assert_the_step_kept_the_reserve(system: System, moment: datetime, since: int) -> None:
+def assert_the_step_kept_the_reserve(system: ProviderSystem, moment: datetime, since: int) -> None:
     """After a step whose requests come after `since`: one that admitted a validation or a
     history request left the current plants' forecasts their room; one that sent forecasts only
     exceeds it by no more than the requests provider failures of the day made a job send again."""
@@ -177,7 +185,7 @@ class Run:
 
 
 def run_revalidations(
-    system: System, slots: Iterable[datetime], start: datetime, until: datetime
+    system: ProviderSystem, slots: Iterable[datetime], start: datetime, until: datetime
 ) -> list[Run]:
     """Runs each revalidation when it is due and the dispatcher at every forecast slot and after
     each revalidation."""

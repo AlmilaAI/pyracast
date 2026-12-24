@@ -131,7 +131,7 @@ def test_delivery_language_is_database_constrained() -> None:
     ):
         NotificationDelivery.objects.create(
             schedule=schedule,
-            region_revision=system.binding.region_revision,
+            region_revision=system.region.revision,
             language="de",
             scheduled_for=SLOT,
             preparation_deadline=SLOT,

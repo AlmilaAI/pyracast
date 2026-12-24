@@ -9,7 +9,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.epias import EpiasPlant
 from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.checking import meter_day_complete
@@ -493,11 +493,10 @@ def test_a_newer_configuration_replaces_overlapping_meter_even_without_valid_hou
         production_start=plant_today(),
         plant=plant,
         region=system.region,
-        binding=system.binding,
-        region_revision=system.binding.region_revision,
-        latitude=system.binding.latitude,
-        longitude=system.binding.longitude,
-        timezone=system.binding.timezone,
+        region_revision=system.region.revision,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        timezone=system.region.timezone,
         revision=old.revision + 1,
         created_by=system.member,
     )
@@ -648,11 +647,10 @@ def test_meter_selection_uses_the_production_and_outages_known_at_the_slot(
         production_start=plant_today(),
         plant=plant,
         region=system.region,
-        binding=system.binding,
-        region_revision=system.binding.region_revision,
-        latitude=system.binding.latitude,
-        longitude=system.binding.longitude,
-        timezone=system.binding.timezone,
+        region_revision=system.region.revision,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        timezone=system.region.timezone,
         revision=old.revision + 1,
         created_by=system.member,
     )

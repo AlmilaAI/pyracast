@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.evidence import IncidentEvidence, every_false_zeros, select_incidents
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.official_schedules import official_schedule_hours
 from pyracast.plants.capacity import plant_capacity
 from pyracast.plants.compared_hours import curtailed_hours

@@ -6,7 +6,7 @@ from django.db import transaction
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.automation import (
     promote_automatic_calibration,
@@ -23,7 +23,7 @@ from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.training import run_calibration
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
-from tests.support.plant_operations import make_plant, ready_run
+from tests.support.plant_operations import make_provider_plant, ready_run
 from tests.support.plant_training import actual_snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -47,7 +47,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_durable_identity_recovery_obeys_promotion_and_observation_guards(
     monkeypatch: pytest.MonkeyPatch, case: str, expected_reason: str | None
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     days = 29 if case == "short_history" else 30
@@ -182,7 +182,7 @@ def test_durable_identity_recovery_obeys_promotion_and_observation_guards(
 def test_zero_only_holdout_cannot_validate_first_automatic_calibration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     set_calibration_automation(

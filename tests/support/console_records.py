@@ -37,7 +37,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import RegionLocationChangeRequest
 from tests.support.change_request_boundaries import incident_values, make_request_case
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem, System, with_provider_site
 from tests.support.invariants import stored_again
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
@@ -62,7 +62,7 @@ CALIBRATION_REASON = "insufficient_training_support"
 @dataclass(frozen=True)
 class ConsoleRecords:
     change_id: int
-    system: System
+    system: ProviderSystem
     plant: Plant
     result: ForecastResult
     observation: ProductionObservation
@@ -70,7 +70,7 @@ class ConsoleRecords:
     delivery: NotificationDelivery
 
 
-def published_result(system: System) -> ForecastResult:
+def published_result(system: ProviderSystem) -> ForecastResult:
     day = SLOT.date() + timedelta(days=1)
     snapshot = publish_snapshot(
         snapshot_for(
@@ -129,7 +129,7 @@ def meter_and_calibration(
 @pytest.fixture
 def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     case = make_request_case(monkeypatch)
-    system, plant = case.system, case.plant
+    system, plant = with_provider_site(case.system), case.plant
     plant.name = "Boundary Ridge Solar"
     plant.save(update_fields=("name",))
     system.member.email = MEMBER_ADDRESS

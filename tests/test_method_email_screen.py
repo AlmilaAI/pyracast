@@ -5,7 +5,6 @@ import pytest
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
@@ -100,14 +99,7 @@ def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     own_issue: bool,
 ) -> None:
-    system, plant, delivery, facts = method_email
-    CollectionJob.objects.create(
-        binding=system.binding,
-        scheduled_for=SLOT,
-        available_at=SLOT,
-        target_date=TOMORROW,
-        status="succeeded",
-    )
+    _, plant, delivery, facts = method_email
     if not own_issue:
         plant.methodslotjob_set.update(status="failed")
     slot = SLOT if own_issue else SLOT - timedelta(hours=1)

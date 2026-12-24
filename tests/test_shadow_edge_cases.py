@@ -13,7 +13,6 @@ from django.utils import timezone
 
 from pyracast.background.retry_policy import METHOD_ISSUE as METHOD_RETRY
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRunWithdrawal, WithdrawalReplacementState
 from pyracast.method_forecasts import issue, morning_opportunities, runtime, scheduler
 from pyracast.method_forecasts.gate import gate_run
@@ -74,7 +73,6 @@ def _seed_history_and_morning(
 ) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     recorded_access(monkeypatch, settings)
     accept_any_record(monkeypatch)
     fake_version(monkeypatch)
@@ -271,7 +269,6 @@ def test_shadow_claim_guards_and_exhaustion(
     internal_sys.tenant.is_internal = True
     internal_sys.tenant.save(update_fields=("is_internal",))
     enroll(internal_sys, internal_plant, monkeypatch, at=MORNING_REF - 4 * DAY)
-    CollectionJob.objects.filter(binding=internal_sys.binding).update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: now)
     int_job = _make_shadow_job(internal_plant)
     deliver_method_issue(int_job.pk)
@@ -284,7 +281,6 @@ def test_shadow_claim_guards_and_exhaustion(
     # (b) moved location -> region_changed, (c) recorded after slot -> returns None.
     sys_run_id = hold_run(Member.ICON_GLOBAL, RUN_18Z, MORNING_REF - 5 * DAY)
     sys_sys, sys_plant = neutral_plant(monkeypatch, label="facts-wait")
-    CollectionJob.objects.filter(binding=sys_sys.binding).update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: now)
     PlantMethodFacts.objects.create(
         plant=sys_plant,
@@ -310,7 +306,6 @@ def test_shadow_claim_guards_and_exhaustion(
     assert (wait_job.status, wait_job.last_error) == (SlotStatus.STALE, "waiting_for_weather")
 
     moved_sys, moved_plant = neutral_plant(monkeypatch, label="facts-moved")
-    CollectionJob.objects.filter(binding=moved_sys.binding).update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: now)
     PlantMethodFacts.objects.create(
         plant=moved_plant,
@@ -328,8 +323,7 @@ def test_shadow_claim_guards_and_exhaustion(
     moved_job.refresh_from_db()
     assert (moved_job.status, moved_job.last_error) == (SlotStatus.STALE, "region_changed")
 
-    no_facts_sys, no_facts_plant = neutral_plant(monkeypatch, label="facts-none")
-    CollectionJob.objects.filter(binding=no_facts_sys.binding).update(status="succeeded")
+    _no_facts_sys, no_facts_plant = neutral_plant(monkeypatch, label="facts-none")
     monkeypatch.setattr(timezone, "now", lambda: now)
     no_facts_job = _make_shadow_job(no_facts_plant)
     deliver_method_issue(no_facts_job.pk)

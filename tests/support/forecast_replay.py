@@ -20,7 +20,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection, EpiasSnapshot
 from pyracast.method_forecasts.as_issued_reads import day_ahead_decision_cutoff
 from pyracast.method_forecasts.gate import gate_run

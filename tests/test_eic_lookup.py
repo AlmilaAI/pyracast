@@ -91,7 +91,7 @@ from tests.support.concurrency import (
     delivered_again_while_first_reads,
     paused_in,
 )
-from tests.support.domain import make_system
+from tests.support.domain import make_system, with_provider_site
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import (
     cleanup_discovered_schedules,
@@ -1023,7 +1023,7 @@ def test_automatic_calibration_has_no_requester_even_with_human_recorded_reading
     monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     first = date(2026, 11, 1)
     last = date(2026, 11, 7)
     plant = create_plant(

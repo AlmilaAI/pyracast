@@ -27,7 +27,7 @@ from pyracast.change_requests.queries import request_detail
 from pyracast.errors import ConflictError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import Add, Correct, capacity_rows
 from pyracast.plants.measurements import select_measurements, selection_fingerprint
@@ -70,7 +70,7 @@ def approve(case: RequestCase, request: ChangeRequest) -> ChangeRequest:
 def provider_request(
     case: RequestCase, *, action: ProductionAction = "set", expected: int | None = None
 ) -> ChangeRequest:
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     assert case.plant.current_configuration_id is not None
     token = revert_token(case.plant, start) if action == "revert" else None
     return submit_production(
@@ -175,7 +175,7 @@ def test_revert_proposal_restores_approval_time_automatic_value(
     assert detail["production_items"][0]["proposed"]["energy_mwh"] == 26
     acquisition(source, minute=1, values=["31"] * 24)
     approve(case, revert)
-    start, end = local_day_bounds(DAY, case.system.binding.timezone)
+    start, end = local_day_bounds(DAY, case.system.region.timezone)
     assert select_measurements(configuration, start, end, NOW)[0][0].energy_mwh == 31
     assert ProductionObservation.objects.get(is_current=True, plant=case.plant).is_reverted
 
@@ -188,7 +188,7 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
     assert configuration is not None
     source = configuration, provider(case.system, case.plant)
     acquisition(source)
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     mid = start + timedelta(minutes=30)
     end = start + timedelta(hours=1)
     # A single half-hour over a 60m provider hour is refused by the coverage rule.
@@ -573,7 +573,7 @@ def test_member_capabilities_preserve_direct_write_restrictions(
     assert all(row["can_propose"] for row in result["intervals"])
     assert all(not row["can_propose_revert"] for row in result["intervals"])
 
-    slot, _ = local_day_bounds(day, case.system.binding.timezone)
+    slot, _ = local_day_bounds(day, case.system.region.timezone)
     slot += timedelta(hours=10)
     assert case.plant.current_configuration_id is not None
     change_production(
@@ -904,7 +904,7 @@ def test_production_proposal_approval_preserves_mwh_energy_bit_for_bit(
     case = make_request_case(monkeypatch)
     cfg = case.plant.current_configuration
     assert cfg is not None
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = h10 + timedelta(hours=1)
     exact_energy = Decimal("0.001005")
@@ -1086,7 +1086,7 @@ def test_member_proposals_enforce_plant_step_exempt_untouched_energy_and_survive
     c800 = _tiered_request_case(
         monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="cr800"
     )
-    start800, _ = local_day_bounds(DAY, c800.system.binding.timezone)
+    start800, _ = local_day_bounds(DAY, c800.system.region.timezone)
     h10 = start800 + timedelta(hours=10)
     for unit, bad in (
         ("kWh", 123.4),
@@ -1109,7 +1109,7 @@ def test_member_proposals_enforce_plant_step_exempt_untouched_energy_and_survive
     c30 = _tiered_request_case(
         monkeypatch, dc_mw=0.03, licence_kind=LicenceKind.UNLICENSED, label="cr30"
     )
-    start30, _ = local_day_bounds(DAY, c30.system.binding.timezone)
+    start30, _ = local_day_bounds(DAY, c30.system.region.timezone)
     h10_30 = start30 + timedelta(hours=10)
     for bad in (24.45, 1234.0004):
         en = post_proposal(c30, h10_30, unit="kWh", energy=bad, lang="en")
@@ -1140,7 +1140,7 @@ def test_member_proposals_enforce_plant_step_exempt_untouched_energy_and_survive
     c15 = _tiered_request_case(
         monkeypatch, dc_mw=15.0, licence_kind=LicenceKind.LICENSED, label="cr15"
     )
-    start15, _ = local_day_bounds(DAY, c15.system.binding.timezone)
+    start15, _ = local_day_bounds(DAY, c15.system.region.timezone)
     h10_15 = start15 + timedelta(hours=10)
     for bad in (1.2345, 1.2340004):
         en = post_proposal(c15, h10_15, unit="MWh", energy=bad, lang="en")
@@ -1168,7 +1168,7 @@ def test_member_proposals_enforce_plant_step_exempt_untouched_energy_and_survive
     cq = _tiered_request_case(
         monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="crqual"
     )
-    sq, _ = local_day_bounds(DAY, cq.system.binding.timezone)
+    sq, _ = local_day_bounds(DAY, cq.system.region.timezone)
     qh10, qh11, qh12 = (sq + timedelta(hours=h) for h in (10, 11, 12))
     import_csv(
         cq,
@@ -1229,7 +1229,7 @@ def test_change_request_decimal_storage_reviewed_context_and_json_number_output(
     case = make_request_case(monkeypatch)
     cfg = case.plant.current_configuration
     assert cfg is not None
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
     conn = provider(case.system, case.plant)
@@ -1311,7 +1311,7 @@ def test_quarter_change_request_enforces_coverage_at_submission_and_approval(
     case = make_request_case(monkeypatch)
     cfg = case.plant.current_configuration
     assert cfg is not None
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     q = timedelta(minutes=15)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
@@ -1427,7 +1427,7 @@ def test_production_proposals_parse_raw_json_decimals_and_canonicalize_idempoten
     )
     cfg = case.plant.current_configuration
     assert cfg is not None
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
 
@@ -1541,7 +1541,7 @@ def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_propos
     case = _tiered_request_case(
         monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="crinv0"
     )
-    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    start, _ = local_day_bounds(DAY, case.system.region.timezone)
     h12 = start + timedelta(hours=12)
     import_file(
         case.system,

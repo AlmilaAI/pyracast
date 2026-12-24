@@ -33,7 +33,7 @@ from tests.support.delivery_health import (
     recent_forecast,
     weather_issue,
 )
-from tests.support.domain import FakeAdapter, System, make_system
+from tests.support.domain import FakeAdapter, System, make_system, with_provider_site
 from tests.support.invariants import stored_again
 from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
@@ -60,7 +60,6 @@ from tests.support.weather_loads import weather as weather
 @pytest.mark.parametrize("delivery_count", [0, 4])
 def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None:
     system = make_system(approved=True)
-    recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     schedule = ReminderSchedule.objects.create(
@@ -72,7 +71,7 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
     for index in range(delivery_count):
         NotificationDelivery.objects.create(
             schedule=schedule,
-            region_revision=system.binding.region_revision,
+            region_revision=system.region.revision,
             scheduled_for=NOW - timedelta(minutes=index),
             preparation_deadline=NOW,
             available_at=NOW,
@@ -105,7 +104,6 @@ def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
         issued_at=reference,
         origin=MethodIssueOrigin.LIVE,
     )
-    recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     at = NOW - (timedelta(days=1, seconds=1) if case == "past-window" else timedelta(hours=2))
@@ -163,7 +161,7 @@ def test_first_dispatch_failure_has_no_success_timestamp_and_invalid_phase_is_re
 
 @pytest.mark.django_db(transaction=True)
 def test_delivery_health_reports_waiting_work_and_blocked_credentials_without_secrets() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     job.available_at = NOW - timedelta(minutes=10)
     job.save(update_fields=("available_at",))
@@ -193,7 +191,6 @@ def test_incomplete_and_interrupted_deliveries_remain_visible_to_monitoring() ->
     system = make_system(approved=True)
     for name in DispatcherPhase.values:
         record_dispatch_phase(name, NOW)
-    recent_forecast(system)
     schedule = ReminderSchedule.objects.create(
         configured_by=system.member,
         region=system.region,
@@ -202,7 +199,7 @@ def test_incomplete_and_interrupted_deliveries_remain_visible_to_monitoring() ->
     )
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=NOW,
         preparation_deadline=NOW,
         available_at=NOW,
@@ -235,7 +232,7 @@ def test_incomplete_and_interrupted_deliveries_remain_visible_to_monitoring() ->
 
 @pytest.mark.django_db(transaction=True)
 def test_long_cooldown_stale_forecasts_and_missed_delivery_are_not_healthy() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     for name in DispatcherPhase.values:
         record_dispatch_phase(name, NOW)
     snapshot = recent_forecast(system)
@@ -262,7 +259,7 @@ def test_long_cooldown_stale_forecasts_and_missed_delivery_are_not_healthy() -> 
     )
     NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=NOW,
         preparation_deadline=NOW,
         available_at=NOW,
@@ -284,7 +281,7 @@ def paused_deliveries(system: System, scheduled_for: datetime = NOW) -> None:
     for index, code in enumerate(PAUSE_CODES):
         NotificationDelivery.objects.create(
             schedule=schedule,
-            region_revision=system.binding.region_revision,
+            region_revision=system.region.revision,
             scheduled_for=scheduled_for - timedelta(minutes=index),
             preparation_deadline=scheduled_for,
             available_at=NOW,
@@ -296,7 +293,6 @@ def paused_deliveries(system: System, scheduled_for: datetime = NOW) -> None:
 @pytest.mark.django_db(transaction=True)
 def test_paused_notifications_are_reported_without_turning_health_red() -> None:
     system = make_system(approved=True)
-    recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     paused_deliveries(system)
@@ -459,8 +455,7 @@ def test_health_command_bounds_every_statement_to_ten_seconds(
 def test_interrupted_metering_is_unhealthy_even_with_recent_forecasts_and_healthy_dispatch(
     monkeypatch: pytest.MonkeyPatch, expired: bool
 ) -> None:
-    system, plant, _ = connected(monkeypatch)
-    recent_forecast(system)
+    _system, plant, _ = connected(monkeypatch)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     EpiasCollectionJob.objects.update(available_at=NOW + timedelta(hours=1))
@@ -485,7 +480,7 @@ def test_interrupted_metering_is_unhealthy_even_with_recent_forecasts_and_health
 
 @pytest.mark.django_db(transaction=True)
 def test_credential_rotation_requires_validation_before_health_recovers() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
@@ -504,7 +499,6 @@ def test_credential_rotation_requires_validation_before_health_recovers() -> Non
 @pytest.mark.django_db(transaction=True)
 def test_invalid_saved_recipient_is_an_explicit_health_failure_without_disclosure() -> None:
     system = make_system(approved=True)
-    recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     schedule = ReminderSchedule.objects.create(
@@ -574,7 +568,6 @@ def test_morning_update_jobs_are_counted_like_collection_jobs_once_per_issuable_
     monkeypatch: pytest.MonkeyPatch, region: str
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
-    recent_forecast(system)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     method_jobs(plant)
@@ -624,8 +617,7 @@ def test_morning_update_jobs_are_counted_like_collection_jobs_once_per_issuable_
 def test_a_morning_update_on_time_running_or_failed_long_ago_raises_no_method_check(
     monkeypatch: pytest.MonkeyPatch, key: str, age: timedelta, fields: dict[str, object]
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    recent_forecast(system)
+    _system, plant = neutral_plant(monkeypatch)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     method_job(plant, NOW - age, **fields)
@@ -643,14 +635,13 @@ def test_a_standing_restore_hold_fails_the_health_command_until_a_person_lifts_i
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     answering_broker(monkeypatch)
     system = make_system(approved=True)
-    recent_forecast(system)
     dispatched()
     schedule = ReminderSchedule.objects.create(
         region=system.region, enabled=True, effective_from=NOW - timedelta(days=1)
     )
     NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=NOW,
         preparation_deadline=NOW,
         available_at=NOW,

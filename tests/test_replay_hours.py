@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_scores import DayEvidence, score_day
 from pyracast.method_forecasts.replay_hours import (
     Group,

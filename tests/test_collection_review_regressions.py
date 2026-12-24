@@ -10,14 +10,14 @@ from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.timing import ForecastTiming, forecast_timing
 from pyracast.forecasts.validation import validate_binding
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key
 
 
 @pytest.mark.django_db(transaction=True)
 def test_forecast_timing_keeps_the_approval_boundary_and_reserves_actuals_quota() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     approval = CollectionJob.objects.get()
     binding = SiteBinding.objects.select_related("provider_account").get(pk=system.binding.pk)
     binding.provider_account.daily_quota = 10
@@ -36,7 +36,7 @@ def test_missing_rate_limit_header_defers_account_and_job_for_at_least_fifteen_m
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -52,7 +52,7 @@ def test_missing_rate_limit_header_defers_account_and_job_for_at_least_fifteen_m
 
 @pytest.mark.django_db(transaction=True)
 def test_manual_cooldown_reset_wakes_only_the_previously_throttled_job() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -77,7 +77,7 @@ def test_manual_cooldown_reset_wakes_only_the_previously_throttled_job() -> None
 
 @pytest.mark.django_db(transaction=True)
 def test_repaired_credentials_rearm_the_latest_authentication_failure() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -103,7 +103,7 @@ def test_repaired_credentials_rearm_the_latest_authentication_failure() -> None:
 def test_successful_validation_preserves_jobs_without_a_terminal_auth_failure(
     status: str, error: str
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     CollectionJob.objects.filter(pk=job.pk).update(status=status, last_error=error, attempts=1)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
@@ -116,7 +116,7 @@ def test_successful_validation_preserves_jobs_without_a_terminal_auth_failure(
 def test_validation_cannot_revive_collection_for_a_suspended_region_or_missing_job(
     approved: bool,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     if approved:
         CollectionJob.objects.all().delete()
     else:
@@ -132,7 +132,7 @@ def test_validation_cannot_revive_collection_for_a_suspended_region_or_missing_j
 def test_unexpected_canonical_solver_failure_retries_without_another_provider_request(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail(binding: SiteBinding, target_date: object, data: ProviderData) -> dict[str, object]:

@@ -51,13 +51,23 @@ from pyracast.trash import (
     trash_region,
 )
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System, plant_today
+from tests.support.domain import NOW, ProviderSystem, plant_today
 from tests.support.errors import raises_code
 from tests.support.historical_reference_import import archive, power_file, system_for_import
 from tests.support.notification_groups import group, member
 from tests.support.notifications import chosen
-from tests.support.plant_operations import make_plant, request_run, snapshot_for
-from tests.support.trash_operations import remaining_purge_work, revised_observation, sibling
+from tests.support.plant_operations import (
+    make_plant,
+    make_provider_plant,
+    request_run,
+    snapshot_for,
+)
+from tests.support.trash_operations import (
+    provider_sibling,
+    remaining_purge_work,
+    revised_observation,
+    sibling,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -70,7 +80,7 @@ def test_region_purge_removes_imported_reference_archive_and_preserves_other_own
     assert ForecastSnapshot.objects.filter(job__reference_import=record).exists()
     protected_records = []
     for other_tenant in (False, True):
-        region, binding = sibling(system)
+        region, binding = provider_sibling(system)
         if other_tenant:
             region.tenant = Tenant.objects.create(name="Other tenant")
             region.save(update_fields=("tenant",))
@@ -115,7 +125,9 @@ def test_region_purge_removes_imported_reference_archive_and_preserves_other_own
         assert ForecastSnapshot.objects.filter(pk=snapshot_id).exists()
 
 
-def linked_records(system: System, plant: Plant) -> tuple[ForecastSnapshot, ReminderSchedule]:
+def linked_records(
+    system: ProviderSystem, plant: Plant
+) -> tuple[ForecastSnapshot, ReminderSchedule]:
     configuration = plant.configurations.get()
     source = snapshot_for(system, NOW.date(), power_kw=0.4)
     source.job.status = "succeeded"
@@ -156,7 +168,7 @@ def linked_records(system: System, plant: Plant) -> tuple[ForecastSnapshot, Remi
         NotificationDelivery.objects.create(
             schedule=schedule,
             snapshot=source,
-            region_revision=system.binding.region_revision,
+            region_revision=system.region.revision,
             status=status,
             prepared_message={"kind": "current"} if status == "sending" else None,
             scheduled_for=NOW + timedelta(minutes=index),
@@ -171,7 +183,7 @@ def linked_records(system: System, plant: Plant) -> tuple[ForecastSnapshot, Remi
 def test_region_trash_preserves_history_and_invalidates_pending_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source, schedule = linked_records(system, plant)
     run = CalibrationRun.objects.get()
     CalibrationRun.objects.filter(pk=run.pk).update(
@@ -216,7 +228,7 @@ def test_region_trash_preserves_history_and_invalidates_pending_work(
 def test_restore_is_idempotent_and_restarts_future_schedules(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     _, schedule = linked_records(system, plant)
     args = (Member(system.member), system.tenant.pk, system.region.pk)
     assert restore_region(*args).deleted_at is None
@@ -236,7 +248,7 @@ def test_restore_is_idempotent_and_restarts_future_schedules(
 def test_restore_allows_the_next_morning_collection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     args = (Member(system.member), system.tenant.pk, system.region.pk)
     trash_region(*args)
     restored_at = NOW.replace(hour=5, minute=39) + timedelta(days=1)
@@ -252,7 +264,7 @@ def test_restore_allows_the_next_morning_collection(
 def test_restore_after_the_morning_slot_schedules_that_days_forecast_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     args = (Member(system.member), system.tenant.pk, system.region.pk)
     morning = NOW.replace(hour=5, minute=40) + timedelta(days=2)
     trashed_at = morning - timedelta(minutes=1)
@@ -296,9 +308,9 @@ def test_restore_deadline_is_strict_and_purge_boundary_is_inclusive(
 def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source, _ = linked_records(system, plant)
-    region, binding = sibling(system)
+    region, binding = provider_sibling(system)
     other_plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -353,7 +365,7 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
 def test_purge_removes_a_calibration_that_compared_an_activation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     linked_records(system, plant)
     previous = CalibrationRun.objects.get(plant=plant)
     CalibrationRun.objects.create(
@@ -437,7 +449,7 @@ def test_purge_validates_clock_and_bounds_each_batch(monkeypatch: pytest.MonkeyP
     with pytest.raises(ValidationError, match="aware"):
         purge_expired(NOW.replace(tzinfo=None))
     system, plant = make_plant(monkeypatch)
-    region, _ = sibling(system)
+    region = sibling(system)
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     trash_region(Member(system.member), system.tenant.pk, region.pk)
     monkeypatch.setattr("pyracast.trash.PURGE_BATCH_SIZE", 1)
@@ -457,7 +469,7 @@ def json_columns() -> set[str]:
 
 
 def test_purge_selects_no_json_column(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     linked_records(system, plant)
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     with CaptureQueriesContext(connection) as queries:
@@ -475,7 +487,7 @@ def test_purge_selects_no_json_column(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_purge_deletes_archive_rows_in_bounded_statements(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     for offset in range(3):
         snapshot_for(system, NOW.date() - timedelta(days=offset + 1))
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -495,7 +507,7 @@ def test_purge_deletes_archive_rows_in_bounded_statements(
 def test_restore_and_purge_at_the_deadline_never_both_succeed(
     monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source, _ = linked_records(system, plant)
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     deadline = NOW + RETENTION

@@ -9,7 +9,7 @@ from django.db import IntegrityError, connection, transaction
 from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.db import violated_constraint
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.issued_forecasts import issued_days
 from pyracast.plants.models import (
@@ -115,7 +115,7 @@ def test_a_retrospective_issue_cannot_take_a_live_slot_for_the_same_day(
 ) -> None:
     from pyracast.plants.models import MethodIssueOrigin
 
-    zone = ZoneInfo(series_reads.system.binding.timezone)
+    zone = ZoneInfo(series_reads.system.region.timezone)
     slot = datetime.combine(local_day(-3), EARLY, zone)
     live = series_reads.issue(-2, issued_at=slot)
     assert live.origin == MethodIssueOrigin.LIVE
@@ -145,7 +145,7 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
 ) -> None:
     from pyracast.plants.models import MethodIssueOrigin
 
-    zone = series_reads.system.binding.timezone
+    zone = series_reads.system.region.timezone
     first, last = local_day(-2), local_day(-1)
     older = datetime.combine(local_day(-3), time(8), ZoneInfo(zone))
     first_start, last_start = local_day_bounds(first, zone)
@@ -290,7 +290,8 @@ def test_status_lists_no_retrospective_issue_under_a_live_job(series_reads: Seri
 def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
     series_reads: SeriesReads,
 ) -> None:
-    series_reads.seed_readings()
+    for offset in (-4, -3, -2, -1):
+        series_reads.meter(offset)
     for offset in range(-2, 3):
         series_reads.issue(offset)
     day = local_day(-3)

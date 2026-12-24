@@ -25,7 +25,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 from tests.support.history_provider import HistoricalFixture, no_calculation
 from tests.support.jobs import calculate, collect
 
@@ -48,7 +48,7 @@ def history_job() -> CollectionJob:
 def test_night_history_uses_local_window_independent_of_forecast_clocks(
     hour: int, created: bool
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     now = NIGHT + timedelta(hours=hour)
     enqueue_due(now)
     nightly = CollectionJob.objects.filter(
@@ -69,7 +69,7 @@ def test_partial_history_is_immutable_available_and_retried_with_fresh_acquisiti
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = history_job()
 
     class Partial(HistoricalFixture):
@@ -105,7 +105,7 @@ def test_partial_history_is_immutable_available_and_retried_with_fresh_acquisiti
 
 @pytest.mark.parametrize("status", ["pending", "retry", "succeeded"])
 def test_midnight_rollout_reuses_existing_three_am_history_slot(status: str) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = history_job()
     CollectionJob.objects.filter(pk=job.pk).update(scheduled_for=NIGHT, status=status)
     if status == "succeeded":
@@ -122,7 +122,7 @@ def test_history_transport_retries_half_hour_without_forecast_three_attempt_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = history_job()
 
     def unavailable() -> None:
@@ -141,7 +141,7 @@ def test_history_transport_retries_half_hour_without_forecast_three_attempt_cap(
 
 
 def test_history_deadline_and_quota_are_terminal_without_dispatch_busy_loop() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = history_job()
     assert claim(job.pk, NIGHT + timedelta(hours=6)) is None
     job.refresh_from_db()
@@ -164,7 +164,7 @@ def test_history_deadline_and_quota_are_terminal_without_dispatch_busy_loop() ->
 def test_history_skipped_for_the_provider_day_is_not_opened_again_in_its_window(
     moment: datetime,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = history_job()
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     RequestAttempt.objects.create(
@@ -191,7 +191,7 @@ def test_history_skipped_for_the_provider_day_is_not_opened_again_in_its_window(
 
 
 def test_concurrent_night_dispatch_and_redelivery_use_one_request() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     barrier = Barrier(2)
 
     def dispatch() -> list[int]:
@@ -223,7 +223,7 @@ def test_concurrent_night_dispatch_and_redelivery_use_one_request() -> None:
 
 @pytest.mark.parametrize("damage", ["empty", "gap", "missing", "negative", "overlap"])
 def test_incomplete_history_schedules_another_immutable_request(damage: str) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = history_job()
 
     class Damaged(HistoricalFixture):
@@ -247,7 +247,7 @@ def test_incomplete_history_schedules_another_immutable_request(damage: str) -> 
 
 
 def test_final_partial_history_does_not_schedule_past_morning() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = history_job()
     late = NIGHT + timedelta(hours=5, minutes=45)
 
@@ -260,7 +260,7 @@ def test_final_partial_history_does_not_schedule_past_morning() -> None:
 
 
 def test_night_retry_budget_preserves_the_morning_forecast() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     initial = CollectionJob.objects.get()
     assert collect(initial.pk, HistoricalFixture(NOW), calculate, NOW)
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
@@ -286,7 +286,7 @@ def test_night_retry_budget_preserves_the_morning_forecast() -> None:
 
 
 def test_crashed_night_worker_cannot_send_again_after_only_lease_expiry() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = history_job()
     lease = claim(job.pk, NIGHT)
     assert lease is not None
@@ -300,7 +300,7 @@ def test_a_short_nightly_follow_up_keeps_the_nightly_retry_delay(
     monkeypatch: pytest.MonkeyPatch, provider_error: bool
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     scheduled = NIGHT.replace(hour=5, minute=30)
     deadline = NIGHT.replace(hour=6)
     job = CollectionJob.objects.create(
@@ -323,7 +323,7 @@ def test_a_short_nightly_follow_up_keeps_the_nightly_retry_delay(
 
 
 def test_history_retries_after_utc_budget_reset_inside_local_night_window() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Samara")
     CollectionJob.objects.update(status="succeeded")
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Samara")
@@ -348,7 +348,7 @@ def test_history_retries_after_utc_budget_reset_inside_local_night_window() -> N
 def test_shared_account_protects_each_plants_morning_slot() -> None:
     from pyracast.forecasts.budget import remaining_forecast_requests
 
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     initial = CollectionJob.objects.get()
     assert collect(initial.pk, HistoricalFixture(NOW), calculate, NOW)
     other = Region.objects.create(
@@ -390,7 +390,7 @@ def test_shared_account_protects_each_plants_morning_slot() -> None:
 def test_history_rechecks_morning_deadline_before_request(
     monkeypatch: pytest.MonkeyPatch, boundary: str
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = history_job()
     late = NIGHT + timedelta(hours=6) - timedelta(seconds=1)
     if boundary == "account_lock":
@@ -424,7 +424,7 @@ def test_history_rechecks_morning_deadline_before_request(
 
 
 def test_unknown_history_transport_outcome_consumes_budget_and_waits_half_hour() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = history_job()
 
     def interrupted() -> None:
@@ -444,7 +444,7 @@ def test_unknown_history_transport_outcome_consumes_budget_and_waits_half_hour()
 
 @pytest.mark.parametrize("inactive", ["stale_binding", "unbootstrapped_region"])
 def test_inactive_collection_does_not_block_shared_account_history_budget(inactive: str) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     initial = CollectionJob.objects.get()
     assert collect(initial.pk, HistoricalFixture(NOW), calculate, NOW)
     job = history_job()

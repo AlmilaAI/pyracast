@@ -46,7 +46,7 @@ from pyracast.incidents.operations import (
     record_open_loss_answer,
     save_incident,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.assumed_state import (
     AssumedState,

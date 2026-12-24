@@ -17,11 +17,11 @@ from pyracast.plants.models import CalibrationRun
 from pyracast.plants.operations import create_plant, request_calibration
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.runtime import dispatch_calibrations
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 
 
 def calibration_request() -> CalibrationRun:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,

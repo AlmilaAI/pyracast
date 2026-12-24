@@ -5,7 +5,7 @@ from pyracast.incidents.evidence import (
     IncidentEvidence as IncidentEvidence,
 )
 from pyracast.incidents.evidence import pinned_incidents, select_incidents
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import CalibrationRun
 
 type ExcludedPeriods = tuple[tuple[datetime, datetime], ...]

@@ -26,7 +26,7 @@ from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.platform_admin.read_models import overview_context, plant_list_context
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, with_provider_site
 from tests.support.official_schedule import automatic_mapping, record_basis, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
@@ -64,7 +64,7 @@ def test_the_plant_list_filters_plants_with_a_pending_location_change() -> None:
 
 
 def test_the_activity_feed_names_provider_account_events() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     replace_key(system.admin, system.account.pk, "test-only-replacement-key")
 
     activity = overview_context()["recent_activity"]

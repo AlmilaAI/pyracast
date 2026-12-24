@@ -779,7 +779,7 @@ def test_joint_progress_needs_enough_members_and_respects_zero_gates() -> None:
 def test_only_published_admissible_days_supply_history(
     monkeypatch: pytest.MonkeyPatch, invalid: str
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.models import EpiasCollectionJob
     from pyracast.method_forecasts.weather_history_eligibility import (
         MeterEvidenceWindow,

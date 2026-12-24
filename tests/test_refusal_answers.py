@@ -23,7 +23,7 @@ from pyracast.regions.operations import request_location_change
 from tests.support.admin_mfa_bootstrap import TEST_PASSWORD
 from tests.support.admin_recovery_security import AUTH, RECOVERY, authenticated_account, submit
 from tests.support.domain import NOW, System, declared_start, established_start, make_system
-from tests.support.plant_operations import make_plant, ready_run
+from tests.support.plant_operations import make_plant, make_provider_plant, ready_run
 from tests.support.production_files import enter_observations
 from tests.support.workspaces import (
     administered_workspace,
@@ -197,7 +197,7 @@ def test_entered_production_does_not_depend_on_weather_availability(
 def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
     monkeypatch: pytest.MonkeyPatch, accept: str, text: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     revise_plant(
         Member(system.member),
@@ -228,7 +228,7 @@ def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
 def test_a_calibration_of_a_plant_whose_connection_is_blocked_says_no_data_arrives(
     monkeypatch: pytest.MonkeyPatch, accept: str, text: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 

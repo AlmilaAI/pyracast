@@ -14,7 +14,7 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection, EpiasSnapshot, OfficialScheduleSnapshot
 from pyracast.plants.compared_hours import rounded_sum
 from pyracast.plants.models import (
@@ -49,7 +49,7 @@ VARIANTS = (
     "provisional_all_hours",
     "provisional_without_outages",
 )
-FAULTS = "pyracast.forecasts.faults"
+FAULTS = "pyracast.stored_data"
 
 
 def local(offset: int, clock: time) -> datetime:

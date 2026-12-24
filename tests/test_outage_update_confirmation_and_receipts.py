@@ -9,7 +9,7 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.errors import ErrorCode
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from tests.support.domain import make_system
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture

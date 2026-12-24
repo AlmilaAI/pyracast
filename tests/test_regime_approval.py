@@ -9,15 +9,14 @@ from django.test import Client
 from django.urls import reverse
 
 from pyracast.errors import ConflictError
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_code_models import LookupOutcome, PlantCodeProposal
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.admin_setup import admin_system, form_fields, review_snapshot, submitted_plant
+from tests.support.admin_setup import form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, plant_today
+from tests.support.domain import NOW, make_system, plant_today
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -52,24 +51,22 @@ def _declare_regime_via_api(
 
 
 def test_approve_region_requires_verified_market_code_keyword_argument() -> None:
-    system = admin_system()
+    system = make_system()
     submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     param = inspect.signature(approve_region).parameters.get("verified_market_code")
     assert param is not None
     assert param.kind is inspect.Parameter.KEYWORD_ONLY
     assert param.default is inspect.Parameter.empty
     call: Callable[..., object] = approve_region
     with pytest.raises(TypeError):
-        call(system.admin, system.region.pk, system.binding.pk, NOW)
+        call(system.admin, system.region.pk, None, NOW)
     with pytest.raises(TypeError):
-        call(system.admin, system.region.pk, system.binding.pk, NOW, True)
+        call(system.admin, system.region.pk, None, NOW, True)
 
 
 def test_declared_plant_without_verified_code_needs_evidence_then_approves_with_same_hash() -> None:
-    system = admin_system()
+    system = make_system()
     plant = submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     _declare_regime_via_api(system.member, system.tenant.pk, system.region.pk, plant.pk)
 
     seen = review_snapshot(system.region.pk)
@@ -77,7 +74,7 @@ def test_declared_plant_without_verified_code_needs_evidence_then_approves_with_
         approve_region(
             system.admin,
             system.region.pk,
-            system.binding.pk,
+            None,
             NOW,
             seen=seen,
             verified_market_code=False,
@@ -121,9 +118,8 @@ def test_declared_plant_without_verified_code_needs_evidence_then_approves_with_
 
 def test_verified_market_code_approves_without_evidence_while_held_refuses() -> None:
     # First-approval proposed + matched (no conflict) approves without evidence.
-    system_proposed = admin_system()
+    system_proposed = make_system()
     plant_proposed = submitted_plant(system_proposed)
-    validate_binding(system_proposed.admin, system_proposed.binding.pk, FakeAdapter(), NOW)
     _declare_regime_via_api(
         system_proposed.member,
         system_proposed.tenant.pk,
@@ -153,9 +149,8 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     assert Region.objects.get(pk=system_proposed.region.pk).status == RegionStatus.APPROVED
 
     # 2. Connected code -> console approves without evidence.
-    system_connected = admin_system("connected")
+    system_connected = make_system(label="connected")
     plant_connected = submitted_plant(system_connected)
-    validate_binding(system_connected.admin, system_connected.binding.pk, FakeAdapter(), NOW)
     _declare_regime_via_api(
         system_connected.member,
         system_connected.tenant.pk,
@@ -180,9 +175,8 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     assert Region.objects.get(pk=system_connected.region.pk).status == RegionStatus.APPROVED
 
     # 3. Held (disconnected) code does NOT count as verified -> blocked without evidence.
-    system_held = admin_system("held")
+    system_held = make_system(label="held")
     plant_held = submitted_plant(system_held)
-    validate_binding(system_held.admin, system_held.binding.pk, FakeAdapter(), NOW)
     _declare_regime_via_api(
         system_held.member, system_held.tenant.pk, system_held.region.pk, plant_held.pk
     )
@@ -206,14 +200,13 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
 
 
 def test_undeclared_and_already_approved_plants_approve_without_evidence() -> None:
-    system = admin_system()
+    system = make_system()
     plant = submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
 
     first = approve_region(
         system.admin,
         system.region.pk,
-        system.binding.pk,
+        None,
         NOW,
         verified_market_code=False,
     )
@@ -224,7 +217,7 @@ def test_undeclared_and_already_approved_plants_approve_without_evidence() -> No
     second = approve_region(
         system.admin,
         system.region.pk,
-        system.binding.pk,
+        None,
         NOW,
         verified_market_code=False,
     )
@@ -235,19 +228,16 @@ def test_undeclared_and_already_approved_plants_approve_without_evidence() -> No
 def test_approve_region_rejects_bare_true_and_validates_market_code_audit() -> None:
     from pyracast.regions.models import AuditAction, AuditEvent
 
-    system = admin_system()
+    system = make_system()
     submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     call: Callable[..., object] = approve_region
     with pytest.raises(TypeError):
-        call(system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=True)
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=None
-    )
+        call(system.admin, system.region.pk, None, NOW, verified_market_code=True)
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=None)
     assert AuditEvent.objects.get(
         region=system.region, action=AuditAction.REGION_APPROVED
     ).details == {
-        "binding_id": system.binding.pk,
+        "binding_id": None,
         "market_code": None,
     }
 
@@ -255,9 +245,8 @@ def test_approve_region_rejects_bare_true_and_validates_market_code_audit() -> N
 def test_documentary_approval_without_a_code_records_no_market_exemption() -> None:
     from pyracast.regions.models import AuditAction, AuditEvent
 
-    system = admin_system()
+    system = make_system()
     plant = submitted_plant(system)
-    system.binding.delete()
     _declare_regime_via_api(system.member, system.tenant.pk, system.region.pk, plant.pk)
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(plant.region_id,))

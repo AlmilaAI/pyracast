@@ -28,7 +28,7 @@ from pyracast.forecasts.sources import (
     snapshot_rows,
     with_normalization,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.solar import daylight_window
 
 ACTUAL_COMPOSITION_POLICY = "native-estimated-actuals-coverage-v1"

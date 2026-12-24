@@ -32,7 +32,7 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.incidents.operations import finish_incident, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
@@ -300,8 +300,6 @@ def _setup_plant(
     recorded_access(monkeypatch, settings)
     received_requests = weather_transport(monkeypatch)
     rp = ReplayPlant(system, plant, facts, configuration, connection, monkeypatch)
-    # Keep the provider account enabled so any update-triggered weather fetch would be observed.
-    assert system.account.enabled is True
     rp.issue_with(_capacity_and_meter_method(rp.issued_calls))
     if with_stations:
         count_stations(rp.plant, rp.system.admin, LIVE_SLOT - timedelta(days=5), count=10)

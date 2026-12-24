@@ -24,7 +24,14 @@ from pyracast.regions.operations import configure_binding, submit_region
 from tests.support.admin_setup import setup_input, setup_url
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import FakeAdapter, System, make_system, provider_key, seed_binding
+from tests.support.domain import (
+    FakeAdapter,
+    ProviderSystem,
+    make_system,
+    provider_key,
+    seed_binding,
+    with_provider_site,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -36,8 +43,8 @@ def page(account: ProviderAccount, action: str = "") -> str:
     return f"{ACCOUNTS}{account.pk}/{action}"
 
 
-def solcast_system(identity: str = "solar-owner") -> System:
-    system = make_system()
+def solcast_system(identity: str = "solar-owner") -> ProviderSystem:
+    system = with_provider_site(make_system())
     account = operations.create_account(
         system.admin,
         provider="solcast",
@@ -310,7 +317,7 @@ def test_a_new_account_with_a_stored_key_is_refused_next_to_the_key_field() -> N
     assert not ProviderAccount.objects.filter(external_account_id="another-owner").exists()
 
 
-def plant_on(system: System, name: str, latitude: float) -> SiteBinding:
+def plant_on(system: ProviderSystem, name: str, latitude: float) -> SiteBinding:
     region = submit_region(
         Member(system.member),
         system.tenant.pk,

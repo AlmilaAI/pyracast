@@ -46,7 +46,7 @@ from pyracast.incidents.detection_state import (
 )
 from pyracast.incidents.models import OutageCandidate, PlantIncident, StopDecision
 from pyracast.incidents.operations import record_open_loss_answer, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     DirectoryContent,
     DirectoryEdition,
@@ -160,13 +160,18 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, make_system, plant_today, provider_key
+from tests.support.domain import NOW, make_system, plant_today, provider_key, with_provider_site
 from tests.support.epias_api import archive_source
 from tests.support.incident_calibration import incident
 from tests.support.metering import connected
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll
 from tests.support.notifications import chosen, configured, member_set, ready
-from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
+from tests.support.plant_operations import (
+    make_plant,
+    make_provider_plant,
+    saved_actuals,
+    snapshot_for,
+)
 from tests.support.production_files import enter_observations
 
 OUTSIDE = "xx"
@@ -344,7 +349,7 @@ def _account(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _binding(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return make_system().binding
+    return with_provider_site(make_system()).binding
 
 
 def _production_request(monkeypatch: pytest.MonkeyPatch) -> ChangeRequest:
@@ -365,7 +370,7 @@ def _dispatcher_status(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return CollectionJob.objects.create(
-        binding=make_system().binding,
+        binding=with_provider_site(make_system()).binding,
         scheduled_for=NOW,
         target_date=NOW.date(),
         available_at=NOW,
@@ -373,7 +378,7 @@ def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _request_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system = make_system()
+    system = with_provider_site(make_system())
     return RequestAttempt.objects.create(
         provider_account=system.account,
         binding=system.binding,
@@ -384,7 +389,7 @@ def _request_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _forecast_snapshot(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return snapshot_for(make_system(), NOW.date())
+    return snapshot_for(with_provider_site(make_system()), NOW.date())
 
 
 def _feed(monkeypatch: pytest.MonkeyPatch) -> MeterCollection:
@@ -769,7 +774,7 @@ def _observation(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     return CalibrationRun.objects.create(
         plant=plant,
         configuration=PlantConfiguration.objects.get(plant=plant),
@@ -1405,7 +1410,7 @@ def _create_account(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
 
 
 def _configure_binding(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
-    system = make_system()
+    system = with_provider_site(make_system())
     return lambda basis: configure_binding(
         system.admin,
         system.region.pk,
@@ -1507,7 +1512,7 @@ def _mounting_type(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
 
 
 def _import_observation(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration_id
     assert configuration is not None
     end = NOW - timedelta(days=1)
@@ -1579,7 +1584,7 @@ def _configure_reminders(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obj
 
 
 def _reserve_request(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
-    account = make_system().account
+    account = with_provider_site(make_system()).account
     return lambda purpose: reserve_account_request(account, NOW, purpose=cast(Any, purpose))
 
 

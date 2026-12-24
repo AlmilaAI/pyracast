@@ -16,7 +16,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.overview import reminder_overview
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import ForecastSeries, Plant, PlantMethodFacts, PublishedSeries
-from tests.support.domain import System
+from tests.support.domain import System, with_provider_site
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
@@ -41,7 +41,7 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
         delivery.method_issue_id
         == delivery.prepared_message["report_context"]["days"][1]["issue_id"]
     )
-    snapshot = complete_saved(system, SLOT - timedelta(hours=1))
+    snapshot = complete_saved(with_provider_site(system), SLOT - timedelta(hours=1))
     with (
         pytest.raises(IntegrityError, match="notificationdelivery_one_forecast_source_chk"),
         transaction.atomic(),

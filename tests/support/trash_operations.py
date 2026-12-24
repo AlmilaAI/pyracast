@@ -7,13 +7,14 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import RequestAttempt
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.domain import NOW, System
+from pyracast.regions.review import set_review_status
+from tests.support.domain import NOW, ProviderSystem, System
 from tests.support.production_changes import edit, write
 
 # Deleted by name in `pyracast.trash`.
@@ -104,7 +105,7 @@ PURGED = frozenset(
 DETACHED = frozenset({"forecasts.RequestAttempt", "notifications.OutboundMail", "outreach.Offer"})
 
 
-def sibling(system: System) -> tuple[Region, SiteBinding]:
+def sibling(system: System) -> Region:
     region = Region.objects.create(
         tenant=system.tenant,
         name="Other region",
@@ -112,6 +113,12 @@ def sibling(system: System) -> tuple[Region, SiteBinding]:
         longitude=29,
         timezone=system.region.timezone,
     )
+    set_review_status(region, RegionStatus.APPROVED, now=NOW)
+    return region
+
+
+def provider_sibling(system: ProviderSystem) -> tuple[Region, SiteBinding]:
+    region = sibling(system)
     binding = SiteBinding.objects.get(pk=system.binding.pk)
     binding.pk = None
     binding.region = region
@@ -120,16 +127,12 @@ def sibling(system: System) -> tuple[Region, SiteBinding]:
     binding.longitude = region.longitude
     binding.timezone = region.timezone
     binding.save()
-    region.status = RegionStatus.APPROVED
     region.approved_binding = binding
-    region.approved_revision = region.revision
-    region.approved_at = NOW
-    region.save()
+    region.save(update_fields=("approved_binding",))
     return region, binding
 
 
-def sibling_plant(system: System) -> Plant:
-    region, _ = sibling(system)
+def _plant_in(system: System, region: Region) -> Plant:
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -147,9 +150,18 @@ def sibling_plant(system: System) -> Plant:
     return Plant.objects.get(pk=plant.pk)
 
 
+def sibling_plant(system: System) -> Plant:
+    return _plant_in(system, sibling(system))
+
+
+def provider_sibling_plant(system: ProviderSystem) -> Plant:
+    region, _ = provider_sibling(system)
+    return _plant_in(system, region)
+
+
 def revised_observation(system: System, plant: Plant, revisions: int) -> list[int]:
     """One observed interval and its revisions, oldest first; each supersedes the one before."""
-    start = local_day_bounds(NOW.date() - timedelta(days=2), system.binding.timezone)[0]
+    start = local_day_bounds(NOW.date() - timedelta(days=2), system.region.timezone)[0]
     write(system, plant, [edit(start, 1)])
     chain = [ProductionObservation.objects.get(plant=plant, starts_at=start).pk]
     for energy in range(2, revisions + 2):

@@ -7,7 +7,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.openmeteo.access import Mode

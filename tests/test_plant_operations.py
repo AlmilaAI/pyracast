@@ -18,7 +18,6 @@ from pyracast.accounts.authorization import ActedBy, Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import EpiasConnection, PlantCodeProposal
 from pyracast.metering.plant_codes import propose_code, remove_code
@@ -52,14 +51,14 @@ from pyracast.regions.models import AuditEvent, Region
 from tests.support.approvals import approve_region
 from tests.support.domain import (
     NOW,
-    FakeAdapter,
     System,
     declared_start,
     make_system,
     plant_today,
+    with_provider_site,
 )
 from tests.support.errors import raises_code
-from tests.support.plant_operations import make_plant, ready_run, request_run, saved_actuals
+from tests.support.plant_operations import make_plant, make_provider_plant, ready_run, request_run
 from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -69,7 +68,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_older_policy_ready_candidate_cannot_be_activated(
     monkeypatch: pytest.MonkeyPatch, policy: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     run.result["policy_version"] = policy
     run.save(update_fields=("result",))
@@ -84,7 +83,7 @@ def test_older_policy_ready_candidate_cannot_be_activated(
 def test_ready_candidate_cannot_replace_a_changed_incumbent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     reset = reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     with pytest.raises(DomainError) as refusal:
@@ -102,7 +101,7 @@ def test_ready_candidate_cannot_replace_a_changed_incumbent(
 
 
 def test_manual_request_pins_current_activation(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     incumbent = ready_run(system, plant)
     activation = activate_calibration(
         Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
@@ -115,7 +114,7 @@ def test_manual_request_pins_current_activation(monkeypatch: pytest.MonkeyPatch)
 def test_concurrent_candidates_cannot_both_replace_the_same_incumbent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     candidates = (ready_run(system, plant), ready_run(system, plant))
     barrier = Barrier(2)
 
@@ -153,7 +152,7 @@ def test_concurrent_candidates_cannot_both_replace_the_same_incumbent(
 def test_forecast_calibration_cannot_be_newly_activated(
     monkeypatch: pytest.MonkeyPatch, manifest: dict[str, str]
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     run.dataset_manifest = manifest
     run.save(update_fields=("dataset_manifest",))
@@ -169,7 +168,7 @@ def test_forecast_calibration_cannot_be_newly_activated(
 
 
 def test_configuration_revision_and_activation_history(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     first = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     run = ready_run(system, plant)
@@ -343,7 +342,6 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
     system, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     start = NOW - timedelta(days=2)
-    saved_actuals(system, start.astimezone(ZoneInfo(system.binding.timezone)).date())
     item = ObservationInput(start, start + timedelta(hours=1), Decimal(0))
     arguments: dict[str, Any] = dict(
         configuration_id=plant.current_configuration_id, unit="kWh", observations=[item]
@@ -390,7 +388,7 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True)
     start = NOW - timedelta(days=7)
-    history_day = start.astimezone(ZoneInfo(system.binding.timezone)).date()
+    history_day = start.astimezone(ZoneInfo(system.region.timezone)).date()
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -401,7 +399,6 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
     configuration = plant.current_configuration
     assert configuration is not None
     assert configuration.created_at == NOW
-    saved_actuals(system, history_day)
     past = ObservationInput(start, start + timedelta(hours=1), Decimal(26))
     future = ObservationInput(NOW, NOW + timedelta(hours=1), Decimal(26))
     with pytest.raises(ValidationError, match="already ended"):
@@ -503,7 +500,7 @@ def test_invalid_observations(monkeypatch: pytest.MonkeyPatch, case: str) -> Non
 
 
 def test_calibration_request_bounds_dedup_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     assert request_run(system, plant).pk == run.pk
     assert plant.current_configuration_id is not None
@@ -531,7 +528,6 @@ def test_calibration_request_bounds_dedup_and_validation(monkeypatch: pytest.Mon
 
 def test_concurrent_observation_replay_is_one_row(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    saved_actuals(system, (NOW - timedelta(days=1)).date())
     barrier = Barrier(2)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
@@ -573,7 +569,6 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
     old_id = plant.current_configuration_id
     assert old_id is not None
     observation = ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), Decimal(0))
-    saved_actuals(system, (NOW - timedelta(days=1)).date())
     enter_observations(
         Member(system.member),
         system.tenant.pk,
@@ -635,7 +630,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
 def test_concurrent_calibration_requests_share_one_durable_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     barrier = Barrier(2)
 
     def enqueue() -> int:
@@ -659,6 +654,7 @@ def test_identical_save_keeps_configuration_calibration_and_jobs(
     from tests.support.metering import connected
 
     system, plant, _ = connected(monkeypatch)
+    with_provider_site(system)
     configuration_id = plant.current_configuration_id
     Plant.objects.filter(pk=plant.pk).update(
         automatic_calibration_enabled=True,
@@ -800,7 +796,6 @@ def test_a_change_of_any_saved_configuration_field_creates_a_revision(
     configuration = revised.current_configuration
     assert configuration is not None
     assert configuration.revision == base.current_configuration.revision + 1
-    assert configuration.binding_id == system.binding.pk
     for name, value in submission.items():
         if name != "name":
             assert getattr(configuration, name) == value
@@ -945,7 +940,7 @@ def test_each_configuration_event_names_the_fields_its_save_changed(
 
     from pyracast.connections.models import SiteBinding
 
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     parameters = PlantParameters(production_start=declared_start(plant), name="Plant")
     save_as_member(system, plant, parameters)
     changed_basis = replace(parameters, measurement_basis="ac_generation")
@@ -1144,11 +1139,8 @@ def test_approval_keeps_a_proposed_plant_code_without_checking_it(
         Values(100, 130, date(2025, 10, 23)),
     )
     proposal = PlantCodeProposal.objects.create(plant=plant, eic=STORED_MISTYPED, available_at=NOW)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
 
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
 
     plant.refresh_from_db()
     assert plant.current_configuration is not None

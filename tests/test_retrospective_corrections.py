@@ -4,7 +4,7 @@ import pytest
 
 from pyracast.accounts.models import Tenant
 from pyracast.forecasts.models import CollectionJob
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import (
     PRODUCTION_DAYS_NEEDED,

@@ -12,7 +12,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import ForecastSnapshot, HistoricalReferenceImport
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.plants import measurements, training
 from pyracast.plants.activation import activate_calibration, reset_calibration
@@ -34,10 +34,15 @@ from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.calibration_preparation import add_days
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.invariants import stored_again
 from tests.support.metering import connect
-from tests.support.plant_operations import add_capacity_row, make_plant, ready_run, request_run
+from tests.support.plant_operations import (
+    add_capacity_row,
+    make_provider_plant,
+    ready_run,
+    request_run,
+)
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_files import enter_observations
 
@@ -45,7 +50,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_seven_daylight_only_days_schedule_and_fit(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7, daylight_only=True)
     run = CalibrationRun.objects.get()
     assert training.run_calibration(run.pk, NOW)
@@ -63,7 +68,7 @@ def test_seven_daylight_only_days_schedule_and_fit(monkeypatch: pytest.MonkeyPat
 def test_daylight_meter_gap_does_not_prepare_a_complete_day(
     monkeypatch: pytest.MonkeyPatch, slot: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7, daylight_only=True)
     CalibrationRun.objects.all().delete()
     start, end = local_day_bounds(date(2026, 11, 7), system.binding.timezone)
@@ -88,7 +93,7 @@ def test_daylight_meter_gap_does_not_prepare_a_complete_day(
 def test_six_day_diagnostics_wait_for_seven_complete_valid_days_before_fitting(
     monkeypatch: pytest.MonkeyPatch, invalid: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 6)
     diagnostic = CalibrationRun.objects.get()
     assert training.run_calibration(diagnostic.pk, NOW)
@@ -128,7 +133,7 @@ def test_six_day_diagnostics_wait_for_seven_complete_valid_days_before_fitting(
 def test_preparation_pins_reset_and_refits_once_after_comparator_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     incumbent = ready_run(system, plant)
     active = activate_calibration(
         Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
@@ -153,7 +158,7 @@ def test_preparation_pins_reset_and_refits_once_after_comparator_change(
 def test_activating_candidate_does_not_repeat_the_same_dataset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 2, 7)
     run = ready_run(system, plant)
     activate_calibration(
@@ -166,7 +171,7 @@ def test_activating_candidate_does_not_repeat_the_same_dataset(
 def test_an_active_fit_from_before_the_cutover_does_not_repeat_on_the_same_data(
     monkeypatch: pytest.MonkeyPatch, panels_added: int
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 2, 7)
     run = ready_run(system, plant)
     activate_calibration(
@@ -192,7 +197,7 @@ def test_an_active_fit_from_before_the_cutover_does_not_repeat_on_the_same_data(
 def test_legacy_policy_does_not_block_one_current_policy_fit(
     monkeypatch: pytest.MonkeyPatch, old_status: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     old = CalibrationRun.objects.get()
     old.status, old.completed_at = old_status, NOW
@@ -213,7 +218,7 @@ def test_legacy_policy_does_not_block_one_current_policy_fit(
 def test_current_policy_terminal_run_does_not_repeat_unchanged_data(
     monkeypatch: pytest.MonkeyPatch, status: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     run = CalibrationRun.objects.get()
     run.status, run.completed_at = status, NOW
@@ -228,7 +233,7 @@ def test_current_source_transition_refits_once_but_identical_native_reacquisitio
     monkeypatch: pytest.MonkeyPatch,
     old_source: str,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     CalibrationRun.objects.all().delete()
     target = date(2026, 11, 7)
@@ -273,7 +278,7 @@ def test_current_source_transition_refits_once_but_identical_native_reacquisitio
 def test_reference_selection_policy_upgrade_refits_unchanged_values_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     monkeypatch.setattr(
         measurements, "HISTORY_SELECTION_POLICY", "latest-complete-estimated-actuals-v2"
     )
@@ -297,7 +302,7 @@ def test_reference_selection_policy_upgrade_refits_unchanged_values_once(
 def test_unavailable_configuration_or_reference_does_not_schedule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     region = Region.objects.create(
         tenant=system.tenant, name="Unconfigured", latitude=41, longitude=29, timezone="UTC"
     )
@@ -311,7 +316,7 @@ def test_unavailable_configuration_or_reference_does_not_schedule(
 def test_missing_actual_history_does_not_count_as_a_matched_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     CalibrationRun.objects.all().delete()
     source = ForecastSnapshot.objects.order_by("pk").first()
@@ -330,7 +335,7 @@ def test_missing_actual_history_does_not_count_as_a_matched_day(
 def test_narrow_manual_run_does_not_suppress_wider_automatic_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 8)
     CalibrationRun.objects.all().delete()
     assert plant.current_configuration_id is not None
@@ -356,7 +361,7 @@ def test_narrow_manual_run_does_not_suppress_wider_automatic_window(
 def test_new_observations_during_active_run_are_queued_once_after_completion(
     monkeypatch: pytest.MonkeyPatch, running: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 3)
     add_days(system, plant, 5, 4)
     first = CalibrationRun.objects.get()
@@ -398,7 +403,7 @@ def test_new_observations_during_active_run_are_queued_once_after_completion(
 
 
 def test_concurrent_preparation_creates_one_durable_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     CalibrationRun.objects.all().delete()
     barrier = Barrier(2)
@@ -421,7 +426,7 @@ def test_concurrent_preparation_creates_one_durable_run(monkeypatch: pytest.Monk
 def test_legacy_run_without_watermark_preserves_timestamp_cutoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 3)
     diagnostic = CalibrationRun.objects.get()
     assert training.run_calibration(diagnostic.pk, NOW)
@@ -457,7 +462,7 @@ def test_legacy_run_without_watermark_preserves_timestamp_cutoff(
 def test_failed_work_schedules_new_data_only_at_terminal_state(
     monkeypatch: pytest.MonkeyPatch, terminal: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     first = CalibrationRun.objects.get()
     add_days(system, plant, 8, 1)
@@ -481,7 +486,7 @@ def test_failed_work_schedules_new_data_only_at_terminal_state(
 def test_old_complete_history_uses_window_ending_at_latest_observation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     CalibrationRun.objects.all().delete()
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=120))
@@ -491,7 +496,7 @@ def test_old_complete_history_uses_window_ending_at_latest_observation(
     assert run.window_end == date(2026, 11, 7)
 
 
-def record_a_sixty_day_pool(system: System, plant: Plant) -> None:
+def record_a_sixty_day_pool(system: ProviderSystem, plant: Plant) -> None:
     assert plant.current_configuration_id is not None
     for day in (date(2026, 9, 8), date(2026, 9, 9)):
         actual_snapshot_for(system, day)
@@ -520,7 +525,7 @@ def record_a_sixty_day_pool(system: System, plant: Plant) -> None:
 def test_automatic_pool_keeps_sixty_days_ending_on_the_latest_recorded_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     record_a_sixty_day_pool(system, plant)
     run = CalibrationRun.objects.get(status="pending")
     assert (run.window_start, run.window_end) == (date(2026, 9, 9), date(2026, 11, 7))
@@ -545,7 +550,7 @@ def test_a_station_count_from_today_keeps_the_automatic_calibration_window(
     change: dict[str, object],
     window: tuple[date, date] | None,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     record_a_sixty_day_pool(system, plant)
     held = CalibrationRun.objects.get(status="pending")
     assert (held.window_start, held.window_end) == (date(2026, 9, 9), date(2026, 11, 7))
@@ -565,7 +570,7 @@ def test_a_station_count_from_today_keeps_the_automatic_calibration_window(
 def test_a_station_count_from_today_keeps_the_requested_calibration_period(
     monkeypatch: pytest.MonkeyPatch, change: dict[str, object], accepted: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     response = add_capacity_row(system, plant, **(TODAYS_ROW | change))
     assert response.status_code == 200, response.content
     if accepted:
@@ -579,7 +584,7 @@ def test_a_station_count_from_today_keeps_the_requested_calibration_period(
 def test_a_calibration_after_a_station_count_fits_every_day_before_the_count(
     monkeypatch: pytest.MonkeyPatch, first_day: date
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     counted = TODAYS_ROW | {"first_day": first_day.isoformat(), "inverter_station_count": 28}
     assert add_capacity_row(system, plant, **counted).status_code == 200
@@ -594,7 +599,7 @@ def test_a_calibration_after_a_station_count_fits_every_day_before_the_count(
 def test_queued_calibration_preserves_manual_observation_scope_across_first_connect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     cfg1 = plant.current_configuration
     assert cfg1 is not None
     assert cfg1.code_run == 0
@@ -682,7 +687,7 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
     assert obs_old_id not in v2_after_ids
 
     # Historical reads strictly before connected_at also resolve code_run == 0.
-    plant2_system, plant2 = make_plant(monkeypatch, label="s6-cutoff")
+    plant2_system, plant2 = make_provider_plant(monkeypatch, label="s6-cutoff")
     p2_cfg1 = plant2.current_configuration
     assert p2_cfg1 is not None
     actual_snapshot_for(plant2_system, old_day)

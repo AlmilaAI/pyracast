@@ -25,17 +25,13 @@ from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.mfa import MFAAdapter
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.calculation import calculate
-from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.forecasts.validation import validate_binding
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.inputs import WeatherSite, prepare, undated_plant_facts
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.capacity import Row, Values
-from pyracast.plants.forecast_archive import forecast_cutoff
-from pyracast.plants.forecasting import forecast_payload, power_intervals
+from pyracast.plants.capacity import Row, Values, local_day
+from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
@@ -43,20 +39,26 @@ from pyracast.plants.models import (
     Plant,
     PlantMethodFacts,
 )
+from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.transfer import transfer_model
-from pyracast.providers import FixtureProvider
-from pyracast.regions.models import Region, RegionLocationChangeRequest
+from pyracast.regions.models import Region, RegionLocationChangeRequest, RegionStatus
 from pyracast.regions.operations import request_location_change, submit_region
-from tests.support.approvals import approve_region
-from tests.support.domain import FakeAdapter, System, make_system, plant_today, seed_binding
+from pyracast.regions.review import set_review_status
+from pyracast.solar import daylight_window, forecast_cutoff
+from tests.support.domain import (
+    FakeAdapter,
+    ProviderSystem,
+    System,
+    make_system,
+    plant_today,
+    seed_binding,
+)
 from tests.support.gateway import Gateway
-from tests.support.jobs import collect
 from tests.support.method_issues import enrol_capacity
 from tests.support.notifications import freeze, store
-from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.sites import submit_site
 
+HOUR = timedelta(hours=1)
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = "browser-test-" + "x" * 40
 # The integration config's globalTimeout stays below this, so Playwright reports a hung spec first.
@@ -185,47 +187,9 @@ class ForecastDays:
 
 def seed_forecast_days(system: System) -> ForecastDays:
     now = timezone.now()
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), now)
-    job = approve_region(
-        system.admin, system.region.pk, system.binding.pk, now, verified_market_code=False
-    ).job
-    assert job is not None
-    assert collect(job.pk, FixtureProvider(), calculate, timezone.now())
-    today = job.target_date - timedelta(days=1)
-    publish_snapshot(snapshot_for(system, today))
-    history = job.target_date - timedelta(days=2)
-    history_job = CollectionJob.objects.create(
-        binding=system.binding,
-        endpoint="estimated_actuals",
-        target_date=history,
-        scheduled_for=now,
-        available_at=now,
-    )
-    assert collect(history_job.pk, FixtureProvider(), calculate, timezone.now())
-    return ForecastDays(now, job.target_date, today, history)
-
-
-def seeded_hourly_rows(binding: SiteBinding, day: date) -> int:
-    snapshot = ForecastSnapshot.objects.get(
-        binding=binding, job__target_date=day, source_kind="forecast"
-    )
-    day_start, _ = local_day_bounds(day, binding.timezone)
-    positive_hours = sorted(
-        {
-            int((datetime.fromisoformat(row["start"]) - day_start).total_seconds()) // 3600
-            for row in snapshot.normalized_intervals
-            if (row.get("power_kw") or 0) > 0
-        }
-    )
-    if positive_hours:
-        return positive_hours[-1] - positive_hours[0] + 1
-    return len(
-        {
-            int((datetime.fromisoformat(row["start"]) - day_start).total_seconds()) // 3600
-            for row in snapshot.normalized_intervals
-            if row.get("power_kw") is not None
-        }
-    )
+    set_review_status(system.region, RegionStatus.APPROVED, now=now)
+    today = local_day(now, system.region.timezone)
+    return ForecastDays(now, today + timedelta(days=1), today, today - timedelta(days=1))
 
 
 def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
@@ -262,18 +226,29 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
         measurement_basis=configuration.measurement_basis,
     )
     prepared = prepare(site, now, {}, target_days=(days.today, days.target))
-    model = transfer_model(configuration, None, rows)
-    for day in (days.today, days.target):
-        snapshot = ForecastSnapshot.objects.get(
-            binding=configuration.binding, job__target_date=day, source_kind="forecast"
-        )
-        payloads = {
-            str(resolution): forecast_payload(
-                configuration, snapshot, None, day, resolution, model_version=model, rows=rows
+    for day, producing in ((days.today, range(24)), (days.target, range(6, 18))):
+        start, end = local_day_bounds(day, configuration.timezone)
+        steps = tuple(
+            PowerInterval(
+                start + hour * HOUR,
+                start + (hour + 1) * HOUR,
+                60.0 if hour in producing else 0.0,
             )
-            for resolution in (60,)
+            for hour in range((end - start) // HOUR)
+        )
+        payload = forecast(
+            steps,
+            start=start,
+            end=end,
+            resolution_minutes=60,
+            limit_mw=rows[0].export_limit_mw,
+            daylight=daylight_window(
+                day, configuration.timezone, configuration.latitude, configuration.longitude
+            ),
+        ) | {
+            "configuration": configuration_payload(configuration, rows[0]),
+            "model_version": series.value,
         }
-        steps = power_intervals(snapshot, configuration, model_version=model, rows=rows)
         MethodIssue.objects.create(
             plant=plant,
             capacity=capacity,
@@ -287,7 +262,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
             cutoff_at=forecast_cutoff(day, configuration),
             mode="paid",
             status=MethodIssueStatus.ISSUED,
-            payloads=payloads,
+            payloads={"60": payload},
             outage_scenarios={"60": None},
             steps=[
                 {
@@ -334,8 +309,7 @@ class Review:
     location_change: RegionLocationChangeRequest
 
 
-def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
-    system = accounts.system
+def seed_review(system: ProviderSystem, other: OtherWorkspace) -> Review:
     now = timezone.now()
     region = submit_site(
         Member(other.owner),

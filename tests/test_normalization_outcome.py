@@ -20,10 +20,10 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     ReferenceCapacityNormalization,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.regions.models import AuditEvent, Region
 from tests.support.capacity_normalization import normalize, scaled_system
-from tests.support.domain import System
+from tests.support.domain import ProviderSystem
 from tests.support.plant_operations import half_hours, publish_snapshot, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 
@@ -31,7 +31,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 REFERENCE = "User confirms the same Hobby model with only a 1 to 1000 kW reference scale change"
 
 
-def run(system: System, *options: str) -> str:
+def run(system: ProviderSystem, *options: str) -> str:
     output = StringIO()
     call_command(
         "normalize_reference_capacity",
@@ -61,7 +61,7 @@ def rows() -> tuple[int, int, int, int, int]:
     )
 
 
-def history(system: System, days: int) -> None:
+def history(system: ProviderSystem, days: int) -> None:
     for offset in range(days):
         actual_snapshot_for(system, date(2026, 10, 1) + timedelta(days=offset), power_kw=0.6)
 

@@ -4,7 +4,7 @@ import pytest
 
 from pyracast.connections.contracts import ProviderError
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.jobs import calculate, collect
 
 
@@ -13,7 +13,7 @@ from tests.support.jobs import calculate, collect
 def test_provider_outcome_logs_correlation_without_exception_details(
     failed: bool, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     monkeypatch.setattr(logging.getLogger("pyracast"), "propagate", True)
     caplog.set_level(logging.INFO, logger="pyracast.forecasts.jobs")
 

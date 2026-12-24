@@ -110,7 +110,7 @@ def test_undated_comparison_returns_the_latest_day_scored_at_the_requested_time(
     series_reads: SeriesReads, newer: str, expected: int
 ) -> None:
     read = series_reads
-    zone = ZoneInfo(read.system.binding.timezone)
+    zone = ZoneInfo(read.system.region.timezone)
     old_slot = datetime.combine(local_day(-4), time(8, 50), zone)
     new_slot = datetime.combine(local_day(-3), time(9, 50), zone)
     read.issue(-3, issued_at=old_slot)
@@ -145,7 +145,7 @@ def test_undated_comparison_counts_the_plan_only_for_the_scored_day(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    zone = ZoneInfo(read.system.binding.timezone)
+    zone = ZoneInfo(read.system.region.timezone)
     read.issue(-3, issued_at=datetime.combine(local_day(-4), time(9, 50), zone), power_mw=12)
     read.meter(-3, energy_mwh=10)
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
@@ -184,7 +184,7 @@ def test_undated_comparison_validates_forecast_time_on_the_fallback_day(
 ) -> None:
     read = series_reads
     day = local_day(-1).isoformat()
-    zone = ZoneInfo(read.system.binding.timezone)
+    zone = ZoneInfo(read.system.region.timezone)
     read.issue(-2, issued_at=datetime.combine(local_day(-3), time(8, 50), zone))
     read.meter(-1)
     query = {"forecast_time": "08:50"}

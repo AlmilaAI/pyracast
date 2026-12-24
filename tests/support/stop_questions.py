@@ -24,7 +24,7 @@ from pyracast.incidents.models import (
     PlantIncident,
     StopDecision,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.market_price_models import MarketPrice
 from pyracast.method_forecasts import stop_judgement_runtime, stop_light
 from pyracast.method_forecasts.capacity_save import save_capacity

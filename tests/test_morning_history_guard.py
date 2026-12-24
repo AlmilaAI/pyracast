@@ -15,7 +15,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue, weather_history_reconcile
 from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.inputs import recorded_inputs_match

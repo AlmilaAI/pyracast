@@ -4,17 +4,17 @@ from zoneinfo import ZoneInfo
 from pyracast.forecasts.models import (
     ForecastSnapshot,
 )
-from pyracast.irradiance import local_day_bounds
-from tests.support.domain import NOW, System
+from pyracast.local_time import local_day_bounds
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.notifications import (
     SLOT,
     saved,
 )
 
 
-def complete_saved(system: System, when: datetime = NOW) -> ForecastSnapshot:
+def complete_saved(system: ProviderSystem, when: datetime = NOW) -> ForecastSnapshot:
     start, _ = local_day_bounds(
-        SLOT.astimezone(ZoneInfo(system.region.timezone)).date(), system.binding.timezone
+        SLOT.astimezone(ZoneInfo(system.region.timezone)).date(), system.region.timezone
     )
     return saved(
         system,

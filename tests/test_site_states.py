@@ -19,13 +19,19 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import assert_scale_invariant
-from tests.support.domain import System, declared_start, make_system, plant_today
+from tests.support.domain import (
+    System,
+    declared_start,
+    make_system,
+    plant_today,
+    with_provider_site,
+)
 from tests.support.errors import raises_code
 from tests.support.ob4 import SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.sites import submit_site
-from tests.support.trash_operations import sibling, sibling_plant
+from tests.support.trash_operations import provider_sibling_plant, sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -70,6 +76,7 @@ def test_an_approved_plant_remains_editable_with_a_disabled_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
+    system = with_provider_site(system)
     system.account.enabled = False
     system.account.save(update_fields=("enabled",))
     revised = revise_plant(
@@ -206,18 +213,18 @@ def test_a_rejected_location_without_a_plant_records_the_setup_for_its_resubmiss
 def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_the_plants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     added = 0
 
     def seed(count: int) -> None:
         nonlocal added
         for _ in range(count):
             added += 1
-            broken = sibling_plant(system)
+            broken = provider_sibling_plant(system)
             SiteBinding.objects.filter(region=broken.region).update(
                 validated_credential_revision=F("validated_credential_revision") + 1
             )
-            suspended, _binding = sibling(system)
+            suspended = sibling(system)
             create_plant(
                 Member(system.member),
                 system.tenant.pk,
@@ -286,8 +293,9 @@ def _region_in(system: System, state: str, *, with_plant: bool) -> Region:
             Values(5, 5),
         )
     if state == "connection_stopped":
-        system.account.credential_revision += 1
-        system.account.save(update_fields=("credential_revision",))
+        account = with_provider_site(system).account
+        account.credential_revision += 1
+        account.save(update_fields=("credential_revision",))
     elif state in {"suspended", "rejected"}:
         decision = "suspend" if state == "suspended" else "reject"
         decide_review(system.admin, system.region.pk, decision, reason="Decided.")

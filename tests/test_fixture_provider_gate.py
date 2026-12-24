@@ -5,13 +5,13 @@ from django.core.exceptions import ValidationError
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.operations import create_account
 from pyracast.providers import FixtureProvider, adapter_for
-from tests.support.domain import make_system
+from tests.support.domain import make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_the_fixture_provider_answers_only_under_its_setting(settings: LazySettings) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     settings.PYRACAST_FIXTURE_PROVIDER = True
     assert isinstance(adapter_for(system.binding), FixtureProvider)
 
@@ -25,7 +25,7 @@ def test_the_fixture_provider_answers_only_under_its_setting(settings: LazySetti
 def test_a_fixture_account_cannot_be_created_without_the_setting(
     settings: LazySettings,
 ) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     settings.PYRACAST_FIXTURE_PROVIDER = False
 
     with pytest.raises(ValidationError):

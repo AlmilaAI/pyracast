@@ -24,7 +24,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem, candidate_days
 from pyracast.hosted_weather.points import coordinate_decimal_sql
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.operator_commands import operator
 from pyracast.plants.capacity import current_capacity, history_start
 from pyracast.plants.measurements import select_plant_meter
