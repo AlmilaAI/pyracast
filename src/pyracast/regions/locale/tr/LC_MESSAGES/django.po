@@ -7385,3 +7385,11 @@ msgstr ""
 msgid ""
 "“%(figure)s” cannot be typed by hand. Write the sentence without the figure."
 msgstr "“%(figure)s” elle yazılamaz. Cümleyi rakamsız yazın."
+
+#, python-format
+msgid ""
+"“%(verdict)s” cannot be typed by hand. Only the comparison says who was "
+"closer."
+msgstr ""
+"“%(verdict)s” elle yazılamaz. Kimin daha yakın olduğunu yalnız karşılaştırma"
+" söyler."

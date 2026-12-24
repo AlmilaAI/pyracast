@@ -6,7 +6,7 @@ from django import forms
 from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy
 
-from pyracast.outreach.wording import refuse_figures
+from pyracast.outreach.wording import refuse_figures_and_verdicts
 from pyracast.plants.models import Plant
 from pyracast.plants.report_identity import truncate_label
 from pyracast.platform_admin.outreach_forms import GREETING, LineField, TextForm
@@ -106,5 +106,5 @@ class ClosingTextForm(TextForm):
 
     def clean_closing(self) -> str:
         closing: str = self.cleaned_data["closing"]
-        refuse_figures(closing)
+        refuse_figures_and_verdicts(closing)
         return closing
