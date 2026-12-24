@@ -131,6 +131,11 @@ MINUTE = timedelta(minutes=1)
 
 
 @pytest.fixture(autouse=True)
+def silent_weather_centres() -> None:
+    """The question for their next run counts here."""
+
+
+@pytest.fixture(autouse=True)
 def _hold_reconcile_time_budget() -> Iterator[None]:
     with without_reconcile_time_budget():
         yield
@@ -1197,7 +1202,10 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
         if name in {"method", "collection"}:
             continue
         assert not operation().error
-    assert broker3.queues[RETROSPECTIVE_UNIT.queue].qsize() == 1
+    sent = [Message.decode(held) for held in broker3.queues[RETROSPECTIVE_UNIT.queue].queue]
+    assert [(message.actor_name, message.args) for message in sent].count(
+        (RETROSPECTIVE_UNIT.actor, (unit.pk,))
+    ) == 1
     broker3.close()
     expired_import.refresh_from_db()
     assert expired_import.status == ProductionImportJobStatus.EXPIRED

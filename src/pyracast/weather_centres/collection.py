@@ -4,7 +4,8 @@ No forecast waits for it: a failure leaves a line in the log and the run is aske
 """
 
 import logging
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -14,6 +15,7 @@ from django.utils import timezone
 from dramatiq import Actor
 
 from pyracast.background.failures import Deferrals, queue_full
+from pyracast.db import limited_transaction
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
@@ -54,11 +56,15 @@ LEAST_SECONDS = 20
 GAP_AFTER = timedelta(days=2)
 RETRY_AFTER = timedelta(minutes=5)
 RETRY_OLD_AFTER = timedelta(hours=1)
+# Of one question of the dispatcher, whose next work is the mail.
+QUERY_LIMIT = timedelta(seconds=1)
 # Advisory lock "PYWC": one reading at a time, held by the connection of the worker that reads.
 _READING_LOCK = 0x50595743
 _FAILURES = {NOT_READY: Gap.MISSING, "invalid_provider_schema": Gap.UNREADABLE}
 
 _deferred = Deferrals(RETRY_AFTER)
+# How often this process sent each old run.
+_tries: Counter[int] = Counter()
 
 
 def _waited_for(run: Run, now: datetime) -> bool:
@@ -70,51 +76,60 @@ def _waited_for(run: Run, now: datetime) -> bool:
     )
 
 
+def _in_update_window(now: datetime) -> bool:
+    return bool(update_windows(now, timedelta(seconds=MOST_SECONDS)))
+
+
 def _seconds_for(run: Run, now: datetime) -> float:
     """How long a reading may take that starts now; 0 when it may not start."""
     if _waited_for(run, now):
         left = min((last_look(run.day) - now).total_seconds(), MOST_SECONDS)
         return left if left >= LEAST_SECONDS else 0
-    if now < run.starts_at + USUAL_DELAY[run.source]:
+    if now < run.starts_at + USUAL_DELAY[run.source] or _in_update_window(now):
         return 0
-    return 0 if update_windows(now, timedelta(seconds=MOST_SECONDS)) else MOST_SECONDS
+    return MOST_SECONDS
 
 
-def _wanted(now: datetime) -> Iterator[Run]:
+def _none_may_start(now: datetime) -> bool:
+    """Whether every run has to wait, whatever is stored."""
+    awaited = morning_run(now.astimezone(UTC).date() + DAY)
+    return _in_update_window(now) and not _seconds_for(awaited, now)
+
+
+def _old(run: Run, now: datetime) -> bool:
+    return run.starts_at < now - GAP_AFTER
+
+
+def _wanted(now: datetime, gaps: Mapping[Run, str]) -> Iterator[Run]:
     """The runs that a forecast could read, newest day first."""
     newest = now.astimezone(UTC).date() + 2 * DAY
-    late = set(
-        CentreRun.objects.filter(
-            source=Source.MET_OFFICE, starts_at__hour=0, day__gt=newest - (HISTORY_DAYS + 2) * DAY
-        )
-        .exclude(gap="")
-        .values_list("day", flat=True)
-    )
     for back in range(HISTORY_DAYS + 2):
         day = newest - back * DAY
-        yield morning_run(day)
+        morning = morning_run(day)
+        yield morning
         yield ensemble_run(day)
-        # The run of the evening stands in on mornings when the later one was not there in time.
-        if now < last_look(day) or day in late:
+        # The run of the evening stands in until the later one is kept.
+        if now < last_look(day) or gaps.get(morning) != "":
             yield evening_run(day)
         if back <= CLOUD_HISTORY_DAYS + 1:
             yield cloud_run(day)
 
 
-def next_run(now: datetime, *, without: tuple[int, ...] = ()) -> Run | None:
+def next_run(
+    now: datetime, *, without: Collection[int] = (), tries: Mapping[int, int] | None = None
+) -> Run | None:
+    """The newest run not on record; an old one that failed waits until all were tried."""
     if not WeatherFeed.objects.filter(mode=Mode.PAID).exists():
         return None
-    held = set(CentreRun.objects.values_list("source", "starts_at"))
-    return next(
-        (
-            run
-            for run in _wanted(now)
-            if (run.source, run.starts_at) not in held
-            and run.job not in without
-            and _seconds_for(run, now)
-        ),
-        None,
-    )
+    tried = tries or {}
+    # Every run on record with its gap, which is empty for one that is kept.
+    gaps = {
+        Run(Source(source), starts_at): gap
+        for source, starts_at, gap in CentreRun.objects.values_list("source", "starts_at", "gap")
+    }
+    absent = [run for run in _wanted(now, gaps) if run not in gaps and run.job not in without]
+    absent.sort(key=lambda run: 1 + tried.get(run.job, 0) if _old(run, now) else 0)
+    return next((run for run in absent if _seconds_for(run, now)), None)
 
 
 @contextmanager
@@ -141,15 +156,20 @@ def dispatch_centre_run(actor: Actor[[int], None], *, now: datetime) -> int:
 
 
 def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
-    with _only_reading() as free:
-        if not free:
+    if _none_may_start(now):
+        return 0
+    with limited_transaction(QUERY_LIMIT), connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [_READING_LOCK])
+        if not cursor.fetchone()[0]:
             return 0
-    run = next_run(now, without=tuple(_deferred.active(now)))
+        run = next_run(now, without=_deferred.active(now), tries=_tries)
     if run is None or queue_full(actor, logger):
         return 0
-    if not _waited_for(run, now):
-        old = run.starts_at < now - GAP_AFTER
-        _deferred.defer(run.job, now, until=now + RETRY_OLD_AFTER if old else None)
+    if _old(run, now):
+        _tries[run.job] += 1
+        _deferred.defer(run.job, now, until=now + RETRY_OLD_AFTER)
+    elif not _waited_for(run, now):
+        _deferred.defer(run.job, now)
     actor.send(run.job)
     return 1
 
@@ -157,9 +177,12 @@ def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
 def deliver_centre_run(job: int) -> None:
     run = Run.of_job(job)
     with _only_reading() as free:
+        if not free or _held(run):
+            return
+        # After the questions to the database, whose wait counts against the last look too.
         now = timezone.now()
         seconds = _seconds_for(run, now)
-        if not free or not seconds or _held(run):
+        if not seconds:
             return
         started = monotonic()
         row = _read(run, now, seconds)
