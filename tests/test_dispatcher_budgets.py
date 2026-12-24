@@ -1443,6 +1443,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         "market_incidents",
         "market_acquisitions",
         "market_prices",
+        "outreach",
     }
 
     def assert_parity(at: datetime, lag: timedelta) -> None:
