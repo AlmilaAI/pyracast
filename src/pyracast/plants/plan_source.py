@@ -15,6 +15,7 @@ from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
     PlantConfiguration,
+    PlantRegimeRow,
     SellerKind,
 )
 from pyracast.plants.regime import RegimeRow
@@ -80,17 +81,14 @@ def is_plan_day(
     return active is not None and active.licence_kind == LicenceKind.LICENSED
 
 
-def files_plan(timezone_name: str, regime_rows: Sequence[RegimeRow], target_date: date) -> bool:
+def files_plan(timezone_name: str, regime: PlantRegimeRow | None) -> bool:
     """Whether somebody files a production plan with the plant's forecast, also where nothing is
     recorded yet; `is_plan_day` asks for a plan to compare with."""
-    if timezone_name != MARKET_ZONE.key:
-        return False
-    row = in_force(regime_rows, target_date)
-    return (
-        row is None
-        or row.licence_kind == LicenceKind.LICENSED
-        or row.grid_level == GridLevel.TRANSMISSION
-        or row.seller == SellerKind.AGGREGATOR
+    return timezone_name == MARKET_ZONE.key and (
+        regime is None
+        or regime.licence_kind == LicenceKind.LICENSED
+        or regime.grid_level == GridLevel.TRANSMISSION
+        or regime.seller == SellerKind.AGGREGATOR
     )
 
 

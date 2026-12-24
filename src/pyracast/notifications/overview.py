@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from django.db.models import F, Q
+from django.db.models import F, Q, Subquery
 
 from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
@@ -38,9 +38,8 @@ from pyracast.notifications.recipients import (
     workspace,
 )
 from pyracast.notifications.regular_plan import next_slot
-from pyracast.plants.models import Plant
+from pyracast.plants.models import PlantRegime, PlantRegimeRow
 from pyracast.plants.plan_source import MARKET_ZONE, files_plan
-from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.regions.models import Region
 
 STATE_OF_PAUSE: dict[str, ReminderState] = {
@@ -282,10 +281,15 @@ _INTERNAL_UPDATE = ~Q(gate="") & (
 
 
 def _files_plan(region: Region, now: datetime) -> bool:
-    plant = with_latest_regime(Plant.objects.filter(region=region)).first()
     tomorrow = now.astimezone(MARKET_ZONE).date() + timedelta(days=1)
-    regime = plant_regime(plant) if plant else None
-    return files_plan(region.timezone, regime[1] if regime else (), tomorrow)
+    latest = PlantRegime.objects.filter(plant__region=region).order_by("-revision").values("pk")[:1]
+    row = (
+        PlantRegimeRow.objects.filter(regime_id=Subquery(latest), first_day__lte=tomorrow)
+        .only("licence_kind", "grid_level", "seller")
+        .order_by("-first_day")
+        .first()
+    )
+    return files_plan(region.timezone, row)
 
 
 def reminder_overview(
