@@ -120,7 +120,7 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     assert RequestAttempt.objects.count() == requests
     assert CollectionJob.objects.count() == jobs
     payload = reminder_schedule_payload(schedule, SLOT)
-    assert payload["send_time"] == "09:30"
+    assert payload["send_time"] == "09:00"
     assert len(payload["deliveries"]) == 1
 
 
@@ -170,7 +170,7 @@ def test_configuration_authority_and_defaults() -> None:
         Member(system.member), system.tenant.pk, system.region.pk, NOW
     )
     assert (empty.enabled, administrator) == (False, True)
-    assert reminder_schedule_payload(empty, NOW)["send_time"] == "09:30"
+    assert reminder_schedule_payload(empty, NOW)["send_time"] == "09:00"
     other = Tenant.objects.create(name="Other")
     with pytest.raises(PermissionDenied):
         get_reminder_schedule(Member(system.member), other.pk, system.region.pk, NOW)

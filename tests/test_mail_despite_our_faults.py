@@ -15,7 +15,6 @@ from pyracast.background.failures import ItemsFailedError
 from pyracast.incidents.models import IncidentRevision
 from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import NotSentError
-from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications import jobs, preparation
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
@@ -43,7 +42,7 @@ pytestmark = [
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 OUTAGES = "incidents_"
-ISSUED = SLOT - 45 * MINUTE
+ISSUED = SLOT - 15 * MINUTE
 MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
 UNCHECKED = {
     "en": "Outages entered or changed after 08:40 could not be checked.",
@@ -129,7 +128,7 @@ def test_the_email_leaves_as_issued_without_touching_the_outage_tables(
     _publish(m)
 
     with fault(OUTAGES):
-        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:55"]
+        assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
         assert _outages_recorded_for_tomorrow() is None
         assert _unchecked_mails(at("10:00")) == 1
     assert _dispatch(m, at("10:01"), at("12:30"), 5 * MINUTE) == []
@@ -165,7 +164,7 @@ def test_nothing_reads_the_outages_again_from_the_failed_check_to_the_sent_email
 
     m.patch.setattr(jobs, "outages_readable", checked)
     with revoked(OUTAGES), connection.execute_wrapper(watch):
-        assert _dispatch(m, SLOT, at("09:55"), 5 * MINUTE) == ["09:55"]
+        assert _dispatch(m, SLOT, at("09:06"), 3 * MINUTE) == ["09:06"]
     assert reads == []
     assert "Could not update." in str(mail.outbox[0].body)
 
@@ -174,10 +173,10 @@ def test_a_stop_ended_during_the_fault_follows_as_an_update(morning: Morning) ->
     m = morning
     stop = m.outage(at("08:00"))
     _publish(m)
-    m.cancel(stop, at("09:20"))
+    m.cancel(stop, at("08:50"))
 
     with revoked(OUTAGES):
-        assert _dispatch(m, SLOT, at("10:30"), 5 * MINUTE) == ["09:55"]
+        assert _dispatch(m, SLOT, at("10:30"), 3 * MINUTE) == ["09:06"]
     assert " 0.00 MWh" in str(mail.outbox[0].body)
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
 
@@ -192,7 +191,7 @@ def test_the_alarm_for_unchecked_outages_ends_with_the_first_read_after_the_last
     m = morning
     _publish(m)
     with revoked(OUTAGES):
-        assert _dispatch(m, SLOT, at("16:00"), 25 * MINUTE) == ["09:55"]
+        assert _dispatch(m, SLOT, at("16:00"), 3 * MINUTE) == ["09:06"]
         assert _unchecked_mails(at("16:00")) == 1
     if switched_off:
         ReminderSchedule.objects.update(enabled=False)
@@ -206,7 +205,7 @@ def test_the_alarm_for_unchecked_outages_ends_when_the_next_email_is_due(
     m = morning
     _publish(m)
     with revoked(OUTAGES):
-        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:55"]
+        assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
     assert _unchecked_mails(SLOT + timedelta(days=1) - MINUTE) == 1
     assert _unchecked_mails(SLOT + timedelta(days=1)) == 0
 
@@ -220,7 +219,7 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     issued = _publish(m)
 
     with revoked(OUTAGES):
-        assert _dispatch(m, SLOT, at(back), 5 * MINUTE) == ["09:55"]
+        assert _dispatch(m, SLOT, at(back), 3 * MINUTE) == ["09:06"]
     assert _dispatch(m, at(back), max(at("12:30"), at(back)), 5 * MINUTE) == []
 
     (message,) = mail.outbox
@@ -239,16 +238,16 @@ def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_r
 ) -> None:
     m = morning
     _publish(m)
-    m.outage(at("09:10"))
+    m.outage(at("08:50"))
 
     with revoked(OUTAGES):
-        assert _dispatch(m, SLOT, at("10:30"), 5 * MINUTE) == ["09:55"]
+        assert _dispatch(m, SLOT, at("10:30"), 3 * MINUTE) == ["09:06"]
     assert "100.00 MWh" in str(mail.outbox[0].body)
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
 
     assert left <= "10:45"
     body = str(mail.outbox[1].body)
-    assert "replaces the 09:55 email." in body
+    assert "replaces the 09:06 email." in body
     assert " 0.00 MWh" in body
     assert UNCHECKED["en"] not in body
 
@@ -258,7 +257,7 @@ def test_the_unchecked_email_leaves_out_today_and_dates_its_line_by_tomorrows_fo
 ) -> None:
     m = morning
     issue(m.facts, TODAY, ISSUED - timedelta(days=1), 30)
-    lowered_version(_publish(m), at("09:00"))
+    lowered_version(_publish(m), at("08:50"))
     compose = preparation.compose
     composed: list[datetime] = []
 
@@ -269,8 +268,8 @@ def test_the_unchecked_email_leaves_out_today_and_dates_its_line_by_tomorrows_fo
 
     m.patch.setattr(preparation, "compose", recorded)
     with revoked(OUTAGES):
-        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:55"]
-    assert composed == [at("09:55")]
+        assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
+    assert composed == [at("09:06")]
     assert _dispatch(m, at("10:01"), at("12:30"), 5 * MINUTE) == []
 
     (message,) = mail.outbox
@@ -287,7 +286,7 @@ def test_outages_that_are_read_too_slowly_do_not_hold_the_email(morning: Morning
     m = morning
     _publish(m)
     with _too_slow(OUTAGES):
-        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:55"]
+        assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
 
 
@@ -295,8 +294,8 @@ def test_one_failed_read_alone_never_sends_the_unchecked_email(morning: Morning)
     m = morning
     _publish(m)
     with revoked(OUTAGES):
-        assert _dispatch(m, at("09:55"), at("09:55")) == []
-    assert len(_dispatch(m, at("09:56"), at("10:02"))) == 1
+        assert _dispatch(m, at("09:06"), at("09:06")) == []
+    assert len(_dispatch(m, at("09:07"), at("09:12"))) == 1
     assert UNCHECKED["en"] not in str(mail.outbox[0].body)
 
 
@@ -313,22 +312,22 @@ def test_the_alarm_for_a_failed_preparation_stands_while_it_is_tried_again(
 
     with m.patch.context() as fault:
         fault.setattr(jobs, "precompute_production", fails)
-        assert _dispatch(m, SLOT, at("09:40")) == []
+        assert _dispatch(m, SLOT, at("09:10")) == []
     assert len(counted) > 2
     assert counted == [0, *[1] * (len(counted) - 1)]
-    assert len(_dispatch(m, at("09:41"), at("10:00"))) == 1
+    assert len(_dispatch(m, at("09:11"), at("10:00"))) == 1
     assert _failed_mails(at("10:00")) == 0
 
 
 def test_a_damaged_outage_record_does_not_hide_the_stored_forecast(morning: Morning) -> None:
     m = morning
     _publish(m)
-    stop = m.outage(at("09:10"))
+    stop = m.outage(at("08:50"))
     record = IncidentRevision.objects.filter(incident=stop)
     intact = record.get().snapshot
     record.update(snapshot={})
 
-    assert _dispatch(m, SLOT, at("10:00")) == ["09:55"]
+    assert _dispatch(m, SLOT, at("10:00")) == ["09:06"]
 
     assert _unchecked_mails(at("10:00")) == 1
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
@@ -391,23 +390,9 @@ def test_a_failed_readiness_read_does_not_hold_the_email_past_its_fixed_wait(
     m = morning
     _publish(m)
     with revoked("method_forecasts_methodslotjob"):
-        assert _dispatch(m, SLOT, at("10:00")) == ["09:55"]
+        assert _dispatch(m, SLOT, at("10:00")) == ["09:06"]
     assert "100.00 MWh" in str(mail.outbox[0].body)
     assert UNCHECKED["en"] not in str(mail.outbox[0].body)
-
-
-@pytest.mark.parametrize("fault", [revoked, locked])
-def test_unreadable_checks_do_not_hold_the_email_past_its_wait_for_late_weather(
-    morning: Morning, fault: Callable[[str], AbstractContextManager[None]]
-) -> None:
-    m = morning
-    _publish(m)
-    MethodSlotJob.objects.update(
-        status="retry", phase="catch_up", finished_at=None, available_at=at("09:50")
-    )
-    with fault("method_forecasts_methodcheck"):
-        assert _dispatch(m, SLOT, at("10:00")) == ["09:55"]
-    assert "100.00 MWh" in str(mail.outbox[0].body)
 
 
 @pytest.mark.parametrize(("back", "leaves"), [("11:00", True), ("15:30", False)])
@@ -416,7 +401,7 @@ def test_an_update_waits_for_the_outages_and_never_guesses(
 ) -> None:
     m = morning
     _publish(m)
-    assert _dispatch(m, SLOT, at("09:59")) == ["09:30"]
+    assert _dispatch(m, SLOT, at("09:59")) == ["09:00"]
     m.publish(at("10:00"), 40)
     assert _dispatch(m, at("10:00"), at("10:10")) == []
 
@@ -436,7 +421,7 @@ def test_an_update_refused_its_outages_just_before_sending_leaves_after_the_repa
 ) -> None:
     m = morning
     _publish(m)
-    assert _dispatch(m, SLOT, SLOT) == ["09:30"]
+    assert _dispatch(m, SLOT, SLOT) == ["09:00"]
     m.publish(at("10:00"), 40)
     precompute = preparation.precompute_production
     refusal = revoked(OUTAGES)
@@ -458,7 +443,7 @@ def test_an_update_refused_its_outages_just_before_sending_leaves_after_the_repa
     assert len(mail.outbox) == 2
 
 
-@pytest.mark.parametrize("died_at", ["09:30", "09:55"])
+@pytest.mark.parametrize("died_at", ["09:00", "09:06"])
 def test_a_worker_that_dies_during_the_fault_costs_no_email(morning: Morning, died_at: str) -> None:
     m = morning
     _publish(m)
@@ -494,11 +479,11 @@ def test_a_retry_of_the_unchecked_email_checks_the_outages_when_it_can(
     refusal = revoked(OUTAGES)
     with replying(refuse_first):
         with refusal:
-            assert _dispatch(m, SLOT, at("09:55")) == []
+            assert _dispatch(m, SLOT, at("09:06")) == []
             if not readable_again:
-                assert len(_dispatch(m, at("09:56"), at("10:30"))) == 1
+                assert len(_dispatch(m, at("09:07"), at("10:30"))) == 1
         if readable_again:
-            assert len(_dispatch(m, at("09:56"), at("10:30"))) == 1
+            assert len(_dispatch(m, at("09:07"), at("10:30"))) == 1
 
     first, second = sent
     assert UNCHECKED["en"] in str(first.body)
@@ -516,7 +501,7 @@ def test_figures_follow_the_notice_of_an_email_that_could_not_be_composed(
 
     with m.patch.context() as fault:
         fault.setattr(preparation, "render_message", broken)
-        assert _dispatch(m, SLOT, at("10:34")) == ["09:30"]
+        assert _dispatch(m, SLOT, at("10:34")) == ["09:00"]
     assert "we will email you again by 15:25." in str(mail.outbox[0].body)
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
     assert left <= "10:46"

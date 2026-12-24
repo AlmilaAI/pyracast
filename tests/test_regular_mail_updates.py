@@ -1075,7 +1075,7 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
     (msg_09,) = mail.outbox
     assert isinstance(msg_09, EmailMultiAlternatives)
     assert "Güncelleniyor" in str(msg_09.body)
-    assert "09:30" in str(msg_09.body)
+    assert "09:00" in str(msg_09.body)
     sheet_text = " ".join(
         str(cell) for row in _workbook_rows(msg_09) for cell in row if cell is not None
     )

@@ -249,7 +249,7 @@ def test_a_missing_run_uses_held_weather_and_stops_at_the_last_catch_up(morning:
     assert morning.checks().count() == len(WINDOW) + len(CATCH_UP)
 
 
-def test_a_service_outage_has_a_sixty_one_request_limit(morning: Morning) -> None:
+def test_a_service_outage_has_a_thirty_seven_request_limit(morning: Morning) -> None:
     morning_version(morning)
     morning.hold_previous()
     morning.transport(lambda _: httpx.Response(503))
@@ -265,12 +265,12 @@ def test_a_service_outage_has_a_sixty_one_request_limit(morning: Morning) -> Non
     for check in CATCH_UP:
         morning.cycle(check + TICK)
     morning.cycle(CATCH_UP[-1] + MINUTE)
-    assert len(morning.received) == 61
+    assert len(morning.received) == 37
     assert morning.rows().count() == 3
     assert (morning.job().status, morning.job().attempts) == ("succeeded", 0)
 
 
-def test_an_outage_over_the_final_check_still_stops_at_sixty_one_requests(
+def test_an_outage_over_the_final_check_still_stops_at_thirty_seven_requests(
     morning: Morning,
 ) -> None:
     morning_version(morning)
@@ -278,14 +278,14 @@ def test_an_outage_over_the_final_check_still_stops_at_sixty_one_requests(
     morning.transport(unavailable)
     for check in (*WINDOW, *CATCH_UP[:-1]):
         morning.cycle(check + TICK)
-    assert len(morning.received) == 57
+    assert len(morning.received) == 33
     for at in (LATE, LATE + 30 * SECOND):
         morning.cycle(at)
-    assert len(morning.received) == 61
+    assert len(morning.received) == 37
     assert morning.checks().get(check_at=FINAL).started_at == LATE
     for at in (LATE + 30 * MINUTE, LATE.replace(hour=14)):
         morning.cycle(at)
-    assert len(morning.received) == 61
+    assert len(morning.received) == 37
     assert morning.job().status == "succeeded"
     assert_labels_never_decrease(morning)
 
@@ -336,7 +336,7 @@ def test_an_interrupted_check_before_an_outage_leaves_the_final_check_paid_once(
     assert is_gate(provider.requests[-1], ICON)
     for at in (LATE + 30 * MINUTE, LATE.replace(hour=14)):
         morning.cycle(at)
-    assert len(provider.requests) == before + 1 <= 61
+    assert len(provider.requests) == before + 1 <= 37
     assert morning.checks().filter(check_at=FINAL).count() == 1
     assert morning.job().status == "succeeded"
 
@@ -399,7 +399,7 @@ def test_a_retry_whose_backoff_passes_the_final_check_still_pays_it_once(
     assert_labels_never_decrease(morning)
 
 
-@pytest.mark.parametrize(("delay", "resume"), [(600, WINDOW[2]), (3600, CATCH_UP[3])])
+@pytest.mark.parametrize(("delay", "resume"), [(600, WINDOW[2]), (3600, CATCH_UP[1])])
 def test_retry_after_skips_requests_without_moving_the_deadline(
     morning: Morning, delay: int, resume: datetime
 ) -> None:
@@ -424,7 +424,7 @@ def test_retry_after_skips_requests_without_moving_the_deadline(
     assert MethodSlotJob.objects.values_list("requests_blocked_until", flat=True).get(
         pk=morning.job().pk
     ) == REFERENCE + TICK + timedelta(seconds=delay)
-    for check in (*WINDOW[1:], *CATCH_UP[:4]):
+    for check in (*WINDOW[1:], *CATCH_UP[:2]):
         morning.cycle(check + TICK)
         if check < resume:
             assert len(morning.received) == 1
@@ -544,7 +544,7 @@ def test_restart_skips_elapsed_requests_and_preserves_the_failed_attempt(
     from pyracast.notifications.jobs import process_notification
     from pyracast.notifications.models import NotificationDelivery
 
-    send = REFERENCE + 50 * MINUTE
+    send = REFERENCE + 20 * MINUTE
     now = max(send + REGULAR_WAIT, morning.now)
     morning.cycle(now)
     delivery = NotificationDelivery.objects.get(scheduled_for=send)
@@ -723,8 +723,8 @@ def test_a_provider_job_is_held_only_during_the_morning_window(morning: Morning)
     }
     provider_ids = set(provider_jobs.values_list("pk", flat=True))
     assert provider_ids.isdisjoint(sent[COLLECTION.queue])
-    morning.cycle(WINDOW[3] + TICK)
-    sent = morning.cycle(WINDOW[3] + MINUTE)
+    morning.cycle(REFERENCE + 15 * MINUTE + TICK)
+    sent = morning.cycle(REFERENCE + 16 * MINUTE)
     assert provider_ids.issubset(sent[COLLECTION.queue])
     later = REFERENCE + 70 * MINUTE
     sent = morning.cycle(later + TICK)
@@ -836,7 +836,7 @@ def test_operator_replays_catch_up_inputs_and_groups_issues_under_the_morning(
         REFERENCE.isoformat(),
         slot.isoformat(),
     }
-    assert len(slots[0]["checks"]) == 6
+    assert len(slots[0]["checks"]) == len(WINDOW) + 2
 
 
 def test_an_old_morning_cannot_resume_after_local_midnight(morning: Morning) -> None:

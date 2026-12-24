@@ -7,9 +7,8 @@ from django.db.models import Q
 from pyracast.forecasts.timing import update_start
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import morning_day_over
-from pyracast.method_forecasts.checking import last_look, run_awaited
 from pyracast.method_forecasts.issued_days import forward_identity
-from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.method_forecasts.slots import WAITING, plant_morning_to_open
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -17,12 +16,7 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
-from pyracast.notifications.send_window import (
-    is_late,
-    last_safe_dispatch_at,
-    may_wait,
-    wait_cutoff,
-)
+from pyracast.notifications.send_window import last_safe_dispatch_at, may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
 from pyracast.plants.method_outlook import has_settled_forecast, provisional_record_days
@@ -140,27 +134,16 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
         return True
     if job.status not in WAITING:
         return False
-    if _next_look_can_help(job, delivery, plant_id, now):
-        return _due_in_time(job, delivery)
-    return job.available_at <= now
-
-
-def _next_look_can_help(
-    job: MethodSlotJob, delivery: NotificationDelivery, plant_id: int, now: datetime
-) -> bool:
-    """A look finds late weather and repeats a failed calculation. It lengthens no record, and an
-    update or a late email has no time to wait for a better forecast than the one there is."""
-    tomorrow = slot_days(delivery)[1]
-    runs = last_look(job)
-    awaited = runs is not None and run_awaited(runs, job.slot_at, tomorrow)
-    published = days_on_page(delivery, plant_id, now).get(tomorrow)
-    if (
+    published = days_on_page(delivery, plant_id, now).get(slot_days(delivery)[1])
+    issued_this_morning = (
         published is not None
         and published.issue is not None
-        and published.issue.reference_at == job.slot_at
-    ):
-        return awaited and not delivery.is_update and not is_late(delivery)
-    return awaited or runs is None or bool(job.last_error)
+        and published.issue.reference_at == reference
+    )
+    # The checks after the window look for late weather, which the day's email never waits for.
+    if not issued_this_morning and (delivery.is_update or job.phase == SlotPhase.WINDOW):
+        return _due_in_time(job, delivery)
+    return job.available_at <= now
 
 
 def _due_in_time(job: MethodSlotJob, delivery: NotificationDelivery) -> bool:

@@ -38,7 +38,7 @@ from pyracast.openmeteo.satellite import (
 )
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.plants.models import Plant, active_plant
-from pyracast.update_clock import catch_up_checks, morning_of
+from pyracast.update_clock import catch_up_checks, morning_of, window_checks
 
 from .gate import DAY
 from .stop_light import LATE_LIGHT
@@ -49,8 +49,8 @@ from .weather_requests import DatabaseExchangeMeter, morning_forecast_active
 logger = logging.getLogger(__name__)
 ACCESS_PROBE = "access_probe"
 PACE = timedelta(hours=1)
-# Two, because an unanswered request would otherwise cost the morning mail its newest weather.
-BEFORE_LAST_CHECK = (timedelta(minutes=15), timedelta(minutes=5))
+# Two, because an unanswered request would otherwise cost the forecast its newest weather.
+BEFORE_CHECK = (timedelta(minutes=15), timedelta(minutes=5))
 # The receipts of satellite requests keep no times that could show when the last probe went.
 SATELLITES_ASKED = Deferrals(PACE)
 
@@ -71,8 +71,12 @@ def _access_due(service: WeatherService, now: datetime) -> bool:
     sent = WeatherReceipt.objects.filter(
         service=service, purpose=ACCESS_PROBE, billed_weight__gt=0, armed_at__gt=now - PACE
     ).aggregate(at=Max("armed_at"))["at"]
-    last_check = catch_up_checks(morning_of(now))[0]
-    return sent is None or any(sent < last_check - ahead <= now for ahead in BEFORE_LAST_CHECK)
+    morning = morning_of(now + BEFORE_CHECK[0])
+    # The one that issues the forecast of the daily email, and the first for late weather.
+    checks = (window_checks(morning)[-1], catch_up_checks(morning)[0])
+    return sent is None or any(
+        sent < check - ahead <= now for check in checks for ahead in BEFORE_CHECK
+    )
 
 
 def _satellites_due(_service: WeatherService, now: datetime) -> bool:

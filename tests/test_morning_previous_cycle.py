@@ -84,12 +84,12 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     setup_morning(morning)
 
     def answer(request: httpx.Request) -> httpx.Response:
-        if is_gate(request, ICON) and morning.now < CATCH_UP[7]:
+        if is_gate(request, ICON) and morning.now < CATCH_UP[0]:
             return empty_answer(request)
         return weather(request)
 
     morning.transport(answer)
-    assert window(morning) == [4, 1, 1, 2]
+    assert window(morning) == [4, 1, 2]
     assert is_gate(morning.received[-2], ICON)
     assert is_previous(morning.received[-1])
     final = morning.checks().get(check_at=WINDOW[-1])
@@ -133,9 +133,9 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
             if target["member"] == ICON and target["day"] == AFTER.isoformat()
         ] == [PREVIOUS.isoformat()]
 
-    send = REFERENCE + timedelta(minutes=77)
+    send = REFERENCE + timedelta(minutes=20)
     morning.cycle(send)
-    delivery = NotificationDelivery.objects.get(scheduled_for=REFERENCE + timedelta(minutes=50))
+    delivery = NotificationDelivery.objects.get(scheduled_for=send)
     assert process_notification(delivery.pk, send)
     delivery.refresh_from_db()
     issue = morning.rows().get(target_date=TOMORROW, slot_at=REFERENCE)
@@ -167,11 +167,11 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     planned_before_catch_up = set(deliveries.values_list("pk", "scheduled_for"))
 
     morning.monkeypatch.setattr(fetching, "REQUEST_PREVIOUS", True)
-    morning.cycle(CATCH_UP[7] + TICK)
-    assert len(morning.received) == 10
+    morning.cycle(CATCH_UP[0] + TICK)
+    assert len(morning.received) == 8
     assert sum(map(is_previous, morning.received)) == 1
     assert is_gate(morning.received[-1], ICON)
-    recovered = morning.rows().filter(slot_at=CATCH_UP[7])
+    recovered = morning.rows().filter(slot_at=CATCH_UP[0])
     assert [
         (row.target_date, row.inputs["target_runs"][ICON]["initialised_at"]) for row in recovered
     ] == [(day, GATE_ICON.isoformat()) for day in DAYS]
@@ -195,10 +195,10 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     )
     summary = json.loads(output.getvalue())
     icon = summary["members"][ICON.value]
-    assert icon["gate"]["requests"] == {"count": 6, "of_checks": 6}
+    assert icon["gate"]["requests"] == {"count": 4, "of_checks": 4}
     assert icon["previous"]["requests"] == {"count": 1, "of_checks": 1}
     for horizon in ("today", "tomorrow", "day_after"):
-        assert icon["gate"]["horizons"][horizon]["complete_at"]["07:25"] == 1
+        assert icon["gate"]["horizons"][horizon]["complete_at"]["06:25"] == 1
     assert summary["rungs"]["today"][ICON]["held_older"] == 1
     assert summary["rungs"]["tomorrow"][ICON]["held_older"] == 1
     assert summary["rungs"]["day_after"][ICON]["previous_cycle"] == 1
@@ -243,7 +243,7 @@ def test_gate_requests_finish_before_the_previous_cycle(
         "deliver_morning_opportunity",
         partial(morning_opportunities.deliver_morning_opportunity, monotonic=lambda: elapsed),
     )
-    assert window(morning) == [4, 2, 2, 3 if requested else 2]
+    assert window(morning) == [4, 2, 3 if requested else 2]
     last = morning.received[-(3 if requested else 2) :]
     assert is_gate(last[0], ICON)
     assert is_gate(last[1], GFS)
@@ -283,7 +283,7 @@ def test_previous_cycle_outcomes_do_not_retire_the_gate(
         return weather(request)
 
     morning.transport(answer)
-    assert window(morning) == [4, 1, 1, 1 if held else 2]
+    assert window(morning) == [4, 1, 1 if held else 2]
     previous = previous_record(morning)
     assert (previous["outcome"], previous["requested"]) == (outcome, not held)
     rows = morning.rows()
@@ -321,7 +321,7 @@ def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: M
         return weather(request)
 
     morning.transport(answer)
-    assert window(morning) == [4, 1, 1, 1]
+    assert window(morning) == [4, 1, 1]
     previous = previous_record(morning)
     assert (previous["outcome"], previous["requested"]) == ("key_refused", False)
     assert morning.job().status == "succeeded"
@@ -341,7 +341,7 @@ def test_failure_of_the_previous_cycle_stops_requests_under_the_ordinary_policy(
         return weather(request)
 
     morning.transport(answer)
-    assert window(morning) == [4, 1, 1, 2]
+    assert window(morning) == [4, 1, 2]
     assert is_previous(morning.received[-1])
     record = previous_record(morning)
     assert (record["outcome"], record["requested"]) == (outcome, True)
@@ -403,7 +403,7 @@ def test_a_held_only_catch_up_remembers_the_gate_miss_after_observing_the_previo
     morning.transport(
         lambda request: empty_answer(request) if is_gate(request, ICON) else weather(request)
     )
-    assert window(morning) == [4, 1, 1, 2]
+    assert window(morning) == [4, 1, 2]
     assert previous_record(morning)["outcome"] == "complete"
 
     def unavailable() -> None:

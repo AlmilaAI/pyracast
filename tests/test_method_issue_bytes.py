@@ -115,7 +115,7 @@ def test_morning_issues_and_the_email_match_the_record(morning: Morning) -> None
         pk: rank
         for rank, pk in enumerate(HostedRun.objects.order_by("pk").values_list("pk", flat=True), 1)
     }
-    when = REFERENCE + 50 * MINUTE
+    when = REFERENCE + 20 * MINUTE
     morning.cycle(when)
     record = {
         "issues": [issue_figures(row, weather_ranks) for row in rows],
@@ -138,7 +138,7 @@ def test_morning_mail_omits_assumed_state_and_outage_prompt_for_whole_plant(
     morning.hold_previous()
     fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK)
-    when = REFERENCE + 50 * MINUTE
+    when = REFERENCE + 20 * MINUTE
     morning.cycle(when)
     delivery = NotificationDelivery.objects.get(
         schedule__region_id=morning.system.region.pk, scheduled_for=when
@@ -203,7 +203,7 @@ def _crossing_result(settings: LazySettings, order: str) -> dict[str, Any]:
         rows = list(scene.rows())
         assert len(rows) == 3
         assert all(row.status == "issued" for row in rows)
-        when = REFERENCE + 50 * MINUTE
+        when = REFERENCE + 20 * MINUTE
         scene.cycle(when)
         message = sent_message(when, scene.system.region.pk)
         assert len(scene.received) == 5
@@ -251,7 +251,7 @@ def test_each_prepared_day_names_its_issue_and_no_value_the_mail_leaves_out(
     fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK, deliver=False)
     deliver_method_issue(morning.job().pk)
-    when = REFERENCE + 50 * MINUTE
+    when = REFERENCE + 20 * MINUTE
     morning.cycle(when)
     sent_message(when, morning.system.region.pk)
     delivery = NotificationDelivery.objects.get(

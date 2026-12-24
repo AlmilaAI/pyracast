@@ -2112,7 +2112,7 @@
           "recipient_limit": 5,
           "recipient_limit_exceeded": false,
           "revision": 1,
-          "send_time": "09:30",
+          "send_time": "09:00",
           "state": "sending",
           "workspace_member_count": 1
         }
@@ -2158,7 +2158,7 @@
           "recipient_limit": 5,
           "recipient_limit_exceeded": false,
           "revision": 1,
-          "send_time": "09:30",
+          "send_time": "09:00",
           "state": "waiting_for_approval",
           "workspace_member_count": 1
         }
@@ -4374,7 +4374,7 @@
           "recipient_limit": 5,
           "recipient_limit_exceeded": false,
           "revision": 1,
-          "send_time": "09:30",
+          "send_time": "09:00",
           "state": "sending",
           "workspace_member_count": 1
         }
@@ -4393,7 +4393,7 @@
           "recipient_limit": 5,
           "recipient_limit_exceeded": false,
           "revision": 1,
-          "send_time": "09:30",
+          "send_time": "09:00",
           "state": "waiting_for_approval",
           "workspace_member_count": 1
         }

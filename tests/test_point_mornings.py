@@ -150,9 +150,9 @@ def test_day_after_gap_gets_one_evening_run_at_the_end_of_the_window(
         before = len(received)
         dispatch(now)
         counts.append(len(received) - before)
-    assert counts == [4, 1, 1, 2]
-    assert [i for i, r in enumerate(received) if is_previous(r)] == [7]
-    assert all(is_gate(r, ICON) for r in received[4:7])
+    assert counts == [4, 1, 2]
+    assert [i for i, r in enumerate(received) if is_previous(r)] == [6]
+    assert all(is_gate(r, ICON) for r in received[4:6])
     assert HostedRun.objects.filter(model=ICON, run_time=GATE_ICON - 360 * MINUTE).exists()
     assert list(MethodIssue.objects.values_list("status", flat=True)) == [
         MethodIssueStatus.SHORT_METER_HISTORY
@@ -295,9 +295,9 @@ def test_morning_outage_budget_belongs_to_the_point(
     for check in (*WINDOW, *CATCH_UP):
         now = check + TICK
         dispatch(now)
-    assert len(received) == 61
+    assert len(received) == 37
     assert sum(map(is_previous, received)) == 1
-    assert WeatherPurchaseAttempt.objects.filter(buyer="morning").count() == 61
+    assert WeatherPurchaseAttempt.objects.filter(buyer="morning").count() == 37
 
 
 @pytest.mark.usefixtures("paid_road_only")
