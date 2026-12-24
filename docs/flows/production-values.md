@@ -54,8 +54,9 @@
   shift that a one-sided roof could cause only warns.
 - Each day uses dated capacity (zero export ceiling stops export imports). For panels, night readings
   and daytime negatives within 0.5% of ceiling become zero.
-- Readings that `reading_checks.py` faults (for panels above 110% of the ceiling or lone spikes; frozen
-  daylight values) are refused, never masking a meter. A value held below 0.5% of AC capacity is a
+- Readings that `reading_checks.py` faults are refused, never masking a meter: frozen daylight values;
+  for panels alone power above 110% of the ceiling and lone spikes; with a battery or another source only
+  power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR`. A value held below 0.5% of AC capacity is a
   standing plant unless it spans a night.
   `check_stored_readings` counts earlier uploads; `--apply` marks them.
 - Confirmation names the review version. Each day group rechecks configuration, code run, capacity
@@ -76,4 +77,4 @@
   Production cells keep the storage scale and show `hourly_decimals`; files upload back unchanged.
   Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
-- Omit provenance, internal ids and Solcast data.
+- Omit provenance and internal ids.

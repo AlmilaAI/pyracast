@@ -30,10 +30,11 @@ from pyracast.accounts.models import (
 from pyracast.accounts.operations import reassign_workspace_admin, register_account
 from pyracast.accounts.retention import purge_closed_invitations
 from pyracast.accounts.session_tag import TAG
-from pyracast.connections.operations import create_account
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
-from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.approval import ReviewDecision, decide_review
+from pyracast.plants.capacity import Values
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditEvent, Region, RegionStatus, purge_due_of
 from pyracast.regions.operations import (
     approve_location_change,
@@ -48,7 +49,7 @@ from pyracast.regions.workspaces import (
 from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import submit
 from tests.support.company_registration import AUTH, DETAILS, PASSWORD, signup
-from tests.support.domain import NOW, FakeAdapter, seed_binding
+from tests.support.domain import NOW, plant_today
 from tests.support.support_visits import changes, editing_on, operator_in_visit, support_headers
 from tests.support.workspaces import invitation_token, signed_in, verified_account
 
@@ -122,26 +123,18 @@ def _approve_location(
     name: str = "Approved Plant",
     latitude: float = 37.5,
     longitude: float = 30.5,
-    site_id: str = "site-1",
 ) -> Region:
-    account = create_account(
-        admin,
-        provider="fixture",
-        external_account_id=f"acct-{tenant.pk}-{site_id}",
-        api_key="",
-    )
     region = submit_region(
         Member(owner), tenant.pk, name=name, latitude=latitude, longitude=longitude
     )
-    binding = seed_binding(
-        admin,
+    create_plant(
+        Member(owner),
+        tenant.pk,
         region.pk,
-        provider_account_id=account.pk,
-        site_id=site_id,
-        capacity_kw=1000.0,
+        PlantParameters(name=name, production_start=plant_today()),
+        Values(10, 10),
     )
-    validate_binding(admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(admin, region.pk, binding.pk, NOW, verified_market_code=False)
+    approve_region(admin, region.pk, NOW, verified_market_code=False)
     region.refresh_from_db()
     assert region.status == RegionStatus.APPROVED
     return region
@@ -310,7 +303,7 @@ def test_guard_tracks_location_lifecycle_transitions(case: str) -> None:
     approved_response = _post_tenant(client, "Approved Workspace")
     assert approved_response.status_code == 201
     workspace = Tenant.objects.get(pk=approved_response.json()["id"])
-    region = _approve_location(user, admin, workspace, name="Main Site", site_id="site-main")
+    region = _approve_location(user, admin, workspace, name="Main Site")
 
     if case == "bin_and_restore":
         trash.trash_region(Member(user), workspace.pk, region.pk)
@@ -366,7 +359,6 @@ def test_guard_tracks_location_lifecycle_transitions(case: str) -> None:
             name="Backup Site",
             latitude=38.2,
             longitude=31.2,
-            site_id="site-backup",
         )
         trash.trash_region(Member(user), workspace.pk, region.pk)
         allowed = _post_tenant(client, "Still Allowed")

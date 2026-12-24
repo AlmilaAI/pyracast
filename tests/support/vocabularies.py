@@ -29,14 +29,12 @@ from pyracast.change_requests.models import ChangeRequest, IncidentChange, Produ
 from pyracast.change_requests.operations import submit_incident, submit_production
 from pyracast.change_requests.serializers import IncidentRequestInput
 from pyracast.connections.models import ProviderAccount, SiteBinding
-from pyracast.connections.operations import create_account
 from pyracast.forecasts.models import (
     CollectionJob,
     DispatcherStatus,
     ForecastSnapshot,
     RequestAttempt,
 )
-from pyracast.forecasts.quota import reserve_account_request
 from pyracast.incidents.api import IncidentInput, StillOpenInput
 from pyracast.incidents.detection_state import (
     OutageDetectionScan,
@@ -153,26 +151,26 @@ from pyracast.plants.production_changes import (
 )
 from pyracast.plants.serializers import PlantInput, ProductionChangeRow
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
-from pyracast.regions.operations import configure_binding
 from tests.support.change_request_boundaries import (
     incident_request,
     incident_values,
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, make_system, plant_today, provider_key, with_provider_site
+from tests.support.domain import NOW, make_system, plant_today
 from tests.support.epias_api import archive_source
 from tests.support.incidents import incident
 from tests.support.metering import connected
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll
 from tests.support.notifications import chosen, configured, member_set, ready
-from tests.support.plant_operations import (
-    make_plant,
-    make_provider_plant,
+from tests.support.plant_operations import make_plant
+from tests.support.production_files import enter_observations
+from tests.support.provider_rows import (
+    make_plant_with_provider_rows,
     saved_actuals,
     snapshot_for,
+    with_provider_rows,
 )
-from tests.support.production_files import enter_observations
 
 OUTSIDE = "xx"
 COVERED_APPS = (
@@ -339,17 +337,11 @@ def _audit_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _account(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return create_account(
-        User.objects.create(username="platform", is_superuser=True, is_staff=True),
-        provider="solcast",
-        external_account_id="vocabulary",
-        api_key=provider_key(),
-        authorization_reference="contract",
-    )
+    return with_provider_rows(make_system()).account
 
 
 def _binding(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return with_provider_site(make_system()).binding
+    return with_provider_rows(make_system()).binding
 
 
 def _production_request(monkeypatch: pytest.MonkeyPatch) -> ChangeRequest:
@@ -365,12 +357,12 @@ def _incident_change(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _dispatcher_status(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return DispatcherStatus.objects.create(phase="collection", attempted_at=NOW)
+    return DispatcherStatus.objects.create(phase="method", attempted_at=NOW)
 
 
 def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return CollectionJob.objects.create(
-        binding=with_provider_site(make_system()).binding,
+        binding=with_provider_rows(make_system()).binding,
         scheduled_for=NOW,
         target_date=NOW.date(),
         available_at=NOW,
@@ -378,7 +370,7 @@ def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _request_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system = with_provider_site(make_system())
+    system = with_provider_rows(make_system())
     return RequestAttempt.objects.create(
         provider_account=system.account,
         binding=system.binding,
@@ -389,7 +381,7 @@ def _request_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _forecast_snapshot(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return snapshot_for(with_provider_site(make_system()), NOW.date())
+    return snapshot_for(with_provider_rows(make_system()), NOW.date())
 
 
 def _feed(monkeypatch: pytest.MonkeyPatch) -> MeterCollection:
@@ -774,7 +766,7 @@ def _observation(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     return CalibrationRun.objects.create(
         plant=plant,
         configuration=PlantConfiguration.objects.get(plant=plant),
@@ -1399,29 +1391,6 @@ STORED_VOCABULARIES = (
 )
 
 
-def _create_account(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
-    administrator = User.objects.create(username="platform", is_superuser=True, is_staff=True)
-    return lambda provider: create_account(
-        administrator,
-        provider=provider,
-        external_account_id="vocabulary",
-        authorization_reference="contract",
-    )
-
-
-def _configure_binding(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
-    system = with_provider_site(make_system())
-    return lambda basis: configure_binding(
-        system.admin,
-        system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="other-site",
-        capacity_kw=2,
-        power_basis=basis,
-        capacity_semantics_verified=True,
-    )
-
-
 def _review_decision(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
     system = make_system()
     return lambda decision: decide_review(
@@ -1512,7 +1481,7 @@ def _mounting_type(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
 
 
 def _import_observation(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     configuration = plant.current_configuration_id
     assert configuration is not None
     end = NOW - timedelta(days=1)
@@ -1583,11 +1552,6 @@ def _configure_reminders(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obj
     )
 
 
-def _reserve_request(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
-    account = with_provider_site(make_system()).account
-    return lambda purpose: reserve_account_request(account, NOW, purpose=cast(Any, purpose))
-
-
 PLANT_DATA: dict[str, object] = {
     "name": "Plant",
     "dc_capacity_mw": 1,
@@ -1604,30 +1568,6 @@ OBSERVATION_DATA: dict[str, object] = {
 }
 
 INPUT_VOCABULARIES = (
-    InputVocabulary(
-        "provider",
-        None,
-        {"provider": "solcast", "external_account_id": "account", "api_key": "key"},
-        "provider",
-        _create_account,
-        accepted="fixture",
-        error="Invalid provider account identity.",
-    ),
-    InputVocabulary(
-        "power_basis",
-        None,
-        {
-            "provider_account_id": 1,
-            "site_id": "site",
-            "capacity_kw": 1,
-            "capacity_semantics_verified": True,
-            "installation_date": "2026-01-01",
-        },
-        "power_basis",
-        _configure_binding,
-        accepted="dc",
-        error="An AC or DC power basis is required.",
-    ),
     InputVocabulary(
         "review_decision",
         None,
@@ -1764,16 +1704,6 @@ INPUT_VOCABULARIES = (
         _configure_reminders,
         accepted="tr",
         error="A supported reminder language is required.",
-    ),
-    InputVocabulary(
-        "request_purpose",
-        None,
-        {},
-        "purpose",
-        _reserve_request,
-        accepted="validation",
-        error="Unknown request purpose.",
-        rejected=(OUTSIDE, "operator"),
     ),
 )
 

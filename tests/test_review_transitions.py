@@ -2,21 +2,15 @@ import itertools
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
-from queue import Queue
 
 import pytest
-from allauth.account.models import EmailAddress
 from django.core.exceptions import ValidationError
 from django.db import connection, connections, transaction
 from django.db.models import Field
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import OutboundMail
-from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBinding
-from pyracast.errors import ConflictError, ErrorCode
-from pyracast.forecasts.models import CollectionJob
-from pyracast.forecasts.validation import validate_binding
+from pyracast.errors import ConflictError
 from pyracast.method_forecasts.capacity_save import UNSET, revise_plant_declaration, save_capacity
 from pyracast.plants.approval import (
     DECLARED_FIELDS,
@@ -33,7 +27,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatu
 from pyracast.regions.review import TRANSITIONS, set_review_status
 from tests.support.admin_setup import review_snapshot, submitted_plant
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
+from tests.support.domain import NOW, make_system
 from tests.support.method_issues import capacity_of
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -49,7 +43,7 @@ ALLOWED = {
     (S.SUSPENDED, S.PENDING),
     (S.REJECTED, S.PENDING),
 }
-KEEP_BINDING = {S.APPROVED, S.SUSPENDED}
+KEEPS_APPROVAL = {S.APPROVED, S.SUSPENDED}
 CHANGED_VALUES: dict[str, object] = {
     "measurement_basis": "ac_generation",
     "production_start": date(2025, 10, 23),
@@ -65,26 +59,24 @@ def test_a_review_status_moves_only_along_the_transition_table(
     source: RegionStatus, target: RegionStatus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = with_provider_site(make_system())
+    system = make_system()
     Region.objects.filter(pk=system.region.pk).update(
         status=source,
-        approved_binding=system.binding if source in KEEP_BINDING else None,
-        approved_revision=1 if source in KEEP_BINDING else None,
-        approved_at=NOW if source in KEEP_BINDING else None,
+        approved_revision=1 if source in KEEPS_APPROVAL else None,
+        approved_at=NOW if source in KEEPS_APPROVAL else None,
     )
     region = Region.objects.get(pk=system.region.pk)
 
     if (source, target) in ALLOWED:
-        set_review_status(region, target, binding=system.binding)
+        set_review_status(region, target)
         region.refresh_from_db()
         assert region.status == target
-        assert (region.approved_binding_id is not None) == (target in KEEP_BINDING)
         assert (region.approved_revision, region.approved_at) == (
-            (1, NOW) if target in KEEP_BINDING else (None, None)
+            (1, NOW) if target in KEEPS_APPROVAL else (None, None)
         )
     else:
         with pytest.raises(ConflictError):
-            set_review_status(region, target, binding=system.binding)
+            set_review_status(region, target)
         assert Region.objects.get(pk=region.pk).status == source
 
 
@@ -181,21 +173,13 @@ def test_a_decision_to_the_current_status_writes_no_second_audit_row() -> None:
 
 
 def test_a_repeated_approval_reports_that_nothing_changed() -> None:
-    system = with_provider_site(make_system())
+    system = make_system()
     submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
 
-    first = approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
-    second = approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    first = approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
+    second = approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
 
-    assert (first.changed, second.changed) == (True, False)
-    assert first.job is not None
-    assert second.job is not None
-    assert first.job.pk == second.job.pk
+    assert (first, second) == (True, False)
 
 
 def test_a_rejected_plant_is_not_approved_by_a_program_caller() -> None:
@@ -204,7 +188,7 @@ def test_a_rejected_plant_is_not_approved_by_a_program_caller() -> None:
     decide_review(system.admin, system.region.pk, ReviewDecision.REJECT, reason=REASON)
 
     with pytest.raises(ConflictError):
-        approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+        approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
 
     assert Region.objects.get(pk=system.region.pk).status == S.REJECTED
 
@@ -236,7 +220,6 @@ def test_an_edit_committed_while_approval_waits_for_the_plant_lock_refuses_the_a
             return approve_region(
                 system.admin,
                 system.region.pk,
-                None,
                 NOW,
                 seen=seen,
                 verified_market_code=False,
@@ -277,65 +260,6 @@ def _blocked(pid: int) -> bool:
     return bool(row and row[0])
 
 
-def test_approval_observes_a_validation_refusal_committed_while_it_waits() -> None:
-    system = with_provider_site(make_system())
-    system.member.email = "admin@example.com"
-    system.member.save(update_fields=("email",))
-    EmailAddress.objects.create(
-        user=system.member, email=system.member.email, primary=True, verified=True
-    )
-    submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    seen = review_snapshot(system.region.pk)
-    worker_pid: Queue[int] = Queue()
-    before_audit = AuditEvent.objects.count()
-
-    def approve() -> None:
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_backend_pid()")
-                row = cursor.fetchone()
-                assert row is not None
-                worker_pid.put(int(row[0]))
-            approve_region(
-                system.admin,
-                system.region.pk,
-                system.binding.pk,
-                NOW,
-                seen=seen,
-                verified_market_code=False,
-            )
-        finally:
-            connections.close_all()
-
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        with transaction.atomic():
-            ProviderAccount.objects.select_for_update().get(pk=system.account.pk)
-            SiteBinding.objects.filter(pk=system.binding.pk).update(health=BindingHealth.ERROR)
-            outcome = executor.submit(approve)
-            pid = worker_pid.get(timeout=10)
-            deadline = time.monotonic() + 10
-            with connection.cursor() as cursor:
-                while True:
-                    cursor.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid])
-                    waiting = cursor.fetchone()
-                    if waiting and waiting[0]:
-                        break
-                    assert time.monotonic() < deadline, "Approval never waited for the account lock"
-
-        with pytest.raises(ConflictError) as refusal:
-            outcome.result(timeout=10)
-
-    assert refusal.value.code == ErrorCode.CONFLICT
-    assert refusal.value.messages == [
-        "The last validation failed. Validate the connection again before approval."
-    ]
-    assert Region.objects.get(pk=system.region.pk).status == S.PENDING
-    assert not CollectionJob.objects.exists()
-    assert AuditEvent.objects.count() == before_audit
-    assert not OutboundMail.objects.exists()
-
-
 def test_a_snapshot_names_the_status_and_declaration_it_saw() -> None:
     system = make_system()
     submitted_plant(system)
@@ -373,7 +297,7 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
     from django.test import Client
 
     from pyracast.plants.approval import DECLARATION_CHANGED
-    from tests.support.domain import plant_today
+    from tests.support.domain import make_system, plant_today
 
     system = make_system()
     plant = submitted_plant(system)
@@ -438,7 +362,6 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
             approve_region(
                 system.admin,
                 system.region.pk,
-                None,
                 NOW,
                 seen=seen,
                 verified_market_code=False,
@@ -463,7 +386,6 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
         approve_region(
             system.admin,
             system.region.pk,
-            None,
             NOW,
             seen=seen,
             verified_market_code=False,
@@ -516,12 +438,11 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
     approval = approve_region(
         system.admin,
         system.region.pk,
-        None,
         NOW,
         seen=mid_seen,
         verified_market_code=False,
     )
-    assert approval.changed is True
+    assert approval is True
 
 
 def test_concurrent_regime_edit_behind_region_lock_refuses_approval() -> None:
@@ -530,7 +451,7 @@ def test_concurrent_regime_edit_behind_region_lock_refuses_approval() -> None:
     from django.test import Client
 
     from pyracast.plants.approval import DECLARATION_CHANGED
-    from tests.support.domain import plant_today
+    from tests.support.domain import make_system, plant_today
 
     system = make_system()
     plant = submitted_plant(system)
@@ -561,7 +482,6 @@ def test_concurrent_regime_edit_behind_region_lock_refuses_approval() -> None:
             return approve_region(
                 system.admin,
                 system.region.pk,
-                None,
                 NOW,
                 seen=seen,
                 verified_market_code=False,

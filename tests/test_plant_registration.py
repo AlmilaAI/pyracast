@@ -274,7 +274,6 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
     approve_region(
         morning.system.admin,
         region.pk,
-        None,
         REFERENCE - HOUR,
         verified_market_code=False,
     )
@@ -708,7 +707,7 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
         checked_by=operator,
         checked_at=NOW,
     )
-    approve_region(operator, om_body["id"], None, NOW, verified_market_code=False)
+    approve_region(operator, om_body["id"], NOW, verified_market_code=False)
     report = delivery_health(NOW)
     assert report.counts["plants_not_forecast_yet"] >= 1
     listing = admin_client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"})

@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -257,9 +257,7 @@ def missing_forecast_step(plant: Plant, day: date, now: datetime) -> Step | None
     return Step(text, "", "") if text else None
 
 
-def _approved(region: Region, plant: Plant | None) -> tuple[StrPromise | str, tuple[Step, ...]]:
-    if plant is None:
-        return "", (_open_plant(region),)
+def _approved(region: Region, plant: Plant) -> tuple[StrPromise | str, tuple[Step, ...]]:
     schedule = ReminderSchedule.objects.filter(region=region, enabled=True).first()
     steps = _forecast_steps(region, plant_forecast_reasons(plant))
     if schedule is None or not effective_recipients(schedule):
@@ -287,7 +285,7 @@ def _review(mail: OutboundMail) -> EventMessage | None:
         return None
     match status:
         case RegionStatus.APPROVED:
-            sentence, steps = _approved(region, mail.plant)
+            sentence, steps = _approved(region, cast(Plant, mail.plant))
         case RegionStatus.REJECTED:
             sentence, steps = "", (_step(region, CORRECT_DETAILS),)
         case _:

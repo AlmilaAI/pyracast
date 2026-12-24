@@ -11,7 +11,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone, translation
 
-from pyracast.forecasts.management.commands import fixture_demo
+from pyracast.plants.management.commands import fixture_demo
 from pyracast.plants.models import CapacityOrigin, Plant, PlantCapacity, PlantCapacityRow
 from pyracast.regions.templatetags.capacity_format import capacity_number
 from tests.support.api import verified_admin

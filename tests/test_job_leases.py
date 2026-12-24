@@ -13,12 +13,7 @@ from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import OutboundMail
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LEASE
-from pyracast.connections.contracts import ProviderData
 from pyracast.epias import EpiasDay, EpiasPlant
-from pyracast.forecasts.jobs.claim import Failure, claim, retry
-from pyracast.forecasts.jobs.collect import persist_snapshot
-from pyracast.forecasts.jobs.ready import pending_job_ids
-from pyracast.forecasts.models import CollectionJob, CollectionJobError
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.jobs import claim_epias_job, pending_epias_ids
 from pyracast.metering.market_priority import METER, due_requirements
@@ -29,7 +24,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import lease_violations
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
@@ -61,39 +56,6 @@ def lease_of(rows: QuerySet[Any]) -> tuple[str, int, uuid.UUID | None]:
 def expires_one_lease_after(rows: QuerySet[Any], moment: datetime) -> bool:
     expires = rows.values_list("lease_expires_at", flat=True).get()
     return expires is not None and moment + LEASE <= expires < moment + LEASE + WAITED
-
-
-def test_two_workers_cannot_both_hold_one_collection_job() -> None:
-    with_provider_site(make_system(approved=True))
-    job = CollectionJob.objects.filter(pk=CollectionJob.objects.get().pk)
-
-    held, refused = behind_open_transaction(
-        lambda: claim(job.get().pk, NOW), lambda: claim(job.get().pk, NOW)
-    )
-
-    assert held is not None
-    assert refused is None
-    assert lease_of(job) == ("running", 1, held.token)
-    assert expires_one_lease_after(job, NOW)
-
-
-def test_an_interrupted_collection_job_is_reclaimed_and_its_first_owner_is_ignored() -> None:
-    with_provider_site(make_system(approved=True))
-    job = CollectionJob.objects.filter(pk=CollectionJob.objects.get().pk)
-    first = claim(job.get().pk, NOW)
-    assert first is not None
-
-    assert pending_job_ids(NOW + LEASE - SECOND) == []
-    assert pending_job_ids(EXPIRED) == [first.job_id]
-    second = claim(first.job_id, EXPIRED)
-
-    assert second is not None
-    assert second.token != first.token
-    assert persist_snapshot(first, ProviderData({}, ()), EXPIRED) is None
-    retry(first, EXPIRED, Failure(CollectionJobError.PROVIDER_FAILURE))
-    assert lease_of(job) == ("running", 2, second.token)
-    assert expires_one_lease_after(job, EXPIRED)
-    assert lease_violations()["forecasts_collectionjob"] == 0
 
 
 def epias_jobs(

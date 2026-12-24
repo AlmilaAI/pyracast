@@ -67,20 +67,14 @@ services:
       retries: 20
   api:
     logging: *local-logs
-    environment:
-      PYRACAST_FIXTURE_PROVIDER: "1"
   web:
     logging: *local-logs
   maintenance:
     logging: *local-logs
   worker:
     logging: *local-logs
-    environment:
-      PYRACAST_FIXTURE_PROVIDER: "1"
   background:
     logging: *local-logs
-    environment:
-      PYRACAST_FIXTURE_PROVIDER: "1"
   notifications:
     logging: *local-logs
   dispatcher:

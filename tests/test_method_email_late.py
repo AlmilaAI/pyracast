@@ -11,16 +11,14 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.background import clock as job_clock
-from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications import runtime as reminders
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.orchestration.dispatcher import phases
-from pyracast.orchestration.kinds import METHOD_ISSUE, REMINDER, register_actors
+from pyracast.orchestration.kinds import REMINDER, register_actors
 from pyracast.plants.models import Plant, PlantMethodFacts
-from tests.support.domain import with_provider_site
 from tests.support.method_email import issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import (
@@ -37,7 +35,6 @@ from tests.support.notifications import member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-EARLY = SLOT - timedelta(hours=1)
 MORNING = SLOT.replace(hour=5, minute=40)
 LAST_CHECK = SLOT.replace(hour=5, minute=50)
 SEND = SLOT.replace(hour=6, minute=0)
@@ -50,7 +47,6 @@ SAVED_FORECAST_LINE = "The forecast could not be updated."
 def morning_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
     monkeypatch.setattr(job_clock, "time", SimpleNamespace(monotonic=lambda: 0.0))
     system, plant = neutral_plant(monkeypatch)
-    with_provider_site(system)
     facts = enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch, weather)
@@ -81,13 +77,6 @@ def cycle(
         dispatch()
 
 
-def run_next_slot(broker: StubBroker) -> None:
-    queue = broker.queues[METHOD_ISSUE.queue]
-    for _ in range(queue.qsize()):
-        message = Message.decode(queue.get_nowait())
-        broker.get_actor(message.actor_name)(*message.args)
-
-
 def queued_reminder(broker: StubBroker, slot: datetime, now: datetime) -> NotificationDelivery:
     queue = broker.queues[REMINDER.queue]
     delivery_id = int(Message.decode(queue.get_nowait()).args[0])
@@ -96,53 +85,11 @@ def queued_reminder(broker: StubBroker, slot: datetime, now: datetime) -> Notifi
     return NotificationDelivery.objects.get(pk=delivery_id)
 
 
-@pytest.mark.parametrize("fault", ["disabled", "quota-one"])
-def test_the_email_sends_the_current_forecast_during_provider_faults(
-    morning_plant: Plant, monkeypatch: pytest.MonkeyPatch, fault: str
-) -> None:
-    plant = morning_plant
-    binding = plant.region.approved_binding
-    assert binding is not None
-    account = binding.provider_account
-    changes = {"enabled": False} if fault == "disabled" else {"daily_quota": 1}
-    type(account).objects.filter(pk=account.pk).update(**changes)
-    broker = StubBroker()
-    actors = register_actors(broker)
-    cycle(actors, monkeypatch, MORNING + DISPATCH_LAG)
-    assert MethodSlotJob.objects.filter(plant=plant, slot_at=MORNING).exists()
-    run_next_slot(broker)
-    cycle(actors, monkeypatch, SEND + DISPATCH_LAG)
-    delivery = queued_reminder(broker, SEND, SEND + DISPATCH_LAG)
-
-    assert (delivery.status, delivery.forecast_kind) == ("sent", "current")
-    assert delivery.method_issue is not None
-    assert (delivery.method_issue.slot_at, delivery.method_issue.target_date) == (
-        MORNING,
-        TOMORROW,
-    )
-    assert MethodSlotJob.objects.get(plant=plant, slot_at=MORNING).status == "succeeded"
-    (message,) = mail.outbox
-    assert SAVED_FORECAST_LINE not in message.body
-
-
 @pytest.mark.parametrize("result", ["succeeded", "failed"])
 def test_late_morning_email_waits_for_its_running_forecast_and_uses_the_outcome(
     morning_plant: Plant, monkeypatch: pytest.MonkeyPatch, result: str
 ) -> None:
     plant = morning_plant
-    binding = plant.region.approved_binding
-    assert binding is not None
-    account = binding.provider_account
-    if result == "succeeded":
-        type(account).objects.filter(pk=account.pk).update(daily_quota=1)
-    else:
-        CollectionJob.objects.create(
-            binding=binding,
-            scheduled_for=EARLY,
-            available_at=EARLY,
-            target_date=TOMORROW,
-            status="succeeded",
-        )
     broker = StubBroker()
     actors = register_actors(broker)
     job = pending_slot(plant, MORNING)

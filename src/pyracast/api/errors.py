@@ -4,7 +4,6 @@ import math
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, cast
 from uuid import uuid4
 
@@ -18,7 +17,7 @@ from django.core.exceptions import (
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
-from django.utils import timezone, translation
+from django.utils import translation
 from django.utils.cache import patch_cache_control
 from django.utils.translation import gettext
 from rest_framework import exceptions
@@ -28,7 +27,6 @@ from rest_framework.views import set_rollback
 
 from pyracast.accounts.audit import SecurityEvent, record_refusal
 from pyracast.accounts.language import request_language
-from pyracast.connections.contracts import ProviderError
 from pyracast.errors import (
     MESSAGES,
     ConflictError,
@@ -37,7 +35,6 @@ from pyracast.errors import (
     ForbiddenError,
     retryable_database_code,
 )
-from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 
 logger = logging.getLogger("pyracast.api")
 
@@ -169,23 +166,6 @@ def _domain(error: DomainError) -> ApiError:
     )
 
 
-def _seconds_until(moment: datetime) -> int:
-    return max(0, math.ceil((moment - timezone.now()).total_seconds()))
-
-
-def _provider(error: QuotaExceededError | ProviderError) -> ApiError:
-    if isinstance(error, RequestDeferredError):
-        if error.available_at is None:
-            return coded(ErrorCode.PROVIDER_AUTHENTICATION_FAILED, 503)
-        return coded(
-            ErrorCode.PROVIDER_THROTTLED, 429, retry_after=_seconds_until(error.available_at)
-        )
-    if isinstance(error, QuotaExceededError):
-        return coded(ErrorCode.QUOTA_EXHAUSTED, 429)
-    # 502 belongs to the gateway: it means the application is unreachable (maintenance).
-    return coded(ErrorCode.PROVIDER_UNAVAILABLE, 503)
-
-
 def _database(error: DatabaseError, request: HttpRequest | None, view: str) -> ApiError | None:
     code = retryable_database_code(error)
     if code == ErrorCode.REQUEST_TIMEOUT:
@@ -259,8 +239,6 @@ def _known(error: BaseException | None, request: HttpRequest | None, view: str) 
         return coded(ErrorCode.BAD_REQUEST, 400)
     if isinstance(error, exceptions.APIException):
         return _framework(error)
-    if isinstance(error, QuotaExceededError | ProviderError):
-        return _provider(error)
     if isinstance(error, DatabaseError):
         return _database(error, request, view)
     return None

@@ -73,7 +73,7 @@ from tests.support.official_schedule_jobs import (
     JobProvider,
     manual_mapping,
 )
-from tests.support.plant_operations import make_plant, make_provider_plant
+from tests.support.plant_operations import make_plant
 from tests.support.weather_loads import AS_OF, WeatherScenario
 from tests.support.weather_loads import weather as weather
 
@@ -412,24 +412,6 @@ def test_rollback_returns_both_the_workspace_and_plant_turn(weather: WeatherScen
     assert not ServiceCursor.objects.filter(scope="method:internal").exists()
 
 
-def test_ordinary_collections_displace_internal_claims(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.forecasts.jobs.claim import claim
-    from pyracast.forecasts.jobs.ready import pending_job_ids
-    from pyracast.forecasts.models import CollectionJob
-
-    internal = make_provider_plant(monkeypatch, label="private")
-    ordinary = make_provider_plant(monkeypatch, label="customer")
-    Tenant.objects.filter(pk=internal[0].tenant.pk).update(is_internal=True)
-    for system, _ in (internal, ordinary):
-        assert CollectionJob.objects.filter(binding=system.binding, scheduled_for=NOW).exists()
-    system, _ = internal
-    private = CollectionJob.objects.get(binding=system.binding, scheduled_for=NOW)
-    assert private.pk not in pending_job_ids(NOW)
-    assert not claim(private.pk, NOW)
-
-
 def test_a_security_code_displaces_internal_notices_and_reminders_at_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -534,7 +516,7 @@ def test_ready_weather_blocks_internal_background_work_only_when_allowed(
         is_internal=True,
         expected_revision=1,
     )
-    approve_region(weather.admin, internal.region_id, None, AS_OF, verified_market_code=False)
+    approve_region(weather.admin, internal.region_id, AS_OF, verified_market_code=False)
     internal.refresh_from_db()
     assert not WeatherFeed.objects.exists()
 

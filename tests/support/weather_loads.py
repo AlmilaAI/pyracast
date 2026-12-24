@@ -293,7 +293,7 @@ class WeatherScenario:
         if eic:
             propose_code(access, tenant.pk, region.pk, plant.pk, code=eic, from_creation=True)
         if approved:
-            approve_region(self.admin, region.pk, None, self.clock.now, verified_market_code=False)
+            approve_region(self.admin, region.pk, self.clock.now, verified_market_code=False)
             plant.refresh_from_db()
         return plant
 

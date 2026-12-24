@@ -771,7 +771,6 @@ def test_workspace_event_mails_drop_redundant_text_and_guide_approval_when_email
     approve_region(
         system.admin,
         system.region.pk,
-        None,
         timezone.now(),
         verified_market_code=False,
     )

@@ -157,6 +157,5 @@ def forecast(
             else daylight_energy_windows(
                 daylight, ((interval.start, interval.end) for interval in intervals)
             ),
-            unit="mwh",
         )
     return result
