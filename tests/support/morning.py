@@ -43,7 +43,7 @@ from pyracast.orchestration.kinds import (
     register_actors,
 )
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
-from pyracast.update_clock import catch_up_checks
+from pyracast.update_clock import catch_up_checks, window_checks
 from tests.support.domain import System
 from tests.support.hosted_weather import POINT, recorded_history
 from tests.support.method_issues import (
@@ -62,7 +62,7 @@ HOUR = timedelta(hours=1)
 MINUTE = timedelta(minutes=1)
 TICK = timedelta(seconds=5)
 REFERENCE = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
-WINDOW = tuple(REFERENCE + n * MINUTE for n in (0, 5, 10, 15))
+WINDOW = window_checks(REFERENCE)
 CATCH_UP = catch_up_checks(REFERENCE)
 TODAY, TOMORROW, AFTER = (REFERENCE.date() + n * DAY for n in range(3))
 DAYS = (TODAY, TOMORROW, AFTER)

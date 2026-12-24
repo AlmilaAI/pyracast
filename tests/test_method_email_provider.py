@@ -39,8 +39,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 EARLY = SLOT - timedelta(hours=1)
 MORNING = SLOT.replace(hour=5, minute=40)
-LAST_CHECK = SLOT.replace(minute=25)
-SEND = SLOT.replace(minute=30)
+LAST_CHECK = SLOT.replace(hour=5, minute=50)
+SEND = SLOT.replace(hour=6, minute=0)
 DISPATCH_LAG = timedelta(seconds=5)
 TOMORROW = SLOT.date() + timedelta(days=1)
 SAVED_FORECAST_LINE = "The forecast could not be updated."
@@ -146,12 +146,11 @@ def test_late_morning_email_waits_for_its_running_forecast_and_uses_the_outcome(
     broker = StubBroker()
     actors = register_actors(broker)
     job = pending_slot(plant, MORNING)
-    job.phase = "catch_up"
     job.available_at = LAST_CHECK
     job.status = "running"
     job.lease_token = uuid4()
-    job.lease_expires_at = SEND + timedelta(minutes=10)
-    job.save(update_fields=("phase", "available_at", "status", "lease_token", "lease_expires_at"))
+    job.lease_expires_at = SEND + timedelta(minutes=5)
+    job.save(update_fields=("available_at", "status", "lease_token", "lease_expires_at"))
     send_time = SEND + DISPATCH_LAG
     cycle(actors, monkeypatch, send_time)
     delivery = queued_reminder(broker, SEND, send_time)
@@ -163,11 +162,11 @@ def test_late_morning_email_waits_for_its_running_forecast_and_uses_the_outcome(
     )
     assert not mail.outbox
 
-    finished = SEND + timedelta(minutes=10, seconds=5)
+    finished = SEND + timedelta(minutes=5, seconds=5)
     monkeypatch.setattr(timezone, "now", lambda: finished)
     if result == "succeeded":
         facts = PlantMethodFacts.objects.get(plant=plant)
-        issue(facts, TOMORROW, LAST_CHECK, 60, reference=MORNING)
+        issue(facts, TOMORROW, MORNING, 60)
     MethodSlotJob.objects.filter(pk=job.pk).update(
         status=result, finished_at=finished, lease_token=None, lease_expires_at=None
     )
@@ -179,7 +178,7 @@ def test_late_morning_email_waits_for_its_running_forecast_and_uses_the_outcome(
     if result == "succeeded":
         assert delivery.forecast_kind == "current"
         assert (delivery.method_issue.slot_at, delivery.method_issue.target_date) == (
-            LAST_CHECK,
+            MORNING,
             TOMORROW,
         )
         assert SAVED_FORECAST_LINE not in message.body

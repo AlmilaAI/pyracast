@@ -5157,10 +5157,10 @@ msgid ""
 msgstr "Güncel sağlayıcı bağlantısı doğrulandı. Santral artık onaylanabilir."
 
 msgid ""
-"The daily email was due at 09:30, but none was planned. Look first at the "
+"The daily email was due at {time}, but none was planned. Look first at the "
 "dispatcher's log on the server."
 msgstr ""
-"Günlük e-postanın saati 09:30'du, ama e-posta planlanmadı. Önce sunucuda "
+"Günlük e-postanın saati {time} idi, ama e-posta planlanmadı. Önce sunucuda "
 "dispatcher kayıtlarına bakın."
 
 msgid ""

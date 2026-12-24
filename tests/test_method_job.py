@@ -390,15 +390,15 @@ def test_provider_unavailability_records_misses_then_computes_at_the_deadline(
         monkeypatch, lambda _: httpx.Response(503, headers={"Retry-After": "120"})
     )
     job = pending_slot(plant)
-    for index in range(4):
-        check = SLOT + timedelta(minutes=5 * index)
+    checks = window_checks(SLOT)
+    for index, check in enumerate(checks):
         monkeypatch.setattr(timezone, "now", lambda check=check: check)
         deliver_method_issue(job.pk)
         job.refresh_from_db()
         assert job.attempts == 0
         assert len(sent) == index + 1
-        if index < 3:
-            assert job.available_at == check + timedelta(minutes=5)
+        if check < checks[-1]:
+            assert job.available_at == checks[index + 1]
             assert not MethodIssue.objects.filter(plant=plant).exists()
             assert not inputs
     assert len(inputs) == 2
@@ -406,7 +406,7 @@ def test_provider_unavailability_records_misses_then_computes_at_the_deadline(
         list(MethodIssue.objects.values_list("status", "payloads"))
         == [("too_few_members", None)] * 3
     )
-    assert MethodCheck.objects.filter(job=job).count() == 4
+    assert MethodCheck.objects.filter(job=job).count() == len(checks)
 
 
 @pytest.mark.parametrize(

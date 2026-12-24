@@ -9,11 +9,11 @@ from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfigur
 from pyracast.update_clock import catch_up_checks, check_deadline, grid_passed, window_checks
 
 from .assemble import daylight_starts, horizons, hours_on, slot_day
-from .fetching import COMPLETE, LATE, SETTLED, RunCheck, RunOutcome, RunRecord
+from .fetching import COMPLETE, LATE, SETTLED, RunCheck, RunOutcome
 from .gate import DAY, gate_run
 from .inputs import WeatherSite
 from .issue import day_cutoff
-from .models import MethodCheck, MethodSlotJob, SlotPhase
+from .models import SlotPhase
 
 
 def next_check(checks: tuple[datetime, ...], now: datetime) -> datetime | None:
@@ -81,22 +81,6 @@ def meter_day_complete(site: WeatherSite) -> bool:
     )
     daylight = daylight_starts(site.plant.site, hours_on(yesterday, zone))
     return bool(daylight) and daylight <= {row.starts_at for row in rows}
-
-
-def last_look(job: MethodSlotJob) -> list[RunRecord] | None:
-    """The runs that the job's last finished check still looked for."""
-    checks = MethodCheck.objects.filter(job=job).order_by("-check_at")
-    return checks.values_list("runs", flat=True).first()
-
-
-def run_awaited(runs: Iterable[RunRecord], slot_at: datetime, day: date) -> bool:
-    gates = {(member.value, gate_run(member, slot_at).isoformat()) for member in Member}
-    return any(
-        run["day"] == day.isoformat()
-        and (run["member"], run["run"]) in gates
-        and run["outcome"] not in SETTLED
-        for run in runs
-    )
 
 
 def picked_gate(row: MethodIssue, member: Member, run: datetime) -> bool:

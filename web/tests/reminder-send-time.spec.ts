@@ -12,7 +12,7 @@ test.use({ locale: "en-US" });
 
 const labels = {
     en: {
-        line: "Every day around 09:30, at the latest 10:00; again if the forecast changes.",
+        line: "Every day at 09:00; again if the forecast changes.",
         email: "Forecast email",
         views: ["Forecast email", "Technical details", "Licence and sales"],
         enabled: "Send forecast email for this plant",
@@ -22,7 +22,7 @@ const labels = {
         on: "On",
     },
     tr: {
-        line: "Her gün 09:30 civarında, en geç 10:00'da; tahmin değişirse yeniden.",
+        line: "Her gün 09:00'da; tahmin değişirse yeniden.",
         email: "Tahmin e-postası",
         views: ["Tahmin e-postası", "Teknik bilgiler", "Lisans ve satış"],
         enabled: "Bu santral için tahmin e-postası gönder",

@@ -33,6 +33,7 @@ from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.provider_retry import next_provider_day
 from pyracast.regions.models import Region
+from pyracast.update_clock import window_checks
 from tests.support.budget_reference import reference_forecast_requests
 from tests.support.domain import (
     NOW,
@@ -131,7 +132,7 @@ def test_paired_actuals_can_collect_after_the_last_morning_check(
     system, plant = neutral_plant(monkeypatch)
     system = with_provider_site(system)
     enroll(system, plant, monkeypatch)
-    final_check = MORNING + timedelta(minutes=15)
+    final_check = window_checks(MORNING)[-1]
     method = MethodSlotJob.objects.create(
         plant=plant,
         slot_at=MORNING,

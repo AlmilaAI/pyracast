@@ -215,7 +215,7 @@ def test_live_tracker_morning_issue_email_and_shadow_stay_unchanged(
         for rank, pk in enumerate(HostedRun.objects.order_by("pk").values_list("pk", flat=True), 1)
     }
 
-    email_at = REFERENCE + 50 * MINUTE
+    email_at = REFERENCE + 20 * MINUTE
     morning.cycle(email_at)
     email = _sent_email(email_at, morning.system.region.pk)
 

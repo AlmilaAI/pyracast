@@ -87,7 +87,7 @@ def local(clock: str, *, day: int = 0) -> datetime:
 
 
 def due_line(language: str = "en") -> str:
-    return DUE[language].format("09:30")
+    return DUE[language].format("09:00")
 
 
 @dataclass
@@ -270,7 +270,7 @@ def test_a_reminder_missed_by_hours_is_sent_once_at_recovery_with_its_due_time(
     _, schedule = configured()
     recovery = local("12:30")
     if created == "before-the-outage":
-        (early,) = enqueue_due(local("09:30:05"))
+        (early,) = enqueue_due(local("09:00:05"))
         assert stored(early).status == "pending"
     with smtp_wire() as script:
         (delivery_id,) = enqueue_due(recovery)
@@ -295,8 +295,8 @@ def test_a_late_reminder_waits_once_to_a_fixed_deadline_and_sends_the_data_of_it
     job = morning_job(site, SlotStatus.PENDING)
     if first_handled == "deferred-on-time":
         delivery_id = reminder()
-        assert not process_notification(delivery_id, local("09:31"))
-        assert stored(delivery_id).available_at == local("09:31:30")
+        assert not process_notification(delivery_id, local("09:01"))
+        assert stored(delivery_id).available_at == local("09:01:30")
     else:
         delivery_id = reminder(local("11:00"))
     assert not process_notification(delivery_id, local("11:00"))
@@ -322,8 +322,8 @@ def test_a_late_reminder_waits_once_to_a_fixed_deadline_and_sends_the_data_of_it
     ("claimed", "issued", "late"),
     [
         pytest.param("11:00", "10:20", True, id="late"),
-        pytest.param("09:49", "09:48", False, id="composed-after-its-deadline"),
-        pytest.param("09:41", "09:38", False, id="composed-within-its-grace"),
+        pytest.param("09:09", "09:08", False, id="composed-after-its-deadline"),
+        pytest.param("09:04", "09:03", False, id="composed-within-its-grace"),
     ],
 )
 def test_a_reminder_composed_after_its_slot_uses_the_issue_published_by_then(
@@ -341,16 +341,16 @@ def test_a_reminder_composed_after_its_slot_uses_the_issue_published_by_then(
 def test_without_todays_issue_yesterdays_figure_is_never_labelled_current(site: Site) -> None:
     older = yesterdays(site)
     delivery_id = reminder()
-    assert process_notification(delivery_id, local("09:59"))
+    assert process_notification(delivery_id, local("09:09"))
     assert_sent(delivery_id, issue_id=older.pk, kind="saved_complete", late=False, stale=True)
 
 
 def test_a_retry_frozen_before_an_outage_is_recomposed_once_overdue(site: Site) -> None:
     older = yesterdays(site)
-    finish(morning_job(site, SlotStatus.PENDING), local("09:20"))
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
     delivery_id = reminder()
     with recording(reply=refuse):
-        assert not process_notification(delivery_id, local("09:30"))
+        assert not process_notification(delivery_id, local("09:00"))
     assert (stored(delivery_id).status, stored(delivery_id).method_issue_id) == ("retry", older.pk)
     fresh = todays(site, local("09:40"))
     with recording() as sent:
@@ -374,7 +374,7 @@ def test_a_refused_freeze_is_resent_within_its_window_and_recomposed_once_overdu
     site: Site,
 ) -> None:
     older = yesterdays(site)
-    finish(morning_job(site, SlotStatus.PENDING), local("09:20"))
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
     delivery_id = reminder()
     refused: list[str] = []
 
@@ -383,14 +383,14 @@ def test_a_refused_freeze_is_resent_within_its_window_and_recomposed_once_overdu
         refuse()
 
     with recording(reply=note_and_refuse):
-        assert not process_notification(delivery_id, local("09:30"))
+        assert not process_notification(delivery_id, local("09:00"))
         first = stored(delivery_id)
         assert (first.method_issue_id, first.forecast_kind) == (older.pk, "saved_complete")
         fresh = todays(site, local("10:20"))
-        assert not process_notification(delivery_id, local("09:49"))
+        assert not process_notification(delivery_id, local("09:09"))
     assert first.prepared_message is not None
     assert refused == [first.prepared_message["body"]] * 2
-    assert stored(delivery_id).prepared_at == local("09:30")
+    assert stored(delivery_id).prepared_at == local("09:00")
     with recording() as sent:
         assert process_notification(delivery_id, local("11:01"))
     (message,) = sent
@@ -403,12 +403,12 @@ def test_an_on_time_reminder_deferred_to_its_deadline_keeps_it(site: Site) -> No
     older = yesterdays(site)
     morning_job(site, SlotStatus.PENDING)
     delivery_id = reminder()
-    assert not process_notification(delivery_id, local("09:54:50"))
-    assert stored(delivery_id).available_at == local("09:55")
-    assert process_notification(delivery_id, local("09:59"))
+    assert not process_notification(delivery_id, local("09:05:50"))
+    assert stored(delivery_id).available_at == local("09:06")
+    assert process_notification(delivery_id, local("09:09"))
     assert_sent(delivery_id, issue_id=older.pk, kind="saved_complete", late=False, stale=True)
     delivery = stored(delivery_id)
-    assert (delivery.preparation_deadline, delivery.prepared_at) == (local("09:55"), local("09:59"))
+    assert (delivery.preparation_deadline, delivery.prepared_at) == (local("09:06"), local("09:09"))
 
 
 def test_an_outage_recorded_before_a_late_composition_is_in_its_figures(
@@ -511,10 +511,10 @@ def test_a_failed_recomposition_sends_the_plain_notice_with_its_due_time(
 ) -> None:
     ReminderSchedule.objects.filter(pk=site.schedule.pk).update(language=language)
     yesterdays(site)
-    finish(morning_job(site, SlotStatus.PENDING), local("09:20"))
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
     delivery_id = reminder()
     with recording(reply=refuse):
-        assert not process_notification(delivery_id, local("09:30"))
+        assert not process_notification(delivery_id, local("09:00"))
 
     def broken(*_: object) -> None:
         raise RuntimeError("The template could not be rendered.")
@@ -539,7 +539,7 @@ def test_a_retry_after_the_last_update_promises_no_other_email(
     site: Site, monkeypatch: pytest.MonkeyPatch, plain: bool
 ) -> None:
     earlier_forecast(site.facts)
-    finish(morning_job(site, SlotStatus.PENDING), local("09:20"))
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
     delivery_id = reminder(local("15:20"))
     with monkeypatch.context() as fault, recording(reply=refuse):
         if plain:
@@ -576,11 +576,11 @@ def test_a_late_reminder_with_one_day_missing_says_when_it_was_due(
 
 
 def test_at_its_slot_a_reminder_never_selects_a_figure_labelled_after_it(site: Site) -> None:
-    window = todays(site, local("09:15"))
-    todays(site, local("09:30:01"), label=local("09:30:01"))
-    finish(morning_job(site, SlotStatus.PENDING), local("09:15"))
+    window = todays(site, local("08:50"))
+    todays(site, local("09:00:01"), label=local("09:00:01"))
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
     delivery_id = reminder()
-    assert process_notification(delivery_id, local("09:30"))
+    assert process_notification(delivery_id, local("09:00"))
     assert_sent(delivery_id, issue_id=window.pk, kind="current", late=False, stale=False)
     delivery = stored(delivery_id)
     assert compose(delivery, delivery.scheduled_for).issue == window
@@ -1064,13 +1064,13 @@ def test_a_temporary_refusal_then_an_acceptance_sends_one_late_email() -> None:
         ("cancelled", 1, 2),
     ],
 )
-@pytest.mark.parametrize("released", ["09:10", "09:35", "14:00"])
+@pytest.mark.parametrize("released", ["09:31", "14:00", "18:00"])
 def test_the_release_day_ends_with_one_email(
     earlier: str | None, emails: int, rows: int, released: str
 ) -> None:
     _system, schedule = configured()
     if earlier:
-        row = delivery_at(schedule, SLOT - 30 * MINUTE)
+        row = delivery_at(schedule, SLOT + 30 * MINUTE)
         NotificationDelivery.objects.filter(pk=row.pk).update(status=earlier)
     for minute in range(0, 180, 5):
         now = local(released) + minute * MINUTE
@@ -1085,7 +1085,7 @@ def test_the_release_day_ends_with_one_email(
 
 def test_a_slot_the_earlier_release_left_to_a_restore_is_not_sent_again() -> None:
     _, schedule = configured()
-    earlier = delivery_at(schedule, SLOT - 30 * MINUTE)
+    earlier = delivery_at(schedule, SLOT + 30 * MINUTE)
     NotificationDelivery.objects.filter(pk=earlier.pk).update(
         status="skipped", last_error="restored"
     )
@@ -1096,7 +1096,7 @@ def test_a_slot_the_earlier_release_left_to_a_restore_is_not_sent_again() -> Non
 @pytest.mark.parametrize("status", ["failed", "skipped", "cancelled"])
 def test_a_past_day_answered_at_an_earlier_send_time_is_not_called_missed(status: str) -> None:
     _, schedule = configured()
-    earlier = delivery_at(schedule, SLOT - 30 * MINUTE)
+    earlier = delivery_at(schedule, SLOT + 30 * MINUTE)
     NotificationDelivery.objects.filter(pk=earlier.pk).update(status=status)
     assert enqueue_due(local("08:00", day=1)) == [earlier.pk]
     assert NotificationDelivery.objects.count() == 1

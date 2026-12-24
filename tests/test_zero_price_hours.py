@@ -713,12 +713,12 @@ def test_the_day_brings_one_regular_email_and_one_question(plant: Morning) -> No
     broker = StubBroker()
     actors = REMINDER.make_actor(broker), OUTBOUND_MAIL.make_actor(broker)
     try:
-        for clock in ("09:29", "09:30", "09:45", "13:59", "14:05", "14:20", "14:59", "15:10"):
+        for clock in ("08:59", "09:00", "09:45", "13:59", "14:05", "14:20", "14:59", "15:10"):
             moment = at(clock)
             plant.at(moment)
             dispatch_notifications(*actors, moment)
             for delivery in NotificationDelivery.objects.filter(status="pending"):
-                assert delivery.scheduled_for == at("09:30")
+                assert delivery.scheduled_for == at("09:00")
                 assert process_notification(delivery.pk, moment)
             deliver_mail(moment)
     finally:

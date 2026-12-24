@@ -128,7 +128,7 @@ def test_a_mail_without_figures_names_the_day_and_no_clock(
 
     assert message.subject == subject
     assert not message.attachments
-    assert "09:30" not in message.body
+    assert "09:00" not in message.body
 
 
 def test_the_subject_is_the_same_at_a_quota_of_one() -> None:

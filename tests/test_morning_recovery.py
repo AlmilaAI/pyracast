@@ -733,7 +733,7 @@ def test_a_retry_after_from_the_window_still_blocks_requests_after_the_handover(
     assert not morning.received
     blocked = morning.checks().get(check_at=CATCH_UP[0])
     assert {run["outcome"] for run in blocked.runs} == {"skipped_retry_after"}
-    morning.cycle(CATCH_UP[2] + TICK)
+    morning.cycle(CATCH_UP[1] + TICK)
     assert len(morning.received) == len(Member)
 
 
@@ -1008,12 +1008,12 @@ def test_a_retry_of_a_recorded_check_from_the_earlier_release_keeps_its_record(
         phase="catch_up",
         attempts=4,
         last_error="compute_budget",
-        available_at=CATCH_UP[0] + 2 * MINUTE + 30 * SECOND,
+        available_at=CATCH_UP[0] + 11 * MINUTE + 30 * SECOND,
         started_check_at=CATCH_UP[0],
         check_retry=None,
         finished_at=None,
     )
-    morning.now = CATCH_UP[0] + 3 * MINUTE
+    morning.now = CATCH_UP[0] + 12 * MINUTE
 
     deliver_method_issue(morning.job().pk)
 

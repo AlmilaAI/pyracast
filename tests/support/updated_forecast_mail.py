@@ -40,7 +40,7 @@ from tests.support.notifications import SLOT, confirmed_save
 YESTERDAY = TODAY - timedelta(days=1)
 MINUTE = timedelta(minutes=1)
 SECOND = timedelta(seconds=1)
-CHANGE = SLOT + 30 * MINUTE
+CHANGE = SLOT + HOUR
 DUE = CHANGE + 15 * MINUTE
 SALE = CHANGE + 145 * MINUTE
 PLAN = SALE + 3 * HOUR

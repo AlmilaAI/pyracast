@@ -118,7 +118,7 @@ def end(m: Morning, stop: PlantIncident, clock: str) -> None:
 def test_the_answer_to_a_question_an_update_carried_reaches_the_mailbox(morning: Morning) -> None:
     m = morning
     publish_forecast(m, SLOT - HOUR)
-    assert day(m, "09:30", "09:30") == ["09:30"]
+    assert day(m, "09:00", "09:00") == ["09:00"]
     publish_forecast(m, at("14:00"), 60)
     publish_prices(LUNCH_PAID)
     assert day(m, "14:02", "14:17") == ["14:17"]
@@ -155,7 +155,7 @@ def test_a_stop_after_a_small_update_reaches_the_plant_before_the_same_gate(
 def test_each_change_of_the_outage_records_is_mailed_once(morning: Morning) -> None:
     m = morning
     m.publish(SLOT - HOUR)
-    assert day(m, "09:30", "09:55") == ["09:30"]
+    assert day(m, "09:00", "09:55") == ["09:00"]
     stop = m.outage(at("10:00"))
     assert day(m, "10:00", "10:35") == ["10:15"]
     end(m, stop, "10:40")
@@ -261,7 +261,7 @@ def test_a_change_after_an_uncertain_mail_is_mailed_without_claiming_that_it_arr
     assert row.status == "uncertain"
     assert len(attempted) == 1
     (update,) = OpeningBackend.sent
-    assert "If you received the 09:30 email, use this one instead." in str(update.body)
+    assert "If you received the 09:00 email, use this one instead." in str(update.body)
     assert "In the previous email" not in str(update.body)
 
 
@@ -367,7 +367,7 @@ def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
 
     with m.patch.context() as fault:
         fault.setattr(jobs, "revalidate_before_transmit", differs)
-        assert day(m, "09:30", "11:30", 1) == []
+        assert day(m, "09:00", "11:30", 1) == []
     row = Delivery.objects.get()
     assert row.attempts < 25
     assert delivery_health(at("11:30")).counts["failed_notifications"] == 1
@@ -488,12 +488,12 @@ def test_an_update_that_ended_unsent_gives_way_only_to_a_newer_change(
     m.outage(at("11:00"))
 
     assert day(m, "11:00", "15:29") == ["11:30"]
-    assert "replaces the 09:30 email." in str(OpeningBackend.sent[-1].body)
+    assert "replaces the 09:00 email." in str(OpeningBackend.sent[-1].body)
 
 
 def _skipped_as_provisional(m: Morning) -> MethodIssue:
     row = on_record_days(m.publish(SLOT - HOUR), 13)
-    assert day(m, "09:30", "09:45") == []
+    assert day(m, "09:00", "09:45") == []
     assert rows() == [("", "skipped", "provisional_forecast")]
     return row
 
@@ -564,7 +564,7 @@ def test_a_wrong_stop_withdrawn_the_same_day_brings_the_mail(
         return datetime.combine(LIVE_SLOT.date(), time(hour, minute), ISTANBUL)
 
     corrected(LIVE_SLOT + 10 * MINUTE)
-    assert cycles(rp.at, clock(9, 30), clock(9, 50), 5 * MINUTE) == []
+    assert cycles(rp.at, clock(9, 0), clock(9, 50), 5 * MINUTE) == []
     assert rows() == [("", "skipped", "provisional_forecast")]
     rp.cancel(wrong, clock(9, 50))
     monkeypatch.setattr(method_issue, "open_blend_v5", short_record_method([], 14))
@@ -580,11 +580,11 @@ def test_a_late_morning_forecast_that_is_settled_is_mailed(morning: Morning) -> 
     MethodSlotJob.objects.update(
         status=SlotStatus.RETRY, available_at=SLOT - HOUR, finished_at=None
     )
-    assert day(m, "09:30", "09:50") == []
-    on_record_days(m.publish(at("09:50")), 14)
-    MethodSlotJob.objects.update(status=SlotStatus.SUCCEEDED, finished_at=at("09:50"))
+    assert day(m, "09:00", "09:05") == []
+    on_record_days(m.publish(at("09:05")), 14)
+    MethodSlotJob.objects.update(status=SlotStatus.SUCCEEDED, finished_at=at("09:05"))
 
-    assert day(m, "09:51", "15:29") == ["09:51"]
+    assert day(m, "09:06", "15:29") == ["09:06"]
 
 
 def test_a_change_refused_while_it_is_assessed_opens_no_second_update(transport: Morning) -> None:
