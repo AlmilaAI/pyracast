@@ -8,8 +8,6 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import LEASE
-from pyracast.forecasts.jobs.ready import pending_job_ids
-from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.background_admission import ready_production_imports
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.method_forecasts.scheduler import pending_method_job_ids
@@ -33,7 +31,7 @@ from pyracast.regions.models import Region
 from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
 from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.delivery_health import NOW, dispatched
-from tests.support.domain import make_system, with_provider_site
+from tests.support.domain import make_system
 from tests.support.method_email import issue
 from tests.support.method_issues import (
     capacity_of,
@@ -62,18 +60,8 @@ def test_an_unknown_check_is_refused() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_overdue_and_interrupted_jobs_are_jobs_their_owners_publish() -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = make_system(approved=True)
     late = NOW - LAG - timedelta(seconds=1)
-    CollectionJob.objects.filter(binding=system.binding).update(available_at=late)
-    CollectionJob.objects.create(
-        binding=system.binding,
-        target_date=NOW.date(),
-        scheduled_for=NOW - timedelta(hours=1),
-        available_at=late,
-        status="running",
-        lease_token=uuid.uuid4(),
-        lease_expires_at=NOW,
-    )
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     for index, (status, lease) in enumerate((("pending", None), ("sending", NOW))):
         delivery = NotificationDelivery.objects.create(
@@ -95,8 +83,6 @@ def test_overdue_and_interrupted_jobs_are_jobs_their_owners_publish() -> None:
     report = delivery_health(NOW, LAG)
 
     for key, ready in (
-        ("overdue_collections", pending_job_ids(NOW)),
-        ("interrupted_collections", pending_job_ids(NOW)),
         ("overdue_notifications", pending_notification_ids(NOW)),
         ("interrupted_notifications", pending_notification_ids(NOW)),
     ):
@@ -338,8 +324,7 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
         # Compiled counts match listed() across every check including delayed_shadow_updates.
         window = Window(case_at, LAG)
         for item in CHECKS:
-            if not item.per_account:
-                assert rep.counts[item.key] == listed(item, window).count(), (item.key, job_fields)
+            assert rep.counts[item.key] == listed(item, window).count(), (item.key, job_fields)
 
     # (c) Every clean terminal pair the shadow runtime writes clears delayed_shadow_updates.
     for clean_status, clean_error in (

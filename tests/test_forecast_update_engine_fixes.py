@@ -799,9 +799,7 @@ def test_location_review_suspends_the_original_obligation_until_approval(
     assert (
         client.get(path, {"date": FIRST.isoformat()}).json()["forecast_update"]["state"] == "failed"
     )
-    approve_region(
-        rp.system.admin, region.pk, region.approved_binding_id, later, verified_market_code=False
-    )
+    approve_region(rp.system.admin, region.pk, later, verified_market_code=False)
     rp.plant.refresh_from_db()
     assert rp.plant.forecast_updates_dirty_since == original
     reconcile_forecast_updates(later)
@@ -1075,9 +1073,7 @@ def test_final_guard_discards_changes_after_assessment(
         return
     if change == "approval":
         region = rp.system.region
-        approve_region(
-            rp.system.admin, region.pk, region.approved_binding_id, now, verified_market_code=False
-        )
+        approve_region(rp.system.admin, region.pk, now, verified_market_code=False)
         rp.issue_with(_dc_scaled_method)
     reconcile_forecast_updates(now)
     deliver_forecast_update(state.pk, bypass_admission=True)

@@ -1,6 +1,5 @@
 import subprocess
 import sys
-from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,7 +11,6 @@ from django.template.loader import get_template
 from django.utils import translation
 
 from pyracast.languages import browser_language
-from pyracast.platform_admin.forms import ProviderSetupForm
 from scripts.translations import (
     catalog_problems,
     compile_catalogs,
@@ -140,12 +138,6 @@ def test_every_ci_job_that_runs_pytest_directly_compiles_the_catalogs_first() ->
 
 def test_oversized_browser_header_cannot_truncate_a_zero_quality() -> None:
     assert browser_language(" " * 8190 + "tr;q=0") == (None, frozenset({"*"}))
-
-
-def test_admin_date_control_preserves_html_date_format_in_turkish() -> None:
-    with translation.override("tr"):
-        widget = ProviderSetupForm.base_fields["installation_date"].widget
-        assert 'value="2020-01-01"' in widget.render("installation_date", date(2020, 1, 1))
 
 
 def marked(root: Path, python: str = "", template: str = "") -> None:

@@ -45,7 +45,7 @@ from tests.support.official_schedule_jobs import (
     JobProvider,
     manual_mapping,
 )
-from tests.support.plant_operations import make_plant, make_provider_plant
+from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
 from tests.support.weather_loads import WeatherScenario
 from tests.support.weather_loads import weather as weather
@@ -227,38 +227,6 @@ def test_urgent_security_and_operational_mail_preempt_forecast_backlog_within_si
     runtime.deliver_notification(delivery.pk)
     assert len(mail.outbox) == 3
     broker.close()
-
-
-def test_held_ordinary_collection_does_not_publish_an_unclaimable_internal_job(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.accounts.models import Tenant
-    from pyracast.forecasts.jobs.ready import pending_job_ids
-    from pyracast.forecasts.models import CollectionJob
-    from pyracast.method_forecasts.scheduler import awaiting_method_issue
-    from tests.support.method_issues import enroll
-    from tests.support.morning import REFERENCE
-
-    ordinary, plant = make_provider_plant(monkeypatch, label="ordinary")
-    internal, _ = make_provider_plant(monkeypatch, label="internal")
-    Tenant.objects.filter(pk=internal.tenant.pk).update(is_internal=True)
-    enroll(ordinary, plant, monkeypatch)
-    pending_slot(plant, REFERENCE)
-    CollectionJob.objects.update(status="succeeded")
-    jobs = [
-        CollectionJob.objects.create(
-            binding=system.binding,
-            scheduled_for=REFERENCE,
-            available_at=REFERENCE,
-            target_date=REFERENCE.date() + timedelta(days=1),
-        )
-        for system in (ordinary, internal)
-    ]
-    held = awaiting_method_issue(REFERENCE)
-    assert pending_job_ids(REFERENCE) == [jobs[0].pk]
-    assert pending_job_ids(REFERENCE, held_back=held) == []
-    CollectionJob.objects.filter(pk=jobs[0].pk).update(status="succeeded")
-    assert pending_job_ids(REFERENCE, held_back=held) == [jobs[1].pk]
 
 
 def test_a_reminder_batch_rotates_plants_before_repeating_one() -> None:

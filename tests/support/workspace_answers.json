@@ -200,7 +200,6 @@
           "scheduled_for": "2026-11-09T07:00:00Z",
           "sent_at": "2026-11-09T07:00:00Z",
           "source_age_seconds": null,
-          "stale": null,
           "status": "sent"
         }
       ],
@@ -1474,7 +1473,6 @@
           "scheduled_for": "2026-11-09T07:00:00Z",
           "sent_at": "2026-11-09T07:00:00Z",
           "source_age_seconds": null,
-          "stale": null,
           "status": "sent"
         }
       ],

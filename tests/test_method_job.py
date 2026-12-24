@@ -22,7 +22,6 @@ from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.plants.models import PlantConfiguration, ProductionObservation
 from pyracast.solar import daylight_window
 from pyracast.update_clock import window_checks
-from tests.support.domain import provider_key
 from tests.support.hosted_weather import recorded_history
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
@@ -498,7 +497,7 @@ def test_local_issues_name_their_provider_mode_and_keep_the_key_private(
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     sent = weather_transport(monkeypatch)
-    key = provider_key("WEATHER")
+    key = "test-only-WEATHER"
     settings.PYRACAST_OPENMETEO_API_KEY = key if mode == "paid" else ""
     caplog.set_level("DEBUG")
     monkeypatch.setattr(timezone, "now", lambda: SLOT)

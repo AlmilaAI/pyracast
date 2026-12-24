@@ -5,8 +5,7 @@ One dispatcher publishes due work to RabbitMQ and workers run it (`src/pyracast/
 lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 - Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; one failure never stops
-  others. Phases record failure codes, never provider messages. A cycle asks each shared question
-  once and again after reconciliation writes; forward updates and workers ask again before starting.
+  others. Phases record failure codes, never provider messages.
 - During a restore hold, no phase runs; only sign-in/reset codes and invitations requested since
   the restore publish ([backups](host-supervision-and-alerting.md#backups)). Unreadable holds
   publish nothing.
@@ -41,7 +40,7 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - [Earlier weather](weather-extensions.md) runs after all ordinary weather. Workers recheck priority at
   claim, reservation and send, keeping a "no" for up to five seconds; new priority cancels unsent calls.
 - `PRODUCTION_IMPORT` leads all computations, but for an unapproved plant follows them for up to an
-  hour. Reading and writing claim separately; completion requests preparation once.
+  hour; an internal workspace's waits for all ordinary work.
 - Cancelling a claim fences its worker until lease end. An upload expires 24 hours after it came or was
   confirmed, 30 days after where it waits for its plant's approval, until which no worker takes it;
   terminal jobs clear uploads and keep refused rows.
@@ -58,8 +57,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - The market account admits one public period at a time, even without a current plant. Each claim owns
   a new generation; sign-in and each page arm before send, and retained receipts finish interrupted
   claims without repurchasing.
-- Public completion commits before private delivery. Projections recheck plant, configuration,
-  connection revision and active subscription without a market permit. Yesterday and actionable
+- Projections recheck plant, configuration, connection revision and active
+  subscription without a market permit. Yesterday and actionable
   corrections inside the forecast window run foreground; other held days run as guarded background
   work, marked per send and cleared on send failure, missed claim, supersede or expiry. Receipts and
   new nightly checks project at once; dispatch sweeps a feed for missed deliveries for five minutes

@@ -1,7 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from threading import Barrier
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -121,7 +123,7 @@ def test_concurrent_approvals_share_one_rounded_point_and_one_entry(
     def approve(admin: User, plant: Plant) -> None:
         try:
             barrier.wait()
-            approve_region(admin, plant.region_id, None, AS_OF, verified_market_code=False)
+            approve_region(admin, plant.region_id, AS_OF, verified_market_code=False)
         finally:
             connections.close_all()
 
@@ -610,9 +612,7 @@ def test_approval_quotes_all_six_morning_runs_but_leaves_them_to_live_checks(
     quote = initial_requests(declarations(plant.region_id), weather.clock.now)
     assert quote is not None
     assert quote.calls == 6
-    approve_region(
-        weather.admin, plant.region_id, None, weather.clock.now, verified_market_code=False
-    )
+    approve_region(weather.admin, plant.region_id, weather.clock.now, verified_market_code=False)
     weather.reconcile()
     feed = weather.feeds(plant).get()
     deadline = midnight(TODAY) + timedelta(hours=9, minutes=25)
@@ -886,8 +886,9 @@ def test_missing_approval_hook_and_incomplete_retry_cannot_change_state(
     from pyracast.plants.approval import approve_region as approve
 
     plant = weather.plant(approved=False)
-    with pytest.raises(ValueError, match="on_approved"):
-        approve(weather.admin, plant.region_id, None, AS_OF, verified_market_code=False)
+    without_hook: Any = partial(approve, weather.admin, plant.region_id, AS_OF)
+    with pytest.raises(TypeError, match="on_approved"):
+        without_hook(verified_market_code=False)
     plant.region.refresh_from_db()
     assert plant.region.status == "pending"
     assert not WeatherFeed.objects.exists()

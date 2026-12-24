@@ -5,7 +5,6 @@ import { generatedCode } from "./generated-code.mjs";
 export default [
     {
         files: [
-            "src/pyracast/regions/static/pyracast/admin-historical.js",
             "src/pyracast/regions/static/pyracast/admin-passkeys.js",
             "src/pyracast/regions/static/pyracast/admin-retrospective.js",
             "src/pyracast/regions/static/pyracast/admin-workspace.js",

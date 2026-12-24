@@ -191,12 +191,10 @@ def test_internal_workspace_never_opens_reopens_or_quotes_shared_weather_during_
     _, operator = verified_admin()
     _, approval = behind_open_transaction(
         lambda: designate(operator, pk),
-        lambda: approve_region(
-            weather.admin, plant.region_id, None, AS_OF, verified_market_code=False
-        ),
+        lambda: approve_region(weather.admin, plant.region_id, AS_OF, verified_market_code=False),
         expect_waiter="blocks",
     )
-    assert approval.changed
+    assert approval
     plant.refresh_from_db()
     weather.reconcile()
     assert not WeatherFeed.objects.exists()
@@ -297,7 +295,7 @@ def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_r
 def test_approval_locks_workspace_before_region(weather: WeatherScenario) -> None:
     plant = weather.plant(approved=False)
     with lock_order() as order, CaptureQueriesContext(connection) as statements:
-        approve_region(weather.admin, plant.region_id, None, AS_OF, verified_market_code=False)
+        approve_region(weather.admin, plant.region_id, AS_OF, verified_market_code=False)
     locks = [
         q["sql"].split(" FROM ")[1].split()[0]
         for q in statements
