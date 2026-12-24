@@ -19,6 +19,10 @@ def test_projection_applies_the_allowlist_to_each_tuple_item() -> None:
     ]
 
 
+def test_projection_keeps_a_stored_part_that_is_null() -> None:
+    assert projected({"daylight": None}, {"daylight": {"status": None}}) == {"daylight": None}
+
+
 @pytest.mark.django_db(transaction=True)
 def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
     monkeypatch: pytest.MonkeyPatch,
