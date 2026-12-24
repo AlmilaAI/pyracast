@@ -1149,8 +1149,8 @@ def test_eligible_market_work_matches_leading_across_dispatch_contexts(
     # Sanity-check that the staged rows exercise every distinct gating branch.
     assert (METER, fg_meter.pk) in observed
     assert ((METER, bg_meter.pk) in observed) is (allow_history and include_bg)
-    assert (PLAN, ext_plan.pk) in observed
-    assert ((PLAN, int_plan.pk) in observed) is allow_history
+    # Past plans wait for the morning and for the past readings that are due.
+    assert not {(PLAN, ext_plan.pk), (PLAN, int_plan.pk)} & observed
     assert (DISCOVERY, ext_disc.pk) in observed
     assert ((DISCOVERY, int_disc.pk) in observed) is allow_history
     assert (PUBLICATION, daily_pub.pk) in observed

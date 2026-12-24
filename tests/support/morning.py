@@ -165,7 +165,7 @@ class Morning:
             for name, queue in broker.queues.items()
         }
         if deliver:
-            deliveries: dict[str, Callable[[int], None]] = {
+            deliveries: dict[str, Callable[[int], object]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 FORECAST_UPDATE_FORWARD.actor: deliver_forecast_update,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,

@@ -260,7 +260,7 @@ locals {
   security_log_filter = join(" AND ", [
     "resource.type=\"gce_instance\"",
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
-    "jsonPayload.container.name=~\"^/pyracast-(api|worker|notifications|dispatcher|migrate)-([0-9]+|run-[0-9a-f]+)$\"",
+    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|notifications|dispatcher|migrate)-([0-9]+|run-[0-9a-f]+)$\"",
     "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} [A-Z]+ pyracast[.]security \"",
   ])
 }

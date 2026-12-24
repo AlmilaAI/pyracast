@@ -9,10 +9,12 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from django.db import OperationalError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
-from pyracast.background.admission import try_forward_update_lock
+from pyracast.background.admission import lock_admission, try_forward_update_lock
+from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import holding, owns, release, take
@@ -36,6 +38,7 @@ from pyracast.plants.models import (
     eligible_update_plant,
     plant_is_update_eligible,
 )
+from pyracast.regions.customer_order import plant_rank
 
 from . import issue
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background
@@ -55,7 +58,7 @@ from .inputs import (
     recorded_weather_inputs_match,
 )
 from .payloads import day_diagnostics
-from .retrospective_throttle import forward_updates_held
+from .retrospective_throttle import customer_work_held
 from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
@@ -79,15 +82,19 @@ def exhaust(row: ForecastUpdateState, cause: str, now: datetime) -> None:
 
 
 def _claim_state(
-    state_id: int, *, bypass_admission: bool = False
+    state_id: int, lane: ForecastUpdateLane | None = None, *, bypass_admission: bool = False
 ) -> tuple[ForecastUpdateState, UUID, Plant] | None:
-    now = timezone.now()
     with transaction.atomic():
+        if lane == ForecastUpdateLane.BACKGROUND and not bypass_admission:
+            lock_admission()
+        now = timezone.now()
         row = (
             ForecastUpdateState.objects.select_for_update(of=("self",), skip_locked=True)
             .select_related("plant__region__tenant", "plant__current_configuration")
+            .annotate(customer_rank=plant_rank("plant"))
             .filter(
                 eligible_update_plant("plant__"),
+                Q() if lane is None else Q(lane=lane),
                 pk=state_id,
             )
             .first()
@@ -124,7 +131,7 @@ def _claim_state(
             return None
         if not bypass_admission:
             if row.lane == ForecastUpdateLane.FORWARD:
-                if forward_updates_held(now) or not try_forward_update_lock():
+                if customer_work_held(now, row.customer_rank) or not try_forward_update_lock():
                     return None
                 if (
                     ForecastUpdateState.objects.filter(
@@ -617,9 +624,16 @@ def _recalculate(
     return recalculated
 
 
-def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) -> None:
+def deliver_forecast_update(
+    state_id: int, lane: ForecastUpdateLane | None = None, *, bypass_admission: bool = False
+) -> None:
+    """`lane` is the one the actor serves; a state that moved to the other is left to that actor."""
     started = time.monotonic()
-    claimed = _claim_state(state_id, bypass_admission=bypass_admission)
+    claimed = claim_unless_contended(
+        "forecast_update",
+        state_id,
+        lambda: _claim_state(state_id, lane, bypass_admission=bypass_admission),
+    )
     if claimed is None:
         return
     state, token, plant = claimed

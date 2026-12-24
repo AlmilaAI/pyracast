@@ -117,7 +117,11 @@ class Host:
         self.held = False
         self.on_lock: Callable[[], None] = lambda: None
         self.ping: int | BaseException = 1
-        self.liveness: dict[str, int | BaseException] = {"worker": 1, "notifications": 1}
+        self.liveness: dict[str, int | BaseException] = {
+            "worker": 1,
+            "background": 1,
+            "notifications": 1,
+        }
         self.checks: dict[str, list[str]] = {}
         self.transmitting: tuple[int, str] | BaseException = in_flight(0)
         self.budget = root / "restart-budget.json"

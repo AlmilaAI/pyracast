@@ -106,14 +106,15 @@ and release the file as a runtime change.
   delete it only where "A release that fails during maintenance" says so.
 - Releases, the hourly backup, the watchdog's restarts, the reset tool, the host's release recovery and the
   stop of `pyracast.service` share `/var/lib/pyracast/release.lock`.
-- The application containers are `dispatcher`, `worker`, `notifications`, `api` and `web`; stop them by hand
-  in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
+- The application containers are `dispatcher`, `worker`, `background`, `notifications`, `api` and `web`;
+  stop them by hand in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
 - To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images; if its Release
   reports "Superseded" or "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
   follow "A release that fails during maintenance"; dispatch only as its branch says.
 - Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
-  schema.
+  schema. A revert that takes a service out of the Compose file leaves its container running: stop and
+  remove that container by hand.
 - Account erasure cannot be undone: run `pyracast erase_account --account ID` (a dry run), take a backup
   (`systemctl start pyracast-backup.service`, check its upload), then add `--execute`.
 - Before enabling `backup_daily_tier`, which keeps copies past seven days, change the legal copy

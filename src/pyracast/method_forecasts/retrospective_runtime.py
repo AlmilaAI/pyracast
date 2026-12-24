@@ -40,9 +40,10 @@ from . import issue
 from .assemble import horizons
 from .background_admission import (
     BackgroundKind,
+    Resource,
     mark_background_served,
     may_claim_background,
-    unit_in_flight,
+    may_start,
 )
 from .inputs import WeatherSite, prepare, valid_site_facts_queryset
 from .models import (
@@ -68,7 +69,6 @@ from .retrospective_freshness import (
     classify_slot,
     replacement_stop,
 )
-from .retrospective_throttle import live_priority
 from .runtime import lock_plant_for_forecast, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
@@ -286,8 +286,8 @@ def _claim(scope: UnitScope) -> UnitLease | None:
     with transaction.atomic():
         lock_admission()
         now = timezone.now()
-        if live_priority(now) or unit_in_flight(
-            now, exclude=(BackgroundKind.PAST_DAY, scope.unit_id)
+        if not may_start(
+            now, Resource.COMPUTATION, exclude=(BackgroundKind.PAST_DAY, scope.unit_id)
         ):
             RetrospectiveUnit.objects.filter(pk=scope.unit_id, dispatched_at__isnull=False).update(
                 dispatched_at=None

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -19,6 +20,7 @@ from pyracast.background.failures import (
     log_failure,
     publish_after,
     published_count,
+    queued_messages,
     run_steps,
 )
 from pyracast.background.lease import claimable, holding
@@ -35,6 +37,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import available_slots
+from pyracast.regions.customer_order import plant_rank
 from pyracast.regions.models import RegionStatus, approved_at_current_revision
 from pyracast.update_clock import (
     MORNING_UTC,
@@ -67,6 +70,8 @@ CLEAN_SHADOW_FAILED = (*LAYOUT_REFUSALS, "no_configuration", "facts_incomplete")
 CLEAN_SHADOW_STALE = ("region_changed", "schedule_changed", "waiting_for_weather")
 LATE_MORNINGS_DAYS = 14
 LATE_MORNINGS_MINIMUM = 3
+# A forward update and an access check share the queue with the morning's messages.
+OTHER_METHOD_MESSAGES = 2
 
 
 def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
@@ -376,7 +381,10 @@ def pending_method_job_ids(now: datetime) -> list[int]:
     due = (
         claimable_slots(now)
         .filter(issuable() | _changed_region())
-        .alias(phase_rank=Case(When(phase=SlotPhase.WINDOW, then=0), default=1))
+        .alias(
+            customer_rank=plant_rank("plant"),
+            phase_rank=Case(When(phase=SlotPhase.WINDOW, then=0), default=1),
+        )
     )
     for internal in (False, True):
         ids = select_fair_ids(
@@ -384,7 +392,7 @@ def pending_method_job_ids(now: datetime) -> list[int]:
             due.filter(plant__region__tenant__is_internal=internal),
             tenant_field="plant__region__tenant_id",
             plant_field="plant_id",
-            buckets=("phase_rank", "slot_at"),
+            buckets=("customer_rank", "phase_rank", "slot_at"),
             limit=PUBLISH_BATCH,
         )
         if ids:
@@ -420,6 +428,20 @@ def pending_shadow_job_ids(now: datetime) -> list[int]:
     return next(filter(None, selections), [])
 
 
+class _Announcements:
+    """Each morning message runs the first job that waits (morning_turns.py), so the messages still
+    in the queue already stand for as many jobs, and only the rest is sent."""
+
+    def __init__(self, queued: int) -> None:
+        self._standing = max(0, queued - OTHER_METHOD_MESSAGES)
+
+    def missing(self, pending: Callable[[], list[int]]) -> list[int]:
+        ids = pending()
+        covered = min(self._standing, len(ids))
+        self._standing -= covered
+        return ids[: len(ids) - covered]
+
+
 def dispatch_method_issues(
     weather: Actor[[int], None], actor: Actor[[int], None], now: datetime
 ) -> PhaseOutcome:
@@ -436,6 +458,7 @@ def dispatch_method_issues(
         )
     except Exception as error:
         failures.append(type(error).__name__)
+    announcements = _Announcements(queued_messages(actor, logger))
     for group, schedule, pending, target in (
         ("points", schedule_morning_opportunities, pending_morning_opportunity_ids, weather),
         ("plants", _schedule_enrolled, pending_method_job_ids, actor),
@@ -443,7 +466,11 @@ def dispatch_method_issues(
     ):
         try:
             published += publish_after(
-                partial(schedule, now), partial(pending, now), target, logger=logger, phase="method"
+                partial(schedule, now),
+                partial(announcements.missing, partial(pending, now)),
+                target,
+                logger=logger,
+                phase="method",
             )
         except ItemsFailedError as error:
             published += published_count(error) or 0

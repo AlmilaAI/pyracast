@@ -249,6 +249,15 @@ def queue_full(actor: Actor[[int], None], logger: logging.Logger) -> bool:
     return True
 
 
+def queued_messages(actor: Actor[[int], None], logger: logging.Logger) -> int:
+    """None counted where the depth cannot be read, as `queue_full` publishes then."""
+    try:
+        return queue_depth(actor) or 0
+    except BROKER_ERRORS as error:
+        log_failure(logger, "queue_depth_unavailable", error, queue=actor.queue_name)
+        return 0
+
+
 def _send(
     pending: Callable[[], Sequence[int]], actor: Actor[[int], None], logger: logging.Logger
 ) -> int:

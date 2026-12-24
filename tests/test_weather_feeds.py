@@ -27,6 +27,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts import weather_history_reconcile as planner
+from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import (
     has_background_candidates,
     ranked_background_candidates,
@@ -388,9 +389,9 @@ def test_unsent_requests_refund_only_their_own_counter(
     assert weather.requests == []
 
 
-def test_dispatch_yields_when_a_peer_takes_the_background_slot(weather: WeatherScenario) -> None:
+def test_dispatch_yields_when_a_peer_takes_the_weather_place(weather: WeatherScenario) -> None:
     feed = weather.feeds(weather.plant()).get()
-    (candidate,) = ranked_background_candidates(AS_OF)
+    (candidate,) = ranked_background_candidates(AS_OF, Resource.WEATHER)
     assert candidate.job_id == feed.pk
     weather_feed(weather.plant("Peer", longitude=36), dispatched_at=AS_OF)
     with transaction.atomic():

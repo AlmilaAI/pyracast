@@ -32,6 +32,7 @@ from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
     MarketAccount,
+    MeterRequirement,
     OfficialResource,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
@@ -328,24 +329,21 @@ def test_one_reservation_prevents_competing_history_publication_until_expiry(
     plan = OfficialScheduleJob.objects.get()
     measured = EpiasCollectionJob.objects.get(connection=feed, target_date=yesterday)
     assert measured.requirement_id
+    reading = (METER, measured.requirement_id)
     reserved, competing = behind_open_transaction(
-        lambda: reserve_official_schedule_jobs(NOW),
         lambda: reserve(NOW, METER, background_meter_id=measured.requirement_id),
+        lambda: reserve_official_schedule_jobs(NOW),
     )
-    assert reserved == [plan.pk]
-    assert competing is None
-    assert (
-        reserve(NOW + DISPATCH_RESERVATION, METER, background_meter_id=measured.requirement_id)
-        is None
-    )
-    assert reserve_official_schedule_jobs(NOW + DISPATCH_RESERVATION) == [plan.pk]
-    assert run_official_schedule_job(plan.pk, now=NOW + DISPATCH_RESERVATION)
-    assert reserve(
-        NOW + DISPATCH_RESERVATION, METER, background_meter_id=measured.requirement_id
-    ) == (
-        METER,
-        measured.requirement_id,
-    )
+    assert reserved == reading
+    assert competing == []
+    expired = NOW + DISPATCH_RESERVATION
+    assert reserve_official_schedule_jobs(expired) == []
+    assert reserve(expired, METER, background_meter_id=measured.requirement_id) == reading
+
+    MeterRequirement.objects.filter(background=True).update(available_at=NOW + DAY)
+    later = expired + DISPATCH_RESERVATION
+    assert reserve_official_schedule_jobs(later) == [plan.pk]
+    assert run_official_schedule_job(plan.pk, now=later)
 
 
 def test_historical_meter_jobs_yield_to_the_morning_and_a_due_catch_up(
@@ -1244,6 +1242,8 @@ def test_daily_reservation_precedes_discovery_and_discovery_precedes_history(
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.SUCCEEDED
     assert provider.organization_lookups == 1
+    assert reserve_official_schedule_jobs(NOW) == []
+    MeterRequirement.objects.filter(background=True).update(available_at=NOW + DAY)
     assert reserve_official_schedule_jobs(NOW) == [history.pk]
     assert run_official_schedule_job(history.pk, now=NOW)
     history.refresh_from_db()

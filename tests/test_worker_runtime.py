@@ -21,7 +21,12 @@ from dramatiq.brokers.stub import StubBroker
 from dramatiq.middleware.time_limit import TimeLimitExceeded
 
 from pyracast.background import broker as broker_module
-from pyracast.background.failures import PhaseOutcome, queue_depth, queue_full
+from pyracast.background.failures import (
+    PhaseOutcome,
+    queue_depth,
+    queue_full,
+    queued_messages,
+)
 from pyracast.forecasts import runtime
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
@@ -30,6 +35,7 @@ from pyracast.orchestration.kinds import (
     CALIBRATION,
     COLLECTION,
     METERING,
+    METHOD_ISSUE,
     OUTBOUND_MAIL,
     REMINDER,
     WORKER_QUEUES,
@@ -353,6 +359,9 @@ def test_an_unreadable_queue_depth_still_sends_and_the_next_round_publishes(
 
     assert outcome == PhaseOutcome(published=0, error="ConnectionClosed")
     assert "queue_depth_unavailable queue=default" in pyracast_logs.text
+    actor = METHOD_ISSUE.make_actor(broker)
+    assert queued_messages(actor, logging.getLogger("pyracast")) == 0
+    assert "queue_depth_unavailable queue=method" in pyracast_logs.text
     assert rabbitmq.attempts > 2
     rabbitmq.reachable = True
     assert publish() == PhaseOutcome(published=2)
