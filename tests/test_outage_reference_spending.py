@@ -946,6 +946,36 @@ def test_missing_paid_weather_service_records_satellite_access_unavailable_witho
     assert requests == []
 
 
+def test_a_paused_paid_key_leaves_the_reference_light_to_the_free_road(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    approved_at = midday(date(2026, 6, 1))
+    harness = make_unbound_plant(
+        monkeypatch,
+        approved_at=approved_at,
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.TRACKING,
+        label="free-road",
+    )
+    seed_satellite_matched_production(
+        harness,
+        day_range(date(2026, 6, 1), date(2026, 7, 10)),
+        ghi_wm2=400.0,
+        recorded_at=approved_at,
+    )
+    requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0), requests)
+    WeatherService.objects.filter(mode=Mode.PAID).update(admission_paused=True)
+
+    drain_outage_queue(monkeypatch, midday(date(2026, 7, 11)))
+    scan = OutageDetectionScan.objects.get(plant=harness.plant)
+    assert {request.url.host for request in requests} == {"satellite-api.open-meteo.com"}
+    assert (
+        scan.reference_unresolved_reason
+        != OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
+    )
+
+
 def test_lost_claim_before_satellite_debit_exits_without_sending_or_overwriting_competitor(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
