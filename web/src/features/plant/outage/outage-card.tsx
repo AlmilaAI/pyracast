@@ -13,7 +13,7 @@ import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useOutageTitle } from "./outage-title";
 import { dayAfter, plantMidnight } from "@/lib/outage-days";
 import { isPartial } from "@/lib/outages";
-import type { Outage, OutageChange, Workflow } from "./model";
+import type { Outage, OutageChange, OutageRow, Workflow } from "./model";
 import { OutageDayField } from "./outage-editor";
 import {
     OutageTimeField,
@@ -100,6 +100,31 @@ function OutageEffect({ outage }: { outage: Outage }) {
     );
 }
 
+function LossRecord({
+    outage,
+    timezone,
+}: {
+    outage: OutageRow;
+    timezone: string;
+}) {
+    const t = useTranslations("OpenLosses");
+    const format = useFormat();
+    const { open_loss_recorded_by: name, open_loss_confirmed_on: confirmed } =
+        outage;
+    if (!name) return null;
+    const recorded = t("recordedBy", {
+        name,
+        day: format.date(outage.created_at, timezone),
+    });
+    return (
+        <p className="fine">
+            {confirmed
+                ? `${recorded} · ${t("lastConfirmed", { day: format.day(confirmed) })}`
+                : recorded}
+        </p>
+    );
+}
+
 export function OutageCard({
     outage,
     tenantId,
@@ -116,7 +141,7 @@ export function OutageCard({
     onSubmit,
     ...form
 }: OutageFormState & {
-    outage: Outage;
+    outage: OutageRow;
     tenantId: number;
     pendingLink: ApprovalLink | null;
     showResolveAction: boolean;
@@ -172,6 +197,7 @@ export function OutageCard({
                     </p>
                 )}
             {outage.notes && <p>{outage.notes}</p>}
+            <LossRecord outage={outage} timezone={timezone} />
             {configurationChanged && (
                 <Notice>{t("configurationChanged")}</Notice>
             )}

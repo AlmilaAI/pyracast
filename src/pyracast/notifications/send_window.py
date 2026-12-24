@@ -49,6 +49,13 @@ def update_windows(schedule: ReminderSchedule, target_date: date) -> list[GateWi
     return windows
 
 
+def takes_changes(updates: str, gate: str) -> bool:
+    """Whether a changed forecast may leave in the window; the others only complete an email."""
+    return updates == ForecastUpdates.DAY or (
+        updates == ForecastUpdates.PLAN and gate != MarketGate.DAY
+    )
+
+
 def update_due_at(window: GateWindow, source_changed_at: datetime) -> datetime:
     return max(
         window.window_start, min(source_changed_at + QUIET_PERIOD, last_safe_dispatch_at(window))

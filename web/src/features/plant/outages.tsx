@@ -54,7 +54,6 @@ import {
 import {
     ForecastUpdatingReceipt,
     largeUpdateConfirmation,
-    receiptForecastDate,
     type ForecastUpdateReceipt,
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
@@ -120,7 +119,7 @@ export function Outages({
     const exportFile = useTranslations("ExportFile");
     const reason = useCodeLabel("Outages.proposalReasons");
     const label = useLabel();
-    const receipt = useReceipt();
+    const receipt = useReceipt({ outage: true });
     const { manage: direct, propose } = useWorkspaceCapabilities();
     const plant = useExportPlant();
     const [screen, setScreen] = useState(INITIAL_OUTAGES);
@@ -477,12 +476,16 @@ export function Outages({
                 {updateReceipt && (
                     <ForecastUpdatingReceipt
                         receipt={updateReceipt}
-                        forecastHref={routes.plant(
-                            scope.tenant_id,
-                            scope.region_id,
-                            "forecast",
-                            { date: receiptForecastDate(updateReceipt, today) },
-                        )}
+                        forecast={{
+                            today,
+                            href: (date) =>
+                                routes.plant(
+                                    scope.tenant_id,
+                                    scope.region_id,
+                                    "forecast",
+                                    { date },
+                                ),
+                        }}
                     />
                 )}
                 {confirmError != null && <WriteFailure error={confirmError} />}
@@ -604,6 +607,8 @@ export function Outages({
                                           open_loss_question: null,
                                           open_loss_next_ask_on: null,
                                           open_loss_answer_id: null,
+                                          open_loss_recorded_by: null,
+                                          open_loss_confirmed_on: null,
                                       },
                                   ]
                                 : [];

@@ -58,6 +58,7 @@ from pyracast.incidents.operations import (
 )
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
+    ForecastUpdateImpact,
     incident_impact_for_write,
 )
 from pyracast.plants.display_units import plant_display_units
@@ -319,7 +320,7 @@ def approve_request(
     request_id: int,
     *,
     review_fingerprint: str,
-    on_forecast_update: Callable[[dict[str, object] | None], None] | None = None,
+    on_forecast_update: Callable[[ForecastUpdateImpact], None] | None = None,
 ) -> ChangeRequest:
     authority = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
     scoped = request_for(authority, request_id)
@@ -353,9 +354,7 @@ def approve_request(
 
         def record_receipt(locked_plant: Plant, row: PlantIncident) -> None:
             if on_forecast_update is not None:
-                on_forecast_update(
-                    incident_impact_for_write(locked_plant, row, timezone.now()).receipt()
-                )
+                on_forecast_update(incident_impact_for_write(locked_plant, row, timezone.now()))
 
         if change.action in INCIDENT_EDITS:
             incident = save_incident(
