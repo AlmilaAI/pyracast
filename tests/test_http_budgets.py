@@ -8,10 +8,9 @@ from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
 
 from pyracast.accounts.authorization import Member
-from pyracast.incidents.candidates import sync_signals
 from pyracast.metering.plant_codes import propose_code
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.plants.outage_signals import OutageSignal
+from pyracast.plants.models import Plant
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import (
     assert_scale_invariant,
@@ -20,6 +19,7 @@ from tests.support.budgets import (
 )
 from tests.support.domain import NOW, System
 from tests.support.notifications import freeze
+from tests.support.outage_cards import outage_card
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -124,26 +124,7 @@ def test_polled_reads_stay_within_their_statement_budget(workspace: Workspace, r
     if route == f"{PLANT}outage-candidates/":
         begin = NOW - timedelta(hours=3)
         end = NOW - timedelta(hours=1)
-        sync_signals(
-            workspace.plant_id,
-            signals=[
-                OutageSignal(
-                    "short_stop",
-                    begin,
-                    end,
-                    end,
-                    1,
-                    0,
-                    2,
-                    "recovered",
-                    {"comparison_intervals": [[begin.isoformat(), end.isoformat()]]},
-                    "fixture-stop-v1",
-                )
-            ],
-            evaluated_at=NOW,
-            evidence_start=begin,
-            evidence_end=end,
-        )
+        outage_card(Plant.objects.get(pk=workspace.plant_id), (begin, end))
     url = workspace.url(route, query)
     workspace.client.get(url)
 

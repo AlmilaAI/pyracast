@@ -158,9 +158,7 @@ def test_editing_one_quarter_updates_all_hourly_consumers_and_invalid_or_gap_dro
 ) -> None:
     from decimal import Decimal
 
-    from pyracast.method_forecasts.outage_sources import measured_hours
     from pyracast.plants.compared_hours import actual_interval_decimal
-    from pyracast.plants.measurements import select_measurements
     from tests.support.production_changes import revert_token, write
 
     system, plant = make_plant(monkeypatch, mounting_type="tracking")
@@ -222,14 +220,7 @@ def test_editing_one_quarter_updates_all_hourly_consumers_and_invalid_or_gap_dro
     assert h12 not in meter_by_hour
     assert meter_by_hour[start + timedelta(hours=9)] == 1.0
 
-    # 2. outage_sources.measured_hours
-    effective, _ = select_measurements(config, start, end, NOW)
-    evidence = measured_hours(effective)
-    assert evidence[h10].value_mwh == 1.25
-    assert evidence[h11].value_mwh is None
-    assert evidence[h12].value_mwh is None
-
-    # 3. actual_interval_decimal (the hour a forecast is compared with)
+    # 2. actual_interval_decimal (the hour a forecast is compared with)
     slots = native_production_days(plant, DAY, DAY, NOW).days[0].slots
     compared = {
         hour: actual_interval_decimal(slots, hour, hour + timedelta(hours=1))[0]

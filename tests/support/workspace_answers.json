@@ -2,11 +2,8 @@
   "admin": {
     "candidates": {
       "count": 1,
-      "data_status": "reference_unverified",
-      "evaluated_at": null,
       "next": null,
       "previous": null,
-      "processed_through": null,
       "results": [
         {
           "actual_mwh": 1.0,
@@ -1306,11 +1303,8 @@
   "viewer": {
     "candidates": {
       "count": 1,
-      "data_status": "reference_unverified",
-      "evaluated_at": null,
       "next": null,
       "previous": null,
-      "processed_through": null,
       "results": [
         {
           "actual_mwh": 1.0,

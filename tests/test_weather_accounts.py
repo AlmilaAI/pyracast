@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -11,36 +11,31 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.models import (
+    Usage,
     WeatherFeed,
     WeatherHistorySettings,
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-from pyracast.incidents.detection_state import (
-    OutageDetectionScan,
-    OutageReferenceDecision,
-    OutageReferenceSource,
-)
-from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.weather_feed_planning import delivery_items
 from pyracast.method_forecasts.weather_history_operations import retry_weather_feed
 from pyracast.method_forecasts.weather_history_reservations import (
     ReservedCall,
     reserve_weather_call,
 )
+from pyracast.method_forecasts.weather_requests import fetch_outage_light
 from pyracast.openmeteo import satellite
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import Endpoint, OpenMeteoError, get_json, open_client
+from pyracast.openmeteo.satellite import SatelliteRequest
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
-from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.morning import DAY, REFERENCE, TICK, Morning, morning_version
 from tests.support.morning import morning as morning
-from tests.support.outage_scan import decision_evidence, readings, reference_series
 from tests.support.plant_operations import make_plant
 from tests.support.weather_accounts import UNKNOWN_KEY
 from tests.support.weather_acquisitions import FIXED, purchase
@@ -241,31 +236,15 @@ def test_console_settings_roles_csrf_step_up_and_en_tr_390_1280(weather: Weather
     assert "X-Console-Confirmation" in stale
 
 
-def test_gate_w_site_scoped_minimization_and_survival_across_both_purges(
+def test_a_satellite_quota_refusal_counts_as_operations_and_raises_the_alarm(
     monkeypatch: pytest.MonkeyPatch,
     settings: Any,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    day = date(2026, 11, 8)
-    readings(system, plant, day, {8, 9})
+    _, plant = make_plant(monkeypatch)
     settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
     config = plant.current_configuration
     assert config
-    source = OutageReferenceSource.SATELLITE
-    OutageReferenceDecision.objects.create(
-        configuration=config, source=source, evidence=decision_evidence(config)
-    )
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration=config,
-        next_scan_at=NOW,
-        processed_through=day - DAY,
-        checkpoint={
-            "detector": initial_checkpoint() | reference_series(config, source),
-            "meter_identity": None,
-        },
-    )
     sends = []
 
     def refuse(request: httpx.Request) -> httpx.Response:
@@ -278,7 +257,9 @@ def test_gate_w_site_scoped_minimization_and_survival_across_both_purges(
         lambda transport, **kw: open_client(httpx.MockTransport(refuse), **kw),
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(hours=1))
-    deliver_outage_detection(scan.pk)
+    request = SatelliteRequest(config.latitude, config.longitude, NOW - timedelta(hours=3), NOW)
+    with pytest.raises(OpenMeteoError, match="provider_quota_exceeded"):
+        fetch_outage_light(request, configured_access(), now=timezone.now, usage=Usage.SATELLITE)
     assert sends == ["/v1/archive"]
     assert delivery_health(timezone.now()).alarms["weather_history_stopped"] == 1
     assert f"plant={plant.pk}" not in caplog.text

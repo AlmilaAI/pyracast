@@ -16,7 +16,6 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.inputs import recorded_inputs_match
-from pyracast.method_forecasts.outage_sources import current_reference_series
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -223,10 +222,6 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
     morning.cycle(email_at)
     email = _sent_email(email_at, morning.system.region.pk)
 
-    ref_series = sorted(
-        (entry.reference_source, entry.reference_model)
-        for entry in current_reference_series(morning.plant.pk)
-    )
     snapshot = snapshot_for(morning.system, TOMORROW, collected_at=REFERENCE)
     model_version = transfer_model(configuration, None, rows)
     reference_payload = json.loads(
@@ -254,7 +249,6 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
         },
         "issues": [_normalized_issue(row, weather_ranks) for row in issued_rows],
         "email": email,
-        "reference_series": ref_series,
         "reference_payload": reference_payload,
     }
     actual = (

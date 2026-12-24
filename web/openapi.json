@@ -9324,21 +9324,6 @@
                 "type": "string",
                 "description": "* `MWp` - MWp\n* `kWp` - kWp"
             },
-            "DetectionDataStatusEnum": {
-                "enum": [
-                    "pending",
-                    "available",
-                    "reference_unverified",
-                    "missing_reference",
-                    "missing_production",
-                    "recorded_outage",
-                    "missing_weather",
-                    "insufficient_support",
-                    "unsupported_configuration"
-                ],
-                "type": "string",
-                "description": "* `pending` - Pending\n* `available` - Evidence available\n* `reference_unverified` - Outage reference unverified\n* `missing_reference` - Selected outage reference unavailable\n* `missing_production` - Measured production unavailable\n* `recorded_outage` - Recorded outage\n* `missing_weather` - Snow and frost conditions unavailable\n* `insufficient_support` - Insufficient comparable intervals\n* `unsupported_configuration` - Technical details unavailable"
-            },
             "DispatcherPhaseEnum": {
                 "enum": [
                     "collection",
@@ -11723,30 +11708,9 @@
                         "items": {
                             "$ref": "#/components/schemas/OutageCandidate"
                         }
-                    },
-                    "data_status": {
-                        "$ref": "#/components/schemas/DetectionDataStatusEnum"
-                    },
-                    "evaluated_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "processed_through": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
                     }
                 },
-                "required": [
-                    "count",
-                    "data_status",
-                    "evaluated_at",
-                    "next",
-                    "previous",
-                    "processed_through",
-                    "results"
-                ]
+                "required": ["count", "next", "previous", "results"]
             },
             "OutageCandidateReject": {
                 "type": "object",

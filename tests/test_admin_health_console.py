@@ -26,11 +26,6 @@ from pyracast.forecasts.models import (
     RequestAttempt,
     RequestPurpose,
 )
-from pyracast.incidents.detection_state import (
-    DetectionDataStatus,
-    OutageDetectionScan,
-    OutageReferenceUnresolvedReason,
-)
 from pyracast.metering.models import EpiasCollectionJob, OfficialIncident, OfficialResource
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
@@ -43,7 +38,6 @@ from tests.support.budgets import assert_scale_invariant
 from tests.support.delivery_health import NOW, recent_forecast
 from tests.support.domain import System, make_system
 from tests.support.metering import connected
-from tests.support.outage_scan import reference_models_of
 from tests.support.plant_operations import make_plant
 from tests.support.rabbitmq import install_fake_rabbitmq
 
@@ -742,34 +736,3 @@ def test_the_health_panel_names_the_steps_waiting_and_the_plant_list_links_each_
         "admin:workspace_plant", args=(system.region.pk,), fragment="production-data-title"
     )
     assert f'<a class="text-link" href="{target}">{step}</a>' in page.content.decode()
-
-
-@pytest.mark.parametrize(
-    ("language", "gone"), [("en", "outage reference"), ("tr", "kesinti referans")]
-)
-def test_what_the_stopped_scan_last_stored_asks_nobody_to_act(
-    monkeypatch: pytest.MonkeyPatch, language: str, gone: str
-) -> None:
-    _, plant = make_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration=configuration,
-        next_scan_at=NOW,
-        data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
-        reference_unresolved_reason=OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE,
-        reference_unresolved_configuration=configuration,
-        reference_unresolved_models=reference_models_of(configuration),
-        reference_unresolved_at=NOW,
-    )
-    client = console(language)
-
-    overview = client.get("/admin/")
-    page = client.get(reverse("admin:workspace_plant", args=(plant.region_id,)))
-
-    listed = {check.key for check in overview.context["health_summary"].checks}
-    assert not listed & {"outage_reference_unresolved", "steps_waiting_for_platform_admin"}
-    for response in (overview, page):
-        assert response.status_code == 200
-        assert gone not in response.content.decode().lower()

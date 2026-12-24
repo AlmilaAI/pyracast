@@ -14,8 +14,7 @@ from django.utils import timezone
 from pyracast.forecast_method import method
 from pyracast.forecast_method.contract import DatedFacts, MeterHour, MethodInput, MethodOutput
 from pyracast.incidents.capacity_in_service import (
-    DatedInService,
-    capacity_in_service,
+    dated_facts_in_service,
 )
 from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
 from pyracast.incidents.evidence import select_incidents
@@ -24,7 +23,7 @@ from pyracast.incidents.operations import live_partial_outages
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
-from pyracast.plants.models import MethodIssue, ProductionObservation
+from pyracast.plants.models import MeasurementBasis, MethodIssue, ProductionObservation
 from pyracast.regions.zones import ISTANBUL_ZONE
 from tests.support.forecast_replay import fixed_history
 from tests.support.hosted_weather import recorded_history
@@ -410,37 +409,42 @@ def test_stations_a_row_does_not_count_are_never_scaled_silently(
     row: Row, stations: set[int]
 ) -> None:
     with pytest.raises(ValueError, match="station"):
-        capacity_in_service((row,), (outage(DAY_ONE, stations=stations),), ZONE)
+        dated_facts_in_service(
+            (row,), (outage(DAY_ONE, stations=stations),), ZONE, MeasurementBasis.NET_EXPORT
+        )
 
 
 def test_a_panel_total_stays_absolute_under_a_later_larger_row() -> None:
     larger = Row(2, TODAY - 5 * DAY, EXPORT, 150, STATIONS)
-    facts = capacity_in_service((ROW, larger), (outage(DAY_ONE, panels=120),), ZONE)
-    assert facts == (DatedInService(FIRST_ROW, DC, EXPORT), DatedInService(DAY_ONE, 120, EXPORT))
+    facts = dated_facts_in_service(
+        (ROW, larger), (outage(DAY_ONE, panels=120),), ZONE, MeasurementBasis.NET_EXPORT
+    )
+    assert facts == (DatedFacts(FIRST_ROW, DC, EXPORT), DatedFacts(DAY_ONE, 120, EXPORT))
 
 
 def test_staggered_reports_of_one_station_count_it_once() -> None:
-    facts = capacity_in_service(
+    facts = dated_facts_in_service(
         (ROW,),
         (
             outage(TODAY - 10 * DAY, stations={12}),
             outage(TODAY - 5 * DAY, TODAY - 2 * DAY, stations={10, 12}),
         ),
         ZONE,
+        MeasurementBasis.NET_EXPORT,
     )
     assert facts == (
-        DatedInService(FIRST_ROW, DC, EXPORT),
-        DatedInService(TODAY - 10 * DAY, DC * 27 / 28, EXPORT),
-        DatedInService(TODAY - 5 * DAY, DC * 26 / 28, EXPORT),
-        DatedInService(TODAY - 2 * DAY, DC * 27 / 28, EXPORT),
+        DatedFacts(FIRST_ROW, DC, EXPORT),
+        DatedFacts(TODAY - 10 * DAY, DC * 27 / 28, EXPORT),
+        DatedFacts(TODAY - 5 * DAY, DC * 26 / 28, EXPORT),
+        DatedFacts(TODAY - 2 * DAY, DC * 27 / 28, EXPORT),
     )
 
 
 def test_without_partial_outages_the_facts_are_the_dated_limits() -> None:
     counted = Row(2, TODAY - 30 * DAY, EXPORT, DC, STATIONS)
-    assert capacity_in_service((Row(1, FIRST_ROW, EXPORT, DC), counted), (), ZONE) == (
-        DatedInService(FIRST_ROW, DC, EXPORT),
-    )
+    assert dated_facts_in_service(
+        (Row(1, FIRST_ROW, EXPORT, DC), counted), (), ZONE, MeasurementBasis.NET_EXPORT
+    ) == (DatedFacts(FIRST_ROW, DC, EXPORT),)
 
 
 def test_a_notes_edit_after_a_capacity_correction_keeps_the_panels_in_service(
@@ -465,8 +469,10 @@ def test_a_notes_edit_after_a_capacity_correction_keeps_the_panels_in_service(
     )
     assert edited.status_code == 200, edited.content
     rows = capacity_rows(current_capacity(site.plant.pk))
-    facts = capacity_in_service(rows, live_partial_outages(site.plant.pk), ZONE)
-    assert facts == (DatedInService(FIRST_ROW, 126, EXPORT), DatedInService(DAY_ONE, 120, EXPORT))
+    facts = dated_facts_in_service(
+        rows, live_partial_outages(site.plant.pk), ZONE, MeasurementBasis.NET_EXPORT
+    )
+    assert facts == (DatedFacts(FIRST_ROW, 126, EXPORT), DatedFacts(DAY_ONE, 120, EXPORT))
 
 
 def test_a_capacity_correction_keeps_a_panel_total_below_its_first_days_panels(

@@ -1011,9 +1011,6 @@ test("tomorrow's hours come before the questions about past stops and losses", a
                         observed_through: "2026-12-13T11:00:00Z",
                     },
                 ]),
-                data_status: "available",
-                evaluated_at: null,
-                processed_through: null,
             },
         }),
     );

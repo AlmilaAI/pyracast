@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -15,7 +15,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.forecast_method.contract import DayForecast, MethodInput, MethodOutput
+from pyracast.forecast_method.contract import DayForecast, MethodOutput
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import recorded_call
@@ -27,6 +27,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, ProductionObservation
+from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.version import NewBaseDiagnostics, open_blend_v5
 from tests.support.api import verified_admin
 from tests.support.forecast_replay import prepare_recorded_issue
@@ -49,7 +50,7 @@ from tests.support.notifications import LOCAL_MAIL, member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-SHORT, USUAL = "open-blend-v5", "open-blend-v4"
+SHORT, LONG, USUAL = "open-blend-v5", "open-blend-v5-shared", "open-blend-v4"
 SEND = datetime(2026, 12, 10, 6, 30, tzinfo=UTC)
 type Site = tuple[User, User, Plant]
 type Seed = Callable[..., Site]
@@ -133,17 +134,18 @@ def test_each_day_takes_the_version_of_its_own_record(
 
     assert _outcomes(plant) == [
         (TODAY, SHORT, "issued", 179),
-        (TOMORROW, USUAL, "issued", None),
-        (AFTER, USUAL, "issued", None),
+        (TOMORROW, LONG, "issued", 180),
+        (AFTER, LONG, "issued", 180),
     ]
     for row in _issued(plant):
         assert row.payloads is not None
         assert {payload["model_version"] for payload in row.payloads.values()} == {row.version}
 
 
-def test_a_long_record_is_stored_as_the_usual_version_alone_would(
+def test_one_constant_gives_long_records_back_to_the_usual_version_alone(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(issue, "LONG_RECORD_VERSION", USUAL)
     _, _, plant = seeded(181)
     run_morning_schedule(plant, monkeypatch)
     compared = (
@@ -190,17 +192,24 @@ def _failing(error: Exception) -> Callable[..., MethodOutput]:
 
 
 @pytest.mark.parametrize(
-    ("days", "status"), [(60, "issued"), (10, "short_analog_history")], ids=["long", "short"]
+    ("broken", "days", "status"),
+    [
+        ("open_blend_v5", 60, "issued"),
+        ("open_blend_v5", 10, "short_analog_history"),
+        ("record_days", 60, "issued"),
+    ],
+    ids=["enough-for-the-usual", "too-short-for-it", "uncounted-record"],
 )
 def test_a_failed_new_base_leaves_the_day_to_the_usual_version(
     seeded: Seed,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    broken: str,
     days: int,
     status: str,
 ) -> None:
     _, _, plant = seeded(days)
-    monkeypatch.setattr(issue, "open_blend_v5", _failing(ArithmeticError("no base")))
+    monkeypatch.setattr(issue, broken, _failing(ArithmeticError("no base")))
 
     with caplog.at_level(logging.ERROR):
         _run_once(plant, monkeypatch)
@@ -231,17 +240,19 @@ def test_a_database_error_is_tried_again_and_not_answered_by_the_usual_version(
     assert {(row.version, row.status) for row in _issued(plant)} == {(SHORT, "issued")}
 
 
-@pytest.mark.parametrize("broken", [SHORT, USUAL])
+@pytest.mark.parametrize("broken", [SHORT, LONG, USUAL])
 def test_a_database_error_in_one_version_tries_the_whole_call_again(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, broken: str
 ) -> None:
     _, _, plant = seeded(180)
+    if (long := USUAL if broken == USUAL else LONG) == USUAL:
+        monkeypatch.setattr(issue, "LONG_RECORD_VERSION", USUAL)
     days = {TOMORROW: 179, AFTER: 180}
     monkeypatch.setattr(
         issue, "record_days", lambda inputs: {day: days.get(day, 180) for day in inputs.target_days}
     )
     with monkeypatch.context() as fault:
-        name = "open_blend_v5" if broken == SHORT else "forecast"
+        name = {SHORT: "open_blend_v5", LONG: "open_blend_v5_shared", USUAL: "forecast"}[broken]
         fault.setattr(issue, name, _failing(OperationalError("gone")))
         job = _run_once(plant, monkeypatch)
     assert job.status == SlotStatus.RETRY
@@ -250,9 +261,9 @@ def test_a_database_error_in_one_version_tries_the_whole_call_again(
     run_morning_schedule(plant, monkeypatch)
 
     assert [(row.target_date, row.version, row.status) for row in _issued(plant)] == [
-        (TODAY, USUAL, "issued"),
+        (TODAY, long, "issued"),
         (TOMORROW, SHORT, "issued"),
-        (AFTER, USUAL, "issued"),
+        (AFTER, long, "issued"),
     ]
 
 
@@ -328,6 +339,20 @@ def test_readings_withdrawn_later_leave_the_stored_days(
     assert _forecast(member, plant, TOMORROW)["provisional_record_days"] == 8
 
 
+def test_a_plant_that_loses_its_long_record_returns_to_the_short_one(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, plant = seeded(181)
+    run_morning_schedule(plant, monkeypatch)
+    assert {row.version for row in _issued(plant)} == {LONG}
+    ProductionObservation.objects.filter(plant=plant, starts_at__lt=REFERENCE - 178 * DAY).delete()
+
+    run_morning_schedule(plant, monkeypatch, reference=REFERENCE + DAY)
+
+    later = [row for row in _issued(plant) if row.reference_at != REFERENCE]
+    assert {(row.version, row.status) for row in later} == {(SHORT, "issued")}
+
+
 def _forecast(member: User, plant: Plant, day: date) -> dict[str, Any]:
     client = Client()
     client.force_login(member)
@@ -401,8 +426,8 @@ def _levelled(level_on: Callable[[date], float]) -> Callable[..., MethodOutput]:
         levels = dict.fromkeys(known.levels, level_on(day.day))
         return replace(day, diagnostics=replace(known, levels=levels))
 
-    def forecast(inputs: MethodInput, inverter_ac: Sequence[Any]) -> MethodOutput:
-        output = open_blend_v5(inputs, inverter_ac)
+    def forecast(record: BaseRecord) -> MethodOutput:
+        output = open_blend_v5(record)
         return replace(output, days=tuple(map(at_level, output.days)))
 
     return forecast
@@ -443,13 +468,16 @@ def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
     assert "Production is above what the declared power gives: level 1.06." in page
 
 
-@pytest.mark.parametrize(("days", "sent"), [(13, False), (14, True)])
+@pytest.mark.parametrize(
+    ("days", "sent", "version"), [(13, False, SHORT), (14, True, SHORT), (181, True, LONG)]
+)
 def test_the_first_email_goes_when_tomorrow_is_no_longer_provisional(
     seeded: Seed,
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     days: int,
     sent: bool,
+    version: str,
 ) -> None:
     settings.MAILERS = LOCAL_MAIL
     member, _, plant = seeded(days)
@@ -471,6 +499,7 @@ def test_the_first_email_goes_when_tomorrow_is_no_longer_provisional(
     monkeypatch.setattr(timezone, "now", lambda: SEND)
     today, tomorrow, _after = _issued(plant)
     assert (today.status, tomorrow.status) == ("issued", "issued")
+    assert tomorrow.version == version
 
     enqueue_due(SEND)
     delivery = NotificationDelivery.objects.get(scheduled_for=SEND)
@@ -484,7 +513,9 @@ def test_the_first_email_goes_when_tomorrow_is_no_longer_provisional(
         assert NotificationDelivery.objects.count() == 1
         return
     assert (delivery.status, delivery.forecast_kind) == ("sent", "current")
-    assert (delivery.method_issue_id, delivery.today_issue_id) == (tomorrow.pk, None)
+    shown_today = today.pk if version == LONG else None
+    assert (delivery.method_issue_id, delivery.today_issue_id) == (tomorrow.pk, shown_today)
     assert delivery.prepared_message is not None
     first, second = delivery.prepared_message["report_context"]["days"]
-    assert (first["issue_id"], second["issue_id"]) == (None, tomorrow.pk)
+    assert (first["issue_id"], second["issue_id"]) == (shown_today, tomorrow.pk)
+    assert "open-blend" not in str(mail.outbox[0].message())

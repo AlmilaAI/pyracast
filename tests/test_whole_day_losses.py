@@ -7,13 +7,12 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from pyracast.incidents.capacity_in_service import (
-    capacity_in_service,
     dated_facts_in_service,
 )
 from pyracast.incidents.capacity_timeline import PartialOutage
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
-from pyracast.plants.capacity import Row, covering
+from pyracast.plants.capacity import Row
 from pyracast.plants.models import MeasurementBasis
 
 ISTANBUL = "Europe/Istanbul"
@@ -127,9 +126,7 @@ CASES = {
 
 @pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())
 def test_whole_day_losses_keep_their_recorded_figures(case: Case) -> None:
-    method = dated_facts_in_service(case.rows, case.losses, case.zone, case.basis)
-    detection = capacity_in_service(case.rows, case.losses, case.zone)
+    facts = dated_facts_in_service(case.rows, case.losses, case.zone, case.basis)
 
-    assert [(fact.first_day, fact.dc_mw) for fact in method] == case.dc_mw
-    assert facts_digest(method) == case.digest
-    assert [(day, covering(detection, day).dc_mw) for day, _ in case.dc_mw] == case.dc_mw
+    assert [(fact.first_day, fact.dc_mw) for fact in facts] == case.dc_mw
+    assert facts_digest(facts) == case.digest

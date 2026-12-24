@@ -13,7 +13,6 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.errors import DomainError
 from pyracast.forecasts.models import CollectionJob
-from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import (
@@ -38,7 +37,6 @@ from tests.support.plant_capacity import (
     EARLIEST,
     FIRST,
     FUTURE,
-    MORNING,
     PLANNED,
     SECOND,
     STEP,
@@ -136,15 +134,6 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
 ) -> None:
     site = capacity_site
     assert site.plant.current_configuration_id is not None
-    scan, _ = OutageDetectionScan.objects.update_or_create(
-        plant=site.plant,
-        defaults={
-            "configuration_id": site.plant.current_configuration_id,
-            "next_scan_at": MORNING,
-            "processed_through": TODAY - timedelta(days=1),
-            "checkpoint": {"window": "held"},
-        },
-    )
     run = request_run(site.system, site.plant)
     counts = (
         PlantConfiguration.objects.count(),
@@ -177,12 +166,6 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
         CollectionJob.objects.count(),
     )
     assert sent == []
-    latest = OutageDetectionScan.objects.get(pk=scan.pk)
-    assert (latest.configuration_id, latest.checkpoint, latest.processed_through) == (
-        scan.configuration_id,
-        scan.checkpoint,
-        scan.processed_through,
-    )
     run.refresh_from_db()
     assert run.status == "superseded"
     completion = PlantEvent.objects.get(plant=site.plant, action="calibration_completed")
