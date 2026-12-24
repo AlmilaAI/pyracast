@@ -85,8 +85,8 @@ def wrong_reading(day_from: int) -> Change:
 
 A_TENTH = PowerOut(Decimal(12), Decimal("0.1"))
 STOPPED = (
-    "In more than 2% of the hours a tenth of the plant or more, or a part of unknown size, "
-    "was stopped or limited."
+    "In more than 2% of the hours at least 10% of the installed capacity, or a part of "
+    "unknown size, was stopped or limited."
 )
 
 
@@ -394,7 +394,7 @@ def test_a_period_over_new_year_names_both_years() -> None:
         (
             month(NOVEMBER, change=stopped_from(28, A_TENTH)),
             STOPPED,
-            "hesaba katılan 300 saatin 30 saatinde santralin en az onda biri durdu "  # noqa: RUF001 -- Turkish copy.
+            "hesaba katılan 300 saatin 30 saatinde kurulu gücün en az %10’u durdu "  # noqa: RUF001 -- Turkish copy.
             "ya da kısıtlandı, bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
         ),
         (
@@ -406,7 +406,7 @@ def test_a_period_over_new_year_names_both_years() -> None:
         (
             month(NOVEMBER, change=stopped_from(28, A_TENTH, last=PowerOut())),
             STOPPED,
-            "hesaba katılan 300 saatin 30 saatinde santralin en az onda biri veya büyüklüğü "  # noqa: RUF001 -- Turkish copy.
+            "hesaba katılan 300 saatin 30 saatinde kurulu gücün en az %10’u veya büyüklüğü "  # noqa: RUF001 -- Turkish copy.
             "bilinmeyen bir bölümü durdu ya da kısıtlandı, bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
         ),
         (

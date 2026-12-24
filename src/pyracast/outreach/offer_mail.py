@@ -1,19 +1,16 @@
 """How each kind of mail is composed; the offer's mail and its PDF come from one document."""
 
+from dataclasses import replace
 from datetime import datetime
 
 from pyracast.outreach import mailbox
 from pyracast.outreach.composition import AttachedFile, Composed, compose
-from pyracast.outreach.models import (
-    ContactReason,
-    Offer,
-    OutreachKind,
-    OutreachMail,
-    SenderDetails,
-)
+from pyracast.outreach.models import Offer, OutreachKind, OutreachMail, SenderDetails
 from pyracast.outreach.offer_document import OfferDocument, Seller, day
 from pyracast.outreach.offer_pdf import draw
 from pyracast.outreach.offers import istanbul_day
+from pyracast.outreach.people import greeting
+from pyracast.outreach.plans import reads_plan
 
 
 def seller_of(sender: SenderDetails | None) -> Seller:
@@ -47,18 +44,14 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
         ends_on=offer.ends_on,
         valid_until=offer.valid_until,
         terms_version=offer.terms_version,
+        reads_plan=reads_plan(offer.plant, offer.starts_on),
     )
-
-
-def _greeting(mail: OutreachMail) -> str:
-    general = mail.contact is not None and mail.contact.reason == ContactReason.GENERAL_ADDRESS
-    return "Merhaba," if general or not mail.recipient_name else f"Sayın {mail.recipient_name},"  # noqa: RUF001 -- Turkish copy.
 
 
 def compose_offer(
     mail: OutreachMail, document: OfferDocument, sender: SenderDetails | None
 ) -> Composed:
-    facts = {"greeting": _greeting(mail), "offer": document}
+    facts = {"greeting": greeting(mail.recipient_name, mail.contact), "offer": document}
     return compose(mail, sender, template="offer", facts=facts)
 
 
@@ -66,11 +59,14 @@ def _compose_reminder(mail: OutreachMail, sender: SenderDetails | None, now: dat
     offer = mail.reminded_offer
     assert offer.mail.finished_at is not None  # noqa: S101 -- only a sent offer is reminded of.
     facts = {
-        "greeting": _greeting(mail),
+        "greeting": greeting(mail.recipient_name, mail.contact),
         "offer": document_of(offer, sender, now),
         "sent_on": day(istanbul_day(offer.mail.finished_at)),
     }
-    return compose(mail, sender, template="offer_reminder", facts=facts)
+    composed = compose(mail, sender, template="offer_reminder", facts=facts)
+    # The bytes that left with the offer, never a new drawing.
+    files = tuple(AttachedFile(file.name, bytes(file.content)) for file in offer.mail.files.all())
+    return replace(composed, files=files)
 
 
 def compose_mail(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -> Composed:
@@ -78,7 +74,7 @@ def compose_mail(mail: OutreachMail, sender: SenderDetails | None, now: datetime
         document = document_of(mail.offer, sender, now)
         composed = compose_offer(mail, document, sender)
         pdf = AttachedFile(document.file_name, draw(document))
-        return Composed(composed.text, composed.html, (pdf,))
+        return replace(composed, files=(pdf,))
     if mail.kind == OutreachKind.REMINDER:
         return _compose_reminder(mail, sender, now)
     return compose(mail, sender)

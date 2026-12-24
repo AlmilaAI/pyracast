@@ -46,9 +46,9 @@ mail a platform administrator writes to a company, `src/pyracast/outreach`.
   the operator; others get only a proven lead.
 - The worker checks again under lock before its transmit marker: a stop, a refusal, a member who left or
   whose address is not verified, one of our own addresses or an incomplete sender returns the mail to its draft
-  with the reason. After the marker it is sent, or "not known" and never sent again; a server that hangs is cut
-  off after the time limit of the worker's other jobs. A restore returns every planned mail to its draft, except an
-  [offer](company-offers.md).
+  with the reason. After the marker it is sent, or "not known" and never sent again; a failure that the server tells
+  late returns it to its draft unless an answer is recorded. A server that hangs is cut off after the time limit of
+  the worker's other jobs. A restore returns every planned mail to its draft, except an [offer](company-offers.md).
 - An address that refused, by the link in the mail or recorded in the console, gets none of these mails from any
   company; its daily forecast and account mail go on.
 - An outside address that fails raises no alarm. A refused credential raises `outreach_mailbox_refused` until a

@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -10,12 +11,13 @@ from django.core.mail import EmailMultiAlternatives
 from django.db import IntegrityError, transaction
 from django.test import override_settings
 from django.utils import timezone
+from pypdf import PdfReader
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.erasure import erase_account
 from pyracast.errors import ConflictError, DomainError
-from pyracast.mail.errors import NotSentError
+from pyracast.mail.errors import MailFailure, NotSentError
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import offer_operations, offer_terms, operations, queue
 from pyracast.outreach.models import (
@@ -26,11 +28,15 @@ from pyracast.outreach.models import (
     OfferState,
     OutreachFile,
     OutreachMail,
+    OutreachOutcome,
     OutreachStatus,
+    SenderDetails,
 )
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of
 from pyracast.outreach.people import Firm
-from pyracast.plants.models import Plant
+from pyracast.outreach.refusals import refuse_by_link
+from pyracast.plants.models import LicenceKind, Plant
+from pyracast.plants.plan_source import PLAN_GATE_DEADLINE
 from pyracast.regions.models import Region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.offers import (
@@ -38,6 +44,7 @@ from tests.support.offers import (
     answer,
     planned_offer,
     plant_of,
+    record_licence,
     terms_for,
     typed_firm,
     write_offer,
@@ -52,10 +59,12 @@ from tests.support.outreach import (
     platform_operator,
     seen,
     sender,
+    token_of,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-LEAVES = NOON + timedelta(minutes=5)
+MINUTE = timedelta(minutes=1)
+LEAVES = NOON + 5 * MINUTE
 WEEK_LATER = local("2026-12-31 14:30")
 
 
@@ -147,6 +156,21 @@ def test_what_leaves_is_what_he_looked_at(operator: User, firm: Firm) -> None:
     with pytest.raises(ConflictError):
         operations.plan_mails(Platform(operator), submission, looked, operations.When.SOON)
     assert Offer.objects.get().state == OfferState.DRAFT
+
+
+@pytest.mark.parametrize("licence", [LicenceKind.LICENSED, LicenceKind.UNLICENSED, None])
+def test_only_a_plant_whose_plan_we_read_is_promised_its_kgup(
+    operator: User, firm: Firm, licence: LicenceKind | None
+) -> None:
+    if licence is not None:
+        record_licence(Plant.objects.get(), licence, operator)
+    submission = write_offer(operator, firm if licence else typed_firm(operator))
+    drafts = list(operations.drafts(submission))
+    composed = operations.offer(drafts, SenderDetails.objects.get(), NOON).composed
+    first_page = PdfReader(BytesIO(composed.files[0].content)).pages[0].extract_text()
+    for part in (composed.text, composed.html, " ".join(first_page.split())):
+        assert ("KGÜP" in part) == (licence == LicenceKind.LICENSED)
+        assert (f"{PLAN_GATE_DEADLINE:%H.%M}" in part) != (licence == LicenceKind.LICENSED)
 
 
 def test_a_form_sent_twice_takes_one_number(operator: User, firm: Firm) -> None:
@@ -346,6 +370,44 @@ def test_a_plant_offered_by_its_name_is_not_offered_again_as_a_registered_one(
         plan(operator, write_offer(operator, second, plant_name="örnek ges"), NOON)
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Çiğdem GES", "ÇİĞDEM GES"),
+        ("Işık GES", "ışık  ges"),  # noqa: RUF001 -- Turkish copy.
+        ("Çiğdem GES", "C\u0327ig\u0306dem GES"),
+    ],
+)
+@pytest.mark.parametrize("typed_first", [True, False])
+def test_one_name_in_two_spellings_is_one_plant(
+    operator: User, firm: Firm, typed_first: bool, first: str, second: str
+) -> None:
+    Plant.objects.update(name=first)
+    firms = [typed_firm(operator, "Örnek Holding"), firm]
+    one, other = firms if typed_first else reversed(firms)
+    planned_offer(operator, one, NOON, plant_name=second, legal_name="Işık Enerji A.Ş.")  # noqa: RUF001 -- Turkish copy.
+    again = write_offer(operator, other, plant_name=second, legal_name="IŞIK ENERJİ A.Ş.")
+    with pytest.raises(ConflictError, match="2026-13"):
+        plan(operator, again, NOON)
+
+
+def test_the_database_reads_a_typed_name_in_any_spelling(operator: User) -> None:
+    planned_offer(operator, typed_firm(operator, "Işık Enerji"), NOON, plant_name="Çiğdem GES")  # noqa: RUF001 -- Turkish copy.
+    write_offer(
+        operator,
+        typed_firm(operator, "IŞIK ENERJİ"),
+        plant_name="ÇİĞDEM GES",
+        legal_name="Başka A.Ş.",
+    )
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Offer.objects.filter(state=OfferState.DRAFT).update(
+            state=OfferState.OPEN,
+            issued_on=date(2026, 12, 24),
+            seller_name="Deniz",
+            seller_mailbox="deniz@posta.example",
+        )
+
+
 def test_an_offer_of_a_removed_plant_concerns_its_own_company_only(
     operator: User, firm: Firm
 ) -> None:
@@ -369,6 +431,29 @@ def test_who_wants_no_more_mail_may_still_accept(operator: User, firm: Firm) -> 
     offer = Offer.objects.get()
     assert (offer.state, answer_of(offer)) == (OfferState.OPEN, OfferAnswer.NO_MORE_MAIL)
     assert MailRefusal.objects.get().mail == offer.mail
+
+
+def test_a_refusal_by_link_makes_the_open_answer_page_old(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    offer = sent_offer(operator, firm)
+    message, opened = mailbox.sent[0], offer.mail.revision
+    assert isinstance(message, EmailMultiAlternatives)
+    for _press in range(2):
+        refuse_by_link(token_of(message), LEAVES)
+    with pytest.raises(ConflictError, match="Open it again"):
+        offer_operations.record_answer(
+            Platform(operator),
+            offer.mail_id,
+            opened,
+            OfferAnswer.NONE,
+            None,
+            "Aradım",  # noqa: RUF001 -- Turkish copy.
+        )
+    offer.mail.refresh_from_db()
+    assert offer.mail.outcome == OutreachOutcome.NO_MORE_MAIL
+    # The second press changed nothing.
+    assert offer.mail.revision == opened + 1
 
 
 def test_an_acceptance_is_kept_word_for_word(operator: User, firm: Firm) -> None:
@@ -447,7 +532,8 @@ def test_a_reminder_goes_once_after_seven_days_into_the_same_thread(
     assert second.extra_headers["In-Reply-To"] == first.extra_headers["Message-ID"]
     assert second.extra_headers["References"] == first.extra_headers["Message-ID"]
     assert second.subject == f"Re: {first.subject}"
-    assert second.attachments == []
+    assert second.attachments == first.attachments
+    assert "Yıllık bedel 84.000 TL + KDV; teklif 31 Ocak 2027 günü sonuna" in str(second.body)  # noqa: RUF001 -- Turkish copy.
     assert "24 Aralık 2026 günü Örnek GES" in str(second.body)  # noqa: RUF001 -- Turkish copy.
     assert reminder_of(operator, offer) == reminder
     answer(operator, offer.mail, OfferAnswer.TALKING)
@@ -497,6 +583,22 @@ def test_a_reminder_checks_its_offer_just_before_it_leaves(
     assert offer.number == "2026-13"
 
 
+def test_a_reminder_leaves_only_from_the_mailbox_of_its_offer(
+    operator: User, firm: Firm, mailbox: type[Mailbox], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm)
+    at(monkeypatch, WEEK_LATER)
+    reminder = reminder_of(operator, offer)
+    elsewhere = override_settings(PYRACAST_OUTREACH_FROM_EMAIL="ela@posta.example")
+    with elsewhere, pytest.raises(DomainError, match="another mailbox"):
+        plan(operator, reminder.submission, WEEK_LATER)
+    plan(operator, reminder.submission, WEEK_LATER)
+    with elsewhere:
+        queue.send_outreach_mail(reminder.pk, WEEK_LATER + timedelta(minutes=5))
+    assert len(mailbox.sent) == 1
+    assert held(reminder) == ("draft", HeldBack.NOT_CONNECTED)
+
+
 def test_an_ended_offer_gets_no_reminder(
     operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -522,6 +624,28 @@ def test_a_mail_the_server_refused_gives_the_offer_a_new_number(
         assert moment < LEAVES + timedelta(days=2)
     offer.refresh_from_db()
     assert (offer.state, offer.number) == ("draft", "2026-14")
+
+
+@pytest.mark.parametrize("result", [OfferAnswer.ACCEPTED, OfferAnswer.UNDELIVERED])
+def test_a_late_failure_leaves_an_answered_offer_alone(
+    operator: User, firm: Firm, mailbox: type[Mailbox], result: OfferAnswer
+) -> None:
+    offer = planned_offer(operator, firm, NOON)
+    day = date(2026, 12, 24) if result == OfferAnswer.ACCEPTED else None
+
+    def answer_first() -> None:
+        queue.send_outreach_mail(offer.mail_id, LEAVES + queue.LEASE_DURATION + MINUTE)
+        assert held(offer.mail) == ("uncertain", "")
+        answer(operator, offer.mail, result, day)
+        raise NotSentError(code=MailFailure.CREDENTIALS_REJECTED)
+
+    mailbox.on_send = answer_first
+    queue.send_outreach_mail(offer.mail_id, LEAVES)
+    assert held(offer.mail) == ("uncertain", "")
+    offer.refresh_from_db()
+    assert (offer.state, offer.number) == (result, "2026-13")
+    # What the failure says about the mailbox holds all the same.
+    assert SenderDetails.objects.get().mailbox_refused_at is not None
 
 
 def test_after_a_restore_a_planned_offer_may_have_left(operator: User, firm: Firm) -> None:
@@ -564,6 +688,23 @@ def test_a_copy_to_the_operator_has_the_pdf_and_binds_nobody(
     assert message.to == [operator.email]
     assert len(message.attachments) == 1
     assert Offer.objects.get().state == OfferState.DRAFT
+
+
+def test_a_copy_that_is_leaving_is_not_deleted(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    access, submission = Platform(operator), write_offer(operator, firm)
+    old = operations.send_copy(access, submission, seen(submission, NOON))
+    assert old is not None
+
+    def change_the_price() -> None:
+        terms = terms_for(firm, net_price=Decimal(90000))
+        offer_operations.rewrite_offer(access, submission, terms)
+        operations.send_copy(access, submission, seen(submission, NOON))
+
+    mailbox.on_send = change_the_price
+    queue.send_outreach_mail(old.pk, NOON)
+    assert held(old) == ("sent", "")
 
 
 def test_a_copy_of_the_old_price_gives_way_to_the_new_one(

@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from django.contrib.auth.models import User
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.outreach import offer_operations
@@ -13,7 +14,14 @@ from pyracast.outreach.offer_document import OfferDocument, Seller
 from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, OfferTerms
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.people import Firm, outsiders, team
-from pyracast.plants.models import Plant
+from pyracast.plants.models import (
+    LicenceKind,
+    Plant,
+    PlantRegime,
+    PlantRegimeRow,
+    RegimeOrigin,
+    SellerKind,
+)
 from pyracast.regions.models import Region
 from tests.support.outreach import add_contact, plan
 
@@ -41,6 +49,7 @@ OFFER = OfferDocument(
     ends_on=date(2027, 12, 31),
     valid_until=date(2027, 1, 31),
     terms_version=TERMS_VERSION,
+    reads_plan=True,
 )
 
 
@@ -54,6 +63,26 @@ def plant_of(firm: Firm, name: str = "Örnek GES") -> Plant:
         timezone="Europe/Istanbul",
     )
     return Plant.objects.create(region=region, name=name)
+
+
+def record_licence(plant: Plant, licence: LicenceKind, actor: User) -> None:
+    regime = PlantRegime.objects.create(
+        plant=plant,
+        revision=1,
+        recorded_at=timezone.now(),
+        actor=actor,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    PlantRegimeRow.objects.create(
+        regime=regime,
+        plant=plant,
+        entry=1,
+        first_day=date(2026, 1, 1),
+        licence_kind=licence,
+        # The unlicensed one files no plan itself; its aggregator does.
+        seller=SellerKind.SELF if licence == LicenceKind.LICENSED else SellerKind.AGGREGATOR,
+        field_sources={"licence_kind": "declared", "seller": "declared"},
+    )
 
 
 def terms_for(firm: Firm, **changes: Any) -> OfferTerms:

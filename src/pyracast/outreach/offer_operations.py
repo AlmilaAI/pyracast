@@ -32,6 +32,7 @@ from pyracast.outreach.operations import _log, _operator
 from pyracast.outreach.people import Person, firm_of
 from pyracast.outreach.queue import lock_day
 from pyracast.outreach.refusals import record_mail_refusal, refused
+from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
 from pyracast.regions.models import active_region
 
@@ -60,8 +61,9 @@ class OfferTerms:
 
 def _fill(offer: Offer, mail: OutreachMail, terms: OfferTerms) -> None:
     offer.plant = terms.plant
-    offer.typed_firm = "" if mail.of_workspace else mail.firm_name
-    offer.plant_name = terms.plant.name if terms.plant else terms.plant_name
+    offer.typed_firm_key = "" if mail.of_workspace else name_key(mail.firm_name)
+    offer.plant_name = one_line(terms.plant.name if terms.plant else terms.plant_name)
+    offer.plant_key = name_key(offer.plant_name)
     offer.legal_name = terms.legal_name
     offer.net_price, offer.vat_rate = terms.net_price, VAT_RATE
     offer.total_price = total_with_vat(terms.net_price, VAT_RATE)

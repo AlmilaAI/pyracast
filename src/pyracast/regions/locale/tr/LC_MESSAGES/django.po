@@ -911,6 +911,9 @@ msgstr "Değişiklik talepleri"
 msgid "Change the EIC code"
 msgstr "EIC kodunu değiştir"
 
+msgid "Change the answer"
+msgstr "Yanıtı değiştir"
+
 msgid "Change the offer"
 msgstr "Teklifi değiştir"
 
@@ -2444,10 +2447,10 @@ msgid "Import historical data"
 msgstr "Geçmiş verileri yükle"
 
 msgid ""
-"In more than 2% of the hours a tenth of the plant or more, or a part of "
-"unknown size, was stopped or limited."
+"In more than 2% of the hours at least 10% of the installed capacity, or a "
+"part of unknown size, was stopped or limited."
 msgstr ""
-"Saatlerin %2’sinden fazlasında santralin en az onda biri veya büyüklüğü "
+"Saatlerin %2’sinden fazlasında kurulu gücün en az %10’u veya büyüklüğü "
 "bilinmeyen bir bölümü durdu veya kısıtlandı."
 
 msgid "In progress"
@@ -3494,6 +3497,16 @@ msgstr "Bağlı değil"
 msgid "Not declared"
 msgstr "Tanımlanmamış"
 
+msgid "Not deleted: this email had already begun to leave."
+msgstr "Silinmedi: bu e-postanın gönderimi başlamıştı."
+
+msgid ""
+"Not deleted: this email is no longer a draft. It leaves %(time)s; stop it "
+"here."
+msgstr ""
+"Silinmedi: bu e-posta artık taslak değil. Gidiş: %(time)s. Buradan "
+"durdurabilirsiniz."
+
 msgid "Not in the team"
 msgstr "Ekipte olmayanlar"
 
@@ -3786,8 +3799,12 @@ msgstr "İşlemler"
 msgid "Operations (mornings and scans): %(calls)s calls · %(weight)s weight"
 msgstr "İşletme (sabahlar ve taramalar): %(calls)s çağrı · %(weight)s ağırlık"
 
-msgid "Optional, without numbers; stands before the offer in the email."
-msgstr "İsteğe bağlı, rakam içermez; e-postada tekliften önce durur."
+msgid ""
+"Optional. It takes no digits, prices, percentages or words on who was "
+"closer. It stands before the offer in the email."
+msgstr ""
+"İsteğe bağlı. Rakam, fiyat, yüzde ve “daha iyi” gibi karşılaştırma "
+"yazılamaz. E-postada tekliften önce durur."
 
 msgid "Ordinary"
 msgstr "Normal"
@@ -5095,6 +5112,12 @@ msgstr "Açılış bakiyesini kaydet"
 msgid "Save private setup"
 msgstr "Özel kurulumu kaydet"
 
+msgid "Save the answer"
+msgstr "Yanıtı kaydet"
+
+msgid "Save the note"
+msgstr "Notu kaydet"
+
 msgid "Save unverified buffer"
 msgstr "Doğrulanmamış payı kaydet"
 
@@ -5992,6 +6015,11 @@ msgstr "Teklif bu yanıttan önce, %(day)s günü doldu. Yeni teklif gönderin."
 
 msgid "The offer ends before its period does."
 msgstr "Teklifin son günü dönemin bitişinden sonra olamaz."
+
+msgid ""
+"The offer left from another mailbox. Connect that one to send the reminder."
+msgstr ""
+"Teklif başka bir posta kutusundan gitti. Hatırlatma için o kutuyu bağlayın."
 
 msgid "The offer's last day has passed. Change its dates first."
 msgstr "Teklifin süresi doldu. Önce tarihlerini değiştirin."

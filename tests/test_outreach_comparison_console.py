@@ -13,7 +13,7 @@ from django.utils import timezone
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach import evidence, queue
-from pyracast.outreach.models import Comparison, OutreachKind, OutreachMail
+from pyracast.outreach.models import Comparison, Contact, OutreachKind, OutreachMail
 from pyracast.outreach.people import Firm
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
@@ -102,6 +102,11 @@ def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesRead
     assert mail.subject.endswith(": Ekim 2026 tahmin karşılaştırması")  # noqa: RUF001 -- Turkish copy.
     preview = text(client.get(page("email_draft_preview", mail.submission)))
     assert "hatamız %25 daha az" in preview  # noqa: RUF001 -- Turkish copy.
+    assert (
+        f'font-weight:bold;">{Comparison.objects.get().statement["blocks"][0]["ours"]}' in preview
+    )
+    assert "Sayın Ayşe Gök,</p>" in preview  # noqa: RUF001 -- Turkish copy.
+    assert "üretim tahminini gönderiyoruz" not in preview
     assert "Excel olarak göndereyim mi?" in preview
     comparison = Comparison.objects.get()
     file = client.get(page("email_comparison_table", comparison.pk))
@@ -184,7 +189,35 @@ def test_a_stranger_gets_a_lead_or_no_figure(
     assert refused.status_code == 400
 
     introduction = client.get(shown.context["introduction"])
-    assert "30 gün ücretsiz" in text(introduction)
+    assert "30 gün ücretsiz deneyip KGÜP’ünüzle" in text(introduction)  # noqa: RUF001 -- Turkish copy.
+    assert "size borç doğurmaz" in text(introduction)
+    # The figures cannot be sent, so there is no list to add them from.
+    assert "plant" not in introduction.context["form"].fields
+    monkeypatch.setattr("pyracast.platform_admin.outreach.reads_plan", lambda *_of: False)
+    unplanned = text(client.get(shown.context["introduction"]))
+    assert "deneyip gerçekleşen üretimle kendiniz" in unplanned
+
+
+def test_a_text_greets_one_named_person(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = recalculated_plant(series_reads)
+    client, _member, whom = opened(plant)
+    monkeypatch.setattr("pyracast.platform_admin.outreach_comparison.uses_us", lambda _firm: False)
+    shown = client.get(page("email_comparison", **whom))
+    client.post(page("email_comparison", **whom), answers(shown))
+    assert OutreachMail.objects.get().message.startswith(
+        "Sayın Ayşe Gök,\n\nGüneş santrallerine ertesi günün saatlik üretim tahminini "  # noqa: RUF001 -- Turkish copy.
+        "gönderiyoruz; "
+    )
+    form = client.get(page("email_text", **whom)).context["form"]
+    assert form.initial["message"] == "Sayın Ayşe Gök,\n\n"  # noqa: RUF001 -- Turkish copy.
+    empty = {"submission": str(uuid4()), "subject": "Deneme", "message": "Sayın Ayşe Gök,"}  # noqa: RUF001 -- Turkish copy.
+    assert "Write your text." in text(client.post(page("email_text", **whom), empty), 400)
+    add_contact(User.objects.get(email="deniz@operator.example"), plant.firm, "mehmet@gol.example")
+    both = f"&to=contact-{Contact.objects.get().pk}"
+    form = client.get(page("email_text", **whom) + both).context["form"]
+    assert form.initial["message"] == "Merhaba,\n\n"
 
 
 def test_a_refused_month_leaves_the_text_and_takes_the_choice_back(

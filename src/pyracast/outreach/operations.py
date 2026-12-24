@@ -324,6 +324,9 @@ def _issue_offer(
         HeldBack.OFFER_EXPIRED: _("The offer's last day has passed. Change its dates first."),
         HeldBack.OFFER_ANSWERED: _("An answer to this offer is recorded; no reminder is sent."),
         HeldBack.PLANT_GONE: _("This plant no longer belongs to the company."),
+        HeldBack.NOT_CONNECTED: _(
+            "The offer left from another mailbox. Connect that one to send the reminder."
+        ),
     }
     if found := offers.obstacle(mail, planned_at):
         raise DomainError(ErrorCode.INVALID_REQUEST, messages[found], status=409)
@@ -442,7 +445,8 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
     ):
         if _reads_as(open_copy, looked_at.composed):
             return open_copy
-        open_copy.delete()
+        if open_copy.transmit_started_at is None:
+            open_copy.delete()
     copy = OutreachMail(
         kind=original.kind,
         submission=submission,
@@ -494,6 +498,17 @@ def record_outcome(
     if outcome == OutreachOutcome.NO_MORE_MAIL:
         record_mail_refusal(mail, RefusalSource.TOLD, timezone.now(), recorded_by=operator.pk)
     _log(operator, mail, CHANGE, "Recorded the outcome.")
+
+
+@transaction.atomic
+def record_note(access: Platform, mail_id: int, note: str) -> None:
+    operator = _operator(access)
+    mail = OutreachMail.objects.select_for_update().get(
+        pk=mail_id, copy_of=None, status__in=TRANSMITTED
+    )
+    mail.note = note
+    mail.save(update_fields=["note"])
+    _log(operator, mail, CHANGE, "Changed the note.")
 
 
 @dataclass(frozen=True)

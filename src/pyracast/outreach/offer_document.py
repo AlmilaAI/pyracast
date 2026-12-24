@@ -51,6 +51,8 @@ class OfferDocument:
     ends_on: date
     valid_until: date
     terms_version: str
+    # Only then do the mail and the PDF speak of the plant's KGÜP.
+    reads_plan: bool
 
     @property
     def calendar_year(self) -> bool:

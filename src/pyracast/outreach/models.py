@@ -326,9 +326,10 @@ class Offer(models.Model):
         OutreachMail, on_delete=models.SET_NULL, null=True, related_name="reminded_offer"
     )
     plant = models.ForeignKey(Plant, on_delete=models.SET_NULL, null=True)
-    # The typed name of a firm that has no workspace.
-    typed_firm = models.CharField(max_length=120, blank=True, default="")
+    # `wording.name_key` of the typed name of a firm that has no workspace.
+    typed_firm_key = models.TextField(blank=True, default="")
     plant_name = models.CharField(max_length=200)
+    plant_key = models.TextField()
     legal_name = models.CharField(max_length=200)
     # Turkish lira; the total includes the VAT.
     net_price = models.DecimalField(max_digits=9, decimal_places=2)
@@ -354,7 +355,7 @@ class Offer(models.Model):
             choices_check("state", OfferState),
             models.UniqueConstraint(fields=("year", "counter"), name="%(class)s_number_uniq"),
             models.CheckConstraint(
-                condition=Q(typed_firm="") | Q(plant__isnull=True), name="%(class)s_firm_chk"
+                condition=Q(typed_firm_key="") | Q(plant__isnull=True), name="%(class)s_firm_chk"
             ),
             models.CheckConstraint(
                 condition=Q(net_price__gt=0, vat_rate__gte=0, total_price__gte=F("net_price")),
@@ -388,9 +389,9 @@ class Offer(models.Model):
             _one_offer("%(class)s_plant_excl", "plant", condition=Q(plant__isnull=False)),
             _one_offer(
                 "%(class)s_typed_plant_excl",
-                "typed_firm",
-                "plant_name",
-                condition=~Q(typed_firm=""),
+                "typed_firm_key",
+                "plant_key",
+                condition=~Q(typed_firm_key=""),
             ),
         )
 

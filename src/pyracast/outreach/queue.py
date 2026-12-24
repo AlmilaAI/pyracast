@@ -292,7 +292,8 @@ def _record_not_sent(mail_id: int, token: uuid.UUID, now: datetime, error: NotSe
     elif error.code in _UNUSABLE_MAILBOX:
         SenderDetails.objects.filter(pk=1).update(mailbox_refused_at=now)
         logger.error("outreach_mailbox_refused mail_id=%s error_code=%s", mail_id, error.code)
-    if mail is None:
+    # A recorded answer is newer than what the server says late, so the mail stays as it is.
+    if mail is None or mail.outcome:
         return
     if error.code == MailFailure.RATE_LIMITED:
         return_to_draft(mail, HeldBack.DAILY_LIMIT)

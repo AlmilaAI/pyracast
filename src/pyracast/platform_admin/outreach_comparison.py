@@ -24,7 +24,7 @@ from pyracast.outreach.comparisons import (
 from pyracast.outreach.evidence import next_to_close
 from pyracast.outreach.figures import Origin, Period, Verdict
 from pyracast.outreach.models import TRANSMITTED, Comparison, OutreachKind, OutreachMail
-from pyracast.outreach.people import chosen, firm_of
+from pyracast.outreach.people import chosen, firm_of, greeting_of_all
 from pyracast.outreach.statement import month_name, span_name
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.platform_admin.forms import form_data, submitted
@@ -125,7 +125,9 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
         period = rows[data["period"]].period
         with translation.override("tr"):
             span = span_name(period.first, period.last)
-        subject, message = comparison_text(compared.plant.name, span)
+        subject, message = comparison_text(
+            greeting_of_all(addressees), compared.plant.name, span, to_a_user=to_a_user
+        )
         written = operations.write_drafts(
             _platform(request),
             data["submission"],
@@ -191,7 +193,7 @@ def write_table(request: HttpRequest, mail_id: int) -> HttpResponse:
         if not people:
             messages.error(request, _("This person can get no emails from us any more."))
             return redirect("admin:workspace_email", mail_id=mail.pk)
-        subject, message = table_text(comparison.plant_name)
+        subject, message = table_text(greeting_of_all(people), comparison.plant_name)
         try:
             operations.write_drafts(
                 _platform(request),

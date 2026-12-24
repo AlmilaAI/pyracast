@@ -172,6 +172,36 @@ def test_a_stop_that_comes_too_late_says_so(console: Client) -> None:
     assert "had already left" in text(answer)
 
 
+@override_settings(**CONNECTED)
+def test_an_old_page_deletes_no_mail_that_leaves(console: Client) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm)
+    press(console, submission)
+    row = OutreachMail.objects.get()
+
+    def delete() -> str:
+        response = console.post(
+            url("email_draft_deletion", submission), follow=True, headers=TURKISH
+        )
+        # The page where it can be stopped.
+        assert response.redirect_chain[0][0] == url("email", row.pk)
+        return text(response)
+
+    page = delete()
+    assert "Silinmedi" in page
+    assert "Taslak silindi" not in page
+    assert "13:57" in page
+    assert url("emails_stop") in page
+    assert OutreachMail.objects.filter(status="planned").count() == 1
+    queue.send_outreach_mail(row.pk, LEAVES)
+    assert "Silinmedi" in delete()
+    # Nothing is left of a draft that is already gone.
+    OutreachMail.objects.all().delete()
+    gone = console.post(url("email_draft_deletion", submission), follow=True, headers=TURKISH)
+    assert gone.redirect_chain[0][0] == url("emails")
+
+
 def test_without_the_mailbox_the_page_offers_no_send(console: Client) -> None:
     firm, _user = firm_with_team()
     sender(_operator())

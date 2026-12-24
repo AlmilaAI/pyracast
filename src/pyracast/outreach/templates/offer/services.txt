@@ -1,5 +1,5 @@
 Günlük tahmin|Ertesi günün saatlik üretim tahminini, belirlediğiniz saatte her gün e-postayla göndeririz.
-Güncelleme|KGÜP bildirim saatine kadar tahmin belirgin biçimde değişirse yenisini göndeririz.
-Karşılaştırma|Tahminimizi, gerçekleşen üretimi ve KGÜP’ünüzü saat saat yan yana görürsünüz.
+Güncelleme|{% if offer.reads_plan %}KGÜP bildirim saatine kadar tahmin{% else %}Tahmin saat 15.30’a kadar{% endif %} belirgin biçimde değişirse yenisini göndeririz.
+Karşılaştırma|{% if offer.reads_plan %}Tahminimizi, gerçekleşen üretimi ve KGÜP’ünüzü{% else %}Tahminimizi ve gerçekleşen üretimi{% endif %} saat saat yan yana görürsünüz.
 Duruşlar|Girdiğiniz arıza ve bakımları tahmine yansıtırız.
 Kullanıcılar|Yetki verdiğiniz herkes kullanır; kişi başına ücret yoktur.

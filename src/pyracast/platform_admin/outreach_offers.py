@@ -25,12 +25,16 @@ from pyracast.outreach.models import (
     OutreachStatus,
 )
 from pyracast.outreach.offer_document import VAT_RATE, lira
-from pyracast.outreach.offer_operations import answer_of, plants_of
+from pyracast.outreach.offer_operations import OfferAnswer, answer_of, plants_of
 from pyracast.outreach.people import Firm, firm_of
 from pyracast.platform_admin import outreach as emails
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.platform_admin.offer_rows import OfferRow
-from pyracast.platform_admin.outreach_offer_forms import OfferAnswerForm, OfferForm
+from pyracast.platform_admin.outreach_offer_forms import (
+    OfferAnswerForm,
+    OfferForm,
+    OfferNoteForm,
+)
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -156,7 +160,8 @@ def _file(_request: HttpRequest, name: str, content: bytes) -> HttpResponse:
 
 @require_GET
 def draft_file(request: HttpRequest, submission: uuid.UUID) -> HttpResponse:
-    mail = operations.drafts(submission).filter(kind=OutreachKind.OFFER).first()
+    kinds = (OutreachKind.OFFER, OutreachKind.REMINDER)
+    mail = operations.drafts(submission).filter(kind__in=kinds).first()
     if mail is None:
         raise Http404
     (file,) = operations.offer([mail], emails._sender(), timezone.now()).composed.files
@@ -181,7 +186,14 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
         "answer": answer_of(offer),
         "note": mail.note,
     }
-    form = OfferAnswerForm(form_data(request), initial=initial)
+    note_only = request.POST.get("action") == "note"
+    form = OfferAnswerForm(None if note_only else form_data(request), initial=initial)
+    note = OfferNoteForm(request.POST) if note_only else form
+
+    def record_note() -> HttpResponse:
+        operations.record_note(emails._platform(request), mail.pk, note.cleaned_data["note"])
+        messages.success(request, _("Saved."))
+        return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)
 
     def record() -> HttpResponse:
         offer_operations.record_answer(
@@ -195,7 +207,7 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)
 
-    if response := submitted(request, form, record):
+    if response := submitted(request, note, record_note if note_only else record):
         return response
     firm = firm_of(mail)
     return site.workspace_response(
@@ -208,6 +220,8 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
             "firm": firm,
             "firm_query": emails.firm_query(firm),
             "form": form,
+            "note": note,
+            "answered": answer_of(offer) != OfferAnswer.NONE,
             "file": mail.files.values_list("name", flat=True).first(),
         },
         status=400 if request.method == "POST" else 200,

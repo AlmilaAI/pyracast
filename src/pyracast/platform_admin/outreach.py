@@ -1,6 +1,6 @@
 import re
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial, update_wrapper
@@ -46,7 +46,17 @@ from pyracast.outreach.models import (
     OutreachStatus,
     SenderDetails,
 )
-from pyracast.outreach.people import Firm, Person, chosen, find_firms, firm_of, outsiders, team
+from pyracast.outreach.people import (
+    Firm,
+    Person,
+    chosen,
+    find_firms,
+    firm_of,
+    greeting_of_all,
+    outsiders,
+    team,
+)
+from pyracast.outreach.plans import reads_plan
 from pyracast.outreach.wording import LONG_TEXT_WORDS, hints
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.forms import form_data, form_page, submitted
@@ -58,7 +68,6 @@ from pyracast.platform_admin.outreach_comparison_forms import (
     introduction,
 )
 from pyracast.platform_admin.outreach_forms import (
-    GREETING,
     ContactForm,
     FirmForm,
     OutcomeForm,
@@ -118,7 +127,8 @@ HELD_BACK: dict[str, StrPromise] = {
 
 
 def state_of(mail: OutreachMail) -> State:
-    if mail.kind == OutreachKind.OFFER and mail.status in TRANSMITTED:
+    carries_the_offer = mail.kind == OutreachKind.OFFER and mail.copy_of_id is None
+    if carries_the_offer and mail.status in TRANSMITTED:
         unknown = mail.status == OutreachStatus.UNCERTAIN and mail.offer.state == OfferState.OPEN
         if not unknown:
             return offer_state(mail.offer, timezone.now())
@@ -364,10 +374,12 @@ def kind_choices(
     ]
 
 
-def _starting_text(request: HttpRequest, plants: Iterable[Plant]) -> dict[str, str]:
-    asked = request.GET.get("introduce", "")
-    plant = next((plant for plant in plants if str(plant.pk) == asked), None)
-    return introduction(plant.name) if plant else {"message": GREETING}
+def _starting_text(introduced: Plant | None, addressees: Sequence[Person]) -> dict[str, str]:
+    greeting = greeting_of_all(addressees)
+    if introduced is None:
+        return {"message": f"{greeting}\n\n"}
+    today = departure.local(timezone.now()).date()
+    return introduction(greeting, introduced.name, reads_plan=reads_plan(introduced, today))
 
 
 @require_http_methods(["GET", "POST"])
@@ -379,10 +391,13 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         messages.error(request, _("Choose at least one person."))
         return redirect(whom)
     plants = comparable_plants(firm)
+    asked = request.GET.get("introduce", "")
+    introduced = next((plant for plant in plants if str(plant.pk) == asked), None)
     form = OwnTextForm(
         form_data(request),
-        plants=plants,
-        initial={"submission": uuid.uuid4(), **_starting_text(request, plants)},
+        # An introduction is written because the figures cannot be sent.
+        plants=plants.none() if introduced else plants,
+        initial={"submission": uuid.uuid4(), **_starting_text(introduced, addressees)},
     )
 
     def write() -> HttpResponse:
@@ -545,9 +560,22 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
 
 @require_POST
 def delete_drafts(request: HttpRequest, submission: uuid.UUID) -> HttpResponse:
-    delete = partial(operations.delete_drafts, _platform(request), submission)
-    _done(request, delete, _("The draft was deleted."))
-    return redirect("admin:workspace_emails")
+    try:
+        deleted = operations.delete_drafts(_platform(request), submission)
+    except ValidationError as refusal:
+        messages.error(request, " ".join(refusal.messages))
+        return redirect("admin:workspace_emails")
+    kept = [] if deleted else list(_mails().filter(submission=submission).order_by("pk"))
+    if not kept:
+        messages.success(request, _("The draft was deleted."))
+        return redirect("admin:workspace_emails")
+    leaves = next((mail.planned_at for mail in kept if mail.transmit_started_at is None), None)
+    if leaves is None:
+        messages.error(request, _("Not deleted: this email had already begun to leave."))
+    else:
+        text = _("Not deleted: this email is no longer a draft. It leaves %(time)s; stop it here.")
+        messages.error(request, text % {"time": departure_text(leaves, timezone.now())})
+    return _result(kept)
 
 
 @xframe_options_sameorigin

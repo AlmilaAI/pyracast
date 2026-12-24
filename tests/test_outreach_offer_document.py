@@ -51,6 +51,9 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
         assert value in first
         assert value in second
         assert value in mail.text
+    for text in (first, second, mail.text, mail.html):
+        assert "31 Ocak 2027 günü sonuna kadar" in text
+        assert "2027 gününe kadar" not in text
     assert "yıllık bedel olan 84.000 TL’yi aşmaz" in second  # noqa: RUF001 -- Turkish copy.
     assert "sayfasındadır.\n\nSaygılarımla,\n" in mail.text  # noqa: RUF001 -- Turkish copy.
     assert "Deniz Örnek" in first

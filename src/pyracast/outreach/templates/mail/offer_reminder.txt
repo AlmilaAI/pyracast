@@ -1,6 +1,6 @@
 {% extends "mail/outreach.txt" %}{% block body %}{{ greeting }}
 
-{{ sent_on }} günü {{ offer.plant_name }} için {{ offer.years }} tahmin hizmeti teklifimizi (No {{ offer.number }}) göndermiştim. Bedel {{ offer.net }} + KDV; teklif {{ offer.valid }} gününe kadar geçerli.
+{{ sent_on }} günü {{ offer.plant_name }} için {{ offer.years }} tahmin hizmeti teklifimizi (No {{ offer.number }}) göndermiştim; teklif yine ekte. {{ offer.fee|capfirst }} {{ offer.net }} + KDV; teklif {{ offer.valid }} günü sonuna kadar geçerli.
 
 Kararınız için eksik bir bilgi varsa bu e-postayı yanıtlamanız yeterli, telefonla da anlatabilirim.
 

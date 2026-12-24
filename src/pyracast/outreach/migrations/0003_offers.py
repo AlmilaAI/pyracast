@@ -29,8 +29,9 @@ class Migration(migrations.Migration):
                 ),
                 ("year", models.PositiveSmallIntegerField()),
                 ("counter", models.PositiveIntegerField()),
-                ("typed_firm", models.CharField(blank=True, default="", max_length=120)),
+                ("typed_firm_key", models.TextField(blank=True, default="")),
                 ("plant_name", models.CharField(max_length=200)),
+                ("plant_key", models.TextField()),
                 ("legal_name", models.CharField(max_length=200)),
                 ("net_price", models.DecimalField(decimal_places=2, max_digits=9)),
                 ("vat_rate", models.DecimalField(decimal_places=2, max_digits=4)),
@@ -255,7 +256,9 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="offer",
             constraint=models.CheckConstraint(
-                condition=models.Q(("typed_firm", ""), ("plant__isnull", True), _connector="OR"),
+                condition=models.Q(
+                    ("typed_firm_key", ""), ("plant__isnull", True), _connector="OR"
+                ),
                 name="offer_firm_chk",
             ),
         ),
@@ -348,11 +351,11 @@ class Migration(migrations.Migration):
             constraint=django.contrib.postgres.constraints.ExclusionConstraint(
                 condition=models.Q(
                     ("state__in", ("open", "talking", "accepted")),
-                    models.Q(("typed_firm", ""), _negated=True),
+                    models.Q(("typed_firm_key", ""), _negated=True),
                 ),
                 expressions=[
-                    ("typed_firm", "="),
-                    ("plant_name", "="),
+                    ("typed_firm_key", "="),
+                    ("plant_key", "="),
                     (pyracast.outreach.models.DaysInclusive("starts_on", "ends_on"), "&&"),
                     (
                         pyracast.outreach.models.DaysInclusive(

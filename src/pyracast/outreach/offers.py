@@ -19,6 +19,7 @@ from pyracast.outreach.models import (
     OutreachMail,
 )
 from pyracast.outreach.offer_document import Seller
+from pyracast.outreach.wording import name_key
 
 # The last number given by hand before the console gave them.
 _GIVEN_BY_HAND = {2026: 12}
@@ -68,39 +69,49 @@ def obstacle(mail: OutreachMail, now: datetime) -> HeldBack | None:
         return HeldBack.OFFER_EXPIRED
     if not _plant_is_the_firms(offer, mail):
         return HeldBack.PLANT_GONE
-    if mail.kind == OutreachKind.REMINDER:
-        answered = offer.state != OfferState.OPEN or offer.mail.outcome != ""
-        return HeldBack.OFFER_ANSWERED if answered else None
-    # An acceptance must reach the mailbox that the PDF names.
-    other_mailbox = offer.issued_on is not None and offer.seller_mailbox != mailbox.address()
-    return HeldBack.NOT_CONNECTED if other_mailbox else None
+    # An acceptance must reach the mailbox that the PDF names, also as an answer to the reminder.
+    if offer.issued_on is not None and offer.seller_mailbox != mailbox.address():
+        return HeldBack.NOT_CONNECTED
+    if mail.kind == OutreachKind.REMINDER and (
+        offer.state != OfferState.OPEN or offer.mail.outcome != ""
+    ):
+        return HeldBack.OFFER_ANSWERED
+    return None
 
 
 def _plant_is_the_firms(offer: Offer, mail: OutreachMail) -> bool:
     if offer.plant is None:
-        return offer.typed_firm != ""
+        return offer.typed_firm_key != ""
     region = offer.plant.region
     return region.tenant_id == mail.tenant_id and region.deleted_at is None
+
+
+def _concern_one_plant(one: Offer, other: Offer) -> bool:
+    """For two offers whose plants have the same name or the same record."""
+    return (
+        (one.plant_id is not None and one.plant_id == other.plant_id)
+        or name_key(one.legal_name) == name_key(other.legal_name)
+        or name_key(one.mail.firm_name) == name_key(other.mail.firm_name)
+    )
 
 
 def refuse_second_offer(offer: Offer) -> None:
     """The database holds the same rule for one registered or one typed plant; the day's lock holds
     it here for a plant that was offered before its firm registered it, or after it was removed."""
-    named = Q(plant_name__iexact=offer.plant_name) & (
-        Q(legal_name__iexact=offer.legal_name) | Q(mail__firm_name__iexact=offer.mail.firm_name)
-    )
-    same_plant = (
-        named if offer.plant_id is None else Q(plant=offer.plant_id) | (named & Q(plant=None))
-    )
-    other = (
-        Offer.objects.filter(same_plant, state__in=HOLDING)
+    named = Q(plant_key=offer.plant_key)
+    if offer.plant_id is not None:
+        named = Q(plant=offer.plant_id) | (named & Q(plant=None))
+    others = (
+        Offer.objects.filter(named, state__in=HOLDING)
         .exclude(pk=offer.pk)
         .filter(starts_on__lte=offer.ends_on, ends_on__gte=offer.starts_on)
         .filter(Q(state=OfferState.ACCEPTED) | Q(valid_until__gte=offer.issued_on))
+        .select_related("mail")
+        .order_by("pk")
     )
     if offer.state != OfferState.ACCEPTED:
-        other = other.filter(issued_on__lte=offer.valid_until)
-    if found := other.first():
+        others = others.filter(issued_on__lte=offer.valid_until)
+    if found := next((other for other in others if _concern_one_plant(offer, other)), None):
         raise ConflictError(
             ErrorCode.CONFLICT,
             _("Offer %(number)s holds this plant for an overlapping period. Record its end first.")

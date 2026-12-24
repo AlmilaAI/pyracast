@@ -81,7 +81,10 @@ class OfferForm(forms.Form):
         max_length=300,
         widget=forms.Textarea(attrs={"rows": 2}),
         label=gettext_lazy("A sentence of your own"),
-        help_text=gettext_lazy("Optional, without numbers; stands before the offer in the email."),
+        help_text=gettext_lazy(
+            "Optional. It takes no digits, prices, percentages or words on who was closer. It "
+            "stands before the offer in the email."
+        ),
     )
 
     def __init__(self, firm: Firm, *args: Any, **kwargs: Any) -> None:
@@ -144,7 +147,17 @@ class ReminderSendForm(SendForm):
     )
 
 
-class OfferAnswerForm(forms.Form):
+class OfferNoteForm(forms.Form):
+    note = forms.CharField(
+        required=False,
+        max_length=2000,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        label=gettext_lazy("Note"),
+        help_text=gettext_lazy("Only you see it."),
+    )
+
+
+class OfferAnswerForm(OfferNoteForm):
     revision = forms.IntegerField(widget=forms.HiddenInput)
     answer = forms.ChoiceField(
         required=False,
@@ -174,13 +187,6 @@ class OfferAnswerForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 2}),
         label=gettext_lazy("The sentence in the answer"),
         help_text=gettext_lazy("Copy it from the email you received."),
-    )
-    note = forms.CharField(
-        required=False,
-        max_length=2000,
-        widget=forms.Textarea(attrs={"rows": 3}),
-        label=gettext_lazy("Note"),
-        help_text=gettext_lazy("Only you see it."),
     )
 
     EVIDENCE = ("accepted_by", "accepted_role", "accepted_on", "acceptance")

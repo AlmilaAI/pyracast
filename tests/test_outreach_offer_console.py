@@ -189,6 +189,18 @@ def test_an_offer_that_may_have_left_is_told_apart_until_its_answer(
     assert "Not known" not in text(console.get(url("emails_sent")))
 
 
+def test_the_copy_of_an_offer_shows_that_it_left(console: Client, firm: Firm) -> None:
+    write(console, firm)
+    submission = OutreachMail.objects.get().submission
+    page = url("email_look", submission)
+    console.post(
+        page, {"seen": console.get(page).context["seen"], "when": "soon", "action": "copy"}
+    )
+    copy = OutreachMail.objects.get(copy_of__isnull=False)
+    queue.send_outreach_mail(copy.pk, LEAVES)
+    assert "Size gelen kopya: Gönderildi, " in text(console.get(page, headers=TURKISH))
+
+
 def test_a_company_without_a_workspace_types_its_plant(console: Client) -> None:
     typed = typed_firm(operator())
     contact = Contact.objects.get()
@@ -198,7 +210,37 @@ def test_a_company_without_a_workspace_types_its_plant(console: Client) -> None:
     data = FORM | {"submission": str(uuid4()), "plant_name": "Göl GES"}
     console.post(url("email_offer") + query, data)
     offer = Offer.objects.get()
-    assert (offer.typed_firm, offer.plant_name, offer.plant) == (typed.name, "Göl GES", None)
+    assert (offer.plant_name, offer.plant) == ("Göl GES", None)
+    assert offer.typed_firm_key
+
+
+def test_letters_pasted_in_two_parts_become_one(console: Client) -> None:
+    contact_of = typed_firm(operator())
+    query = f"?name={contact_of.name}&to=contact-{Contact.objects.get().pk}"
+    data = FORM | {"submission": str(uuid4()), "legal_name": "C\u0327ig\u0306dem A.S\u0327."}
+    console.post(url("email_offer") + query, data | {"plant_name": "Go\u0308l  GES"})
+    offer = Offer.objects.get()
+    assert (offer.plant_name, offer.legal_name) == ("Göl GES", "Çiğdem A.Ş.")
+    file = console.get(url("email_draft_file", offer.mail.submission))
+    assert "Göl GES için · Çiğdem A.Ş." in PdfReader(BytesIO(file.content)).pages[0].extract_text()
+
+
+def test_a_note_is_saved_without_the_answer_beside_it(console: Client, firm: Firm) -> None:
+    offer = sent(console, firm)
+    page = url("email_offer_answer", offer.mail_id)
+    assert "Change the answer" not in text(console.get(page))
+    revision = offer.mail.revision
+    console.post(page, {"revision": revision, "answer": "talking", "note": "Aradım"})  # noqa: RUF001 -- Turkish copy.
+    assert "Change the answer" in text(console.get(page))
+    slipped = {"revision": revision, "answer": "declined", "note": "Ocakta", "action": "note"}
+    console.post(page, slipped)
+    row = OutreachMail.objects.get()
+    assert (Offer.objects.get().state, row.note) == (OfferState.TALKING, "Ocakta")
+    long = console.post(page, slipped | {"note": "x" * 2001})
+    assert "data-error-summary" in text(long, 400)
+    assert OutreachMail.objects.get().note == "Ocakta"
+    console.post(page, slipped | {"revision": row.revision, "action": ""})
+    assert Offer.objects.get().state == OfferState.DECLINED
 
 
 def test_a_sent_offer_has_no_draft_pages(console: Client, firm: Firm) -> None:
@@ -260,13 +302,18 @@ def test_a_reminder_needs_a_look_at_the_inbox(
     look = text(response)
     assert "Gelen kutuma baktım, yanıt yok" in look  # noqa: RUF001 -- Turkish copy.
     assert url("email_offer_answer", offer.mail_id) in look
+    assert "Pyracast-Teklif-2026-13.pdf" in look
     reminder = OutreachMail.objects.get(kind="reminder")
     address = url("email_look", reminder.submission)
     pressed = {"seen": response.context["seen"], "when": "soon"}
+    looked_at = console.get(url("email_draft_file", reminder.submission)).content
+    assert looked_at == console.get(url("email_file", offer.mail_id)).content
     assert "Look in your inbox first." in text(console.post(address, pressed), 400)
     console.post(address, pressed | {"inbox_checked": "on"})
     reminder.refresh_from_db()
     assert reminder.status == "planned"
+    frozen = console.get(url("email_file", offer.mail_id)).content
+    assert console.get(url("email_file", reminder.pk)).content == frozen
     waiting = text(console.get(url("email", reminder.pk)))
     assert "record the answer there" in waiting
 
