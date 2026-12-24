@@ -28,7 +28,6 @@ from pyracast.forecast_method.contract import (
     MethodInput,
     MethodOutput,
 )
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, WeatherFeed
 from pyracast.incidents.candidates import review_candidate
 from pyracast.incidents.evidence import IncidentEvidence
@@ -89,6 +88,7 @@ from pyracast.method_forecasts.inputs import (
     has_complete_pre_exclusion_meter_pin,
     recorded_call,
 )
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration import background as bg_mod
 from pyracast.orchestration.kinds import (
@@ -126,6 +126,7 @@ from pyracast.plants.models import (
     Plant,
     PlantCapacity,
 )
+from pyracast.plants.morning_work import SlotStatus
 from pyracast.plants.performance import production_comparison
 from pyracast.plants.plant_days import _forecast_day
 from pyracast.plants.production import NativeProductionDay, NativeSlot
@@ -1001,9 +1002,6 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     fwd_actor = actors[FORECAST_UPDATE_FORWARD.actor]
     bg_actors = {BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor]}
     now = LIVE_SLOT + timedelta(hours=6, minutes=20)
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
     WeatherFeed.objects.all().delete()
 
     # Reconcile with CycleAdmission: forward detected, dirty resets hint, idle caches False.
@@ -1021,16 +1019,15 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     with patch.object(bg_mod, "forward_updates_held", return_value=True):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     # Running live work keeps the update unreserved.
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.RUNNING,
+    morning_job = MethodSlotJob.objects.filter(plant=rp.plant, slot_at=LIVE_SLOT)
+    morning_job.update(
+        status=SlotStatus.RUNNING,
         lease_token=uuid4(),
         lease_expires_at=now + timedelta(minutes=5),
     )
     assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     assert not ForecastUpdateState.objects.filter(dispatched_at__isnull=False).exists()
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
+    morning_job.update(status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None)
     with patch.object(
         bg_mod,
         "ready_forecast_updates",

@@ -9,10 +9,10 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast import update_clock
 from pyracast.background import admission
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.orchestration.background import dispatch_forward_forecast_updates
 from pyracast.orchestration.dispatcher import dispatch_cycle
@@ -24,6 +24,7 @@ from pyracast.plants.models import (
     ProductionImportJobStatus,
     ProductionImportUnit,
 )
+from pyracast.plants.morning_work import SlotStatus
 from tests.support.forecast_replay import replay_plant, without_reconcile_time_budget
 from tests.support.method_issues import LIVE_SLOT
 
@@ -97,31 +98,28 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
     actors = register_actors(broker)
 
     # Reconcile at 05:35 UTC (QUIET_BEFORE): forward lane must yield even with no live work open.
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED,
-        lease_token=None,
-        lease_expires_at=None,
-    )
     reconcile_forecast_updates(pre_quiet)
     assert live_work_open(pre_quiet) is False
     assert (
         dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=pre_quiet) == 0
     )
 
-    # Advance to 05:50 UTC (QUIET_AFTER): while live collection work is open, forward lane yields.
+    # Advance to 05:50 UTC (QUIET_AFTER): forward lane yields to the running morning forecast.
     rp.at(now)
+    morning_job = MethodSlotJob.objects.filter(plant=rp.plant, slot_at=LIVE_SLOT)
+    morning_job.update(
+        status=SlotStatus.RUNNING,
+        lease_token=uuid4(),
+        lease_expires_at=now + timedelta(minutes=5),
+    )
     dispatch_cycle(actors, now)
     assert live_work_open(now) is True
     forward_states = list(state_model.objects.filter(plant=rp.plant, lane="forward"))
     assert forward_states
     assert all(s.dispatched_at is None for s in forward_states)
 
-    # Once live collection jobs finish, forward lane dispatches during QUIET_AFTER beside import.
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED,
-        lease_token=None,
-        lease_expires_at=None,
-    )
+    # Once the morning forecast finishes, forward lane dispatches during QUIET_AFTER beside import.
+    morning_job.update(status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None)
     assert live_work_open(now) is False
     reconcile_forecast_updates(now)
     dispatch_cycle(actors, now)
