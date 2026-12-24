@@ -1741,7 +1741,9 @@ def test_a_day_missed_in_a_reconnect_gap_is_collected_after_it(
         connection=linked, connection_revision=2, source_kind=REALTIME, target_date=HELD_DAY
     )
     assert missed.requirement_id is not None
-    measured_whole(linked, [HELD_DAY], repair_night + MINUTE)
+    neighbours = [HELD_DAY + offset * DAY for offset in (-2, -1, 1, 2, 3, 4, 5)]
+    measured_whole(linked, neighbours, repair_night + MINUTE)
+    measured_whole(linked, [HELD_DAY], repair_night + 3 * MINUTE)
     missed.refresh_from_db()
     assert missed.status == EpiasJobStatus.SUCCEEDED
 

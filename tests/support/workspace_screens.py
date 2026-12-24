@@ -216,7 +216,7 @@ def workspace_screens(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Wo
     )
     candidate = OutageCandidate.objects.create(
         plant=plant,
-        kind="full_stop",
+        kind="short_stop",
         status="ongoing",
         priority="yellow",
         starts_at=start,
