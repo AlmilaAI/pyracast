@@ -439,9 +439,10 @@ def test_an_upcoming_email_carries_a_day_by_its_latest_record_days(
     ]
 
 
+@pytest.mark.parametrize("minutes", [19, 21], ids=["before-the-send-time", "after-it"])
 @pytest.mark.parametrize(("answered", "expected"), [(False, "pending"), (True, "none")])
-def test_a_day_answered_before_its_send_time_awaits_no_mail(
-    morning: Morning, answered: bool, expected: str
+def test_a_day_awaits_its_mail_until_one_answers_it(
+    morning: Morning, minutes: int, answered: bool, expected: str
 ) -> None:
     from pyracast.orchestration.weather_withdrawal import preview_run_withdrawal
 
@@ -449,7 +450,7 @@ def test_a_day_answered_before_its_send_time_awaits_no_mail(
     morning.cycle(REFERENCE)
     issue = morning.rows().get(target_date=REFERENCE.date())
     run_id = next(iter(issue.inputs["target_runs"].values()))["id"]
-    now = REFERENCE + timedelta(minutes=21)
+    now = REFERENCE + timedelta(minutes=minutes)
     if answered:
         sent = delivery_at(ReminderSchedule.objects.get(), now)
         NotificationDelivery.objects.filter(pk=sent.pk).update(status="sent")
