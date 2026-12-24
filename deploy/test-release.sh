@@ -237,7 +237,7 @@ case "$*" in
     ;;
 esac
 # The candidate's writers commit once its full stack starts.
-if [[ $1 == compose && " $* " == *' up '* && ${!#} == 180 && $(realpath -m "$file") == "$NEW_RELEASE/deploy/compose.yaml" ]]; then
+if [[ $1 == compose && " $* " == *' up '* && ${!#} =~ ^(180|background=0)$ && $(realpath -m "$file") == "$NEW_RELEASE/deploy/compose.yaml" ]]; then
   ups=$(( $(cat /candidate-ups 2>/dev/null || echo 0) + 1 ))
   echo "$ups" >/candidate-ups
   echo "written-by-candidate-$RUN-$ups" >>/database.rows
@@ -348,7 +348,7 @@ case "$*" in
 esac
 if [[ $1 == compose && " $* " == *' up '* ]]; then
   case ${!#} in
-    rabbitmq|180|-d)
+    rabbitmq|180|background=0|-d)
       broker=$(sed -n 's/^RABBITMQ_IMAGE=//p' "$environment")
       printf '%s\n' "$broker" >/broker-image
       ;;
