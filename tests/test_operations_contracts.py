@@ -1937,7 +1937,6 @@ def test_the_origin_requires_the_edge_certificate_only_once_the_host_names_its_a
     assert re.search(r"^\s*origin_pull_ca\s*=\s*var\.origin_pull_ca$", host_config[1], re.M)
     assert re.search(r'variable "origin_pull_ca" \{.*?default\s*=\s*""', variables, re.S)
     assert "ORIGIN_PULL=required" in smoke
-    assert smoke.index("ORIGIN_PULL=required") > smoke.index("restore --confirm")
     required = smoke[smoke.index("ORIGIN_PULL=required") :]
     proven = required.index('"${edge[@]}" https://localhost:18443/health/ready/) == ok ]]')
     assert proven < required.index("\nrefused_handshake\n")

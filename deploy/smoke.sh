@@ -7,7 +7,7 @@ umask 077
 }
 export BACKEND_IMAGE=$1 WEB_IMAGE=$2 GATEWAY_IMAGE=$3 POSTGRES_IMAGE=$4 RABBITMQ_IMAGE=$5
 # Each part starts the stack for itself; together they check everything the images must do.
-part=$6
+readonly part=$6
 root=$(cd "$(dirname "$0")/.." && pwd)
 temporary=$(mktemp -d)
 cleanup() {
@@ -739,8 +739,8 @@ _, stranger_certificate, stranger_key = issue('Pyracast smoke stranger')
 print(json.dumps({'authority': authority, 'certificate': certificate, 'key': key,
                   'stranger_certificate': stranger_certificate, 'stranger_key': stranger_key}))
 PY
-for part in authority certificate key stranger_certificate stranger_key; do
-  jq -er ".$part" "$temporary/edge.json" > "$temporary/edge-$part.pem"
+for field in authority certificate key stranger_certificate stranger_key; do
+  jq -er ".$field" "$temporary/edge.json" > "$temporary/edge-$field.pem"
 done
 chmod 644 "$temporary/edge-authority.pem"
 edge_authority="$temporary/edge-authority.pem"
