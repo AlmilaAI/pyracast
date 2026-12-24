@@ -24,6 +24,7 @@ from pyracast.method_forecasts.runtime import (
     _claim_shadow,
     deliver_method_issue,
 )
+from pyracast.notifications.models import ReminderSchedule
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.plants.capacity import CapacityArray
@@ -204,6 +205,10 @@ def test_only_a_plant_with_a_mail_gets_the_hidden_forecast_and_is_missed_without
 
     hidden = MethodSlotJob.objects.filter(phase=SlotPhase.SHADOW)
     assert list(hidden.values_list("plant_id", flat=True)) == [mailed.pk]
+    assert scheduler.pending_shadow_job_ids(SHADOW_SLOT) == [hidden.get().pk]
+
+    ReminderSchedule.objects.update(enabled=False)
+    assert scheduler.pending_shadow_job_ids(SHADOW_SLOT) == []
 
 
 def test_schedule_shadow_skips_unapproved_plant(monkeypatch: pytest.MonkeyPatch) -> None:

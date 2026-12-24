@@ -409,9 +409,11 @@ def pending_method_job_ids(now: datetime) -> list[int]:
 def pending_shadow_job_ids(now: datetime) -> list[int]:
     if not active_due_shadow_slots(now) or update_windows(now, LEASE):
         return []
-    due = MethodSlotJob.objects.filter(available_slots(now), phase=SlotPhase.SHADOW).filter(
-        issuable() | _changed_region()
-    )
+    due = MethodSlotJob.objects.filter(
+        available_slots(now),
+        phase=SlotPhase.SHADOW,
+        plant__region__in=mailed_regions().values("pk"),
+    ).filter(issuable() | _changed_region())
     if (
         not due.exists()
         or MethodSlotJob.objects.filter(
