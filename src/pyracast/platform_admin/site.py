@@ -32,6 +32,7 @@ from pyracast.platform_admin import (
     grid_review,
     layout_views,
     market_collection,
+    outreach,
     pages,
     passkeys,
     plant_review,
@@ -163,7 +164,7 @@ class PlatformAdminSite(admin.AdminSite):
         }
 
     def get_urls(self) -> list[URLPattern | URLResolver]:
-        console = (
+        console: tuple[tuple[str, Callable[..., Any], str], ...] = (
             ("plants/", partial(pages.plants, site=self), "workspace_plants"),
             (
                 "market-collection/",
@@ -295,6 +296,7 @@ class PlatformAdminSite(admin.AdminSite):
                 partial(tenant_views.member_removal, site=self),
                 "workspace_member_removal",
             ),
+            *outreach.routes(self),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
             (
                 "provider-accounts/",

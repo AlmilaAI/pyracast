@@ -1430,3 +1430,28 @@ a.stat:hover {
         forced-color-adjust: none;
     }
 }
+.mail-view {
+    display: block;
+    width: 100%;
+    min-height: 420px;
+    margin-bottom: 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--cream-39);
+}
+.field fieldset label > .cell {
+    flex: 1;
+}
+.field fieldset label:has(> .cell) {
+    padding: 4px 0;
+}
+.field label:has(input:disabled) {
+    color: var(--muted);
+}
+.facts--first {
+    margin-top: 0;
+}
+.facts--first > div:first-child {
+    padding-top: 0;
+    border-top: 0;
+}

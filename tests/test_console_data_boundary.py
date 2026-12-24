@@ -5,7 +5,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from html import escape
+from typing import Any
 from urllib.parse import unquote_plus
+from uuid import uuid4
 
 import pytest
 from allauth.mfa.models import Authenticator
@@ -46,6 +48,7 @@ from pyracast.notifications.models import (
     NotificationSettings,
     ReminderSchedule,
 )
+from pyracast.outreach.models import OutreachMail, OutreachStatus
 from pyracast.plants import events
 from pyracast.plants.models import (
     CalibrationActivation,
@@ -81,7 +84,7 @@ from tests.support.console_records import (
     ConsoleRecords,
 )
 from tests.support.console_records import console_records as console_records
-from tests.support.domain import NOW, seed_binding
+from tests.support.domain import NOW, System, seed_binding
 from tests.support.notifications import freeze
 from tests.support.passkeys import PasskeyDevice
 from tests.support.retrospective import held_run
@@ -158,6 +161,19 @@ PAGES = (
     ("workspace_plant_new", ("tenant_id",), 200),
     ("workspace_provider_accounts", (), 200),
     ("workspace_provider_account", ("account_id",), 200),
+    ("workspace_emails", (), 200),
+    ("workspace_emails_sent", (), 200),
+    ("workspace_email", ("mail_id",), 200),
+    ("workspace_email_preview", ("mail_id",), 200),
+    ("workspace_email_look", ("submission",), 200),
+    ("workspace_email_edit", ("submission",), 200),
+    ("workspace_email_draft_preview", ("submission",), 200),
+    ("workspace_email_people", (), 200),
+    # Pages of one company; without its name in the address there is nothing to show.
+    ("workspace_email_text", (), 404),
+    ("workspace_email_firm", (), 404),
+    ("workspace_email_sender", (), 200),
+    ("workspace_email_refusals", (), 200),
     ("jsi18n", (), 200),
     ("workspace_confirm", (), 200),
     ("workspace_passkeys", (), 200),
@@ -167,6 +183,11 @@ PAGES = (
     ("password_change", (), 302),
 )
 POST_ONLY = {
+    "workspace_emails_stop",
+    "workspace_email_draft_deletion",
+    "workspace_email_contact_deletion",
+    "workspace_email_contact_register",
+    "workspace_email_register",
     "workspace_market_collection_stop",
     "workspace_market_collection_reopen",
     "workspace_market_collection_incident_recheck",
@@ -202,10 +223,29 @@ def record_url(model: type[Model], view: str, *args: int | str) -> str:
     return reverse(f"admin:{model._meta.label_lower.replace('.', '_')}_{view}", args=args)
 
 
+def company_mails(system: System) -> tuple[OutreachMail, OutreachMail]:
+    def mail(**state: Any) -> OutreachMail:
+        return OutreachMail.objects.create(
+            submission=uuid4(),
+            tenant=system.tenant,
+            firm_name=system.tenant.name,
+            address="person@company.example",
+            subject="Trial",
+            message="Hello",
+            author=system.admin,
+            created_at=NOW,
+            **state,
+        )
+
+    sent = {"planned_at": NOW, "transmit_started_at": NOW, "finished_at": NOW}
+    return mail(), mail(status=OutreachStatus.SENT, html="<p>Hello</p>", text="Hello", **sent)
+
+
 def console_pages(
     records: ConsoleRecords, pending_region_id: int, passkey_id: int
 ) -> list[tuple[str, int]]:
     system = records.system
+    written, sent = company_mails(system)
     arguments = {
         "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
         "change_id": records.change_id,
@@ -216,6 +256,8 @@ def console_pages(
         "tenant_id": system.tenant.pk,
         "user_id": system.member.pk,
         "account_id": system.account.pk,
+        "submission": written.submission,
+        "mail_id": sent.pk,
     }
     pages = [
         (reverse(f"admin:{name}", args=[arguments[arg] for arg in args]), status)

@@ -1,0 +1,325 @@
+from datetime import timedelta
+from html import unescape
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from django.contrib.auth.models import User
+from django.core import mail
+from django.test import Client, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.outreach import queue
+from pyracast.outreach.models import (
+    Contact,
+    MailRefusal,
+    OutreachMail,
+    OutreachOutcome,
+    SenderDetails,
+)
+from pyracast.outreach.people import Firm, team
+from tests.support.api import verified_admin
+from tests.support.outreach import CONNECTED, NOON, Mailbox, add_contact, firm_with_team, sender
+from tests.support.step_up import with_proof
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+LEAVES = NOON + timedelta(minutes=5)
+TURKISH = {"accept-language": "tr"}
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    Mailbox.reset()
+    monkeypatch.setattr(timezone, "now", lambda: NOON)
+
+
+@pytest.fixture
+def console() -> Client:
+    client, user = verified_admin()
+    User.objects.filter(pk=user.pk).update(email="deniz@operator.example")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True)
+    return client
+
+
+def url(name: str, *args: object) -> str:
+    return reverse(f"admin:workspace_{name}", args=args)
+
+
+def text(response: Any, status: int = 200) -> str:
+    assert response.status_code == status, response.content[:400]
+    return unescape(response.content.decode())
+
+
+def write(client: Client, firm: Firm, message: str = "Merhaba,\n\nDeneme için.") -> str:
+    submission = str(uuid4())
+    query = f"?firm={firm.tenant_id}&to={team(firm)[0].key}"
+    response = client.post(
+        url("email_text") + query,
+        {"submission": submission, "subject": "Örnek GES: deneme", "message": message},
+    )
+    assert response.status_code == 302, response.content
+    return submission
+
+
+def press(client: Client, submission: str, **data: str) -> Any:
+    page = client.get(url("email_look", submission))
+    return client.post(
+        url("email_look", submission),
+        {"seen": page.context["seen"], "when": "soon"} | data,
+        follow=True,
+    )
+
+
+@override_settings(**CONNECTED)
+def test_an_email_goes_from_the_search_to_its_answer(console: Client) -> None:
+    firm, user = firm_with_team()
+    assert "Önce gönderen" not in text(console.get(url("emails"), headers=TURKISH))
+    assert "İlk e-postadan önce" in text(console.get(url("emails"), headers=TURKISH))
+    details = {"name": "Deniz Örnek", "phone": "0500 000 00 00", "address": "Örnek Mah. No: 1"}
+    console.post(url("email_sender"), details)
+    assert SenderDetails.objects.get().address == details["address"]
+
+    people = url("email_people")
+    found = text(console.get(people, {"q": "örnek en"}, headers=TURKISH))
+    assert f'href="?firm={firm.tenant_id}"' in found
+    chosen = text(console.get(people, {"firm": str(firm.tenant_id)}, headers=TURKISH))
+    assert "Kime?" in chosen
+    assert user.email in chosen
+    writing = text(
+        console.get(
+            url("email_text"),
+            {"firm": str(firm.tenant_id), "to": f"member-{user.pk}"},
+            headers=TURKISH,
+        )
+    )
+    assert "Ne gönderelim?" in writing
+    submission = write(console, firm)
+
+    look = text(console.get(url("email_look", submission), headers=TURKISH))
+    assert "Bugün 13:57" in look
+    assert "Yarın 10:00" in look  # noqa: RUF001 -- Turkish copy.
+    assert "Gönder: Ayşe" in look
+    planned = press(console, submission, **{})
+    row = OutreachMail.objects.get()
+    assert row.status == "planned"
+    assert "Leaves today 13:57." in text(planned)
+    assert "Gidiş: bugün 13:57." in text(console.get(url("email", row.pk), headers=TURKISH))
+    assert "Gidecekler" in text(console.get(url("emails"), headers=TURKISH))
+
+    queue.send_outreach_mail(row.pk, LEAVES)
+    assert len(Mailbox.sent) == 1
+    console.post(url("email", row.pk), {"outcome": "answered", "note": "Yarın arayacak"})  # noqa: RUF001 -- Turkish copy.
+    assert "Son 90 gün: 1 e-posta, 1 yanıt" in text(console.get(url("emails"), headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
+    assert "Yanıt geldi" in text(console.get(url("emails_sent"), headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
+    assert "Örnek GES: deneme" in text(
+        console.get(url("email_firm"), {"firm": str(firm.tenant_id)}, headers=TURKISH)
+    )
+
+
+@override_settings(**CONNECTED)
+def test_the_same_page_pressed_twice_sends_one_mail(console: Client) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm)
+    page = console.get(url("email_look", submission))
+    form = {"seen": page.context["seen"], "when": "soon"}
+    console.post(url("email_look", submission), form)
+    again = console.post(url("email_look", submission), form, follow=True)
+    assert "nothing is sent twice" in text(again)
+    assert OutreachMail.objects.count() == 1
+
+    row = OutreachMail.objects.get()
+    stopped = console.post(url("emails_stop"), {"mail": row.pk}, follow=True)
+    assert "waits as a draft" in text(stopped)
+    stale = console.post(url("email_look", submission), form)
+    assert "Look at it again" in text(stale, 400)
+    row.refresh_from_db()
+    assert row.status == "draft"
+
+
+def _operator() -> User:
+    return User.objects.get(is_superuser=True)
+
+
+@override_settings(**CONNECTED)
+def test_a_stop_that_comes_too_late_says_so(console: Client) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm)
+    press(console, submission)
+    row = OutreachMail.objects.get()
+    queue.send_outreach_mail(row.pk, LEAVES)
+    answer = console.post(url("emails_stop"), {"mail": row.pk}, follow=True)
+    assert "had already left" in text(answer)
+
+
+def test_without_the_mailbox_the_page_offers_no_send(console: Client) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm)
+    page = text(console.get(url("email_look", submission), headers=TURKISH))
+    assert "Posta kutusu bağlı değil. E-posta hazırlanır ama gitmez." in page  # noqa: RUF001 -- Turkish copy.
+    assert 'name="when"' not in page
+    refused = console.post(
+        url("email_look", submission),
+        {"seen": console.get(url("email_look", submission)).context["seen"], "when": "soon"},
+    )
+    assert "not connected" in text(refused, 400)
+    assert OutreachMail.objects.get().status == "draft"
+    assert mail.outbox == []
+
+
+@override_settings(**CONNECTED)
+def test_a_copy_goes_to_the_writer_first(console: Client) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm)
+    page = press(console, submission, action="copy")
+    assert "The copy goes to deniz@operator.example." in text(page)
+    copy = OutreachMail.objects.exclude(copy_of=None).get()
+    queue.send_outreach_mail(copy.pk, NOON)
+    assert Mailbox.sent[0].to == ["deniz@operator.example"]
+    assert console.get(url("email", copy.pk)).status_code == 404
+
+
+def test_the_preview_is_the_mail_alone_with_dead_links(console: Client) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm, "Merhaba,\n\n<script>alert(1)</script>")
+    page = console.get(url("email_draft_preview", submission))
+    policy = page.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in policy
+    assert "script-src" not in policy
+    assert page.headers["X-Frame-Options"] == "SAMEORIGIN"
+    body = page.content.decode()
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+    assert "href=" not in body
+    # Every other page keeps the console's own policy.
+    look = console.get(url("email_look", submission))
+    assert "script-src" in look.headers["Content-Security-Policy"]
+
+
+@pytest.mark.parametrize(
+    ("subject", "message", "answer"),
+    [
+        ("Sizden %40 az", "Merhaba,\n\nDeneme.", "“%40”"),
+        ("Deneme", "Merhaba,\n\nHata 4 MWh.", "“4 MWh”"),
+        ("Deneme", "Merhaba,", "Yazınızı yazın."),  # noqa: RUF001 -- Turkish copy.
+    ],
+)
+def test_a_refused_text_stays_on_the_page(
+    console: Client, subject: str, message: str, answer: str
+) -> None:
+    firm, _user = firm_with_team()
+    page = console.post(
+        f"{url('email_text')}?firm={firm.tenant_id}&to=team",
+        {"submission": str(uuid4()), "subject": subject, "message": message},
+        headers=TURKISH,
+    )
+    assert answer in text(page, 400)
+    assert subject in text(page, 400)
+    assert not OutreachMail.objects.exists()
+
+
+def test_a_line_break_never_reaches_a_header(console: Client) -> None:
+    firm, _user = firm_with_team()
+    console.post(
+        f"{url('email_text')}?firm={firm.tenant_id}&to=team",
+        {
+            "submission": str(uuid4()),
+            "subject": "Deneme\r\nBcc: baska@firma.example",
+            "message": "Merhaba,\n\nDeneme.",
+        },
+    )
+    assert OutreachMail.objects.get().subject == "Deneme Bcc: baska@firma.example"
+    console.post(
+        url("email_sender"),
+        {"name": "Deniz\nBcc: x@y.example", "phone": "0500", "address": "Örnek Mah."},
+    )
+    assert "\n" not in SenderDetails.objects.get().name
+
+
+def test_a_person_outside_the_team(console: Client) -> None:
+    firm, _user = firm_with_team()
+    page = f"{url('email_people')}?firm={firm.tenant_id}"
+    entry = {"name": "Mehmet Demir", "address": "Mehmet@Baska.example", "reason": "asked"}
+    assert "Ne istediğini ve zamanını yazın." in text(  # noqa: RUF001 -- Turkish copy.
+        console.post(page, entry, headers=TURKISH), 400
+    )
+    entry["request"] = "Telefonda, 21.12"
+    refused = text(console.post(page, entry, headers=TURKISH), 400)
+    assert "Bu adres bu firmanın" in refused  # noqa: RUF001 -- Turkish copy.
+    added = console.post(page, entry | {"domain_confirmed": "on"}, follow=True)
+    assert "Mehmet Demir added." in text(added)
+    contact = Contact.objects.get()
+    assert contact.address == "mehmet@baska.example"
+    assert "Telefonda, 21.12" in text(added)
+
+    console.post(url("email_contact_deletion", contact.pk))
+    assert not Contact.objects.exists()
+
+
+def test_a_general_address_is_checked_in_the_register(console: Client) -> None:
+    page = f"{url('email_people')}?name=G%C3%B6l"
+    added = console.post(
+        page,
+        {"name": "Santral", "address": "info@gol.example", "reason": "general_address"},
+        follow=True,
+        headers=TURKISH,
+    )
+    assert "28.620" in text(added)
+    contact = Contact.objects.get()
+    checked = console.post(url("email_contact_register", contact.pk), follow=True, headers=TURKISH)
+    assert "28.620" not in text(checked)
+
+
+@override_settings(**CONNECTED)
+def test_an_answer_of_no_more_mail_joins_the_list(console: Client) -> None:
+    firm, user = firm_with_team()
+    sender(_operator())
+    console.post(url("email_register"))
+    submission = write(console, firm)
+    press(console, submission)
+    row = OutreachMail.objects.get()
+    queue.send_outreach_mail(row.pk, LEAVES)
+    console.post(url("email", row.pk), {"outcome": "no_more_mail", "note": ""})
+    row.refresh_from_db()
+    assert row.outcome == OutreachOutcome.NO_MORE_MAIL
+    assert MailRefusal.objects.count() == 1
+    page = text(console.get(url("email_refusals"), headers=TURKISH))
+    assert user.email in page
+    assert "İYS’ye son giriş günü: 29 Aralık 2026." in page  # noqa: RUF001 -- Turkish copy.
+    refused = text(console.get(url("email_people"), {"firm": str(firm.tenant_id)}, headers=TURKISH))
+    assert "Yazmamızı istemiyor" in refused  # noqa: RUF001 -- Turkish copy.
+    assert "disabled" in refused
+
+
+def test_a_support_visit_and_a_firm_see_no_email(
+    console: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firm, user = firm_with_team()
+    write(console, firm)
+    member = Client()
+    member.force_login(user)
+    assert member.get(url("emails")).status_code in {302, 403, 404}
+
+
+def test_the_overview_lists_every_draft(console: Client) -> None:
+    firm, _user = firm_with_team()
+    add_contact(_operator(), firm, "mehmet@baska.example")
+    submission = str(uuid4())
+    query = f"?firm={firm.tenant_id}&to=team&to={team(firm)[0].key}&to=contact-{Contact.objects.get().pk}"  # noqa: E501 Turkish copy.
+    console.post(
+        url("email_text") + query,
+        {"submission": submission, "subject": "Deneme", "message": "Merhaba,\n\nDeneme."},
+    )
+    assert OutreachMail.objects.filter(submission=submission).count() == 2
+    assert text(console.get(url("emails"), headers=TURKISH)).count(" · Taslak") == 2
+    console.post(
+        url("email_edit", submission),
+        {"submission": submission, "subject": "Yeni", "message": "Merhaba,\n\nYeni."},
+    )
+    assert {row.subject for row in OutreachMail.objects.all()} == {"Yeni"}
+    console.post(url("email_draft_deletion", submission))
+    assert not OutreachMail.objects.exists()

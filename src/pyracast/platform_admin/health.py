@@ -65,6 +65,16 @@ WEATHER_HISTORY_NO_DATA_HELP = gettext_lazy(
 )
 
 PRESENTATION: Mapping[str, Presentation] = {
+    "outreach_mailbox_refused": Presentation(
+        gettext_lazy("Mailbox for company emails refused"),
+        gettext_lazy(
+            "Google refused the mailbox that sends your emails to companies. Connect it again; "
+            "the daily forecast email is not affected."
+        ),
+        gettext_lazy("Review the sender"),
+        "action",
+        recent=False,
+    ),
     waiting.CHECK_KEY: Presentation(
         gettext_lazy("Steps waiting for you"),
         gettext_lazy("Customers see an incomplete or paused result until you act."),
@@ -540,6 +550,8 @@ def action_url(key: str) -> str:
         return f"{reverse('admin:workspace_plants')}?issue={key}"
     if key == "uncertain_outbound_mail":
         return f"{reverse('admin:notifications_outboundmail_changelist')}?status__exact=uncertain"
+    if scope == "outreach":
+        return reverse("admin:workspace_email_sender")
     if scope == "mail":
         return reverse("admin:notifications_outboundmail_changelist")
     return f"{reverse('admin:workspace_operations')}?issue={key}#{scope}-title"

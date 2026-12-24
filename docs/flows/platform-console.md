@@ -33,19 +33,18 @@ review plants and workspaces, change settings and read records.
   the [health report](delivery-health-check.md): action first, then delays, work waiting for the
   platform administrator and reviews. Operations lists production imports without file names or contents,
   open forecast updates of eligible workspaces and links to every record list.
+- Emails writes the operator's own text to chosen people of one company
+  ([email-transport](email-transport.md#emails-to-companies)).
 
 ## Weather grid review
-- Operations links to `/admin/weather-grid/`. Counts separate
-  occurrences from distinct series. For fixed leads, the
-  first hour starts the window and run time is unknown. Plant links show current rounded-point
-  matches, not past use.
+- `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
+  first hour starts the window and run time is unknown. Plant links show current matches, not past use.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. Deactivating a reviewer keeps their username visible;
   erased accounts show “Support”. Support visits block that operator's sessions from reading or
   writing these pages.
 - Run `pyracast inspect_weather_grid_changes --json` for read-only transition inspection. Date
-  filters apply to the later UTC initialisation. Current neighbours may differ after late inserts;
-  the archive cannot establish upstream reconstruction.
+  filters apply to the later UTC initialisation. Late inserts may change the neighbours.
 
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
