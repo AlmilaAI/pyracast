@@ -2,7 +2,7 @@
     "privacy": {
         "title": "Gizlilik politikası",
         "intro": "Pyracast hesap bilgilerinizi ve güneş enerjisi tahmin verilerini nasıl işler?",
-        "updated": "2026-12-22",
+        "updated": "2026-12-24",
         "sections": [
             {
                 "id": "operator",
@@ -28,7 +28,7 @@
                 "id": "purposes",
                 "title": "Pyracast bilgileri neden kullanır?",
                 "paragraphs": [
-                    "Pyracast bilgileri erişimi yönetmek, tahmin sunmak, hizmet mesajları ve tahmin e-postaları göndermek, destek sağlamak ve hataları veya kötüye kullanımı incelemek için kullanır.",
+                    "Pyracast bilgileri erişimi yönetmek, tahmin sunmak, hizmet mesajları ve tahmin e-postaları göndermek, destek sağlamak ve hataları veya kötüye kullanımı incelemek için kullanır. İşletmeci hizmeti tanıtmak için firmalara e-posta yazabilir; her e-postadaki bağlantı bunları durdurur.",
                     "İşlemenin hukuki sebepleri, uygulanabildiği ölçüde sözleşmenin ifası, haklarınız gözetilerek hizmet güvenliğini sağlamaya yönelik Pyracast'in meşru menfaati ve hukuki yükümlülükleridir."
                 ]
             },

@@ -1,0 +1,17 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
+{% block content %}
+  <section class="panel" aria-labelledby="emails-title"><div class="panel-head"><h2 id="emails-title">{% translate "Emails" %}</h2><a class="btn btn--primary" href="{% url 'admin:workspace_email_people' %}?{{ firm_query }}">{% translate "New email" %}</a></div>
+    {% include "admin/workspace/email_rows.html" with rows=mails hide_firm=True %}</section>
+  <section class="panel" aria-labelledby="people-title"><div class="panel-head"><h2 id="people-title">{% translate "People" %}</h2></div>
+    {% if team or contacts %}<ul class="rows">
+      {% for person in contacts %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ person.label }}</p><p class="row-meta">{{ person.address }}{% if person.contact.request %} · {{ person.contact.request }}{% endif %}</p></div>
+        {% if person.refused %}<span class="badge badge--not-configured">{% translate "Wants no emails" %}</span>{% endif %}
+        <form method="post" class="row-side" action="{% url 'admin:workspace_email_contact_deletion' person.contact.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Delete" %}<span class="visually-hidden"> {{ person.label }}</span></button></form></li>{% endfor %}
+      {% for person in team %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ person.label }}</p><p class="row-meta">{{ person.address }} · {% if person.administrator %}{% translate "Workspace administrator" %}{% else %}{% translate "Member" %}{% endif %}</p></div>
+        {% if person.refused %}<span class="badge badge--not-configured">{% translate "Wants no emails" %}</span>{% endif %}</li>{% endfor %}
+    </ul>{% else %}<p class="empty">{% translate "Nobody here yet." %}</p>{% endif %}</section>
+{% endblock %}

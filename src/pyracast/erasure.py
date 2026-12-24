@@ -44,6 +44,7 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
+from pyracast.outreach.models import Contact, OutreachMail
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -239,6 +240,18 @@ def _forget_mail(account_id: int, addresses: Collection[str], changes: Counter[s
     _count(changes, AuthenticationCacheEntry.objects.filter(holding).delete())
 
 
+def _forget_outreach(account_id: int, addresses: Collection[str], changes: Counter[str]) -> None:
+    """A mail that was sent stays: the record its reader may ask for."""
+    named = Q(folded__in=addresses) & _unheld(account_id, "folded")
+    contacts = Contact.objects.alias(folded=_folded("address")).filter(named)
+    unsent = OutreachMail.objects.alias(folded=_folded("address")).filter(
+        named | Q(member_id=account_id), transmit_started_at=None
+    )
+    # The contact before its mail: the order of the worker.
+    _count(changes, contacts.filter(pk__in=_locked(contacts)).delete())
+    _count(changes, unsent.filter(pk__in=_locked(unsent)).delete())
+
+
 def _strings(value: object) -> Iterator[str]:
     if isinstance(value, str):
         yield value.strip().lower()
@@ -374,6 +387,7 @@ def _erase(account_id: int) -> Erasure:
     changes: Counter[str] = Counter()
     changes.update(erase_account_recipients(account_id, memberships, list(locked_regions), keys))
     _forget_mail(account_id, addresses.addresses, changes)
+    _forget_outreach(account_id, addresses.addresses, changes)
     _forget_sessions(account, addresses.addresses, changes)
     _forget_identity(account_id, changes)
     staff = account.is_staff or account.is_superuser

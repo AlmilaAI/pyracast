@@ -1,0 +1,23 @@
+{% extends "admin/workspace/form.html" %}
+{% load i18n l10n %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
+{% block lead %}<p class="lead">{% translate "Shown under every email." %}</p>{% endblock %}
+{% block fields %}
+  {% include "admin/workspace/field.html" with field=form.name %}
+  {% include "admin/workspace/field.html" with field=form.phone %}
+  {% include "admin/workspace/field.html" with field=form.address %}
+  {% include "admin/workspace/field.html" with field=form.registration_number %}
+{% endblock %}
+{% block submit %}{% translate "Save" %}{% endblock %}
+{% block cancel %}{% url 'admin:workspace_emails' %}{% endblock %}
+{% block content %}{{ block.super }}<div class="form-page">
+  <section class="panel" aria-labelledby="mailbox-title"><div class="panel-head"><h2 id="mailbox-title">{% translate "Mailbox" %}</h2></div>
+    <dl class="facts facts--compact">
+      {% if mailbox %}<div><dt>{% translate "Address" context "email address" %}</dt><dd>{{ mailbox }}</dd></div>{% endif %}
+      <div><dt>{% translate "State" context "mailbox" %}</dt><dd>{% if not connected %}<span class="badge badge--not-configured">{% translate "Not connected" %}</span>{% elif sender.mailbox_refused_at %}<span class="badge badge--failed">{% translate "Google refused it" %}</span>{% else %}<span class="badge badge--approved">{% translate "Connected" %}</span>{% endif %}</dd></div>
+    </dl>
+    <p class="row-meta">{% if not connected %}{% translate "Until it is connected, emails are prepared but not sent." %} {% endif %}{% translate "The daily forecast leaves from another mailbox." %}</p></section>
+  <section class="panel" aria-labelledby="register-title"><div class="panel-head"><h2 id="register-title">İYS</h2></div>
+    <dl class="facts facts--compact"><div><dt>{% translate "Your registration" %}</dt><dd>{% if sender.iys_registered_on %}{{ sender.iys_registered_on|date:"j F Y" }}{% else %}<span class="badge badge--not-configured">{% translate "None" context "registration" %}</span>{% if sender %}<form method="post" action="{% url 'admin:workspace_email_register' %}">{% csrf_token %}<button type="submit" class="btn">{% translate "I registered" %}</button></form>{% endif %}{% endif %}</dd></div></dl>
+    {% if not sender.iys_registered_on %}<p class="row-meta">{% blocktranslate with year=register_fine.year|unlocalize amount=register_fine.amount %}İYS is the state's register for promotional emails. Register before you write to a company that did not ask; the fine starts at {{ amount }} TL in {{ year }}.{% endblocktranslate %}</p>{% endif %}</section>
+</div>{% endblock %}

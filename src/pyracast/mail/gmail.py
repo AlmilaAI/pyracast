@@ -31,6 +31,7 @@ class EmailBackend(BaseEmailBackend):
         client_id: str,
         client_secret: str,
         refresh_token: str,
+        sender: str | None = None,
         timeout: float = 15,
         fail_silently: bool = False,
         **kwargs: Any,
@@ -42,7 +43,7 @@ class EmailBackend(BaseEmailBackend):
             client_secret,
             refresh_token,
         )
-        self.sender = parseaddr(settings.DEFAULT_FROM_EMAIL)[1]
+        self.sender = parseaddr(settings.DEFAULT_FROM_EMAIL if sender is None else sender)[1]
         try:
             validate_email(self.sender)
         except ValidationError:
