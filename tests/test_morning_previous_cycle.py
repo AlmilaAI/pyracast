@@ -13,7 +13,7 @@ from django.core.management import call_command
 from django.test import Client
 
 from pyracast.forecast_method.contract import Member
-from pyracast.method_forecasts import fetching, morning_opportunities, runtime
+from pyracast.method_forecasts import fetching, gate, morning_opportunities, runtime
 from pyracast.method_forecasts.fetching import RunRecord
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -425,3 +425,51 @@ def test_a_held_only_catch_up_remembers_the_gate_miss_after_observing_the_previo
         "empty",
         False,
     )
+
+
+def test_evening_runs_of_both_models_serve_every_day_from_their_day_on(morning: Morning) -> None:
+    morning.monkeypatch.setattr(gate, "EVENING_STANDS_IN_FROM", TODAY)
+    setup_morning(morning)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        late = is_gate(request, ICON) or is_gate(request, GFS)
+        return empty_answer(request) if late else weather(request)
+
+    morning.transport(answer)
+    assert window(morning) == [4, 2, 4]
+
+    last = morning.received[-4:]
+    assert [is_gate(last[0], ICON), is_gate(last[1], GFS)] == [True, True]
+    assert [(r.url.params["models"], r.url.params["run"]) for r in last[2:]] == [
+        (member, "2026-12-02T18:00") for member in (ICON, GFS)
+    ]
+    for row in morning.rows():
+        used = [row.inputs["target_runs"][member]["initialised_at"] for member in (ICON, GFS)]
+        assert used == [PREVIOUS.isoformat()] * 2
+    output = StringIO()
+    call_command(
+        "forecast_method_status",
+        username=morning.system.admin.username,
+        plant_id=morning.plant.pk,
+        export_inputs=REFERENCE,
+        stdout=output,
+    )
+    assert json.loads(output.getvalue())["digests_equal"] is True
+
+
+def test_failed_evening_run_leaves_the_run_of_the_day_before(morning: Morning) -> None:
+    morning.monkeypatch.setattr(gate, "EVENING_STANDS_IN_FROM", TODAY)
+    setup_morning(morning)
+    morning.transport(
+        lambda request: (
+            empty_answer(request)
+            if is_gate(request, ICON) or is_previous(request)
+            else weather(request)
+        )
+    )
+    # The evening run is asked once for all three days.
+    assert window(morning) == [4, 1, 2]
+
+    runs = {row.target_date: row.inputs["target_runs"] for row in morning.rows()}
+    assert runs[TOMORROW][ICON]["initialised_at"] == (GATE_ICON - DAY).isoformat()
+    assert ICON not in runs[AFTER]

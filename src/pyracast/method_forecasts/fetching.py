@@ -620,7 +620,7 @@ class Fetches:
         )
         if not (REQUEST_PREVIOUS and self.check_at == window_checks(self.slot)[-1]):
             return gates
-        previous_checks: list[RunCheck] = []
+        missed: dict[tuple[Member, datetime], tuple[date, ...]] = {}
         for gate in gates:
             if gate.outcome in COMPLETE or _item(gate.member, gate.run) in self.yielded:
                 continue
@@ -629,5 +629,12 @@ class Fetches:
                 previous is not None
                 and previous in target_candidates(gate.member, self.slot, gate.day).fallbacks
             ):
-                previous_checks.extend(self._member(gate.member, previous, (gate.day,)))
-        return gates + tuple(previous_checks)
+                missed[gate.member, previous] = (
+                    *missed.get((gate.member, previous), ()),
+                    gate.day,
+                )
+        return gates + tuple(
+            check
+            for (member, previous), missed_days in missed.items()
+            for check in self._member(member, previous, missed_days)
+        )
