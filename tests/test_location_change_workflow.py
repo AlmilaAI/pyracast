@@ -29,7 +29,7 @@ from pyracast.regions.models import (
 from pyracast.regions.operations import request_location_change, submit_region
 from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
-from tests.support.domain import System, make_system, plant_today
+from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.errors import raises_code
 from tests.support.sites import submit_site
 
@@ -92,7 +92,9 @@ def test_an_occupied_target_is_refused_at_submission_through_the_api() -> None:
 def test_a_target_another_plant_already_requested_is_refused_at_submission() -> None:
     system = make_system(approved=True)
     other = second_region(system)
-    assert submit(system, other)[0] == 201
+    set_review_status(other, RegionStatus.APPROVED, now=NOW)
+    status, requested = submit(system, other)
+    assert (status, requested["status"]) == (201, "pending")
 
     status, body = submit(system)
 

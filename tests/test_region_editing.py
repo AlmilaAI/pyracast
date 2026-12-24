@@ -139,7 +139,15 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
         latitude=41,
         longitude=30,
     )
-    reject_location_change(system.admin, change.pk, expected_revision=change.base_revision)
+    decisions = [
+        reject_location_change(system.admin, change.pk, expected_revision=change.base_revision)
+        for _ in range(2)
+    ]
+    assert [(decision.change.status, decision.changed) for decision in decisions] == [
+        ("rejected", True),
+        ("rejected", False),
+    ]
+    assert AuditEvent.objects.filter(action="location_change_rejected").count() == 1
     system.region.refresh_from_db()
     assert (
         system.region.latitude,

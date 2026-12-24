@@ -65,11 +65,11 @@ def test_trail_rows_are_written_only_by_their_trail_writer(model: str, writer: s
     "details",
     [
         {},
-        {"binding_id": 1, "market_code": None, "note": "unexpected"},
-        {"binding_id": True, "market_code": None},
-        {"binding_id": "1", "market_code": None},
+        {"market_code": None, "note": "unexpected"},
+        {"market_code": True},
+        {"market_code": "40W0000000000014"},
     ],
-    ids=["missing_key", "undeclared_key", "flag_for_identifier", "text_for_identifier"],
+    ids=["missing_key", "undeclared_key", "flag_for_identity", "text_for_identity"],
 )
 def test_an_audit_event_with_details_outside_its_shape_is_refused(details: dict[str, Any]) -> None:
     system = make_system()
@@ -268,5 +268,5 @@ def test_reviewed_code_requires_one_source_and_an_object_in_the_audit() -> None:
             actor=system.admin,
             region=system.region,
             revision=1,
-            details={"binding_id": None, "market_code": True},
+            details={"market_code": True},
         )
