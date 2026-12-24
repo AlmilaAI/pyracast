@@ -17,9 +17,9 @@ from pyracast.plants.forecasting import stored_instant
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.issue_choice import current_forward_days
 from pyracast.plants.method_outlook import overlay_method_figure, provisional_record_days
-from pyracast.plants.models import LicenceKind, Plant
+from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, plan_submission_deadline
-from pyracast.plants.regime import plant_regime
+from pyracast.plants.regime import paid_market_price, plant_regime
 from pyracast.plants.standing import produced
 
 # Below this the live licensed plant never stopped for the price in 13 months.
@@ -86,13 +86,13 @@ def tomorrows_zero_prices(now: datetime) -> frozenset[datetime]:
 def zero_price_hours(
     plant: Plant, now: datetime, *, by_mail: bool = False
 ) -> ZeroPriceHours | None:
-    """What a licensed plant is asked about: nothing once a price stop is planned or proposed. An
-    email asks nothing by a provisional forecast."""
+    """What a plant paid the market price is asked about: nothing once a price stop is planned or
+    proposed. An email asks nothing by a provisional forecast."""
     zero_priced = tomorrows_zero_prices(now)
     if len(zero_priced) < HOURS_WORTH_ASKING or plant.region.timezone != MARKET_ZONE.key:
         return None
     day = market_tomorrow(now)
-    if not _licensed(plant, day):
+    if not _paid_market_price(plant, day):
         return None
     try:
         return _forecast_in(zero_priced, plant, day, now, by_mail=by_mail)
@@ -101,10 +101,10 @@ def zero_price_hours(
         return None
 
 
-def _licensed(plant: Plant, day: date) -> bool:
+def _paid_market_price(plant: Plant, day: date) -> bool:
     regime = plant_regime(plant)
     row = in_force(regime[1], day) if regime else None
-    return row is not None and row.licence_kind == LicenceKind.LICENSED
+    return row is not None and paid_market_price(row, day)
 
 
 def _forecast_in(
