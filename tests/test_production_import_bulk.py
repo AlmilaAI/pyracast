@@ -443,7 +443,7 @@ def test_import_review_blocks_partial_edits_over_hidden_protected_hours_and_heal
 
     from tests.support.meter_periods import record_settlement_identity
     from tests.support.metering import connect
-    from tests.support.settlement_calibration import settlement
+    from tests.support.settlement_snapshots import settlement
 
     screen = Screen(monkeypatch, label="hidden-protected")
     h08 = datetime(2026, 11, 1, 8, tzinfo=LOCAL)

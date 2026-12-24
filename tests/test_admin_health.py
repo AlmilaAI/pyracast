@@ -61,9 +61,6 @@ COUNTERS = [
     ("overdue_metering", "action", "metering"),
     ("interrupted_metering", "action", "metering"),
     ("failed_metering", "review", "metering"),
-    ("overdue_calibrations", "action", "calibrations"),
-    ("interrupted_calibrations", "action", "calibrations"),
-    ("failed_calibrations", "review", "calibrations"),
     ("overdue_production_imports", "action", "production_imports"),
     ("interrupted_production_imports", "action", "production_imports"),
     ("failed_production_imports", "review", "production_imports"),
@@ -318,7 +315,7 @@ def test_queues_holding_messages_without_a_consumer_are_named_with_their_review(
             (
                 QueueState("default", 4, 1, 0),
                 QueueState("method", 2, 0, 0),
-                QueueState("calibration", 0, 0, 3),
+                QueueState("collection", 0, 0, 3),
                 QueueState("outages", 1, 0, 0),
             ),
         ),

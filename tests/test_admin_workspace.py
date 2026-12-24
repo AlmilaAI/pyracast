@@ -69,6 +69,17 @@ def test_delivery_admin_displays_shared_schedule_without_edit_permission() -> No
     assert response.context["has_change_permission"] is False
 
 
+def test_the_plant_record_shows_nothing_of_the_retired_calibration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = make_plant(monkeypatch)
+    client, _ = verified_admin()
+    page = client.get(reverse("admin:plants_plant_change", args=(plant.pk,)))
+    assert page.status_code == 200
+    assert plant.name in page.content.decode()
+    assert "calibration" not in page.content.decode().lower()
+
+
 def decision_input(region: Region, action: str, **changes: Any) -> dict[str, Any]:
     return {
         "expected_revision": region.revision,

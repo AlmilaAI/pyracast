@@ -1,7 +1,7 @@
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import StringIO
 from threading import Barrier
 from typing import Any, cast
@@ -22,7 +22,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.preparation import incidents_changed
+from pyracast.plants.stop_checks import open_stop_recorded
 from tests.support.domain import System, established_start, make_system
 from tests.support.trash_operations import sibling_plant
 
@@ -60,14 +60,14 @@ def outage(key: object = None, **fields: Any) -> dict[str, Any]:
     return body if key is None else {**body, "idempotency_key": str(key)}
 
 
-def counted_outage_changes(monkeypatch: pytest.MonkeyPatch) -> Callable[[], int]:
+def counted_open_stops(monkeypatch: pytest.MonkeyPatch) -> Callable[[], int]:
     calls: list[int] = []
 
-    def count(plant_id: int) -> None:
+    def count(plant_id: int, now: datetime) -> None:
         calls.append(plant_id)
-        incidents_changed(plant_id)
+        open_stop_recorded(plant_id, now)
 
-    monkeypatch.setattr("pyracast.incidents.operations.incidents_changed", count)
+    monkeypatch.setattr("pyracast.incidents.operations.open_stop_recorded", count)
     return lambda: len(calls)
 
 
@@ -76,7 +76,7 @@ def test_a_repeated_create_with_its_key_answers_with_the_first_outage_and_writes
 ) -> None:
     system = make_system(approved=True)
     plant = outage_plant(system)
-    changes = counted_outage_changes(monkeypatch)
+    changes = counted_open_stops(monkeypatch)
     client = signed_in(system.member)
     body = outage(uuid4())
 
@@ -131,7 +131,7 @@ def test_a_repeat_after_a_later_change_answers_with_the_outage_as_it_now_stands(
     body = outage(uuid4())
     created = client.post(outages_url(system, plant), body, content_type="application/json").json()
     current = change(client, f"{outages_url(system, plant)}{created['id']}/")
-    changes = counted_outage_changes(monkeypatch)
+    changes = counted_open_stops(monkeypatch)
 
     repeat = client.post(outages_url(system, plant), body, content_type="application/json")
 

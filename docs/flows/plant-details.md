@@ -10,8 +10,8 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   details omits mounting and refuses overrides while keeping name, meter point, production start and AC editable.
 - For inverter output, a row without an inverter AC takes its stations' total or its neighbour's as `derived`,
   shown under Capacity; panels or an export limit below it refuse a new AC until platform staff declare the row.
-- Before approval, edits stay on the submission and apply at approval. New configurations start uncalibrated and
-  supersede open calibrations and prior meter jobs ([calibration](calibration.md)).
+- Before approval, edits stay on the submission and apply at approval. New configurations supersede prior
+  meter jobs.
 - EPİAŞ EIC codes live in Settings ([epias-collection](epias-collection.md)), unseen while an unlicensed plant has
   neither a code nor a licensed period. Proposed codes must pass format and check-character rules
   (`src/pyracast/eic.py`), except codes previously connected on that plant skip the check-character refusal;
@@ -24,7 +24,7 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - Panel capacity, export limit (`> 0`, `0`, or unknown), inverter AC, optional station count (1–100), panel
   arrays (`dc_share` summing to `1.000000`, placement, mount geometry or `other`, bifacial/thermal fields),
   stations, inline storage, other generation and provenance (`assumed`/`derived`) form one dated list saved
-  whole as an immutable revision. Forecasts, past-day requests and calibrations pin their revision.
+  whole as an immutable revision. Forecasts and past-day requests pin their revision.
 - Workspace admins manage rows under Capacity, keeping `0` export limits read-only, letting
   unknown (`null`) export limits become positive, and preserving declared arrays, storage, other generation and
   stations (breaking a full station-AC sum clears per-station AC only). Editing `export_limit_mw` or
@@ -34,8 +34,7 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   via Hamilton largest-remainder (`dc_share` `derived`). `first_day` and `dc_capacity_mw` stay read-only there
   (before first approval, edit row 1 on Edit plant).
 - Invalid edits fail on the field; stale edits fail when the row or its neighbours changed. A correction sets
-  or clears station count. Saving a new revision supersedes open calibrations; repeating the list records
-  nothing. Changing `Row.limits` starts calibration history from that day; layout-only edits do not.
+  or clears station count. Repeating the list records nothing.
 
 ## Licence and sales
 - Licence status, powers, seller, commercial terms, scheme, milestone dates, grid level, consumer presence and

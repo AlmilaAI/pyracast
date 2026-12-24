@@ -223,8 +223,6 @@ RECORD_BROWSER_MODELS = {
     "notifications.notificationdelivery",
     "notifications.notificationsettings",
     "notifications.outboundmail",
-    "plants.calibrationactivation",
-    "plants.calibrationrun",
     "plants.methodissue",
     "plants.methodissuerefusal",
     "plants.methodissueversion",

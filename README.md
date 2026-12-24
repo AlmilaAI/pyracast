@@ -91,7 +91,7 @@ Further checks:
 | --- | --- |
 | `npm --prefix web exec -- playwright install chromium`, then `npm --prefix web run check` | Web static checks and the mocked-API browser suite |
 | `npm --prefix web run build`, then `uv run --locked pytest tests/e2e -m browser -n 1 --no-cov` with PostgreSQL running and the catalogs compiled | Browser scenarios against real Django and PostgreSQL behind the production build |
-| `uv run --no-project --python 3.15.2 python scripts/check_scientific.py` | The optional `scientific` extra (needs a C compiler) and the pvlib recomputation of the tracker gain table |
+| `uv run --no-project --python 3.15.2 python scripts/check_scientific.py` | The optional `scientific` extra (needs a C compiler) and the pvlib check of the forecast method |
 | `npm --prefix web run api:generate` | Regenerates `web/openapi.json` and its types after an API change; commit both |
 | `uv build --no-sources` | Packaging |
 
@@ -99,7 +99,7 @@ Live checks reach real services and run only on request; the Solcast capture spe
 
 | Command or setting | Checks |
 | --- | --- |
-| `PYRACAST_LIVE_QUEUE=1` with a dedicated `PYRACAST_RABBITMQ_URL`, then `uv run --locked pytest tests/test_live_queue.py tests/test_calibration_runtime.py tests/test_metering_runtime.py tests/test_notifications_runtime.py tests/test_stuck_worker_restart.py --no-cov` | Real-broker delivery tests ([background processing](docs/flows/background-processing.md)) |
+| `PYRACAST_LIVE_QUEUE=1` with a dedicated `PYRACAST_RABBITMQ_URL`, then `uv run --locked pytest tests/test_live_queue.py tests/test_metering_runtime.py tests/test_notifications_runtime.py tests/test_stuck_worker_restart.py --no-cov` | Real-broker delivery tests ([background processing](docs/flows/background-processing.md)) |
 | `uv run --locked python scripts/check_solcast.py --live --binding-id BINDING_ID --kind settings` (or `--kind forecast`) | One quota-counted Solcast capture per binding, kind and UTC day ([Solcast collection](docs/flows/solcast-collection.md)) |
 | `PYRACAST_EPIAS_LIVE=1`, `EPIAS_LIVE_PLANT_ID` and `EPIAS_LIVE_EIC`, then `uv run --locked pytest tests/test_epias_live.py --no-cov` | Authorized EPİAŞ transparency-service access |
 

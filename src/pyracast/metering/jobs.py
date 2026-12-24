@@ -548,10 +548,10 @@ def _write_days(
             else EpiasJobError.UNPUBLISHED_DATA
         )
     if snapshots:
-        from pyracast.plants.preparation import readings_changed
+        from pyracast.plants.stop_checks import readings_arrived
 
         first_day = min(snapshot.target_date for snapshot in snapshots)
-        readings_changed(job.plant_id, kgup_day_bounds(first_day)[0], now)
+        readings_arrived(job.plant_id, kgup_day_bounds(first_day)[0], now)
 
 
 def run_epias_job(

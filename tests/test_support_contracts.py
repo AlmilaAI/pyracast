@@ -12,7 +12,7 @@ from tests.support.epias_api import archive_source, connected_source
 from tests.support.invariants import rewritten_archive_rows
 from tests.support.metering import connected
 from tests.support.plant_operations import saved_actuals
-from tests.support.settlement_calibration import settlement
+from tests.support.settlement_snapshots import settlement
 from tests.support.trash_operations import provider_sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)

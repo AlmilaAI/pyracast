@@ -1,4 +1,5 @@
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import pytest
@@ -29,7 +30,7 @@ from pyracast.method_forecasts.retrospective_freshness import (
 )
 from pyracast.method_forecasts.retrospective_reconcile import reconcile_retrospective
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
-from pyracast.plants.measurements import select_measurements, select_production_measurements
+from pyracast.plants.measurements import select_plant_meter, select_production_measurements
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -40,7 +41,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.method_issues import capacity_of, count_stations, fake_version, recorded_access
 from tests.support.morning import Morning
 from tests.support.plant_operations import set_plant_mounting
@@ -88,16 +89,9 @@ def test_outage_labels_use_the_readers_own_evidence(pending: Morning) -> None:
     )
     with pytest.raises(DamagedStoredDataError):
         select_production_measurements(pending.plant, configuration, start, start + STEP, NOW)
-    rows, _ = select_measurements(
-        configuration,
-        start,
-        start + STEP,
-        NOW,
-        configuration_only=True,
-        incident_revision_ids=[saved.pk],
-    )
-    assert len(rows) == 24
-    assert all(row.quality == "outage" for row in rows)
+    read = partial(select_plant_meter, pending.plant, start, start + STEP, NOW)
+    assert len(read(incident_revision_ids=[])[0]) == 24
+    assert read(incident_revision_ids=[saved.pk]) == ([], 0)
 
 
 def test_shortened_history_refuses_an_older_estimate_once(pending: Morning) -> None:

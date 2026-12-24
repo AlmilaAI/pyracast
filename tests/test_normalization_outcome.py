@@ -25,7 +25,7 @@ from pyracast.regions.models import AuditEvent, Region
 from tests.support.capacity_normalization import normalize, scaled_system
 from tests.support.domain import ProviderSystem
 from tests.support.plant_operations import half_hours, publish_snapshot, snapshot_for
-from tests.support.plant_training import actual_snapshot_for
+from tests.support.provider_actuals import actual_snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
 REFERENCE = "User confirms the same Hobby model with only a 1 to 1000 kW reference scale change"
@@ -230,10 +230,10 @@ def test_every_saved_day_of_a_forecast_copy_names_its_normalization(
 
     normalize(system, target)
 
-    copy = ReferenceCapacityNormalization.objects.get(source_snapshot=forecast).snapshot
+    record = ReferenceCapacityNormalization.objects.get(source_snapshot=forecast)
+    copy = record.snapshot
     days = (day, day + timedelta(days=1))
-    provenance = normalization_provenance(copy)
-    assert provenance is not None
+    provenance = normalization_provenance(record)
     assert set(copy.forecastresult.daily_payloads) == {saved.isoformat() for saved in days}
     for saved in days:
         payload = copy.forecastresult.daily_payloads[saved.isoformat()]

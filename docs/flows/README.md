@@ -24,7 +24,6 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | | When is a plant asked about zero-price hours? | [zero-price-hours](zero-price-hours.md) |
 | Measurements | How are measured values written and exported? | [production-values](production-values.md) |
 | | How does meter data arrive? | [epias-collection](epias-collection.md) |
-| | When does a calibration apply? | [calibration](calibration.md) |
 | Forecasts | When and from what is a forecast issued? | [forecast-issuance](forecast-issuance.md) |
 | | How is weather bought and stored? | [hosted-weather](hosted-weather.md) |
 | | When can a point collect earlier days? | [weather-extensions](weather-extensions.md) |

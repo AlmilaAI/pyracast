@@ -12,7 +12,7 @@
 - Only `net_export` with EPİAŞ enabled uses provider readings ([epias-collection.md](epias-collection.md)),
   applying cutoff, matching snapshot/job and delivery floor; issues and replays pin equal-timestamp
   evidence.
-  Shared-code peers never alter readings, entries or training. Settlement (UEVM) outranks real-time.
+  Shared-code peers never alter readings or entries. Settlement (UEVM) outranks real-time.
 - Outages mark overlapping valid readings, a planned one only those without production; the production
   page leaves out partial losses.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else

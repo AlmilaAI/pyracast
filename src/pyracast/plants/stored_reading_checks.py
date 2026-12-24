@@ -6,6 +6,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform, platform_actor
 from pyracast.plants.capacity import in_force, plant_capacity
@@ -17,7 +18,6 @@ from pyracast.plants.models import (
     PlantEventAction,
     ProductionObservation,
 )
-from pyracast.plants.preparation import readings_changed
 from pyracast.plants.production_changes import (
     PRODUCTION_BATCH_LIMIT,
     AuditContext,
@@ -33,6 +33,7 @@ from pyracast.plants.reading_checks import (
     held_by_logger,
     judge_readings,
 )
+from pyracast.plants.stop_checks import readings_arrived
 
 MOST_BATCH_DAYS = 31
 
@@ -154,7 +155,7 @@ def mark_faulty_uploads(access: Platform, approved: PlantConfiguration) -> list[
                 ),
             )
     if faulty:
-        readings_changed(plant.pk, faulty[0][0].starts_at)
+        readings_arrived(plant.pk, faulty[0][0].starts_at, timezone.now())
     return faulty
 
 

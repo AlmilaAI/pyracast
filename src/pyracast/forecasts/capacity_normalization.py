@@ -80,10 +80,7 @@ def _scaled_intervals(rows: list[dict[str, Any]], factor: float) -> list[dict[st
     return result
 
 
-def normalization_provenance(snapshot: ForecastSnapshot) -> dict[str, object] | None:
-    record = getattr(snapshot, "capacity_normalization", None)
-    if record is None:
-        return None
+def normalization_provenance(record: ReferenceCapacityNormalization) -> dict[str, object]:
     return {
         "id": record.pk,
         "policy": NORMALIZATION_POLICY,
@@ -203,8 +200,7 @@ def _write(
     for copy, record in zip(copies, records, strict=True):
         if copy.payload is None:
             continue
-        copy.snapshot.capacity_normalization = record
-        provenance = {"reference_capacity_normalization": normalization_provenance(copy.snapshot)}
+        provenance = {"reference_capacity_normalization": normalization_provenance(record)}
         results.append(
             ForecastResult(
                 snapshot=copy.snapshot,

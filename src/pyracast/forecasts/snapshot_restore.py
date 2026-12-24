@@ -35,7 +35,6 @@ from pyracast.forecasts.projections import prepare_daily_payloads
 from pyracast.forecasts.sources import snapshot_data
 from pyracast.forecasts.timing import approval_job
 from pyracast.forecasts.trust import reference_problems
-from pyracast.plants.preparation import request_region_preparation
 from pyracast.regions.models import Region
 
 # Sibling of the provider's keys in raw_payload; no reader depends on it. A row that was
@@ -622,10 +621,4 @@ def restore_provider_snapshots(
         )
         if dry_run:
             transaction.set_rollback(True)
-        elif any(
-            item.endpoint == CollectionEndpoint.ESTIMATED_ACTUALS
-            and Outcome.RESTORED in dict(item.outcomes)
-            for item in summary.endpoints
-        ):
-            request_region_preparation(region.pk)
     return summary

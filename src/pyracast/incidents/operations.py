@@ -53,9 +53,7 @@ from pyracast.plants.capacity import (
     with_latest_capacity,
 )
 from pyracast.plants.display_units import plant_display_units
-from pyracast.plants.incident_policy import incident_period
 from pyracast.plants.models import Plant, PlantConfiguration
-from pyracast.plants.preparation import incidents_changed
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.stop_checks import open_stop_recorded
@@ -341,9 +339,6 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
         plant.forecast_incident_revision_id = revision.pk
         if plant.forecast_updates_dirty_since is None:
             plant.forecast_updates_dirty_since = now
-    before = incident_period(*previous[:3]) if previous is not None else None
-    if before != incident_period(row.starts_at, row.ends_at, row.cancelled_at):
-        incidents_changed(row.plant_id)
     starts, effects = {row.starts_at}, {row.effect}
     if previous is not None:
         starts.add(previous[0])

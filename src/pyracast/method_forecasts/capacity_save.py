@@ -20,7 +20,6 @@ from pyracast.incidents.capacity_in_service import check_capacity_change
 from pyracast.incidents.operations import live_partial_outages
 from pyracast.incidents.stop_decisions import capacity_behind_stops_changed
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
     Add,
@@ -564,7 +563,6 @@ def record_capacity_change(
             "after": [details(row) for row in after],
         },
     )
-    supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
     Plant.objects.filter(pk=plant.pk, forecast_updates_dirty_since__isnull=True).update(
         forecast_updates_dirty_since=now
     )

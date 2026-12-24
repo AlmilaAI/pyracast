@@ -38,12 +38,8 @@ from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.snapshot_restore import RestoreSummary, restore_provider_snapshots
 from pyracast.forecasts.sources import snapshot_data
 from pyracast.notifications.operations import configure_reminders
-from pyracast.plants.capacity import Values
-from pyracast.plants.models import ForecastIssuance
-from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, ProviderSystem, plant_today
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.invariants import archived_rows, rewritten_archive_rows
 from tests.support.notifications import delivery_at, member_set, prepare_without_wait
 from tests.support.provider_snapshot_restore import (
@@ -1153,37 +1149,6 @@ def test_a_declared_installation_date_matches_the_same_exported_date(
     }
 
     assert restore(system, before.content).restored == 8
-
-
-def test_restored_actuals_request_calibration_preparation_after_commit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = restore_system(monkeypatch)
-    plant = create_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(production_start=plant_today(), name="Plant"),
-        Values(1, 1),
-    )
-    before = collections_before_reset(system)
-    observed: list[int] = []
-
-    def prepare(plant_id: int, now: datetime | None = None) -> None:
-        assert restored_count(system) == 8
-        observed.append(plant_id)
-
-    monkeypatch.setattr("pyracast.plants.preparation.prepare_calibration", prepare)
-    forecasts = encode_rows(
-        [row for row in export_rows(before.content) if row["endpoint"] == "forecasts"]
-    )
-
-    restore(system, before.content, dry_run=True)
-    restore(system, forecasts)
-    assert observed == []
-    restore(system, before.content)
-    assert observed == [plant.pk]
-    assert not ForecastIssuance.objects.exists()
 
 
 def test_concurrent_restores_store_each_snapshot_once(monkeypatch: pytest.MonkeyPatch) -> None:

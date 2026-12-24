@@ -55,7 +55,6 @@ EMAILS = gettext_lazy("Review forecast emails")
 OUTBOUND = gettext_lazy("Review outbound emails")
 METERING = gettext_lazy("Review production collection")
 MARKET = gettext_lazy("Review market collection")
-CALIBRATIONS = gettext_lazy("Review calibrations")
 IMPORTS = gettext_lazy("Review production imports")
 RECOVERS = gettext_lazy("Check the dispatcher and worker; the dispatcher recovers expired leases.")
 WEATHER_HISTORY_NO_DATA_HELP = gettext_lazy(
@@ -463,21 +462,6 @@ PRESENTATION: Mapping[str, Presentation] = {
             "Review the recorded error, target period and reported-production connection."
         ),
         METERING,
-        "review",
-    ),
-    "overdue_calibrations": Presentation(
-        gettext_lazy("Delayed calibrations"),
-        gettext_lazy("Check the calibration worker and the dispatcher."),
-        CALIBRATIONS,
-        "action",
-    ),
-    "interrupted_calibrations": Presentation(
-        gettext_lazy("Interrupted calibrations"), RECOVERS, CALIBRATIONS, "action"
-    ),
-    "failed_calibrations": Presentation(
-        gettext_lazy("Failed calibrations"),
-        gettext_lazy("Review the recorded error before requesting the calibration again."),
-        CALIBRATIONS,
         "review",
     ),
     "overdue_production_imports": Presentation(

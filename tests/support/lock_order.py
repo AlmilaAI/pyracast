@@ -9,15 +9,6 @@ from psycopg.pq import TransactionStatus
 
 PERSON = "auth_user"
 WORKSPACE = frozenset({"accounts_tenant", "regions_region", "plants_plant"})
-CALIBRATION_LOCK_ORDER = (
-    "accounts_tenant",
-    "regions_region",
-    "plants_plant",
-    "plants_calibrationrun",
-)
-CALIBRATION_ROW_LOCK = re.compile(
-    rf'\bFROM "({"|".join(CALIBRATION_LOCK_ORDER)})" .*\bFOR (?:NO KEY )?UPDATE\b'
-)
 GUARDED = WORKSPACE | {PERSON}
 GUARDED_TABLE = re.compile(
     r"(?<![\w$])(auth_user|accounts_tenant|regions_region|plants_plant)(?![\w$])"
@@ -85,7 +76,6 @@ class LockOrder:
     locked: set[str] = field(default_factory=set)
     code_locks: list[str] = field(default_factory=list)
     late: list[str] = field(default_factory=list)
-    calibration: list[list[str]] = field(default_factory=list)
 
 
 @dataclass
@@ -95,7 +85,6 @@ class _Transaction:
     open_person_cursor: bool = False
     held_persons: frozenset[object] = frozenset()
     savepoints: list[tuple[str, frozenset[object], bool]] = field(default_factory=list)
-    calibration: list[str] = field(default_factory=list)
 
     def follow_savepoint(self, sql: str) -> None:
         if SAVEPOINT_WORD.search(sql.casefold()) is None:
@@ -149,10 +138,6 @@ def lock_order() -> Iterator[LockOrder]:
                     order.row_locks.append(state.row_locks)
                 state.row_locks.append(match[1])
             order.locked |= acquired & WORKSPACE
-            if (match := CALIBRATION_ROW_LOCK.search(sql)) and match[1] not in state.calibration:
-                if not state.calibration:
-                    order.calibration.append(state.calibration)
-                state.calibration.append(match[1])
         already_held = proven is not None and proven <= state.held_persons
         workspace = bool(acquired & WORKSPACE)
         late_person = PERSON in acquired and (state.workspace or workspace) and not already_held

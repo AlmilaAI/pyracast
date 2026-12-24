@@ -8,17 +8,13 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
-from django.db import connection
 from django.test import Client
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.connections.models import SiteBinding
 from pyracast.forecast_method.contract import (
     DayDiagnostics,
     DayForecast,
@@ -38,27 +34,21 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
-from pyracast.plants.activation import activate_calibration
 from pyracast.plants.capacity import CapacityArray, Row, record_capacity
-from pyracast.plants.forecast_archive import prepare_forecast_issuances, save_forecast_issuances
 from pyracast.plants.issued_forecasts import issued_days
 from pyracast.plants.models import (
     ArrayPlacement,
     CapacityOrigin,
-    ForecastIssuance,
     MethodIssue,
     MethodIssueOrigin,
     MountKind,
     ThermalClass,
 )
-from tests.support.domain import NOW
-from tests.support.incident_calibration import incident
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     HISTORY_FROM,
     accept_any_record,
     capacity_of,
-    enrol_capacity,
     enroll,
     fake_version,
     neutral_plant,
@@ -79,12 +69,6 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
-from tests.support.plant_operations import (
-    make_provider_plant,
-    publish_snapshot,
-    ready_run,
-    snapshot_for,
-)
 from tests.support.retrospective import (
     DAY as RETRO_DAY,
 )
@@ -122,17 +106,6 @@ WEST_FIXED = (
         mount=MountKind.FIXED,
         tilt=25.0,
         azimuth=270.0,
-        gamma_pdc=-0.0038,
-        thermal_class=ThermalClass.SEMI_INTEGRATED,
-    ),
-)
-SOUTH_FIXED = (
-    CapacityArray(
-        dc_share=Decimal("1.000000"),
-        placement=ArrayPlacement.ROOF,
-        mount=MountKind.FIXED,
-        tilt=20.0,
-        azimuth=180.0,
         gamma_pdc=-0.0038,
         thermal_class=ThermalClass.SEMI_INTEGRATED,
     ),
@@ -411,228 +384,6 @@ def test_retrospective_issuance_writes_coherent_quarters(
     assert replaced.payloads["15"] != retro_issue.payloads["15"]
 
 
-def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.plants import tracking
-
-    day = date(2026, 11, 10)
-
-    # 1. Computable single-axis tracker with calibration factor=0.5 and ongoing stop at publish.
-    system_t, plant_t = make_provider_plant(monkeypatch, mounting_type="tracking", label="trk")
-    SiteBinding.objects.filter(pk=system_t.binding.pk).update(dc_capacity_kw=1)
-    cal = ready_run(system_t, plant_t)
-    cal.result["transfer_model"] = tracking.DEFAULT_MODEL
-    cal.save(update_fields=("result",))
-    activate_calibration(
-        Platform(system_t.admin), system_t.tenant.pk, system_t.region.pk, plant_t.pk, cal.pk
-    )
-    start_t, end_t = local_day_bounds(day, system_t.region.timezone)
-    monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(minutes=1))
-    ongoing = incident(system_t, plant_t, NOW - timedelta(hours=1), None)
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    snap_t = publish_snapshot(snapshot_for(system_t, day, collected_at=NOW))
-
-    issuance_t = ForecastIssuance.objects.get(plant=plant_t, target_date=day)
-    assert set(issuance_t.payloads) == {"15", "60"}
-    assert set(issuance_t.outage_scenarios) == {"15", "60"}
-    _assert_coherent_quarter_payload(
-        issuance_t.payloads["60"],
-        issuance_t.payloads["15"],
-        cap_mw=100.0,
-        expect_method_provenance=False,
-    )
-    assert issuance_t.payloads["15"]["provenance"]["quarter_shape_altitude_m"] == 0.0
-    assert issuance_t.payloads["15"]["factor"] == 0.5
-    scenario_15 = issuance_t.outage_scenarios["15"]
-    assert scenario_15 is not None
-    assert scenario_15["result"]["resolution_minutes"] == 15
-    assert scenario_15["result"]["factor"] == 0.5
-    assert scenario_15["result"]["energy_mwh"] == 0.0
-    assert "uniform_mean_proration" not in scenario_15["result"]["quality_flags"]
-    # Multi-resolution save_forecast_issuances serialized incident timestamps cleanly.
-    assert isinstance(scenario_15["incidents"][0]["starts_at"], str)
-    assert isinstance(issuance_t.outage_scenarios["60"]["incidents"][0]["starts_at"], str)
-
-    # Verify quarter_archive_scenario applies mid-quarter stop to asymmetric quarter power without
-    # reloading ForecastSnapshot or double-applying calibration factor.
-    from pyracast.incidents.operations import finish_incident
-    from pyracast.plants.capacity import capacity_rows, covering
-    from pyracast.plants.forecasting import forecast_daylight
-    from pyracast.plants.incident_forecasts import (
-        incident_scenario,
-        issue_power_intervals,
-        quarter_archive_scenario,
-        scenario_records,
-    )
-
-    stop_end = start_t + timedelta(hours=11, minutes=35)
-    monkeypatch.setattr(timezone, "now", lambda: end_t)
-    finish_incident(
-        WorkspaceMember(system_t.member),
-        system_t.tenant.pk,
-        system_t.region.pk,
-        plant_t.pk,
-        incident_id=ongoing.pk,
-        expected_revision=ongoing.revision,
-        ends_at=stop_end,
-    )
-    configuration_t = plant_t.current_configuration
-    assert configuration_t is not None
-    cap_row_t = covering(capacity_rows(capacity_of(plant_t)), day)
-    daylight_t, windows_t = forecast_daylight(configuration_t, day, snap_t.normalized_intervals)
-    incidents_t = scenario_records(plant_t.pk, start_t, end_t, end_t)
-    quarter_steps_t = issue_power_intervals(issuance_t.payloads["15"], 15, allow_incomplete=True)
-    hourly_mid = incident_scenario(
-        {
-            "plant_id": plant_t.pk,
-            "configuration_id": configuration_t.pk,
-            "calibration_id": cal.pk,
-            "result": issuance_t.payloads["60"],
-        },
-        day,
-        60,
-        end_t,
-        evidence_changed=False,
-        configuration=configuration_t,
-        incidents=incidents_t,
-    ).scenario
-    assert hourly_mid is not None
-    with CaptureQueriesContext(connection) as archive_queries:
-        mid_quarter = quarter_archive_scenario(
-            issuance_t.payloads["15"],
-            configuration_t,
-            cap_row_t,
-            quarter_steps_t,
-            incidents_t,
-            (start_t, end_t),
-            daylight_t,
-            windows_t,
-            end_t,
-            evidence_changed=False,
-            hourly_scenario=hourly_mid,
-        )
-    assert not any("forecastsnapshot" in q["sql"].lower() for q in archive_queries)
-    assert mid_quarter is not None
-    mid_result = mid_quarter["result"]
-    assert isinstance(mid_result, dict)
-    assert mid_result["resolution_minutes"] == 15
-    assert mid_result["factor"] == 0.5
-    assert "uniform_mean_proration" not in mid_result["quality_flags"]
-    q3_normal_energy = float(issuance_t.payloads["15"]["intervals"][46]["energy_mwh"])
-    q3_scenario_energy = float(mid_result["intervals"][46]["energy_mwh"])
-    assert q3_normal_energy > 0.0
-    assert q3_scenario_energy == pytest.approx((10.0 / 15.0) * q3_normal_energy, rel=0, abs=1e-12)
-    assert float(mid_result["intervals"][47]["energy_mwh"]) == float(
-        issuance_t.payloads["15"]["intervals"][47]["energy_mwh"]
-    )
-    # Mid-quarter stop resolves finer than the hour, so day totals are not forced to hourly_mid.
-    hourly_mid_result = hourly_mid["result"]
-    assert isinstance(hourly_mid_result, dict)
-    assert mid_result["energy_mwh"] != hourly_mid_result["energy_mwh"]
-    assert mid_result["daylight"]["energy_mwh"] != hourly_mid_result["daylight"]["energy_mwh"]
-
-    # An hour-aligned archive stop takes its day-level totals from the hourly scenario.
-    from dataclasses import replace
-
-    whole_hour_incidents = (
-        replace(
-            incidents_t[0],
-            starts_at=start_t + timedelta(hours=12),
-            ends_at=start_t + timedelta(hours=13),
-        ),
-    )
-    hourly_whole = incident_scenario(
-        {
-            "plant_id": plant_t.pk,
-            "configuration_id": configuration_t.pk,
-            "calibration_id": cal.pk,
-            "result": issuance_t.payloads["60"],
-        },
-        day,
-        60,
-        end_t,
-        evidence_changed=False,
-        configuration=configuration_t,
-        incidents=whole_hour_incidents,
-    ).scenario
-    assert hourly_whole is not None
-    hourly_whole_result = hourly_whole["result"]
-    assert isinstance(hourly_whole_result, dict)
-    quarter_whole = quarter_archive_scenario(
-        issuance_t.payloads["15"],
-        configuration_t,
-        cap_row_t,
-        quarter_steps_t,
-        whole_hour_incidents,
-        (start_t, end_t),
-        daylight_t,
-        windows_t,
-        end_t,
-        evidence_changed=False,
-        hourly_scenario=hourly_whole,
-    )
-    assert quarter_whole is not None
-    whole_result = quarter_whole["result"]
-    assert isinstance(whole_result, dict)
-    assert whole_result["energy_mwh"] == hourly_whole_result["energy_mwh"]
-    assert whole_result["partial_energy_mwh"] == hourly_whole_result["partial_energy_mwh"]
-    assert whole_result["daylight"]["energy_mwh"] == hourly_whole_result["daylight"]["energy_mwh"]
-    assert (
-        whole_result["daylight"]["partial_energy_mwh"]
-        == hourly_whole_result["daylight"]["partial_energy_mwh"]
-    )
-
-    # 2. Declared-azimuth fixed plant with partial snapshot (incomplete hours -> missing quarters).
-    system_f, plant_f = make_provider_plant(monkeypatch, mounting_type="fixed", label="dec")
-    enrol_capacity(
-        plant_f,
-        system_f.admin,
-        NOW - timedelta(days=10),
-        (Row(1, date(2025, 10, 23), 100.0, 130.0, arrays=SOUTH_FIXED),),
-    )
-    start_f, _ = local_day_bounds(day, system_f.region.timezone)
-    partial_rows = [
-        {
-            "start": (start_f + timedelta(minutes=30 * i)).isoformat(),
-            "end": (start_f + timedelta(minutes=30 * (i + 1))).isoformat(),
-            "power_kw": 0.4,
-        }
-        for i in range(24)  # first 12 hours only -> hours 12..23 incomplete
-    ]
-    publish_snapshot(
-        snapshot_for(system_f, day, collected_at=NOW, normalized_intervals=partial_rows)
-    )
-    issuance_f = ForecastIssuance.objects.get(plant=plant_f, target_date=day)
-    assert set(issuance_f.payloads) == {"15", "60"}
-    q_payload = issuance_f.payloads["15"]
-    assert q_payload["complete"] is False
-    assert q_payload["energy_mwh"] is None
-    assert "incomplete" in q_payload["quality_flags"]
-    assert q_payload["provenance"]["quarter_shape_altitude_m"] == 0.0
-    # First 48 quarters complete and conserve their 12 complete hours; last 48 quarters missing.
-    for h_idx in range(12):
-        group = q_payload["intervals"][4 * h_idx : 4 * (h_idx + 1)]
-        assert math.fsum(float(q["energy_mwh"]) for q in group) == float(
-            issuance_f.payloads["60"]["intervals"][h_idx]["energy_mwh"]
-        )
-    for q_row in q_payload["intervals"][48:]:
-        assert q_row["complete"] is False
-        assert q_row["energy_mwh"] is None
-        assert q_row["mean_power_mw"] is None
-
-    # 3. Fixed plant with assumed azimuth -> refused by layout_refusal, zero PlantMethodFacts.
-    system_r, plant_r = make_provider_plant(monkeypatch, mounting_type="fixed", label="ref")
-    snap_r = snapshot_for(system_r, day, collected_at=NOW)
-    with CaptureQueriesContext(connection) as queries:
-        prepared_r = prepare_forecast_issuances(snap_r)
-        save_forecast_issuances(prepared_r, snap_r, NOW, plant=plant_r)
-    assert not any("plantmethodfacts" in q["sql"].lower() for q in queries)
-    issuance_r = ForecastIssuance.objects.get(plant=plant_r, target_date=day)
-    assert set(issuance_r.payloads) == {"60"}
-    assert set(issuance_r.outage_scenarios) == {"60"}
-
-
 @pytest.mark.parametrize("failure_stage", ["disaggregate", "scenario"])
 def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email(
     settings: LazySettings,
@@ -718,7 +469,7 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
             elif fault == "scenario":
 
                 def boom_scenario(*args: Any, **kwargs: Any) -> Any:
-                    if args[2] == 15:
+                    if args[4] == 15:
                         raise RuntimeError("quarter scenario fault")
                     return original_scenario(*args, **kwargs)
 
@@ -783,11 +534,6 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
                         "issued_at": row.issued_at.isoformat(),
                         "members": list(row.diagnostics["members"]),
                     }
-                    pure_flags = pure_60["quality_flags"]
-                    assert isinstance(pure_flags, list)
-                    pure_60["quality_flags"] = [
-                        flag for flag in pure_flags if flag != "unvalidated_plant_proxy"
-                    ]
                     assert row.payloads["60"] == pure_60
 
             logged = [
@@ -846,97 +592,6 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
     assert len(faulted_logs) == 3
     assert all(f"plant_id={faulted_plant_id}" in message for message in faulted_logs)
     assert faulted_served == 60
-
-
-@pytest.mark.parametrize("failure_stage", ["disaggregate", "scenario"])
-def test_archive_quarter_failure_is_isolated_and_preserves_hourly_issuance(
-    monkeypatch: pytest.MonkeyPatch,
-    failure_stage: str,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    from django.db import transaction
-
-    from pyracast.forecast_method import quarters as quarters_mod
-    from pyracast.plants import forecast_archive as archive_mod
-
-    day = date(2026, 11, 10)
-    system, plant = make_provider_plant(
-        monkeypatch, mounting_type="tracking", label=f"fail-{failure_stage}"
-    )
-    SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
-    monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(minutes=1))
-    incident(system, plant, NOW - timedelta(hours=1), None)
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    snap = snapshot_for(system, day, collected_at=NOW)
-
-    with transaction.atomic():
-        clean_prepared = prepare_forecast_issuances(snap)
-        save_forecast_issuances(clean_prepared, snap, NOW, plant=plant)
-        clean_issuance = ForecastIssuance.objects.get(plant=plant, target_date=day)
-        assert set(clean_issuance.payloads) == {"15", "60"}
-        assert set(clean_issuance.outage_scenarios) == {"15", "60"}
-        assert clean_issuance.outage_scenarios["60"] is not None
-        clean_payload_60 = clean_issuance.payloads["60"]
-        clean_scenario_60 = clean_issuance.outage_scenarios["60"]
-        transaction.set_rollback(True)
-
-    if failure_stage == "disaggregate":
-
-        def boom_disaggregate(*args: object, **kwargs: object) -> object:
-            raise RuntimeError("archive quarter math fault")
-
-        monkeypatch.setattr(quarters_mod, "quarter_energies", boom_disaggregate)
-    else:
-
-        def boom_scenario(*args: object, **kwargs: object) -> object:
-            raise RuntimeError("archive quarter scenario fault")
-
-        monkeypatch.setattr(archive_mod, "quarter_archive_scenario", boom_scenario)
-
-    caplog.clear()
-    prepared = prepare_forecast_issuances(snap)
-    save_forecast_issuances(prepared, snap, NOW, plant=plant)
-
-    issuance = ForecastIssuance.objects.get(plant=plant, target_date=day)
-    assert set(issuance.payloads) == {"60"}
-    assert set(issuance.outage_scenarios) == {"60"}
-    assert issuance.payloads["60"]["complete"] is True
-    assert issuance.payloads["60"] == clean_payload_60
-    assert issuance.outage_scenarios["60"] == clean_scenario_60
-
-    from pyracast.plants.capacity import capacity_rows
-    from pyracast.plants.forecast_archive import ARCHIVE_SELECTION_POLICY
-    from pyracast.plants.forecasting import forecast_payload
-    from pyracast.plants.transfer import transfer_model
-    from pyracast.solar import forecast_cutoff
-
-    configuration = plant.current_configuration
-    assert configuration is not None
-    cap_rows = capacity_rows(capacity_of(plant))
-    model = transfer_model(configuration, None, cap_rows)
-    pure_60 = forecast_payload(
-        configuration, snap, None, day, 60, model_version=model, rows=cap_rows
-    )
-    pure_provenance = pure_60["provenance"]
-    assert isinstance(pure_provenance, dict)
-    pure_provenance.update(
-        selection_policy=ARCHIVE_SELECTION_POLICY,
-        collected_at=snap.collected_at.isoformat(),
-        published_at=NOW.isoformat(),
-        selection_cutoff=forecast_cutoff(day, configuration).isoformat(),
-        calibration_id=None,
-        model_version=model,
-        factor=1.0,
-    )
-    assert issuance.payloads["60"] == pure_60
-    logged = [
-        record.getMessage()
-        for record in caplog.records
-        if "archive_quarter_payload_failed" in record.getMessage()
-    ]
-    assert len(logged) == 1
-    assert f"plant_id={plant.pk}" in logged[0]
-    assert f"day={day.isoformat()}" in logged[0]
 
 
 @pytest.mark.parametrize("defect", ["missing_dated_facts", "mismatched_cap"])

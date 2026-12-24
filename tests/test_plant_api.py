@@ -1,7 +1,6 @@
 import json
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from io import StringIO
-from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
@@ -12,10 +11,8 @@ from rest_framework.exceptions import ValidationError
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.serializers import FiniteFloat
-from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.plants.models import (
     CapacityOrigin,
-    ForecastIssuance,
     Plant,
     PlantCapacity,
     PlantConfiguration,
@@ -27,10 +24,9 @@ from tests.support.browser import (
     issue_forecast_days,
     seed_forecast_days,
 )
-from tests.support.domain import make_system, plant_today, with_provider_site
+from tests.support.domain import make_system, plant_today
 from tests.support.method_issues import capacity_of
 from tests.support.plant_api import setup_plant
-from tests.support.plant_operations import publish_snapshot
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -327,85 +323,6 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
         ).status_code
         == 403
     )
-
-
-def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None:
-    client, base, plant = setup_plant(system=with_provider_site(make_system(approved=True)))
-    detail = f"{base}{plant['id']}/"
-    row = plant["capacity"]["rows"][0]
-    response = client.post(
-        detail + "capacity/",
-        {
-            "operation": "correct",
-            "entry": row["entry"],
-            "revision": plant["capacity"]["revision"],
-            "first_day": row["first_day"],
-            "dc_capacity_mw": 1,
-            "export_limit_mw": 0.5,
-            "inverter_station_count": row["inverter_station_count"],
-        },
-        content_type="application/json",
-    )
-    assert response.status_code == 200
-    configuration = Plant.objects.get(pk=plant["id"]).current_configuration
-    assert configuration is not None
-    binding = configuration.binding
-    assert binding is not None
-    now = timezone.now()
-    target = now.astimezone(ZoneInfo("Europe/Istanbul")).date() + timedelta(days=1)
-    start = datetime.combine(target, time.min, ZoneInfo("Europe/Istanbul"))
-    job = CollectionJob.objects.create(
-        binding=binding, target_date=target, scheduled_for=now, available_at=now
-    )
-    snapshot = ForecastSnapshot.objects.create(
-        job=job,
-        binding=binding,
-        source_kind="forecast",
-        collected_at=now,
-        raw_payload={},
-        normalized_intervals=[
-            {
-                "start": start.isoformat(),
-                "end": (start + timedelta(minutes=30)).isoformat(),
-                "power_kw": 1,
-            },
-            {
-                "start": (start + timedelta(minutes=30)).isoformat(),
-                "end": (start + timedelta(hours=1)).isoformat(),
-                "power_kw": 0.2,
-            },
-        ],
-    )
-    from pyracast.plants.forecasting import power_intervals
-    from pyracast.plants.numerics import MODEL_VERSION
-    from tests.support.method_issues import rows_at
-
-    publish_snapshot(snapshot)
-    stored = ForecastIssuance.objects.get(snapshot=snapshot)
-    rows = rows_at(configuration.plant_id, snapshot.collected_at)
-    assert [
-        interval.power_mw
-        for interval in power_intervals(
-            snapshot, configuration, model_version=MODEL_VERSION, rows=rows
-        )
-    ] == [1.0, 0.2]
-    import math
-
-    assert set(stored.payloads) == {"15", "60"}
-    assert stored.payloads["60"]["intervals"][0]["energy_mwh"] == 0.5 * 0.5 + 0.2 * 0.5
-    assert stored.payloads["15"]["resolution_minutes"] == 15
-    assert (
-        math.fsum(row["energy_mwh"] for row in stored.payloads["15"]["intervals"][:4])
-        == stored.payloads["60"]["intervals"][0]["energy_mwh"]
-    )
-    query = f"{detail}forecast/?date={target.isoformat()}"
-    quarter = client.get(query + "&resolution_minutes=15")
-    hour = client.get(query + "&resolution_minutes=60")
-    assert client.get(query + "&resolution_minutes=30").status_code == 400
-    assert quarter.status_code == 200
-    assert hour.status_code == 200
-    assert quarter.json()["result"] is quarter.json()["issue"] is None
-    assert hour.json()["result"] is hour.json()["issue"] is None
 
 
 def test_numeric_and_datetime_fields_reject_invalid_values() -> None:

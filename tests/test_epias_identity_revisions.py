@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 from functools import partial
 from typing import Any, cast
 
@@ -8,22 +8,17 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from pyracast.epias import EpiasClient, EpiasPlant
-from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
-    EpiasMeterEvidence,
     PlantCodeProposal,
 )
 from pyracast.metering.plant_codes import connect_accepted_proposal
-from pyracast.plants.measurements import production_identity_at
-from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
+from pyracast.plants.models import Plant, PlantEvent
 from tests.support.domain import NOW
-from tests.support.invariants import stored_again
 from tests.support.market_directory import check_proposal
-from tests.support.meter_periods import seed_revision
 from tests.support.metering import (
     PROVIDER_PLANT,
     FixtureClient,
@@ -33,7 +28,6 @@ from tests.support.metering import (
     verify_queued_meter,
 )
 from tests.support.plant_operations import make_plant
-from tests.support.provisional_measurements import acquisition
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -166,75 +160,3 @@ def test_a_revision_holds_only_a_usable_identity(monkeypatch: pytest.MonkeyPatch
         cause = error.value.__cause__
         assert getattr(cause, "sqlstate", None) == "23514"
         assert getattr(getattr(cause, "diag", None), "constraint_name", None) == constraint
-
-
-def day_end(plant: Plant) -> datetime:
-    configuration = plant.current_configuration
-    assert configuration is not None
-    _, end = local_day_bounds(NOW.date(), configuration.timezone)
-    return end - timedelta(microseconds=1)
-
-
-def test_historical_identity_is_read_from_the_connection_revisions(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=system.member,
-    )
-    seed_revision(
-        connection=connection,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=2,
-        eic="40X000000000001R",
-        connected_at=NOW,
-    )
-    snapshot = acquisition((configuration, connection))
-    run = CalibrationRun(
-        plant=plant, configuration=configuration, production_snapshot_ids=[snapshot.pk]
-    )
-    cutoff = day_end(plant)
-
-    assert not PlantEvent.objects.filter(action="epias_connected").exists()
-    assert production_identity_at(run, cutoff)
-    EpiasConnection.objects.filter(pk=connection.pk).update(revision=2)
-    replacement = seed_revision(
-        connection=connection,
-        revision=2,
-        meter_period_start=2,
-        code_run_start=2,
-        provider_plant_id=3,
-        eic="40X000000000002P",
-        connected_at=cutoff + timedelta(minutes=30),
-    )
-    assert production_identity_at(run, cutoff)
-    earlier = cutoff - timedelta(minutes=30)
-    with transaction.atomic():
-        EpiasMeterEvidence.objects.filter(connection_revision=replacement).delete()
-        stored_again(replacement, connected_at=earlier)
-        EpiasMeterEvidence.objects.create(
-            connection=connection,
-            connection_revision=replacement,
-            entry_kind="opening",
-            source="activation",
-            outcome="established",
-            settlement_plant_id=77,
-            local_replacement_reason="eic_changed",
-            observed_at=earlier,
-            effective_at=earlier,
-            known_at=cutoff + timedelta(minutes=30),
-            operator=system.member,
-        )
-    assert not production_identity_at(run, cutoff)
-    EpiasMeterEvidence.objects.filter(connection=connection).delete()
-    revisions().all().delete()
-    assert not production_identity_at(run, cutoff)

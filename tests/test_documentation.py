@@ -415,18 +415,6 @@ POINTERS = (
         MAINTENANCE,
     ),
     Pointer(
-        "scripts/evaluate_tracker_geometry.py",
-        'docs/IRRADIANCE.md, "Tracking geometry transfer"',
-        "docs/IRRADIANCE.md",
-        "Tracking geometry transfer",
-    ),
-    Pointer(
-        "tests/test_tracking.py",
-        'docs/IRRADIANCE.md, "Tracking geometry transfer"',
-        "docs/IRRADIANCE.md",
-        "Tracking geometry transfer",
-    ),
-    Pointer(
         "tests/fixtures/forecast_method/README.md",
         '`FORECAST_METHOD.md`, "Weather-to-power chain"',
         "docs/FORECAST_METHOD.md",
