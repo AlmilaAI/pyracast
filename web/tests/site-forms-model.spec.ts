@@ -765,6 +765,27 @@ test("readiness maps server actions without deriving them from capacity", () => 
             ).toBe("forecastNotice." + (canWrite ? writer : viewer));
         }
     }
+    for (const [days, written] of [
+        [0, "gathering_history_file"],
+        [6, "gathering_history_file"],
+        [7, "gathering_history_progress"],
+    ] as const) {
+        const reason = reasonFor("gathering_history", null, {
+            remedy: "production_file",
+            progress: {
+                basis: "measured",
+                meter_days: days,
+                required_meter_days: 7,
+            },
+        });
+        expect(
+            formatForecastReason(translate, translate, reason, {
+                surface: "forecast",
+                locale: "en",
+                canWrite: false,
+            }),
+        ).toBe(`forecastNotice.${written}`);
+    }
     for (const [remedy, writer, viewer] of [
         ["market_code", "", "_market_code"],
         ["market_code_connect", "_market_code_connect", "_market_code_connect"],

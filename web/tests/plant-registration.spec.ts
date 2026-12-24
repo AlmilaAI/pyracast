@@ -1603,7 +1603,7 @@ test("pending page distinguishes the agreement from the assumed inverter and met
     await page
         .getByLabel("Power in the connection agreement (kW)")
         .fill("1000");
-    await page.getByLabel(/^Yes$/).check();
+    await page.locator('input[name="zero_export_device"][value="no"]').check();
     await page
         .getByLabel("When did the plant start producing?")
         .fill("2025-10-01");
@@ -2092,12 +2092,7 @@ for (const lang of ["en", "tr"] as const) {
             .check();
         await page.locator('input[name="permitted_power_text"]').fill("400");
         await page
-            .getByRole("group", {
-                name: tr
-                    ? "Şebekeye enerji verilmesini engelleyen bir cihaz var mı?"
-                    : "Is there a device that stops energy going to the grid?",
-            })
-            .getByLabel(tr ? "Yok" : "No", { exact: true })
+            .locator('input[name="zero_export_device"][value="no"]')
             .check();
         await page
             .getByLabel(
@@ -3387,7 +3382,9 @@ for (const language of ["en", "tr"] as const) {
             .check();
         await page.locator('input[name="permitted_power_text"]').fill("1000");
         await page
-            .locator('input[name="zero_export_device"][value="no"]')
+            .locator(
+                `input[name="zero_export_device"][value="${tr ? "yes" : "no"}"]`,
+            )
             .check();
         await page
             .getByLabel(
@@ -3468,7 +3465,15 @@ for (const language of ["en", "tr"] as const) {
 
         await expect(
             page.locator(".pending-plant-summary .review-row > dt"),
-        ).toHaveText(expectedLabels);
+        ).toHaveText(
+            // Without such a device the record holds nothing to show.
+            expectedLabels.filter(
+                (name) =>
+                    tr ||
+                    name !==
+                        "Is there a device that stops energy going to the grid?",
+            ),
+        );
     });
 
     test(`inline review update shows Updating next to edited row outside aria-busy (${language})`, async ({

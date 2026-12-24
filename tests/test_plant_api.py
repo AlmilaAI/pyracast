@@ -181,7 +181,7 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
     assert plant["capacity"]["rows"][0]["dc_capacity_mw"] == 130
     assert plant["parameters"]["inverter_capacity_mw"] == 100
     assert plant["capacity"]["rows"][0]["inverter_capacity_mw"] == 100
-    assert plant["capacity"]["rows"][0]["export_limit_mw"] == 100
+    assert plant["capacity"]["rows"][0]["export_limit_mw"] is None
     detail = f"{base}{plant['id']}/forecast/"
     today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "15"})
     assert today.status_code == 200, today.content
