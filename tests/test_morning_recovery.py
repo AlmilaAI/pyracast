@@ -124,6 +124,7 @@ def test_a_morning_still_computing_at_local_midnight_stores_nothing(morning: Mor
 
 @pytest.mark.parametrize("single_check", [False, True])
 @pytest.mark.parametrize("before_catch_up", [False, True])
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_window_claim_requests_once_and_issues_every_day_with_the_held_fallback(
     morning: Morning, single_check: bool, before_catch_up: bool
 ) -> None:
