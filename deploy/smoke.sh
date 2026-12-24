@@ -396,6 +396,8 @@ from django.db import connection, ProgrammingError
 from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
+from pyracast.hosted_weather.models import SatelliteLightDay
+from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values, local_day
@@ -444,10 +446,18 @@ plant = create_plant(
     Values(1, 1, mounting_type=MountingType.TRACKING))
 assert approve_region(actor, region.pk, now, on_approved=open_feeds_for_approval,
                       verified_market_code=False)
-# Due tomorrow, so the dispatcher leaves the judgement alone and only the worker's claim moves it.
-due = now + timedelta(days=1)
+point = rounded_point(region.latitude, region.longitude)
+# The satellite light is already stored, so the job asks no weather service.
+SatelliteLightDay.objects.bulk_create(
+    SatelliteLightDay(latitude=coordinate_decimal(point.latitude),
+                      longitude=coordinate_decimal(point.longitude),
+                      utc_date=now.date() - timedelta(days=age), ghi_wm2={},
+                      cell_latitude=point.latitude, cell_longitude=point.longitude, request={},
+                      fetched_at=now)
+    for age in range(4))
+# Due tomorrow, so the dispatcher leaves the judgement to the message sent here.
 Plant.objects.filter(pk=plant.pk).update(stops_unjudged_since=now - timedelta(days=1),
-                                         stop_judgement_due_at=due)
+                                         stop_judgement_due_at=now + timedelta(days=1))
 broker = make_broker()
 try:
     STOP_JUDGEMENT.make_actor(broker).send(plant.pk)
@@ -456,10 +466,10 @@ finally:
 deadline = time.monotonic() + 90
 while time.monotonic() < deadline:
     plant.refresh_from_db()
-    if plant.stop_judgement_due_at != due:
+    if plant.stops_unjudged_since is None:
         break
     time.sleep(0.5)
-assert plant.stop_judgement_due_at != due, 'No worker took the queued job.'
+assert plant.stops_unjudged_since is None, 'No worker finished the queued job.'
 PY
 cookies="$temporary/cookies"
 csrf_token=$("${secure_curl[@]}" --cookie-jar "$cookies" https://localhost:18443/api/session/ \
