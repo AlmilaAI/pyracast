@@ -31,6 +31,7 @@ const language = "/admin/language/";
 
 const initialLimit = 24;
 const proofWindowMs = 7_200_000;
+const removalWindowMs = 300_000;
 const keptKey = { id: "a2VwdA", name: "Laptop" };
 const removableKey = { id: "c3BhcmU", name: "Spare key" };
 const newKey = { id: "bmV3", name: "New device key" };
@@ -399,7 +400,7 @@ async function serveConsole({
                             kind: "removal",
                             freshFor:
                                 session.proof === keptKey.id
-                                    ? proofWindowMs
+                                    ? removalWindowMs
                                     : 0,
                         }),
                     ),
@@ -1247,6 +1248,30 @@ for (const status of [400, 403] as const) {
     });
 }
 
+test("a removal page open for five minutes asks for the kept key again", async ({
+    page,
+    startConsole,
+}) => {
+    const console = await startConsole({
+        removable: true,
+        confirmedWithKeptKey: true,
+    });
+    const device = await mockPasskeys(page);
+    await page.goto(`${console.origin}${remove}`);
+    await page.clock.fastForward(removalWindowMs);
+    await page.getByRole("button", { name: "Remove passkey" }).click();
+
+    await seePage(page, console, keyList, "Passkeys");
+    expect(console.requests).toEqual([
+        `GET ${remove}`,
+        `GET ${answer}`,
+        `POST ${answer}`,
+        `POST ${remove}`,
+        `GET ${keyList}`,
+    ]);
+    expect(device.assertions).toEqual([keptKey.id]);
+});
+
 test("a current confirmation with the kept key submits removal without opening the passkey picker", async ({
     page,
     startConsole,
@@ -1653,6 +1678,27 @@ test("a page left open while the computer slept asks for the passkey before it s
         `POST ${answer}`,
         `POST ${saveDraft}`,
     ]);
+    expect(device.assertions).toEqual([keptKey.id]);
+});
+
+test("a clock set back does not extend the proof of an open page", async ({
+    page,
+    startConsole,
+}) => {
+    const console = await startConsole({ confirmedWithKeptKey: true });
+    const device = await mockPasskeys(page);
+    await page.goto(`${console.origin}${drafts}`);
+    await page.clock.fastForward(proofWindowMs);
+    await page.clock.setSystemTime(
+        (await page.evaluate(() => Date.now())) - 300_000,
+    );
+    await page.getByRole("textbox", { name: "Named draft" }).fill("Set back");
+    await page.getByRole("button", { name: "Save draft" }).press("Enter");
+    await expect(
+        page
+            .frameLocator('[title="Draft result"]')
+            .getByRole("heading", { name: "Draft received" }),
+    ).toBeVisible();
     expect(device.assertions).toEqual([keptKey.id]);
 });
 
