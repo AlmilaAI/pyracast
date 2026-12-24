@@ -81,7 +81,13 @@ export type RegistrationDraft = {
     powerUnitExplicit: boolean;
     answers: DraftAnswers;
     overrides: DraftOverride[];
+    inverterCapacityMw?: number;
 };
+
+export type ReviewCorrections = Pick<
+    RegistrationDraft,
+    "overrides" | "inverterCapacityMw"
+>;
 
 export type DraftPayload = RegistrationDraft & { sessionTag: string };
 
@@ -129,6 +135,11 @@ function isValidDraft(value: unknown): value is StoredDraft {
         return false;
     if (typeof value.powerUnitExplicit !== "boolean") return false;
     if (!Array.isArray(value.overrides)) return false;
+    if (
+        value.inverterCapacityMw !== undefined &&
+        typeof value.inverterCapacityMw !== "number"
+    )
+        return false;
     if (value.checkedLocation !== null) {
         if (
             !isObject(value.checkedLocation) ||

@@ -1,11 +1,19 @@
 {% load i18n l10n tz %}
+{% with morning=account.morning %}
+{% if morning.last_run %}{% with when=morning.last_run.received_at|date:"j M Y, H:i" %}
+  <p>{% if morning.last_run.road == "paid" %}{% blocktranslate %}The last weather came from the paid access on {{ when }}.{% endblocktranslate %}{% elif morning.last_run.road == "store" %}{% blocktranslate %}The last weather came from the public store on {{ when }}.{% endblocktranslate %}{% else %}{% blocktranslate %}The last weather came from the free access on {{ when }}.{% endblocktranslate %}{% endif %}</p>
+{% endwith %}{% endif %}
+{% if morning.plants %}
+  <p>{% blocktranslate with day=morning.day|date:"j M Y" current=morning.with_its_weather plants=morning.plants %}Morning forecast of {{ day }} · with that morning's weather: {{ current }} of {{ plants }} plants{% endblocktranslate %}{% if morning.with_older_weather %} · {% blocktranslate with older=morning.with_older_weather %}partly or wholly with older weather: {{ older }}{% endblocktranslate %}{% endif %}{% if morning.without_forecast %} · {% blocktranslate with missing=morning.without_forecast %}no forecast: {{ missing }}{% endblocktranslate %}{% endif %}</p>
+{% endif %}
+{% endwith %}
+{% if account.to_do %}<p class="callout callout--warn">{{ account.to_do }}</p>{% elif not account.returning_refusals %}<p>{% translate "Weather access: nothing to do. A missing run is asked for again at every source." %}</p>{% endif %}
 <h3>{% translate "Weather account" %}</h3>
 {% if account.condition == 'admission_paused' %}
   <p class="callout callout--warn">{% translate "Weather requests are paused for credential rotation." %}</p>
 {% elif account.condition %}
   <p class="callout callout--warn">{% blocktranslate with gen=account.credential_generation %}Deployed weather credential does not match attested generation #{{ gen }}. Paid requests are blocked until attested.{% endblocktranslate %}</p>
 {% endif %}
-{% if account.by_free_road %}<p class="callout callout--warn">{% translate "Weather now comes from the free access." %}</p>{% endif %}
 {% if account.cooldown %}<p>{% blocktranslate with when=account.cooldown|date:"j M Y, H:i" %}Provider delay active until {{ when }}.{% endblocktranslate %}</p>{% endif %}
 {% if account.reopened_at %}<p>{% blocktranslate with when=account.reopened_at|date:"j M Y, H:i" %}A refused weather request was accepted again on {{ when }}.{% endblocktranslate %}</p>{% endif %}
 {% if account.returning_refusals %}<p class="callout callout--warn">{% blocktranslate with count=account.returning_refusals %}Weather requests were refused and accepted again {{ count }} times in the last 24 hours. The log gives the reason.{% endblocktranslate %}</p>{% endif %}

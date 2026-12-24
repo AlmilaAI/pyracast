@@ -12863,6 +12863,11 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "readings_unavailable": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "True while the plant's readings cannot be read: what the page tells from them (old production, latest usable day, reasons for the wait) is unknown."
+                    },
                     "forecast_update": {
                         "$ref": "#/components/schemas/ForecastUpdateOutput"
                     },
@@ -13036,6 +13041,11 @@
                         "readOnly": true,
                         "description": "The plant's live or held market code and registered name; null when none."
                     },
+                    "readings_unavailable": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "True while the plant's readings cannot be read: its market code and forecast reasons are unknown, not absent."
+                    },
                     "parameters_revision": {
                         "type": "integer",
                         "readOnly": true
@@ -13192,6 +13202,12 @@
                         "minimum": 0
                     },
                     "permitted_power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
+                    "inverter_capacity_mw": {
                         "type": "number",
                         "format": "double",
                         "minimum": 0,
@@ -16135,6 +16151,12 @@
                         "minimum": 0,
                         "nullable": true
                     },
+                    "inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
                     "surplus_to_grid": {
                         "nullable": true,
                         "oneOf": [
@@ -16240,6 +16262,12 @@
                         "minimum": 0
                     },
                     "permitted_power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
+                    "inverter_capacity_mw": {
                         "type": "number",
                         "format": "double",
                         "minimum": 0,

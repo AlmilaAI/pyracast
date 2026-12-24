@@ -18,6 +18,7 @@ const turkishCatalogue = (body: string) =>
 // Code that reads the namespace's texts; a catalogue holds it as a key, not as an argument.
 const readingTexts = (namespace: string) => (body: string) =>
     body.includes(`("${namespace}")`);
+const inboxCode = (body: string) => body.includes('("markAllRead")');
 
 test.afterEach(async ({ page }) => {
     await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -256,11 +257,7 @@ test("a member's pending requests are named beside the outages without the Inbox
     await page.route("**/api/tenants/1/change-requests/?*", (route) =>
         route.fulfill({ json: { ...paged([]), count: 2 } }),
     );
-    await interceptScript(
-        page,
-        (body) => body.includes('("markAllRead")'),
-        "aborted",
-    );
+    await interceptScript(page, inboxCode, "aborted");
     await page.goto("/app/w/1/plants/11/outages/");
     await expect(
         page.getByRole("link", {
@@ -271,6 +268,28 @@ test("a member's pending requests are named beside the outages without the Inbox
         page.getByRole("heading", { name: "Outages", exact: true }),
     ).toBeVisible();
 });
+
+for (const { path, heading } of [
+    { path: "members", heading: "Members" },
+    { path: "trash", heading: "Deleted plants" },
+])
+    test(`the ${heading} page opens without the Inbox's code`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        for (const list of ["members", "invitations"])
+            await page.route(`**/api/tenants/1/${list}/`, (route) =>
+                route.fulfill({ json: { [list]: [] } }),
+            );
+        const bodies = scriptBodies(page);
+        await page.goto(`/app/w/1/${path}/`);
+        await expect(
+            page.getByRole("heading", { name: heading, level: 1, exact: true }),
+        ).toBeVisible();
+        const loaded = await Promise.all(bodies);
+        expect(loaded.some(readingTexts("Dashboard"))).toBe(true);
+        expect(loaded.some(inboxCode)).toBe(false);
+    });
 
 test("a section whose code cannot be loaded shows the page error and loads it on retry", async ({
     page,
