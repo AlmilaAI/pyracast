@@ -25,6 +25,7 @@ from .level_fits import LevelFits
 
 RECENT_DAYS = 30
 MIN_SIMILAR_HOURS = 40
+PAST_DAYS = 60
 _HOURS_A_NEIGHBOUR = 8
 _FEWEST_NEIGHBOURS, _MOST_NEIGHBOURS = 30, 300
 
@@ -173,10 +174,18 @@ class RepairedBase:
     """The mean of the similar-hours step on the whole record and of the same step, levels
     included, as if the plant had only its last 30 counted days."""
 
-    def __init__(self, world: World, chains: Chains, whole_cap_mw: FloatArray) -> None:
+    def __init__(
+        self,
+        world: World,
+        chains: Chains,
+        whole_cap_mw: FloatArray,
+        fitted: Mapping[Member, LevelFits] | None = None,
+    ) -> None:
         self._world = world
         self._chains = chains
+        self._models = (*Member, *(model for model in chains if model not in Member))
         self._whole_cap_mw = whole_cap_mw
+        self._fitted = fitted or {}
         self._counted = {
             member: _eligible_day_counts(world, matrices.power_mw, world.meter_mwh)[2]
             for member, matrices in chains.items()
@@ -186,9 +195,13 @@ class RepairedBase:
     @cached_property
     def _fits(self) -> Mapping[Member, LevelFits]:
         return {
-            member: LevelFits.of(self._world, matrices.power_mw)
+            member: self._fitted.get(member) or LevelFits.of(self._world, matrices.power_mw)
             for member, matrices in self._chains.items()
         }
+
+    def with_models(self, world: World, chains: Chains) -> RepairedBase:
+        """The same record with further weather models; `world` says which are in hand on a day."""
+        return RepairedBase(world, {**self._chains, **chains}, self._whole_cap_mw, self._fits)
 
     @cached_property
     def _levels(self) -> Mapping[Member, FloatArray]:
@@ -197,9 +210,9 @@ class RepairedBase:
         return {member: fits.levels(0, last) for member, fits in self._fits.items()}
 
     def _in_hand(self, day: int) -> tuple[Member, ...]:
-        return tuple(m for m in Member if (m, self._world.days[day]) in self._world.runs)
+        return tuple(m for m in self._models if (m, self._world.days[day]) in self._world.runs)
 
-    def _levelled(self, day: int) -> tuple[Member, ...]:
+    def levelled(self, day: int) -> tuple[Member, ...]:
         return tuple(m for m in self._in_hand(day) if np.isfinite(self._levels[m][day]))
 
     def _record(self, members: tuple[Member, ...]) -> _LevelledRecord:
@@ -223,12 +236,28 @@ class RepairedBase:
         return _second_best(self._counted_by_model(day, self._counted))
 
     def clear_mw(self, day: int) -> FloatArray:
-        clear: FloatArray = self._record(self._levelled(day)).clear_mw[self._world.day_index == day]
+        clear: FloatArray = self._record(self.levelled(day)).clear_mw[self._world.day_index == day]
         return clear
+
+    def level(self, member: Member) -> FloatArray | None:
+        """By day; None where the model never has one."""
+        level = self._levels.get(member)
+        return None if level is None or np.isnan(level).all() else level
+
+    def past_mw(self, first_target: int, last_target: int) -> FloatArray:
+        """MW per hour of the record as the base gave them for the days the misses before the
+        targets rest on; NaN on a day without a whole forecast and on all other days."""
+        power = np.full(len(self._world.starts), np.nan)
+        first = max(0, first_target - METER_LAG_DAYS - PAST_DAYS + 1)
+        for day in range(first, last_target - METER_LAG_DAYS + 1):
+            base = self.on(day)
+            if base is not None and np.isfinite(base.power_mw).all():
+                power[self._world.day_index == day] = base.power_mw
+        return power
 
     def on(self, day: int) -> BaseDay | None:
         """None where fewer than two weather models are in hand and have a level."""
-        members = self._levelled(day)
+        members = self.levelled(day)
         if len(members) < MIN_MEMBERS:
             return None
         whole_cap = float(self._whole_cap_mw[self._world.day_index == day][0])
