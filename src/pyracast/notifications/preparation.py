@@ -28,7 +28,7 @@ from pyracast.method_forecasts.production_record import (
     RecordSource,
     production_record,
 )
-from pyracast.notifications.delivery_ends import outages_unchecked
+from pyracast.notifications.delivery_ends import last_told_of_today, outages_unchecked
 from pyracast.notifications.event_messages import missing_forecast_step
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
@@ -38,6 +38,7 @@ from pyracast.notifications.formats import assumed_day, update_moment_text
 from pyracast.notifications.links import outages_url
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.mail_changes import (
+    FIRST_FIGURES,
     ChangedHours,
     UpdateCause,
     cause_line,
@@ -897,14 +898,26 @@ def revalidate_before_transmit(
     return True
 
 
-def _update_lead(*, arrived: bool, only_today: bool) -> str:
-    if only_today and arrived:
+def _update_lead(changed: ChangedHours | None, *, arrived: bool) -> str:
+    """Without a comparison it names no day as the changed one."""
+    if changed is None and arrived:
+        return pgettext(
+            "forecast mail update lead",
+            "The forecast was updated and replaces the %(previous_time)s email.",
+        )
+    if changed is None:
+        return pgettext(
+            "forecast mail update lead",
+            "The forecast was updated. If you received the %(previous_time)s email, "
+            "use this one instead.",
+        )
+    if changed.only_today and arrived:
         return pgettext(
             "forecast mail update lead",
             "Today's forecast was updated and replaces the %(previous_time)s email. "
             "Tomorrow is unchanged.",
         )
-    if only_today:
+    if changed.only_today:
         return pgettext(
             "forecast mail update lead",
             "Today's forecast was updated. If you received the %(previous_time)s email, "
@@ -922,6 +935,19 @@ def _update_lead(*, arrived: bool, only_today: bool) -> str:
     )
 
 
+def _mailed_context(mail: NotificationDelivery) -> Mapping[str, Any] | None:
+    return cast(Mapping[str, Any], mail.prepared_message or {}).get("report_context")
+
+
+def _told_days(prior: NotificationDelivery) -> Mapping[str, Any] | None:
+    """What the last email said, with today as the last one that carried it said."""
+    context, told = _mailed_context(prior), last_told_of_today(prior)
+    earlier = _mailed_context(told) if told and told.pk != prior.pk else None
+    if context is None or earlier is None:
+        return context
+    return {**context, "days": [earlier["days"][0], context["days"][1]]}
+
+
 def _replaced_email(
     delivery: NotificationDelivery,
     prior: NotificationDelivery,
@@ -932,12 +958,9 @@ def _replaced_email(
     timezone = delivery.schedule.region.timezone
     arrived = prior.status == NotificationDeliveryStatus.SENT
 
-    def mailed() -> Mapping[str, Any] | None:
-        return cast(Mapping[str, Any], prior.prepared_message or {}).get("report_context")
-
-    def compared() -> ChangedHours | None:
-        told = mailed()
-        return changed_hours(told, prepared.context, prepared_at) if told else None
+    def compared() -> ChangedHours:
+        told = _told_days(prior)
+        return changed_hours(told, prepared.context, prepared_at) if told else FIRST_FIGURES
 
     def details() -> list[str]:
         return [
@@ -945,10 +968,11 @@ def _replaced_email(
             *([changed_hours_line(changed, timezone)] if changed and changed.any else []),
         ]
 
-    changed = isolate_optional_part(delivery.pk, compared, None, event=UPDATE_DETAILS_FAILED)
-    only_today = changed is not None and changed.only_today
+    changed: ChangedHours | None = isolate_optional_part(
+        delivery.pk, compared, None, event=UPDATE_DETAILS_FAILED
+    )
     with translation.override(delivery.language):
-        lead = _update_lead(arrived=arrived, only_today=only_today) % {
+        lead = _update_lead(changed, arrived=arrived) % {
             "day": assumed_day(tomorrow),
             "previous_time": update_moment_text(
                 prior.sent_at or prior.transmit_started_at or prior.scheduled_for,
@@ -961,13 +985,13 @@ def _replaced_email(
         )
 
     def previous_total() -> float | None:
-        told = mailed()
+        told = _mailed_context(prior)
         return tomorrow_total(told) if arrived and told else None
 
     return {
         "update_lead": lead,
         "update_details": lines,
-        "only_today_changed": only_today,
+        "only_today_changed": changed is not None and changed.only_today,
         "previous_total_mwh": isolate_optional_part(
             delivery.pk, previous_total, None, event=PREVIOUS_TOTAL_FAILED
         ),

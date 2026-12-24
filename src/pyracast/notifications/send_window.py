@@ -36,13 +36,15 @@ def last_safe_dispatch_at(window: GateWindow) -> datetime:
 
 def update_windows(schedule: ReminderSchedule, target_date: date) -> list[GateWindow]:
     """The windows in which an updated forecast of `target_date` may leave. The evening's is only
-    for a firm that wants updates all day, and to complete an email sent once the plan is due."""
+    for a firm that wants updates all day, and to complete an email sent once the plan is due, also
+    after the firm moved its send time that evening, which `effective_from` tells."""
     plan = gate_window(MarketGate.PLAN, target_date)
     sent_at = regular_slot(
         target_date - timedelta(days=1), schedule.region.timezone, schedule.send_time
     )
     windows = [gate_window(MarketGate.SALE, target_date), plan]
-    if schedule.updates == ForecastUpdates.DAY or sent_at >= plan.cutoff_at:
+    late = max(sent_at, schedule.effective_from) >= plan.cutoff_at
+    if schedule.updates == ForecastUpdates.DAY or late:
         windows.append(gate_window(MarketGate.DAY, target_date))
     return windows
 

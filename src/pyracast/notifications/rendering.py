@@ -489,7 +489,9 @@ def _render_report_bodies(
         "stale_time": stale_time,
         "due_line": mail.due_line,
         "action_label": _("Open forecast in Pyracast"),
-        "url": forecast_day_url(mail.plant_url, tomorrow.day),
+        "url": forecast_day_url(
+            mail.plant_url, today.day if report.only_today_changed else tomorrow.day
+        ),
         "footer": mail.footer,
         "settings_url": mail.settings_url,
     }

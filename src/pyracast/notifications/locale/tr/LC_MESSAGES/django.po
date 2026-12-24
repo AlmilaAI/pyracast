@@ -383,6 +383,20 @@ msgstr ""
 "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene "
 "kadar doğruluğu azalabilir."
 
+#, python-format
+msgctxt "forecast mail update lead"
+msgid "The forecast was updated and replaces the %(previous_time)s email."
+msgstr "Tahmin güncellendi; %(previous_time)s e-postasının yerine geçer."
+
+#, python-format
+msgctxt "forecast mail update lead"
+msgid ""
+"The forecast was updated. If you received the %(previous_time)s email, use "
+"this one instead."
+msgstr ""
+"Tahmin güncellendi. %(previous_time)s e-postası size ulaştıysa onun yerine "
+"bunu kullanın."
+
 msgid ""
 "The last production record is from %(day)s. Upload a new file to keep the "
 "forecast close."

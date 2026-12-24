@@ -37,6 +37,9 @@ class ChangedHours:
         return bool(self.today) and self.tomorrow_same
 
 
+FIRST_FIGURES = ChangedHours((), (), tomorrow_same=False)
+
+
 def _shown_hours(day: ReportDay, units: DisplayUnits) -> dict[Span, float | None]:
     shown = figure(day)
     return {

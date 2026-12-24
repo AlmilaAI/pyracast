@@ -1,11 +1,12 @@
 from datetime import datetime
 from html import unescape
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 
 from pyracast.notifications import preparation, update_causes
 from pyracast.notifications.mail_changes import UpdateCause
@@ -15,6 +16,7 @@ from tests.support.invariants import stored_again
 from tests.support.mail_day import DAY, Step, at, choose, day_of, earlier_forecast, look
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
+from tests.support.method_issues import capacity_of
 from tests.support.notifications import SLOT
 from tests.support.plant_operations import add_capacity_row
 from tests.support.refused_tables import application_role as application_role
@@ -96,6 +98,7 @@ def test_an_outage_is_mailed_for_the_days_the_firm_follows(
         assert ("Tomorrow is unchanged." in lead) is same
         assert ("tomorrow unchanged" in last().subject) is same
         assert "replaces the 09:00 email." in lead
+        assert f"?date={TODAY if same else TOMORROW}" in str(last().body)
 
 
 @pytest.mark.parametrize(
@@ -144,6 +147,47 @@ def test_weather_and_an_outage_together_are_one_email_and_each_window_takes_one_
     _, reason, hours = said(last())
     assert reason == "Reason: the outage record changed, the weather forecast was renewed."
     assert hours == "Changed hours: today 14:00\u201317:00, tomorrow 09:00\u201311:00."
+
+
+@pytest.mark.parametrize(
+    ("updates", "expected"),
+    [("plan", ["09:00", "09:31", "12:30"]), ("day", ["09:00", "09:31", "10:10", "12:30"])],
+)
+def test_an_outage_leaves_who_follows_the_day_its_weather_update(
+    morning: Morning, updates: str, expected: list[str]
+) -> None:
+    m = morning
+    begin(m, updates)
+
+    def stop() -> None:
+        m.outage(at("09:16"), since=at("14:00"), until=at("10:00", TOMORROW))
+        Plant.objects.update(forecast_updates_dirty_since=None)
+
+    steps: dict[str, Step] = {
+        "09:16": stop,
+        "09:55": lambda: m.publish(at("09:55"), 40),
+        "11:00": lambda: m.publish(at("11:00"), 30),
+    }
+
+    assert day_of(m, steps=steps) == expected
+
+
+def test_hours_ahead_are_compared_also_after_a_day_without_a_total(morning: Morning) -> None:
+    m = morning
+    m.configure(at("08:00"), updates="day")
+    row = today(m, SLOT - 20 * MINUTE)
+    assert row.payloads
+    payload = row.payloads["60"]
+    payload["intervals"][8].update(energy_mwh=None, complete=False)
+    payload.update(energy_mwh=None, complete=False)
+    payload["daylight"].update(energy_mwh=None, coverage_fraction=0.9, complete=False)
+    stored_again(row)
+    m.publish(SLOT - 20 * MINUTE)
+
+    left = day_of(m, steps={"13:00": lambda: today(m, at("13:00"), 40)})
+
+    assert left == ["09:00", "13:15"]
+    assert said(last())[2] == "Changed hours: today 14:00\u201317:00."
 
 
 def test_a_new_forecast_of_today_alone_is_mailed_from_three_percent(morning: Morning) -> None:
@@ -205,6 +249,20 @@ def test_an_unfinished_evening_email_is_completed_once(morning: Morning, updates
     ]
 
 
+def test_a_new_send_time_does_not_cost_the_completion_that_an_email_named(
+    morning: Morning,
+) -> None:
+    m = morning
+    choose(m, "08:00", "16:00", "none")
+    m.publish(SLOT - 20 * MINUTE, partial=True)
+    steps: dict[str, Step] = {
+        "16:10": lambda: choose(m, "16:10", "09:00"),
+        "16:40": lambda: m.publish(at("16:40"), 40),
+    }
+
+    assert day_of(m, steps=steps) == ["16:00", "16:55"]
+
+
 @pytest.mark.parametrize("updates", ["none", "plan"])
 def test_a_morning_email_is_completed_until_the_plan_is_due_as_it_says(
     morning: Morning, updates: str
@@ -257,6 +315,30 @@ def test_a_recalculation_names_the_record_behind_it(
         f"Reason: {cause}.",
         "Changed hours: tomorrow 09:00\u201311:00.",
     ]
+
+
+def test_one_recalculation_names_both_records_behind_it(morning: Morning) -> None:
+    m = morning
+    begin(m, "plan")
+    row = MethodIssue.objects.get(target_date=TOMORROW)
+
+    def recalculated() -> None:
+        added = add_capacity_row(
+            m.system,
+            m.facts.plant,
+            first_day=str(TODAY),
+            export_limit_mw=100,
+            dc_capacity_mw=90,
+            inverter_station_count=28,
+        )
+        assert added.status_code == 200, added.content
+        version = lowered_version(row, at("10:00"), reason="outage_record")
+        stored_again(version, capacity=capacity_of(m.facts.plant))
+        Plant.objects.update(forecast_updates_dirty_since=None)
+
+    assert day_of(m, steps={"10:00": recalculated}) == ["09:00", "10:15"]
+
+    assert said(last())[1] == ("Reason: the outage record changed, the capacity record changed.")
 
 
 def test_the_top_of_an_update_reads_in_turkish(morning: Morning) -> None:
@@ -313,19 +395,34 @@ def test_an_update_leaves_on_time_without_a_reason_that_cannot_be_read(
     assert said(last())[1:] == ["Changed hours: today 15:00\u201317:00."]
 
 
-def test_an_update_leaves_without_hours_that_cannot_be_compared(morning: Morning) -> None:
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("sent", "The forecast was updated and replaces the 09:00 email."),
+        (
+            "uncertain",
+            "The forecast was updated. If you received the 09:00 email, use this one instead.",
+        ),
+    ],
+)
+def test_an_update_leaves_without_hours_that_cannot_be_compared(
+    morning: Morning, status: str, expected: str
+) -> None:
     m = morning
     begin(m)
+    assert look(m, SLOT) == ["09:00"]
+    if status == "uncertain":
+        Delivery.objects.update(status=status, sent_at=None)
 
     def fails(*_: object) -> None:
         raise ValueError("damaged")
 
     m.patch.setattr(preparation, "changed_hours", fails)
 
-    assert day_of(m, steps={"14:00": lambda: m.outage(at("14:00"))}) == ["09:00", "14:30"]
+    assert day_of(m, "10:00", steps={"14:00": lambda: m.outage(at("14:00"))}) == ["14:30"]
 
     lead, *details = said(last())
-    assert lead.startswith("The forecast for ")
+    assert lead == expected
     assert details == ["Reason: the outage record changed."]
 
 
@@ -358,6 +455,51 @@ def test_a_day_that_turns_provisional_is_neither_followed_nor_named(morning: Mor
         "Reason: the weather forecast was renewed.",
         "Changed hours: tomorrow 09:00\u201311:00.",
     ]
+
+
+def test_today_is_compared_with_the_last_email_that_carried_it(morning: Morning) -> None:
+    m = morning
+    m.configure(at("08:00"), updates="day")
+    row = on_record_days(today(m, SLOT - 20 * MINUTE), 14)
+    m.publish(SLOT - 20 * MINUTE)
+
+    def turn() -> None:
+        stored_again(lowered_version(row, at("10:00")), diagnostics={"method": {"record_days": 13}})
+        m.publish(at("10:00"), 40)
+
+    steps: dict[str, Step] = {
+        "10:00": turn,
+        "12:40": lambda: on_record_days(today(m, at("12:40")), 14),
+        "14:00": lambda: m.outage(at("14:00"), since=at("16:00"), until=at("19:00")),
+    }
+
+    assert day_of(m, steps=steps) == ["09:00", "10:15", "14:30"]
+
+    lead, *details = said(last())
+    assert lead.endswith("replaces the 10:15 email. Tomorrow is unchanged.")
+    assert details == [
+        "Reason: the outage record changed, the weather forecast was renewed.",
+        "Changed hours: today 16:00\u201317:00.",
+    ]
+
+
+def test_the_database_refuses_an_update_that_follows_one_of_a_later_window(
+    morning: Morning,
+) -> None:
+    m = morning
+    begin(m)
+    day_of(m, steps={"15:30": lambda: m.outage(at("15:30"), since=TOMORROW, until=LATER)})
+    evening = Delivery.objects.get(gate="day", status="sent")
+
+    for gate in ("sale", "plan"):
+        follower = Delivery.objects.get(pk=evening.pk)
+        follower.pk, follower.gate, follower.predecessor = None, gate, evening
+        follower.message_token = uuid4()
+        with (
+            pytest.raises(IntegrityError, match="Invalid predecessor"),
+            transaction.atomic(),
+        ):
+            follower.save(force_insert=True)
 
 
 def test_a_new_forecast_names_the_records_worked_into_it(morning: Morning) -> None:
