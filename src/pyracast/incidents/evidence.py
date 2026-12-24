@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
@@ -9,6 +9,7 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import JSONObject
 
 from pyracast.incidents.models import (
+    PARTIAL_EFFECTS,
     IncidentRevision,
     OutageEffect,
     OutageReviewStatus,
@@ -238,15 +239,33 @@ def historical_incident_intervals(
     return history
 
 
-def pinned_incidents(plant_id: int, revision_ids: list[int]) -> tuple[IncidentEvidence, ...]:
-    revisions = list(
-        IncidentRevision.objects.filter(incident__plant_id=plant_id, pk__in=revision_ids).order_by(
-            "incident_id"
+def pinned_incidents(
+    plant_id: int,
+    revision_ids: list[int],
+    *,
+    held: Mapping[int, IncidentRevision] | None = None,
+) -> tuple[IncidentEvidence, ...]:
+    """`held` spares the read where many forecasts name the same revisions."""
+    if held is None:
+        held = plant_revisions(plant_id, revision_ids)
+    named = {key: held[key] for key in revision_ids if key in held}
+    if len(named) != len(revision_ids):
+        raise ValueError("Incident revision evidence is missing or belongs to another plant.")
+    revisions = sorted(named.values(), key=lambda revision: revision.incident_id)
+    return tuple(_evidence(revision) for revision in revisions)
+
+
+def plant_revisions(plant_id: int, revision_ids: Collection[int]) -> dict[int, IncidentRevision]:
+    return IncidentRevision.objects.filter(incident__plant_id=plant_id).in_bulk(revision_ids)
+
+
+def partial_loss_revisions(plant_id: int) -> list[IncidentRevision]:
+    """Every revision, superseded ones too, that takes a part of the plant out."""
+    return list(
+        IncidentRevision.objects.filter(
+            incident__plant_id=plant_id, snapshot__effect__in=PARTIAL_EFFECTS
         )
     )
-    if len(revisions) != len(revision_ids):
-        raise ValueError("Incident revision evidence is missing or belongs to another plant.")
-    return tuple(_evidence(revision) for revision in revisions)
 
 
 def incident_evidence(revision: IncidentRevision) -> IncidentEvidence:

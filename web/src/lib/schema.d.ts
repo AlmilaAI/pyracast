@@ -3009,7 +3009,10 @@ export interface components {
                 | null;
             /** Format: date-time */
             forecast_slot_at: string | null;
+            /** Format: date-time */
+            forecast_updated_at: string | null;
             forecast_calculated_afterwards: boolean;
+            assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
             provisional_record_days: number | null;
             plan_state: components["schemas"]["PlanComparisonStateEnum"];
@@ -3095,6 +3098,8 @@ export interface components {
             end_date: string;
             /** Format: date */
             first_forecast_date: string | null;
+            /** Format: date */
+            first_daily_forecast_date: string | null;
             /** Format: date-time */
             evaluated_at: string;
             forecast_times: string[];
@@ -3102,6 +3107,7 @@ export interface components {
             comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
             requested_days: number;
             compared_days: number;
+            daylight_intervals: number;
             compared_intervals: number;
             plan_state: components["schemas"]["PlanComparisonStateEnum"];
             all_provisional: boolean;

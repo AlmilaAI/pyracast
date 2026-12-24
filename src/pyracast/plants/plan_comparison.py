@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal, localcontext
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
@@ -62,6 +62,13 @@ def _plan_equals_forecast(
     )
 
 
+def _made_at(option: ForecastOption, zone: ZoneInfo) -> time | None:
+    """An updated forecast bears the clock of its update, as the mail that carried it did."""
+    if option.version_id is None or option.committed_at is None:
+        return update_time(option, zone)
+    return option.committed_at.astimezone(zone).time().replace(second=0, microsecond=0, fold=0)
+
+
 def match_plan_to_forecast(
     compared_plan: IntervalEnergies,
     compared_forecast: Mapping[IntervalKey, Decimal | None],
@@ -74,7 +81,7 @@ def match_plan_to_forecast(
     if _plan_equals_forecast(compared_plan, compared_forecast, quantum=quantum):
         return PlanForecastMatch("compared")
     for option in newest_first:
-        clock = update_time(option, zone)
+        clock = _made_at(option, zone)
         if (
             clock is not None
             and option.intervals is not None

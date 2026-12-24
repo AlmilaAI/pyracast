@@ -14,15 +14,27 @@ from pyracast.incidents.capacity_timeline import (
     PartialOutage,
     capacity_timeline,
 )
-from pyracast.incidents.evidence import pinned_incidents
-from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.evidence import (
+    incident_evidence,
+    partial_loss_revisions,
+    pinned_incidents,
+    plant_revisions,
+)
+from pyracast.incidents.models import IncidentRevision, OutageEffect
 from pyracast.incidents.open_losses import OpenLossPrompt, decode_optional_day
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads, recorded_capacity_until
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.plants.capacity import begun_by, local_day
 from pyracast.plants.issue_choice import Chosen
-from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_source
+from pyracast.plants.issued_forecasts import (
+    Issued,
+    capacity_rows_for_source,
+    recorded_inputs,
+    recorded_revision_ids,
+    recorded_version_inputs,
+)
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
 from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
 
@@ -81,12 +93,17 @@ class AssumedState:
         return Counter(self.losses) <= asked
 
 
-def _partial(plant_id: int, ids: list[int]) -> tuple[PartialOutage, ...]:
+type HeldRevisions = Mapping[int, IncidentRevision]
+
+
+def _partial(
+    plant_id: int, ids: list[int], held: HeldRevisions | None
+) -> tuple[PartialOutage, ...]:
     if not ids:
         return ()
     if len(set(ids)) != len(ids) or any(key <= 0 or key >= 2**63 for key in ids):
         raise ValueError("Invalid incident revision identifiers.")
-    outages = pinned_incidents(plant_id, ids)
+    outages = pinned_incidents(plant_id, ids, held=held)
     if len({row.incident_id for row in outages}) != len(outages):
         raise ValueError("More than one revision for an outage.")
     for row in outages:
@@ -128,7 +145,10 @@ def _uninterrupted_state(timeline: CapacityTimeline, start: date, target: date) 
 
 
 def assumed_state_for_issue(
-    issue: MethodIssue, *, version: MethodIssueVersion | None = None
+    issue: MethodIssue,
+    *,
+    version: MethodIssueVersion | None = None,
+    held: HeldRevisions | None = None,
 ) -> AssumedState | None:
     with decoding("method_issue", issue.pk):
         stored = version.inputs if version is not None else issue.inputs
@@ -154,7 +174,7 @@ def assumed_state_for_issue(
             or (start := max(issue.facts.history_from, rows[0].first_day)) > issue.target_date
         ):
             raise ValueError("No capacity coverage for the forecast day.")
-        losses = _partial(issue.plant_id, pinned_ids(stored["incident_revision_ids"]))
+        losses = _partial(issue.plant_id, pinned_ids(stored["incident_revision_ids"]), held)
         facts = dated_facts_in_service(rows, losses, zone, configuration.measurement_basis)
         if facts_digest(facts) != stored["facts_sha256"]:
             raise ValueError("Recorded capacity in service does not match the forecast.")
@@ -178,10 +198,13 @@ def assumed_state_for_issue(
 
 
 def safe_assumed_state(
-    issue: MethodIssue, *, version: MethodIssueVersion | None = None
+    issue: MethodIssue,
+    *,
+    version: MethodIssueVersion | None = None,
+    held: HeldRevisions | None = None,
 ) -> AssumedState | None:
     try:
-        return assumed_state_for_issue(issue, version=version)
+        return assumed_state_for_issue(issue, version=version, held=held)
     except DamagedStoredDataError as damage:
         log_fault("plant", issue.plant_id, issue.target_date, "assumed_state", damage)
         return None
@@ -207,3 +230,45 @@ def assumed_state_payload(forecast: Chosen | Issued) -> dict[str, object] | None
     version = forecast.version if isinstance(forecast, Chosen) else None
     state = safe_assumed_state(forecast.issue, version=version)
     return state.as_dict() if state else None
+
+
+def _may_reduce(revision: IncidentRevision, day: date, zone: str) -> bool:
+    try:
+        return incident_evidence(revision).overlaps(*local_day_bounds(day, zone))
+    except DamagedStoredDataError:
+        # The forecast's own reading names the damage.
+        return True
+
+
+def reduced_states(
+    plant_id: int, forecasts: Mapping[int, int | None]
+) -> dict[int, dict[str, object]]:
+    """Of forecasts (issue and version), those that counted on less than the whole plant. A year
+    of days costs a few reads, and only where a part of the plant was ever out."""
+    losses = {revision.pk: revision for revision in partial_loss_revisions(plant_id)}
+    if not losses:
+        return {}
+    pinned = recorded_revision_ids(plant_id, forecasts)
+    reduced = {
+        issue_id: ids
+        for issue_id, (day, zone, ids) in pinned.items()
+        if any(_may_reduce(losses[key], day, zone) for key in ids if key in losses)
+    }
+    issues = recorded_inputs(plant_id, reduced)
+    version_ids = [forecasts[key] for key in reduced]
+    versions = {
+        version.issue_id: version
+        for version in recorded_version_inputs(
+            plant_id, [version_id for version_id in version_ids if version_id is not None]
+        )
+    }
+    held = plant_revisions(plant_id, {key for ids in reduced.values() for key in ids})
+    states = {
+        issue_id: safe_assumed_state(issue, version=versions.get(issue_id), held=held)
+        for issue_id, issue in issues.items()
+    }
+    return {
+        issue_id: state.as_dict()
+        for issue_id, state in states.items()
+        if state is not None and not state.whole_plant
+    }

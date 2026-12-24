@@ -858,8 +858,8 @@ def test_plan_matches_newest_other_pre_1530_forecast_version_and_leaves_no_plan_
         -2, issued_at=datetime.combine(local_day(-3), time(9, 50), MARKET_ZONE), power_mw=12.0
     )
 
-    # Day -1: Automatic picks 12:50 (closest to actual 15), while plan equals 09:50's pre-15:30
-    # version (even though 09:50 later got a post-15:30 version) and 08:50 also matches.
+    # Day -1: Automatic picks 12:50 (closest to actual 15), while plan equals 09:50 as updated at
+    # 15:00 (even though 09:50 later got a post-15:30 version) and 08:50 also matches.
     deadline = plan_submission_deadline(local_day(-1))
     read.meter(-1, 15.0)
     slot_0850 = datetime.combine(local_day(-2), time(8, 50), MARKET_ZONE)
@@ -905,7 +905,7 @@ def test_plan_matches_newest_other_pre_1530_forecast_version_and_leaves_no_plan_
     assert day_no_plan["plan_matches_forecast"] is None
     assert day_no_plan["forecast_error_share"] == pytest.approx(0.2)
     assert day_paired["plan_state"] == "paired"
-    assert day_paired["plan_matches_forecast"] == {"kind": "other", "forecast_time": "09:50"}
+    assert day_paired["plan_matches_forecast"] == {"kind": "other", "forecast_time": "15:00"}
     assert day_paired["lower_error"] == "forecast"
 
 

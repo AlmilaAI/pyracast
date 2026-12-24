@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -73,6 +73,8 @@ _COMPARISON_FIGURE_FIELDS = (
     "outage_scenarios",
     "diagnostics",
 )
+
+_FIGURE_COLUMNS = ("payloads", "outage_scenarios", "steps", "stages", "diagnostics")
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,6 +373,13 @@ def _resolve_plan_day_candidates(
     return resolved
 
 
+def _replaced_before_limit(used: Any | None, versions: Sequence[Any]) -> Iterator[Any | None]:
+    """What the forecast said before the version that is used, newest first; None is the issue."""
+    if used is not None:
+        yield from versions[versions.index(used) + 1 :]
+        yield None
+
+
 def _version_before_limit(versions: Sequence[Any], limit: datetime) -> Any | None:
     for version in versions:
         if version.committed_at < limit:
@@ -461,6 +470,7 @@ def issue_options(
     | Callable[[Collection[date]], Mapping[date, datetime]]
     | None = None,
     pre_deadline_out: dict[date, tuple[ForecastOption, ...]] | None = None,
+    replaced_out: dict[date, tuple[ForecastOption, ...]] | None = None,
     quarter_intervals_out: dict[tuple[int, int | None], IntervalEnergies] | None = None,
     extra_pending_calls: Collection[tuple[datetime, datetime, str]]
     | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
@@ -661,6 +671,15 @@ def issue_options(
                     if (opt := build_option(row, version, load_intervals=True)) is not None
                 ]
                 pre_deadline_out[day] = tuple(pre_opts)
+                if replaced_out is not None:
+                    replaced_out[day] = tuple(
+                        replace(opt, day_ahead=True)
+                        for row, used in pre_pairs
+                        for version in _replaced_before_limit(
+                            used, versions_by_issue.get(row.pk, ())
+                        )
+                        if (opt := build_option(row, version, load_intervals=True)) is not None
+                    )
             pairs = _resolve_past_day_versions(
                 day_issues, versions_by_issue, refusals_by_issue, pending_calls, excluded
             )
@@ -739,6 +758,54 @@ def versions_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue
     )
 
 
+def recorded_revision_ids(
+    plant_id: int, forecasts: Mapping[int, int | None]
+) -> dict[int, tuple[date, str, list[int]]]:
+    """Day, time zone and outage revisions of each forecast (issue and version) that names them."""
+    revisions = KeyTransform("incident_revision_ids", "inputs")
+    of_versions: dict[int, Any] = dict(
+        MethodIssueVersion.objects.filter(
+            plant_id=plant_id, pk__in=[key for key in forecasts.values() if key is not None]
+        ).values_list("issue_id", revisions)
+    )
+    of_issues = (
+        MethodIssue.objects.customer_visible()
+        .filter(plant_id=plant_id, pk__in=forecasts)
+        .values_list("pk", "target_date", "configuration__timezone", revisions)
+    )
+    return {
+        pk: (day, zone, named)
+        for pk, day, zone, own in of_issues
+        if isinstance(named := of_versions.get(pk, own), list)
+        and all(isinstance(key, int) for key in named)
+    }
+
+
+def recorded_inputs(plant_id: int, issue_ids: Collection[int]) -> dict[int, MethodIssue]:
+    """Forecasts with what they were calculated from, without their figures."""
+    return cast(
+        dict[int, MethodIssue],
+        _with_capacity(
+            MethodIssue.objects.customer_visible()
+            .filter(plant_id=plant_id)
+            .select_related("configuration")
+        )
+        .defer(*_FIGURE_COLUMNS)
+        .in_bulk(issue_ids),
+    )
+
+
+def recorded_version_inputs(
+    plant_id: int, version_ids: Collection[int]
+) -> list[MethodIssueVersion]:
+    return list(
+        MethodIssueVersion.objects.filter(plant_id=plant_id, pk__in=version_ids)
+        .select_related("capacity")
+        .annotate(pinned_rows=capacity_rows_subquery(OuterRef("capacity_id")))
+        .defer("payloads", "steps", "stages", "diagnostics")
+    )
+
+
 def comparison_issues_by_id(
     plant_id: int, ids: Collection[int], *, with_overlay_fields: bool = False
 ) -> dict[int, MethodIssue]:
@@ -803,18 +870,30 @@ def _issued_before_past_daylight(today: date) -> Q:
     return Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
 
 
-def first_forecast_day(plant_id: int, today: date, *, known_by: datetime) -> date | None:
+def _made_in_advance() -> Q:
+    return Q(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
+
+
+@dataclass(frozen=True, slots=True)
+class RecordStart:
+    first_day: date | None
+    first_daily_day: date | None
+
+
+def record_start(plant_id: int, today: date, *, known_by: datetime) -> RecordStart:
+    """The first day with any forecast, and the first with one made before that day."""
     # An estimate from the first live day on is not shown, but it cannot be the earliest day either.
-    first: date | None = (
-        _paid_issues(plant_id, known_by)
+    return RecordStart(
+        **_paid_issues(plant_id, known_by)
         .filter(
-            Q(origin=MethodIssueOrigin.RETROSPECTIVE)
-            | Q(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at")),
+            Q(origin=MethodIssueOrigin.RETROSPECTIVE) | _made_in_advance(),
             target_date__lt=today,
         )
-        .aggregate(first=Min("target_date"))["first"]
+        .aggregate(
+            first_day=Min("target_date"),
+            first_daily_day=Min("target_date", filter=_made_in_advance()),
+        )
     )
-    return first
 
 
 def _paid_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
@@ -833,9 +912,7 @@ def _retrospective_issues(
 ) -> QuerySet[MethodIssue]:
     paid_issues = _paid_issues(plant_id, known_by)
     first_live_day = (
-        paid_issues.filter(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
-        .order_by("target_date")
-        .values("target_date")[:1]
+        paid_issues.filter(_made_in_advance()).order_by("target_date").values("target_date")[:1]
     )
     estimates = paid_issues.filter(
         origin=MethodIssueOrigin.RETROSPECTIVE,

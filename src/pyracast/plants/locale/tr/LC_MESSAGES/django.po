@@ -13,6 +13,12 @@ msgid_plural "%(count)d hours"
 msgstr[0] "%(count)d saat"
 msgstr[1] "%(count)d saat"
 
+msgid "%(count)d of %(daylight)d hours"
+msgstr "%(count)d/%(daylight)d saat"
+
+msgid "%(count)d of %(daylight)d quarter hours"
+msgstr "%(count)d/%(daylight)d çeyrek saat"
+
 msgid "%(count)d quarter hour"
 msgid_plural "%(count)d quarter hours"
 msgstr[0] "%(count)d çeyrek saat"
@@ -49,6 +55,12 @@ msgstr "Bu karar zamanı için farklı bir plan veya maliyet zaten kayıtlı."
 
 msgid "A mounting description applies only when mounting is Something else."
 msgstr "Montaj açıklaması yalnızca montaj Başka seçildiğinde geçerlidir."
+
+msgid "Absolute difference from production in every 15 minutes"
+msgstr "Her 15 dakikada üretimden farkın mutlak değeri"
+
+msgid "Absolute difference from production in every hour"
+msgstr "Her saatte üretimden farkın mutlak değeri"
 
 msgid "AC-coupled"
 msgstr "AC bağlı"
@@ -396,6 +408,9 @@ msgstr[1] "En fazla %(decimals)d ondalık basamak girin."
 msgid "Enter values only for intervals that have already ended."
 msgstr "Yalnızca bitmiş aralıklar için değer girin."
 
+msgid "Error"
+msgstr "Hata"
+
 msgid "Evidence recorded."
 msgstr "Belge kaydedildi."
 
@@ -418,6 +433,9 @@ msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
 
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
+
 msgid "Forecast interval changed"
 msgstr "Tahmin aralığı değiştirildi"
 
@@ -432,6 +450,9 @@ msgstr "Açık raf"
 
 msgid "From %(date)s (Ongoing)"
 msgstr "%(date)s tarihinden itibaren (Devam ediyor)"
+
+msgid "Full outages, curtailed hours and hours with a missing value"
+msgstr "Tam kesinti, kısılan saatler ve verisi eksik saatler"
 
 msgid "Grid level"
 msgstr "Şebeke seviyesi"
@@ -588,6 +609,9 @@ msgstr "Kuzeybatı"
 msgid "Not applicable"
 msgstr "Geçerli değil"
 
+msgid "Not counted"
+msgstr "Sayılmayan"
+
 msgid "Not declared yet."
 msgstr "Henüz girilmedi."
 
@@ -663,6 +687,9 @@ msgstr "Platform"
 msgid "Power in licence or connection agreement (MW, optional)"
 msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
 
+msgid "Production"
+msgstr "Üretim"
+
 msgid "Production changed"
 msgstr "Üretim değişti"
 
@@ -689,6 +716,9 @@ msgstr "Pyracast (%(unit)s)"
 
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"
+
+msgid "Real-time generation, EPİAŞ (provisional)"
+msgstr "Gerçek zamanlı üretim, EPİAŞ (geçici)"
 
 msgid "Record evidence"
 msgstr "Belge kaydet"
@@ -735,6 +765,9 @@ msgstr "Yarı bütünleşik"
 
 msgid "Separate metering point"
 msgstr "Ayrı ölçüm noktası"
+
+msgid "Settlement meter, EPİAŞ"
+msgstr "Uzlaştırma sayacı, EPİAŞ"
 
 msgid "Several directions"
 msgstr "Birkaç yöne"
@@ -811,6 +844,9 @@ msgstr ""
 "%(date)s tarihinden itibaren geçerli panel gücü veya şebekeye veriş sınırı "
 "bu inverter gücünün altında. O dönemin inverter gücünü kaydetmemiz için bize"
 " yazın."
+
+msgid "The first version filed for the day, EPİAŞ Transparency Platform"
+msgstr "Gün için girilen ilk sürüm, EPİAŞ Şeffaflık Platformu"
 
 msgid "The plant's own company"
 msgstr "Santralin kendi şirketi"
@@ -901,6 +937,12 @@ msgstr "Lisanssız, enerjinin tamamı şebekeye veriliyor"
 
 msgid "Unlicensed, its own site uses the energy first"
 msgstr "Lisanssız, enerjiyi önce kendi tesisi kullanıyor"
+
+msgid "Updated"
+msgstr "Güncellendi"
+
+msgid "Uploaded or typed in"
+msgstr "Dosyadan yüklenen veya elle girilen"
 
 msgid "West"
 msgstr "Batı"
