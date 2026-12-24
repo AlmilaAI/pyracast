@@ -99,6 +99,16 @@ def seed_services() -> None:
             recorded_at=timezone.now(),
         )
         service.save()
+    store = WeatherService.objects.create(mode="store")
+    store.active_terms = WeatherTerms.objects.create(
+        service=store,
+        version=1,
+        reset_kind="rolling_free",
+        verified=True,
+        effective_from=timezone.now(),
+        recorded_at=timezone.now(),
+    )
+    store.save()
 
 
 def confirm_point_fix(admin: User) -> None:

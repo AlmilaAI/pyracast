@@ -177,10 +177,10 @@ PRESENTATION: Mapping[str, Presentation] = {
         recent=False,
     ),
     "weather_without_access": Presentation(
-        gettext_lazy("No weather access left"),
+        gettext_lazy("Paid and free weather access refused"),
         gettext_lazy(
-            "The paid and the free weather access are both refused, so forecasts use the weather "
-            "already stored, which lasts about one more morning. Check the payment or the key now."
+            "Only the morning forecasts can still get new weather; past days and satellite light "
+            "wait. Check the payment or the key now."
         ),
         gettext_lazy("Review weather collection"),
         "action",

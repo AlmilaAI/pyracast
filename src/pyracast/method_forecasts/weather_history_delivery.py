@@ -31,10 +31,10 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import DeliveryOutcome
-from pyracast.hosted_weather.roads import next_open_road, open_road
+from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, next_open_road, open_road
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-from pyracast.openmeteo.access import Access, Mode, configured_access
-from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.access import Access, Mode, Road, configured_access
+from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.series import ModelSeries, Point
 from pyracast.update_clock import in_update_window
 
@@ -487,13 +487,13 @@ def _items(lease: DeliveryLease, now: datetime) -> tuple[HistoryItem, ...]:
     )
 
 
-def _work(lease: DeliveryLease, now: datetime) -> tuple[Mode, tuple[HistoryItem, ...]]:
+def _work(lease: DeliveryLease, now: datetime) -> tuple[Road, tuple[HistoryItem, ...]]:
     """After a request without an answer the open roads that have room take turns."""
     mode = Mode(lease.feed.mode)
     items = _items(lease, now)
-    first = open_road(mode, Endpoint.SINGLE_RUNS)
+    first = open_road(mode, HISTORY_ENDPOINT)
     failures = lease.extension_failures if lease.extension else lease.feed.failures
-    if failures % 2 and (other := next_open_road(mode, first, Endpoint.SINGLE_RUNS)):
+    if failures % 2 and (other := next_open_road(mode, first, HISTORY_ENDPOINT)):
         eligible = background_allowance(now, road=other).eligible(lease.feed, items)
         if eligible:
             return other, eligible

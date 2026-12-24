@@ -28,7 +28,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.hosted_weather.selection import admissible_runs
-from pyracast.openmeteo.access import ROADS, Access, Mode, configured_access
+from pyracast.openmeteo.access import ROADS, Access, Mode, Road, configured_access
 from pyracast.openmeteo.client import ExchangeMeter, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.satellite import (
@@ -182,7 +182,7 @@ def dispatch_access_probe(actor: Actor[[int], None], *, now: datetime) -> int:
     return sum(_dispatch(actor, road, needed[road], now) for road in roads if road in needed)
 
 
-def _dispatch(actor: Actor[[int], None], road: Mode, probe: Probe, now: datetime) -> int:
+def _dispatch(actor: Actor[[int], None], road: Road, probe: Probe, now: datetime) -> int:
     service = WeatherService.objects.get(mode=road)
     passing = list(probe.refusals(road).values_list("pk", flat=True))
     if (
@@ -216,7 +216,7 @@ def deliver_access_probe(service_id: int) -> None:
         access = configured_access()
         if access.mode != Mode.PAID:
             return
-        access = access.by(Mode(service.mode))
+        access = access.by(Road(service.mode))
         meter = ProbeMeter(access, probe.usage, timezone.now, purpose=ACCESS_PROBE, probe=probe)
         question(access, meter)
     except OpenMeteoError as error:

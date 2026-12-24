@@ -42,9 +42,9 @@ def test_configuration_selects_the_mode_and_hosts(
     assert access.mode == mode
     assert access.key == key.strip()
     assert paid_mode_problem(key=key, production=production) is None
-    assert HOSTS[mode, Endpoint.FORECAST] == f"{prefix}api.open-meteo.com"
-    assert HOSTS[mode, Endpoint.PREVIOUS_RUNS] == f"{prefix}previous-runs-api.open-meteo.com"
-    assert HOSTS[mode, Endpoint.SINGLE_RUNS] == f"{prefix}single-runs-api.open-meteo.com"
+    assert HOSTS[access.road, Endpoint.FORECAST] == f"{prefix}api.open-meteo.com"
+    assert HOSTS[access.road, Endpoint.PREVIOUS_RUNS] == f"{prefix}previous-runs-api.open-meteo.com"
+    assert HOSTS[access.road, Endpoint.SINGLE_RUNS] == f"{prefix}single-runs-api.open-meteo.com"
     assert DEMO_KEY not in repr(access)
     assert DEMO_KEY not in str(access)
 

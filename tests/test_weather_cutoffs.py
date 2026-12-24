@@ -67,6 +67,7 @@ def _fetches(site: WeatherSite) -> Fetches:
     )
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_morning_records_a_missing_run_and_defers_history(morning: Morning) -> None:
     morning.now = datetime(2020, 1, 1, 5, 40, tzinfo=UTC)
     morning.transport(lambda _: httpx.Response(400, content=body("run-unavailable-icon_global")))
