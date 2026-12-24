@@ -76,7 +76,7 @@ def text(response: Any, status: int = 200) -> str:
 
 
 def write(client: Client, firm: Firm, **changes: Any) -> Any:
-    page = client.get(url("email_offer"), {"firm": firm.tenant_id, "to": team(firm)[0].key})
+    page = client.get(url("email_offer"), {"firm": str(firm.tenant_id), "to": team(firm)[0].key})
     plant = page.context["form"].initial["plant"]
     query = f"?firm={firm.tenant_id}&to={team(firm)[0].key}"
     data = {"submission": str(uuid4()), "plant": plant} | FORM | changes
@@ -166,11 +166,11 @@ def test_the_next_offer_starts_from_the_last(console: Client, firm: Firm) -> Non
     write(console, firm, price="96.000,50", valid_until="2027-01-15")
     other, _user = firm_with_team("Göl Örnek")
     plant_of(other, "Göl GES")
-    query = {"firm": other.tenant_id, "to": team(other)[0].key}
+    query = {"firm": str(other.tenant_id), "to": team(other)[0].key}
     initial = console.get(url("email_offer"), query).context["form"].initial
     assert (initial["price"], initial["valid_until"]) == ("96.000,50", date(2027, 1, 15))
     assert "legal_name" not in initial
-    again = console.get(url("email_offer"), {"firm": firm.tenant_id, "to": team(firm)[0].key})
+    again = console.get(url("email_offer"), {"firm": str(firm.tenant_id), "to": team(firm)[0].key})
     assert again.context["form"].initial["legal_name"] == FORM["legal_name"]
 
 
@@ -197,7 +197,7 @@ def test_a_draft_offer_is_changed_on_its_own_page(console: Client, firm: Firm) -
 
 def test_an_offer_goes_to_one_person(console: Client, firm: Firm) -> None:
     typed_firm(operator())
-    response = console.get(url("email_offer"), {"firm": firm.tenant_id}, follow=True)
+    response = console.get(url("email_offer"), {"firm": str(firm.tenant_id)}, follow=True)
     assert "An offer goes to one person." in text(response)
 
 

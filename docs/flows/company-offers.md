@@ -5,8 +5,8 @@ A platform administrator sends one person a numbered offer for one plant from Em
 
 - **One source.** Mail, PDF and record take every value from one `OfferDocument`. The liability cap is the price. After
   the press only the state, the acceptance and the note change; the PDF is stored as it left.
-- **Terms.** Each version is a file, `templates/offer/terms-<version>.txt`. Changed terms are a new file and a new
-  `TERMS_VERSION`; a sent version is never edited.
+- **Terms.** Each version is a file of its own in `src/pyracast/outreach/templates/offer`. Changed terms are a new file
+  and a new `TERMS_VERSION`; a sent version is never edited.
 - **Number.** Year and counter, taken with the draft and never used twice. An offer whose mail did not leave is a draft
   again under a new number.
 - **Binding.** An offer binds from the press to the end of its last day in Istanbul. The database refuses a second

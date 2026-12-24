@@ -428,7 +428,7 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
         response = client.get(url)
         assert response.status_code == status, url
         assert response.headers["Content-Language"] == language, url
-        html = response.content.decode()
+        html = response.content.decode(errors="replace")
         if url == index_url:
             SimpleTestCase().assertInHTML(bridge_notice, html, count=int(not uses_passkey))
             assert (invitation in html) is (not uses_passkey), url

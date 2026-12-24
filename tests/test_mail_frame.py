@@ -30,7 +30,7 @@ OFFER_MAIL = OUTREACH_MAIL | {
     "greeting": "Hello,",
     "message": "First line",
     "offer": OFFER,
-    "sent_on": "24 Aralık 2026",
+    "sent_on": "24 Ekim 2026",
 }
 MAILS: dict[str, dict[str, Any]] = {
     "account/email/email_confirmation_message.html": {"code": "012345", "code_timeout_minutes": 10},
