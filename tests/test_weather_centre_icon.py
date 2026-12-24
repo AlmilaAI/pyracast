@@ -163,12 +163,18 @@ def test_file_of_another_run_or_grid_is_refused(
     assert _failure() == UNREADABLE
 
 
-@pytest.mark.parametrize("damage", ["cut", "noise", "empty"])
+@pytest.mark.parametrize("damage", ["cut", "few_values", "noise", "empty"])
 def test_damaged_file_is_refused(stores: CentreStores, damage: str) -> None:
     key = _at(stores, "T_2M", 5)
     held = stores.objects[key]
     body = held.read(0, held.size)
-    spoilt = {"cut": body[: len(body) // 2], "noise": b"\1" * len(body), "empty": b"<html>"}[damage]
+    few = len(body) // 8
+    spoilt = {
+        "cut": body[: len(body) // 2],
+        "few_values": body[:8] + few.to_bytes(8) + body[16:few],
+        "noise": b"\1" * len(body),
+        "empty": b"<html>",
+    }[damage]
     stores.objects[key] = replace(whole(spoilt), changed=held.changed)
 
     assert _failure() == UNREADABLE

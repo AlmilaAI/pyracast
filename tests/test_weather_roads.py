@@ -438,7 +438,12 @@ def test_a_rate_limit_on_the_free_road_waits_and_leaves_the_paid_account_alone(
     morning.transport(_by_road(lambda _: key_refusal(401), lambda _: busy))
     deliver_morning_opportunity(MorningOpportunity.objects.get().pk)
     limits = dict(WeatherService.objects.values_list("mode", "rate_limited_until"))
-    assert limits == {"paid": None, "store": None, "free": REFERENCE + HOUR / 60}
+    assert limits == {
+        "paid": None,
+        "dwd": None,
+        "store": None,
+        "free": REFERENCE + HOUR / 60,
+    }
     assert (_open("paid"), _open("free")) == (["authentication_failed"], [])
     assert _roads(morning) == ["paid", "free"]
 

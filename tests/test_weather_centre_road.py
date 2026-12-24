@@ -18,6 +18,8 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import Model, Point
 from pyracast.weather_centres import reads
 from pyracast.weather_centres.models import CentreRun
@@ -210,3 +212,5 @@ def test_run_answers_without_the_clouds_and_the_hours_of_night() -> None:
     assert light[0] is None
     assert light[10] is not None
     assert len(answer["hourly"]["time"]) == len(light) == 73
+    with pytest.raises(OpenMeteoError, match=NOT_READY):
+        reads.icon_answer(Model.GFS_GLOBAL, Point(39, 35), GATE_ICON, 73)
