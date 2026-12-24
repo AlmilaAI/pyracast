@@ -23,9 +23,7 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   the present UTC day, so only passed hours are asked for and the rest is null. Older stops cannot be judged.
 - Every stop gets one `StopDecision` with its reason and the rule's version, listed in the console. A stop
   is not asked about when a record, even cancelled, or a plan not cancelled covers it, a person refused it,
-  another card asks, the market price was zero for most of its proven hours, or a battery or second source
-  feeds the meter.
-- A short-stop card that shows nothing but a proven stop gives way to this rule's answer.
+  the market price was zero for most of its proven hours, or a battery or second source feeds the meter.
 - A question is a card under Possible outages; Forecast points to one of the last seven days, an opened day of
   Comparison to one within its hours. Of older stops at most five are open at once, the largest first. The
   question records nothing. Later readings move or withdraw it until a person answers; an answered one stays

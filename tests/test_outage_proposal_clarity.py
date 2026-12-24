@@ -27,7 +27,7 @@ from tests.support.change_request_boundaries import (
 from tests.support.domain import NOW, System, plant_today
 from tests.support.method_issues import count_stations
 from tests.support.notification_groups import second_workspace
-from tests.support.outage_scan import local_midnight
+from tests.support.outage_records import local_midnight
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 

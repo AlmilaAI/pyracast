@@ -10,10 +10,10 @@ from hypothesis import strategies as st
 
 from pyracast.errors import DomainError
 from pyracast.incidents.capacity_in_service import (
-    capacity_in_service,
     check_capacity_change,
     check_partial_outages,
     check_whole_days,
+    dated_facts_in_service,
 )
 from pyracast.incidents.capacity_timeline import (
     CapacityInServiceError,
@@ -22,6 +22,7 @@ from pyracast.incidents.capacity_timeline import (
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import CapacityStation, Row
+from pyracast.plants.models import MeasurementBasis
 
 ZONE = "Europe/Istanbul"
 FIRST = date(2026, 3, 8)
@@ -221,7 +222,7 @@ def test_a_loss_between_the_two_passes_of_a_clock_hour_keeps_both_ends() -> None
 
 def test_a_capacity_row_near_the_last_date_is_read_by_whole_days() -> None:
     far = Row(2, date.max - DAY, 100, 150, 10)
-    facts = capacity_in_service((SITE, far), [], ZONE)
+    facts = dated_facts_in_service((SITE, far), [], ZONE, MeasurementBasis.NET_EXPORT)
     assert [fact.first_day for fact in facts] == [FIRST, far.first_day]
 
 
@@ -242,8 +243,11 @@ def test_the_timeline_starts_with_the_capacity_list() -> None:
 
 
 def test_readers_of_whole_days_leave_out_a_loss_of_some_hours() -> None:
-    facts = capacity_in_service(
-        (SITE,), [stations(at(10), at(15), 3), stations(at(10), at(63), 7)], ZONE
+    facts = dated_facts_in_service(
+        (SITE,),
+        [stations(at(10), at(15), 3), stations(at(10), at(63), 7)],
+        ZONE,
+        MeasurementBasis.NET_EXPORT,
     )
     assert [(fact.first_day, fact.dc_mw) for fact in facts] == [
         (FIRST, 120),

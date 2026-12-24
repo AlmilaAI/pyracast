@@ -1,57 +1,35 @@
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import chain
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 from django.db import transaction
-from django.db.models import CharField, F, Q, QuerySet, Value
-from django.db.models.functions import Cast, Coalesce
+from django.db.models import Q, QuerySet
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import (
-    PARTIAL_EFFECTS,
-    UNPROVEN_VERDICTS,
     OutageCandidate,
     OutageCandidateEvidence,
     OutageCandidateKind,
-    OutagePriority,
     OutageReviewStatus,
     PlantIncident,
-    StopDecision,
 )
 from pyracast.incidents.operations import create_incident, lock_incident_plant
 from pyracast.incidents.stop_decisions import stop_refused
-from pyracast.json_transforms import KeyTextTransform
 from pyracast.plants.models import Plant
 from pyracast.plants.stop_checks import on_seen_evidence, request_stop_judgement
 
-if TYPE_CHECKING:
-    from pyracast.plants.outage_signals import OutageSignal
-
 type Interval = tuple[datetime, datetime]
-
-RED_DEFICIT = 0.50
-_UNPINNED_PROVIDER_METER = object()
 
 
 class StaleCandidateError(ConflictError):
     def __init__(self, current: OutageCandidate) -> None:
         super().__init__(ErrorCode.OUTAGE_CANDIDATE_CHANGED)
         self.current = current
-
-
-def _merge(intervals: Iterable[Interval]) -> tuple[Interval, ...]:
-    merged: list[Interval] = []
-    for first, last in sorted(intervals):
-        if merged and merged[-1][1] >= first:
-            merged[-1] = merged[-1][0], max(merged[-1][1], last)
-        else:
-            merged.append((first, last))
-    return tuple(merged)
 
 
 def _intervals(payload: Iterable[Sequence[str]]) -> tuple[Interval, ...]:
@@ -64,277 +42,9 @@ def _intervals(payload: Iterable[Sequence[str]]) -> tuple[Interval, ...]:
     return tuple(bounds)
 
 
-def _encode(support: Iterable[Interval]) -> list[list[str]]:
-    return [[start.isoformat(), end.isoformat()] for start, end in support]
-
-
-def _packet(signal: OutageSignal) -> tuple[Interval, ...]:
-    support = _intervals(cast(list[list[str]], signal.evidence.get("comparison_intervals", [])))
-    if any(
-        not signal.starts_at <= start < end <= signal.observed_through for start, end in support
-    ):
-        raise ValueError("Outage support must be within the observed signal interval")
-    return _merge(support)
-
-
 def _current_support(row: OutageCandidate) -> tuple[Interval, ...]:
     support = OutageCandidateEvidence.objects.filter(candidate=row).latest("revision").support
     return _intervals(support)
-
-
-def _scope(evidence: dict[str, object]) -> tuple[object, ...]:
-    identity = evidence.get("meter_identity_revision_id")
-    meter_sources = evidence.get("meter_sources")
-    if (
-        identity is None
-        and isinstance(meter_sources, list)
-        and any(
-            source in ("realtime_generation", "settlement_injection") for source in meter_sources
-        )
-    ):
-        identity = _UNPINNED_PROVIDER_METER
-    return evidence.get("configuration_id"), evidence.get("measurement_basis"), identity
-
-
-def _reference_scope(evidence: dict[str, object]) -> tuple[object, object]:
-    return evidence.get("reference_source"), evidence.get("reference_model")
-
-
-def _overlaps(first: Iterable[Interval], second: tuple[Interval, ...]) -> bool:
-    return any(start < upper and end > lower for start, end in first for lower, upper in second)
-
-
-def _under_partial_record(row: OutageCandidate, packet: tuple[Interval, ...]) -> bool:
-    """A signal where the card's partial record is in force was judged against the capacity
-    that record leaves, so it is a further loss, not the card's event."""
-    incident = row.incident
-    return (
-        incident is not None
-        and incident.cancelled_at is None
-        and incident.effect in PARTIAL_EFFECTS
-        and any(
-            end > incident.starts_at and (incident.ends_at is None or start < incident.ends_at)
-            for start, end in packet
-        )
-    )
-
-
-def _same_event(
-    plant_id: int, signal: OutageSignal, packet: tuple[Interval, ...]
-) -> OutageCandidate | None:
-    rows = (
-        OutageCandidate.objects.filter(plant_id=plant_id, kind=signal.kind, retired_at__isnull=True)
-        .select_related("incident")
-        .order_by("pk")
-    )
-    scope = _scope(signal.evidence)
-    reference = _reference_scope(signal.evidence)
-    same_start = Q(tracked_from=signal.starts_at) | Q(starts_at=signal.starts_at)
-    overlaps = rows.filter(
-        tracked_through__gt=signal.starts_at, tracked_from__lt=signal.observed_through
-    ).exclude(same_start)
-    matches = [
-        row
-        for row in chain(
-            rows.filter(same_start),
-            (row for row in overlaps if _overlaps(_intervals(row.tracked_support), packet)),
-        )
-        if _scope(row.evidence) == scope and not _under_partial_record(row, packet)
-    ]
-    same_series = [row for row in matches if _reference_scope(row.evidence) == reference]
-    # A pending card of the event keeps its figures current even where a reviewed one matches.
-    return next(
-        chain(
-            (row for row in same_series if row.review_status == OutageReviewStatus.PENDING),
-            same_series,
-            (row for row in matches if row.review_status != OutageReviewStatus.PENDING),
-        ),
-        None,
-    )
-
-
-def _handled_as_full_stop(plant_id: int, packet: tuple[Interval, ...]) -> bool:
-    """Whether the rule for full stops already asked about these hours or knows what they are."""
-    decided = tuple(
-        StopDecision.objects.filter(
-            plant_id=plant_id,
-            withdrawn_at__isnull=True,
-            starts_at__lt=packet[-1][1],
-            ends_at__gt=packet[0][0],
-        )
-        .exclude(verdict__in=UNPROVEN_VERDICTS)
-        .values_list("starts_at", "ends_at")
-    )
-    return all(_overlaps((interval,), decided) for interval in packet)
-
-
-def _record_signal(
-    plant_id: int,
-    signal: OutageSignal,
-    evaluated_at: datetime,
-    evidence_start: datetime,
-    evidence_end: datetime,
-) -> None:
-    packet = _packet(signal)
-    row = _same_event(plant_id, signal, packet)
-    if row is None and _handled_as_full_stop(plant_id, packet):
-        return
-    tracked_from = signal.starts_at if row is None else min(row.tracked_from, signal.starts_at)
-    tracked_through = (
-        signal.observed_through
-        if row is None
-        else max(row.tracked_through, signal.observed_through)
-    )
-    if row is not None and row.review_status != OutageReviewStatus.PENDING:
-        if _reference_scope(row.evidence) != _reference_scope(signal.evidence):
-            return
-        tracked = _encode(_merge((*_intervals(row.tracked_support), *packet)))
-        if tracked != row.tracked_support:
-            row.tracked_from = tracked_from
-            row.tracked_through = tracked_through
-            row.tracked_support = tracked
-            row.save(update_fields=("tracked_from", "tracked_through", "tracked_support"))
-        return
-
-    values: dict[str, object] = {
-        "status": signal.status,
-        "priority": OutagePriority.RED if signal.severity >= RED_DEFICIT else OutagePriority.YELLOW,
-        "starts_at": tracked_from,
-        "ends_at": signal.ends_at,
-        "observed_through": signal.observed_through,
-        "actual_mwh": signal.actual_mwh,
-        "expected_mwh": signal.expected_mwh,
-        "severity": signal.severity,
-        "evidence": signal.evidence,
-        "algorithm_version": signal.algorithm_version,
-    }
-    if row is None:
-        row = OutageCandidate.objects.create(
-            plant_id=plant_id,
-            kind=signal.kind,
-            evidence_start=evidence_start,
-            evidence_end=evidence_end,
-            evaluated_at=evaluated_at,
-            tracked_from=tracked_from,
-            tracked_through=tracked_through,
-            tracked_support=_encode(packet),
-            **values,
-        )
-        support = packet
-    else:
-        previous = _current_support(row)
-        newer = (
-            evaluated_at >= row.evaluated_at
-            and evidence_end >= row.evidence_end
-            and signal.observed_through >= row.observed_through
-        )
-        if newer:
-            support = _merge((*previous, *packet))
-        else:
-            # An older replay can supply the previously unobserved prefix of the same event.
-            prefix = (
-                (start, min(end, row.tracked_from))
-                for start, end in packet
-                if start < row.tracked_from
-            )
-            support = _merge((*previous, *prefix))
-        preserves_recovery = (
-            row.ends_at is None
-            or signal.status == "recovered"
-            or signal.observed_through > row.ends_at
-        )
-        if (
-            newer
-            and preserves_recovery
-            and (
-                support != previous
-                or any(getattr(row, key) != value for key, value in values.items())
-            )
-        ):
-            values.update(
-                evidence_start=evidence_start, evidence_end=evidence_end, evaluated_at=evaluated_at
-            )
-        else:
-            values = {}
-        if support and support[0][0] < row.starts_at:
-            values["starts_at"] = support[0][0]
-        values.update(
-            tracked_from=tracked_from,
-            tracked_through=tracked_through,
-            tracked_support=_encode(support),
-        )
-        changed = {key: value for key, value in values.items() if getattr(row, key) != value}
-        if not changed and support == previous:
-            return
-        for key, value in changed.items():
-            setattr(row, key, value)
-        row.revision += 1
-        row.save(update_fields=(*changed, "revision"))
-    OutageCandidateEvidence.objects.create(
-        candidate=row, revision=row.revision, support=_encode(support)
-    )
-
-
-@transaction.atomic
-def sync_signals(
-    plant_id: int,
-    *,
-    signals: Iterable[OutageSignal],
-    evaluated_at: datetime,
-    evidence_start: datetime,
-    evidence_end: datetime,
-) -> None:
-    Plant.objects.active().select_for_update(of=("self",)).get(pk=plant_id)
-    for signal in sorted(
-        signals, key=lambda candidate: (candidate.starts_at, candidate.observed_through)
-    ):
-        _record_signal(plant_id, signal, evaluated_at, evidence_start, evidence_end)
-
-
-def with_evidence_meter(
-    versions: QuerySet[OutageCandidateEvidence], meter_identity: int | F | None
-) -> QuerySet[OutageCandidateEvidence]:
-    expected = (
-        Coalesce(Cast(meter_identity, CharField()), Value(""))
-        if isinstance(meter_identity, F)
-        else ""
-        if meter_identity is None
-        else str(meter_identity)
-    )
-    return (
-        versions.alias(
-            evidence_meter=Coalesce(
-                KeyTextTransform("meter_identity_revision_id", "candidate__evidence"),
-                Value(""),
-                output_field=CharField(),
-            )
-        )
-        .filter(evidence_meter=expected)
-        .exclude(
-            Q(evidence_meter="")
-            & Q(candidate__evidence__meter_sources__isnull=False)
-            & (
-                Q(candidate__evidence__meter_sources__contains=["settlement_injection"])
-                | Q(candidate__evidence__meter_sources__contains=["realtime_generation"])
-            )
-        )
-    )
-
-
-def scan_scope_candidates(
-    plant_id: int, *, configuration_id: int, meter_identity_id: int | None
-) -> QuerySet[OutageCandidate]:
-    """The unretired candidates a scan of this configuration and meter found."""
-    in_scope = with_evidence_meter(
-        OutageCandidateEvidence.objects.alias(
-            evidence_configuration=KeyTextTransform("configuration_id", "candidate__evidence")
-        ).filter(
-            candidate__plant_id=plant_id,
-            evidence_configuration=str(configuration_id),
-        ),
-        meter_identity_id,
-    ).values("candidate_id")
-    return OutageCandidate.objects.filter(pk__in=in_scope, retired_at__isnull=True)
 
 
 def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:

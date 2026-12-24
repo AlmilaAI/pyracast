@@ -29,13 +29,11 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member as ForecastMember
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import (
     IncidentRevision,
     OpenLossAnswer,
-    OutageCandidate,
     PlantIncident,
 )
 from pyracast.incidents.open_losses import (
@@ -74,7 +72,6 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.operations import create_plant
-from pyracast.plants.outage_signals import OutageSignal
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import System, make_system
 from tests.support.forecast_replay import prepare_recorded_issue
@@ -124,6 +121,7 @@ from tests.support.notifications import (
     queue_forecast_slot,
     save_forecast_schedule,
 )
+from tests.support.outage_cards import outage_card
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -364,36 +362,7 @@ def test_expected_return_day_validation_entry_paths_and_db_checks(
     # Candidate confirm accepts expected_return_on on an open partial outage.
     support_start = local_dt(first_day, 10, 0)
     support_end = local_dt(first_day, 12, 0)
-    sync_signals(
-        plant.pk,
-        signals=(
-            OutageSignal(
-                kind="short_stop",
-                status="ongoing",
-                starts_at=support_start,
-                ends_at=None,
-                observed_through=support_end,
-                severity=0.78,
-                actual_mwh=2.2,
-                expected_mwh=10.0,
-                algorithm_version="frozen-v1",
-                evidence={
-                    "comparison_intervals": [[support_start.isoformat(), support_end.isoformat()]],
-                    "meter_sources": ["realtime_generation"],
-                    "reference_source": "solcast_estimated_actuals",
-                    "compared_hours": 2,
-                    "observed_from": support_start.isoformat(),
-                    "observed_through": support_end.isoformat(),
-                    "expected_lower_mwh": 8.0,
-                    "reference_snapshot_ids": [42],
-                },
-            ),
-        ),
-        evaluated_at=local_dt(day_d, 10, 0),
-        evidence_start=local_dt(date(2026, 12, 1), 0, 0),
-        evidence_end=local_dt(day_d, 10, 0),
-    )
-    candidate = OutageCandidate.objects.get(plant=plant)
+    candidate = outage_card(plant, (support_start, support_end))
     confirmed = admin_client.post(
         f"{plant_url(system, plant)}outage-candidates/{candidate.pk}/confirm/",
         {

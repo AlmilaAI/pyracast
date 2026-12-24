@@ -62,8 +62,6 @@ class ProvenStop:
 class _Judged:
     stop: Stop
     verdict: StopVerdict
-    # Open cards for short stops that show nothing but this stop.
-    replaced: Sequence[OutageCandidate] = ()
     decision: StopDecision | None = None
 
 
@@ -266,31 +264,17 @@ def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judge
         for stop in (find_stops(measured.readings) if recorded else ())
         if _touches(stop, recorded) and not _touches(stop, asking_more)
     ]
-    refused, open_cards = _short_stop_cards(plant_id, first, last)
-    asking_wider = [
-        (card.starts_at, card.ends_at or card.observed_through)
-        for card in open_cards
-        if not any(_shows_only(card, stop) for stop in left)
-    ]
 
     def verdict(stop: Stop) -> StopVerdict:
         if stop.proof is not Proof.PROVEN:
             return StopVerdict(stop.proof.value)
         if measured.shared_meter_days.intersection(row.day for row in stop.standing):
             return StopVerdict.SHARED_METER
-        if _touches(stop, refused):
-            return StopVerdict.ANSWERED
-        if _touches(stop, asking_wider):
-            return StopVerdict.OPEN_QUESTION
         return StopVerdict.PRICE if _priced_at_zero(stop) else StopVerdict.ASKED
 
     judged = [_Judged(stop, StopVerdict.RECORDED) for stop in explained]
     spans = [stop.span for stop in explained]
-    judged += [
-        _Judged(stop, verdict(stop), [card for card in open_cards if _shows_only(card, stop)])
-        for stop in left
-        if not _touches(stop, spans)
-    ]
+    judged += [_Judged(stop, verdict(stop)) for stop in left if not _touches(stop, spans)]
     return sorted(judged, key=lambda item: item.stop.starts_at)
 
 
@@ -320,38 +304,6 @@ def _recorded_spans(plant_id: int, first: datetime, last: datetime, now: datetim
         .values_list("starts_at", Coalesce("ends_at", now))
     )
     return [(start, end) for start, end in records if start < end]
-
-
-def _shows_only(card: OutageCandidate, stop: Stop) -> bool:
-    return bool(card.tracked_support) and all(
-        _touches(stop, [(datetime.fromisoformat(start), datetime.fromisoformat(end))])
-        for start, end in card.tracked_support
-    )
-
-
-def _short_stop_cards(
-    plant_id: int, first: datetime, last: datetime
-) -> tuple[list[Span], list[OutageCandidate]]:
-    """The hours a person refused on cards for short stops, and the cards still open."""
-    refused: list[Span] = []
-    still_open: list[OutageCandidate] = []
-    cards = (
-        OutageCandidate.objects.filter(
-            plant_id=plant_id,
-            kind=OutageCandidateKind.SHORT_STOP,
-            retired_at__isnull=True,
-            review_status__in=(OutageReviewStatus.PENDING, OutageReviewStatus.REJECTED),
-            starts_at__lt=last,
-        )
-        .annotate(through=Coalesce("ends_at", "observed_through"))
-        .filter(through__gt=first)
-    )
-    for card in cards:
-        if card.review_status == OutageReviewStatus.REJECTED:
-            refused.append((card.starts_at, card.ends_at or card.observed_through))
-        else:
-            still_open.append(card)
-    return refused, still_open
 
 
 def _priced_at_zero(stop: Stop) -> bool:
@@ -415,9 +367,6 @@ def _store(plant_id: int, judged: _Judged, measured: PlantReadings, now: datetim
             "expected_mwh": round(expected_mwh, 3),
         },
     }
-    if verdict in (StopVerdict.ASKED, StopVerdict.PRICE):
-        for replaced in judged.replaced:
-            _retire(replaced, now)
     card = row.candidate
     if verdict is StopVerdict.ASKED:
         row.candidate = _ask(plant_id, card, stop, actual_mwh, expected_mwh, now)

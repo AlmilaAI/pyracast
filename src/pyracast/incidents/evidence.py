@@ -203,7 +203,7 @@ def _active_within(revision: IncidentRevision, start: datetime, end: datetime) -
 
 
 def newest_incident_intervals(
-    plant_id: int, known_at: datetime | None = None, *, start: datetime | None = None
+    plant_id: int, known_at: datetime, *, start: datetime
 ) -> tuple[IncidentInterval, ...]:
     return tuple(
         interval
@@ -315,18 +315,6 @@ def select_incidents(
     )
 
 
-def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime) -> tuple[int, ...]:
-    """The newest revision of each live outage overlapping [start, end), whenever recorded."""
-    _require_aware_range(start, end)
-    return tuple(
-        sorted(
-            interval.revision_id
-            for interval in newest_incident_intervals(plant_id, start=start)
-            if interval.overlaps(start, end)
-        )
-    )
-
-
 def _require_aware_range(start: datetime, end: datetime, *instants: datetime) -> None:
     if any(x.utcoffset() is None for x in (start, end, *instants)) or end <= start:
         raise ValueError("An aware, nonempty interval and aware instants are required.")
@@ -338,8 +326,8 @@ def has_incident_revisions(plant_id: int, known_at: datetime) -> Exists:
     )
 
 
-def _newest_revisions(plant_id: int, known_at: datetime | None) -> QuerySet[IncidentRevision]:
-    known = Q() if known_at is None else Q(created_at__lte=known_at)
+def _newest_revisions(plant_id: int, known_at: datetime) -> QuerySet[IncidentRevision]:
+    known = Q(created_at__lte=known_at)
     latest = (
         IncidentRevision.objects.filter(known, incident_id=OuterRef("incident_id"))
         .order_by("-revision")

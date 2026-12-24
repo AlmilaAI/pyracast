@@ -45,6 +45,5 @@ found is in [full-stops.md](full-stops.md).
   and approvals return `forecast_update`. Writes or proposals affecting over 31 eligible live forecast days
   require atomic confirmation (`409 outage_update_confirmation_required`, retried with
   `confirm_large_update=true` on the same idempotency key); pending proposals show `forecast_update_impact`.
-- An administrator answers each short-stop card left from earlier checks, which open no new one: a new outage,
-  one already recorded or no outage; an answered card never changes. A full stop asks its own question, which a
-  member answers by proposing the outage; only `The plant was running` can be taken back.
+- An administrator answers the question about a [full stop](full-stops.md) with a new outage, one already
+  recorded or `The plant was running`, which alone can be taken back; a member answers by proposing the outage.
