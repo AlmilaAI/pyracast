@@ -82,7 +82,7 @@ class Candidate:
 
 
 MAX_RESERVATION_PROBES = 5
-# A file of a plant that waits for approval lets approved plants' work pass this long.
+# A file of a plant that waits for approval lets the other work of its rank pass this long.
 UNAPPROVED_FILE_PATIENCE = timedelta(hours=1)
 
 
@@ -201,7 +201,7 @@ def _import_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
             tier=Case(
                 When(
                     approved_at_current_revision("plant__region__")
-                    | Q(available_at__lte=now - UNAPPROVED_FILE_PATIENCE),
+                    | Q(created_at__lte=now - UNAPPROVED_FILE_PATIENCE),
                     then=Value(-1),
                 ),
                 default=Value(3),
@@ -209,8 +209,8 @@ def _import_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
             ),
         )
         .order_by(
-            "customer_rank",
             "tier",
+            "customer_rank",
             F("workspace_wrap"),
             "plant__region__tenant_id",
             F("plant_wrap"),
@@ -288,7 +288,8 @@ def _computation_candidates(now: datetime, *, internal: bool) -> list[Candidate]
             *_forecast_update_candidates(now, internal=internal),
             *_past_day_candidates(now, internal=internal),
         ),
-        key=lambda candidate: (candidate.customer_rank, candidate.tier),
+        # Somebody waits for a file, and an upload ends unread after a day.
+        key=lambda candidate: (candidate.tier >= 0, candidate.customer_rank, candidate.tier),
     )
 
 

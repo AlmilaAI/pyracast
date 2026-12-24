@@ -6,27 +6,27 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 - Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; one failure never stops
   others. Phases record failure codes, never provider messages. A cycle asks each shared question
-  once and again after reconciliation writes or fails; forward updates ask again under their lock and
-  workers before starting.
+  once and again after reconciliation writes; forward updates and workers ask again before starting.
 - During a restore hold, no phase runs; only sign-in/reset codes and invitations requested since
   the restore publish ([backups](host-supervision-and-alerting.md#backups)). Unreadable holds
   publish nothing.
 - Work for full queues waits in PostgreSQL. Heartbeats renew after broker answers, so
   the watchdog restarts the dispatcher during outages.
-- On `method`, `collect_morning_weather` precedes morning jobs; private workers may claim a due
-  opportunity first, yielding without spending attempts. `morning_opportunity_open` protects live work
+- On `method`, `collect_morning_weather` precedes the forecasts of its rank.
+  `morning_opportunity_open` protects live work
   across background selection, market reservations and claims. Outside live priority, reconciliation
   prunes old sealed or superseded checks. Subordinate `shadow` jobs dispatch at most one per cycle on
   the same actor (ordinary before internal), yielding to morning windows, `live_work_open` and running
   shadow leases, and expire at local midnight.
-- Market dispatch runs live work, then directory updates, past readings and past plans; local
-  checks continue during cooldowns and full queues. `refresh_market_directory` fetches one list
+- Market dispatch runs live work, then outside mornings directory updates, past readings and past
+  plans; local checks continue during cooldowns and full queues. `refresh_market_directory` fetches one list
   per source, keeping its lease if requesters leave.
 - Dispatch publishes pending weather first, then expires claim batches. Unarmed calls refund the
   original month; armed calls keep charges. Point feeds consume each outcome once.
 - Plants whose mail reaches somebody go first, then plants a customer can open, then the rest
   (`src/pyracast/regions/customer_order.py`), in the morning and in every background group; rotation stays
-  inside a rank. A queued morning message first runs a ready slot of a better rank (`morning_turns.py`).
+  inside a rank. Morning weather checks and forecasts share one order: a message runs the first that
+  can run, and is not sent again while it is queued (`morning_turns.py`).
 - Background loads yield to mornings and live work and run side by side on three resources
   (`src/pyracast/method_forecasts/background_admission.py`): weather points up to `WEATHER_POINTS` and the
   account's processing slots, one market request a cycle, and one computation (imports, past-day
@@ -39,9 +39,9 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   day-ahead issues, direct before training-only, newest first). Replays commit
   under `lock_plant_for_forecast`, dropping stale work without spending attempts.
 - [Earlier weather](weather-extensions.md) runs after all ordinary weather. Workers recheck priority at
-  claim, reservation and send; new priority cancels unsent calls and refunds debits.
-- `PRODUCTION_IMPORT` leads its rank's computations, but for an unapproved plant follows them for up to
-  an hour. Reading and writing claim separately; completion requests preparation once.
+  claim, reservation and send, keeping a "no" for up to five seconds; new priority cancels unsent calls.
+- `PRODUCTION_IMPORT` leads all computations, but for an unapproved plant follows them for up to an
+  hour. Reading and writing claim separately; completion requests preparation once.
 - Cancelling a claim fences its worker until lease end. An upload expires 24 hours after it came or was
   confirmed, 30 days after where it waits for its plant's approval, until which no worker takes it;
   terminal jobs clear uploads and keep refused rows.

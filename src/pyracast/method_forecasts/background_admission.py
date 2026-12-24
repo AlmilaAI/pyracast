@@ -70,9 +70,8 @@ RESOURCES = {
 }
 # The background service in deploy/compose.yaml has one thread for each of these places.
 WEATHER_POINTS = 4
-# The host has two processors; live work keeps the other one.
+# The host's two processors are one core: two loads side by side do 1.28 times the work of one.
 COMPUTATIONS = 1
-
 
 type QuietCheck = Callable[[datetime], bool]
 
@@ -200,10 +199,7 @@ def _in_flight(now: datetime, kind: BackgroundKind) -> QuerySet[Any]:
             )
         case BackgroundKind.FORECAST_UPDATE:
             return forecast_updates_in_flight(now, ForecastUpdateLane.BACKGROUND)
-        case BackgroundKind.PAST_DAY:
-            return RetrospectiveUnit.objects.filter(
-                holding(UnitStatus.RUNNING, now) | recently_dispatched
-            )
+    return RetrospectiveUnit.objects.filter(holding(UnitStatus.RUNNING, now) | recently_dispatched)
 
 
 def _places(resource: Resource) -> int:
@@ -217,9 +213,9 @@ def _places(resource: Resource) -> int:
     return COMPUTATIONS if resource == Resource.COMPUTATION else 1
 
 
-def place_free(
+def free_places(
     now: datetime, resource: Resource, *, exclude: tuple[BackgroundKind, int] | None = None
-) -> bool:
+) -> int:
     active = {
         kind: _in_flight(now, kind) for kind, needed in RESOURCES.items() if needed == resource
     }
@@ -228,7 +224,7 @@ def place_free(
         active[kind] = active[kind].exclude(pk=identifier)
     places = _places(resource)
     probes = [rows.order_by().values(hit=Value(1))[:places] for rows in active.values()]
-    return len(probes[0].union(*probes[1:], all=True)) < places
+    return places - min(places, len(probes[0].union(*probes[1:], all=True)))
 
 
 def may_start(
@@ -239,7 +235,7 @@ def may_start(
     admission: CycleAdmission | None = None,
 ) -> bool:
     live = live_priority if admission is None else admission.live_priority
-    return place_free(now, resource, exclude=exclude) and not live(
+    return free_places(now, resource, exclude=exclude) > 0 and not live(
         now, market=resource == Resource.MARKET
     )
 

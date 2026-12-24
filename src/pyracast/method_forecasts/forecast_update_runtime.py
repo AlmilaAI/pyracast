@@ -9,6 +9,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from django.db import OperationalError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
@@ -81,15 +82,10 @@ def exhaust(row: ForecastUpdateState, cause: str, now: datetime) -> None:
 
 
 def _claim_state(
-    state_id: int, *, bypass_admission: bool = False
+    state_id: int, lane: ForecastUpdateLane | None = None, *, bypass_admission: bool = False
 ) -> tuple[ForecastUpdateState, UUID, Plant] | None:
     with transaction.atomic():
-        if (
-            not bypass_admission
-            and ForecastUpdateState.objects.filter(
-                pk=state_id, lane=ForecastUpdateLane.BACKGROUND
-            ).exists()
-        ):
+        if lane == ForecastUpdateLane.BACKGROUND and not bypass_admission:
             lock_admission()
         now = timezone.now()
         row = (
@@ -97,6 +93,7 @@ def _claim_state(
             .select_related("plant__region__tenant", "plant__current_configuration")
             .filter(
                 eligible_update_plant("plant__"),
+                Q() if lane is None else Q(lane=lane),
                 pk=state_id,
             )
             .first()
@@ -630,12 +627,15 @@ def _recalculate(
     return recalculated
 
 
-def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) -> None:
+def deliver_forecast_update(
+    state_id: int, lane: ForecastUpdateLane | None = None, *, bypass_admission: bool = False
+) -> None:
+    """`lane` is the one the actor serves; a state that moved to the other is left to that actor."""
     started = time.monotonic()
     claimed = claim_unless_contended(
         "forecast_update",
         state_id,
-        lambda: _claim_state(state_id, bypass_admission=bypass_admission),
+        lambda: _claim_state(state_id, lane, bypass_admission=bypass_admission),
     )
     if claimed is None:
         return

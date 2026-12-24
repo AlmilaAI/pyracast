@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -7,11 +7,12 @@ import pytest
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend
 from pyracast.metering.models import MeterCollection, MeterPeriod, MeterRequirement
-from pyracast.method_forecasts import background_admission
-from pyracast.method_forecasts.background_admission import Resource, place_free
+from pyracast.method_forecasts import background_admission, retrospective_throttle
+from pyracast.method_forecasts.background_admission import Resource, free_places
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveUnit
 from pyracast.method_forecasts.weather_feeds import PointFields, new_feed
 from pyracast.openmeteo.access import Mode
+from pyracast.orchestration import background
 from pyracast.orchestration.background import BackgroundRefill
 from pyracast.orchestration.dispatcher import _background_actors
 from tests.support.concurrency import behind_open_transaction
@@ -133,7 +134,7 @@ def test_places_of_a_dead_worker_open_again(
 ) -> None:
     lost = silent_points(weather, 2)
     assert published(weather) == lost
-    assert not place_free(weather.clock.now, Resource.WEATHER)
+    assert not free_places(weather.clock.now, Resource.WEATHER)
 
     weather.clock.advance(DISPATCH_RESERVATION + SECOND)
     assert published(weather) == lost
@@ -160,9 +161,9 @@ def test_a_computation_whose_worker_died_frees_the_processor_at_the_end_of_its_l
         status="running", lease_token=uuid4(), lease_expires_at=AFTER_TARGET + LEASE
     )
 
-    assert not place_free(AFTER_TARGET, Resource.COMPUTATION)
-    assert place_free(AFTER_TARGET, Resource.WEATHER)
-    assert place_free(AFTER_TARGET + LEASE + SECOND, Resource.COMPUTATION)
+    assert not free_places(AFTER_TARGET, Resource.COMPUTATION)
+    assert free_places(AFTER_TARGET, Resource.WEATHER)
+    assert free_places(AFTER_TARGET + LEASE + SECOND, Resource.COMPUTATION)
 
 
 def test_every_point_is_served_within_a_day_beside_customers_that_go_first(
@@ -185,3 +186,72 @@ def test_every_point_is_served_within_a_day_beside_customers_that_go_first(
 
     assert set(finished[:3]) == set(customers)
     assert set(finished) == set(slices)
+
+
+def test_a_round_starts_no_more_units_than_places_were_free(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    weather.places(PLACES)
+    ended_at_once: list[Resource] = []
+
+    def dispatch(resource: Resource, *_: object, **__: object) -> bool:
+        ended_at_once.append(resource)
+        return True
+
+    monkeypatch.setattr(background, "_dispatch_unit", dispatch)
+    actors = _background_actors(weather.actors)
+
+    assert background._fill(Resource.MARKET, actors, now=weather.clock.now) == 1
+    # The seeded account processes two requests at a time.
+    assert background._fill(Resource.WEATHER, actors, now=weather.clock.now) == 2
+    assert ended_at_once == [Resource.MARKET, Resource.WEATHER, Resource.WEATHER]
+
+
+def test_only_the_absence_of_live_work_is_remembered_between_weather_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers = [False, True, True, False]
+    monkeypatch.setattr(
+        retrospective_throttle, "live_work_open", lambda _now, *, market: answers.pop(0)
+    )
+    quiet = datetime(2026, 11, 10, 12, tzinfo=UTC)
+
+    asked = [
+        retrospective_throttle.live_priority_beside_requests(quiet + timedelta(seconds=second))
+        for second in (0, 4, 5, 6, 7, 8)
+    ]
+
+    assert asked == [False, False, True, True, False, False]
+    assert answers == []
+    morning = quiet.replace(hour=5, minute=30)
+    monkeypatch.setattr(retrospective_throttle._Quiet, "since", morning - SECOND)
+    assert retrospective_throttle.live_priority_beside_requests(morning)
+
+
+@pytest.mark.parametrize("resource", Resource)
+def test_no_background_unit_starts_in_a_morning_window(resource: Resource) -> None:
+    morning = datetime(2026, 11, 10, 5, 30, tzinfo=UTC)
+
+    assert not background_admission.may_start(morning, resource)
+    assert background_admission.may_start(morning.replace(hour=12), resource)
+
+
+def test_a_refill_that_fails_rests_until_the_next_cycle(
+    weather: WeatherScenario,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    waiting = silent_points(weather, 2)
+    refill = BackgroundRefill(_background_actors(weather.actors))
+
+    def broken(*_: object) -> int:
+        raise ValueError
+
+    with monkeypatch.context() as failing:
+        failing.setattr(background, "free_places", broken)
+        refill()
+    refill()
+
+    assert pyracast_logs.text.count("background_refill_failed resource=weather") == 1
+    assert weather.messages() == []
+    assert published(weather) == waiting

@@ -224,7 +224,9 @@ def _apply_target(
             row.lease_token = row.lease_expires_at = row.dispatched_at = None
             row.last_error = item.reason.value
             row.settled_at = now
-    row.lane = item.lane
+    if row.lane != item.lane:
+        row.lane = item.lane
+        row.dispatched_at = None
     row.priority_band = item.priority_band
     row.focus_date = item.focus_date
     row.directly_covered = item.directly_covered

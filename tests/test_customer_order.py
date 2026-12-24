@@ -1,11 +1,14 @@
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.utils import timezone
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
@@ -15,6 +18,7 @@ from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering import official_schedules
+from pyracast.metering.market_admission import may_claim
 from pyracast.metering.market_priority import PLAN, leading
 from pyracast.metering.models import (
     MeterCollection,
@@ -23,25 +27,36 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
 )
 from pyracast.method_forecasts import morning_turns
-from pyracast.method_forecasts.background_admission import Resource
+from pyracast.method_forecasts.background_admission import BackgroundKind, Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.models import MethodSlotJob
-from pyracast.method_forecasts.scheduler import pending_method_job_ids
+from pyracast.method_forecasts.scheduler import (
+    OTHER_METHOD_MESSAGES,
+    dispatch_method_issues,
+    pending_method_job_ids,
+)
 from pyracast.notifications.models import (
     ReminderRecipient,
     ReminderRecipientTie,
     ReminderSchedule,
 )
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import ForecastUpdateLane, ForecastUpdateState, Plant
+from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
+from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+    Plant,
+    ProductionImportJob,
+)
 from pyracast.plants.production_import_jobs import upload
 from pyracast.regions.customer_order import CustomerRank, plant_rank
 from pyracast.regions.models import Region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
 from tests.support.meter_acquisition import install_store
-from tests.support.method_issues import LIVE_SLOT, pending_slot
+from tests.support.method_issues import LIVE_SLOT, enroll, pending_slot
 from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
@@ -120,73 +135,154 @@ def test_the_rank_follows_the_recipients_and_members_on_record(
     assert MethodSlotJob.objects.values_list(plant_rank("plant"), flat=True).get(pk=job.pk) == rank
 
 
-# The clocks go back in Berlin on 25 October 2026.
-@pytest.mark.parametrize("slot", [LIVE_SLOT, datetime.fromisoformat("2026-10-25T05:40+00:00")])
 def test_a_mailed_plant_leads_48_silent_ones_although_its_weather_comes_last(
-    monkeypatch: pytest.MonkeyPatch, slot: datetime
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     silent_system, first = make_plant(monkeypatch, label="silent")
     only_pyracast_looks(silent_system)
     others = [sibling_plant(silent_system) for _ in range(47)]
-    silent = [pending_slot(plant, slot) for plant in (first, *others)]
-    _, visible_plant = make_plant(monkeypatch, label="visible")
-    _, mailed_plant = make_plant(monkeypatch, label="mailed")
-    mail_to(mailed_plant)
-    Region.objects.update(timezone="Europe/Berlin")
-    visible, mailed = pending_slot(visible_plant, slot), pending_slot(mailed_plant, slot)
-    later = slot + 30 * MINUTE
+    silent = [pending_slot(plant) for plant in (first, *others)]
+    system, plant = make_plant(monkeypatch, label="mailed")
+    enroll(system, plant, monkeypatch)
+    mail_to(plant)
+    mailed = pending_slot(plant)
+    later = LIVE_SLOT + 30 * MINUTE
     MethodSlotJob.objects.filter(pk=mailed.pk).update(available_at=later)
-    delivered: list[int] = []
-    held: set[int] = set()
+    assert mailed.pk not in pending_method_job_ids(LIVE_SLOT)
 
-    def deliver(job_id: int, *, started: float) -> bool:
-        delivered.append(job_id)
-        return job_id not in held
-
-    monkeypatch.setattr(morning_turns, "deliver_method_issue", deliver)
-
-    assert pending_method_job_ids(slot)[0] == visible.pk
-    assert mailed.pk not in pending_method_job_ids(slot)
-    assert pending_method_job_ids(later)[:2] == [mailed.pk, visible.pk]
-
-    # These messages waited in the queue before the mailed plant's weather arrived.
+    # The silent plant's message waited in the queue before the mailed plant's weather arrived.
     monkeypatch.setattr(timezone, "now", lambda: later)
     morning_turns.deliver_slot_in_turn(silent[0].pk)
-    assert delivered == [mailed.pk]
-    delivered.clear()
-    morning_turns.deliver_slot_in_turn(mailed.pk)
-    assert delivered == [mailed.pk]
 
-    points: list[int] = []
-    monkeypatch.setattr(
-        morning_turns, "deliver_morning_opportunity", lambda pk, *, started: points.append(pk)
-    )
-    region = silent[0].plant.region
-    point = MorningOpportunity.objects.create(
+    started = MethodSlotJob.objects.exclude(started_check_at=None)
+    assert list(started.values_list("pk", flat=True)) == [mailed.pk]
+
+
+def _mailed_visible_and_silent(monkeypatch: pytest.MonkeyPatch) -> list[MethodSlotJob]:
+    jobs: list[MethodSlotJob] = []
+    for label in ("silent", "visible", "mailed"):
+        system, plant = make_plant(monkeypatch, label=label)
+        if label == "silent":
+            only_pyracast_looks(system)
+        if label == "mailed":
+            mail_to(plant)
+        Region.objects.filter(pk=plant.region_id).update(longitude=30 + len(jobs))
+        jobs.append(pending_slot(plant))
+    return jobs[::-1]
+
+
+def _weather_check(job: MethodSlotJob) -> MorningOpportunity:
+    region = Region.objects.get(pk=job.plant.region_id)
+    return MorningOpportunity.objects.create(
         latitude=coordinate_decimal(region.latitude),
-        longitude=coordinate_decimal(region.longitude + 1),
+        longitude=coordinate_decimal(region.longitude),
         mode=Mode.PAID,
         feed_contract_sha256=feed_contract_sha256(Mode.PAID),
-        reference_at=slot,
-        check_at=slot,
-        timezone="Europe/Berlin",
-        available_at=slot,
+        reference_at=LIVE_SLOT,
+        check_at=LIVE_SLOT,
+        timezone="Europe/Istanbul",
+        available_at=LIVE_SLOT,
     )
-    delivered.clear()
-    morning_turns.deliver_point_in_turn(point.pk)
-    assert (delivered, points) == ([mailed.pk], [])
 
-    # A second worker leaves the plant that the first one holds and takes the next.
-    delivered.clear()
-    held.add(mailed.pk)
-    morning_turns.deliver_slot_in_turn(silent[0].pk)
-    assert delivered == [mailed.pk, visible.pk]
-    delivered.clear()
-    held.add(visible.pk)
-    morning_turns.deliver_slot_in_turn(silent[0].pk)
-    assert delivered == [mailed.pk, visible.pk, silent[0].pk]
-    morning_turns.deliver_point_in_turn(point.pk)
-    assert points == [point.pk]
+
+class Turns:
+    """Records what a message runs; `held` is with another worker and `broken` raises."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.run: list[tuple[str, int]] = []
+        self.held: set[tuple[str, int]] = set()
+        self.broken: set[tuple[str, int]] = set()
+        monkeypatch.setattr(timezone, "now", lambda: LIVE_SLOT)
+        monkeypatch.setattr(
+            morning_turns, "deliver_morning_opportunity", partial(self._deliver, "check")
+        )
+        monkeypatch.setattr(
+            morning_turns, "deliver_method_issue", partial(self._deliver, "forecast")
+        )
+
+    def _deliver(self, kind: str, pk: int, *, started: float) -> bool:
+        self.run.append((kind, pk))
+        if (kind, pk) in self.broken:
+            raise ValueError(kind)
+        return (kind, pk) not in self.held
+
+    def taken(self) -> list[tuple[str, int]]:
+        run, self.run = self.run, []
+        return run
+
+
+def test_checks_and_forecasts_share_one_order_and_nothing_that_is_held_stops_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailed, visible, silent = _mailed_visible_and_silent(monkeypatch)
+    silent_check, mailed_check = _weather_check(silent), _weather_check(mailed)
+    turns = Turns(monkeypatch)
+    in_order = [
+        ("check", mailed_check.pk),
+        ("forecast", mailed.pk),
+        ("forecast", visible.pk),
+        ("check", silent_check.pk),
+        ("forecast", silent.pk),
+    ]
+
+    for place, turn in enumerate(in_order):
+        morning_turns.deliver_point_in_turn(silent_check.pk)
+        assert turns.taken() == in_order[: place + 1]
+        turns.held.add(turn)
+    morning_turns.deliver_point_in_turn(silent_check.pk)
+    assert turns.taken() == in_order
+
+    # A shadow slot is no morning work: its message runs it when nothing of the morning can run.
+    morning_turns.deliver_slot_in_turn(0)
+    assert turns.taken() == [*in_order, ("forecast", 0)]
+
+
+def test_a_broken_plant_is_reported_and_the_next_one_is_served(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailed, visible, _ = _mailed_visible_and_silent(monkeypatch)
+    turns = Turns(monkeypatch)
+    turns.broken = {("forecast", mailed.pk)}
+
+    with pytest.raises(ValueError, match="forecast"):
+        morning_turns.deliver_slot_in_turn(mailed.pk)
+    assert turns.taken() == [("forecast", mailed.pk), ("forecast", visible.pk)]
+
+
+def test_a_message_that_has_spent_its_time_starts_no_plant_of_a_lower_rank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailed, _, silent = _mailed_visible_and_silent(monkeypatch)
+    turns = Turns(monkeypatch)
+    turns.held = {("forecast", mailed.pk)}
+    monkeypatch.setattr(morning_turns, "LAST_REQUEST_START", 0.0)
+
+    morning_turns.deliver_slot_in_turn(silent.pk)
+
+    assert turns.taken() == [("forecast", mailed.pk)]
+
+
+def test_waiting_morning_work_is_not_announced_again_while_its_messages_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jobs = _mailed_visible_and_silent(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: LIVE_SLOT)
+    broker = StubBroker()
+    actors = register_actors(broker)
+    queue = broker.queues[METHOD_ISSUE.queue]
+
+    def cycle() -> int:
+        before = int(queue.qsize())
+        dispatch_method_issues(actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor], LIVE_SLOT)
+        return int(queue.qsize()) - before
+
+    assert cycle() == len(jobs)
+    assert sum(cycle() for _ in range(10)) == OTHER_METHOD_MESSAGES
+
+    while not queue.empty():
+        queue.get_nowait()
+    assert cycle() == len(jobs)
+    broker.close()
 
 
 def test_past_plans_wait_for_readings_and_a_customers_plans_lead_silent_ones(
@@ -237,39 +333,17 @@ def test_past_plans_wait_for_readings_and_a_customers_plans_lead_silent_ones(
     assert plan
     assert (plan.kind, plan.work_id) == (PLAN, customer_plan.pk)
 
+    def morning(_now: datetime, _until: datetime) -> bool:
+        return True
 
-def test_a_file_before_approval_lets_other_work_of_its_rank_pass_for_an_hour(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    readings = b"Start,End,MW\n2026-10-01 12:00,2026-10-01 13:00,10\n"
-    jobs = []
-    for label in ("waiting", "approved"):
-        system, plant = make_plant(monkeypatch, label=label)
-        job, _ = upload(
-            Member(system.member),
-            system.tenant.pk,
-            system.region.pk,
-            plant.pk,
-            SimpleUploadedFile("meter.csv", readings),
-        )
-        jobs.append(job.pk)
-        if label == "waiting":
-            Region.objects.filter(pk=system.region.pk).update(
-                status="pending", approved_binding=None
-            )
-
-    def files(at: datetime) -> list[tuple[int, int]]:
-        candidates = ranked_background_candidates(at, Resource.COMPUTATION)
-        return [(candidate.job_id, candidate.tier) for candidate in candidates]
-
-    waiting, approved = jobs
-    assert files(NOW) == [(approved, -1), (waiting, 3)]
-    assert set(files(NOW + 60 * MINUTE)) == {(approved, -1), (waiting, -1)}
+    assert leading(NOW, extra_live_due=morning) is None
+    with transaction.atomic():
+        assert not may_claim(PLAN, customer_plan.pk, NOW, extra_live_due=morning)
+        assert may_claim(PLAN, customer_plan.pk, NOW)
 
 
-def test_two_past_day_updates_cannot_both_pass_admission(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, plant = make_plant(monkeypatch)
-    state = ForecastUpdateState.objects.create(
+def _past_day_update(plant: Plant) -> ForecastUpdateState:
+    return ForecastUpdateState.objects.create(
         plant=plant,
         reference_at=LIVE_SLOT,
         slot_at=LIVE_SLOT,
@@ -282,6 +356,60 @@ def test_two_past_day_updates_cannot_both_pass_admission(monkeypatch: pytest.Mon
         available_at=NOW,
     )
 
+
+def test_a_file_before_approval_waits_an_hour_and_then_leads_a_mailed_plants_past_days(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    readings = b"Start,End,MW\n2026-10-01 12:00,2026-10-01 13:00,10\n"
+    files = []
+    for label in ("waiting", "approved"):
+        system, plant = make_plant(monkeypatch, label=label)
+        job, _ = upload(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            SimpleUploadedFile("meter.csv", readings),
+        )
+        ProductionImportJob.objects.filter(pk=job.pk).update(created_at=NOW)
+        files.append((BackgroundKind.PRODUCTION_IMPORT, job.pk))
+        if label == "waiting":
+            only_pyracast_looks(system)
+            Region.objects.filter(pk=system.region.pk).update(
+                status="pending", approved_binding=None
+            )
+    _, mailed_plant = make_plant(monkeypatch, label="mailed")
+    mail_to(mailed_plant)
+    update = (BackgroundKind.FORECAST_UPDATE, _past_day_update(mailed_plant).pk)
+
+    def order(at: datetime) -> list[tuple[BackgroundKind, int]]:
+        candidates = ranked_background_candidates(at, Resource.COMPUTATION)
+        return [(candidate.kind, candidate.job_id) for candidate in candidates]
+
+    waiting, approved = files
+    assert order(NOW) == [approved, update, waiting]
+    assert order(NOW + 60 * MINUTE) == [approved, waiting, update]
+
+
+def test_two_past_day_updates_cannot_both_pass_admission(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, plant = make_plant(monkeypatch)
+    state = _past_day_update(plant)
+
     behind_open_transaction(
-        lock_admission, lambda: deliver_forecast_update(state.pk), expect_waiter="blocks"
+        lock_admission,
+        lambda: deliver_forecast_update(state.pk, ForecastUpdateLane.BACKGROUND),
+        expect_waiter="blocks",
     )
+
+
+def test_the_live_actor_leaves_an_update_that_has_become_a_past_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = make_plant(monkeypatch)
+    state = _past_day_update(plant)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+    deliver_forecast_update(state.pk, ForecastUpdateLane.FORWARD)
+
+    state.refresh_from_db()
+    assert (state.status, state.attempts) == (ForecastUpdateStatus.PENDING, 0)

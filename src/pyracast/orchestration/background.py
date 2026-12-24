@@ -16,8 +16,8 @@ from pyracast.method_forecasts.background_admission import (
     CycleAdmission,
     Resource,
     forecast_updates_in_flight,
+    free_places,
     may_start,
-    place_free,
     ready_forecast_updates,
 )
 from pyracast.method_forecasts.background_candidates import (
@@ -104,8 +104,11 @@ def _fill(
     now: datetime | None = None,
     admission: CycleAdmission | None = None,
 ) -> int:
+    """One attempt for each place that is free now: a unit that ends meanwhile adds none."""
     published = 0
-    while _dispatch_unit(resource, actors, now=now, admission=admission):
+    for _ in range(free_places(timezone.now() if now is None else now, resource)):
+        if not _dispatch_unit(resource, actors, now=now, admission=admission):
+            break
         published += 1
     return published
 
@@ -146,7 +149,9 @@ class BackgroundRefill:
     def __call__(self) -> None:
         for resource in tuple(self._supplied):
             try:
-                resting = place_free(timezone.now(), resource) and not _fill(resource, self._actors)
+                resting = free_places(timezone.now(), resource) > 0 and not _fill(
+                    resource, self._actors
+                )
             except Exception as error:
                 log_failure(logger, "background_refill_failed", error, resource=resource)
                 close_old_connections()

@@ -33,6 +33,7 @@ from pyracast.method_forecasts.retrospective_runtime import deliver_retrospectiv
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
+from pyracast.plants.models import ForecastUpdateLane
 from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.plants.publication import PUBLICATION
 from pyracast.plants.runtime import deliver_calibration
@@ -110,10 +111,16 @@ MORNING_WEATHER = JobKind("collect_morning_weather", "method", deliver_point_in_
 WEATHER_ACCESS = JobKind("check_weather_access", "method", deliver_access_probe, priority=10)
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_slot_in_turn, priority=10)
 FORECAST_UPDATE_FORWARD = JobKind(
-    "update_forecast_forward", "method", deliver_forecast_update, priority=20
+    "update_forecast_forward",
+    "method",
+    partial(deliver_forecast_update, lane=ForecastUpdateLane.FORWARD),
+    priority=20,
 )
 FORECAST_UPDATE = JobKind(
-    "update_forecast_background", BACKGROUND_QUEUE, deliver_forecast_update, priority=75
+    "update_forecast_background",
+    BACKGROUND_QUEUE,
+    partial(deliver_forecast_update, lane=ForecastUpdateLane.BACKGROUND),
+    priority=75,
 )
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit", BACKGROUND_QUEUE, deliver_retrospective_unit, priority=80
