@@ -364,7 +364,8 @@ def deliver_morning_opportunity(
     monotonic: Callable[[], float] = time.monotonic,
     wait: Callable[[float], None] = time.sleep,
     started: float | None = None,
-) -> None:
+) -> bool:
+    """Whether this call collected the weather of the check."""
     began = monotonic() if started is None else started
 
     def elapsed() -> float:
@@ -372,13 +373,14 @@ def deliver_morning_opportunity(
 
     row = _execute(opportunity_id, None, elapsed, wait)
     if row is None or row.status != Status.SEALED:
-        return
+        return row is not None
     # A reply can cross a check while the worker still has time for the next gates.
     after = following(row)
     if after and after <= timezone.now() and elapsed() < LAST_REQUEST_START:
         due = same_morning(row).filter(check_at=after, status=Status.PENDING).first()
         if due:
             _execute(due.pk, None, elapsed, wait)
+    return True
 
 
 def ensure_sealed_opportunity(
