@@ -25,9 +25,10 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, submit_region
-from tests.support.domain import NOW, System, make_system, plant_today, with_provider_site
+from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.notifications import member_set
 from tests.support.production_files import enter_observations
+from tests.support.provider_rows import with_provider_rows
 from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -153,7 +154,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
 
 @pytest.mark.parametrize("identity", ["viewer", "outsider", "platform", "demoted", "inactive"])
 def test_application_mutations_require_current_workspace_administrator(identity: str) -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     plant = operations.create_plant(
         Member(system.member),
         system.tenant.pk,

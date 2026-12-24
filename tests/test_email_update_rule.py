@@ -130,7 +130,7 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
         latitude=38,
         longitude=34,
     )
-    approve_region(system.admin, system.region.pk, None, moved, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, moved, verified_market_code=False)
     system.region.refresh_from_db()
     plant.refresh_from_db()
     facts.refresh_from_db()

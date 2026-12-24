@@ -15,10 +15,8 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.models import OutboundMail, OutboundMailKind, OutboundMailStatus, Tenant
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError
-from pyracast.connections.models import SiteBinding
 from pyracast.epias import TIMEZONE
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import (
     MorningOpportunity,
@@ -92,7 +90,6 @@ from pyracast.openmeteo.access import Mode
 from pyracast.orchestration import delivery_health as health_module
 from pyracast.orchestration import reconcile
 from pyracast.orchestration.delivery_health import (
-    ACCOUNT,
     CHECKS,
     TABLES,
     Window,
@@ -111,15 +108,15 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
-from tests.support.delivery_health import dispatched, recent_forecast, weather_issue
-from tests.support.domain import System, make_system, provider_key, with_provider_site
+from tests.support.delivery_health import dispatched, weather_issue
+from tests.support.domain import System, make_system
 from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.hosted_weather import seed_hosted_run
 from tests.support.meter_periods import seed_activation
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.notifications import store
 from tests.support.official_schedule import automatic_mapping
-from tests.support.plant_operations import make_plant, make_provider_plant
+from tests.support.plant_operations import make_plant
 from tests.support.retrospective import held_issue
 
 QUIET_AT = datetime(2026, 11, 10, 10, 0, tzinfo=UTC)
@@ -156,7 +153,6 @@ def _seed_idle_plant(at: datetime, monkeypatch: pytest.MonkeyPatch) -> System:
     for _, operation in phases(actors, at):
         operation()
     broker.close()
-    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     NotificationDelivery.objects.update(status="sent", lease_token=None, lease_expires_at=None)
     return system
 
@@ -267,9 +263,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert LIVE_WORK_LOOKAHEAD == LEASE
-    system, plant = make_provider_plant(monkeypatch)
-    recent_forecast(system, at=QUIET_AT)
-    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
+    system, plant = make_plant(monkeypatch)
     at = QUIET_AT
     lookahead = at + LIVE_WORK_LOOKAHEAD
 
@@ -314,19 +308,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     assert live_work_open(at) is True
     MorningOpportunity.objects.filter(pk=opp.pk).update(status=MorningOpportunityStatus.SUPERSEDED)
 
-    # 3. CollectionJob (FORECASTS) holding running and ready at lookahead.
-    cj = CollectionJob.objects.create(
-        binding=system.binding,
-        endpoint=CollectionEndpoint.FORECASTS,
-        scheduled_for=at,
-        target_date=at.date() + DAY,
-        available_at=lookahead,
-        status=CollectionJobStatus.PENDING,
-    )
-    assert live_work_open(at) is True
-    cj.delete()
-
-    # 4. MeterRequirement holding running vs pending when period_store.store is None.
+    # 3. MeterRequirement holding running vs pending when period_store.store is None.
     collection = MeterCollection.objects.create(
         source_kind=EpiasSourceKind.REALTIME_GENERATION,
         eic="40X000000000001R",
@@ -356,7 +338,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     assert live_work_open(at) is True
     req.delete()
 
-    # 5. Foreground vs background EpiasCollectionJob projection.
+    # 4. Foreground vs background EpiasCollectionJob projection.
     conn = EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=701,
@@ -420,7 +402,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     bg_job.delete()
     fg_job.delete()
 
-    # 6. OfficialRequest, ScheduleDiscoveryJob, OfficialScheduleJob + MarketAccount pause gate.
+    # 5. OfficialRequest, ScheduleDiscoveryJob, OfficialScheduleJob + MarketAccount pause gate.
     official_req = OfficialRequest.objects.create(
         product="plant_list",
         purpose="catalogue",
@@ -457,8 +439,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     disc.delete()
     MarketAccount.objects.filter(pk=1).update(provider_pause_until=None)
 
-    system_plan, plant_plan = make_provider_plant(monkeypatch, label="official")
-    CollectionJob.objects.filter(binding=system_plan.binding).update(status="succeeded")
+    system_plan, plant_plan = make_plant(monkeypatch, label="official")
     mapping = automatic_mapping(system_plan, plant_plan, at.date() - 5 * DAY, at - DAY)
     plan_job = OfficialScheduleJob.objects.create(
         mapping=mapping,
@@ -717,7 +698,7 @@ def test_quiet_cycle_evaluates_live_work_once_and_flips_on_update_window_boundar
     assert boundary_stmts == []
 
 
-@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+@override_settings(PYRACAST_OPENMETEO_API_KEY="test-only-WEATHER")
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_a_cycle_asks_about_live_work_once_however_many_weather_points_it_visits(
     monkeypatch: pytest.MonkeyPatch,
@@ -765,7 +746,7 @@ def test_a_cycle_asks_about_live_work_once_however_many_weather_points_it_visits
     assert searches == [at, at + 10 * MINUTE]
 
 
-@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+@override_settings(PYRACAST_OPENMETEO_API_KEY="test-only-WEATHER")
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
     monkeypatch: pytest.MonkeyPatch,
@@ -782,7 +763,6 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
 
     # Case 1: reconcile_completed_meter_jobs recovery invalidates CycleAdmission.
     system1, plant1 = make_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     collection = MeterCollection.objects.create(
         source_kind=EpiasSourceKind.REALTIME_GENERATION,
         eic="40X000000000091R",
@@ -909,7 +889,6 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
     assert plant_ok.current_configuration is not None
     _, plant_bad = neutral_plant(monkeypatch, label="facts-bad")
     monkeypatch.setattr(timezone, "now", lambda: at)
-    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     Region.objects.filter(pk=plant_bad.region_id).update(latitude=37.5, longitude=30.5)
     assert plant_bad.current_configuration is not None
     plant_bad.current_configuration.latitude = 37.5
@@ -1036,9 +1015,6 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     at = QUIET_AT
     monkeypatch.setattr(timezone, "now", lambda: at)
     system, plant = make_plant(monkeypatch)
-    system = with_provider_site(system)
-    # Keep the approval job settled so phase 3 (collection) creates today's due forecast job.
-    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     dispatched(at)
 
     collection = MeterCollection.objects.create(
@@ -1094,27 +1070,16 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
         return real_live(*args, **kwargs)
 
     monkeypatch.setattr(retrospective_throttle, "live_work_open", spy_live)
-    broker = StubBroker()
-    actors = register_actors(broker)
-    for _, operation in phases(actors, at):
-        assert not operation().error
-    queued = [Message.decode(raw).actor_name for raw in broker.queues[METERING.queue].queue]
-    assert METERING.actor not in queued
-    broker.close()
-    # Asked once with the market and once without it.
-    assert live_calls == 2
-
-    # Phase 1 (method) opening a MorningOpportunity at 06:25:00 blocks metering & reconcile in
+    # The method phase opening a MorningOpportunity at 06:25:00 blocks metering & reconcile in
     # the same cycle with the same two evaluations.
     at_catchup = datetime(2026, 11, 10, 6, 25, 0, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: at_catchup)
-    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     WeatherService.objects.update_or_create(
         mode=Mode.PAID, defaults={"unverified_opening_weight": 0.1}
     )
     with transaction.atomic():
         feed = ensure_weather_feed(40.0, 29.0, "Europe/Istanbul", at_catchup - DAY)
-    # Mark feed caught up so phase 8 (background) has no ready weather candidate; only metering
+    # Mark feed caught up so the background phase has no ready weather candidate; only metering
     # and reconcile evaluate admission, sharing two live_work_open calls across the cycle.
     feed.next_work_at = None
     feed.next_work_tier = None
@@ -1122,10 +1087,8 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     live_calls = 0
     broker2 = StubBroker()
     actors2 = register_actors(broker2)
-    with override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER")):
-        for name, operation in phases(actors2, at_catchup):
-            if name == "collection":
-                continue
+    with override_settings(PYRACAST_OPENMETEO_API_KEY="test-only-WEATHER"):
+        for _, operation in phases(actors2, at_catchup):
             assert not operation().error
     assert MorningOpportunity.objects.filter(
         check_at=datetime(2026, 11, 10, 6, 25, tzinfo=UTC)
@@ -1135,7 +1098,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     broker2.close()
     assert live_calls == 2
 
-    # Expired ProductionImportJob purged in phase 4 (retention) unblocks phase 7 (background). The
+    # Expired ProductionImportJob purged by retention unblocks the background phase. The
     # method phase stays out: the morning look it opens would be live work of its own.
     MorningOpportunity.objects.filter(status=MorningOpportunityStatus.PENDING).update(
         status=MorningOpportunityStatus.SUPERSEDED
@@ -1199,7 +1162,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     broker3 = StubBroker()
     actors3 = register_actors(broker3)
     for name, operation in phases(actors3, at):
-        if name in {"method", "collection"}:
+        if name == "method":
             continue
         assert not operation().error
     sent = [Message.decode(held) for held in broker3.queues[RETROSPECTIVE_UNIT.queue].queue]
@@ -1223,16 +1186,14 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     t_late = datetime(2026, 11, 10, 6, 5, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: t_late)
 
-    # Plant A (ordinary): enrolled, shared account with Plant B, weather_key_refused,
+    # Plant A (ordinary): enrolled, weather_key_refused,
     # morning_weather_late (3 mornings), weather_unreadable (both yesterday & today 05:55),
     # tomorrow_missing on today's morning, invalid recipient, and failed notification.
     sys_a, plant_a = neutral_plant(monkeypatch, label="par-a")
-    sys_a = with_provider_site(sys_a)
     facts_a = enroll(sys_a, plant_a, monkeypatch, at=t_late - 20 * DAY)
     monkeypatch.setattr(timezone, "now", lambda: t_late)
-    recent_forecast(sys_a, at=t_late)
 
-    # Plant B (ordinary): shares sys_a.account (tests per_account=True distinct counting!).
+    # Plant B (ordinary).
     region_b = Region.objects.create(
         tenant=sys_a.tenant,
         name="Site par-b",
@@ -1240,26 +1201,13 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         longitude=30.1,
         timezone="Europe/Istanbul",
     )
-    binding_b = SiteBinding.objects.create(
-        region=region_b,
-        provider_account=sys_a.account,
-        region_revision=1,
-        site_id="site-par-b",
-        capacity_kw=1,
-        latitude=region_b.latitude,
-        longitude=region_b.longitude,
-        timezone=region_b.timezone,
-        validated_at=t_late,
-        validated_credential_revision=sys_a.account.credential_revision,
-    )
     Region.objects.filter(pk=region_b.pk).update(
         status="approved",
-        approved_binding=binding_b,
-        approved_revision=binding_b.region_revision,
+        approved_revision=1,
         approved_at=t_late,
     )
 
-    # Plant C (internal): shares sys_a.account (tests ordinary vs internal split on shared account).
+    # Plant C (internal).
     internal_tenant = Tenant.objects.create(name="Tenant par-c", is_internal=True)
     region_c = Region.objects.create(
         tenant=internal_tenant,
@@ -1268,33 +1216,11 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         longitude=30.2,
         timezone="Europe/Istanbul",
     )
-    binding_c = SiteBinding.objects.create(
-        region=region_c,
-        provider_account=sys_a.account,
-        region_revision=1,
-        site_id="site-par-c",
-        capacity_kw=1,
-        latitude=region_c.latitude,
-        longitude=region_c.longitude,
-        timezone=region_c.timezone,
-        validated_at=t_late,
-        validated_credential_revision=sys_a.account.credential_revision,
-    )
     Region.objects.filter(pk=region_c.pk).update(
         status="approved",
-        approved_binding=binding_c,
-        approved_revision=binding_c.region_revision,
+        approved_revision=1,
         approved_at=t_late,
     )
-
-    # Plant D (ordinary, no approved_binding): LEFT OUTER JOIN never drops bindingless rows.
-    sys_d = with_provider_site(make_system(approved=True, label="par-d"))
-    Region.objects.filter(pk=sys_d.region.pk).update(approved_binding=None)
-
-    # Block sys_a.account credentials & set cooldown (2 ordinary plants + 1 internal on 1 account).
-    sys_a.account.authentication_failed_revision = sys_a.account.credential_revision
-    sys_a.account.request_blocked_until = t_late + HOUR
-    sys_a.account.save(update_fields=("authentication_failed_revision", "request_blocked_until"))
 
     # Yesterday live paid issue for plant_a (enrolled; no issue for today's 05:40 reference yet ->
     # tomorrow_missing is 0 at 05:45/05:57 and 1 at 06:05!).
@@ -1357,7 +1283,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         provider_plant={"id": 955, "eic": "40X000000000055R"},
     )
 
-    # Collections, deliveries, mail (ordinary + internal).
+    # Deliveries, mail (ordinary + internal).
     sched_a = ReminderSchedule.objects.create(
         region=sys_a.region, enabled=True, effective_from=t_early - DAY
     )
@@ -1366,9 +1292,13 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     )
     store(sched_a, ["bad-a"])
     store(sched_b, ["valid@example.test"])
+    sched_c = ReminderSchedule.objects.create(
+        region=region_c, enabled=True, effective_from=t_early - DAY
+    )
+    store(sched_c, ["bad-c"])
     NotificationDelivery.objects.create(
         schedule=sched_a,
-        region_revision=sys_a.binding.region_revision,
+        region_revision=sys_a.region.revision,
         scheduled_for=t_early - HOUR,
         preparation_deadline=t_early - HOUR,
         available_at=t_early - HOUR,
@@ -1402,21 +1332,12 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         for item in CHECKS:
             if item.scope == "weather":
                 continue
-            ordinary_qs = listed(item, window)
-            if item.per_account:
-                expected_ord = ordinary_qs.values(f"{ACCOUNT}id").distinct().count()
-            else:
-                expected_ord = ordinary_qs.count()
-            assert counts[item.key] == expected_ord, (at, item.key)
+            assert counts[item.key] == listed(item, window).count(), (at, item.key)
             if item.scope not in platform_scopes:
                 internal_qs = TABLES[item.scope]().filter(
                     item.condition(window), health_module._internal(item.scope)
                 )
-                if item.per_account:
-                    expected_int = internal_qs.values(f"{ACCOUNT}id").distinct().count()
-                else:
-                    expected_int = internal_qs.count()
-                assert internal_counts[item.key] == expected_int, (at, f"internal_{item.key}")
+                assert internal_counts[item.key] == internal_qs.count(), (at, item.key)
 
     # Test with 1 invalid recipient, 2 invalid recipients, and 0 invalid recipients across
     # all three morning-boundary timestamps (05:45, 05:57, 06:05 UTC).
@@ -1427,19 +1348,13 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     store(sched_b, ["ok-b@example.test"])
     assert_parity(t_late, timedelta(minutes=15))
 
-    # Confirm the boundary timestamps actually distinguished tomorrow_missing & per_account!
+    # Confirm the boundary timestamps actually distinguished tomorrow_missing.
     assert health_module._counts(Window(t_early, timedelta(minutes=5)))[0]["tomorrow_missing"] == 0
     assert health_module._counts(Window(t_mid, timedelta(minutes=10)))[0]["tomorrow_missing"] == 0
     assert health_module._counts(Window(t_late, timedelta(minutes=15)))[0]["tomorrow_missing"] == 1
     assert (
-        health_module._counts(Window(t_late, timedelta(minutes=5)))[0][
-            "blocked_provider_credentials"
-        ]
-        == 1
-    )
-    assert (
         health_module._counts(Window(t_late, timedelta(minutes=5)))[1][
-            "blocked_provider_credentials"
+            "invalid_reminder_recipients"
         ]
         == 1
     )
@@ -1451,7 +1366,6 @@ def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
 ) -> None:
     at = QUIET_AT
     system, plant = make_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     assert plant.current_configuration is not None
     eic = "40X000000000001R"
     identity = {"id": 701, "eic": eic}
@@ -1645,7 +1559,6 @@ def test_sent_mail_cycle_at_1600_matches_statement_count_without_updates(
     for _, operation in phases(warm_actors, at_1600):
         assert not operation().error
     warm_broker.close()
-    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     MethodSlotJob.objects.update(
         status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
     )

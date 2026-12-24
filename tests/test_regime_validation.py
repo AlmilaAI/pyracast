@@ -1523,7 +1523,7 @@ def test_db_rejects_zero_seller_fee_with_null_currency() -> None:
     from psycopg.errors import CheckViolation
 
     from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
-    from tests.support.domain import NOW
+    from tests.support.domain import NOW, make_system
 
     system = make_system()
     plant = submitted_plant(system)
