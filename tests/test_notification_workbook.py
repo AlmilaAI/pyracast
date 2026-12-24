@@ -624,7 +624,7 @@ def test_the_report_title_keeps_literal_names_and_shows_plant_id_only_on_duplica
 def test_dst_quarter_intervals_render_92_and_100_rows_with_utc_offsets(
     day: date, quarters: int, expected_offsets: set[str]
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
 
     start, end = local_day_bounds(day, "Europe/Berlin")
     step = timedelta(minutes=15)
@@ -939,7 +939,7 @@ def test_quarter_workbook_and_days_handle_europe_berlin_dst_transitions(
     expected_quarters: int,
     expected_offsets: tuple[str, str],
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.notifications.presentation import present_report
 
     start, end = local_day_bounds(dst_day, "Europe/Berlin")

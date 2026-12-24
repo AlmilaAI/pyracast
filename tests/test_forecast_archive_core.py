@@ -11,11 +11,10 @@ from pyracast.accounts.authorization import Member
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.plants.forecast_archive import (
     ARCHIVE_SELECTION_POLICY,
-    forecast_cutoff,
     prepare_forecast_issuances,
     save_forecast_issuances,
 )
@@ -25,11 +24,12 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
 )
+from pyracast.solar import forecast_cutoff
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.domain import NOW
 from tests.support.historical_production_identity import record_identity
 from tests.support.invariants import stored_again
-from tests.support.plant_operations import make_plant, ready_run, snapshot_for
+from tests.support.plant_operations import make_provider_plant, ready_run, snapshot_for
 from tests.support.provisional_measurements import acquisition
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -47,7 +47,7 @@ def freeze(snapshot: ForecastSnapshot, plant: Plant) -> ForecastIssuance:
 def test_pre_daylight_acquisitions_are_stored_without_actuals_or_job_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     sources = [
         snapshot_for(system, DAY, collected_at=start - timedelta(hours=hours))
@@ -79,7 +79,7 @@ def test_pre_daylight_acquisitions_are_stored_without_actuals_or_job_target(
 def test_calibration_and_clipping_are_frozen_at_acquisition(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     run.created_at = run.completed_at = run.cutoff_at = NOW - timedelta(hours=2)
     run.save()
@@ -120,7 +120,7 @@ def test_calibration_and_clipping_are_frozen_at_acquisition(
 def test_new_acquisition_uses_identity_known_then_and_preserves_older_issuance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     configuration = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     connection = EpiasConnection.objects.create(
@@ -159,7 +159,7 @@ def test_new_acquisition_uses_identity_known_then_and_preserves_older_issuance(
 def test_covered_days_keep_native_boundaries_without_using_job_target(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     source = snapshot_for(system, DAY, collected_at=start - timedelta(hours=4))
     source.normalized_intervals = [
@@ -186,7 +186,7 @@ def test_covered_days_keep_native_boundaries_without_using_job_target(
 def test_saved_outage_keeps_timestamp_precision_and_archive_provenance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     recorded_at = NOW.replace(microsecond=123456)
     starts_at = (NOW - timedelta(minutes=1)).replace(microsecond=246810)
     monkeypatch.setattr(timezone, "now", lambda: recorded_at)
@@ -230,7 +230,7 @@ def test_saved_outage_keeps_timestamp_precision_and_archive_provenance(
 def test_acquisition_issue_and_publication_must_precede_daylight(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     cutoff = forecast_cutoff(DAY, system.binding)
     exact = snapshot_for(system, DAY, collected_at=cutoff)
     assert prepare_forecast_issuances(exact) == ()
@@ -261,7 +261,7 @@ def test_acquisition_issue_and_publication_must_precede_daylight(
 def test_preparation_excludes_missing_or_later_configuration_and_mixed_sources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = snapshot_for(system, DAY)
     prepared = prepare_forecast_issuances(source)
     assert len(prepared) == 1
@@ -312,7 +312,7 @@ def test_polar_cutoff_is_local_day_start(day: date, latitude: float, expected_ho
 def test_database_rejects_nonfinite_factors_and_invalid_source_lineage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = snapshot_for(system, DAY)
     item = prepare_forecast_issuances(source)[0]
     defaults = {
@@ -339,7 +339,7 @@ def test_database_rejects_nonfinite_factors_and_invalid_source_lineage(
 def test_database_requires_matching_calibration_and_pre_acquisition_activation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = snapshot_for(system, DAY)
     item = prepare_forecast_issuances(source)[0]
     run = ready_run(system, plant)
@@ -390,7 +390,7 @@ def test_database_requires_matching_calibration_and_pre_acquisition_activation(
 def test_expired_location_purge_removes_issuance_before_protected_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = snapshot_for(system, DAY)
     freeze(source, plant)
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -402,7 +402,7 @@ def test_expired_location_purge_removes_issuance_before_protected_history(
 def test_archive_issuance_writes_only_60_minute_payload_and_scenario(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = snapshot_for(system, DAY, collected_at=NOW)
     issuance = freeze(source, plant)
     assert set(issuance.payloads) == {"60"}

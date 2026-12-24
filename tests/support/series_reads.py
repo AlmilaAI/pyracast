@@ -11,12 +11,11 @@ from django.test import Client
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,
@@ -45,8 +44,6 @@ from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.method_issues import HISTORY_FROM, capacity_of, enroll, neutral_plant
 from tests.support.official_schedule import record_link, stored_snapshot
-from tests.support.performance_history import activated_calibration, estimated_actuals
-from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.retrospective import held_run
 
 TODAY = NOW.date()
@@ -185,13 +182,6 @@ class SeriesReads:
         )["days"]
         return days
 
-    def snapshot(self, offset: int) -> ForecastSnapshot:
-        day = local_day(offset)
-        start, _ = local_day_bounds(day, self.system.binding.timezone)
-        return publish_snapshot(
-            snapshot_for(self.system, day, power_kw=0.4, collected_at=min(NOW, start) - 12 * HOUR)
-        )
-
     def outage(self, effect: str = "plant_stopped") -> PlantIncident:
         return save_incident(
             WorkspaceMember(self.system.member),
@@ -207,18 +197,6 @@ class SeriesReads:
             stations_out=[],
             available_dc_mw=None,
         )
-
-    def seed_readings(self) -> None:
-        for offset in (-2, -1, 0, 1, 2):
-            self.snapshot(offset)
-        configuration = self.plant.current_configuration
-        assert configuration is not None
-        activated_calibration(
-            self.system, configuration, 0.8, local_day(-20), NOW - timedelta(days=10)
-        )
-        estimated_actuals(self.system, local_day(-1), 0.25, NOW - HOUR)
-        for offset in (-4, -3, -2, -1):
-            self.meter(offset)
 
     def meter(
         self, offset: int, energy_mwh: float = 20, *, by_hour: Mapping[int, float] | None = None

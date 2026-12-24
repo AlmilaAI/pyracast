@@ -29,7 +29,7 @@ from pyracast.incidents.stop_decisions import (
     judged_from,
     stop_waiting_for_light,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
 from pyracast.metering.subscriptions import readings_are_returning
 from pyracast.openmeteo.client import OpenMeteoError

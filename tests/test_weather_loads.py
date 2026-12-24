@@ -329,7 +329,6 @@ def test_weather_history_needs_current_approved_tracking_and_production(
     plant = weather.plant(
         mounting="fixed" if evidence == "fixed" else "tracking",
         eic="40X000000000001R" if evidence == "eic-only" else "",
-        reference_days=(TODAY - DAY,) if evidence in {"unusable", "superseded"} else (),
     )
     if evidence in {
         "fixed",
@@ -394,7 +393,7 @@ def test_weather_history_needs_current_approved_tracking_and_production(
 
 def test_manual_days_leave_gaps_and_paid_held_runs_are_shared(weather: WeatherScenario) -> None:
     first, last = TODAY - 14 * DAY, TODAY - DAY
-    plant = weather.plant(reference_days=(first, last))
+    plant = weather.plant()
     _record_day(plant, first)
     _record_day(plant, last)
     gap = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - 7 * DAY))
@@ -408,7 +407,7 @@ def test_manual_days_leave_gaps_and_paid_held_runs_are_shared(weather: WeatherSc
         1984,
     )
 
-    second = weather.plant("Second workspace", reference_days=(first, last))
+    second = weather.plant("Second workspace")
     _record_day(second, first)
     _record_day(second, last)
     named = {WeatherKey(item.model, item.window.start, item.kind) for item in quote.keys}
@@ -550,7 +549,7 @@ def test_weather_purchases_ignore_a_committed_meter_correction(weather: WeatherS
     from pyracast.method_forecasts import weather_history_eligibility as eligibility
 
     day = TODAY - DAY
-    plant = weather.plant(reference_days=(day,))
+    plant = weather.plant()
     identifiers = _record_day(plant, day)
     missing = {
         WeatherKey(Model.ICON_GLOBAL, midnight(TODAY)),
@@ -612,8 +611,8 @@ def test_weather_recomputes_meter_days_after_eviction_and_rollback(
     from pyracast.method_forecasts import weather_history_eligibility as eligibility
 
     first_day, second_day = TODAY - 2 * DAY, TODAY - DAY
-    first = weather.plant("First meter", reference_days=(first_day,))
-    second = weather.plant("Second meter", longitude=36, reference_days=(second_day,))
+    first = weather.plant("First meter")
+    second = weather.plant("Second meter", longitude=36)
     _record_day(first, first_day)
     _record_day(second, second_day)
     scans: list[int] = []
@@ -1381,7 +1380,7 @@ def _morning_check(weather: WeatherScenario, plant: Plant, at: datetime) -> dict
 
 def _caught_up(weather: WeatherScenario) -> Plant:
     first = TODAY - 3 * DAY
-    plant = weather.plant(first=first, reference_days=(TODAY,))
+    plant = weather.plant(first=first)
     weather.connect(plant)
     _facts(weather, plant, first)
     seed_held(plant, complete_horizon(ANNUAL_FLOOR))
@@ -1841,7 +1840,7 @@ def test_private_quote_and_feed_differ_only_on_production_coverage(
     if state == "unpublished":
         weather.clock.now = AS_OF.replace(hour=7, minute=59, second=59)
     first = TODAY - (50 if has_observation else 10) * DAY
-    plant = weather.plant(first=first, reference_days=(first,) if state == "uncovered" else ())
+    plant = weather.plant(first=first)
     if state == "uncovered":
         _record_day(plant, first)
     else:
@@ -3489,7 +3488,6 @@ def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for
         "Fixed AC roof",
         longitude=35.5,
         mounting="fixed",
-        reference_days=(TODAY - 2 * DAY,),
     )
     assert fixed_ac.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=fixed_ac.current_configuration_id).update(
@@ -3669,7 +3667,6 @@ def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for
             f"Refused {label}",
             longitude=37.0 + index * 0.2,
             mounting="fixed",
-            reference_days=(TODAY - 2 * DAY,),
         )
         assert refused_plant.current_configuration_id is not None
         PlantConfiguration.objects.filter(pk=refused_plant.current_configuration_id).update(

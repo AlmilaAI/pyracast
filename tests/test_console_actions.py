@@ -56,7 +56,7 @@ from tests.support.admin_setup import (
     submitted_plant,
 )
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, FakeAdapter, System
+from tests.support.domain import NOW, FakeAdapter, ProviderSystem
 from tests.support.historical_reference_import import system_for_import
 from tests.support.market_directory import check_proposal
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
@@ -98,7 +98,7 @@ def test_starting_a_past_day_calculation_stores_it_and_returns_to_the_page(
     assert response["Location"] == f"{url}?request={saved.pk}"
 
 
-def binding_action(system: System, action: str, **changes: object) -> dict[str, object]:
+def binding_action(system: ProviderSystem, action: str, **changes: object) -> dict[str, object]:
     return {
         "action": action,
         "expected_revision": system.region.revision,
@@ -109,7 +109,7 @@ def binding_action(system: System, action: str, **changes: object) -> dict[str, 
     }
 
 
-def validated(system: System) -> System:
+def validated(system: ProviderSystem) -> ProviderSystem:
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
     return system
 

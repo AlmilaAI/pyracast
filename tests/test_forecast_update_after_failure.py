@@ -8,7 +8,7 @@ from django.test import Client
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Tenant
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue as issue_module
 from pyracast.method_forecasts.background_admission import ready_forecast_updates
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates

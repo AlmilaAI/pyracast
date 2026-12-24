@@ -13,7 +13,7 @@ from tests.support.browser import (
     seed_other_workspace,
     seed_review,
 )
-from tests.support.domain import plant_today
+from tests.support.domain import plant_today, with_provider_site
 from tests.support.gateway import Gateway
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -23,9 +23,9 @@ def test_an_mfa_administrator_reviews_a_plant_and_changes_settings_under_csp(
     web_gateway: Gateway,
 ) -> None:
     accounts = seed_accounts()
-    system = accounts.system
+    system = with_provider_site(accounts.system)
     seed_forecast_days(system)
-    review = seed_review(accounts, seed_other_workspace())
+    review = seed_review(system, seed_other_workspace())
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,

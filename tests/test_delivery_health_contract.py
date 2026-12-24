@@ -12,7 +12,7 @@ from pyracast.orchestration.delivery_health import CHECKS, delivery_health
 from pyracast.plants.models import Plant
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import NOW, answering_broker, dispatched, recent_forecast
-from tests.support.domain import System, make_system
+from tests.support.domain import System, make_system, with_provider_site
 from tests.support.notifications import store
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
@@ -139,7 +139,7 @@ def test_the_printed_report_keeps_every_key_with_its_type_on_an_empty_database(
 def test_the_printed_report_keeps_every_key_with_its_type_on_degraded_and_healthy_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     recent_forecast(system)
     for phase in DispatcherPhase.values:
         DispatcherStatus.objects.update_or_create(
@@ -177,7 +177,6 @@ def test_a_final_plan_job_does_not_change_delivery_health(
 ) -> None:
     system, plant, _ = setup
     mapping = manual_mapping(system, plant)
-    recent_forecast(system)
     for phase in DispatcherPhase.values:
         DispatcherStatus.objects.update_or_create(
             phase=phase, defaults={"attempted_at": NOW, "succeeded_at": NOW, "last_error": ""}
@@ -203,8 +202,7 @@ def test_a_final_plan_job_does_not_change_delivery_health(
 def test_the_printed_report_names_a_standing_restore_hold_beside_every_other_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     recovery = hold()

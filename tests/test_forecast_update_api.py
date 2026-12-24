@@ -7,7 +7,7 @@ from django.apps import apps
 from django.conf import LazySettings
 from django.test import Client
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from tests.support.forecast_replay import (
     FIRST,
     ReplayPlant,

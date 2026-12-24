@@ -19,7 +19,7 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.incidents.capacity_in_service import check_capacity_change
 from pyracast.incidents.operations import live_partial_outages
 from pyracast.incidents.stop_decisions import capacity_behind_stops_changed
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,

@@ -15,21 +15,21 @@ from pyracast.forecasts.actuals import (
 )
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_data
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from tests.support.archived_actual_composition_api import DAY, acquired_actuals
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, ProviderSystem, make_system, with_provider_site
 from tests.support.historical_reference_import import archive, power_file, system_for_import
 from tests.support.invariants import stored_again
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def archived_system(monkeypatch: pytest.MonkeyPatch) -> System:
+def archived_system(monkeypatch: pytest.MonkeyPatch) -> ProviderSystem:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    return make_system(approved=True)
+    return with_provider_site(make_system(approved=True))
 
 
-def paired_pin(system: System) -> dict[str, Any]:
+def paired_pin(system: ProviderSystem) -> dict[str, Any]:
     acquired_actuals(system, 7, 12, 0.1)
     acquired_actuals(system, 12, 18, 0.2)
     source = select_archived_actual_source(system.binding, DAY, NOW)
@@ -141,7 +141,7 @@ def test_complete_native_fragments_conserve_full_day_energy_without_legacy_vinta
 @pytest.fixture
 def complete_history(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> tuple[System, ForecastSnapshot]:
+) -> tuple[ProviderSystem, ForecastSnapshot]:
     system = system_for_import(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     path = power_file(
@@ -160,7 +160,7 @@ def complete_history(
 
 
 def test_complete_authorized_import_keeps_its_whole_vintage_when_native_actuals_are_partial(
-    complete_history: tuple[System, ForecastSnapshot],
+    complete_history: tuple[ProviderSystem, ForecastSnapshot],
 ) -> None:
     system, legacy = complete_history
     native = acquired_actuals(system, 8, 9, 0.6)
@@ -176,7 +176,7 @@ def test_complete_authorized_import_keeps_its_whole_vintage_when_native_actuals_
 
 
 def test_native_composition_takes_precedence_when_it_covers_daylight(
-    complete_history: tuple[System, ForecastSnapshot],
+    complete_history: tuple[ProviderSystem, ForecastSnapshot],
 ) -> None:
     system, legacy = complete_history
     morning = acquired_actuals(system, 7, 12, 0.1)

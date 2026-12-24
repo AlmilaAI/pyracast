@@ -13,7 +13,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.hosted_weather.points import rounded_point
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
@@ -49,7 +49,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.preparation import prepare_calibration
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, with_provider_site
 from tests.support.historical_production_identity import record_identity
 from tests.support.market_directory import check_proposal
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
@@ -1465,6 +1465,7 @@ def test_calibration_after_a_replacement_trains_and_issues_on_the_new_meter_peri
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, connection = replacement_meter(monkeypatch)
+    system = with_provider_site(system)
     configuration = plant.current_configuration
     assert configuration is not None
     for day in TRAINING_DAYS:
@@ -1507,6 +1508,7 @@ def test_a_run_on_the_earlier_meter_period_does_not_hold_back_its_recollected_re
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, connection = replacement_meter(monkeypatch)
+    system = with_provider_site(system)
     configuration = plant.current_configuration
     assert configuration is not None
     for day in TRAINING_DAYS:

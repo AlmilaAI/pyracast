@@ -31,8 +31,8 @@ from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.platform_admin.health import PRESENTATION, summarize_health
 from pyracast.regions.models import Region
 from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
-from tests.support.delivery_health import NOW, dispatched, recent_forecast
-from tests.support.domain import make_system
+from tests.support.delivery_health import NOW, dispatched
+from tests.support.domain import make_system, with_provider_site
 from tests.support.method_email import issue
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll, neutral_plant
 from tests.support.notifications import freeze
@@ -55,7 +55,7 @@ def test_an_unknown_check_is_refused() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_overdue_and_interrupted_jobs_are_jobs_their_owners_publish() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     late = NOW - LAG - timedelta(seconds=1)
     CollectionJob.objects.filter(binding=system.binding).update(available_at=late)
     CollectionJob.objects.create(
@@ -71,7 +71,7 @@ def test_overdue_and_interrupted_jobs_are_jobs_their_owners_publish() -> None:
     for index, (status, lease) in enumerate((("pending", None), ("sending", NOW))):
         delivery = NotificationDelivery.objects.create(
             schedule=schedule,
-            region_revision=system.binding.region_revision,
+            region_revision=system.region.revision,
             scheduled_for=late - timedelta(minutes=index),
             preparation_deadline=late + PREPARATION_GRACE,
             available_at=late,
@@ -183,7 +183,6 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
     system, plant = neutral_plant(monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(approved_at=morning_ref - timedelta(days=4))
     facts = enroll(system, plant, monkeypatch, at=morning_ref - timedelta(days=4))
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     issue(facts, date(2026, 12, 20), morning_ref, 10.0)
     issue(facts, date(2026, 12, 21), morning_ref, 10.0)
     MethodSlotJob.objects.create(
@@ -194,8 +193,6 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
         status=SlotStatus.SUCCEEDED,
         finished_at=morning_ref + timedelta(minutes=5),
     )
-
-    recent_forecast(system, at=shadow_slot)
 
     def report_at(at: datetime) -> HealthReport:
         dispatched(at)

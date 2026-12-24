@@ -8,17 +8,14 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.reminder_slot import update_slot
 from pyracast.notifications.report_data import ReportDay
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import Region
-from pyracast.regions.operations import configure_binding, correct_location
+from pyracast.regions.operations import correct_location
 from tests.support.approvals import approve_region
-from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.notifications import prepare_without_wait
@@ -42,10 +39,10 @@ def test_the_email_reference_uses_yesterday_only_before_the_morning_update(
     monkeypatch: pytest.MonkeyPatch, clock: str, day: date
 ) -> None:
     system, _ = neutral_plant(monkeypatch)
-    binding = SiteBinding.objects.select_related("region").get(pk=system.binding.pk)
-    schedule = ReminderSchedule(region=binding.region)
+    region = Region.objects.get(pk=system.region.pk)
+    schedule = ReminderSchedule(region=region)
     delivery = NotificationDelivery(
-        region_revision=binding.region_revision, schedule=schedule, scheduled_for=at(clock)
+        region_revision=region.revision, schedule=schedule, scheduled_for=at(clock)
     )
     expected = at("08:40", day)
     assert update_slot(delivery, delivery.scheduled_for) == expected
@@ -97,10 +94,10 @@ def test_email_just_before_the_update_carries_both_days_from_yesterdays_forecast
     slot = at("08:40", YESTERDAY)
     shown = [issue(facts, day, slot, 31) for day in (DAY, TOMORROW)]
     sent = at("08:39")
-    binding = SiteBinding.objects.select_related("region").get(pk=system.binding.pk)
-    schedule = ReminderSchedule(region=binding.region, effective_from=slot)
+    region = Region.objects.get(pk=system.region.pk)
+    schedule = ReminderSchedule(region=region, effective_from=slot)
     delivery = NotificationDelivery(
-        region_revision=binding.region_revision,
+        region_revision=region.revision,
         schedule=schedule,
         scheduled_for=sent,
         preparation_deadline=sent,
@@ -133,22 +130,13 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
         latitude=38,
         longitude=34,
     )
-    binding = configure_binding(
-        system.admin,
-        system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="moved",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    validate_binding(system.admin, binding.pk, FakeAdapter(), moved)
-    approve_region(system.admin, system.region.pk, binding.pk, moved, verified_market_code=False)
-    binding.refresh_from_db()
+    approve_region(system.admin, system.region.pk, None, moved, verified_market_code=False)
+    system.region.refresh_from_db()
     plant.refresh_from_db()
     facts.refresh_from_db()
     schedule = ReminderSchedule.objects.create(region=plant.region, effective_from=moved)
     early = NotificationDelivery.objects.create(
-        region_revision=binding.region_revision,
+        region_revision=system.region.revision,
         schedule=schedule,
         scheduled_for=at("08:00"),
         available_at=at("08:00"),
@@ -156,7 +144,7 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
         language="en",
     )
     later = NotificationDelivery(
-        region_revision=binding.region_revision,
+        region_revision=system.region.revision,
         schedule=schedule,
         scheduled_for=at("09:00"),
         preparation_deadline=at("09:15"),

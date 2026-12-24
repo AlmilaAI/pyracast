@@ -19,7 +19,6 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, holding, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import Member, PlantFacts
-from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, MorningOpportunity
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
@@ -47,6 +46,7 @@ from pyracast.plants.models import (
 from pyracast.plants.morning_work import available_slots
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.review import update_start
 from pyracast.update_clock import (
     catch_up_checks,
     is_morning,

@@ -15,7 +15,7 @@ from pyracast.forecasts.models import CollectionJob, RequestAttempt, RequestPurp
 from pyracast.forecasts.quota import RequestDeferredError, reserve_request
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.trash import restore_region, trash_region
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, ProviderSystem, make_system, with_provider_site
 from tests.support.history_provider import HistoricalFixture, no_calculation
 from tests.support.jobs import collect
 from tests.support.providers import replace_key
@@ -33,7 +33,7 @@ TICK = timedelta(microseconds=1)
 EARLY = timedelta(seconds=1)
 
 
-def collected(system: System) -> System:
+def collected(system: ProviderSystem) -> ProviderSystem:
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     return system
 
@@ -45,7 +45,7 @@ def created_jobs(now: datetime) -> set[int]:
 
 
 def test_the_scheduler_starts_history_at_the_window_boundary() -> None:
-    collected(make_system(approved=True))
+    collected(with_provider_site(make_system(approved=True)))
 
     assert created_jobs(WINDOW_START - TICK) == set()
     assert len(created_jobs(WINDOW_START)) == 1
@@ -53,7 +53,7 @@ def test_the_scheduler_starts_history_at_the_window_boundary() -> None:
 
 @pytest.mark.parametrize("setup", ["pending", "suspended", "unvalidated", "rotated"])
 def test_the_scheduler_skips_ineligible_plants(setup: str) -> None:
-    system = make_system(approved=setup != "pending")
+    system = with_provider_site(make_system(approved=setup != "pending"))
     if setup == "suspended":
         system.region.status = "suspended"
         system.region.save(update_fields=("status",))
@@ -69,7 +69,7 @@ def test_the_scheduler_skips_ineligible_plants(setup: str) -> None:
 
 
 def test_a_quota_of_one_collects_history_only() -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     system.account.daily_quota = 1
     system.account.save(update_fields=("daily_quota",))
 
@@ -80,7 +80,7 @@ def test_a_quota_of_one_collects_history_only() -> None:
 
 @pytest.mark.parametrize("cause", ["cooldown", "rejected_key"])
 def test_provider_requests_wait_during_a_cooldown_or_credential_block(cause: str) -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     if cause == "cooldown":
         system.account.request_blocked_until = EVENING + timedelta(hours=2)
     else:
@@ -95,7 +95,7 @@ def test_provider_requests_wait_during_a_cooldown_or_credential_block(cause: str
     "moment", [WINDOW_START, WINDOW_START + timedelta(hours=4), WINDOW_END - TICK]
 )
 def test_inside_an_open_night_window_a_missing_history_job_is_due_now(moment: datetime) -> None:
-    collected(make_system(approved=True))
+    collected(with_provider_site(make_system(approved=True)))
 
     created = created_jobs(moment)
     history = CollectionJob.objects.get(pk__in=created, scheduled_for=WINDOW_START)
@@ -108,7 +108,7 @@ def test_inside_an_open_night_window_a_missing_history_job_is_due_now(moment: da
 
 
 def test_after_the_night_window_a_missing_history_job_is_not_due() -> None:
-    collected(make_system(approved=True))
+    collected(with_provider_site(make_system(approved=True)))
 
     jobs = CollectionJob.objects.filter(pk__in=created_jobs(WINDOW_END))
     assert set(jobs.values_list("scheduled_for", flat=True)) == {NEXT_SLOT}
@@ -116,7 +116,7 @@ def test_after_the_night_window_a_missing_history_job_is_not_due() -> None:
 
 
 def test_inside_an_open_night_window_a_revivable_history_job_is_due_now() -> None:
-    collected(make_system(approved=True))
+    collected(with_provider_site(make_system(approved=True)))
     moment = WINDOW_START + timedelta(hours=2)
     history = CollectionJob.objects.get(pk__in=created_jobs(WINDOW_START))
     CollectionJob.objects.filter(pk=history.pk).update(
@@ -129,7 +129,7 @@ def test_inside_an_open_night_window_a_revivable_history_job_is_due_now() -> Non
 
 
 def test_claim_ends_a_queued_job_whose_window_closed() -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     retry_at = WINDOW_END - timedelta(hours=1)
     history = CollectionJob.objects.create(
         binding=system.binding,
@@ -154,7 +154,7 @@ def test_claim_ends_a_queued_job_whose_window_closed() -> None:
     ids=["before-the-window-end", "after-the-window-end"],
 )
 def test_a_throttled_job_whose_cooldown_was_cleared_is_due_now(available_at: datetime) -> None:
-    collected(make_system(approved=True))
+    collected(with_provider_site(make_system(approved=True)))
     moment = WINDOW_START + timedelta(hours=2)
     history = CollectionJob.objects.get(pk__in=created_jobs(WINDOW_START))
     CollectionJob.objects.filter(pk=history.pk).update(
@@ -168,7 +168,7 @@ def test_a_throttled_job_whose_cooldown_was_cleared_is_due_now(available_at: dat
 def test_a_forecast_ended_for_its_slot_is_not_collected_again_before_the_next_moment(
     error: str,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     enqueue_due(NEXT_SLOT)
     latest = CollectionJob.objects.get(
         binding=system.binding, endpoint="forecasts", scheduled_for=NEXT_SLOT
@@ -181,7 +181,7 @@ def test_a_forecast_ended_for_its_slot_is_not_collected_again_before_the_next_mo
 
 
 def test_a_forecast_ended_for_a_passing_reason_is_collected_again_now() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     enqueue_due(NEXT_SLOT)
     latest = CollectionJob.objects.get(
         binding=system.binding, endpoint="forecasts", scheduled_for=NEXT_SLOT
@@ -197,7 +197,7 @@ def test_a_forecast_ended_for_a_passing_reason_is_collected_again_now() -> None:
     assert claim(latest.pk, now) is not None
 
 
-def night_history(system: System) -> CollectionJob:
+def night_history(system: ProviderSystem) -> CollectionJob:
     return CollectionJob.objects.get(
         binding=system.binding,
         endpoint="estimated_actuals",
@@ -210,7 +210,7 @@ def test_rescheduling_preserves_a_partial_history_retry_wait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     enqueue_due(NIGHT)
     parent = night_history(system)
 
@@ -237,7 +237,7 @@ def test_rescheduling_preserves_a_partial_history_retry_wait(
 def test_a_history_job_skipped_for_the_provider_day_is_not_collected_again_in_its_window(
     moment: datetime,
 ) -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     enqueue_due(WINDOW_START)
     history = night_history(system)
     system.account.refresh_from_db()
@@ -262,7 +262,7 @@ def test_a_history_job_skipped_for_the_provider_day_is_not_collected_again_in_it
 
 
 def test_a_history_job_that_could_only_be_claimed_after_its_window_is_not_opened_again() -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     enqueue_due(WINDOW_START)
     history = night_history(system)
     late = WINDOW_END - timedelta(minutes=10)
@@ -278,7 +278,7 @@ def test_a_history_job_that_could_only_be_claimed_after_its_window_is_not_opened
 
 
 def test_a_forecast_job_whose_lease_ended_is_collected_now() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get(binding=system.binding)
     assert claim(job.pk, EVENING) is not None
     job.refresh_from_db()
@@ -290,7 +290,7 @@ def test_a_forecast_job_whose_lease_ended_is_collected_now() -> None:
 
 
 def test_an_interrupted_history_job_is_collected_at_its_retry_time() -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     enqueue_due(WINDOW_START)
     history = night_history(system)
     assert claim(history.pk, NIGHT) is not None
@@ -304,13 +304,15 @@ def test_an_interrupted_history_job_is_collected_at_its_retry_time() -> None:
     assert claim(history.pk, retry_at) is not None
 
 
-def trashed_and_restored(system: System, trashed_at: datetime, restored_at: datetime) -> None:
+def trashed_and_restored(
+    system: ProviderSystem, trashed_at: datetime, restored_at: datetime
+) -> None:
     for operation, moment in ((trash_region, trashed_at), (restore_region, restored_at)):
         with patch.object(timezone, "now", lambda moment=moment: moment):
             operation(Member(system.member), system.tenant.pk, system.region.pk)
 
 
-def used_requests(system: System, moment: datetime, count: int) -> None:
+def used_requests(system: ProviderSystem, moment: datetime, count: int) -> None:
     for _ in range(count):
         RequestAttempt.objects.create(
             provider_account=system.account,
@@ -321,7 +323,7 @@ def used_requests(system: System, moment: datetime, count: int) -> None:
 
 
 def assert_opened_again_at_its_wait(
-    system: System, history: CollectionJob, restored_at: datetime
+    system: ProviderSystem, history: CollectionJob, restored_at: datetime
 ) -> None:
     waits_until = history.available_at
     assert waits_until > restored_at
@@ -337,7 +339,7 @@ def assert_opened_again_at_its_wait(
 
 
 def test_a_provider_day_retry_across_utc_midnight_is_opened_again_after_a_restore() -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     enqueue_due(WINDOW_START)
     history = night_history(system)
     moment = WINDOW_START + timedelta(minutes=30)
@@ -354,7 +356,7 @@ def test_a_provider_day_retry_across_utc_midnight_is_opened_again_after_a_restor
 
 
 def test_a_budget_reserve_retry_is_opened_again_after_a_restore() -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     enqueue_due(WINDOW_START)
     history = night_history(system)
     moment = NIGHT + timedelta(minutes=30)
@@ -370,7 +372,7 @@ def test_a_budget_reserve_retry_is_opened_again_after_a_restore() -> None:
 
 
 def test_a_history_job_skipped_for_the_provider_day_stays_skipped_after_a_restore() -> None:
-    system = collected(make_system(approved=True))
+    system = collected(with_provider_site(make_system(approved=True)))
     enqueue_due(WINDOW_START)
     history = night_history(system)
     moment = NIGHT + timedelta(hours=1)
@@ -402,7 +404,7 @@ def ended_unclaimed(job: CollectionJob, moment: datetime) -> tuple[str, str]:
 
 
 def test_an_interrupted_forecast_whose_attempts_are_used_up_is_failed() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get(binding=system.binding)
     moment = EVENING
     for _ in range(PROVIDER_JOB.max_attempts):
@@ -414,7 +416,7 @@ def test_an_interrupted_forecast_whose_attempts_are_used_up_is_failed() -> None:
 
 
 def test_an_interrupted_forecast_a_newer_slot_superseded_is_marked_stale() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get(binding=system.binding)
     assert claim(job.pk, EVENING) is not None
     enqueue_due(NEXT_SLOT)

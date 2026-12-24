@@ -30,7 +30,7 @@ from pyracast.plants.models import MethodIssueStatus, Plant, PlantCapacity
 from pyracast.platform_admin.layout_forms import ArrayPowerField
 from tests.support.admin_setup import admin_system, submitted_plant
 from tests.support.api import verified_admin
-from tests.support.delivery_health import dispatched, recent_forecast
+from tests.support.delivery_health import dispatched
 from tests.support.domain import NOW
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.plant_operations import make_plant
@@ -387,7 +387,6 @@ def test_other_mount_saves_warns_before_save_refuses_forecast_and_lists_in_deliv
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=1))
     dispatched(NOW)
-    recent_forecast(system, NOW)
     admin_client, _ = verified_admin()
     latest = current_capacity(plant.pk)
     entry = latest.rows.order_by("first_day").first()

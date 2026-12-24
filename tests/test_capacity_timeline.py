@@ -20,7 +20,7 @@ from pyracast.incidents.capacity_timeline import (
     PartialOutage,
     capacity_timeline,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import CapacityStation, Row
 from pyracast.plants.models import MeasurementBasis
 

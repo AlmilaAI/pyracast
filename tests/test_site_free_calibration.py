@@ -13,7 +13,7 @@ from pyracast.plants.preparation import prepare_calibration
 from tests.support.domain import NOW, declared_start
 from tests.support.ob4 import APPROVED_AT, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
-from tests.support.plant_operations import make_plant, ready_run, request_run
+from tests.support.plant_operations import make_provider_plant, ready_run, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -44,7 +44,7 @@ def test_plant_without_a_provider_site_does_not_start_calibration(site_free: Sit
 def test_an_approved_plant_can_save_details_with_a_disabled_provider_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
     updated = revise_plant(
@@ -76,7 +76,7 @@ def test_an_approved_plant_can_save_details_with_a_disabled_provider_account(
 def test_calibration_request_and_activation_still_require_an_authorized_provider_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     assert plant.current_configuration_id is not None
     current = PlantConfiguration.objects.get(pk=plant.current_configuration_id)

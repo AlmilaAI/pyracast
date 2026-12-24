@@ -15,7 +15,7 @@ from pyracast.forecast_method.contract import (
     Member,
 )
 from pyracast.incidents.operations import finish_incident, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.models import NotificationDelivery

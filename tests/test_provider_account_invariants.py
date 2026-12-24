@@ -12,7 +12,7 @@ from pyracast.connections.recovery import clear_provider_cooldown
 from pyracast.forecasts.quota import record_provider_failure
 from pyracast.forecasts.validation import validate_binding
 from pyracast.regions.operations import configure_binding
-from tests.support.domain import NOW, FakeAdapter, make_system, provider_key
+from tests.support.domain import NOW, FakeAdapter, make_system, provider_key, with_provider_site
 from tests.support.invariants import PROVIDER_ACCOUNT_RULE, SITE_BINDING_RULE, violations
 from tests.support.providers import replace_key
 
@@ -47,7 +47,7 @@ def _clean() -> tuple[int, int]:
 def test_provider_account_rejects_an_impossible_quota_or_credential_state(
     values: dict[str, Any], constraint: str
 ) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     accounts = ProviderAccount.objects.filter(pk=system.account.pk)
 
     with pytest.raises(IntegrityError, match=constraint), transaction.atomic():
@@ -66,7 +66,7 @@ def test_provider_account_rejects_an_impossible_quota_or_credential_state(
     ],
 )
 def test_binding_validation_is_stored_as_one_moment_and_revision(values: dict[str, Any]) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     bindings = SiteBinding.objects.filter(pk=system.binding.pk)
 
     with pytest.raises(IntegrityError, match="sitebinding_validated_chk"), transaction.atomic():
@@ -77,7 +77,7 @@ def test_binding_validation_is_stored_as_one_moment_and_revision(values: dict[st
 
 
 def test_one_binding_per_region_revision() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     duplicate = SiteBinding.objects.get(pk=system.binding.pk)
     duplicate.pk = None
 
@@ -93,7 +93,7 @@ def test_one_binding_per_region_revision() -> None:
 
 
 def test_provider_account_and_binding_writers_keep_their_invariants() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     assert _clean() == (0, 0)
     record_provider_failure(
         system.account, ProviderError("rejected", status_code=401), NOW + timedelta(minutes=1)
@@ -133,7 +133,7 @@ def test_provider_account_and_binding_writers_keep_their_invariants() -> None:
 
 
 def test_validation_records_the_moment_with_the_credential_revision() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     def refuse() -> None:
         raise ProviderError("unavailable", status_code=503)

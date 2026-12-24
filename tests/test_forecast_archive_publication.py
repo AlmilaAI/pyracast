@@ -23,7 +23,7 @@ from pyracast.update_clock import MORNING_UTC
 from tests.support.domain import NOW, FakeAdapter, System, declared_start
 from tests.support.invariants import stored_again
 from tests.support.jobs import collect, publish
-from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.plant_operations import make_provider_plant, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -31,7 +31,7 @@ MORNING = datetime.combine(NOW.date() + timedelta(days=1), MORNING_UTC)
 
 
 def morning_acquisition(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, ForecastSnapshot]:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: MORNING)
     snapshot = snapshot_for(
         system,

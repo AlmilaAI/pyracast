@@ -43,7 +43,7 @@ from pyracast.plants.models import ForecastIssuance
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, plant_today
+from tests.support.domain import NOW, ProviderSystem, plant_today
 from tests.support.invariants import archived_rows, rewritten_archive_rows
 from tests.support.notifications import delivery_at, member_set, prepare_without_wait
 from tests.support.provider_snapshot_restore import (
@@ -73,7 +73,7 @@ COMMAND_LOGGER = "pyracast.forecasts.management.commands.restore_provider_snapsh
 DROP = object()
 
 
-def restore(system: System, content: bytes, **options: Any) -> RestoreSummary:
+def restore(system: ProviderSystem, content: bytes, **options: Any) -> RestoreSummary:
     return restore_provider_snapshots(
         system.admin,
         system.tenant.pk,
@@ -94,7 +94,7 @@ def restored_copy(binding: SiteBinding, original: ForecastSnapshot) -> ForecastS
     )
 
 
-def restored_count(system: System) -> int:
+def restored_count(system: ProviderSystem) -> int:
     return ForecastSnapshot.objects.filter(
         binding=system.binding, raw_payload__has_key="snapshot_restore"
     ).count()
@@ -107,7 +107,7 @@ ACCEPTED_LINE = (
 )
 
 
-def installation_date_recorded_differently(system: System) -> BeforeReset:
+def installation_date_recorded_differently(system: ProviderSystem) -> BeforeReset:
     SiteBinding.objects.filter(pk=system.binding.pk).update(installation_date=EXPORTED_DATE)
     system.binding.refresh_from_db()
     before = collections_before_reset(system)
@@ -1207,7 +1207,7 @@ def test_concurrent_restores_store_each_snapshot_once(monkeypatch: pytest.Monkey
 
 
 def command_arguments(
-    system: System, export: str, *, username: str = "admin", binding_id: int | None = None
+    system: ProviderSystem, export: str, *, username: str = "admin", binding_id: int | None = None
 ) -> list[str]:
     return [
         "--username",

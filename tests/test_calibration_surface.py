@@ -10,7 +10,7 @@ from django.test import Client
 
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.api.permissions import Throttle
-from tests.support.plant_operations import make_plant, ready_run
+from tests.support.plant_operations import make_provider_plant, ready_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -31,7 +31,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_calibration_operations_are_absent_from_the_customer_api(
     monkeypatch: pytest.MonkeyPatch, role: WorkspaceRole, method: str, suffix: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     actor = system.member
     if role == WorkspaceRole.VIEWER:

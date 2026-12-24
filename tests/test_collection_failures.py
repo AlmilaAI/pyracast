@@ -21,7 +21,7 @@ from pyracast.forecasts.models import (
 from pyracast.forecasts.quota import RequestDeferredError, reserve_request
 from pyracast.orchestration.kinds import COLLECTION
 from pyracast.providers import SolcastProvider
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, FakeAdapter, ProviderSystem, make_system, with_provider_site
 from tests.support.jobs import calculate, collect
 from tests.support.providers import TARGET, binding_for
 
@@ -33,8 +33,8 @@ def solcast(handler: Handler) -> SolcastProvider:
     return SolcastProvider(httpx.MockTransport(handler), clock=lambda: NOW)
 
 
-def keyed_system() -> System:
-    system = make_system(approved=True)
+def keyed_system() -> ProviderSystem:
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         encrypted_api_key=encrypt_secret("test-credential")
     )
@@ -83,7 +83,7 @@ def test_every_provider_answer_has_one_outcome_and_the_ledger_keeps_its_status(
 
 @pytest.mark.django_db(transaction=True)
 def test_the_database_stores_a_refused_status_on_a_passed_validation_attempt() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     RequestAttempt.objects.update(http_status=403)
     assert RequestAttempt.objects.get().http_status == 403
 
@@ -171,7 +171,7 @@ def test_local_configuration_failure_spends_no_ledger_request(defect: str) -> No
 def test_database_failure_during_publication_schedules_a_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def broken(*args: object, **kwargs: object) -> bool:
@@ -191,7 +191,7 @@ def test_database_failure_during_publication_schedules_a_retry(
 def test_lock_timeout_before_the_reservation_returns_the_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def locked(*args: object, **kwargs: object) -> RequestAttempt:
@@ -208,7 +208,7 @@ def test_lock_timeout_before_the_reservation_returns_the_attempt(
 def test_lock_timeout_after_a_paid_request_counts_the_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def locked(*args: object, **kwargs: object) -> bool:
@@ -224,7 +224,7 @@ def test_lock_timeout_after_a_paid_request_counts_the_attempt(
 def test_a_deterministic_failure_after_the_claim_ends_after_three_attempts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def broken(*args: object, **kwargs: object) -> bool:
@@ -247,7 +247,7 @@ def test_delivery_of_a_missing_job_returns_quietly() -> None:
 def test_account_disabled_after_the_claim_records_account_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     original = claim
 
@@ -264,7 +264,7 @@ def test_account_disabled_after_the_claim_records_account_unavailable(
 
 @pytest.mark.django_db(transaction=True)
 def test_superseded_slot_is_stale_before_the_attempt_limit_applies() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     CollectionJob.objects.filter(pk=job.pk).update(status="retry", attempts=3)
     assert claim(job.pk, NOW + timedelta(days=1)) is None
@@ -276,7 +276,7 @@ def test_superseded_slot_is_stale_before_the_attempt_limit_applies() -> None:
 def test_revived_slot_job_carries_no_previous_outcome() -> None:
     from pyracast.forecasts.scheduler import enqueue_due
 
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
     enqueue_due(morning)
     job = CollectionJob.objects.get(scheduled_for=morning, endpoint="forecasts")
@@ -288,7 +288,7 @@ def test_revived_slot_job_carries_no_previous_outcome() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_dispatch_publishes_the_hundred_oldest_due_jobs() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     CollectionJob.objects.all().delete()
     created = CollectionJob.objects.bulk_create(
         CollectionJob(
@@ -305,7 +305,7 @@ def test_dispatch_publishes_the_hundred_oldest_due_jobs() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_three_rate_limited_answers_end_a_forecast_job() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def throttled() -> None:

@@ -27,7 +27,7 @@ from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.provider_retry import checked_jitter_seconds, retry_delay
 from pyracast.providers import SolcastProvider
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.jobs import calculate, collect, publish
 from tests.support.metering import connected, run_admitted_epias_job
 from tests.support.providers import TARGET, binding_for, replace_key
@@ -61,7 +61,7 @@ def test_solcast_preserves_safe_retry_policy(
 
 @pytest.mark.django_db(transaction=True)
 def test_repeated_worker_interruptions_cannot_exceed_forecast_attempt_budget() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     moment = NOW
     for _ in range(3):
@@ -77,7 +77,7 @@ def test_repeated_worker_interruptions_cannot_exceed_forecast_attempt_budget() -
 
 @pytest.mark.django_db(transaction=True)
 def test_quota_waits_do_not_consume_forecast_execution_attempts() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     assert RequestAttempt.objects.filter(
@@ -97,7 +97,7 @@ def test_quota_waits_do_not_consume_forecast_execution_attempts() -> None:
 @pytest.mark.django_db(transaction=True)
 def test_provider_retry_after_survives_collection_restart(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -112,7 +112,7 @@ def test_provider_retry_after_survives_collection_restart(monkeypatch: pytest.Mo
 
 @pytest.mark.django_db(transaction=True)
 def test_permanent_provider_failure_stops_automatic_retries() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -130,7 +130,7 @@ def test_rate_limit_cooldown_is_shared_by_account_and_does_not_consume_waiting_q
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -154,7 +154,7 @@ def test_rate_limit_cooldown_is_shared_by_account_and_does_not_consume_waiting_q
 
 @pytest.mark.django_db(transaction=True)
 def test_authentication_block_preserves_account_and_clears_by_credential_revision() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     record_provider_failure(system.account, ProviderError("private", status_code=401), NOW)
     assert not collect(job.pk, FakeAdapter(), calculate, NOW)
@@ -178,7 +178,7 @@ def test_authentication_block_preserves_account_and_clears_by_credential_revisio
 
 @pytest.mark.django_db(transaction=True)
 def test_obsolete_responses_cannot_block_rotated_credentials_or_shorten_cooldown() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     original_account = ProviderAccount.objects.get(pk=system.account.pk)
     first_error = ProviderError("private", status_code=429, retry_after_seconds=3600)
     record_provider_failure(system.account, first_error, NOW)
@@ -201,7 +201,7 @@ def test_obsolete_responses_cannot_block_rotated_credentials_or_shorten_cooldown
 
 @pytest.mark.django_db(transaction=True)
 def test_validation_authentication_error_blocks_other_requests() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     def fail() -> None:
         raise ProviderError("private", status_code=401, retryable=False)
@@ -338,7 +338,7 @@ def test_retry_delay_rejects_invalid_jitter(invalid: object) -> None:
 def test_unexpected_provider_errors_are_bounded_private_and_conservatively_counted(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -359,14 +359,14 @@ def test_unexpected_provider_errors_are_bounded_private_and_conservatively_count
 
 @pytest.mark.django_db(transaction=True)
 def test_resource_forbidden_does_not_disable_other_account_resources() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     record_provider_failure(system.account, ProviderError("private", status_code=403), NOW)
     assert reserve_account_request(system.account, NOW, purpose=RequestPurpose.VALIDATION)
 
 
 @pytest.mark.django_db(transaction=True)
 def test_restart_collapses_missed_forecast_slots_to_latest_due_slot() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     first_job = CollectionJob.objects.get()
     latest_slot = NOW.replace(hour=5, minute=40) + timedelta(days=3)
     recovered_at = latest_slot + timedelta(hours=1)
@@ -384,7 +384,7 @@ def test_restart_collapses_missed_forecast_slots_to_latest_due_slot() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_claim_supersedes_old_retry_before_dispatch_creates_new_slot() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     CollectionJob.objects.filter(pk=job.pk).update(status="retry")
     assert claim(job.pk, NOW.replace(hour=5, minute=40) + timedelta(days=1)) is None
@@ -396,7 +396,7 @@ def test_claim_supersedes_old_retry_before_dispatch_creates_new_slot() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_new_slot_preserves_in_flight_response_and_completed_history() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     acquired_at = NOW.replace(hour=5, minute=40) + timedelta(days=1)
     original = CollectionJob.objects.get()
     lease = claim(original.pk, acquired_at - timedelta(minutes=1))

@@ -9,6 +9,7 @@ from django.utils.translation import gettext_lazy
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.json_transforms import KT
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
+from pyracast.update_clock import qualified_zone
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
@@ -85,6 +86,17 @@ def with_review_started_at(
 def require_seen_status(region: Region, status: str | None) -> None:
     if status is not None and region.status != status:
         raise ConflictError(ErrorCode.CONFLICT, STATUS_CHANGED)
+
+
+def update_start(region: Region) -> datetime | None:
+    if (
+        region.deleted_at is not None
+        or region.status != RegionStatus.APPROVED
+        or region.approved_revision != region.revision
+        or not qualified_zone(region.timezone)
+    ):
+        return None
+    return region.approved_at
 
 
 def set_review_status(

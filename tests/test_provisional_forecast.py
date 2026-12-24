@@ -15,7 +15,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import PlantIncident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import forecast_update_runtime
 from pyracast.method_forecasts import issue as issue_module
 from pyracast.method_forecasts.forecast_update_impact import incident_forecast_impact

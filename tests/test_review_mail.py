@@ -33,7 +33,6 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
 from pyracast.background.retry_policy import MAIL
-from pyracast.forecasts.validation import validate_binding
 from pyracast.mail.errors import DeliveryUncertainError, NotSentError
 from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import Plant, PlantSubmission
@@ -41,7 +40,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import FakeAdapter, System, make_system, plant_today
+from tests.support.domain import System, make_system, plant_today
 from tests.support.notifications import ABSENT_HEADERS, links
 from tests.support.outbox import deliver_mail
 
@@ -89,7 +88,6 @@ def plant_system(*, language: str | None = None, approved: bool = False) -> Syst
         plant=plant,
         submitted_by=system.member,
     )
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
     if approved:
         approve(system)
         OutboundMail.objects.all().delete()
@@ -100,7 +98,7 @@ def approve(system: System) -> bool:
     return approve_region(
         system.admin,
         system.region.pk,
-        system.binding.pk,
+        None,
         timezone.now(),
         verified_market_code=False,
     ).changed

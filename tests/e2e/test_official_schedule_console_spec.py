@@ -11,7 +11,6 @@ from pyracast.epias import (
     EpiasCredentialsError,
     EpiasScheduleUnit,
 )
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering import official_schedules
 from pyracast.metering.models import (
     EpiasJobError,
@@ -24,9 +23,10 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import official_schedule_catalog
-from tests.support.approvals import approve_region
+from pyracast.regions.models import RegionStatus
+from pyracast.regions.review import set_review_status
 from tests.support.browser import run_spec, seed_accounts
-from tests.support.domain import FakeAdapter, plant_today
+from tests.support.domain import plant_today
 from tests.support.gateway import Gateway
 from tests.support.official_schedule import stored_snapshot, verified_schedule
 
@@ -56,10 +56,7 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
     accounts = seed_accounts()
     system = accounts.system
     now = timezone.now()
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), now)
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, now, verified_market_code=False
-    )
+    set_review_status(system.region, RegionStatus.APPROVED, now=now)
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -77,7 +74,6 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
         first,
         now,
         name="Verified solar plant",
-        site_id="verified-solar-plant",
         latitude=39,
         provider_plant_id=788,
         plant_eic="40W000000000788C",
@@ -88,7 +84,6 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
         first,
         now,
         name="Basis solar plant",
-        site_id="basis-solar-plant",
         latitude=38,
         provider_plant_id=789,
         plant_eic="40W000000000789A",

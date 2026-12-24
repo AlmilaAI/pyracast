@@ -4,7 +4,7 @@ import pytest
 from django.conf import LazySettings
 from django.core.exceptions import ValidationError
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.weather_history_eligibility import (
     history_site,
     manual_days,

@@ -8,7 +8,7 @@ from django.db.models.fields.json import KeyTextTransform
 
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.incidents.models import OutageEffect, PlantIncident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, latest_capacity
 from pyracast.plants.models import Plant, plant_is_update_eligible
 

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from pyracast.accounts.models import Tenant
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,

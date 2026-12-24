@@ -13,7 +13,7 @@ from pyracast.forecasts.actuals import (
 from pyracast.forecasts.capacity_normalization import normalization_provenance
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY, select_actual_snapshot
 from pyracast.forecasts.models import CollectionEndpoint, ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.availability import actual_power_intervals
 from pyracast.plants.calibration_runs import calibration_rows
 from pyracast.plants.capacity import covering, limit_changes, local_day

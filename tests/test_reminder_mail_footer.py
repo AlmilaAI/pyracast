@@ -11,9 +11,9 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import Plant
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, System, make_system, with_provider_site
 from tests.support.notification_transmission import replying
-from tests.support.notifications import ABSENT_HEADERS, SLOT, member_set, saved
+from tests.support.notifications import ABSENT_HEADERS, SLOT, member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -32,8 +32,8 @@ def the_email_has_begun(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(jobs, "record_too_short", lambda *_: False)
 
 
-def delivery(language: str) -> NotificationDelivery:
-    system = make_system(approved=True)
+def delivery(language: str, system: System | None = None) -> NotificationDelivery:
+    system = system or make_system(approved=True)
     system.tenant.name = "Footer workspace"
     system.tenant.save(update_fields=["name"])
     Plant.objects.create(region=system.region, name="Kayseri solar park")
@@ -47,7 +47,6 @@ def delivery(language: str) -> NotificationDelivery:
         recipients=[RECIPIENT],
         now=NOW,
     )
-    saved(system)
     (delivery_id,) = enqueue_due(SLOT)
     return NotificationDelivery.objects.get(pk=delivery_id)
 
@@ -134,10 +133,9 @@ def test_a_mail_without_figures_names_the_day_and_no_clock(
 
 
 def test_the_subject_is_the_same_at_a_quota_of_one() -> None:
-    reminder = delivery("en")
-    ProviderAccount.objects.filter(sitebinding__region_id=reminder.schedule.region_id).update(
-        daily_quota=1
-    )
+    system = with_provider_site(make_system(approved=True))
+    reminder = delivery("en", system)
+    assert ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1) == 1
 
     message = sent(reminder)
 

@@ -31,7 +31,7 @@ from pyracast.incidents.operations import (
     save_incident,
 )
 from pyracast.incidents.stop_readings import read_stop
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import open_stop_runtime
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
 from pyracast.orchestration import dispatcher

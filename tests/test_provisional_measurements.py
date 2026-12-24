@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from django.db import IntegrityError, transaction
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.plants.measurements import (
     MEASUREMENT_POLICY,
@@ -17,7 +17,12 @@ from pyracast.plants.measurements import (
     select_provider_measurements,
     selection_fingerprint,
 )
-from pyracast.plants.models import CalibrationRun, PlantConfiguration, ProductionObservation
+from pyracast.plants.models import (
+    CalibrationRun,
+    MeasurementBasis,
+    PlantConfiguration,
+    ProductionObservation,
+)
 from tests.support.domain import NOW, plant_today
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.provisional_measurements import source as source
@@ -58,6 +63,17 @@ def test_hour_precedence_preserves_zero_fallback_and_manual_quality(
     assert rows[4].pk == manual.pk
     assert all(row.ends_at - row.starts_at == timedelta(hours=1) for row in rows if row.snapshot)
     assert latest_measurement_day(configuration, end, NOW, manual.pk) == DAY
+
+
+def test_the_meter_gives_no_latest_day_to_a_plant_measured_at_its_inverters(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    configuration, _ = source
+    acquisition(source, values=["9"] * 24)
+    _, end = local_day_bounds(DAY, configuration.timezone)
+    assert latest_measurement_day(configuration, end, NOW, 0) == DAY
+    configuration.measurement_basis = MeasurementBasis.AC_GENERATION
+    assert latest_measurement_day(configuration, end, NOW, 0) is None
 
 
 def test_latest_per_source_never_backfills_an_older_acquisition(

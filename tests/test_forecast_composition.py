@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from pyracast.forecasts.composition import ForecastVintage, compose_forecasts
-from pyracast.forecasts.faults import DamagedStoredDataError
+from pyracast.stored_data import DamagedStoredDataError
 
 START = datetime(2026, 11, 11, tzinfo=UTC)
 NULL_ROW = cast(tuple[dict[str, Any], ...], (None,))

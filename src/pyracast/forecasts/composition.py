@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
 
-from pyracast.forecasts.faults import decoding
+from pyracast.stored_data import decoding
 
 
 @dataclass(frozen=True, slots=True)

@@ -35,7 +35,14 @@ from pyracast.provider_retry import next_provider_day
 from pyracast.regions.models import Region
 from pyracast.update_clock import window_checks
 from tests.support.budget_reference import reference_forecast_requests
-from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    make_system,
+    provider_key,
+    with_provider_site,
+)
 from tests.support.history_provider import HistoricalFixture
 from tests.support.jobs import calculate, collect
 from tests.support.method_issues import enroll, neutral_plant
@@ -54,7 +61,7 @@ def test_update_times_require_no_database_table() -> None:
 
 @pytest.mark.parametrize("quota", [1, 2, 10])
 def test_provider_collects_only_at_the_morning_moment_within_quota(quota: int) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     system.account.daily_quota = quota
     system.account.save(update_fields=["daily_quota"])
     for offset in (0, 10, 70, 440):
@@ -78,7 +85,7 @@ def test_provider_collects_only_at_the_morning_moment_within_quota(quota: int) -
 
 
 def test_provider_morning_stays_at_the_same_utc_clock_across_daylight_saving() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
     mornings = [datetime(2027, 3, day, 5, 40, tzinfo=UTC) for day in (27, 29)]
@@ -98,7 +105,7 @@ def test_provider_morning_stays_at_the_same_utc_clock_across_daylight_saving() -
 
 @pytest.mark.parametrize("offset", [10, 175])
 def test_queued_forecasts_from_a_former_clock_end_without_a_provider_request(offset: int) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     former = MORNING + timedelta(minutes=offset)
     job = CollectionJob.objects.create(
         binding=system.binding,
@@ -123,6 +130,7 @@ def test_paired_actuals_can_collect_after_the_last_morning_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
+    system = with_provider_site(system)
     enroll(system, plant, monkeypatch)
     final_check = window_checks(MORNING)[-1]
     method = MethodSlotJob.objects.create(
@@ -216,7 +224,7 @@ JOB_STATES = (
 
 
 def arrange_planned_job(
-    system: System, planned: CollectionJob, state: JobState, moment: datetime
+    system: ProviderSystem, planned: CollectionJob, state: JobState, moment: datetime
 ) -> None:
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         request_blocked_until=moment + timedelta(days=2) if state.blocked else None,
@@ -284,7 +292,7 @@ def arrange_planned_job(
         )
 
 
-def second_binding(system: System) -> SiteBinding:
+def second_binding(system: ProviderSystem) -> SiteBinding:
     other = Region.objects.create(
         tenant=system.tenant, name="Other", latitude=41, longitude=29, timezone="Europe/Istanbul"
     )
@@ -316,7 +324,7 @@ def second_binding(system: System) -> SiteBinding:
     return binding
 
 
-def unapproved_binding(system: System) -> None:
+def unapproved_binding(system: ProviderSystem) -> None:
     """A binding of another configuration of the system's approved region, validated with the
     current key, that the region's approval does not name."""
     binding = SiteBinding.objects.create(
@@ -344,7 +352,7 @@ def unapproved_binding(system: System) -> None:
 def test_the_forecast_budget_equals_its_reference_across_quotas_and_job_states(
     slot: datetime,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second_binding(system)
     unapproved_binding(system)
     planned = CollectionJob.objects.create(
@@ -376,7 +384,7 @@ def jobs_created(moments: list[datetime]) -> set[tuple[str, datetime, object, da
 
 
 def test_next_day_jobs_keep_their_morning_and_nightly_instants() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     moments = [NOW + timedelta(minutes=10 * step) for step in range(1, 6 * 30)]
 
     created = jobs_created(moments)
@@ -412,7 +420,7 @@ def forecast_requests_on(binding: SiteBinding, moment: datetime) -> int:
     ).count()
 
 
-def assert_next_slot_collects(system: System, slot: datetime) -> None:
+def assert_next_slot_collects(system: ProviderSystem, slot: datetime) -> None:
     published = dispatch_round(slot)
     job = CollectionJob.objects.get(
         binding=system.binding, endpoint="forecasts", scheduled_for=slot
@@ -427,7 +435,7 @@ def assert_next_slot_collects(system: System, slot: datetime) -> None:
 
 
 def test_a_job_sent_after_utc_midnight_leaves_its_plant_the_next_slot_under_one_clock() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
     late_slot = datetime(2026, 11, 10, 5, 40, tzinfo=UTC)
     late = CollectionJob.objects.create(
@@ -460,7 +468,7 @@ CARRIED_SLOT = datetime(2026, 11, 10, 5, 40, tzinfo=UTC)
 NEXT_DAY_SLOT = CARRIED_SLOT + timedelta(days=1)
 
 
-def refused_for_the_used_up_quota(system: System) -> datetime:
+def refused_for_the_used_up_quota(system: ProviderSystem) -> datetime:
     spend_until(system, CARRIED_SLOT, CARRY_QUOTA)
     dispatch_round(CARRIED_SLOT)
     carried = carried_job(system)
@@ -469,7 +477,7 @@ def refused_for_the_used_up_quota(system: System) -> datetime:
     return carried.available_at
 
 
-def throttled_until_the_next_day(system: System) -> datetime:
+def throttled_until_the_next_day(system: ProviderSystem) -> datetime:
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         request_blocked_until=datetime(2026, 11, 11, 0, 10, tzinfo=UTC)
     )
@@ -480,7 +488,7 @@ def throttled_until_the_next_day(system: System) -> datetime:
     return carried.available_at
 
 
-def opened_by_a_validation_on_the_next_day(system: System) -> datetime:
+def opened_by_a_validation_on_the_next_day(system: ProviderSystem) -> datetime:
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     dispatch_round(CARRIED_SLOT)
     moment = datetime(2026, 11, 11, 0, 30, tzinfo=UTC)
@@ -492,7 +500,7 @@ def opened_by_a_validation_on_the_next_day(system: System) -> datetime:
     return max(moment, carried.available_at)
 
 
-def carried_job(system: System) -> CollectionJob:
+def carried_job(system: ProviderSystem) -> CollectionJob:
     return CollectionJob.objects.get(
         binding=system.binding, endpoint="forecasts", scheduled_for=CARRIED_SLOT
     )
@@ -507,9 +515,9 @@ def carried_job(system: System) -> CollectionJob:
     ],
 )
 def test_a_forecast_carried_into_the_next_day_leaves_that_days_slots_their_room(
-    carry: Callable[[System], datetime],
+    carry: Callable[[ProviderSystem], datetime],
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=CARRY_QUOTA)
     moment = carry(system)
 
@@ -536,12 +544,12 @@ def test_a_forecast_carried_into_the_next_day_leaves_that_days_slots_their_room(
     assert used(system, moment) == CARRY_QUOTA
 
 
-def account_of(system: System) -> ProviderAccount:
+def account_of(system: ProviderSystem) -> ProviderAccount:
     return ProviderAccount.objects.get(pk=system.account.pk)
 
 
 def test_a_carried_job_whose_slot_day_is_used_up_ends_without_a_request() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
     CollectionJob.objects.update(status="succeeded")
     sent, edited = (
@@ -600,7 +608,7 @@ SLOT_REVIVABLE = {
 
 
 def test_the_scheduler_reopens_a_stale_latest_slot_unless_its_refusal_holds_for_the_slot() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     enqueue_due(MORNING)
     job = CollectionJob.objects.get(scheduled_for=MORNING, endpoint="forecasts")
     assert SLOT_FINAL.isdisjoint(SLOT_REVIVABLE)
@@ -621,7 +629,7 @@ def test_the_scheduler_reopens_a_stale_latest_slot_unless_its_refusal_holds_for_
 
 
 def test_a_retry_after_utc_midnight_leaves_the_next_day_its_collection() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
     slots = [CARRIED_SLOT, NEXT_DAY_SLOT]
     late, next_day = (
@@ -648,7 +656,7 @@ def test_a_retry_after_utc_midnight_leaves_the_next_day_its_collection() -> None
 
 
 def test_the_daily_bound_is_per_binding_and_admits_retries_and_the_approval_job() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
     approval = CollectionJob.objects.get()
     enqueue_due(CARRIED_SLOT)
@@ -675,7 +683,7 @@ def test_the_daily_bound_is_per_binding_and_admits_retries_and_the_approval_job(
 
 
 def test_concurrent_reservations_of_one_binding_stay_inside_its_daily_bound() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
     jobs = [
         CollectionJob.objects.create(
@@ -708,7 +716,7 @@ def test_concurrent_reservations_of_one_binding_stay_inside_its_daily_bound() ->
 
 
 def test_the_daily_bound_reads_the_quota_of_the_locked_account() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=10)
     binding = SiteBinding.objects.select_related("provider_account").get(pk=system.binding.pk)
     tomorrow = NOW + timedelta(days=1)

@@ -76,7 +76,7 @@ def import_file(
     name: str = "readings.csv",
     unit: str = "MWh",
 ) -> ProductionImportJob:
-    zone = ZoneInfo(system.binding.timezone)
+    zone = ZoneInfo(system.region.timezone)
     stream = StringIO()
     writer = csv.writer(stream)
     writer.writerow(["Start", "End", f"Actual ({unit})", "Status", "Source"])

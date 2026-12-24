@@ -22,7 +22,7 @@ from pyracast.connections.contracts import (
 from pyracast.connections.models import SITE_ID_PATTERN, SiteBinding
 from pyracast.connections.secrets import decrypt_api_key
 from pyracast.intervals import NormalizedInterval, Sunlight
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
 from pyracast.provider_retry import retry_after_seconds, retryable_status
 

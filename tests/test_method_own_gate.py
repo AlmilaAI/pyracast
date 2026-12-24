@@ -19,7 +19,7 @@ from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register
 from pyracast.plants.models import MethodIssue
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.domain import NOW
+from tests.support.domain import NOW, with_provider_site
 from tests.support.method_issues import (
     SLOT,
     enroll,
@@ -30,7 +30,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.morning import weather
-from tests.support.trash_operations import sibling_plant
+from tests.support.trash_operations import provider_sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -54,6 +54,7 @@ def test_forecasts_issue_once_in_the_morning_during_provider_faults(
     monkeypatch: pytest.MonkeyPatch, worker: None, fault: str
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
+    system = with_provider_site(system)
     enroll(system, plant, monkeypatch)
     account = system.account
     changes: dict[str, dict[str, object]] = {
@@ -113,6 +114,7 @@ def test_method_publication_is_independent_of_same_slot_collection(
     monkeypatch: pytest.MonkeyPatch, status: str | None, lease_minutes: int | None
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
+    system = with_provider_site(system)
     enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: MORNING + FIVE_SECONDS)
     if status is not None:
@@ -223,10 +225,11 @@ def test_claim_rechecks_approval_and_the_morning_clock(
 def test_method_scheduling_and_claim_do_not_read_provider_collection(
     monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
-    system, plant = neutral_plant(monkeypatch)
+    plain, plant = neutral_plant(monkeypatch)
+    system = with_provider_site(plain)
     enroll(system, plant, monkeypatch)
     for _ in range(count - 1):
-        other = sibling_plant(system)
+        other = provider_sibling_plant(system)
         enroll(system, other, monkeypatch)
         binding = other.region.approved_binding
         assert binding is not None

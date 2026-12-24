@@ -1,4 +1,5 @@
 from collections.abc import Iterable, Mapping
+from contextlib import AbstractContextManager
 from datetime import datetime
 from math import isfinite
 from typing import Any, cast
@@ -7,10 +8,10 @@ from django.db.models import QuerySet
 
 from pyracast.connections.contracts import ProviderData
 from pyracast.errors import BusyError, ErrorCode
-from pyracast.forecasts.faults import decoding, snapshot_row
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.intervals import NormalizedInterval
 from pyracast.irradiance import SourceKind
+from pyracast.stored_data import decoding
 
 
 def covering_ids(
@@ -55,6 +56,12 @@ def covering_snapshots(
     if {snapshot.pk for snapshot in selected} != set(identifiers):
         raise BusyError(ErrorCode.FORECAST_SOURCES_CHANGED)
     return selected
+
+
+def snapshot_row(row: object, snapshot_id: int) -> AbstractContextManager[None]:
+    """The decoding of one interval row; a composed row names the snapshot it came from."""
+    source = row.get("source_snapshot_id") if isinstance(row, dict) else None
+    return decoding("forecast_snapshot", source if isinstance(source, int) else snapshot_id)
 
 
 def snapshot_rows(snapshot: ForecastSnapshot) -> tuple[dict[str, Any], ...]:

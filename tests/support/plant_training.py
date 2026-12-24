@@ -3,18 +3,22 @@ from decimal import Decimal
 
 from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import (
     Plant,
 )
 from pyracast.plants.production_changes import ObservationInput
-from tests.support.domain import System
+from tests.support.domain import ProviderSystem
 from tests.support.plant_operations import snapshot_for
 from tests.support.production_files import enter_observations
 
 
 def actual_snapshot_for(
-    system: System, day: date, *, power_kw: float = 0.4, collected_at: datetime | None = None
+    system: ProviderSystem,
+    day: date,
+    *,
+    power_kw: float = 0.4,
+    collected_at: datetime | None = None,
 ) -> ForecastSnapshot:
     _, end = local_day_bounds(day, system.binding.timezone)
     acquired = end + timedelta(hours=1) if collected_at is None else collected_at
@@ -31,7 +35,7 @@ def actual_snapshot_for(
     return source
 
 
-def history(system: System, plant: Plant) -> list[int]:
+def history(system: ProviderSystem, plant: Plant) -> list[int]:
     assert plant.current_configuration_id is not None
     rows: list[ObservationInput] = []
     sources = []

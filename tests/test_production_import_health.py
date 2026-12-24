@@ -22,7 +22,7 @@ from pyracast.accounts.models import (
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import PRODUCTION_IMPORT
 from pyracast.forecasts.models import DispatcherPhase
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.background_admission import ready_production_imports
 from pyracast.orchestration.delivery_health import (
     Window,
@@ -40,7 +40,7 @@ from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
 from tests.support.api import verified_admin
 from tests.support.budgets import captured_statements
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import answering_broker, recent_forecast
+from tests.support.delivery_health import answering_broker
 from tests.support.domain import System
 from tests.support.plant_operations import add_capacity_row, make_plant
 from tests.support.production_changes import edit, write
@@ -77,7 +77,6 @@ def _make_plant_at(
 ) -> tuple[System, Plant]:
     saved = clock.current
     system, plant = make_plant(monkeypatch, label=label)
-    recent_forecast(system, at=saved)
     if internal:
         Tenant.objects.filter(pk=system.tenant.pk).update(is_internal=True)
         system.tenant.refresh_from_db()

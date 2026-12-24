@@ -13,7 +13,7 @@ from pyracast.regions.operations import submit_region
 from tests.support.budgets import assert_scale_invariant
 from tests.support.domain import NOW, System
 from tests.support.notification_groups import member, second_workspace
-from tests.support.notifications import SLOT, configured, member_set, saved
+from tests.support.notifications import SLOT, configured, member_set
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -28,10 +28,9 @@ def sites(system: System) -> dict[int, dict[str, Any]]:
 
 def test_the_plant_list_names_each_plant_reminder_state_and_latest_outcome() -> None:
     system, schedule = configured()
-    saved(system)
     NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=SLOT - timedelta(days=1),
         preparation_deadline=SLOT - timedelta(days=1),
         available_at=SLOT - timedelta(days=1),
@@ -123,7 +122,7 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
             for day in range(2):
                 NotificationDelivery.objects.create(
                     schedule=configured_schedule,
-                    region_revision=system.binding.region_revision,
+                    region_revision=system.region.revision,
                     scheduled_for=SLOT - timedelta(days=day),
                     preparation_deadline=SLOT - timedelta(days=day),
                     available_at=SLOT - timedelta(days=day),

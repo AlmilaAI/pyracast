@@ -12,7 +12,11 @@ from pyracast.plants.management.commands import activate_calibration as command
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
 from tests.support.calibration_automation import evaluated_run, promote
 from tests.support.domain import NOW, System
-from tests.support.plant_operations import add_capacity_row, make_plant, ready_run
+from tests.support.plant_operations import (
+    add_capacity_row,
+    make_provider_plant,
+    ready_run,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -20,7 +24,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def two_candidates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, Plant, CalibrationRun, CalibrationRun]:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     active = ready_run(system, plant)
     stale = evaluated_run(system, plant)
     activate_calibration(
@@ -91,7 +95,7 @@ def test_the_operator_command_reports_a_busy_workspace(monkeypatch: pytest.Monke
 def test_re_enabling_automation_does_not_reevaluate_the_active_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     run = ready_run(system, plant)
     activate_calibration(*scope, run.pk)
@@ -110,7 +114,7 @@ def test_re_enabling_automation_does_not_reevaluate_the_active_run(
 def test_a_run_of_the_capacity_list_before_a_save_cannot_be_activated(
     monkeypatch: pytest.MonkeyPatch, change: dict[str, object]
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     today = {"first_day": NOW.date().isoformat(), "export_limit_mw": 100, "dc_capacity_mw": 130}
     response = add_capacity_row(system, plant, **(today | change))

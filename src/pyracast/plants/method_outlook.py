@@ -7,10 +7,9 @@ from typing import Any, cast
 from django.db.models import F, OuterRef, Subquery
 from django.db.models.functions import Coalesce
 
-from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers, log_fault
-from pyracast.forecasts.selection import ForecastSelection, day_total
 from pyracast.plants.capacity import Row
 from pyracast.plants.display_units import DisplayUnits, plant_display_units
+from pyracast.plants.forecast_selection import ForecastSelection, day_total
 from pyracast.plants.forecasting import (
     missing_forecast,
     require_resolution,
@@ -45,6 +44,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
+from pyracast.stored_data import DamagedStoredDataError, decoding, finite_numbers, log_fault
 
 SETTLED_RECORD_DAYS = 14
 

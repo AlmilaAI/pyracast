@@ -15,7 +15,7 @@ from pyracast.accounts.forms import (
 )
 from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED
-from pyracast.forecasts.selection import SELECTION_MODES, SELECTION_RULES
+from pyracast.plants.forecast_selection import SELECTION_MODES, SELECTION_RULES
 from pyracast.regions.models import (
     NAME_INVISIBLE_CHARACTER,
     NAME_MAX_LENGTH,

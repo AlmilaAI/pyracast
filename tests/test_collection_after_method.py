@@ -26,8 +26,8 @@ from pyracast.trash import trash_region
 from pyracast.update_clock import catch_up_checks, window_checks
 from tests.support.concurrency import behind_open_transaction
 from tests.support.method_issues import SLOT, enroll, pending_slot
-from tests.support.plant_operations import make_plant
-from tests.support.trash_operations import sibling_plant
+from tests.support.plant_operations import make_provider_plant
+from tests.support.trash_operations import provider_sibling_plant, sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -94,7 +94,7 @@ def test_collection_waits_only_while_the_morning_job_can_finish_in_the_window(
     lease_minutes: int | None,
     held: bool,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: AFTER_MORNING)
     broker = StubBroker()
@@ -152,7 +152,7 @@ def test_collection_waits_only_while_the_morning_job_can_finish_in_the_window(
 def test_a_cycle_that_crosses_the_morning_update_keeps_its_original_cutoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     cutoff = MORNING - timedelta(seconds=1)
     monkeypatch.setattr(timezone, "now", lambda: cutoff)
@@ -171,7 +171,7 @@ def test_a_cycle_that_crosses_the_morning_update_keeps_its_original_cutoff(
 def test_forecast_and_email_phases_precede_provider_collection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     CollectionJob.objects.create(
         binding=system.binding,
@@ -236,7 +236,7 @@ def test_only_an_eligible_method_job_of_the_same_region_and_morning_holds_collec
     monkeypatch: pytest.MonkeyPatch, guard: str
 ) -> None:
     plant: Plant
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     enqueue_due(AFTER_MORNING)
     provider_jobs = set(
         CollectionJob.objects.filter(binding=system.binding, scheduled_for=MORNING).values_list(
@@ -273,7 +273,7 @@ def test_only_an_eligible_method_job_of_the_same_region_and_morning_holds_collec
 def test_nightly_history_can_publish_while_the_method_job_is_pending(
     monkeypatch: pytest.MonkeyPatch, after_midnight: int
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     midnight = SLOT.replace(hour=21, minute=0) - timedelta(days=1)
     slot = midnight + timedelta(minutes=after_midnight)
@@ -296,7 +296,7 @@ def test_nightly_history_can_publish_while_the_method_job_is_pending(
 def test_due_nightly_history_is_published_while_the_window_forecast_is_held(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     pending_slot(plant, MORNING)
     midnight = SLOT.replace(hour=21, minute=0) - timedelta(days=1)
@@ -325,9 +325,9 @@ def test_due_nightly_history_is_published_while_the_window_forecast_is_held(
 def test_ready_collection_selection_uses_one_statement(
     monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
-    plants = [plant, *(sibling_plant(system) for _ in range(count - 1))]
+    plants = [plant, *(provider_sibling_plant(system) for _ in range(count - 1))]
     publishable: set[int] = set()
     for enrolled in plants:
         enroll(system, enrolled, monkeypatch)
@@ -361,7 +361,7 @@ def test_ready_collection_selection_uses_one_statement(
 def test_a_held_collection_is_due_at_each_cycle_that_holds_it_and_nothing_else_moves(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     morning_job = pending_slot(plant, MORNING)
     midnight = SLOT.replace(hour=21, minute=0) - timedelta(days=1)
@@ -374,8 +374,8 @@ def test_a_held_collection_is_due_at_each_cycle_that_holds_it_and_nothing_else_m
         target_date=midnight.date(),
         status="retry",
     )
-    unheld = morning_forecast_job(sibling_plant(system), MORNING)
-    throttled_plant = sibling_plant(system)
+    unheld = morning_forecast_job(provider_sibling_plant(system), MORNING)
+    throttled_plant = provider_sibling_plant(system)
     enroll(system, throttled_plant, monkeypatch)
     pending_slot(throttled_plant, MORNING)
     throttled = morning_forecast_job(
@@ -412,7 +412,7 @@ def test_a_held_collection_is_due_at_each_cycle_that_holds_it_and_nothing_else_m
 
 
 def test_a_deferral_never_undoes_a_concurrent_claim(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     pending_slot(plant, MORNING)
     intraday = CollectionJob.objects.create(

@@ -10,8 +10,7 @@ from pyracast.forecasts.models import (
     CollectionJobError,
     CollectionJobStatus,
 )
-from pyracast.regions.models import Region, RegionStatus
-from pyracast.update_clock import MORNING_UTC, qualified_zone
+from pyracast.update_clock import MORNING_UTC
 
 HISTORY_REQUESTS_PER_DAY = 1
 
@@ -123,14 +122,3 @@ def next_forecast_slot(now: datetime, timing: ForecastTiming) -> datetime | None
         ),
         default=None,
     )
-
-
-def update_start(region: Region) -> datetime | None:
-    if (
-        region.deleted_at is not None
-        or region.status != RegionStatus.APPROVED
-        or region.approved_revision != region.revision
-        or not qualified_zone(region.timezone)
-    ):
-        return None
-    return region.approved_at

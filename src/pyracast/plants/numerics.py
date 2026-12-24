@@ -9,9 +9,9 @@ from statistics import median
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
-from pyracast.forecasts.faults import CalculationOutOfRangeError
 from pyracast.plants.intervals import require_forecast_interval
 from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows, summarize_daylight
+from pyracast.stored_data import CalculationOutOfRangeError
 
 MODEL_VERSION = "reference-power-transfer-v1"
 POLICY_VERSION = "regularized-huber-v7"

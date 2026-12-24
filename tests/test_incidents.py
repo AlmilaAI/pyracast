@@ -353,7 +353,7 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
         PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
-    other_region, _ = sibling(system)
+    other_region = sibling(system)
     other = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -426,7 +426,7 @@ def test_active_incident_update_requires_current_configuration() -> None:
 def test_open_loss_scope_filters_before_pagination_and_exposes_clock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.domain import NOW
     from tests.support.method_issues import count_stations
     from tests.support.plant_operations import make_plant

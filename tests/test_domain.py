@@ -32,14 +32,14 @@ from pyracast.regions.operations import (
 )
 from pyracast.regions.review import SETUP_CHANGED
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, make_system, provider_key
+from tests.support.domain import NOW, FakeAdapter, make_system, provider_key, with_provider_site
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_validation_of_a_superseded_binding_does_not_reserve_a_request() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     correct_location(
         Platform(system.admin),
         system.region.pk,
@@ -102,7 +102,7 @@ def test_region_names_are_bounded(name: str) -> None:
 
 
 def test_revision_invalidates_approval_and_preserves_previous_configuration() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     change = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -137,7 +137,7 @@ def test_revision_invalidates_approval_and_preserves_previous_configuration() ->
     ],
 )
 def test_invalid_bindings_are_rejected(options: dict[str, Any]) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     arguments: dict[str, Any] = {
         "provider_account_id": system.account.pk,
         "site_id": "site",
@@ -173,7 +173,7 @@ def test_account_input_validation(options: dict[str, Any]) -> None:
 
 
 def test_canonical_accounts_share_quota_and_rotation_invalidates_validation() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     duplicate = create_account(
         system.admin,
         provider=" FIXTURE ",
@@ -196,7 +196,7 @@ def test_canonical_accounts_share_quota_and_rotation_invalidates_validation() ->
 
 
 def test_validation_failure_consumes_quota_without_secret_in_audit() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     def fail() -> None:
         raise ProviderError("do not persist this secret")
@@ -211,7 +211,7 @@ def test_validation_failure_consumes_quota_without_secret_in_audit() -> None:
 
 @pytest.mark.parametrize("change", ["revision", "credential"])
 def test_validation_rechecks_configuration_after_network(change: str) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     def mutate() -> None:
         if change == "revision":
@@ -225,7 +225,7 @@ def test_validation_rechecks_configuration_after_network(change: str) -> None:
 
 
 def test_approval_is_atomic_idempotent_and_permissions_checked() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     with pytest.raises(ValidationError):
         approve_region(
             system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
@@ -277,7 +277,7 @@ def test_an_approved_region_requires_approval_metadata_in_the_database(field: st
 
 
 def test_utc_quota_is_conservative_and_resets_on_utc_midnight() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     first = reserve_request(system.binding, NOW, purpose=RequestPurpose.VALIDATION)
     assert first.utc_day == NOW.date()
@@ -308,7 +308,7 @@ def test_database_rejects_duplicate_canonical_account_and_membership() -> None:
 
 
 def test_megawatt_reference_keeps_the_previous_capacity_revision() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replacement = configure_binding(
         system.admin,
         system.region.pk,
@@ -331,7 +331,7 @@ def test_megawatt_reference_keeps_the_previous_capacity_revision() -> None:
 
 @pytest.mark.parametrize("dc_capacity_kw", [0, -1, float("nan"), float("inf"), True])
 def test_invalid_reference_dc_capacity_is_rejected(dc_capacity_kw: float) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     with pytest.raises(ValidationError, match="DC capacity"):
         configure_binding(
             system.admin,
@@ -345,7 +345,7 @@ def test_invalid_reference_dc_capacity_is_rejected(dc_capacity_kw: float) -> Non
 
 
 def test_reconfiguring_a_binding_creates_new_revision_requiring_approval() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replacement = configure_binding(
         system.admin,
         system.region.pk,
@@ -367,7 +367,7 @@ def test_reconfiguring_a_binding_creates_new_revision_requiring_approval() -> No
 
 
 def test_live_account_requires_recorded_service_authorization() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     with pytest.raises(ValidationError):
         create_account(
             system.admin,
@@ -399,7 +399,7 @@ def test_live_account_requires_recorded_service_authorization() -> None:
 
 
 def test_live_binding_requires_explicit_operator_settings_attestation() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     live = create_account(
         system.admin,
         provider="solcast",

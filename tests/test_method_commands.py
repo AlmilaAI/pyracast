@@ -283,7 +283,7 @@ def test_a_replay_reads_the_outage_revision_its_issue_read_not_one_inserted_late
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     from pyracast.incidents.models import IncidentRevision
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.method_forecasts.assemble import canonical_json
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, ProductionObservation

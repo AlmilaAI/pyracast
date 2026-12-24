@@ -16,7 +16,7 @@ from pyracast.incidents.capacity_in_service import dated_facts_in_service, parti
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery

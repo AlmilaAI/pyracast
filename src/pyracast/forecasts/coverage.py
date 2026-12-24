@@ -5,7 +5,7 @@ from operator import attrgetter
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.intervals import NormalizedInterval
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 
 
 def history_day_complete(snapshot: ForecastSnapshot, target: date, timezone: str) -> bool:

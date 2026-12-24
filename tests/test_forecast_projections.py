@@ -9,7 +9,7 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
 from pyracast.forecasts.projections import prepare_daily_payloads
 from pyracast.intervals import NormalizedInterval
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.jobs import collect
 
 
@@ -107,7 +107,7 @@ def test_spring_clock_change_still_prepares_only_three_local_dates() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_collection_publishes_supplemental_days_atomically() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     class Adapter(FakeAdapter):
@@ -128,7 +128,7 @@ def test_collection_publishes_supplemental_days_atomically() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_supplemental_solver_crash_does_not_discard_the_valid_target_day() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     class Adapter(FakeAdapter):

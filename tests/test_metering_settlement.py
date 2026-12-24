@@ -22,7 +22,7 @@ from pyracast.epias import (
     EpiasPlant,
 )
 from pyracast.errors import DomainError, ForbiddenError
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering import market_directory
 from pyracast.metering.code_state import plant_code_state, workspace_code_state
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope

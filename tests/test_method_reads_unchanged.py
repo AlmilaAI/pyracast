@@ -400,7 +400,6 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
                 "projections",
                 "history",
                 "outlook",
-                "selection",
                 "sources",
             )
         ),
@@ -408,6 +407,7 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
             f"plants.{name}"
             for name in (
                 "forecast_archive",
+                "forecast_selection",
                 "forecasting",
                 "satellite_data",
                 "automation",
@@ -492,7 +492,7 @@ def test_forecast_email_composition_detects_forbidden_imports_and_model_referenc
 
 def _customer_forecast_choice_violations(relative: Path, tree: ast.AST) -> set[str]:
     choice_module = "plants.issue_choice"
-    forbidden = {choice_module, "forecasts.selection"}
+    forbidden = {choice_module, "plants.forecast_selection"}
     allowed_choice = {f"{choice_module}.Chosen", f"{choice_module}.current_forward_days"}
     package = ("pyracast", "notifications", *relative.parts[:-1])
     violations: set[str] = set()
@@ -536,11 +536,11 @@ def test_notifications_do_not_use_the_customer_forecast_choice() -> None:
 
 def test_notifications_choice_guard_rejects_package_selection_and_other_choice_imports() -> None:
     for path, source in (
-        (Path("jobs.py"), "from pyracast.forecasts import selection"),
-        (Path("issue_mail_status.py"), "from pyracast.forecasts import selection"),
-        (Path("jobs.py"), "from ..forecasts import selection"),
-        (Path("jobs.py"), "from pyracast.forecasts.selection import select_forecast"),
-        (Path("jobs.py"), "import pyracast.forecasts.selection"),
+        (Path("jobs.py"), "from pyracast.plants import forecast_selection"),
+        (Path("issue_mail_status.py"), "from pyracast.plants import forecast_selection"),
+        (Path("jobs.py"), "from ..plants import forecast_selection"),
+        (Path("jobs.py"), "from pyracast.plants.forecast_selection import select_forecast"),
+        (Path("jobs.py"), "import pyracast.plants.forecast_selection"),
         (Path("jobs.py"), "from pyracast.plants import issue_choice"),
         (Path("jobs.py"), "from ..plants import issue_choice"),
         (Path("jobs.py"), "from pyracast.plants.issue_choice import chosen_days"),

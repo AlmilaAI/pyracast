@@ -73,7 +73,7 @@ from tests.support.official_schedule_jobs import (
     JobProvider,
     manual_mapping,
 )
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.weather_loads import AS_OF, WeatherScenario
 from tests.support.weather_loads import weather as weather
 
@@ -421,8 +421,8 @@ def test_ordinary_work_displaces_internal_claims_in_secondary_lanes(
     from pyracast.plants import training
     from pyracast.plants.models import CalibrationRun
 
-    internal = make_plant(monkeypatch, label="private")
-    ordinary = make_plant(monkeypatch, label="customer")
+    internal = make_provider_plant(monkeypatch, label="private")
+    ordinary = make_provider_plant(monkeypatch, label="customer")
     Tenant.objects.filter(pk=internal[0].tenant.pk).update(is_internal=True)
     for system, plant in (internal, ordinary):
         assert CollectionJob.objects.filter(binding=system.binding, scheduled_for=NOW).exists()
@@ -483,7 +483,6 @@ def test_an_internal_import_rechecks_ordinary_demand_at_reservation_and_claim(
     from django.core.files.uploadedfile import SimpleUploadedFile
     from django.test import Client
 
-    from pyracast.forecasts.models import CollectionJob
     from pyracast.method_forecasts.background_admission import Resource, admit_production_import
     from pyracast.method_forecasts.background_candidates import (
         ranked_background_candidates,
@@ -495,7 +494,6 @@ def test_an_internal_import_rechecks_ordinary_demand_at_reservation_and_claim(
     def upload(label: str, *, internal: bool) -> ProductionImportJob:
         system, plant = make_plant(monkeypatch, label=label)
         Tenant.objects.filter(pk=system.tenant.pk).update(is_internal=internal)
-        CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
         client = Client()
         client.force_login(system.member)
         url = (
@@ -610,7 +608,6 @@ def test_ready_weather_blocks_internal_background_work_only_when_allowed(
 def test_an_internal_retrospective_waits_for_a_live_point_opportunity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.forecasts.models import CollectionJob
     from pyracast.method_forecasts.background_admission import (
         BackgroundKind,
         Resource,
@@ -623,7 +620,6 @@ def test_an_internal_retrospective_waits_for_a_live_point_opportunity(
 
     system, plant, facts = retrospective.retrospective_plant(monkeypatch)
     then = retrospective.NOW
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     request = start_retrospective(
         system.admin,
         plant.region_id,

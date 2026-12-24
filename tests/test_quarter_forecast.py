@@ -501,7 +501,7 @@ def test_quarter_energies_handles_empty_input_and_rejects_invalid_inputs() -> No
 
 
 def test_quarter_payload_handles_polar_night_incomplete_flags_and_rejects_bad_hourly() -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.plants.numerics import PowerInterval, forecast
     from pyracast.plants.quarter_forecast import quarter_payload
     from pyracast.solar import Daylight

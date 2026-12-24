@@ -11,15 +11,17 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.operations import create_account
+from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
+from pyracast.hosted_weather.models import WeatherHistorySettings
 from pyracast.plants.capacity import local_day
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.parameters import declaration
 from pyracast.regions.audit import record_audit
-from pyracast.regions.models import AuditAction, Region
+from pyracast.regions.models import AuditAction, Region, RegionStatus
 from pyracast.regions.operations import submit_region
+from pyracast.regions.review import set_review_status
 from pyracast.regions.zones import ISTANBUL_ZONE
-from tests.support.approvals import approve_region
 
 NOW = datetime(2026, 11, 9, 13, tzinfo=UTC)
 
@@ -66,6 +68,10 @@ class System:
     admin: User
     tenant: Tenant
     region: Region
+
+
+@dataclass
+class ProviderSystem(System):
     account: ProviderAccount
     binding: SiteBinding
 
@@ -127,12 +133,21 @@ def make_system(*, approved: bool = False, label: str = "") -> System:
         latitude=40,
         longitude=29,
     )
-    account = create_account(
-        admin,
-        provider="fixture",
-        external_account_id=username("customer", label),
-        api_key="",
-    )
+    if approved:
+        # Transactional tests flush the limits seeded by the weather migration.
+        WeatherHistorySettings.objects.get_or_create(pk=1)
+        set_review_status(region, RegionStatus.APPROVED, now=NOW)
+        record_audit(
+            AuditAction.REGION_APPROVED,
+            actor=admin,
+            region=region,
+            revision=region.revision,
+            details={"binding_id": None, "market_code": None},
+        )
+    return System(member, admin, tenant, region)
+
+
+def add_site(admin: User, region: Region, account: ProviderAccount) -> SiteBinding:
     binding = seed_binding(
         admin,
         region.pk,
@@ -141,7 +156,31 @@ def make_system(*, approved: bool = False, label: str = "") -> System:
         capacity_kw=1,
         capacity_semantics_verified=True,
     )
-    if approved:
+    if region.status == RegionStatus.APPROVED:
         validate_binding(admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-        approve_region(admin, region.pk, binding.pk, NOW, verified_market_code=False)
-    return System(member, admin, tenant, region, account, binding)
+        region.approved_binding = binding
+        region.save(update_fields=("approved_binding",))
+        CollectionJob.objects.create(
+            binding=binding,
+            scheduled_for=NOW,
+            available_at=NOW,
+            target_date=local_day(NOW, region.timezone) + timedelta(days=1),
+        )
+    PlantConfiguration.objects.filter(region=region).update(binding=binding)
+    return binding
+
+
+def with_provider_site(system: System) -> ProviderSystem:
+    """The plant with a provider account and site; only for tests of code that will be deleted."""
+    if isinstance(system, ProviderSystem):
+        return system
+    region = system.region
+    label = system.member.username.removesuffix("member").removesuffix("-")
+    account = create_account(
+        system.admin,
+        provider="fixture",
+        external_account_id=username("customer", label),
+        api_key="",
+    )
+    binding = add_site(system.admin, region, account)
+    return ProviderSystem(system.member, system.admin, system.tenant, region, account, binding)
