@@ -207,6 +207,9 @@ def live_priority_beside_requests(now: datetime) -> bool:
 
 def forward_updates_held(now: datetime) -> bool:
     """After the morning window an update need not stand back for the next look for late weather:
-    the daily email waits for both."""
+    the daily email waits for both. It calculates from held readings, so market work of any plant
+    never holds it; a reading that arrives later makes an update of its own."""
     morning_lookahead = LIVE_WORK_LOOKAHEAD if in_update_window(now) else timedelta(0)
-    return in_pre_morning_quiet(now) or live_work_open(now, morning_lookahead=morning_lookahead)
+    return in_pre_morning_quiet(now) or live_work_open(
+        now, morning_lookahead=morning_lookahead, market=False
+    )

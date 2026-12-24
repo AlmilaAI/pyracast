@@ -11,21 +11,32 @@ from pyracast import update_clock
 from pyracast.background import admission
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import (
+    EpiasConnectionRevision,
+    EpiasJobStatus,
+    ScheduleDiscoveryJob,
+)
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.orchestration.background import dispatch_forward_forecast_updates
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import FORECAST_UPDATE_FORWARD, register_actors
 from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
     MeasurementBasis,
+    MethodIssueVersion,
     ProductionImportFormat,
     ProductionImportJob,
     ProductionImportJobStatus,
     ProductionImportUnit,
 )
 from tests.support.forecast_replay import replay_plant, without_reconcile_time_budget
+from tests.support.metering import connect
 from tests.support.method_issues import LIVE_SLOT
+from tests.support.plant_operations import make_plant
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 
@@ -128,3 +139,47 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
     forward_states = list(state_model.objects.filter(plant=rp.plant, lane="forward"))
     assert forward_states
     assert any(s.dispatched_at is not None for s in forward_states)
+
+
+def test_an_outage_reaches_the_forecast_beside_another_plants_market_work(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    # 09:12 local, before the daily email.
+    now = datetime(2026, 11, 28, 6, 12, tzinfo=UTC)
+    neighbour, plant = make_plant(monkeypatch, label="neighbour")
+    ScheduleDiscoveryJob.objects.create(
+        connection_revision=EpiasConnectionRevision.objects.get(
+            connection=connect(plant, neighbour.admin)
+        ),
+        status=EpiasJobStatus.PENDING,
+        available_at=now,
+    )
+    rp = replay_plant(monkeypatch, settings)
+    rp.register()
+    for day in HISTORY_DAYS:
+        rp.meters(day, kind="realtime_generation", value="20")
+    rp.morning(LIVE_SLOT)
+    CollectionJob.objects.update(status=CollectionJobStatus.SUCCEEDED)
+    rp.outage(
+        local_day_bounds(LIVE_SLOT.date(), rp.system.region.timezone)[0],
+        None,
+        recorded_at=now,
+        effect="reduced_capacity",
+        panels_mw=60.0,
+    )
+    rp.at(now)
+    assert live_work_open(now) is True
+    assert live_work_open(now, market=False) is False
+    reconcile_forecast_updates(now)
+
+    actor = register_actors(StubBroker())[FORECAST_UPDATE_FORWARD.actor]
+    for _ in ("ahead", "today"):
+        assert dispatch_forward_forecast_updates(actor, now=now) == 1
+        reserved = ForecastUpdateState.objects.get(dispatched_at=now)
+        deliver_forecast_update(reserved.pk, lane=ForecastUpdateLane.FORWARD)
+
+    assert set(
+        MethodIssueVersion.objects.filter(issue__plant=rp.plant).values_list(
+            "issue__target_date", flat=True
+        )
+    ) == {LIVE_SLOT.date() + timedelta(days=ahead) for ahead in range(3)}
