@@ -44,7 +44,10 @@ from tests.support.morning import morning as morning
 from tests.support.openmeteo import empty_run
 from tests.support.weather_loads import verified_absence
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 PREVIOUS = datetime(2026, 12, 2, 18, tzinfo=UTC)
 
 
@@ -210,7 +213,6 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
         ("ready", "complete", True),
     ],
 )
-@pytest.mark.usefixtures("paid_road_only")
 def test_gate_requests_finish_before_the_previous_cycle(
     morning: Morning, last_gfs: str, outcome: str, requested: bool
 ) -> None:
@@ -310,7 +312,6 @@ def test_previous_cycle_outcomes_do_not_retire_the_gate(
     )
 
 
-@pytest.mark.usefixtures("paid_road_only")
 def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: Morning) -> None:
     setup_morning(morning)
 
@@ -326,7 +327,6 @@ def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: M
     assert morning.job().status == "succeeded"
 
 
-@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize(("status", "outcome"), [(401, "key_refused"), (429, "transient")])
 def test_failure_of_the_previous_cycle_stops_requests_under_the_ordinary_policy(
     morning: Morning, status: int, outcome: str

@@ -42,7 +42,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
+from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather, usable_response
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.hosted_weather.store import publish_availability
 from pyracast.openmeteo.access import ROADS, Access, Mode, Road
@@ -77,6 +77,11 @@ class RunOutcome(StrEnum):
 
 COMPLETE = (RunOutcome.COMPLETE, RunOutcome.HELD)
 SETTLED = (*COMPLETE, RunOutcome.PERMANENT_GAP)
+LACKS_RUN = (
+    AttemptOutcome.EXPLICIT_EMPTY,
+    AttemptOutcome.VERIFIED_ABSENCE,
+    AttemptOutcome.MALFORMED_RESPONSE,
+)
 LATE = (RunOutcome.REFUSED, RunOutcome.PARTIAL, RunOutcome.EMPTY)
 
 
@@ -93,7 +98,8 @@ class Observation:
     yielded: bool = False
     lost: bool = False
     another_road: bool = False
-    not_ready: bool = False
+    # The road lacks this run alone and still serves the others.
+    lacks_run: bool = False
 
 
 class RunRecord(TypedDict):
@@ -449,12 +455,14 @@ class Fetches:
         same_morning = result.buyer == AttemptBuyer.MORNING and result.slot_at == self.slot
         if not sent and not same_morning and result.outcome != AttemptOutcome.RATE_LIMITED:
             until = None
+        lacks_run = result.outcome in LACKS_RUN or result.weatherreceipt.outcome == NOT_READY
         return Observation(
             fault,
             until,
             requested=sent,
-            another_road=result.outcome
-            in (AttemptOutcome.TRANSIENT_FAILURE, AttemptOutcome.RATE_LIMITED),
+            another_road=lacks_run
+            or result.outcome in (AttemptOutcome.TRANSIENT_FAILURE, AttemptOutcome.RATE_LIMITED),
+            lacks_run=lacks_run,
         )
 
     def _request(
@@ -479,7 +487,11 @@ class Fetches:
                 item.window,
                 now=self.clock,
                 before_send=before_send,
+                # The other half is left for the road after the store.
+                store_seconds=self._remaining() / 2,
             )
+            if self.road.road == Road.STORE and not usable_response(self.point, response):
+                raise OpenMeteoError(NOT_READY, retryable=True)
         except RequestNotSentError:
             if veto is None:
                 raise
@@ -487,7 +499,7 @@ class Fetches:
         except OpenMeteoError as error:
             self.outcomes[key] = error.code
             result = settle_acquisition_attempt(claim.token, error, clock=self.clock)
-            return replace(self._response(result, sent=True), not_ready=error.code == NOT_READY)
+            return self._response(result, sent=True)
         self.outcomes.pop(key, None)
         result = settle_acquisition_attempt(claim.token, response, clock=self.clock)
         return self._response(result, sent=True)
@@ -496,19 +508,28 @@ class Fetches:
         self, item: HistoryItem, days: tuple[date, ...], *, join: bool
     ) -> Observation | None:
         *others, last = self.roads
+        requested = False
+        missed = RunOutcome.TRANSIENT
         for road in others:
-            result = self._purchase_by_road(road, item, days, join=join)
-            if result is None or not result.another_road:
-                return result
+            result = self._purchase_by_road(road, item, days, join=join or requested)
+            if result is None:
+                return None
+            requested |= result.requested
+            if not result.another_road:
+                return replace(result, requested=requested)
             self.may_answer_later |= result.fault != RunOutcome.KEY_REFUSED
-            if not result.not_ready:
+            if not result.lacks_run:
                 # The rest of this check goes without this road; the next one starts anew.
                 self.roads.remove(road)
-        result = self._purchase_by_road(last, item, days, join=join)
-        if result and result.another_road and self.may_answer_later:
+            elif result.fault and result.fault != RunOutcome.TRANSIENT:
+                missed = result.fault
+        result = self._purchase_by_road(last, item, days, join=join or requested)
+        if result is None:
+            return None
+        if result.another_road and not result.lacks_run and self.may_answer_later:
             self.outcomes.pop("access", None)
-            return replace(result, fault=RunOutcome.TRANSIENT, until=None)
-        return result
+            result = replace(result, fault=missed, until=None)
+        return replace(result, requested=requested or result.requested)
 
     def _purchase_by_road(
         self, road: Road, item: HistoryItem, days: tuple[date, ...], *, join: bool
@@ -534,7 +555,10 @@ class Fetches:
                 else:
                     self.wait(min(remaining, expires, 0.25))
                 claim.refresh_from_db()
-            if claim.status == AttemptStatus.SETTLED:
+            # What another road answered says nothing about this one, unless it brought the run.
+            if claim.status == AttemptStatus.SETTLED and (
+                claim.stored_run_id or claim.weatherreceipt.service.mode == road
+            ):
                 return self._response(claim, sent=False)
         return Observation(RunOutcome.TRANSIENT, yielded=True)
 

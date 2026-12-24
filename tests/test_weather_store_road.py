@@ -16,6 +16,11 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
+from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.method_forecasts.fetching import LAST_REQUEST_START
+from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.access import Road, configured_access
 from pyracast.openmeteo.client import FORECAST_PATH, OpenMeteoError
@@ -37,7 +42,9 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.openmeteo import empty_run
 from tests.support.weather_accounts import key_refusal
+from tests.support.weather_acquisitions import purchase
 from tests.support.weather_loads import (
     JUNE,
     WeatherKey,
@@ -72,11 +79,11 @@ def _roads(morning: Morning, store: Answer, *, paid: Answer = _refused, free: An
     morning.transport(by_host)
     received = morning.received
 
-    def read(address: str, model: Model, point: Point, run: datetime, hours: int) -> object:
+    def read(model: Model, point: Point, run: datetime, hours: int, seconds: float) -> object:
         _, params = fetch.weather_parameters(
             model, point, HourWindow(run, run + (hours - 1) * HOUR), suffix="", run=run
         )
-        request = httpx.Request("GET", f"{address}{FORECAST_PATH}", params=params)
+        request = httpx.Request("GET", f"https://{STORE}{FORECAST_PATH}", params=params)
         received.append(request)
         answer = store(request)
         if answer.status_code == 200:
@@ -89,6 +96,20 @@ def _roads(morning: Morning, store: Answer, *, paid: Answer = _refused, free: An
 
 def _lacks_icon(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404) if is_gate(request, ICON) else weather(request)
+
+
+def _lacks_icon_verified(request: httpx.Request) -> httpx.Response:
+    return verified_absence(request) if is_gate(request, ICON) else weather(request)
+
+
+def _icon_is_empty(request: httpx.Request) -> httpx.Response:
+    if is_gate(request, ICON):
+        return httpx.Response(200, json=empty_run(weather(request).json()))
+    return weather(request)
+
+
+def _icon_is_damaged(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={}) if is_gate(request, ICON) else weather(request)
 
 
 def _never(request: httpx.Request) -> httpx.Response:
@@ -203,8 +224,97 @@ def test_a_paid_service_that_asks_for_an_hour_does_not_stop_the_next_check(
     assert _icon_run(morning) == GATE_ICON.isoformat()
 
 
-def _lacks_icon_verified(request: httpx.Request) -> httpx.Response:
-    return verified_absence(request) if is_gate(request, ICON) else weather(request)
+@pytest.mark.parametrize("lacking", [_lacks_icon_verified, _icon_is_empty, _icon_is_damaged])
+def test_a_run_that_the_paid_service_lacks_is_asked_on_the_other_roads(
+    morning: Morning, lacking: Answer
+) -> None:
+    morning_version(morning)
+    _roads(morning, _lacks_icon, paid=lacking, free=weather)
+    morning.cycle(REFERENCE + TICK)
+
+    asked = _asked(morning)
+    assert [road for road, model in asked if model == ICON] == ["paid", "store", "free"]
+    assert {road for road, model in asked if model != ICON} == {"paid"}
+    assert _icon_run(morning) == GATE_ICON.isoformat()
+
+
+def test_a_run_that_no_road_has_stays_late_when_the_last_road_is_busy(morning: Morning) -> None:
+    morning.hold_previous()
+    morning_version(morning)
+    busy = httpx.Response(429, headers={"Retry-After": "3600"})
+    _roads(morning, _lacks_icon, paid=_lacks_icon_verified, free=lambda _: busy)
+    for at in WINDOW:
+        morning.cycle(at + TICK)
+
+    final = morning.checks().get(check_at=WINDOW[-1])
+    assert {
+        (run["outcome"], run["requested"])
+        for run in final.runs
+        if run["member"] == ICON and run["run"] == GATE_ICON.isoformat()
+    } == {("refused_400", True)}
+    assert final.late_days
+
+
+def test_an_answer_of_the_store_without_any_usable_hour_is_not_kept(morning: Morning) -> None:
+    morning_version(morning)
+
+    def no_temperature(request: httpx.Request) -> httpx.Response:
+        answer = weather(request).json()
+        if is_gate(request, ICON):
+            answer["hourly"]["temperature_2m"] = [None] * len(answer["hourly"]["time"])
+        return httpx.Response(200, json=answer)
+
+    _roads(morning, no_temperature, free=weather)
+    morning.cycle(REFERENCE + TICK)
+
+    assert [road for road, model in _asked(morning) if model == ICON][-2:] == ["store", "free"]
+    run = HostedRun.objects.get(model=ICON)
+    assert (run.version, run.request["host"]) == (1, KEYLESS)
+
+
+def test_a_silent_store_leaves_half_of_the_time_to_the_keyless_service(morning: Morning) -> None:
+    schedule_morning_opportunities(REFERENCE)
+    elapsed = 0.0
+    limits = []
+
+    def silent(*order: Any) -> object:
+        nonlocal elapsed
+        limits.append(order[-1])
+        elapsed += order[-1]
+        raise OpenMeteoError("provider_request_failed", retryable=True)
+
+    _roads(morning, _never, free=weather)
+    morning.monkeypatch.setattr(fetch, "read_run_apart", silent)
+    row = MorningOpportunity.objects.get()
+    deliver_morning_opportunity(row.pk, monotonic=lambda: elapsed)
+
+    assert limits == [LAST_REQUEST_START / 2]
+    assert [road for road, _ in _asked(morning)] == ["paid", *["free"] * len(Model)]
+    row.refresh_from_db()
+    assert row.all_gates_settled
+
+
+def test_an_answer_of_another_road_does_not_close_the_road_that_waited_for_it(
+    morning: Morning,
+) -> None:
+    schedule_morning_opportunities(REFERENCE)
+    _roads(morning, _never, paid=weather, free=_never)
+    item = HistoryItem(
+        Model.ICON_GLOBAL, "single_run", GATE_ICON, HourWindow(GATE_ICON, GATE_ICON + 3 * DAY)
+    )
+    held = purchase(item, morning.now, road="free")
+
+    def settle(_: float) -> None:
+        settle_acquisition_attempt(
+            held.token,
+            OpenMeteoError("provider_request_failed", retryable=True),
+            clock=lambda: morning.now,
+        )
+
+    row = MorningOpportunity.objects.get()
+    deliver_morning_opportunity(row.pk, wait=settle)
+
+    assert sorted(_asked(morning)) == sorted(("paid", str(model)) for model in Model)
 
 
 def test_a_paid_allowance_that_is_used_up_does_not_stop_the_morning(morning: Morning) -> None:

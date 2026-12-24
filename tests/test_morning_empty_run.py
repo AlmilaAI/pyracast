@@ -82,6 +82,7 @@ def test_announced_run_requires_exact_missing_shape(shape: str, code: str) -> No
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize(
     ("shape", "outcome", "late"), [("null", "empty", True), ("has-value", "invalid", False)]
 )
@@ -123,6 +124,7 @@ def test_morning_distinguishes_an_empty_run_and_can_recover_it(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize(("shape", "outcome"), [("null", "empty"), ("has-value", "invalid")])
 def test_reclaimed_final_check_preserves_the_last_response(
     morning: Morning, shape: str, outcome: str
