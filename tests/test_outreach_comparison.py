@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
 from typing import Any
@@ -17,7 +17,7 @@ from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import SpanTruth
-from pyracast.outreach import comparisons, evidence, operations, queue
+from pyracast.outreach import evidence, operations, queue
 from pyracast.outreach.comparisons import compare_plant, drop_unused_comparisons
 from pyracast.outreach.figures import LeftOut, Origin, Reason
 from pyracast.outreach.models import Comparison, OutreachKind, OutreachMail
@@ -61,7 +61,6 @@ def october_alone(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def freeze(plant: ComparedPlant) -> Comparison:
     compared = compare_plant(plant.read.plant, NOW)
-    assert compared.figures is not None
     return compared.freeze(compared.figures.month)
 
 
@@ -113,7 +112,6 @@ def test_mail_table_and_record_say_the_same_and_no_correction_changes_them(
         available_dc_mw=50,
     )
     compared = compare_plant(series_reads.plant, NOW)
-    assert compared.figures is not None
     month = compared.figures.month
     assert (month.reason, month.origin, month.percent) == (Reason.STOPPED, Origin.RECALCULATED, 25)
     assert (month.days, month.counted_days) == (31, 30)
@@ -147,7 +145,6 @@ def test_mail_table_and_record_say_the_same_and_no_correction_changes_them(
 
     plant.measure(DAYS[0], energies(-3), minute=30)
     again = compare_plant(series_reads.plant, NOW).figures
-    assert again is not None
     assert again.month.errors != month.errors
     queue.send_outreach_mail(planned[0].pk, LEAVES)
     (sent,) = Mailbox.sent
@@ -187,13 +184,14 @@ def test_an_issued_month_counts_the_last_forecast_before_noon(series_reads: Seri
             plant.issue(day, energies(3))
     plant.issue(DAYS[0], energies(), clock=(NOW.replace(hour=14, minute=0)).time())
     figures = compare_plant(series_reads.plant, NOW).figures
-    assert figures is not None
     month = figures.month
     assert (month.origin, month.reason, month.percent) == (Origin.ISSUED, None, 25)
     assert (month.days, month.counted_days) == (31, 30)
     assert month.largest_gap == (LeftOut.NO_FORECAST, 1)
     assert month.errors.ours * 4 == month.errors.plan * 3
     assert all(hour.issued_at is not None for hour in month.counted)
+    table = load_workbook(BytesIO(bytes(freeze(plant).table)))["Saatler"]
+    assert table["G2"].value == datetime(2026, 9, 30, 8)
 
 
 def test_output_two_hours_late_is_no_comparison(series_reads: SeriesReads) -> None:
@@ -203,7 +201,6 @@ def test_output_two_hours_late_is_no_comparison(series_reads: SeriesReads) -> No
         plant.recalculate(day, energies(3))
         plant.measure(day, late)
     figures = compare_plant(series_reads.plant, NOW).figures
-    assert figures is not None
     assert figures.month.reason == Reason.CLOCK
     assert not figures.month.may_be_sent(to_a_user=True)
 
@@ -229,11 +226,34 @@ def test_only_the_firms_own_plant_and_its_own_team(series_reads: SeriesReads) ->
     assert OutreachMail.objects.get().comparison is not None
 
 
+@override_settings(**CONNECTED)
+def test_a_plant_that_left_the_company_keeps_its_figures_here(series_reads: SeriesReads) -> None:
+    plant = recalculated_plant(series_reads)
+    operator = platform_operator()
+    sender(operator)
+    team_member(plant)
+    (planned,) = plan(operator, write(plant, team(plant.firm)), NOW)
+    Comparison.objects.update(plant=None)
+    queue.send_outreach_mail(planned.pk, LEAVES)
+    planned.refresh_from_db()
+    assert (planned.status, planned.held_back) == ("draft", "plant_gone")
+    assert Mailbox.sent == []
+
+
+def test_without_output_there_is_nothing_to_count(series_reads: SeriesReads) -> None:
+    planned_plant(series_reads)
+    compared = compare_plant(series_reads.plant, NOW)
+    assert not compared.public
+    assert compared.figures.month.reason == Reason.MISSING
+    assert not compared.figures.month.may_be_sent(to_a_user=True)
+
+
 def test_a_comparison_leaves_with_its_last_draft(series_reads: SeriesReads) -> None:
     plant = recalculated_plant(series_reads)
     team_member(plant)
     submission = write(plant, team(plant.firm))
     assert drop_unused_comparisons(NOW, 10) == 0
+    assert str(Comparison.objects.get()).startswith("Comparison ")
     operations.delete_drafts(Platform(operator_of_the_test()), submission)
     assert drop_unused_comparisons(NOW, 10) == 1
 
@@ -251,7 +271,6 @@ def test_a_reading_that_takes_too_long_asks_for_another_try(
     )
     with pytest.raises(DomainError, match="took too long"):
         compare_plant(series_reads.plant, NOW)
-    assert comparisons.Compared(series_reads.plant, NOW, None, public=True).seen
 
 
 def test_the_day_of_a_clock_change_keeps_each_daylight_hour_once() -> None:

@@ -55,16 +55,16 @@ def span_name(first: date, last: date) -> str:
     return f"{start} – {month_name(last)}"  # noqa: RUF001 -- Turkish copy.
 
 
+_VERDICTS = {
+    Verdict.CLOSER: "hatamız %{percent} daha az",  # noqa: RUF001 -- Turkish copy.
+    Verdict.NO_CLEAR_DIFFERENCE: "belirgin bir fark yok",
+    Verdict.PLAN_CLOSER: "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
+    Verdict.UNDECIDED: "bir sonuç için veri yeterli değil",
+}
+
+
 def verdict_text(period: Period) -> str:
-    match period.verdict:
-        case Verdict.CLOSER:
-            return f"hatamız %{period.percent} daha az"  # noqa: RUF001 -- Turkish copy.
-        case Verdict.NO_CLEAR_DIFFERENCE:
-            return "belirgin bir fark yok"
-        case Verdict.PLAN_CLOSER:
-            return "KGÜP üretime bizden yakındı"  # noqa: RUF001 -- Turkish copy.
-        case Verdict.UNDECIDED:
-            return "bir sonuç için veri yeterli değil"
+    return _VERDICTS[period.verdict].format(percent=period.percent)
 
 
 def shown_errors(period: Period) -> tuple[Decimal, Decimal]:

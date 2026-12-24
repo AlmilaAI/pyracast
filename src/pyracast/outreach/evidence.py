@@ -82,8 +82,6 @@ class Evidence:
 def read_evidence(plant: Plant, now: datetime) -> Evidence:
     today = now.astimezone(ZONE).date()
     months = closed_months(today)
-    if not months:
-        return Evidence((), public=False)
     first, last = months[0], month_after(months[-1]) - timedelta(days=1)
     with read_snapshot(), limited_savepoint(READ_LIMIT):
         truth = span_truth(plant, first, last, now)

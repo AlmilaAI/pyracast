@@ -71,7 +71,7 @@ class PeriodRow:
 
 
 def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow]:
-    if compared is None or compared.figures is None:
+    if compared is None:
         return []
     labels = (_("Last month"), _("Last 3 months"), _("Longest period"))
     return [

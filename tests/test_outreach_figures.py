@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 
+from pyracast.outreach.comparisons import reason_text
 from pyracast.outreach.evidence import closed_months, next_to_close
 from pyracast.outreach.figures import (
     Figures,
@@ -16,7 +17,7 @@ from pyracast.outreach.figures import (
     Verdict,
     compare,
 )
-from pyracast.outreach.statement import span_name, write_statement
+from pyracast.outreach.statement import span_name, verdict_text, write_statement
 
 HOURS_A_DAY = 10
 type Change = Callable[[Hour], Hour]
@@ -255,3 +256,46 @@ def test_a_small_plants_errors_keep_whole_kilowatt_hours() -> None:
 
 def test_a_period_over_new_year_names_both_years() -> None:
     assert span_name(date(2026, 12, 1), date(2027, 2, 1)) == "December 2026 – February 2027"  # noqa: RUF001 -- An en dash.
+
+
+@pytest.mark.parametrize(
+    ("chosen", "reason", "verdict"),
+    [
+        (month(NOVEMBER), "", "hatamız %25 daha az"),  # noqa: RUF001 -- Turkish copy.
+        (
+            month(NOVEMBER, "3.8"),
+            "The difference is only 5 percent; it may be chance.",
+            "belirgin bir fark yok",
+        ),
+        (month(NOVEMBER, "0", plan="0"), "The difference is only 0 percent; it may be chance.", ""),
+        (
+            month(NOVEMBER, "4", plan="3"),
+            "The KGÜP was closer to the production than we were.",
+            "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
+        ),
+        (
+            month(NOVEMBER, change=without_output(20)),
+            "Production data is missing on 11 of 30 days.",
+            "bir sonuç için veri yeterli değil",
+        ),
+    ],
+)
+def test_the_operator_reads_the_reason_and_the_company_the_verdict(
+    chosen: Month, reason: str, verdict: str
+) -> None:
+    period = alone(chosen).month
+    assert reason_text(period) == reason
+    assert verdict in verdict_text(period)
+
+
+def test_a_plant_without_any_data_keeps_every_month() -> None:
+    empty = [month(first, change=without_output(1)) for first in firsts(7)]
+    assert len(compare(empty).longest.months) == 7
+
+
+def test_days_of_a_later_outage_are_written_as_spans() -> None:
+    days = (date(2026, 11, 3), date(2026, 11, 4), date(2026, 11, 8))
+    compared = compare([month(first) for first in firsts(3)])
+    period = replace(compared.month, months=(replace(month(NOVEMBER), later_outages=days),))
+    (block, *_) = write_statement(period, period, public=True)["blocks"]
+    assert block["later_outages"].endswith("3 Kasım – 4 Kasım, 8 Kasım.")  # noqa: RUF001 -- Turkish copy.

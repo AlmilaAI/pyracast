@@ -4,13 +4,18 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach import evidence, queue
 from pyracast.outreach.models import Comparison, OutreachKind, OutreachMail
+from pyracast.outreach.people import Firm
+from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
 from tests.support.compared_month import (
     DAYS,
@@ -21,7 +26,7 @@ from tests.support.compared_month import (
     team_member,
 )
 from tests.support.domain import NOW
-from tests.support.outreach import CONNECTED, Mailbox, firm_with_team, sender
+from tests.support.outreach import CONNECTED, Mailbox, add_contact, firm_with_team, sender
 from tests.support.passkeys import PasskeyDevice
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -76,7 +81,7 @@ def opened(plant: ComparedPlant) -> tuple[Client, User, dict[str, object]]:
 def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesReads) -> None:
     plant = recalculated_plant(series_reads)
     client, member, whom = opened(plant)
-    assert "email" in text(client.get(page("email_text", **whom)))
+    assert "Send a comparison" in text(client.get(page("email_text", **whom)))
     shown = client.get(page("email_comparison", **whom), headers=TURKISH)
     body = text(shown)
     assert "Geçen ay: yüzde 25 daha az" in body
@@ -84,7 +89,9 @@ def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesRead
     assert 'value="0" checked' in body
     assert "sonradan hesaplandı" in body  # noqa: RUF001 -- Turkish copy.
 
-    client.post(page("email_comparison", **whom), answers(shown))
+    chosen = answers(shown)
+    for _press in range(2):
+        client.post(page("email_comparison", **whom), chosen)
     mail = OutreachMail.objects.get()
     assert (mail.kind, mail.address) == (OutreachKind.COMPARISON, member.email)
     assert mail.subject.endswith(": Ekim 2026 tahmin karşılaştırması")  # noqa: RUF001 -- Turkish copy.
@@ -114,6 +121,15 @@ def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesRead
         assert "Attached" in text(look)
     table = OutreachMail.objects.get(kind=OutreachKind.TABLE)
     assert table.comparison_id == comparison.pk
+
+    table.delete()
+    Comparison.objects.update(plant=None)
+    gone = client.post(page("email_table", planned.pk), follow=True)
+    assert "not one of the company's" in text(gone)
+    Membership.objects.filter(user=member).delete()
+    left = client.post(page("email_table", planned.pk), follow=True)
+    assert "can get no emails" in text(left)
+    assert OutreachMail.objects.count() == 1
 
 
 def test_figures_that_changed_after_the_page_opened_are_not_sent(
@@ -186,3 +202,40 @@ def test_a_plant_of_another_company_is_not_found(series_reads: SeriesReads) -> N
     own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
     client.post(page("email_text", **whom), own | {"plant": series_reads.plant.pk})
     assert OutreachMail.objects.get().comparison is None
+
+
+def test_with_several_plants_none_is_read_before_one_is_chosen(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    console = "pyracast.platform_admin.outreach_comparison"
+    second = Plant(pk=987654, name="Second plant", region=series_reads.plant.region)
+
+    def refuse(*_args: object) -> None:
+        raise DomainError(ErrorCode.INVALID_REQUEST, "Reading this plant took too long.")
+
+    client, operator = operator_console()
+    sender(operator)
+    member = User.objects.create_user("ayse", "ayse@firma.example")
+    EmailAddress.objects.create(user=member, email=member.email, primary=True, verified=True)
+    tenant = series_reads.system.tenant
+    Membership.objects.create(tenant=tenant, user=member, role=WorkspaceRole.VIEWER)
+    whom = {"firm": tenant.pk, "to": f"member-{member.pk}"}
+    monkeypatch.setattr(f"{console}.comparable_plants", lambda _firm: [series_reads.plant, second])
+    monkeypatch.setattr(f"{console}.compare_plant", refuse)
+    choice = text(client.get(page("email_comparison", **whom)))
+    assert "Second plant" in choice
+    assert "took too long" not in choice
+    assert "took too long" in text(client.get(page("email_comparison", **whom, plant=second.pk)))
+
+    nobody = client.get(page("email_comparison", firm=tenant.pk), follow=True)
+    assert "Choose at least one person" in text(nobody)
+
+
+def test_a_company_without_a_workspace_has_no_plant_to_compare() -> None:
+    client, operator = operator_console()
+    firm = Firm("Göl Örnek")
+    add_contact(operator, firm, "mehmet@gol.example")
+    (contact,) = firm.contacts()
+    whom = {"name": firm.name, "to": f"contact-{contact.pk}"}
+    assert "Send a comparison" not in text(client.get(page("email_text", **whom)))
+    text(client.get(page("email_comparison", **whom)), 404)

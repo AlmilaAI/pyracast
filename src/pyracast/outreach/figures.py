@@ -197,14 +197,12 @@ class Period:
         return int(100 * abs(self.errors.lead) / larger) if larger else 0
 
     @property
-    def largest_gap(self) -> tuple[LeftOut, int] | None:
-        """What is missing most, and on how many days."""
+    def largest_gap(self) -> tuple[LeftOut, int]:
+        """What is missing most, and on how many days; only for a period with hours left out."""
         days: defaultdict[LeftOut, set[date]] = defaultdict(set)
         for hour in self.hours:
             if (left_out := hour.left_out) is not None:
                 days[left_out].add(hour.day)
-        if not days:
-            return None
         cause = max(days, key=lambda cause: len(days[cause]))
         return cause, len(days[cause])
 

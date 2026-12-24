@@ -5,6 +5,7 @@ from datetime import datetime
 from django.db import OperationalError
 from django.db.models import Exists, OuterRef, QuerySet
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach.comparison_table import comparison_table, table_name
@@ -33,23 +34,20 @@ class Compared:
 
     plant: Plant
     read_at: datetime
-    figures: Figures | None
+    figures: Figures
     public: bool
 
     @property
     def seen(self) -> str:
         """Names exactly these figures, so nobody sends others than the ones looked at."""
-        periods = self.figures.offered if self.figures else ()
         shown = [
             (period.first, period.last, period.reason, period.errors, len(period.counted))
-            for period in periods
+            for period in self.figures.offered
         ]
         return hashlib.sha256(repr((self.plant.pk, self.public, shown)).encode()).hexdigest()
 
     def freeze(self, period: Period) -> Comparison:
         """Not saved yet: the mail that shows it saves it."""
-        if self.figures is None:
-            raise ValueError("Without a closed month there is nothing to compare.")
         longest = self.figures.longest
         statement = write_statement(period, longest, public=self.public)
         shown = [period] if len(statement["blocks"]) == 1 else [period, longest]
@@ -73,8 +71,7 @@ def compare_plant(plant: Plant, now: datetime) -> Compared:
         raise DomainError(
             ErrorCode.INVALID_REQUEST, _("Reading this plant took too long. Try again."), status=503
         ) from error
-    figures = compare(evidence.months) if evidence.months else None
-    return Compared(plant, now, figures, evidence.public)
+    return Compared(plant, now, compare(evidence.months), evidence.public)
 
 
 def uses_us(firm: Firm) -> bool:
@@ -84,56 +81,50 @@ def uses_us(firm: Firm) -> bool:
 def last_month_of(plant: Plant, now: datetime, *, to_a_user: bool) -> Comparison:
     """For a text of the operator's own."""
     compared = compare_plant(plant, now)
-    month = compared.figures.month if compared.figures else None
-    if month is None or not month.may_be_sent(to_a_user=to_a_user):
+    month = compared.figures.month
+    if not month.may_be_sent(to_a_user=to_a_user):
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
             _("Last month's figures of %(plant)s cannot be sent. %(reason)s")
-            % {"plant": plant.name, "reason": reason_text(month) if month else ""},
+            % {"plant": plant.name, "reason": reason_text(month)},
             field="plant",
         )
     return compared.freeze(month)
 
 
+_REASONS = {
+    Reason.TWO_ORIGINS: gettext_lazy("Our forecasts began within this month."),
+    Reason.NO_PLAN: gettext_lazy("There is no first KGÜP to compare with."),
+    Reason.CLOCK: gettext_lazy("The hours of the production data do not match the sun."),
+    Reason.STOPPED: gettext_lazy("The plant was stopped or limited in more than 2% of the hours."),
+    Reason.PLAN_CLOSER: gettext_lazy("The KGÜP was closer to the production than we were."),
+    Reason.SMALL: gettext_lazy("The difference is only %(percent)s percent; it may be chance."),
+    Reason.FEW_DAYS: gettext_lazy("The lead comes from only a few days."),
+    Reason.NOT_LASTING: gettext_lazy(
+        "Over the last 3 months or the longest period we were not ahead."
+    ),
+}
+_GAPS = {
+    LeftOut.NO_PRODUCTION: gettext_lazy("Production data is missing on %(gap)s of %(days)s days."),
+    LeftOut.WRONG_READING: gettext_lazy(
+        "Production readings are wrong on %(gap)s of %(days)s days."
+    ),
+    LeftOut.CLOCK: gettext_lazy(
+        "Production hours do not match the sun on %(gap)s of %(days)s days."
+    ),
+    LeftOut.NO_PLAN: gettext_lazy("The first KGÜP is missing on %(gap)s of %(days)s days."),
+    LeftOut.NO_FORECAST: gettext_lazy("Our forecast is missing on %(gap)s of %(days)s days."),
+}
+
+
 def reason_text(period: Period) -> str:
-    match period.reason:
-        case None:
-            return ""
-        case Reason.TWO_ORIGINS:
-            return _("Our forecasts began within this month.")
-        case Reason.NO_PLAN:
-            return _("There is no first KGÜP to compare with.")
-        case Reason.CLOCK:
-            return _("The hours of the production data do not match the sun.")
-        case Reason.MISSING:
-            return _gap_text(period)
-        case Reason.STOPPED:
-            return _("The plant was stopped or limited in more than 2% of the hours.")
-        case Reason.PLAN_CLOSER:
-            return _("The KGÜP was closer to the production than we were.")
-        case Reason.SMALL:
-            return _("The difference is only %(percent)s percent; it may be chance.") % {
-                "percent": period.percent
-            }
-        case Reason.FEW_DAYS:
-            return _("The lead comes from only a few days.")
-        case Reason.NOT_LASTING:
-            return _("Over the last 3 months or the longest period we were not ahead.")
-
-
-def _gap_text(period: Period) -> str:
-    gap = period.largest_gap
-    if gap is None:
+    if period.reason is None:
         return ""
-    cause, days = gap
-    texts = {
-        LeftOut.NO_PRODUCTION: _("Production data is missing on %(gap)s of %(days)s days."),
-        LeftOut.WRONG_READING: _("Production readings are wrong on %(gap)s of %(days)s days."),
-        LeftOut.CLOCK: _("Production hours do not match the sun on %(gap)s of %(days)s days."),
-        LeftOut.NO_PLAN: _("The first KGÜP is missing on %(gap)s of %(days)s days."),
-        LeftOut.NO_FORECAST: _("Our forecast is missing on %(gap)s of %(days)s days."),
-    }
-    return texts[cause] % {"gap": days, "days": period.days}
+    if period.reason == Reason.MISSING:
+        cause, gap = period.largest_gap
+        return str(_GAPS[cause]) % {"gap": gap, "days": period.days}
+    text = str(_REASONS[period.reason])
+    return text % {"percent": period.percent} if period.reason == Reason.SMALL else text
 
 
 def drop_unused_comparisons(_cutoff: datetime, limit: int) -> int:
