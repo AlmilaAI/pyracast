@@ -31,7 +31,7 @@ test("a signed-out reader stops the emails with one press", async ({
     await expect(
         page.getByRole("heading", { name: "These emails have stopped" }),
     ).toBeVisible();
-    await expect(page.getByRole("button")).toHaveCount(0);
+    await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
     expect(refused).toEqual([{ token: "reader-secret" }]);
 });
 
@@ -47,7 +47,7 @@ test("a link without a usable token offers another way to stop the emails", asyn
     );
     for (const address of [PAGE, "/app/stop-emails/"]) {
         await page.goto(address);
-        await expect(page.getByRole("alert")).toContainText(
+        await expect(page.getByRole("main").getByRole("alert")).toContainText(
             "Reply to the email and we stop writing to you.",
         );
     }
