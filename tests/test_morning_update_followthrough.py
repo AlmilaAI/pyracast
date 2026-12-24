@@ -518,7 +518,7 @@ def test_unreadable_weather_clears_only_after_readable_gate(
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     job = MethodSlotJob.objects.create(plant=plant, slot_at=REFERENCE, available_at=REFERENCE)
-    for minutes, outcome in ((0, "invalid"), (15, "transient"), (45, recovery)):
+    for minutes, outcome in ((0, "invalid"), (10, "transient"), (45, recovery)):
         run_check(job, minutes, {Member.ICON_GLOBAL: RunOutcome(outcome)})
     at = REFERENCE + timedelta(minutes=46)
     report = delivery_health(at)
@@ -532,11 +532,11 @@ def test_unreadable_weather_changes_mornings_at_the_last_check(
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     yesterday = pending_slot(plant, REFERENCE - timedelta(days=1))
-    run_check(yesterday, 15, {Member.ICON_GLOBAL: RunOutcome.INVALID})
+    run_check(yesterday, 10, {Member.ICON_GLOBAL: RunOutcome.INVALID})
     today = pending_slot(plant, REFERENCE)
-    run_check(today, 15, {Member.ICON_GLOBAL: RunOutcome.INVALID}, run_offset=-timedelta(hours=6))
+    run_check(today, 10, {Member.ICON_GLOBAL: RunOutcome.INVALID}, run_offset=-timedelta(hours=6))
 
-    end = REFERENCE + timedelta(minutes=15)
+    end = REFERENCE + timedelta(minutes=10)
     assert delivery_health(end - timedelta(seconds=1)).counts["weather_unreadable"] == 1
     assert delivery_health(end).counts["weather_unreadable"] == 0
 
@@ -563,7 +563,7 @@ def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
             status=SlotStatus.SUCCEEDED,
             finished_at=at,
         )
-        run_check(job, 15, outcomes)
+        run_check(job, 10, outcomes)
 
     with CaptureQueriesContext(connection) as zero:
         baseline = delivery_health(at)
