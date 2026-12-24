@@ -763,7 +763,10 @@ def recorded_capacity_bases(
 ) -> dict[int, tuple[date, Hashable]]:
     """Of forecasts (issue and version) that name one of these losses: the day, and what decides
     the capacity they counted on. Forecasts with an equal basis counted on the same capacity."""
-    pins = (KeyTransform("incident_revision_ids", "inputs"), KeyTransform("facts_sha256", "inputs"))
+    pins = [
+        KeyTransform(name, "inputs")
+        for name in ("incident_revision_ids", "facts_sha256", "capacity_until")
+    ]
     of_versions: dict[int, tuple[Any, ...]] = {
         issue_id: pinned
         for issue_id, *pinned in MethodIssueVersion.objects.filter(
@@ -776,13 +779,13 @@ def recorded_capacity_bases(
         .filter(plant_id=plant_id, pk__in=forecasts)
         .values_list("pk", "target_date", "configuration_id", "facts_id", "capacity_id", *pins)
     ):
-        capacity, named, digest = of_versions.get(issue_id, own)
+        capacity, named, digest, until = of_versions.get(issue_id, own)
         pinned = named if isinstance(named, list) else []
         counted = [key for key in pinned if isinstance(key, int) and key in losses]
         if counted:
             bases[issue_id] = (
                 day,
-                (configuration, facts, capacity, str(digest), tuple(counted)),
+                (configuration, facts, capacity, str(digest), str(until), tuple(counted)),
             )
     return bases
 

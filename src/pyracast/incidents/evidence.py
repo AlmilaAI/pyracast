@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
@@ -239,15 +239,21 @@ def historical_incident_intervals(
     return history
 
 
-def pinned_incidents(plant_id: int, revision_ids: list[int]) -> tuple[IncidentEvidence, ...]:
-    revisions = list(
-        IncidentRevision.objects.filter(incident__plant_id=plant_id, pk__in=revision_ids).order_by(
-            "incident_id"
-        )
-    )
-    if len(revisions) != len(revision_ids):
+def pinned_revisions(plant_id: int, revision_ids: Collection[int]) -> dict[int, IncidentRevision]:
+    return IncidentRevision.objects.filter(incident__plant_id=plant_id).in_bulk(revision_ids)
+
+
+def evidence_of(
+    revisions: Mapping[int, IncidentRevision], revision_ids: Collection[int]
+) -> tuple[IncidentEvidence, ...]:
+    held = [revisions[key] for key in set(revision_ids) if key in revisions]
+    if len(held) != len(revision_ids):
         raise ValueError("Incident revision evidence is missing or belongs to another plant.")
-    return tuple(_evidence(revision) for revision in revisions)
+    return tuple(_evidence(row) for row in sorted(held, key=lambda row: (row.incident_id, row.pk)))
+
+
+def pinned_incidents(plant_id: int, revision_ids: list[int]) -> tuple[IncidentEvidence, ...]:
+    return evidence_of(pinned_revisions(plant_id, revision_ids), revision_ids)
 
 
 def partial_loss_revision_ids(plant_id: int) -> frozenset[int]:

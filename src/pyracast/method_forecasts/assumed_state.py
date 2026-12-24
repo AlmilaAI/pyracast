@@ -14,8 +14,8 @@ from pyracast.incidents.capacity_timeline import (
     PartialOutage,
     capacity_timeline,
 )
-from pyracast.incidents.evidence import partial_loss_revision_ids, pinned_incidents
-from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.evidence import evidence_of, partial_loss_revision_ids, pinned_revisions
+from pyracast.incidents.models import IncidentRevision, OutageEffect
 from pyracast.incidents.open_losses import OpenLossPrompt, decode_optional_day
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads, recorded_capacity_until
@@ -87,12 +87,18 @@ class AssumedState:
         return Counter(self.losses) <= asked
 
 
-def _partial(plant_id: int, ids: list[int]) -> tuple[PartialOutage, ...]:
+def _is_revision_id(key: object) -> bool:
+    return isinstance(key, int) and 0 < key < 2**63
+
+
+def _partial(
+    plant_id: int, ids: list[int], held: Mapping[int, IncidentRevision] | None
+) -> tuple[PartialOutage, ...]:
     if not ids:
         return ()
-    if len(set(ids)) != len(ids) or any(key <= 0 or key >= 2**63 for key in ids):
+    if len(set(ids)) != len(ids) or not all(map(_is_revision_id, ids)):
         raise ValueError("Invalid incident revision identifiers.")
-    outages = pinned_incidents(plant_id, ids)
+    outages = evidence_of(pinned_revisions(plant_id, ids) if held is None else held, ids)
     if len({row.incident_id for row in outages}) != len(outages):
         raise ValueError("More than one revision for an outage.")
     for row in outages:
@@ -163,7 +169,9 @@ class _RecordedCapacity:
 
 
 def _recorded_capacity(
-    issue: MethodIssue, version: MethodIssueVersion | None
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    revisions: Mapping[int, IncidentRevision] | None = None,
 ) -> _RecordedCapacity | None:
     with decoding("method_issue", issue.pk):
         stored = version.inputs if version is not None else issue.inputs
@@ -185,7 +193,7 @@ def _recorded_capacity(
         ZoneInfo(zone)
         rows = begun_by(capacity_rows_for_source(issue, version), recorded_capacity_until(stored))
         start = max(issue.facts.history_from, min(row.first_day for row in rows))
-        losses = _partial(issue.plant_id, pinned_ids(stored["incident_revision_ids"]))
+        losses = _partial(issue.plant_id, pinned_ids(stored["incident_revision_ids"]), revisions)
         facts = dated_facts_in_service(rows, losses, zone, configuration.measurement_basis)
         if facts_digest(facts) != stored["facts_sha256"]:
             raise ValueError("Recorded capacity in service does not match the forecast.")
@@ -250,11 +258,20 @@ def reduced_states(
     versions = recorded_version_inputs(
         plant_id, [key for issue_id in issues if (key := forecasts[issue_id]) is not None]
     )
+    revisions = pinned_revisions(
+        plant_id,
+        {
+            key
+            for issue_id, issue in issues.items()
+            for key in versions.get(issue_id, issue).inputs["incident_revision_ids"]
+            if _is_revision_id(key)
+        },
+    )
     recorded: dict[Hashable, _RecordedCapacity | None] = {}
     for basis, issue_id in readers.items():
         issue = issues[issue_id]
         try:
-            recorded[basis] = _recorded_capacity(issue, versions.get(issue_id))
+            recorded[basis] = _recorded_capacity(issue, versions.get(issue_id), revisions)
         except DamagedStoredDataError as damage:
             log_fault("plant", plant_id, issue.target_date, "assumed_state", damage)
     return {
