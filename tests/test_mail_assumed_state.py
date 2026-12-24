@@ -245,6 +245,8 @@ def test_no_line_says_what_is_in_service_on_a_day_no_hour_runs(
     assert f" {total if language == 'en' else total.replace('.', ',')}" in body
     for said in (body, html, "\n".join(_cells(message))):
         assert (LABEL[language] in said) is not stands_still
+    asked = {"en": "recorded as stopped since 9 Nov 2026", "tr": "göre santral"}[language]
+    assert (asked in body) is (until is None)
 
 
 def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning) -> None:
