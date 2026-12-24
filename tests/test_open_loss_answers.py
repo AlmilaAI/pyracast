@@ -23,7 +23,6 @@ from pyracast.change_requests.operations import (
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import (
-    current_incident_revision_ids,
     pinned_incidents,
     select_incidents,
 )
@@ -847,7 +846,7 @@ def test_answering_still_so_writes_no_revision_and_leaves_forecasts_unchanged(
     series_reads: SeriesReads,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # (e) Zero forecast side effect: select_incidents, current_incident_revision_ids,
+    # (e) Zero forecast side effect: select_incidents,
     # dated_facts_in_service, assumed_state_for_issue and incident_scenario are identical
     read = series_reads
     at = NOW
@@ -860,12 +859,10 @@ def test_answering_still_so_writes_no_revision_and_leaves_forecasts_unchanged(
     )
     loss_inc = create_partial(read.system, read.plant, NOW.date() - timedelta(days=1))
     issue = read.issue(1, issued_at=at)
-    rev_ids_before = current_incident_revision_ids(
-        read.plant.pk, at - timedelta(days=2), at + timedelta(days=2)
-    )
     evidence_before = select_incidents(
         read.plant.pk, at - timedelta(days=2), at + timedelta(days=2), at
     )
+    rev_ids_before = [row.revision_id for row in evidence_before]
     config = issue.configuration
     assert config is not None
     rows_cap = capacity_rows(issue.capacity)
@@ -879,7 +876,7 @@ def test_answering_still_so_writes_no_revision_and_leaves_forecasts_unchanged(
         issue,
         inputs={
             "site": {"timezone": read.system.region.timezone},
-            "incident_revision_ids": list(rev_ids_before),
+            "incident_revision_ids": rev_ids_before,
             "facts_sha256": facts_digest(facts_before),
         },
     )
@@ -897,10 +894,6 @@ def test_answering_still_so_writes_no_revision_and_leaves_forecasts_unchanged(
     assert ans.status_code == 200, ans.content
 
     after_at = at + timedelta(minutes=1)
-    assert (
-        current_incident_revision_ids(read.plant.pk, at - timedelta(days=2), at + timedelta(days=2))
-        == rev_ids_before
-    )
     evidence_after = select_incidents(
         read.plant.pk, at - timedelta(days=2), at + timedelta(days=2), after_at
     )
@@ -915,7 +908,7 @@ def test_answering_still_so_writes_no_revision_and_leaves_forecasts_unchanged(
         == facts_before
     )
     assert assumed_state_for_issue(issue) == assumed_before
-    assert pinned_incidents(read.plant.pk, list(rev_ids_before)) == evidence_before
+    assert pinned_incidents(read.plant.pk, rev_ids_before) == evidence_before
     assert read.forecast(1) == forecast_before
     set_clock(monkeypatch, after_at)
     forecast_after = read.forecast(1)

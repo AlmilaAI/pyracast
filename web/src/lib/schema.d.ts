@@ -1653,28 +1653,6 @@ export interface components {
          */
         DcPowerUnitEnum: "MWp" | "kWp";
         /**
-         * @description * `pending` - Pending
-         *     * `available` - Evidence available
-         *     * `reference_unverified` - Outage reference unverified
-         *     * `missing_reference` - Selected outage reference unavailable
-         *     * `missing_production` - Measured production unavailable
-         *     * `recorded_outage` - Recorded outage
-         *     * `missing_weather` - Snow and frost conditions unavailable
-         *     * `insufficient_support` - Insufficient comparable intervals
-         *     * `unsupported_configuration` - Technical details unavailable
-         * @enum {string}
-         */
-        DetectionDataStatusEnum:
-            | "pending"
-            | "available"
-            | "reference_unverified"
-            | "missing_reference"
-            | "missing_production"
-            | "recorded_outage"
-            | "missing_weather"
-            | "insufficient_support"
-            | "unsupported_configuration";
-        /**
          * @description * `collection` - Collection
          *     * `method` - Shadow forecasts
          *     * `reconcile` - Plant preparation
@@ -2815,11 +2793,6 @@ export interface components {
             /** Format: uri */
             previous: string | null;
             results: components["schemas"]["OutageCandidate"][];
-            data_status: components["schemas"]["DetectionDataStatusEnum"];
-            /** Format: date-time */
-            evaluated_at: string | null;
-            /** Format: date */
-            processed_through: string | null;
         };
         OutageCandidateReject: {
             expected_revision: number;

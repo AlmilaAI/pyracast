@@ -355,7 +355,7 @@
         "enableForecastEmailsForThisPlant": "Send forecast email for this plant",
         "recentDeliveries": "Forecast email history",
         "noDeliveriesYet": "No forecast emails yet.",
-        "sendTime": "Every day at {time}; again if the forecast changes.",
+        "sendTime": "Every day around {time}, at the latest 10:00; again if the forecast changes.",
         "recipientLimitExceeded": "Sending is paused: more than {limit, number} recipients. Remove addresses or turn off All members.",
         "chooseAtMost": "Choose at most {limit, number} recipients.",
         "emailAddress": "Email address {index, number}",
@@ -500,27 +500,10 @@
     "OutageCandidates": {
         "heading": "Possible outages",
         "loading": "Checking for possible outages…",
-        "kinds": {
-            "short_stop": "Possible short stop",
-            "full_stop": "The plant produced nothing"
-        },
-        "recordTitles": {
-            "short_stop": "Short stop",
-            "full_stop": "Plant stop"
-        },
-        "priorities": {
-            "red": "High priority",
-            "yellow": "Medium priority"
-        },
-        "states": {
-            "ongoing": "Ongoing",
-            "recovered": "Production recovered",
-            "stale": "Evidence out of date"
-        },
+        "title": "The plant produced nothing",
+        "recordTitle": "Plant stop",
         "start": "Start",
         "end": "End",
-        "endUnknown": "End undetermined",
-        "belowExpected": "Production {percent}% below expected.",
         "endAtLeast": "At least until",
         "stopQuestion": "No production was measured in daylight. Was this an outage?",
         "runningEffect": "The forecast ignores these zero readings until production is measured again.",
@@ -535,19 +518,16 @@
         "actions": {
             "confirm": "Record as outage",
             "link": "Already recorded",
-            "reject": "Not an outage",
             "running": "The plant was running"
         },
         "submit": {
             "confirm": "Save",
             "link": "Add to recorded outage",
-            "reject": "Mark as not an outage",
             "running": "Save"
         },
         "decisions": {
             "confirmed": "Outage recorded.",
             "linked": "Added to the recorded outage.",
-            "rejected": "Marked as not an outage.",
             "running": "Answer: the plant was running."
         },
         "updatedEvidence": "The evidence changed while you were reviewing. Check the updated evidence before submitting. Your entries are kept.",

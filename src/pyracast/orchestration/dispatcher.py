@@ -326,7 +326,7 @@ def phases(
                         0
                         if admission.ready_forward_updates is False
                         else dispatch_forward_forecast_updates(
-                            actors[FORECAST_UPDATE_FORWARD.actor], now=now, admission=admission
+                            actors[FORECAST_UPDATE_FORWARD.actor], now=now
                         )
                     )
                     + dispatch_background(_background_actors(actors), admission=admission)

@@ -890,37 +890,6 @@ for (const { language, width, height } of MATRIX) {
                 }),
             });
         });
-        await page.route("**/api/**/outage-candidates/", (route) =>
-            route.fulfill({
-                json: answer("OutageCandidatePage", {
-                    ...paged([
-                        {
-                            id: 7,
-                            revision: 1,
-                            kind: "short_stop",
-                            status: "ongoing",
-                            review_status: "pending",
-                            priority: "red",
-                            starts_at: "2026-11-09T08:00:00Z",
-                            ends_at: null,
-                            observed_through: "2026-11-09T11:00:00Z",
-                            actual_mwh: 0.1,
-                            expected_mwh: 1.5,
-                            severity: 0.9,
-                            evidence_start: "2026-11-09T08:00:00Z",
-                            evidence_end: "2026-11-09T11:00:00Z",
-                            incident_id: null,
-                            reviewed_at: null,
-                            decision_reason: "",
-                        },
-                    ]),
-                    data_status: "available",
-                    evaluated_at: "2026-11-09T12:00:00Z",
-                    processed_through: "2026-11-09",
-                }),
-            }),
-        );
-
         await page.goto("/app/w/1/plants/11/outages/");
         await expect(
             page.getByText(
@@ -930,18 +899,6 @@ for (const { language, width, height } of MATRIX) {
                 { exact: true },
             ),
         ).toBeVisible();
-        await expect(
-            page.getByText(
-                tr
-                    ? "Üretim beklenenin %93 altında."
-                    : "Production 93% below expected.",
-                { exact: true },
-            ),
-        ).toBeVisible();
-        await expect(page.getByText("100\u00a0kWh")).toHaveCount(0);
-        await expect(
-            page.getByText(tr ? "1.500\u00a0kWh" : "1,500\u00a0kWh"),
-        ).toHaveCount(0);
         await expectNoHorizontalOverflow(page);
 
         await page

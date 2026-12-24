@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from functools import cached_property
 from itertools import pairwise
 from math import isfinite
@@ -9,8 +9,10 @@ import numpy as np
 
 from pyracast.forecast_method import chain, sun
 from pyracast.forecast_method.contract import (
+    ChainMatrices,
     DatedLayout,
     FloatArray,
+    HourlyWeather,
     Member,
     MemberRun,
     MethodInput,
@@ -19,6 +21,7 @@ from pyracast.forecast_method.contract import (
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.method import _member_weather, _utc, _validated_inputs
 from pyracast.forecast_method.open_blend import (
+    World,
     _utc_second,
     build_world,
     in_force_on,
@@ -66,35 +69,62 @@ class BaseRecord:
     def __init__(
         self, inputs: MethodInput, inverter_ac: Sequence[InverterAcInService] = ()
     ) -> None:
-        inputs, day_starts = _validated_inputs(inputs)
-        _validate_inverter_ac(inverter_ac)
-        self.site = inputs.plant.site
+        self.inputs = inputs
         self.target_days = inputs.target_days
+        self.site = inputs.plant.site
         self._layouts = inputs.plant.layouts_by_date
+        self.inverter_ac = inverter_ac
+
+    @cached_property
+    def _valid(self) -> tuple[MethodInput, dict[date, datetime]]:
+        _validate_inverter_ac(self.inverter_ac)
+        return _validated_inputs(self.inputs)
+
+    @cached_property
+    def _whole_world(self) -> World:
+        """With the whole power cap on every day."""
+        inputs, _ = self._valid
         hours = world_hours(inputs)
-        runs = (*inputs.history, *inputs.runs)
         world = build_world(
             inputs,
             sun.daylight_hours(self.site, hours),
             sun.hour_mid_elevation(self.site, hours),
         )
-        self.world = replace(
-            world,
-            cap_mw=cap_in_service(world.cap_mw, world.starts, inverter_ac),
-            runs={(run.member, run.day): run.initialised_at for run in runs},
-        )
+        runs = {(run.member, run.day): run.initialised_at for run in self._runs}
+        return replace(world, runs=runs)
+
+    @property
+    def _runs(self) -> tuple[MemberRun, ...]:
+        inputs, _ = self._valid
+        return (*inputs.history, *inputs.runs)
+
+    @cached_property
+    def world(self) -> World:
+        whole = self._whole_world
+        return replace(whole, cap_mw=cap_in_service(whole.cap_mw, whole.starts, self.inverter_ac))
+
+    @cached_property
+    def weather(self) -> dict[Member, HourlyWeather]:
+        _, day_starts = self._valid
         by_member: dict[Member, list[MemberRun]] = {}
-        for run in runs:
+        for run in self._runs:
             by_member.setdefault(run.member, []).append(run)
-        self.weather = {
-            member: _member_weather(hours, held, day_starts) for member, held in by_member.items()
+        return {
+            member: _member_weather(self.world.starts, held, day_starts)
+            for member, held in by_member.items()
         }
+
+    @cached_property
+    def chains(self) -> dict[Member, ChainMatrices]:
         layouts = layouts_in_service(self.world, self._layouts)
-        self.chains = {
+        return {
             member: chain.hourly_chain(self.site, layouts, weather)
             for member, weather in self.weather.items()
         }
-        self.base = RepairedBase(self.world, self.chains, whole_cap_mw=world.cap_mw)
+
+    @cached_property
+    def base(self) -> RepairedBase:
+        return RepairedBase(self.world, self.chains, whole_cap_mw=self._whole_world.cap_mw)
 
     def layout_on(self, day: int) -> DatedLayout:
         first_days = [layout.first_day for layout in self._layouts]

@@ -1,28 +1,7 @@
-from datetime import date, datetime
-from typing import TYPE_CHECKING, TypedDict
-
 from django.db import models
-from django.db.models.functions import Cast, Coalesce
 
 from pyracast.db import choices_check
-from pyracast.json_transforms import KeyTextTransform
-from pyracast.metering.meter_periods import current_meter_period_start
 from pyracast.metering.models import EpiasConnectionRevision
-
-if TYPE_CHECKING:
-    from pyracast.plants.models import Plant, PlantConfiguration
-
-
-def current_outage_meter_revisions(
-    configuration: PlantConfiguration | None,
-) -> models.QuerySet[EpiasConnectionRevision]:
-    if configuration is None or configuration.measurement_basis != "net_export":
-        return EpiasConnectionRevision.objects.none()
-    return EpiasConnectionRevision.objects.filter(
-        connection__plant_id=configuration.plant_id,
-        connection__enabled=True,
-        revision=current_meter_period_start(),
-    )
 
 
 class DetectionDataStatus(models.TextChoices):
@@ -56,18 +35,6 @@ class OutageReferenceUnresolvedReason(models.TextChoices):
         "satellite_access_unavailable",
         "Satellite weather access unavailable",
     )
-
-
-RULE_UNRESOLVED_REASONS = frozenset(
-    {
-        OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
-        OutageReferenceUnresolvedReason.PAIRED_INCONSISTENT_WEEKS,
-        OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED,
-    }
-)
-ADVISORY_ONLY_UNRESOLVED_REASONS = RULE_UNRESOLVED_REASONS | frozenset(
-    {OutageReferenceUnresolvedReason.SATELLITE_AREA_UNSUPPORTED}
-)
 
 
 class OutageDetectionScan(models.Model):
@@ -148,66 +115,6 @@ class OutageDetectionScan(models.Model):
                 name="%(class)s_satellite_attempts_chk",
             ),
         )
-
-
-def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:
-    active_meter = current_outage_meter_revisions(plant.current_configuration).values("pk")[:1]
-    return (
-        OutageDetectionScan.objects.filter(
-            plant=plant, configuration_id=plant.current_configuration_id
-        )
-        .alias(
-            scan_meter=Coalesce(
-                KeyTextTransform("meter_identity", "checkpoint"),
-                models.Value(""),
-                output_field=models.CharField(),
-            )
-        )
-        .filter(
-            configuration_id=models.F("plant__current_configuration_id"),
-            scan_meter=Coalesce(
-                Cast(models.Subquery(active_meter), models.CharField()), models.Value("")
-            ),
-        )
-    )
-
-
-class DetectionStatus(TypedDict):
-    data_status: str
-    evaluated_at: datetime | None
-    last_usable_at: datetime | None
-    processed_through: date | None
-
-
-def detection_status(plant: Plant) -> DetectionStatus:
-    """What the last scan stored for the plant's configuration and meter; no scan runs any more."""
-    row = (
-        OutageDetectionScan.objects.filter(plant=plant)
-        .annotate(current=models.Exists(current_scan(plant).filter(pk=models.OuterRef("pk"))))
-        .values(
-            "current",
-            "data_status",
-            "evaluated_at",
-            "last_usable_at",
-            "processed_through",
-        )
-        .first()
-    )
-    if row is not None and row["current"]:
-        return DetectionStatus(
-            data_status=row["data_status"],
-            evaluated_at=row["evaluated_at"],
-            last_usable_at=row["last_usable_at"],
-            processed_through=row["processed_through"],
-        )
-    status = (
-        DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-        if plant.current_configuration_id is None
-        else DetectionDataStatus.REFERENCE_UNVERIFIED
-    )
-    return DetectionStatus(
-        data_status=status, evaluated_at=None, last_usable_at=None, processed_through=None
-    )
 
 
 class OutageReferenceSource(models.TextChoices):

@@ -28,11 +28,8 @@ from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasError
 from pyracast.errors import DomainError, ForbiddenError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.detection_state import (
-    DetectionDataStatus,
-    OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
-    detection_status,
 )
 from pyracast.incidents.models import (
     OutageCandidate,
@@ -678,13 +675,6 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
         source=OutageReferenceSource.SOLCAST,
         evidence={"days": 30},
     )
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration=config,
-        next_scan_at=NOW,
-        data_status=DetectionDataStatus.AVAILABLE,
-        checkpoint={"meter_identity": rev_row.pk},
-    )
     candidate = OutageCandidate.objects.create(
         plant=plant,
         kind=OutageCandidateKind.SHORT_STOP,
@@ -773,7 +763,6 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
 
     plant.refresh_from_db()
     conn.refresh_from_db()
-    scan.refresh_from_db()
     candidate.refresh_from_db()
     assert plant.current_configuration_id == config.pk
     assert plant.parameters_revision == 1
@@ -791,7 +780,6 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
     ).exists()
     assert production_identity_current(cal_run)
     assert OutageReferenceDecision.objects.filter(pk=ref.pk).exists()
-    assert detection_status(plant)["data_status"] == DetectionDataStatus.AVAILABLE
     assert candidate.review_status == OutageReviewStatus.REJECTED
     assert candidate.retired_at is None
     assert stub.calls == ["realtime_directory", "realtime_directory", "settlement_directory"]

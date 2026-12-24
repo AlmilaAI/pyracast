@@ -152,9 +152,6 @@ async function workspace(
         else if (path.endsWith("/outage-candidates/") && method === "GET")
             data = answer("OutageCandidatePage", {
                 ...paged([]),
-                data_status: "available",
-                evaluated_at: null,
-                processed_through: null,
             });
         else if (path.endsWith("/outages/") && method === "GET") {
             const openOnly =

@@ -22,9 +22,8 @@ from django.utils import translation
 from pyracast import trash, update_clock
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
-from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.evidence import pinned_incidents
-from pyracast.incidents.models import OutageCandidate, StopDecision
+from pyracast.incidents.models import StopDecision
 from pyracast.incidents.open_losses import OpenLossQuestionKind
 from pyracast.incidents.operations import record_open_loss_answer
 from pyracast.irradiance import local_day_bounds
@@ -57,7 +56,6 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from pyracast.plants.operations import set_plant_forecast_interval
-from pyracast.plants.outage_signals import OutageSignal
 from pyracast.regions.models import Region
 from pyracast.update_clock import SHADOW_SCHEDULES, morning_of, shadow_slots_for
 from tests.support.admin_setup import setup_url
@@ -78,6 +76,7 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT
 from tests.support.notification_transmission import BACKEND, OpeningBackend
 from tests.support.notifications import SLOT, attached_sheet
+from tests.support.outage_cards import outage_card
 from tests.support.production_changes import edit, write
 from tests.support.updated_forecast_mail import (
     ALICE,
@@ -1193,35 +1192,18 @@ def test_a_parked_update_never_changes_the_only_regular_edition(morning: Morning
 def test_only_the_regular_mail_asks_about_a_stop_nobody_recorded(morning: Morning) -> None:
     question = "Is it producing again?"
     dusk = local_day_bounds(TODAY, "Europe/Istanbul")[0] - 8 * HOUR
-    proven = OutageSignal(
-        "full_stop",  # type: ignore[arg-type]
-        dusk - 3 * HOUR,
-        None,
-        dusk,
-        1.0,
-        0.0,
-        90.0,
-        "ongoing",
-        {"comparison_intervals": [[(dusk - 3 * HOUR).isoformat(), dusk.isoformat()]]},
-        "stops-1",
-    )
     judged_at = SLOT - 2 * HOUR
-    sync_signals(
-        morning.facts.plant_id,
-        signals=[proven],
-        evaluated_at=judged_at,
-        evidence_start=proven.starts_at,
-        evidence_end=dusk,
-    )
     StopDecision.objects.create(
         plant_id=morning.facts.plant_id,
-        starts_at=proven.starts_at,
+        starts_at=dusk - 3 * HOUR,
         ends_at=dusk,
         still_standing=True,
         verdict="asked",
         evidence={},
         engine_version="stops-1",
-        candidate=OutageCandidate.objects.get(),
+        candidate=outage_card(
+            Plant.objects.get(pk=morning.facts.plant_id), (dusk - 3 * HOUR, dusk)
+        ),
         decided_at=judged_at,
     )
     update = morning.change()

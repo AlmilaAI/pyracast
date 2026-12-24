@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -31,8 +31,6 @@ from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec, OpenMeteoEr
 from pyracast.openmeteo.satellite import (
     SatelliteLight,
     SatelliteRequest,
-    SatelliteSeries,
-    fetch_satellite,
     fetch_satellite_light,
 )
 from pyracast.update_clock import update_windows
@@ -56,7 +54,6 @@ class DatabaseExchangeMeter:
     access: Access
     usage: Usage
     clock: Callable[[], datetime]
-    debit_day: date | None = None
     purpose: str = "diagnostic"
 
     def admit(
@@ -72,8 +69,6 @@ class DatabaseExchangeMeter:
     def prepare(self, spec: ExchangeSpec, at: datetime) -> PendingExchange:
         service = lock_service(self.access.mode, self.access)
         now = self.clock()
-        if self.debit_day is not None and now.astimezone(UTC).date() != self.debit_day:
-            raise OpenMeteoError("debit_day_changed", retryable=True)
         if self.usage == Usage.DIAGNOSTIC and live_priority(now):
             raise OpenMeteoError("live_priority", retryable=True)
         if self.usage == Usage.SATELLITE_BACKFILL and morning_forecast_active(now, LEASE):
@@ -105,11 +100,6 @@ class PendingExchange:
                 result = "live_priority"
             final = self.meter.clock()
             if (
-                self.meter.debit_day is not None
-                and final.astimezone(UTC).date() != self.meter.debit_day
-            ):
-                result = "debit_day_changed"
-            elif (
                 not receipt.expires_at
                 or final >= receipt.expires_at
                 or not reservation_current(receipt, final)
@@ -125,24 +115,6 @@ class PendingExchange:
     def finish(self, outcome: ExchangeOutcome, received_at: datetime) -> None:
         receipt = lock_receipt(self.token)
         settle_receipt(receipt, outcome, max(received_at, self.meter.clock()))
-
-
-def fetch_outage_satellite(
-    request: SatelliteRequest,
-    access: Access,
-    *,
-    now: Callable[[], datetime],
-    transport: httpx.BaseTransport | None = None,
-    usage: Usage = Usage.SATELLITE,
-    debit_day: date | None = None,
-) -> SatelliteSeries:
-    return fetch_satellite(
-        request,
-        access,
-        now=now,
-        transport=transport,
-        meter=DatabaseExchangeMeter(access, usage, now, debit_day=debit_day),
-    )
 
 
 def fetch_outage_light(

@@ -204,9 +204,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     }
     send_method_issues.assert_called_once_with(morning_actor, method_actor, now=moment)
     reconcile.assert_called_once_with(moment, admission=admission)
-    send_forward_updates.assert_called_once_with(
-        forward_update_actor, now=moment, admission=admission
-    )
+    send_forward_updates.assert_called_once_with(forward_update_actor, now=moment)
     send_background.assert_called_once_with(
         {
             BackgroundKind.PRODUCTION_IMPORT: import_actor,

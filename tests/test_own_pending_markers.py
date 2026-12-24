@@ -26,7 +26,7 @@ from tests.support.change_request_boundaries import (
 )
 from tests.support.domain import NOW, System, plant_today
 from tests.support.notification_groups import second_workspace
-from tests.support.outage_scan import local_midnight
+from tests.support.outage_records import local_midnight
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 from tests.support.trash_operations import sibling_plant
 

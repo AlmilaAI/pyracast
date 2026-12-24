@@ -10,7 +10,6 @@ from django.utils import translation
 
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
-from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.runtime import refusal
 from pyracast.orchestration.delivery_health import check as health_check
@@ -354,15 +353,6 @@ def test_unchanged_layout_save_makes_no_revision_across_both_read_paths(
     assert repeat.status_code == 302
     assert PlantCapacity.objects.filter(plant=plant).count() == 2
 
-    cfg = plant.current_configuration
-    assert cfg is not None
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration=cfg,
-        next_scan_at=NOW,
-        processed_through=NOW.date() - timedelta(days=2),
-        checkpoint={"detector": {"healthy_through": "2026-11-06"}},
-    )
     edited_arrays = [dict(a) for a in three_arrays]
     edited_arrays[0]["tilt"] = "22"
     edited = admin_client.post(
@@ -389,8 +379,6 @@ def test_unchanged_layout_save_makes_no_revision_across_both_read_paths(
     assert PlantCapacity.objects.filter(plant=plant).count() == 3
     rows_after = capacity_rows(current_capacity(plant.pk))
     assert first_difference(rows_orm, rows_after) is None
-    scan.refresh_from_db()
-    assert scan.processed_through == NOW.date() - timedelta(days=2)
 
 
 def test_other_mount_saves_warns_before_save_refuses_forecast_and_lists_in_delivery_health(

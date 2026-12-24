@@ -341,7 +341,6 @@ SPECTACULAR_SETTINGS = {
         "OpenLossQuestionKindEnum": "pyracast.incidents.open_losses.OpenLossQuestionKind",
         "OutagePriorityEnum": "pyracast.incidents.models.OutagePriority",
         "OutageReviewStatusEnum": "pyracast.incidents.models.OutageReviewStatus",
-        "DetectionDataStatusEnum": "pyracast.incidents.detection_state.DetectionDataStatus",
         "IncidentStatusEnum": "pyracast.incidents.models.IncidentStatus",
         "NotificationDeliveryStatusEnum": (
             "pyracast.notifications.models.NotificationDeliveryStatus"

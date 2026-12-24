@@ -22,7 +22,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   plans; local checks continue during cooldowns and full queues. `refresh_market_directory` fetches one list
   per source, keeping its lease if requesters leave.
 - Dispatch publishes pending weather first, then expires claim batches. Unarmed calls refund the
-  original month; armed calls keep charges. Point feeds consume each outcome once.
+  original month; armed calls keep charges. Point feeds consume each outcome once; quiet passes open
+  qualifying feeds and close fulfilled entry work despite holds or limits.
 - Plants whose mail reaches somebody go first, then plants a customer can open, then the rest
   (`src/pyracast/regions/customer_order.py`), in the morning and in every background group; rotation stays
   inside a rank. Morning weather checks and forecasts share one order: a message runs the first that
@@ -33,7 +34,7 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   updates, past estimates). Live market work holds only the market. Freed weather and computation
   places refill between cycles.
 - Forecast updates use three bands with rotation (`src/pyracast/accounts/fairness.py`):
-  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind quiet and `live_work_open`) runs
+  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind `forward_updates_held`) runs
   band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded
   post-cutoff issues; `update_forecast_background` runs band 2 (past days and superseded
   day-ahead issues, direct before training-only, newest first). Replays commit

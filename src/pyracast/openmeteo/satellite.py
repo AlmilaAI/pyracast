@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from math import isfinite
 
 import httpx
+from django.db.models import Q
 
 from pyracast.openmeteo.access import Access, Mode
 from pyracast.openmeteo.client import (
@@ -17,13 +18,15 @@ from pyracast.openmeteo.client import (
     open_client,
 )
 
-SATELLITE_SOURCE = "dwd_mtg_open_meteo"
 SATELLITE_MODEL = "dwd_sis_europe_africa_v4"
 HOUR = timedelta(hours=1)
 MAX_HOURS = 12 * 24
-ARCHIVE_START = datetime(2026, 2, 14, tzinfo=UTC)
 # Independent views of the same sky that all arrive within about two hours of an hour's end.
 LIGHT_MODELS = ("eumetsat_lsa_saf_msg", "eumetsat_lsa_saf_iodc", SATELLITE_MODEL)
+
+# The part of the earth that the satellites behind the light see.
+SOUTH, NORTH = -38, 65
+WEST, EAST = -20, 60
 
 GHI_VARIABLE = "shortwave_radiation"
 MAX_IRRADIANCE_WM2 = 1600
@@ -38,15 +41,6 @@ class SatelliteRequest:
 
 
 @dataclass(frozen=True, slots=True)
-class SatelliteSeries:
-    # Start of each UTC hour to its mean global horizontal irradiance in W/m2.
-    ghi_wm2: dict[datetime, float]
-    latitude: float
-    longitude: float
-    fetched_at: datetime
-
-
-@dataclass(frozen=True, slots=True)
 class SatelliteLight:
     """Mean global horizontal irradiance in W/m2 of each hour from `start`, by satellite product;
     None where the product gave no possible value."""
@@ -58,23 +52,19 @@ class SatelliteLight:
     record: RequestRecord
 
 
-def fetch_satellite(
-    request: SatelliteRequest,
-    access: Access,
-    *,
-    now: Callable[[], datetime],
-    transport: httpx.BaseTransport | None = None,
-    meter: ExchangeMeter | None = None,
-) -> SatelliteSeries:
-    if request.start < ARCHIVE_START:
-        raise ValueError("Satellite window must start within the archive")
-    light = _get(request, access, (SATELLITE_MODEL,), now, transport, meter)
-    ghi_wm2 = {
-        request.start + index * HOUR: value
-        for index, value in enumerate(light.ghi_wm2[SATELLITE_MODEL])
-        if value is not None
-    }
-    return SatelliteSeries(ghi_wm2, light.latitude, light.longitude, light.record.fetched_at)
+def satellite_area_supported(latitude: float, longitude: float) -> bool:
+    return SOUTH <= latitude <= NORTH and WEST <= longitude < EAST
+
+
+def in_satellite_area(configuration: str) -> Q:
+    """The same area for rows that reach a plant configuration through `configuration`."""
+    return Q(
+        **{
+            f"{configuration}__latitude__range": (SOUTH, NORTH),
+            f"{configuration}__longitude__gte": WEST,
+            f"{configuration}__longitude__lt": EAST,
+        }
+    )
 
 
 def fetch_satellite_light(

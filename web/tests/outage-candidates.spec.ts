@@ -21,21 +21,20 @@ import type { components } from "../src/lib/schema";
 type Schemas = components["schemas"];
 type Candidate = Schemas["OutageCandidate"];
 const candidatesPath = "/api/tenants/1/regions/11/plants/21/outage-candidates/";
-const weatherName = /solcast|open[ _-]?meteo|(?<![a-z])(?:dwd|mtg)(?![a-z])/i;
 
 const recovered: Candidate = {
     id: 1,
     revision: 1,
-    kind: "short_stop",
+    kind: "full_stop",
     status: "recovered",
     review_status: "pending",
     priority: "yellow",
     starts_at: "2026-11-09T08:00:00Z",
     ends_at: "2026-11-09T10:00:00Z",
     observed_through: "2026-11-09T10:00:00Z",
-    actual_mwh: 0.12,
+    actual_mwh: 0,
     expected_mwh: 2.2,
-    severity: 0.945,
+    severity: 1,
     evidence_start: "2026-11-09T07:00:00Z",
     evidence_end: "2026-11-09T11:00:00Z",
     incident_id: null,
@@ -46,7 +45,6 @@ const recovered: Candidate = {
 const ongoing: Candidate = {
     ...recovered,
     id: 2,
-    kind: "short_stop",
     status: "ongoing",
     priority: "red",
     starts_at: "2026-07-13T07:00:00Z",
@@ -54,8 +52,6 @@ const ongoing: Candidate = {
     observed_through: "2026-11-09T12:00:00Z",
     evidence_start: "2026-07-13T07:00:00Z",
     evidence_end: "2026-11-09T12:00:00Z",
-    actual_mwh: 22.57,
-    expected_mwh: 38.18,
 };
 
 const atBoundary = {
@@ -65,16 +61,8 @@ const atBoundary = {
     starts_at: recovered.observed_through,
 };
 
-function candidatePage(
-    rows: Candidate[],
-    data_status: Schemas["OutageCandidatePage"]["data_status"] = "available",
-) {
-    return answer("OutageCandidatePage", {
-        ...paged(rows),
-        data_status,
-        evaluated_at: "2026-11-10T11:00:00Z",
-        processed_through: "2026-11-09",
-    });
+function candidatePage(rows: Candidate[]) {
+    return answer("OutageCandidatePage", paged(rows));
 }
 
 async function serveCandidates(
@@ -86,8 +74,10 @@ async function serveCandidates(
     );
 }
 
-const article = (page: Page, name = "Possible short stop") =>
-    page.getByRole("article", { name });
+const article = (
+    page: Page,
+    name: string | RegExp = /^(No production on|The plant produced nothing)/,
+) => page.getByRole("article", { name });
 
 test("possible outages pause automatic refreshes during a review and keep manual Retry", async ({
     page,
@@ -131,7 +121,7 @@ test("possible outages pause automatic refreshes during a review and keep manual
     await expect.poll(() => reads).toBeGreaterThan(first);
 
     const reject = candidate.getByRole("button", {
-        name: "Not an outage",
+        name: "The plant was running",
         exact: true,
     });
     await reject.click();
@@ -150,7 +140,7 @@ test("possible outages pause automatic refreshes during a review and keep manual
     await refreshError.getByRole("button", { name: "Try again" }).click();
     await expect(refreshError).toHaveCount(0);
     await expect(
-        candidate.getByRole("heading", { name: "Not an outage" }),
+        candidate.getByRole("heading", { name: "The plant was running" }),
     ).toBeVisible();
 });
 
@@ -203,19 +193,8 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     );
     await openPlant(page, "Outages");
 
-    const candidate = article(page).filter({ hasText: "High priority" });
-    await expect(candidate.getByText("End", { exact: true })).toHaveCount(0);
-    await expect(candidate.getByText("End undetermined")).toHaveCount(0);
-    await expect(candidate.getByText("High priority")).toBeVisible();
-    await expect(candidate.getByText("Ongoing", { exact: true })).toBeVisible();
-    await expect(candidate.getByText("Provisional production")).toHaveCount(0);
-    await expect(
-        candidate.getByText("Production 41% below expected.", { exact: true }),
-    ).toBeVisible();
-    await expect(candidate.getByText(/22\.57|38\.18|UTC\+3/)).toHaveCount(0);
-    await expect(candidate.getByText("Evidence", { exact: true })).toHaveCount(
-        0,
-    );
+    const candidate = article(page, "The plant produced nothing");
+    await expect(candidate.getByText("At least until")).toBeVisible();
     await candidate
         .getByRole("button", { name: "Record as outage", exact: true })
         .click();
@@ -227,12 +206,11 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     ).toBeDisabled();
     const form = candidate.getByRole("region", { name: "Record as outage" });
     await expect(form.getByLabel("Type")).toHaveValue("other");
-    await expect(form.getByLabel("End (optional)")).toHaveValue("");
-    await expect(form.getByLabel("Effect")).toHaveValue("unknown");
+    await expect(form.getByLabel("Effect")).toHaveValue("plant_stopped");
     await form.getByLabel("Type").selectOption("grid");
     await form.getByLabel("Title").fill("Reduced grid export");
     await form.getByLabel("Start", { exact: true }).fill("2026-07-14T09:00");
-    await form.getByLabel("Effect").selectOption("plant_stopped");
+    await form.getByLabel("End (optional)").fill("");
     expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
         [],
     );
@@ -244,7 +222,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     ).toBeVisible();
 });
 
-test("an administrator records a possible outage with the default type and unknown effect", async ({
+test("an administrator records a possible outage with the hours and effect that were found", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -279,8 +257,10 @@ test("an administrator records a possible outage with the default type and unkno
         type.locator("option").filter({ hasText: /^Choose an outage type\.$/ }),
     ).toHaveCount(0);
     await expect(type.locator("option:checked")).toHaveText("Other");
-    await expect(form.getByLabel("Effect")).toHaveValue("unknown");
-    await expect(form.getByLabel("End (optional)")).toHaveValue("");
+    await expect(form.getByLabel("Effect")).toHaveValue("plant_stopped");
+    await expect(form.getByLabel("End (optional)")).toHaveValue(
+        "2026-11-09T15:00",
+    );
     expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
         [],
     );
@@ -293,12 +273,12 @@ test("an administrator records a possible outage with the default type and unkno
     expect.soft(request.postDataJSON()).toEqual({
         expected_revision: 1,
         kind: "other",
-        title: "Short stop",
+        title: "Plant stop",
         notes: "",
         starts_at: "2026-07-13T07:00:00.000Z",
-        ends_at: null,
+        ends_at: "2026-11-09T12:00:00.000Z",
         expected_return_on: null,
-        effect: "unknown",
+        effect: "plant_stopped",
         stations_out: [],
         available_dc_mw: null,
     });
@@ -387,7 +367,7 @@ for (const { scenario, outages, recordedText } of [
             candidate.getByRole("button", { name: "Record as outage" }),
         ).toBeVisible();
         await expect(
-            candidate.getByRole("button", { name: "Not an outage" }),
+            candidate.getByRole("button", { name: "The plant was running" }),
         ).toBeVisible();
         await expect
             .soft(
@@ -441,12 +421,12 @@ test("an administrator can review and open the confirmation on a narrow Turkish 
     await openPlant(page, "Kesintiler");
     await expect(page.getByText("Kayıtlı kesinti yok.")).toBeVisible();
 
-    const candidate = article(page, "Olası kısa süreli duruş");
+    const candidate = article(page, "Santral üretim yapmadı");
     await expect(
         candidate.getByRole("button", { name: "Kesinti olarak kaydet" }),
     ).toBeVisible();
     await expect(
-        candidate.getByRole("button", { name: "Kesinti değil" }),
+        candidate.getByRole("button", { name: "Santral çalışıyordu" }),
     ).toBeVisible();
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
@@ -468,12 +448,12 @@ test("an administrator can review and open the confirmation on a narrow Turkish 
         "Diğer",
     );
     await expect(form.getByLabel("Etki").locator("option:checked")).toHaveText(
-        "Etkisi bilinmiyor",
+        "Tam kesinti",
     );
-    await expect(form.getByLabel("Bitiş (isteğe bağlı)")).toHaveValue("");
-    await expect
-        .soft(form.getByLabel("Başlık"))
-        .toHaveValue("Kısa süreli duruş");
+    await expect(form.getByLabel("Bitiş (isteğe bağlı)")).toHaveValue(
+        "2026-11-09T13:00",
+    );
+    await expect.soft(form.getByLabel("Başlık")).toHaveValue("Santral duruşu");
     await expect(
         form.getByRole("button", { name: "Geri", exact: true }),
     ).toBeVisible();
@@ -547,7 +527,7 @@ test("focus returns to the candidate heading only when a disappearing decision o
 
     const candidate = article(page);
     const heading = candidate.getByRole("heading", {
-        name: "Possible short stop",
+        name: /^No production on/,
     });
     const record = candidate.getByRole("button", {
         name: "Record as outage",
@@ -600,7 +580,7 @@ test("focus returns to the candidate heading when permission is lost while a dec
 
     const candidate = article(page);
     const heading = candidate.getByRole("heading", {
-        name: "Possible short stop",
+        name: /^No production on/,
     });
     const record = candidate.getByRole("button", {
         name: "Record as outage",
@@ -620,7 +600,10 @@ test("focus returns to the candidate heading when permission is lost while a dec
     await expect(link).toHaveCount(0);
     await expect(record).toHaveCount(0);
     await expect(
-        candidate.getByRole("button", { name: "Not an outage", exact: true }),
+        candidate.getByRole("button", {
+            name: "The plant was running",
+            exact: true,
+        }),
     ).toHaveCount(0);
     await expect(heading).toBeFocused();
 });
@@ -711,7 +694,12 @@ test("a stale decision requires reviewing the current candidate before resubmitt
             if (row.revision === 1) {
                 expect(body.expected_revision).toBe(1);
                 await waitForAnswer;
-                row = { ...row, revision: 2, priority: "red", status: "stale" };
+                row = {
+                    ...row,
+                    revision: 2,
+                    ends_at: "2026-11-09T11:00:00Z",
+                    observed_through: "2026-11-09T11:00:00Z",
+                };
                 await route.fulfill({
                     status: 409,
                     json: answer("OutageCandidateConflict", {
@@ -737,47 +725,49 @@ test("a stale decision requires reviewing the current candidate before resubmitt
     await openPlant(page, "Outages");
     const candidate = article(page);
     await candidate
-        .getByRole("button", { name: "Not an outage", exact: true })
+        .getByRole("button", { name: "The plant was running", exact: true })
         .click();
-    const form = candidate.getByRole("region", { name: "Not an outage" });
+    const form = candidate.getByRole("region", {
+        name: "The plant was running",
+    });
     await expect(form.getByRole("textbox")).toHaveCount(0);
-    await form.getByRole("button", { name: "Mark as not an outage" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
     await expect(form.getByRole("button", { name: "Saving…" })).toBeDisabled();
     await expect(form.getByRole("button", { name: "Back" })).toBeDisabled();
     allowAnswer();
     await expect(
-        candidate.getByText("Evidence out of date", { exact: true }),
+        candidate.getByRole("heading", { name: /11:00–14:00/ }),
     ).toBeVisible();
     await expect(
         form.getByText(/The evidence changed while you were reviewing/),
     ).toBeVisible();
-    await expect(
-        form.getByRole("button", { name: "Mark as not an outage" }),
-    ).toHaveCount(0);
+    await expect(form.getByRole("button", { name: "Save" })).toHaveCount(0);
     await form.getByRole("button", { name: "Use updated evidence" }).click();
-    await form.getByRole("button", { name: "Mark as not an outage" }).click();
-    await expect(page.getByText("Marked as not an outage.")).toBeFocused();
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(
+        candidate.getByText("Answer: the plant was running."),
+    ).toBeVisible();
 });
 
 const vanished = {
     en: {
         tab: "Outages",
         panel: "Possible outages",
-        candidate: "Possible short stop",
+        candidate: "No production on 9 Nov 2026, 11:00–13:00.",
         record: "Record as outage",
         link: "Already recorded",
-        reject: "Not an outage",
-        submitReject: "Mark as not an outage",
+        reject: "The plant was running",
+        submitReject: "Save",
         gone: "This possible outage is no longer listed.",
     },
     tr: {
         tab: "Kesintiler",
         panel: "Olası kesintiler",
-        candidate: "Olası kısa süreli duruş",
+        candidate: "9 Kasım 2026, 11:00–13:00 arasında üretim yok.",
         record: "Kesinti olarak kaydet",
         link: "Zaten kayıtlı",
-        reject: "Kesinti değil",
-        submitReject: "Kesinti değil olarak işaretle",
+        reject: "Santral çalışıyordu",
+        submitReject: "Kaydet",
         gone: "Bu olası kesinti artık listede yok.",
     },
 } as const;
@@ -825,23 +815,6 @@ for (const language of ["en", "tr"] as const) {
             expect(decisions).toBe(1);
         });
     }
-
-    test(`the last state a check stored keeps no answer back in ${language}`, async ({
-        page,
-    }) => {
-        await signIn(page, { language });
-        await page.clock.setFixedTime(now);
-        await serveOutages(page, [activeOutage]);
-        await serveCandidates(page, () =>
-            candidatePage([recovered], "pending"),
-        );
-        await openPlant(page, copy.tab);
-        const candidate = article(page, copy.candidate);
-        for (const name of [copy.record, copy.link, copy.reject])
-            await expect(
-                candidate.getByRole("button", { name, exact: true }),
-            ).toBeVisible();
-    });
 }
 
 test("a link refused for a cancelled outage keeps the form and refreshes the choices", async ({
@@ -910,12 +883,9 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
     await signIn(page, { language: "tr", role: "viewer" });
     await page.clock.setFixedTime(now);
     await serveOutages(page, [activeOutage]);
-    await serveCandidates(page, () =>
-        candidatePage([ongoing, recovered], "missing_production"),
-    );
+    await serveCandidates(page, () => candidatePage([ongoing, recovered]));
     await openPlant(page, "Kesintiler");
     const panel = page.getByRole("region", { name: "Olası kesintiler" });
-    await expect(panel.getByText(/güncel üretim verisi/)).toHaveCount(0);
     await expect(panel.getByRole("link")).toHaveCount(0);
     await expect(
         panel.getByText("Bunu çalışma alanı yöneticisi yanıtlar.", {
@@ -925,24 +895,8 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
     await expect(
         page.getByRole("heading", { name: "Kayıtlı kesintiler", exact: true }),
     ).toBeVisible();
-    const candidate = article(page, "Olası kısa süreli duruş").filter({
-        hasText: "Devam ediyor",
-    });
-    await expect(candidate.getByText("Yüksek öncelik")).toBeVisible();
-    await expect(
-        candidate.getByText("Devam ediyor", { exact: true }),
-    ).toBeVisible();
-    await expect(candidate.getByText("Geçici üretim verisi")).toHaveCount(0);
-    await expect(candidate.getByText("Bitiş", { exact: true })).toHaveCount(0);
-    await expect(candidate.getByText("Bitiş belirlenemedi")).toHaveCount(0);
-    await expect(
-        candidate.getByText("Üretim beklenenin %41 altında.", { exact: true }),
-    ).toBeVisible();
-    await expect(candidate.getByText("Gerçekleşen üretim")).toHaveCount(0);
-    await expect(candidate.getByText("Beklenen üretim")).toHaveCount(0);
-    await expect(candidate.getByText(/UTC\+3/)).toHaveCount(0);
-    await expect(candidate.getByText("Dayanak veriler")).toHaveCount(0);
-    await expect(candidate).not.toHaveText(weatherName);
+    const candidate = article(page, "Santral üretim yapmadı");
+    await expect(candidate.getByText("En az şu saate kadar")).toBeVisible();
     await expect(
         panel.getByRole("button", {
             name: "Kesinti olarak kaydet",
@@ -953,7 +907,7 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
         panel.getByRole("button", { name: "Zaten kayıtlı", exact: true }),
     ).toHaveCount(0);
     await expect(
-        panel.getByRole("button", { name: "Kesinti değil", exact: true }),
+        panel.getByRole("button", { name: "Santral çalışıyordu", exact: true }),
     ).toHaveCount(0);
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
@@ -962,45 +916,6 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
         [],
     );
 });
-
-const referenceNotice = {
-    en: {
-        tab: "Outages",
-        panel: "Possible outages",
-        candidate: "Possible short stop",
-    },
-    tr: {
-        tab: "Kesintiler",
-        panel: "Olası kesintiler",
-        candidate: "Olası kısa süreli duruş",
-    },
-} as const;
-
-for (const language of ["en", "tr"] as const) {
-    const copy = referenceNotice[language];
-    for (const status of [
-        "reference_unverified",
-        "missing_reference",
-    ] as const) {
-        test(`outage status ${status} keeps earlier candidate visible without internal status line in ${language}`, async ({
-            page,
-        }) => {
-            await signIn(page, { language });
-            await page.clock.setFixedTime(now);
-            await serveOutages(page, []);
-            await serveCandidates(page, () =>
-                candidatePage([recovered], status),
-            );
-
-            await openPlant(page, copy.tab);
-            const panel = page.getByRole("region", { name: copy.panel });
-            await expect(panel).toBeVisible();
-            const priorCandidate = article(page, copy.candidate);
-            await expect(priorCandidate).toBeVisible();
-            await expect(priorCandidate).not.toHaveText(weatherName);
-        });
-    }
-}
 
 test("a failed candidate read can be retried and a healthy empty result leaves the ordinary ledger", async ({
     page,
@@ -1037,8 +952,6 @@ test("a failed candidate read can be retried and a healthy empty result leaves t
 const recordedOutage = {
     en: {
         forecastTab: "Forecast",
-        status: "Automatic outage detection does not check recent hours covered by a recorded outage.",
-        lastUsable: "Checked up to 9 Nov 2026, 13:00 (UTC+3).",
         loading: "Checking for possible outages…",
         noOutages: "No outages recorded.",
         endOutage: "End outage",
@@ -1049,9 +962,6 @@ const recordedOutage = {
     },
     tr: {
         forecastTab: "Tahmin",
-        status: "Otomatik kesinti tespiti, kayıtlı bir kesintinin kapsadığı son saatleri kontrol etmiyor.",
-        lastUsable:
-            "9 Kasım 2026, 13:00 (UTC+3) tarihine kadar kontrol edildi.",
         loading: "Olası kesintiler kontrol ediliyor…",
         noOutages: "Kayıtlı kesinti yok.",
         endOutage: "Kesintiyi sonlandır",
@@ -1074,7 +984,7 @@ for (const language of ["en", "tr"] as const) {
     const copy = vanished[language];
     const outageCopy = recordedOutage[language];
     for (const width of [360, 1280]) {
-        test(`a recorded outage that keeps recent hours from being checked is named in ${language} at ${width} px`, async ({
+        test(`the possible outages appear once they are read in ${language} at ${width} px`, async ({
             page,
         }) => {
             await page.setViewportSize({ width, height: 800 });
@@ -1099,7 +1009,7 @@ for (const language of ["en", "tr"] as const) {
                         await waitForAnswer;
                     }
                     await route.fulfill({
-                        json: candidatePage([recovered], "recorded_outage"),
+                        json: candidatePage([recovered]),
                     });
                 },
             );
@@ -1118,67 +1028,56 @@ for (const language of ["en", "tr"] as const) {
             ).toEqual([]);
         });
 
-        for (const { label, status } of [
-            {
-                label: "a recorded outage",
-                status: "recorded_outage" as const,
-            },
-            {
-                label: "an available check",
-                status: "available" as const,
-            },
-        ]) {
-            test(`${label} with nothing to review hides the possible outages panel in ${language} at ${width} px`, async ({
-                page,
-            }) => {
-                await page.setViewportSize({ width, height: 800 });
-                await trackReads(page, candidatesPath);
-                await signIn(page, { language });
-                await serveOutages(page, [activeOutage]);
-                let reads = 0;
-                let markRequested: () => void = () => {};
-                const requested = new Promise<void>((resolve) => {
-                    markRequested = resolve;
-                });
-                let allowAnswer: () => void = () => {};
-                const waitForAnswer = new Promise<void>((resolve) => {
-                    allowAnswer = resolve;
-                });
-                await page.route(
-                    "**/plants/21/outage-candidates/",
-                    async (route) => {
-                        reads++;
-                        if (reads === 1) {
-                            markRequested();
-                            await waitForAnswer;
-                        }
-                        await route.fulfill({
-                            json: candidatePage([], status),
-                        });
-                    },
-                );
-                await openPlant(page, copy.tab);
-                const panel = page.getByRole("region", { name: copy.panel });
-                const endOutage = page.getByRole("button", {
-                    name: outageCopy.endOutage,
-                    exact: true,
-                });
-                await requested;
-                await expect(page.getByText(activeOutage.title)).toBeVisible();
-                await expect(endOutage).toBeVisible();
-                await expect(panel).toHaveCount(0);
-                const before = await endOutage.boundingBox();
-                expect(before).not.toBeNull();
-                allowAnswer();
-                await readsApplied(page, candidatesPath);
-                await page.clock.runFor(125_000);
-                await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
-                await expect(panel).toHaveCount(0);
-                await expect(page.getByText(activeOutage.title)).toBeVisible();
-                await expect(endOutage).toBeVisible();
-                expect(await endOutage.boundingBox()).toEqual(before);
+        test(`nothing to review hides the possible outages panel in ${language} at ${width} px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 800 });
+            await trackReads(page, candidatesPath);
+            await signIn(page, { language });
+            await serveOutages(page, [activeOutage]);
+            let reads = 0;
+            let markRequested: () => void = () => {};
+            const requested = new Promise<void>((resolve) => {
+                markRequested = resolve;
             });
-        }
+            let allowAnswer: () => void = () => {};
+            const waitForAnswer = new Promise<void>((resolve) => {
+                allowAnswer = resolve;
+            });
+            await page.route(
+                "**/plants/21/outage-candidates/",
+                async (route) => {
+                    reads++;
+                    if (reads === 1) {
+                        markRequested();
+                        await waitForAnswer;
+                    }
+                    await route.fulfill({
+                        json: candidatePage([]),
+                    });
+                },
+            );
+            await openPlant(page, copy.tab);
+            const panel = page.getByRole("region", { name: copy.panel });
+            const endOutage = page.getByRole("button", {
+                name: outageCopy.endOutage,
+                exact: true,
+            });
+            await requested;
+            await expect(page.getByText(activeOutage.title)).toBeVisible();
+            await expect(endOutage).toBeVisible();
+            await expect(panel).toHaveCount(0);
+            const before = await endOutage.boundingBox();
+            expect(before).not.toBeNull();
+            allowAnswer();
+            await readsApplied(page, candidatesPath);
+            await page.clock.runFor(125_000);
+            await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+            await expect(panel).toHaveCount(0);
+            await expect(page.getByText(activeOutage.title)).toBeVisible();
+            await expect(endOutage).toBeVisible();
+            expect(await endOutage.boundingBox()).toEqual(before);
+        });
 
         test(`a failed first candidate read shows the error and retry in ${language} at ${width} px`, async ({
             page,
@@ -1245,7 +1144,7 @@ for (const language of ["en", "tr"] as const) {
             await expect(retry).toBeVisible();
         });
 
-        test(`a failed automatic refresh after an empty recorded outage read keeps the panel hidden in ${language} at ${width} px`, async ({
+        test(`a failed automatic refresh after an empty read keeps the panel hidden in ${language} at ${width} px`, async ({
             page,
         }) => {
             await page.setViewportSize({ width, height: 800 });
@@ -1257,7 +1156,7 @@ for (const language of ["en", "tr"] as const) {
                 reads++;
                 return reads === 1
                     ? route.fulfill({
-                          json: candidatePage([], "recorded_outage"),
+                          json: candidatePage([]),
                       })
                     : route.abort("internetdisconnected");
             });
@@ -1292,7 +1191,7 @@ for (const language of ["en", "tr"] as const) {
                 reads++;
                 return reads === 1
                     ? route.fulfill({
-                          json: candidatePage([recovered], "recorded_outage"),
+                          json: candidatePage([recovered]),
                       })
                     : route.abort("internetdisconnected");
             });
@@ -1427,7 +1326,7 @@ for (const language of ["en", "tr"] as const) {
                         await allowRetry.wait;
                     }
                     await route.fulfill({
-                        json: candidatePage([], "recorded_outage"),
+                        json: candidatePage([]),
                     });
                 },
             );
@@ -1698,8 +1597,9 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
         .click();
     const form = candidate.getByRole("region", { name: "Record as outage" });
     const effect = form.getByLabel("Effect");
-    await expect(effect).toHaveValue("unknown");
+    await expect(effect).toHaveValue("plant_stopped");
     await effect.selectOption("reduced_capacity");
+    await form.getByLabel("Back in service on (optional)").fill("");
     await form.getByLabel("Panel capacity still in service (MWp)").fill("4");
     await expect(form.getByLabel(/^Expected return/)).toHaveCount(0);
     await form.getByRole("button", { name: "Save", exact: true }).click();
@@ -1718,7 +1618,7 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
         }),
     ).toHaveCount(0);
     const recordCard = page.locator("article.provenance").filter({
-        has: page.getByRole("heading", { name: "Short stop", exact: true }),
+        has: page.getByRole("heading", { name: "Plant stop", exact: true }),
     });
     await expect(recordCard).toBeVisible();
     await expect(
@@ -1736,18 +1636,17 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
     await expect(recordCard.getByText(/^Confirmed as/)).toHaveCount(0);
 });
 
-test("candidate cards offer plain direct decisions without evidence details and an empty list hides the panel", async ({
+test("a card offers direct decisions and an empty list hides the panel", async ({
     page,
 }) => {
     await signIn(page);
     await page.clock.setFixedTime(now);
     await serveOutages(page, [activeOutage]);
-    let status: Schemas["OutageCandidatePage"]["data_status"] = "available";
     let rows: Candidate[] = [ongoing];
     let reads = 0;
     await page.route("**/plants/21/outage-candidates/", (route) => {
         reads++;
-        return route.fulfill({ json: candidatePage(rows, status) });
+        return route.fulfill({ json: candidatePage(rows) });
     });
     await openPlant(page, "Outages");
 
@@ -1766,64 +1665,41 @@ test("candidate cards offer plain direct decisions without evidence details and 
         }),
     ).toBeVisible();
     await expect(
-        candidate.getByRole("button", { name: "Not an outage", exact: true }),
+        candidate.getByRole("button", {
+            name: "The plant was running",
+            exact: true,
+        }),
     ).toBeVisible();
     await expect(
         candidate.getByRole("button", { name: "Review", exact: true }),
     ).toHaveCount(0);
-    await expect(candidate.getByText("Evidence", { exact: true })).toHaveCount(
-        0,
-    );
-    await expect(
-        candidate.getByText("Provisional production", { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-        candidate.getByText("Production 41% below expected.", { exact: true }),
-    ).toBeVisible();
-    await expect(
-        candidate.getByText("Actual production", { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-        candidate.getByText("Expected production", { exact: true }),
-    ).toHaveCount(0);
-    await expect(candidate.getByText("End", { exact: true })).toHaveCount(0);
-    await expect(candidate.getByText(/UTC\+3/)).toHaveCount(0);
-    await expect(candidate.getByText("Ongoing", { exact: true })).toBeVisible();
     await expect(
         page.getByRole("heading", { name: "Recorded outages", exact: true }),
     ).toBeVisible();
 
-    // Controlled refresh from visible candidate panel to empty missing_weather hides the panel and Recorded outages heading.
-    const beforeMissingWeather = reads;
+    const before = reads;
     rows = [];
-    status = "missing_weather";
     await page.clock.runFor(125_000);
-    await expect.poll(() => reads).toBeGreaterThan(beforeMissingWeather);
+    await expect.poll(() => reads).toBeGreaterThan(before);
     await expect(panel).toHaveCount(0);
     await expect(
         page.getByRole("heading", { name: "Recorded outages", exact: true }),
     ).toHaveCount(0);
-
-    const beforeMissingProduction = reads;
-    status = "missing_production";
-    await page.clock.runFor(125_000);
-    await expect.poll(() => reads).toBeGreaterThan(beforeMissingProduction);
-    await expect(panel).toHaveCount(0);
-    await expect(page.getByText(/recent production data/)).toHaveCount(0);
 });
 
-test("suggestions of partial losses are not shown, not even from a saved page", async ({
+test("cards of earlier checks are not shown, not even from a saved page", async ({
     page,
 }) => {
     await signIn(page);
     await page.clock.setFixedTime(now);
     await serveOutages(page, []);
-    const suggested: Candidate = {
-        ...ongoing,
-        id: 4,
-        kind: "persistent_derating",
-    };
-    await serveCandidates(page, () => candidatePage([suggested, recovered]));
+    await serveCandidates(page, () =>
+        candidatePage([
+            { ...ongoing, id: 4, kind: "persistent_derating" },
+            { ...ongoing, id: 5, kind: "short_stop" },
+            recovered,
+        ]),
+    );
     await openPlant(page, "Outages");
     const panel = page.getByRole("region", { name: "Possible outages" });
     await expect(article(page)).toBeVisible();
@@ -1831,17 +1707,10 @@ test("suggestions of partial losses are not shown, not even from a saved page", 
 });
 
 const stopped: Candidate = {
-    ...recovered,
+    ...ongoing,
     id: 3,
-    kind: "full_stop",
-    status: "ongoing",
-    priority: "red",
     starts_at: "2026-11-09T11:00:00Z",
-    ends_at: null,
     observed_through: "2026-11-09T14:00:00Z",
-    actual_mwh: 0,
-    expected_mwh: 40,
-    severity: 1,
 };
 
 test("a proven stop leads from the forecast to a question with its hours filled in", async ({
@@ -1850,7 +1719,7 @@ test("a proven stop leads from the forecast to a question with its hours filled 
     await signIn(page);
     await page.clock.setFixedTime(now);
     await serveOutages(page, []);
-    await serveCandidates(page, () => candidatePage([stopped], "pending"));
+    await serveCandidates(page, () => candidatePage([stopped]));
     let sent: Schemas["OutageCandidateConfirm"] | undefined;
     await page.route("**/plants/21/outage-candidates/3/confirm/", (route) => {
         sent = route
@@ -1875,9 +1744,6 @@ test("a proven stop leads from the forecast to a question with its hours filled 
         card.getByText("No production was measured in daylight."),
     ).toBeVisible();
     await expect(card.getByText("At least until")).toBeVisible();
-    await expect(card.getByText(/priority|below expected|Ongoing/)).toHaveCount(
-        0,
-    );
     await card
         .getByRole("button", { name: "Record as outage", exact: true })
         .click();

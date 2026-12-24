@@ -25,10 +25,9 @@ from pyracast.method_forecasts.background_candidates import (
     ranked_background_candidates,
     reserve_background_candidate,
 )
-from pyracast.method_forecasts.retrospective_throttle import live_work_open
+from pyracast.method_forecasts.retrospective_throttle import forward_updates_held
 from pyracast.plants.models import ForecastUpdateLane
 from pyracast.regions.customer_order import plant_rank
-from pyracast.update_clock import in_pre_morning_quiet
 
 logger = logging.getLogger(__name__)
 
@@ -39,22 +38,16 @@ def dispatch_forward_forecast_updates(
     actor: Actor[[int], None],
     *,
     now: datetime | None = None,
-    admission: CycleAdmission | None = None,
 ) -> int:
-    live = live_work_open if admission is None else admission.live_work_open
     moment = timezone.now() if now is None else now
-    if in_pre_morning_quiet(moment):
-        return 0
     if not ready_forecast_updates(moment, ForecastUpdateLane.FORWARD).exists():
-        return 0
-    if live(moment):
         return 0
     with transaction.atomic():
         if not try_forward_update_lock():
             return 0
         moment = timezone.now() if now is None else now
         # A worker that refuses keeps this reservation, which holds every plant's forward update.
-        if in_pre_morning_quiet(moment) or live_work_open(moment):
+        if forward_updates_held(moment):
             return 0
         if forecast_updates_in_flight(moment, ForecastUpdateLane.FORWARD).exists():
             return 0

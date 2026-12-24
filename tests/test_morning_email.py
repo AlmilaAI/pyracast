@@ -8,6 +8,7 @@ from django.core import mail
 
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.send_window import REGULAR_WAIT
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
@@ -27,6 +28,8 @@ from tests.support.morning import morning as morning
 from tests.support.weather_loads import verified_absence
 
 SEND = REFERENCE + 50 * MINUTE
+LATEST = SEND + REGULAR_WAIT
+LATER = CATCH_UP[7]
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
@@ -71,10 +74,10 @@ def test_the_email_uses_the_check_five_minutes_before_it(morning: Morning) -> No
 def test_a_later_check_keeps_the_sent_email(morning: Morning) -> None:
     morning.hold_previous()
     morning_version(morning)
-    morning.transport(arrival(morning, SEND))
-    for check in (*WINDOW, CATCH_UP[0]):
+    morning.transport(arrival(morning, LATER))
+    for check in (*WINDOW, *CATCH_UP[:6]):
         morning.cycle(check + TICK)
-    morning.cycle(SEND)
+    morning.cycle(LATEST)
     first = send(morning, SEND)
     assert_current(first, REFERENCE)
     assert first.method_issue is not None
@@ -87,8 +90,8 @@ def test_a_later_check_keeps_the_sent_email(morning: Morning) -> None:
     )
     assert len(mail.outbox) == 1
 
-    morning.cycle(CATCH_UP[1] + TICK)
-    checks = morning.rows().filter(slot_at=CATCH_UP[1])
+    morning.cycle(LATER + TICK)
+    checks = morning.rows().filter(slot_at=LATER)
     assert list(checks.values_list("target_date", "reference_at")) == [
         (day, REFERENCE) for day in (TODAY, TOMORROW, AFTER)
     ]
@@ -102,7 +105,7 @@ def test_service_outage_keeps_tomorrows_held_forecast_current(morning: Morning) 
     morning_version(morning)
     morning.hold_previous()
     morning.transport(lambda _: httpx.Response(503))
-    for check in WINDOW:
+    for check in (*WINDOW, *CATCH_UP[:6]):
         morning.cycle(check + TICK)
-    morning.cycle(SEND)
+    morning.cycle(LATEST)
     assert_current(send(morning, SEND), REFERENCE)

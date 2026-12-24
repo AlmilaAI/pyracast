@@ -1,12 +1,11 @@
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from astral import Observer
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
@@ -22,22 +21,8 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.operations import submit_production
 from pyracast.forecasts.validation import validate_binding
-from pyracast.incidents.capacity_in_service import capacity_in_service
-from pyracast.incidents.detection_state import (
-    DetectionDataStatus,
-    OutageDetectionScan,
-    OutageReferenceDecision,
-    OutageReferenceSource,
-)
-from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts import runtime as method_runtime
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
-from pyracast.method_forecasts.outage_sources import (
-    ReferenceHours,
-    comparable_day,
-    satellite_request,
-    solcast_hours,
-)
 from pyracast.method_forecasts.scheduler import (
     _schedule,
     _schedule_enrolled,
@@ -57,7 +42,6 @@ from pyracast.notifications.operations import configure_reminders, recipient_lim
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER
-from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.method_outlook import method_outlook
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant, PlantMethodFacts
@@ -74,7 +58,6 @@ from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import (
     HISTORY_FROM,
-    capacity_of,
     enrol_capacity,
     fake_version,
     recorded_access,
@@ -84,8 +67,6 @@ from tests.support.morning import weather
 from tests.support.notifications import LOCAL_MAIL, attached_sheet, freeze, member_set
 from tests.support.ob4 import APPROVED_AT, MORNING, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
-from tests.support.outage_reference import due_scans
-from tests.support.outage_scan import decision_evidence
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -551,66 +532,3 @@ def test_site_free_plant_has_a_missing_forecast_alert_and_schedule_link(
     assert response.status_code == 200
     schedule = reverse("admin:workspace_official_schedules", args=(site_free.region.pk,))
     assert f'href="{schedule}">Plant schedule (KGÜP)</a>' in response.content.decode()
-
-
-def test_site_free_outage_scan_uses_its_approved_configuration_location(
-    site_free: SiteFree,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _approve_ob4_plant(site_free, monkeypatch)
-    due_scans(OUTAGE_TICK)
-    scan = OutageDetectionScan.objects.get(plant=site_free.plant)
-    assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
-
-    monkeypatch.setattr(timezone, "now", lambda: OUTAGE_TICK)
-    outage_runtime.deliver_outage_detection(scan.pk)
-    scan.refresh_from_db()
-    assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
-    assert scan.evaluated_at == OUTAGE_TICK
-    OutageReferenceDecision.objects.create(
-        configuration=scan.configuration,
-        source=OutageReferenceSource.SATELLITE,
-        evidence=decision_evidence(scan.configuration),
-    )
-    claim = outage_runtime._claim(scan.pk, scan.next_scan_at)
-    assert claim is not None
-    assert claim.today == FORECAST_DAY + DAY
-    assert claim.reference_source == OutageReferenceSource.SATELLITE
-
-    configuration = claim.configuration
-    local_start = datetime.combine(FORECAST_DAY - DAY, time(21), UTC)
-    local_end = local_start + DAY
-    request = satellite_request(configuration, local_start, local_end)
-    assert request is not None
-    assert (request.latitude, request.longitude) == (39.0, 35.0)
-    assert (request.start, request.end) == (local_start, local_end)
-
-    def above_horizon(observer: Observer, _moment: datetime, *, with_refraction: bool) -> float:
-        assert (observer.latitude, observer.longitude) == (39.0, 35.0)
-        assert not with_refraction
-        return 45.0
-
-    monkeypatch.setattr("pyracast.method_forecasts.outage_sources.elevation", above_horizon)
-    rows = capacity_rows(capacity_of(configuration.plant))
-    hours = comparable_day(
-        configuration,
-        FORECAST_DAY,
-        {},
-        ReferenceHours({}, None),
-        source=OutageReferenceSource.SATELLITE,
-        dc_capacity_mw=130.0,
-        rows=rows,
-    )
-    assert len(hours) == 24
-    assert (hours[0].starts_at, hours[-1].ends_at) == (local_start, local_end)
-    assert (
-        solcast_hours(
-            configuration,
-            local_start,
-            local_end,
-            OUTAGE_TICK,
-            capacity_in_service(rows, (), configuration.timezone),
-            rows,
-        )
-        == {}
-    )

@@ -1,17 +1,12 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import httpx
 import pytest
 from django.utils import timezone
 
-from pyracast.hosted_weather.models import Usage
-from pyracast.method_forecasts import outage_runtime
-from pyracast.method_forecasts.weather_requests import fetch_outage_satellite
 from pyracast.openmeteo import satellite
 from pyracast.openmeteo.client import open_client
-from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
 
 HOUR = timedelta(hours=1)
 GHI = "shortwave_radiation"
@@ -84,25 +79,3 @@ def answer_satellite_requests(
         "open_client",
         lambda own, **hooks: open_client(own if own is not None else transport, **hooks),
     )
-
-
-def serve_satellite(
-    monkeypatch: pytest.MonkeyPatch,
-    settings: Any,
-    answer: Answer,
-    requests: list[httpx.Request] | None = None,
-) -> None:
-    """Let the outage scan fetch through the real client from a simulated provider."""
-    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
-
-    def fetch(request: SatelliteRequest, access: Any, **options: Any) -> SatelliteSeries:
-        return fetch_outage_satellite(
-            request,
-            access,
-            now=options["now"],
-            transport=satellite_provider(answer, requests, options["now"]),
-            usage=options.get("usage", Usage.SATELLITE),
-            debit_day=options.get("debit_day"),
-        )
-
-    monkeypatch.setattr(outage_runtime, "fetch_satellite", fetch)

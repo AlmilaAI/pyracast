@@ -627,7 +627,7 @@ export function OutageEditor({
                             foundStop && {
                                 ...foundStop,
                                 effect: "plant_stopped",
-                                title: candidates("recordTitles.full_stop"),
+                                title: candidates("recordTitle"),
                             }
                         }
                         timezone={timezone}

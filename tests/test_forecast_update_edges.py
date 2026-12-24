@@ -712,7 +712,7 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
     assert _claim_state(999_999_999) is None
 
     # 2. Admission blocks forward and background claims when busy / quiet.
-    with patch.object(runtime_mod, "in_pre_morning_quiet", return_value=True):
+    with patch.object(runtime_mod, "forward_updates_held", return_value=True):
         assert _claim_state(state.pk) is None
     ForecastUpdateState.objects.filter(pk=state.pk).update(lane=ForecastUpdateLane.BACKGROUND)
     with patch.object(runtime_mod, "may_claim_background", return_value=False):
@@ -1016,23 +1016,18 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     assert reconcile_forecast_updates(now, admission=admission_dirty) is True
     assert admission_dirty.ready_forward_updates is None
 
-    # Forward dispatch guards: no ready, lock contended, live_work_open, vanished, in_flight.
+    # Forward dispatch guards: no ready, lock contended, held, vanished, in_flight.
     with patch.object(bg_mod, "try_forward_update_lock", return_value=False):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
-    with patch.object(bg_mod, "live_work_open", side_effect=[False, True]):
+    with patch.object(bg_mod, "forward_updates_held", return_value=True):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
-    # Live work that started after the cycle first asked keeps the update unreserved.
-    admission_before = CycleAdmission(now)
-    assert admission_before.live_work_open(now) is False
+    # Running live work keeps the update unreserved.
     CollectionJob.objects.update(
         status=CollectionJobStatus.RUNNING,
         lease_token=uuid4(),
         lease_expires_at=now + timedelta(minutes=5),
     )
-    assert (
-        bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now, admission=admission_before)
-        == 0
-    )
+    assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     assert not ForecastUpdateState.objects.filter(dispatched_at__isnull=False).exists()
     CollectionJob.objects.update(
         status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None

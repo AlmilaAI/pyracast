@@ -2717,7 +2717,6 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
         "metering.market_directory",
         "metering.market_admission",
         "hosted_weather.coordination",
-        "method_forecasts.outage_runtime",
         "accounts.authorization",
     ):
         patch.setattr(f"pyracast.{module}.uuid4", identifier)

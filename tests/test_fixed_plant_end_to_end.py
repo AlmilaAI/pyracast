@@ -338,7 +338,7 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         date(2026, 12, 12),
     ]
     for row in rows_b:
-        assert row.version == "open-blend-v4"
+        assert row.version == "open-blend-v5-shared"
         assert row.status == MethodIssueStatus.ISSUED
         assert row.payloads is not None
         assert set(row.payloads) == {"15", "60"}
@@ -352,7 +352,7 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
 
     issued = issued_days(plant.pk, date(2026, 12, 10), date(2026, 12, 12), known_by=day_b)
     assert set(issued) == {date(2026, 12, 10), date(2026, 12, 11), date(2026, 12, 12)}
-    assert all(entry.issue.version == "open-blend-v4" for entry in issued.values())
+    assert all(entry.issue.version == "open-blend-v5-shared" for entry in issued.values())
     chosen = chosen_days(
         plant,
         date(2026, 12, 10),
@@ -361,6 +361,6 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     )
     assert set(chosen) == {date(2026, 12, 10), date(2026, 12, 11), date(2026, 12, 12)}
     assert all(
-        entry.issue is not None and entry.issue.version == "open-blend-v4"
+        entry.issue is not None and entry.issue.version == "open-blend-v5-shared"
         for entry in chosen.values()
     )
