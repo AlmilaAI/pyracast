@@ -21,6 +21,7 @@ from pyracast.update_clock import QUALIFIED_ZONES, catch_up_checks, morning_of, 
 
 from .assemble import morning_day_over
 from .checking import due_check, next_check
+from .feed_ranks import point_rank
 from .models import SlotPhase
 from .weather_feeds import current_point_feeds, point_fields
 
@@ -194,7 +195,7 @@ def pending_morning_opportunity_ids(now: datetime) -> list[int]:
             Q(status=Status.PENDING) | claimable(Status.RUNNING, now),
             available_at__lte=now,
         )
-        .order_by("available_at", "pk")
+        .order_by(point_rank(MorningOpportunity.objects.all()), "available_at", "pk")
         .values_list("pk", flat=True)[:PUBLISH_BATCH]
     )
 

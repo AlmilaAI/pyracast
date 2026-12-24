@@ -57,7 +57,7 @@ from tests.support.notifications import LOCAL_MAIL, member_set
 pytestmark = pytest.mark.django_db(transaction=True)
 
 FIRST_DAY = TODAY - 30 * DAY
-MAIL_AFTER_MORNING = timedelta(minutes=50)
+MAIL_AFTER_MORNING = timedelta(minutes=20)
 
 
 @dataclass

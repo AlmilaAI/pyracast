@@ -1,8 +1,9 @@
 import re
 from base64 import b64decode
-from datetime import UTC, date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from html import unescape
 from io import BytesIO
+from itertools import pairwise
 from math import nextafter
 from typing import cast
 from zipfile import ZipFile
@@ -12,9 +13,11 @@ import pytest
 from django.utils import translation
 from openpyxl import load_workbook
 
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.formats import energy_number, file_name, utc_offset
 from pyracast.notifications.presentation import present_report
 from pyracast.notifications.rendering import ForecastMail, render_forecast
+from pyracast.solar import daylight_window
 
 START = datetime(2026, 11, 15, 8, tzinfo=UTC)
 PLANT_URL = "https://testserver/app/w/3/plants/9/forecast/"
@@ -479,56 +482,135 @@ def test_an_updated_mail_says_what_the_total_was(
             assert part.index(line) < part.index("Today" if language == "en" else "Bugünün")
 
 
-@pytest.mark.parametrize(
-    ("day", "hours"),
-    [(date(2026, 11, 16), 24), (date(2026, 3, 29), 23), (date(2026, 10, 25), 25)],
-    ids=["usual day", "23 hours", "25 hours"],
-)
-def test_the_file_lists_every_hour_of_tomorrow_and_leaves_a_missing_one_empty(
-    day: date, hours: int
-) -> None:
-    zone = ZoneInfo("Europe/Berlin")
-    start = datetime.combine(day, time(), zone).astimezone(UTC)
-    sunrise = datetime.combine(day, time(8), zone).astimezone(UTC)
-    data = payload(missing=True)
-    data["intervals"] = [
-        {
-            "start": (sunrise + timedelta(hours=hour)).isoformat(),
-            "end": (sunrise + timedelta(hours=hour + 1)).isoformat(),
-            "energy_mwh": 1.5,
-            "coverage_fraction": 1,
-            "complete": True,
-        }
-        for hour in (0, 2)
-    ]
-    cast(dict[str, object], data["daylight"])["windows"] = [
-        {"start": sunrise.isoformat(), "end": (sunrise + timedelta(hours=3)).isoformat()}
-    ]
-    source = context(data)
-    source["timezone"] = "Europe/Berlin"
-    cast(list[dict[str, object]], source["days"])[1]["date"] = day.isoformat()
-    message = rendered(source)
-    book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
-    cells = list(book.worksheets[0].iter_rows(values_only=True))
-    first = next(row for row, values in enumerate(cells) if values[0] == "Hourly values") + 4
-    listed = cells[first : first + hours]
-    assert cells[first + hours][0] is None
-    assert [(row[0], row[1]) for row in listed] == [
-        tuple(
-            (start + timedelta(hours=hour + step)).astimezone(zone).replace(tzinfo=None)
-            for step in (0, 1)
+def solar_day(
+    day: date,
+    zone: str = "Europe/Istanbul",
+    *,
+    minutes: int = 60,
+    energy: float = 1.5,
+    without_forecast: tuple[str, ...] = (),
+) -> dict[str, object]:
+    """The whole local day of a plant at 38° N, 34° E, zero in the dark."""
+    start, end = local_day_bounds(day, zone)
+    windows = daylight_window(day, zone, 38, 34).windows
+    step = timedelta(minutes=minutes)
+    rows = []
+    while start < end:
+        clock = start.astimezone(ZoneInfo(zone)).strftime("%H:%M")
+        lit = any(start < right and start + step > left for left, right in windows)
+        value = None if clock in without_forecast else energy if lit else 0.0
+        rows.append(
+            {
+                "start": start.isoformat(),
+                "end": (start + step).isoformat(),
+                "energy_mwh": value,
+                "coverage_fraction": 0 if value is None else 1,
+                "complete": value is not None,
+            }
         )
-        for hour in range(hours)
-    ]
-    dawn = int((sunrise - start) / timedelta(hours=1))
-    assert [row[2] for row in listed] == [
-        *[0] * dawn,
-        1.5,
-        None,
-        1.5,
-        *[0] * (hours - dawn - 3),
-    ]
-    assert "00:00" not in message["body"]
+        start += step
+    gap = bool(without_forecast)
+    total = sum(cast(float, row["energy_mwh"] or 0) for row in rows)
+    return {
+        "resolution_minutes": minutes,
+        "intervals": rows,
+        "daylight": {
+            "energy_mwh": None if gap else total,
+            "partial_energy_mwh": total,
+            "coverage_fraction": 0.9 if gap else 1.0,
+            "windows": [
+                {"start": left.isoformat(), "end": right.isoformat()} for left, right in windows
+            ],
+        },
+    }
+
+
+def tomorrow_file(
+    day: date,
+    normal: dict[str, object],
+    outage: dict[str, object] | None = None,
+    *,
+    zone: str = "Europe/Istanbul",
+) -> dict[str, list[tuple[object, ...]]]:
+    """What the attached file lists of tomorrow under each heading: from, to and values."""
+    source = context(normal, outage, status="estimated")
+    source["timezone"] = zone
+    days = cast(list[dict[str, object]], source["days"])
+    days[0]["date"] = (day - timedelta(days=1)).isoformat()
+    days[1]["date"] = day.isoformat()
+    book = load_workbook(BytesIO(b64decode(rendered(source)["attachment_base64"])))
+    listed: dict[str, list[tuple[object, ...]]] = {}
+    heading, block = "", None
+    for first, second, *values in book.worksheets[0].iter_rows(values_only=True):
+        if first in ("Hourly values", "15-minute values"):
+            heading = str(first)
+            listed[heading] = []
+        elif heading and isinstance(first, datetime):
+            if second is None:
+                block = first.date()
+            elif block == day:
+                assert isinstance(second, datetime)
+                listed[heading].append((f"{first:%H:%M}", f"{second:%H:%M}", *values))
+    return listed
+
+
+@pytest.mark.parametrize(
+    ("day", "zone", "first", "last"),
+    [
+        (date(2026, 12, 25), "Europe/Istanbul", 7, 17),
+        (date(2026, 6, 21), "Europe/Istanbul", 5, 20),
+        (date(2026, 3, 29), "Europe/Berlin", 5, 18),
+        (date(2026, 10, 25), "Europe/Berlin", 5, 15),
+    ],
+    ids=["winter", "summer", "23 hours", "25 hours"],
+)
+def test_the_file_lists_only_the_daylight_hours_of_tomorrow(
+    day: date, zone: str, first: int, last: int
+) -> None:
+    hours = tomorrow_file(day, solar_day(day, zone), zone=zone)["Hourly values"]
+    assert hours == [(f"{hour:02}:00", f"{hour + 1:02}:00", 1.5) for hour in range(first, last + 1)]
+
+
+def test_a_daylight_hour_without_a_forecast_stays_in_the_file_and_is_empty() -> None:
+    day = date(2026, 12, 25)
+    hours = tomorrow_file(day, solar_day(day, without_forecast=("12:00",)))["Hourly values"]
+    assert len(hours) == 11
+    assert [begin for begin, _, energy in hours if energy is None] == ["12:00"]
+
+
+def test_a_stopped_daylight_hour_stays_in_the_file_as_zero() -> None:
+    day = date(2026, 12, 25)
+    hours = tomorrow_file(day, solar_day(day), solar_day(day, energy=0))["Hourly values"]
+    assert len(hours) == 11
+    assert {(stopped, without) for *_, stopped, without in hours} == {(0, 1.5)}
+
+
+def test_the_file_lists_only_the_daylight_quarters_of_a_quarter_hour_plant() -> None:
+    day = date(2026, 12, 25)
+    listed = tomorrow_file(day, solar_day(day, minutes=15, energy=0.25))
+    minutes = range(7 * 60 + 45, 17 * 60 + 31, 15)
+    edges = [f"{minute // 60:02}:{minute % 60:02}" for minute in minutes]
+    assert listed["15-minute values"] == [(*pair, 0.25) for pair in pairwise(edges)]
+    hours = listed["Hourly values"]
+    assert (hours[0], hours[-1]) == (("07:00", "08:00", 0.25), ("17:00", "18:00", 0.5))
+
+
+def test_a_quarter_outside_the_daylight_is_not_listed_even_with_energy() -> None:
+    day = date(2026, 12, 25)
+    normal = solar_day(day, minutes=15, energy=0.25)
+    dark = cast(list[dict[str, object]], normal["intervals"])[30]
+    dark["energy_mwh"] = 0.01
+    listed = tomorrow_file(day, normal)
+    assert listed["15-minute values"][0] == ("07:45", "08:00", 0.25)
+    assert listed["Hourly values"][0] == ("07:00", "08:00", 0.26)
+
+
+def test_a_day_without_a_forecast_or_daylight_lists_no_zeros() -> None:
+    day = date(2026, 12, 25)
+    dark = solar_day(day, energy=0)
+    cast(dict[str, object], dark["daylight"])["windows"] = []
+    assert tomorrow_file(day, dark)["Hourly values"] == []
+    assert "attachment_base64" not in rendered(context(None))
 
 
 def test_the_only_link_opens_the_plants_forecast_for_tomorrow() -> None:

@@ -34,6 +34,7 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.trash import RETENTION, purge_expired, trash_region
+from pyracast.update_clock import window_checks
 from tests.support.method_issues import fake_version, pending_slot
 from tests.support.openmeteo import payload
 from tests.support.weather_accounts import confirm_point_fix, deny_access, refused, seed_calls
@@ -211,7 +212,7 @@ def _blocked(
 def test_buyers_share_one_transmission_and_issue_within_budget(
     weather: WeatherScenario, race: str
 ) -> None:
-    at = RUN + 9 * HOUR + 1500 * SECOND if race == "history" else SLOT + 900 * SECOND
+    at = RUN + 9 * HOUR + 1500 * SECOND if race == "history" else window_checks(SLOT)[-1]
     a = _site(weather, GATE, at=SLOT - DAY)
     weather.clock.now = at
     if race == "repair":

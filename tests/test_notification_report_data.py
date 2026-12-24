@@ -251,7 +251,7 @@ def empty(values: list[Any]) -> bool:
     return all(value is None for value in values)
 
 
-def test_the_sent_workbook_lists_all_of_tomorrow_and_todays_daylight_under_the_totals(
+def test_the_sent_workbook_lists_the_daylight_of_both_days_under_the_totals(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     system, _, delivery, facts = method_email
@@ -292,14 +292,8 @@ def test_the_sent_workbook_lists_all_of_tomorrow_and_todays_daylight_under_the_t
         sunrise = datetime.combine(day, time(9))
         sunset = datetime.combine(day, time(11))
         assert rows == sorted(rows)
-        if day == tomorrow:
-            assert len(rows) == 24
-            assert all(value == 0 for start, _, value in rows if not sunrise <= start < sunset)
-            continue
-        for start, end, _ in rows:
-            assert start < end
-            assert start < sunset
-            assert end > sunrise
+        assert [start for start, *_ in rows] == [sunrise, sunrise + timedelta(hours=1)]
+        assert rows[-1][1] == sunset
 
 
 def test_mail_composition_falls_back_from_15_to_60_and_freezes_interval(

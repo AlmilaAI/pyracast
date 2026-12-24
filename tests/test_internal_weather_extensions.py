@@ -14,7 +14,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
-from pyracast.method_forecasts.background_admission import BackgroundKind
+from pyracast.method_forecasts.background_admission import BackgroundKind, Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.management.commands.inventory_earlier_weather import inventory
 from pyracast.method_forecasts.operator import store_facts
@@ -219,7 +219,7 @@ def test_ready_earlier_weather_keeps_internal_imports_out_of_the_candidate_list(
         plant.pk,
         SimpleUploadedFile("meter.csv", b"Start,End,MW\n2026-11-01 12:00,2026-11-01 13:00,10\n"),
     )
-    (candidate,) = ranked_background_candidates(AS_OF)
+    (candidate,) = ranked_background_candidates(AS_OF, Resource.COMPUTATION)
     assert (candidate.kind, candidate.job_id) == (BackgroundKind.PRODUCTION_IMPORT, job.pk)
 
     store_facts(
@@ -231,7 +231,7 @@ def test_ready_earlier_weather_keeps_internal_imports_out_of_the_candidate_list(
         expected_revision=0,
         region_revision=ordinary.region.revision,
     )
-    (extension,) = ranked_background_candidates(AS_OF)
+    (extension,) = ranked_background_candidates(AS_OF, Resource.WEATHER)
     assert (extension.kind, extension.job_id, extension.extension) == (
         BackgroundKind.WEATHER,
         feed.pk,

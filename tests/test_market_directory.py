@@ -1359,6 +1359,7 @@ def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) 
     from pyracast.background.clock import Clock
     from pyracast.metering.market_priority import METER
     from pyracast.metering.models import MeterRequirement
+    from pyracast.method_forecasts.background_admission import Resource
     from pyracast.method_forecasts.background_candidates import (
         ranked_background_candidates,
         reserve_background_candidate,
@@ -1368,7 +1369,7 @@ def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) 
     market.patch.setattr(Clock, "elapsed", lambda _: 0.0)
     system, plant = market.site("history")
     linked = attach(market.patch, plant, system.admin, NOW)
-    candidate = next(ranked_background_candidates(NOW))
+    candidate = next(ranked_background_candidates(NOW, Resource.MARKET))
     req = MeterRequirement.objects.get(pk=candidate.job_id, background=True)
     assert EpiasCollectionJob.objects.filter(
         requirement=req, connection=linked, background=True

@@ -11,7 +11,7 @@ from tests.support.weather_loads import weather as weather
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_import_runs_first_without_changing_the_weather_feed(
+def test_import_runs_beside_the_weather_feed_without_changing_it(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.plants.models import ProductionImportJob
@@ -27,8 +27,9 @@ def test_import_runs_first_without_changing_the_weather_feed(
     response = client.post(url, {"file": SimpleUploadedFile("meter.csv", payload)})
     assert response.status_code == 201
     job = ProductionImportJob.objects.get()
-    (message,) = weather.publish()
-    assert (message.actor_name, tuple(message.args)) == ("import_production_history", (job.pk,))
+    feed, message = weather.publish()
+    assert (feed.actor_name, feed.args) == ("deliver_weather_feed", (opened.pk,))
+    assert (message.actor_name, message.args) == ("import_production_history", (job.pk,))
     weather.actors[message.actor_name](job.pk)
     assert (
         client.post(

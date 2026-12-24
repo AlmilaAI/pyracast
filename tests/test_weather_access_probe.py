@@ -37,6 +37,7 @@ from pyracast.orchestration.kinds import WEATHER_ACCESS
 from tests.support.api import verified_admin
 from tests.support.late_morning import reminder
 from tests.support.morning import (
+    CATCH_UP,
     GATE_ICON,
     HOUR,
     ICON,
@@ -57,9 +58,10 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("paid_road_only"),
 ]
-LAST_CHECK = REFERENCE + 45 * MINUTE
-MAIL = REFERENCE + 50 * MINUTE
-MARKS = [LAST_CHECK - 15 * MINUTE, LAST_CHECK - 5 * MINUTE]
+FIRST_LATE_CHECK = CATCH_UP[0]
+MAIL = REFERENCE + 20 * MINUTE
+BEFORE_THE_MAIL = [WINDOW[-1] - 15 * MINUTE, WINDOW[-1] - 5 * MINUTE]
+AFTER_THE_MAIL = [FIRST_LATE_CHECK - 15 * MINUTE, FIRST_LATE_CHECK - 5 * MINUTE]
 QUOTA = {"error": True, "reason": "Your API key is over quota."}
 
 type Answer = Callable[[httpx.Request], httpx.Response]
@@ -116,8 +118,8 @@ def _icon_run_mailed(at: datetime) -> str:
     return str(issue.inputs["target_runs"][ICON]["initialised_at"])
 
 
-def _morning_until_the_mail(morning: Morning) -> None:
-    for at in (REFERENCE + MINUTE, *WINDOW[1:], *MARKS, LAST_CHECK, MAIL):
+def _morning_until_the_first_late_check(morning: Morning) -> None:
+    for at in (REFERENCE + MINUTE, *WINDOW[1:], *AFTER_THE_MAIL, FIRST_LATE_CHECK):
         morning.cycle(at + TICK)
 
 
@@ -129,30 +131,45 @@ def _morning_until_the_mail(morning: Morning) -> None:
         (403, "unknown_denial"),
     ],
 )
-def test_an_access_repaired_before_the_last_check_reaches_the_morning_mail(
+def test_an_access_repaired_after_the_mail_brings_the_run_at_the_first_late_check(
     morning: Morning, status: int, kind: str
 ) -> None:
     morning.access_probes = True
     _refuse_morning(morning, status)
     assert _open() == [kind]
-    repaired = MARKS[0] + 2 * MINUTE
+    repaired = AFTER_THE_MAIL[0] + 2 * MINUTE
     morning.transport(
         lambda request: weather(request) if morning.now >= repaired else key_refusal(status)
     )
 
-    _morning_until_the_mail(morning)
+    _morning_until_the_first_late_check(morning)
 
-    first, *marks = _sent_at()
-    assert (first, marks) == (REFERENCE + MINUTE + TICK, [mark + TICK for mark in MARKS])
+    asked = (REFERENCE + MINUTE, BEFORE_THE_MAIL[1], *AFTER_THE_MAIL)
+    assert _sent_at() == [at + TICK for at in asked]
     accepted = _probes()[-1]
     closed = WeatherIncident.objects.get()
     assert (closed.status, closed.resolution_evidence_kind) == ("resolved", "request_accepted")
     assert closed.resolution_reference == str(accepted.token)
     assert closed.resolution_evidence_at == accepted.settled_at
-    assert _icon_run_mailed(MAIL + TICK) == GATE_ICON.isoformat()
+    assert _icon_run_mailed(FIRST_LATE_CHECK + TICK) == GATE_ICON.isoformat()
     assert {probe.usage_class for probe in _probes()} == {Usage.MORNING}
     usage = WeatherUsage.objects.get(usage_class=Usage.MORNING, utc_date=REFERENCE.date())
     assert usage.calls == len(morning.received) + 1
+
+
+def test_an_access_repaired_before_the_morning_reaches_the_daily_mail(morning: Morning) -> None:
+    morning.access_probes = True
+    morning.hold_previous()
+    morning_version(morning)
+    refuse_account(REFERENCE - 2 * HOUR)
+    morning.transport()
+
+    for at in (BEFORE_THE_MAIL[0], *WINDOW, MAIL):
+        morning.cycle(at + TICK)
+
+    assert _sent_at() == [BEFORE_THE_MAIL[0] + TICK]
+    assert _open() == []
+    assert _icon_run_mailed(MAIL + TICK) == GATE_ICON.isoformat()
 
 
 def test_a_lasting_refusal_leaves_the_mail_on_held_weather_and_the_alarm_standing(
@@ -162,16 +179,16 @@ def test_a_lasting_refusal_leaves_the_mail_on_held_weather_and_the_alarm_standin
     _refuse_morning(morning)
     held = HostedRun.objects.count()
 
-    _morning_until_the_mail(morning)
+    _morning_until_the_first_late_check(morning)
 
-    assert len(morning.received) == 1 + len(_probes()) == 4
+    assert len(morning.received) == 1 + len(_probes()) == 5
     assert HostedRun.objects.count() == held
-    assert _icon_run_mailed(MAIL + TICK) < GATE_ICON.isoformat()
-    assert delivery_health(MAIL + TICK).alarms["weather_history_stopped"] == 1
+    assert _icon_run_mailed(MAIL) < GATE_ICON.isoformat()
+    assert delivery_health(FIRST_LATE_CHECK + TICK).alarms["weather_history_stopped"] == 1
 
 
 @pytest.mark.parametrize("opened_by", ["morning", "satellite"])
-def test_a_lasting_refusal_is_asked_once_an_hour_and_twice_before_the_last_check(
+def test_a_lasting_refusal_is_asked_once_an_hour_and_twice_before_each_deciding_check(
     morning: Morning, opened_by: str
 ) -> None:
     if opened_by == "morning":
@@ -184,9 +201,9 @@ def test_a_lasting_refusal_is_asked_once_an_hour_and_twice_before_the_last_check
     for turn in range(1, 25 * 12):
         _probe(morning, REFERENCE + 5 * turn * MINUTE)
 
-    hourly = [MARKS[-1] + n * HOUR for n in range(1, 24)]
-    next_morning = [mark + 24 * HOUR for mark in MARKS]
-    assert _sent_at() == [REFERENCE + 5 * MINUTE, *MARKS, *hourly, *next_morning]
+    hourly = [AFTER_THE_MAIL[-1] + n * HOUR for n in range(1, 24)]
+    next_morning = [mark + 24 * HOUR for mark in (*BEFORE_THE_MAIL, *AFTER_THE_MAIL)]
+    assert _sent_at() == [BEFORE_THE_MAIL[1], *AFTER_THE_MAIL, *hourly, *next_morning]
     assert len(morning.received) == len(_probes())
     assert _open() == ["unknown_denial"]
 

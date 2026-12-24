@@ -791,17 +791,16 @@ def test_reconcile_skips_unchanged_held_history_until_inputs_or_publication_chan
     assert loads.values_list("next_work_at", flat=True).get() == deadline
 
 
-def test_recent_weather_and_initial_production_alternate_between_equally_ranked_plants(
+def test_weather_and_the_oldest_waiting_market_history_run_side_by_side(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, settings: LazySettings
 ) -> None:
     system, weather_plant = tracking_site(monkeypatch)
-    producer = sibling_plant(system)
     linked = meter(system, weather_plant, settlement=True)
     seed_weather_scope(linked, NOW)
     same_plant = production_job(
         linked, NOW, day=NOW.date() - 100 * DAY, available_at=NOW + 10 * STEP
     )
-    other_link = meter(system, producer)
+    other_link = meter(system, sibling_plant(system))
     second = production_job(other_link, NOW, available_at=NOW - STEP)
     fourth = production_job(other_link, NOW, day=NOW.date() - 2 * DAY)
     take_phase(cycle, "reconcile")
@@ -814,47 +813,18 @@ def test_recent_weather_and_initial_production_alternate_between_equally_ranked_
     )
     monkeypatch.setattr(production_jobs, "get_epias_client", FixtureClient)
     weather = (WEATHER_ACTOR, weather_id)
-    Plant.objects.filter(pk=weather_plant.pk).update(last_background_served_at=NOW - 2 * STEP)
-    Plant.objects.filter(pk=producer.pk).update(last_background_served_at=NOW - 3 * STEP)
 
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("retrospective") == [weather]
-    assert cycle.messages("epias") == []
-    assert loads.values_list("last_served_at", flat=True).get(pk=weather_id) is None
-    cycle.deliver(*weather)
-
-    cycle.now += STEP
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, second.pk)]
-    cycle.deliver(PRODUCTION_ACTOR, second.pk)
-    served = dict(Plant.objects.values_list("pk", "last_background_served_at"))
-    assert served[weather_plant.pk] == NOW - 2 * STEP
-    weather_served = loads.values_list("last_served_at", flat=True).get(pk=weather_id)
-    producer_served = served[producer.pk]
-    assert weather_served is not None
-    assert producer_served == NOW - 3 * STEP
-    served_feed = MeterCollection.objects.get(pk=second.period.collection_id).last_served_at
-    assert served_feed
-    assert NOW <= weather_served < served_feed
-
-    cycle.now += 2 * STEP
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("retrospective") == [weather, weather]
-    cycle.deliver(*weather)
-    assert len(starts) == 2
-    served_again = dict(Plant.objects.values_list("pk", "last_background_served_at"))
-    weather_served_again, producer_served_again = (
-        loads.values_list("last_served_at", flat=True).get(pk=weather_id),
-        served_again[producer.pk],
-    )
-    assert weather_served_again is not None
-    assert producer_served_again == producer_served == NOW - 3 * STEP
-    assert weather_served_again > served_feed
-
-    cycle.now += STEP
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, second.pk), (PRODUCTION_ACTOR, fourth.pk)]
-    cycle.deliver(PRODUCTION_ACTOR, fourth.pk)
+    for calls, history in enumerate((second, fourth), start=1):
+        assert take_phase(cycle, "background") == PhaseOutcome(published=2)
+        assert cycle.messages("retrospective") == [weather] * calls
+        assert cycle.messages("epias")[-1] == (PRODUCTION_ACTOR, history.pk)
+        assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+        cycle.deliver(*weather)
+        cycle.deliver(PRODUCTION_ACTOR, history.pk)
+        assert len(starts) == calls
+        assert loads.values_list("last_served_at", flat=True).get(pk=weather_id)
+        assert MeterCollection.objects.get(pk=history.period.collection_id).last_served_at
+        cycle.now += 3 * STEP
     same_plant.refresh_from_db()
     assert (same_plant.status, same_plant.attempts) == ("pending", 0)
 
@@ -879,7 +849,7 @@ def test_initial_production_prefers_the_earlier_feed_even_with_a_current_paid_is
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, preferred.pk)]
 
 
-def test_recent_weather_precedes_older_weather_and_older_weather_precedes_past_days(
+def test_recent_weather_precedes_older_weather_and_a_past_day_runs_beside_both(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, settings: LazySettings
 ) -> None:
     system, older = tracking_site(monkeypatch)
@@ -895,16 +865,8 @@ def test_recent_weather_precedes_older_weather_and_older_weather_precedes_past_d
     new_id = queued_for_plant(loads, newer)
     loads.filter(pk=old_id).update(next_work_tier=1, recent_entry_complete_at=NOW)
     recorded_access(monkeypatch, settings)
-    starts = weather_transport(monkeypatch, lambda _: httpx.Response(501))
 
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("retrospective") == [(WEATHER_ACTOR, new_id)]
-    cycle.deliver(WEATHER_ACTOR, new_id)
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("retrospective")[-1] == (WEATHER_ACTOR, old_id)
-    cycle.deliver(WEATHER_ACTOR, old_id)
-    assert len(starts) == 2
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert take_phase(cycle, "background") == PhaseOutcome(published=3)
     assert cycle.messages("retrospective") == [
         (WEATHER_ACTOR, new_id),
         (WEATHER_ACTOR, old_id),
@@ -926,7 +888,7 @@ def test_recent_weather_precedes_older_weather_and_older_weather_precedes_past_d
         "paused",
     ],
 )
-def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
+def test_weather_runs_beside_first_kgup_work_whatever_its_state(
     monkeypatch: pytest.MonkeyPatch,
     cycle: DispatchCycle,
     settings: LazySettings,
@@ -980,9 +942,8 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
             pk=1, defaults={"provider_pause_until": discovery.provider_pause_until}
         )
     recorded_access(monkeypatch, settings)
-    publishes = market_work in {"future", "paused", "mapped_discovery_with_backfill"}
-    assert take_phase(cycle, "background") == PhaseOutcome(published=int(publishes))
-    assert cycle.messages("retrospective") == ([(WEATHER_ACTOR, weather_id)] if publishes else [])
+    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert cycle.messages("retrospective") == [(WEATHER_ACTOR, weather_id)]
     assert cycle.messages("epias") == []
     if market_work == "discovery":
         discovery.refresh_from_db()
@@ -1025,6 +986,7 @@ def test_a_market_refusal_leaves_the_background_slot_open_for_other_work(
     system, work_plant = tracking_site(monkeypatch)
     producer = other_tracking_plant(system)
     past = past_day(system, work_plant, monkeypatch)
+    expected = [(PAST_DAY_ACTOR, past.pk)]
     if with_weather:
         recorded_access(monkeypatch, settings)
         projection_job(
@@ -1033,17 +995,17 @@ def test_a_market_refusal_leaves_the_background_slot_open_for_other_work(
         take_phase(cycle, "reconcile")
         loads = weather_rows()
         assert loads is not None
-        expected = WEATHER_ACTOR, queued_for_plant(loads, work_plant)
-    else:
-        expected = PAST_DAY_ACTOR, past.pk
+        feeds = loads.order_by("pk").values_list("pk", flat=True)
+        assert queued_for_plant(loads, work_plant) in feeds
+        expected = [*((WEATHER_ACTOR, feed) for feed in feeds), *expected]
     job = production_job(meter(system, producer), NOW)
     deadline = NOW + timedelta(minutes=15)
     account, _ = MarketAccount.objects.update_or_create(pk=1, defaults={refusal: deadline})
     before = MarketAccount.objects.values().get(pk=account.pk)
 
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert take_phase(cycle, "background") == PhaseOutcome(published=len(expected))
     assert cycle.messages("epias") == []
-    assert cycle.messages("retrospective") == [expected]
+    assert cycle.messages("retrospective") == expected
     job.refresh_from_db()
     assert (job.attempts, job.dispatched_at) == (0, None)
     assert MarketAccount.objects.values().get(pk=account.pk) == before
@@ -1072,7 +1034,7 @@ def test_background_publication_rechecks_the_selected_unit_and_the_current_windo
     cycle: DispatchCycle, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     from pyracast.method_forecasts import background_candidates
-    from pyracast.method_forecasts.background_admission import quiet
+    from pyracast.method_forecasts.background_admission import may_start
 
     system, plant = tracking_site(monkeypatch)
     unit = past_day(system, plant, monkeypatch)
@@ -1092,12 +1054,12 @@ def test_background_publication_rechecks_the_selected_unit_and_the_current_windo
         )
     else:
 
-        def morning_after_check(now: datetime, **shared: Any) -> bool:
-            allowed = quiet(now, **shared)
+        def morning_after_check(now: datetime, *args: Any, **shared: Any) -> bool:
+            allowed = may_start(now, *args, **shared)
             cycle.now = cycle.now.replace(hour=5, minute=30, second=0) + DAY
             return allowed
 
-        monkeypatch.setattr(background_candidates, "quiet", morning_after_check)
+        monkeypatch.setattr(background_candidates, "may_start", morning_after_check)
     assert take_phase(cycle, "background") == PhaseOutcome(published=0)
     assert cycle.messages("retrospective") == []
     unit.refresh_from_db()

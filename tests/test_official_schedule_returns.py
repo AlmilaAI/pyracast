@@ -61,6 +61,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 HOUR = timedelta(hours=1)
 JITTER = timedelta(seconds=30)
+# Past plans wait until the morning forecasts are out.
+AFTER_THE_MORNING = time(9, 11)
 REFUSAL = EpiasError("epias_request_failed", retryable=False, http_status=400)
 UNAVAILABLE = EpiasError("epias_request_failed", http_status=503)
 
@@ -219,7 +221,8 @@ def test_a_returned_daily_job_spends_one_attempt_even_if_its_window_closes(
     _returns_at(job, 1, NOW + HOUR)
 
     provider.error = UNAVAILABLE
-    current = deadline if window_closed else job.available_at
+    after_the_window = datetime.combine(day + DAY, AFTER_THE_MORNING, TIMEZONE)
+    current = after_the_window if window_closed else job.available_at
     assert not _run(job, current)
     _returns_at(job, 2, current + 6 * HOUR)
     assert job.retry_until == (None if window_closed else deadline)
@@ -280,7 +283,9 @@ def test_revoking_an_override_resumes_the_same_publication_return(
         EpiasJobError.UNPUBLISHED_DATA,
     )
 
-    cutoff = datetime.combine(day + 3 * DAY, time(9), TIMEZONE)
+    assert not _run(job, datetime.combine(day + 3 * DAY, time(9), TIMEZONE))
+    assert job.status == EpiasJobStatus.PENDING
+    cutoff = datetime.combine(day + 3 * DAY, AFTER_THE_MORNING, TIMEZONE)
     assert not _run(job, cutoff)
     assert (job.status, job.automatic_returns, job.last_error) == (
         EpiasJobStatus.AWAITING_PUBLICATION,
@@ -331,7 +336,7 @@ def test_a_due_return_observes_its_cutoff_at_claim(
     job = _job(mapping, day, attempts=2)
     if expired != "history":
         provider.available_hours = 0
-        cutoff = datetime.combine(day + 3 * DAY, time(9), TIMEZONE)
+        cutoff = datetime.combine(day + 3 * DAY, AFTER_THE_MORNING, TIMEZONE)
         status, reason = EpiasJobStatus.AWAITING_PUBLICATION, EpiasJobError.UNPUBLISHED_DATA
     else:
         provider.error = REFUSAL

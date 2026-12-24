@@ -51,7 +51,7 @@ from tests.support.notifications import LOCAL_MAIL, member_set
 pytestmark = pytest.mark.django_db(transaction=True)
 
 SHORT, LONG, USUAL = "open-blend-v5", "open-blend-v5-shared", "open-blend-v4"
-SEND = datetime(2026, 12, 10, 6, 30, tzinfo=UTC)
+SEND = datetime(2026, 12, 10, 6, 0, tzinfo=UTC)
 type Site = tuple[User, User, Plant]
 type Seed = Callable[..., Site]
 

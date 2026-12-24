@@ -9,7 +9,7 @@ from .eligibility import revision_can_notify
 from .models import NotificationDelivery, PreparedMessageFormat, ReminderSchedule
 from .models import NotificationDeliveryStatus as Status
 from .reminder_slot import published_days, regular_deliveries, slot_days, upcoming_slot_issues
-from .send_window import regular_slot
+from .send_window import regular_slot, slot_closed
 
 DAY = timedelta(days=1)
 _DEFINITELY_UNSENT = Q(status__in=(Status.PENDING, Status.RETRY)) | Q(
@@ -53,12 +53,13 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
         for day in (row.target_date - DAY, row.target_date):
             slot = regular_slot(day, region.timezone)
             if (
-                slot <= now
+                slot_closed(slot, region.timezone, now)
                 or slot < max(region.approved_at, schedule.effective_from)
                 or regular_deliveries(schedule, [slot], now)
             ):
                 continue
-            upcoming = upcoming_slot_issues(row.plant_id, day, slot, now).get(row.target_date)
+            carried = upcoming_slot_issues(row.plant_id, day, max(slot, now), now)
+            upcoming = carried.get(row.target_date)
             if upcoming and upcoming.issue.pk == row.recorded_issue_id:
                 return True
     return False

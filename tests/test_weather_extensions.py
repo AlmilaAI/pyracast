@@ -26,6 +26,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.operator import store_facts
@@ -295,12 +296,12 @@ def test_extension_yields_globally_through_dispatch_claim_reserve_and_arming_and
         _facts(weather, plant, FIRST - 5 * DAY)
     _verified(weather)
     weather.reconcile()
-    candidate = next(ranked_background_candidates(AS_OF))
+    candidate = next(ranked_background_candidates(AS_OF, Resource.WEATHER))
     assert candidate.tier == 3
     assert candidate.extension
     weather.slice(a.pk)
     assert len(weather.requests) == 20
-    assert next(ranked_background_candidates(weather.clock.now)).job_id == b.pk
+    assert next(ranked_background_candidates(weather.clock.now, Resource.WEATHER)).job_id == b.pk
     _repair(a, WeatherKey(MIDNIGHT_MODELS[0], midnight(TODAY - 10 * DAY)))
     weather.deliver(b.pk)
     assert len(weather.requests) == 20
@@ -1175,7 +1176,7 @@ def test_new_ordinary_repair_preempts_discovery_dispatch_and_reservation(
     assert not history_rows("WeatherExtensionSpan").exists()
     HostedRunRecheck.objects.update(due_at=AS_OF + HOUR)
     weather.reconcile()
-    candidate = next(ranked_background_candidates(AS_OF))
+    candidate = next(ranked_background_candidates(AS_OF, Resource.WEATHER))
     assert candidate.extension
     HostedRunRecheck.objects.update(due_at=AS_OF)
     with transaction.atomic():
@@ -1809,7 +1810,7 @@ def test_unpaired_earlier_weather_and_a_neighbor_change_no_issued_or_future_fore
     morning.hold_previous()
     fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK)
-    when = REFERENCE + 50 * MINUTE
+    when = REFERENCE + 20 * MINUTE
     morning.cycle(when)
     delivery = NotificationDelivery.objects.get(schedule__region=a.region, scheduled_for=when)
     assert process_notification(delivery.pk, when)

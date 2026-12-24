@@ -26,6 +26,7 @@ from pyracast.metering.requirements import seed_collection
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import day_ahead_slot, start_retrospective
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.api import OFFICIAL_PLAN_READ
@@ -73,6 +74,7 @@ from tests.support.retrospective import (
     TIMES,
     held_issue,
 )
+from tests.support.trash_operations import sibling_plant
 from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -129,6 +131,15 @@ def test_days_wait_for_the_whole_weather_history(site: Morning) -> None:
     WeatherFeed.objects.update(
         entry_complete_at=NOW, recent_entry_complete_at=NOW, entry_remaining_items=0
     )
+    assert planned_days(site) == QUALIFYING
+
+
+def test_days_are_planned_while_another_plant_waits_for_the_market(site: Morning) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    connect(sibling_plant(site.system), site.system.admin)
+    MeterRequirement.objects.update(background=False, available_at=site.now)
+    assert live_priority(site.now)
     assert planned_days(site) == QUALIFYING
 
 

@@ -48,8 +48,8 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
     assert delivery.prepared_message is not None
     for body in (message.body, delivery.prepared_message["html"]):
         assert data_label not in body
-        assert "09:22" not in body
-        assert "08:23" not in body
+        assert "08:52" not in body
+        assert "07:53" not in body
         if updates != "today-only":
             expected_stale = (
                 "The forecast could not be updated."
@@ -57,9 +57,9 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
                 else "Tahmin güncellenemedi."
             )
             assert expected_stale in body
-            assert "09:20" in body
+            assert "08:50" in body
         else:
-            assert "08:20" not in body
+            assert "07:50" not in body
         tomorrow = body.index(tomorrow_label)
         today = body.index(today_label, tomorrow)
         assert tomorrow < today

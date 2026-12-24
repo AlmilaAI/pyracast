@@ -8,10 +8,10 @@ from django.core import mail
 
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.send_window import REGULAR_WAIT
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
+    GATE_ICON,
     ICON,
     MINUTE,
     REFERENCE,
@@ -27,9 +27,7 @@ from tests.support.morning import (
 from tests.support.morning import morning as morning
 from tests.support.weather_loads import verified_absence
 
-SEND = REFERENCE + 50 * MINUTE
-LATEST = SEND + REGULAR_WAIT
-LATER = CATCH_UP[7]
+SEND = REFERENCE + 20 * MINUTE
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
@@ -60,24 +58,28 @@ def assert_current(delivery: NotificationDelivery, label: datetime) -> None:
     assert "The forecast could not be updated." not in delivery.prepared_message["body"]
 
 
-def test_the_email_uses_the_check_five_minutes_before_it(morning: Morning) -> None:
+def test_the_email_uses_the_last_check_before_it(morning: Morning) -> None:
     morning.hold_previous()
     morning_version(morning)
-    morning.transport(arrival(morning, REFERENCE + 40 * MINUTE))
-    for check in (*WINDOW, CATCH_UP[0]):
+    morning.transport(arrival(morning, WINDOW[-1]))
+    for check in WINDOW:
         morning.cycle(check + TICK)
     morning.cycle(SEND)
-    assert_current(send(morning, SEND), CATCH_UP[0])
+    delivery = send(morning, SEND)
+    assert_current(delivery, REFERENCE)
+    assert delivery.method_issue is not None
+    icon = delivery.method_issue.inputs["target_runs"][ICON]
+    assert icon["initialised_at"] == GATE_ICON.isoformat()
     assert len(mail.outbox) == 1
 
 
 def test_a_later_check_keeps_the_sent_email(morning: Morning) -> None:
     morning.hold_previous()
     morning_version(morning)
-    morning.transport(arrival(morning, LATER))
-    for check in (*WINDOW, *CATCH_UP[:6]):
+    morning.transport(arrival(morning, CATCH_UP[0]))
+    for check in WINDOW:
         morning.cycle(check + TICK)
-    morning.cycle(LATEST)
+    morning.cycle(SEND)
     first = send(morning, SEND)
     assert_current(first, REFERENCE)
     assert first.method_issue is not None
@@ -90,8 +92,8 @@ def test_a_later_check_keeps_the_sent_email(morning: Morning) -> None:
     )
     assert len(mail.outbox) == 1
 
-    morning.cycle(LATER + TICK)
-    checks = morning.rows().filter(slot_at=LATER)
+    morning.cycle(CATCH_UP[0] + TICK)
+    checks = morning.rows().filter(slot_at=CATCH_UP[0])
     assert list(checks.values_list("target_date", "reference_at")) == [
         (day, REFERENCE) for day in (TODAY, TOMORROW, AFTER)
     ]
@@ -105,7 +107,7 @@ def test_service_outage_keeps_tomorrows_held_forecast_current(morning: Morning) 
     morning_version(morning)
     morning.hold_previous()
     morning.transport(lambda _: httpx.Response(503))
-    for check in (*WINDOW, *CATCH_UP[:6]):
+    for check in WINDOW:
         morning.cycle(check + TICK)
-    morning.cycle(LATEST)
+    morning.cycle(SEND)
     assert_current(send(morning, SEND), REFERENCE)

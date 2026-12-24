@@ -80,13 +80,13 @@ def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlot
 
 
 def refusal_cleared(slot: datetime, now: datetime) -> bool:
-    """Whether the last check ahead of the mail can still ask for the newest weather."""
+    """Whether the first check after the window can still ask for the newest weather."""
     return now < catch_up_checks(slot)[0] and not denied_everywhere(Mode.PAID)
 
 
 @transaction.atomic
 def reopen_refused_morning(now: datetime) -> None:
-    """A refusal cleared before the last check ahead of the mail sends the morning back to it."""
+    """A refusal cleared before the first check after the window sends the morning back to it."""
     reference = morning_of(now)
     if not refusal_cleared(reference, now):
         return

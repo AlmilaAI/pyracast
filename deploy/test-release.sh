@@ -237,7 +237,7 @@ case "$*" in
     ;;
 esac
 # The candidate's writers commit once its full stack starts.
-if [[ $1 == compose && " $* " == *' up '* && ${!#} == 180 && $(realpath -m "$file") == "$NEW_RELEASE/deploy/compose.yaml" ]]; then
+if [[ $1 == compose && " $* " == *' up '* && ${!#} =~ ^(180|background=0)$ && $(realpath -m "$file") == "$NEW_RELEASE/deploy/compose.yaml" ]]; then
   ups=$(( $(cat /candidate-ups 2>/dev/null || echo 0) + 1 ))
   echo "$ups" >/candidate-ups
   echo "written-by-candidate-$RUN-$ups" >>/database.rows
@@ -269,8 +269,13 @@ case "$MODE:$*" in
   metadata:*169.254.169.254*) exit 55 ;;
   check-secrets:*' run --rm --no-deps migrate pyracast check_secrets') exit 56 ;;
   resume-failed:*'current/deploy/compose.yaml up -d --wait --wait-timeout 180') exit 57 ;;
-  drain:*'current/deploy/compose.yaml stop -t 660 worker notifications') exit 47 ;;
-  stop-failed:*' stop -t 660 worker notifications') exit 47 ;;
+  drain:*' stop -t 660 worker background notifications')
+    if [[ ! -e /drain-refused ]]; then
+      touch /drain-refused
+      exit 47
+    fi
+    ;;
+  stop-failed:*' stop -t 660 worker background notifications') exit 47 ;;
   deploy-check:*' run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING') exit 48 ;;
   plan:*' run --rm --no-deps migrate pyracast migrate --plan')
     echo 'CommandError: The migration ledger names Pyracast migrations that are not on disk' >&2
@@ -293,7 +298,7 @@ case "$MODE:$*" in
   killed-promoted-recovery-fails:*' up --detach --wait --wait-timeout 180 postgres rabbitmq') exit 1 ;;
   recovered:*' run --rm --no-deps migrate') if [[ $RUN == 1 ]]; then exit 43; fi ;;
   recovered:*'current/deploy/compose.yaml up -d --wait --wait-timeout 180') if [[ $RUN == 2 ]]; then exit 57; fi ;;
-  health:*'releases/'*' up -d --wait --wait-timeout 180') exit 44 ;;
+  health:*'releases/'*' up -d --wait --wait-timeout 180 --scale background=0') exit 44 ;;
   cancelled:*' run --rm --no-deps migrate')
     touch /migration-entered
     for _ in $(seq 1 300); do
@@ -307,7 +312,7 @@ case "$MODE:$*" in
     touch /migration-entered
     if [[ $RUN == 1 ]]; then kill -KILL "$PPID"; fi
     ;;
-  killed-recovery-cleanup:*' stop -t 660 worker notifications')
+  killed-recovery-cleanup:*' stop -t 660 worker background notifications')
     if [[ -e /recovering ]]; then
       stops=$(( $(cat /recovery-stops 2>/dev/null || echo 0) + 1 ))
       echo "$stops" >/recovery-stops
@@ -322,7 +327,7 @@ case "$*" in
     cp "$PREVIOUS_SECRETS/runtime.env" /resumed-with
     touch /app-running
     ;;
-  *' up -d --wait --wait-timeout 180') connects "$RELEASE_SECRETS"; touch /app-running ;;
+  *' up -d --wait --wait-timeout 180 --scale background=0') connects "$RELEASE_SECRETS"; touch /app-running ;;
   *' run --rm --no-deps api python -c import django'*) connects "$RELEASE_SECRETS" ;;
   *' config --format json') printf '{"services": {"postgres": {"image": "postgres@sha256:fixture"}}}\n' ;;
   *' config --format json --no-env-resolution')
@@ -343,7 +348,7 @@ case "$*" in
 esac
 if [[ $1 == compose && " $* " == *' up '* ]]; then
   case ${!#} in
-    rabbitmq|180|-d)
+    rabbitmq|180|background=0|-d)
       broker=$(sed -n 's/^RABBITMQ_IMAGE=//p' "$environment")
       printf '%s\n' "$broker" >/broker-image
       ;;
@@ -1028,7 +1033,7 @@ PY
       run_recovery
       [[ "$recovery_result" == 0 && -f /var/lib/pyracast/release-blocked ]]
       grep -q ' stop -t 660 dispatcher$' /calls
-      grep -q ' stop -t 660 worker notifications$' /calls
+      grep -q ' stop -t 660 worker background notifications$' /calls
       grep -q ' stop -t 100 api web$' /calls
       absent ' up '
       grep -Fq 'Release recovery: attempts_spent.' /recovery-run
@@ -1357,7 +1362,7 @@ PY
             if [[ $MODE =~ ^(health|tls|response)$ ]]; then
               session_names postgres/fixture-prerelease-1.dump unproven
               served=$(grep -n "^python3 $new_release/deploy/release_record.py /etc/pyracast/host.json serving$" /calls | cut -d: -f1)
-              started=$(grep -n "$new_release/deploy/compose.yaml up -d --wait --wait-timeout 180$" /calls | head -n 1 | cut -d: -f1)
+              started=$(grep -n "$new_release/deploy/compose.yaml up -d --wait --wait-timeout 180 --scale background=0$" /calls | head -n 1 | cut -d: -f1)
               [[ -n $served && -n $started && $served -lt $started ]]
             else
               session_names postgres/fixture-prerelease-1.dump quiet
@@ -1414,7 +1419,7 @@ PY
         esac
         grep -q "$new_release/deploy/compose.yaml up -d --no-deps --wait --wait-timeout 180 maintenance gateway$" /calls
         grep -q 'stop -t 660 dispatcher' /calls
-        grep -q 'stop -t 660 worker notifications' /calls
+        grep -q 'stop -t 660 worker background notifications' /calls
         grep -q 'stop -t 100 api web$' /calls
         absent 'stop .*gateway'
         if [[ $MODE == stop-failed ]]; then
@@ -1543,7 +1548,7 @@ PY
           /^systemctl reset-failed pyracast.service$/ { if (!enabled) exit 1; if (installed) finished=NR; else reset=NR }
           / up -d --no-recreate --wait --wait-timeout 180 postgres$/ { if (!verified || !reset) exit 1 }
           / stop -t 660 dispatcher$/ { if (!verified || !reset) exit 1; producer=NR }
-          / stop -t 660 worker notifications$/ { if (!producer) exit 1; workers=NR }
+          / stop -t 660 worker background notifications$/ { if (!producer) exit 1; workers=NR }
           / up -d --no-deps --wait --wait-timeout 180 maintenance gateway$/ { if (!workers) exit 1; edge=NR }
           / stop -t 100 api web$/ { if (!edge) exit 1; drained=NR }
           /169\.254\.169\.254/ { if (!verified) exit 1; guarded=NR }
@@ -1560,7 +1565,8 @@ PY
           / run --rm --no-deps migrate$/ { if (!broker) exit 1; migration=NR }
           / migrate pyracast migrate --check$/ { if (!migration) exit 1; checked=NR }
           /^curl / { if (!reconverged) exit 1; ready=NR }
-          /^systemctl enable --now / { if (!ready) exit 1; installed=NR }
+          / up -d --no-deps --wait --wait-timeout 180 background$/ { if (!ready) exit 1; background=NR }
+          /^systemctl enable --now / { if (!background) exit 1; installed=NR }
           /^systemctl start pyracast.service$/ { if (!installed || !finished) exit 1 }
           END { if (!reset || !postgres || !switched || !backup || !broker || !migration || !ready || !installed || !reconverged) exit 1 }
         ' /calls

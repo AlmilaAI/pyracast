@@ -77,8 +77,8 @@ from pyracast.notifications.send_window import (
     PREPARATION_GRACE,
     delivery_closed,
     is_late,
+    last_start,
     overdue,
-    wait_cutoff,
 )
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.notifications.update_assessment import (
@@ -576,8 +576,8 @@ def _retry_at(delivery: NotificationDelivery, now: datetime) -> datetime:
     retry_at = now + FORECAST_MAIL.delay(
         delivery.attempts, jitter_seconds=provider_retry.draw_jitter_seconds()
     )
-    last_start = wait_cutoff(delivery)
-    return min(retry_at, last_start) if now < last_start else retry_at
+    latest = last_start(delivery, now)
+    return min(retry_at, latest) if now < latest else retry_at
 
 
 def _defer_unprepared(delivery: NotificationDelivery, now: datetime) -> None:

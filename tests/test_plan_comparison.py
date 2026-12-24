@@ -28,6 +28,7 @@ from pyracast.epias import (
 )
 from pyracast.metering.models import (
     EpiasJobStatus,
+    MeterRequirement,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
@@ -193,6 +194,13 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
         actors[OFFICIAL_SCHEDULE.actor](job.pk)
         job.refresh_from_db()
         assert job.status == EpiasJobStatus.SUCCEEDED
+        if target == targets[0]:
+            # Past plans follow the past readings that are due.
+            assert not dispatch_metering().error
+            assert not OfficialScheduleJob.objects.filter(status=EpiasJobStatus.PENDING).exclude(
+                dispatched_at=None
+            )
+            MeterRequirement.objects.filter(background=True).update(available_at=NOW + HOUR)
     assert not OfficialScheduleJob.objects.filter(
         mapping=mapping, target_date=local_day(1)
     ).exists()

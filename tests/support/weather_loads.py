@@ -23,7 +23,7 @@ from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherPointS
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.plant_codes import propose_code
-from pyracast.method_forecasts import weather_history_reconcile
+from pyracast.method_forecasts import background_admission, weather_history_reconcile
 from pyracast.method_forecasts.weather_feeds import active_feeds, ensure_weather_feed, point_fields
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import open_client
@@ -345,7 +345,7 @@ class WeatherScenario:
         actor(identifier, monotonic=self.clock.monotonic, sleep=self.clock.sleep)
 
     def slice(self, identifier: int) -> None:
-        messages = self.publish()
+        messages = self.publish_weather()
         assert [(message.actor_name, tuple(message.args)) for message in messages] == [
             (WEATHER_ACTOR, (identifier,))
         ]
@@ -365,6 +365,10 @@ class WeatherScenario:
         )
         assert response.status_code == 200
         return response.content.decode()
+
+    def places(self, count: int) -> None:
+        """Points at work side by side; one keeps the order of the deliveries plain."""
+        self.monkeypatch.setattr(background_admission, "WEATHER_POINTS", count)
 
     def limits(self, load: int, month: int) -> None:
         assert (
@@ -429,6 +433,7 @@ def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable
     client, admin = verified_admin()
     broker = StubBroker()
     scenario = WeatherScenario(clock, admin, client, broker, register_actors(broker), monkeypatch)
+    scenario.places(1)
     for model in apps.get_app_config("hosted_weather").get_models():
         if model.__name__ == "WeatherHistorySettings":
             model._default_manager.get_or_create()

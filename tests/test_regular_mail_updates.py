@@ -1075,7 +1075,7 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
     (msg_09,) = mail.outbox
     assert isinstance(msg_09, EmailMultiAlternatives)
     assert "Güncelleniyor" in str(msg_09.body)
-    assert "09:30" in str(msg_09.body)
+    assert "09:00" in str(msg_09.body)
     sheet_text = " ".join(
         str(cell) for row in _workbook_rows(msg_09) for cell in row if cell is not None
     )
@@ -2277,8 +2277,7 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
         if not rows[idx] or not isinstance(rows[idx][0], datetime):
             break
         hourly_values.append(rows[idx][2])
-    assert len(hourly_values) == hours_count
-    assert [value for value in hourly_values if value] == [pytest.approx(50.0)] * 2
+    assert hourly_values == [pytest.approx(50.0)] * 2
     assert any(row and row[0] == "15-minute values" for row in rows[:quarter_block_idx])
     quarter_header = next(
         idx for idx in range(quarter_block_idx, len(rows)) if rows[idx] and rows[idx][0] == "From"

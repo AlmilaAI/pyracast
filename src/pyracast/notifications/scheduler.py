@@ -11,7 +11,6 @@ from django.db.models import F, Max, OuterRef, QuerySet
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import Deferrals, isolate
-from pyracast.background.retry_policy import FORECAST_MAIL
 from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.delivery_ends import SKIPPED_AS_PROVISIONAL
 from pyracast.notifications.eligibility import region_can_notify, revision_can_notify
@@ -35,7 +34,9 @@ from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)
-_deferrals = Deferrals(FORECAST_MAIL.longest_delay)
+# The email is due at 09:00 and out by 09:10, also when planning it fails at first.
+BACK_OFF = timedelta(minutes=2)
+_deferrals = Deferrals(BACK_OFF)
 
 
 def enqueue_due(now: datetime) -> list[int]:

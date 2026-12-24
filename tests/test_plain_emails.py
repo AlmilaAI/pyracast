@@ -523,8 +523,8 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             kind="inverter",
             title="Morning breaker maintenance",
             notes="",
-            starts_at=today_start + timedelta(hours=9),
-            ends_at=today_start + timedelta(hours=9, minutes=15),
+            starts_at=today_start + timedelta(hours=8),
+            ends_at=today_start + timedelta(hours=8, minutes=15),
             effect="plant_stopped",
             stations_out=[],
             available_dc_mw=None,
@@ -619,9 +619,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
     if case == "full_stop_overlay":
         assert positive_rows == []
         assert page_by_hour["09:00"] == page_by_hour["10:00"] == 0
-        assert _workbook_tomorrow_hours(message, TOMORROW) == {
-            f"{hour:02}:00": 0 for hour in range(24)
-        }
+        assert _workbook_tomorrow_hours(message, TOMORROW) == {"09:00": 0, "10:00": 0}
         stopped = "0.000" if language == "en" else "0,000"
         expected_rows = [("09:00", stopped), ("10:00", stopped)]
         zero = "0.00" if language == "en" else "0,00"
@@ -739,8 +737,8 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
     hourly_idx = next(
         i for i, row in enumerate(rows) if row[0] in ("Hourly values", "Saatlik değerler")
     )
-    # Tomorrow's block opens with its day and column titles, then lists the day from 00:00.
-    nine = hourly_idx + 5 + 9
+    # Tomorrow's block opens with its day and column titles, then lists the daylight from 08:00.
+    nine = hourly_idx + 6
     assert sheet.cell(nine, 3).value == 25.617
     assert sheet.cell(nine, 4).value == 51.235
     assert sheet.cell(nine, 3).number_format == "#,##0.000"

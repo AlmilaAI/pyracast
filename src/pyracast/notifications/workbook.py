@@ -322,7 +322,7 @@ def build_workbook(report: ForecastReport) -> bytes:
         day_format=day_format,
     )
     quarter_entries = [
-        (day, shown, day.quarter_intervals)
+        (day, shown, day.listed_quarters)
         for day, shown in zip(ordered_days, figures, strict=True)
         if day.quarter_intervals
     ]

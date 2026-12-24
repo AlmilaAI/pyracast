@@ -1035,7 +1035,7 @@ function reminderAnswer(
               : sent.length
                 ? "sending"
                 : "no_recipients",
-        send_time: "09:30",
+        send_time: "09:00",
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide,

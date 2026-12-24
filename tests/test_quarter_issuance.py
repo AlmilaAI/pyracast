@@ -310,7 +310,7 @@ def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shad
         try:
             outcome = dict(phases(actors, at))["method"]()
             assert not outcome.error
-            deliveries: dict[str, Callable[[int], None]] = {
+            deliveries: dict[str, Callable[[int], object]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
             }
@@ -795,7 +795,7 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
                 for record in caplog.records
                 if "method_quarter_payload_failed" in record.getMessage()
             ]
-            when = REFERENCE + 50 * MINUTE
+            when = REFERENCE + 20 * MINUTE
             scene.cycle(when)
             delivery = NotificationDelivery.objects.get(
                 schedule__region_id=scene.system.region.pk, scheduled_for=when

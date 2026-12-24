@@ -18,7 +18,7 @@ from tests.support.morning import CATCH_UP, DAY, MINUTE, REFERENCE, Morning, wea
 
 FINAL = CATCH_UP[-1]
 LAST_LABEL_DEADLINE = FINAL + timedelta(minutes=30)
-SEND = REFERENCE.replace(hour=6, minute=30)
+SEND = REFERENCE.replace(hour=6, minute=0)
 LATE = REFERENCE.replace(hour=10, minute=0)
 LOCAL_MIDNIGHT = REFERENCE.replace(hour=21, minute=0)
 SECOND = timedelta(seconds=1)

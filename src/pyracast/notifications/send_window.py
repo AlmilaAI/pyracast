@@ -6,11 +6,11 @@ from pyracast.local_time import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.plan_source import GateWindow
 
-# After the 09:25 look for late weather runs; three hours before bids close.
-REGULAR_SEND_TIME = time(9, 30)
-# The email must be out by 10:00, also when its first attempt fails: the second starts up to two
-# and a half minutes after this wait, later still when the mail server is slow to refuse the first.
-REGULAR_WAIT = timedelta(minutes=25)
+REGULAR_SEND_TIME = time(9, 0)
+# The longest our own late work may hold the email, and the latest start of its next attempt while
+# it can still be out by 09:10, however many attempts have failed before.
+REGULAR_WAIT = timedelta(minutes=6)
+REGULAR_REPEAT = timedelta(minutes=8)
 
 QUIET_PERIOD = timedelta(minutes=15)
 LAST_SAFE_DISPATCH_LEAD = timedelta(minutes=1)
@@ -90,6 +90,11 @@ def wait_cutoff(delivery: NotificationDelivery) -> datetime:
     if delivery.cutoff_at is not None:
         return delivery.cutoff_at - LAST_SAFE_DISPATCH_LEAD
     return _delivery_window_end(delivery) - HEARTBEAT_LAG
+
+
+def last_start(delivery: NotificationDelivery, now: datetime) -> datetime:
+    punctual = delivery.scheduled_for + REGULAR_REPEAT
+    return punctual if not delivery.is_update and now < punctual else wait_cutoff(delivery)
 
 
 def may_wait(delivery: NotificationDelivery, now: datetime) -> bool:
