@@ -1,6 +1,9 @@
 {% extends "mail/base.html" %}
 {% block title %}{{ subject }}{% endblock %}
 {% block label %}{{ subject }}{% endblock %}
+{% block dark_rules %}{% if comparison %}
+      .mail-bar-plan { background-color: #8a9a92 !important; }
+      .mail-bar-ours { background-color: #5cc4bb !important; }{% endif %}{% endblock %}
 {% block content %}{% block body %}{% for lines in paragraphs %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{% for line in lines %}{{ line }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
 {% endfor %}{% if comparison %}{% include "mail/comparison.html" %}{% endif %}{% if closing %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ closing }}</p>
 {% endif %}{% endblock %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">Saygılarımla,</p>
