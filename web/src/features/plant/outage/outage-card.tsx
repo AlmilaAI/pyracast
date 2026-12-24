@@ -19,7 +19,7 @@ import {
 } from "./outage-time";
 import styles from "./outage-editor.module.css";
 import {
-    EARLIER_DAY_FIELD,
+    RETURN_DAY_FIELD,
     PartialReturnFields,
     partialReturn,
 } from "./return-fields";
@@ -286,7 +286,7 @@ function ResolveOutageForm({
             {...form}
             stale={stale}
             saveLabel={t("save")}
-            dateField={partial ? EARLIER_DAY_FIELD : 'input[name="ends_at"]'}
+            dateField={partial ? RETURN_DAY_FIELD : 'input[name="ends_at"]'}
             changeOf={changeOf}
             onSubmit={(data) => onSubmit(changeOf(data))}
             onDiscard={onClose}

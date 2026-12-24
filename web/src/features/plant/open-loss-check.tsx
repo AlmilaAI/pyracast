@@ -57,7 +57,7 @@ import {
 } from "./outage/outage-time";
 import { useOutageTitle } from "./outage/outage-title";
 import {
-    EARLIER_DAY_FIELD,
+    RETURN_DAY_FIELD,
     PartialReturnFields,
     partialReturn,
 } from "./outage/return-fields";
@@ -179,7 +179,7 @@ function ReturnForm({
                     onEditDate={() => {
                         setLargeUpdate(null);
                         focusFirst(
-                            byDay ? EARLIER_DAY_FIELD : 'input[name="ends_at"]',
+                            byDay ? RETURN_DAY_FIELD : 'input[name="ends_at"]',
                         );
                     }}
                 />

@@ -9,8 +9,10 @@ import { RadioGroup } from "@/ui/radio-group";
 import type { Outage, OutageChange } from "./model";
 import { StationGrid } from "./station-grid";
 
+const TODAY = "today";
+const TOMORROW = "tomorrow";
 const EARLIER = "earlier";
-export const EARLIER_DAY_FIELD = 'input[name="earlier_day"]';
+export const RETURN_DAY_FIELD = 'input[name="return_day"]';
 
 type ReturnTranslate = ReturnType<typeof useTranslations<"OpenLosses">>;
 
@@ -21,7 +23,13 @@ export function partialReturn(
     t: ReturnTranslate,
 ): OutageChange {
     const chosen = formText(data, "ends_at");
-    const day = chosen === EARLIER ? formText(data, "earlier_day") : chosen;
+    // Counted when it is sent: a form may stay open past midnight.
+    const day =
+        chosen === TODAY
+            ? plantDay(timezone)
+            : chosen === TOMORROW
+              ? plantDay(timezone, 1)
+              : formText(data, "return_day");
     const ends_at = day && fromPlantDay(day, timezone);
     if (!ends_at) throw new DisplayError(t("invalidReturn"));
     const change = { action: "resolve", outage, ends_at } as const;
@@ -49,10 +57,10 @@ export function PartialReturnFields({
     suggestedDay?: string | null;
 }) {
     const t = useTranslations("OpenLosses");
-    const [{ today, tomorrow, yesterday }] = useState(() => ({
+    const [{ today, yesterday, stations }] = useState(() => ({
         today: plantDay(timezone),
-        tomorrow: plantDay(timezone, 1),
         yesterday: plantDay(timezone, -1),
+        stations: outage.stations_out,
     }));
     const firstReturnDay = dayAfter(
         toPlantInput(outage.starts_at, timezone).slice(0, 10),
@@ -61,20 +69,21 @@ export function PartialReturnFields({
         !!suggestedDay &&
         suggestedDay >= firstReturnDay &&
         suggestedDay < today;
-    const [choice, setChoice] = useState(suggestsEarlier ? EARLIER : today);
-    const several = outage.stations_out.length > 1;
+    const [choice, setChoice] = useState(suggestsEarlier ? EARLIER : TODAY);
+    // Another person may change the record's stations meanwhile: the ticks stay, and only stations seen
+    // at the opening start ticked.
+    const several = Math.max(stations.length, outage.stations_out.length) > 1;
     return (
         <>
             {several && direct && (
                 <>
                     <input type="hidden" name="stations_offered" value="yes" />
                     <StationGrid
-                        key={outage.stations_out.join()}
                         name="stations_back"
                         legend={t("stationsBack")}
                         hint={t("stationsBackHelp")}
                         numbers={outage.stations_out}
-                        chosen={outage.stations_out}
+                        chosen={stations}
                     />
                 </>
             )}
@@ -82,7 +91,11 @@ export function PartialReturnFields({
             {firstReturnDay > today ? (
                 <>
                     <p>{t("backFromTomorrow")}</p>
-                    <input type="hidden" name="ends_at" value={tomorrow} />
+                    <input
+                        type="hidden"
+                        name="return_day"
+                        value={firstReturnDay}
+                    />
                 </>
             ) : (
                 <RadioGroup
@@ -90,8 +103,8 @@ export function PartialReturnFields({
                     legend={t("backInServiceFrom")}
                     value={choice}
                     options={[
-                        [today, t("today")],
-                        [tomorrow, t("tomorrow")],
+                        [TODAY, t("today")],
+                        [TOMORROW, t("tomorrow")],
                         ...(firstReturnDay < today
                             ? [[EARLIER, t("earlierDay")] as const]
                             : []),
@@ -104,7 +117,7 @@ export function PartialReturnFields({
             {choice === EARLIER && (
                 <Field
                     label={t("backInServiceOn")}
-                    name="earlier_day"
+                    name="return_day"
                     type="date"
                     defaultValue={suggestsEarlier ? suggestedDay : yesterday}
                     min={firstReturnDay}

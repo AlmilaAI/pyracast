@@ -1227,6 +1227,17 @@ test("a workflow whose outage closed meanwhile cannot send, and discarding its s
         send: false,
         editable: false,
     });
+    const returnStated = failed(
+        events.send(states["resolve4/idle"]),
+        outage(4, {
+            revision: 3,
+            effect: "reduced_capacity",
+            ends_at: "2999-01-05T00:00:00Z",
+        }),
+    );
+    expect(outageControls(returnStated.screen, returnStated.live).send).toBe(
+        false,
+    );
     expect(closedBy(states["update4/idle"], "resolved")).toMatchObject({
         send: true,
         editable: true,
@@ -1467,10 +1478,9 @@ test("a newer edit keeps the pending return beside its loss", () => {
     });
 });
 
-test("a loss can be reported back from its first day until its return is recorded", () => {
-    const startedToday = outage(4, {
+test("a loss can be reported back until its return is recorded", () => {
+    const loss = outage(4, {
         effect: "reduced_capacity",
-        starts_at: new Date(Date.now() - 60_000).toISOString(),
         available_dc_mw: 110,
         open_loss_question: null,
         open_loss_next_ask_on: "2026-12-21",
@@ -1479,13 +1489,10 @@ test("a loss can be reported back from its first day until its return is recorde
     const offersReturn = (row: OutageRow) =>
         openLossPlacement(row, { propose: false, hasCard: true }).card
             .showResolveAction;
-    expect(offersReturn(startedToday)).toBe(true);
-    expect(
-        offersReturn({
-            ...startedToday,
-            ends_at: new Date(Date.now() + 60_000).toISOString(),
-        }),
-    ).toBe(false);
+    expect(offersReturn(loss)).toBe(true);
+    expect(offersReturn({ ...loss, ends_at: "2999-01-05T00:00:00Z" })).toBe(
+        false,
+    );
 });
 
 test("a stop that has begun can end, also before a planned end, and one still to come cannot", () => {

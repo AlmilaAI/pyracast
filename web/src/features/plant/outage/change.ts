@@ -15,12 +15,7 @@ export function contentOf(change: OutageChange) {
             ? { further_periods: change.further }
             : {}),
         ...(change.action === "resolve"
-            ? {
-                  ends_at: change.ends_at,
-                  ...(change.stations_back
-                      ? { stations_back: change.stations_back }
-                      : {}),
-              }
+            ? { ends_at: change.ends_at, stations_back: change.stations_back }
             : {}),
         // The server strips the reason before it compares a proposal with an earlier one.
         ...(change.action === "cancel"

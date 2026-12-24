@@ -989,12 +989,10 @@ test("forecast state follows the displayed figure, date and plant units", async 
     await expect(group(page)).toContainText(
         "Inverter stations 4, 10 out since 14 Dec 2026. Still out?",
     );
-    await expect(
-        group(page).getByText(
-            "Recorded from today. You can report its return from tomorrow.",
-        ),
-    ).toHaveCount(0);
-    await expect(group(page).getByRole("button")).toHaveCount(1);
+    await expect(group(page).getByRole("button")).toHaveText([
+        "Still out",
+        "Back in service",
+    ]);
     await page.goto(forecast + "?date=2026-12-13");
     await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
         "2026-12-13",
@@ -2264,6 +2262,78 @@ for (const screen of ["forecast", "outages"] as const)
             },
         });
     });
+
+test("a partial return that meets another one keeps its own stations", async ({
+    page,
+}) => {
+    const data = await site(page, "admin", "en");
+    let record = {
+        ...panel,
+        effect: "stations_out",
+        stations_out: [3, 4, 9],
+        available_dc_mw: null as number | null,
+        open_loss_question: null,
+    };
+    await page.route("**/plants/21/outages/**", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({
+                  json: {
+                      ...paged([record]),
+                      can_propose: false,
+                      proposal_unavailable_reason: null,
+                  },
+              })
+            : route.fallback(),
+    );
+    const bodies: Record<string, unknown>[] = [];
+    await page.route("**/outages/51/resolve/", (route) => {
+        bodies.push(route.request().postDataJSON());
+        if (bodies.length > 1) return route.fallback();
+        record = { ...record, revision: 2, stations_out: [4, 9] };
+        return route.fulfill({
+            status: 409,
+            json: {
+                code: "incident_revision_changed",
+                message: "Changed",
+                current: record,
+            },
+        });
+    });
+    await page.goto(outages);
+    const loss = card(page, panel.title);
+    await loss
+        .getByRole("button", { name: "Back in service", exact: true })
+        .click();
+    const station = (number: number) =>
+        loss.getByRole("checkbox", { name: `Station ${number}`, exact: true });
+    await station(3).uncheck();
+    await station(9).uncheck();
+    const save = loss.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await expect(station(3)).toHaveCount(0);
+    await expect(station(4)).toBeChecked();
+    await expect(station(9)).not.toBeChecked();
+    await save.click();
+    await expect.poll(() => data.writes.length).toBe(1);
+    expect(bodies.map((body) => body.stations_back)).toEqual([[4], [4]]);
+    expect(bodies[1]!.expected_revision).toBe(2);
+});
+
+test("tomorrow is counted from the day a return is sent", async ({ page }) => {
+    const data = await site(page, "admin", "en");
+    data.resting = true;
+    await page.clock.setFixedTime(new Date("2026-12-14T20:59:00Z"));
+    await page.goto(outages);
+    const loss = card(page, panel.title);
+    await loss
+        .getByRole("button", { name: "Back in service", exact: true })
+        .click();
+    await loss.getByRole("radio", { name: "Tomorrow", exact: true }).check();
+    await page.clock.setFixedTime(new Date("2026-12-14T21:01:00Z"));
+    await loss.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => data.writes.length).toBe(1);
+    expect(data.writes[0]!.body.ends_at).toBe("2026-12-15T21:00:00.000Z");
+});
 
 for (const screen of ["forecast", "outages"] as const) {
     test(`a return form on ${screen} keeps its date and retry key when the loss goes to rest`, async ({
