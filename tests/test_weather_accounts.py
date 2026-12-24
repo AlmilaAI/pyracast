@@ -42,7 +42,10 @@ from tests.support.weather_acquisitions import FIXED, purchase
 from tests.support.weather_loads import AS_OF, WeatherScenario, charged, weather_feed
 from tests.support.weather_loads import weather as weather
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 QUOTA = {"error": True, "reason": "Your API key is over quota."}
 SETTINGS = "/admin/settings/"
 

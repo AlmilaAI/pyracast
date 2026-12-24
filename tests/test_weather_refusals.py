@@ -56,7 +56,10 @@ from tests.support.workspace_isolation import database_fingerprint, rows_as_json
 
 LIGHT_END = AS_OF.replace(minute=0, second=0, microsecond=0)
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 
 
 def written_forms(moment: datetime) -> tuple[str, str]:

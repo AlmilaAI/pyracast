@@ -38,7 +38,10 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 
 
 def test_a_busy_opportunity_defers_private_work_before_the_lease(morning: Morning) -> None:

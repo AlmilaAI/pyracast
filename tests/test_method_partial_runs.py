@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from datetime import datetime
 from io import StringIO
 
@@ -83,7 +84,9 @@ def test_recovered_run_serves_today_and_preserves_the_original_forecast_inputs(
 
 
 @pytest.mark.parametrize("status", [200, 400, 503])
-def test_a_partial_run_gets_at_most_one_request_per_check(morning: Morning, status: int) -> None:
+def test_a_partial_run_gets_at_most_one_request_per_road_and_check(
+    morning: Morning, status: int
+) -> None:
     morning_version(morning)
     first = hold_run(ICON, GATE_ICON, REFERENCE - TICK, missing=33)
 
@@ -93,9 +96,11 @@ def test_a_partial_run_gets_at_most_one_request_per_check(morning: Morning, stat
         return weather(request, missing=33) if status == 200 else httpx.Response(status)
 
     morning.transport(answer)
+    roads = 2 if status == 503 else 1
     for index, check in enumerate((*WINDOW, CATCH_UP[0]), 1):
         morning.cycle(check + TICK)
-        assert sum(is_gate(request, ICON) for request in morning.received) == index
+        asked = Counter(r.url.host for r in morning.received if is_gate(r, ICON))
+        assert list(asked.values()) == [index] * roads
     versions = list(
         HostedRun.objects.filter(model=ICON.value, run_time=GATE_ICON)
         .order_by("version")

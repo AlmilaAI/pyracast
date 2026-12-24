@@ -246,6 +246,7 @@ def test_later_commit_cannot_change_a_sibling_view(morning: Morning, order: str)
     assert all(late not in row.inputs["weather_ids"] for row in rows)
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("crash", [False, True])
 def test_final_check_does_not_rebuy_a_lost_answer(morning: Morning, crash: bool) -> None:
     feed()
@@ -275,6 +276,7 @@ def test_final_check_does_not_rebuy_a_lost_answer(morning: Morning, crash: bool)
     assert len({(r.inputs["as_of"], tuple(r.inputs["weather_ids"])) for r in rows}) == 1
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("plants", [0, 1, 3])
 def test_morning_outage_budget_belongs_to_the_point(
     point: WeatherFeed, monkeypatch: pytest.MonkeyPatch, plants: int
@@ -298,6 +300,7 @@ def test_morning_outage_budget_belongs_to_the_point(
     assert WeatherPurchaseAttempt.objects.filter(buyer="morning").count() == 61
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_service_delay_covers_the_point_but_leaves_other_points_free(morning: Morning) -> None:
     feed()
     plant_at_the_same_point(morning)

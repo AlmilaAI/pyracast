@@ -189,6 +189,7 @@ def test_pending_load_consumes_one_result_even_after_interruption(
         assert charged(load) == int(case != "unsent")
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize(
     "veto",
     [
@@ -475,6 +476,7 @@ def test_a_survivor_recovers_the_original_debit_before_replacement(
     assert WeatherPurchaseAttempt.objects.get(token=old.token).status == "abandoned_unsent"
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize(
     "end", ["expired", "delay", "contended", "lost", "lost_after_lock", "rate", "access"]
 )

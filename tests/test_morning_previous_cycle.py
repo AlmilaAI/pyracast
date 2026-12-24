@@ -309,6 +309,7 @@ def test_previous_cycle_outcomes_do_not_retire_the_gate(
     )
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: Morning) -> None:
     setup_morning(morning)
 
@@ -324,6 +325,7 @@ def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: M
     assert morning.job().status == "succeeded"
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize(("status", "outcome"), [(401, "key_refused"), (429, "transient")])
 def test_failure_of_the_previous_cycle_stops_requests_under_the_ordinary_policy(
     morning: Morning, status: int, outcome: str

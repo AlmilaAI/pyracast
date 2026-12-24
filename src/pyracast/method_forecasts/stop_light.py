@@ -46,8 +46,12 @@ def fetch_missing_light(point: Point, utc_days: Sequence[date], clock: Clock) ->
         for day in utc_days
         if _first_hour_passed(day, now) and (day not in held or _may_still_come(held[day], now))
     ]
+
+    def within_time() -> bool:
+        return clock.elapsed() < LAST_REQUEST_START.total_seconds()
+
     while wanted:
-        if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
+        if not within_time():
             return False
         batch = [day for day in wanted if day - wanted[0] < DAYS_A_REQUEST * DAY]
         request = SatelliteRequest(
@@ -58,7 +62,8 @@ def fetch_missing_light(point: Point, utc_days: Sequence[date], clock: Clock) ->
         )
         recent = batch[0] > clock.now().date() - DAILY_DAYS
         usage = Usage.SATELLITE if recent else Usage.SATELLITE_BACKFILL
-        store_light(point, fetch_light(request, access, now=clock.now, usage=usage), batch)
+        light = fetch_light(request, access, now=clock.now, usage=usage, within_time=within_time)
+        store_light(point, light, batch)
         wanted = wanted[len(batch) :]
     return True
 
