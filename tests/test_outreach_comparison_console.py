@@ -1,0 +1,188 @@
+from html import unescape
+from typing import Any
+from urllib.parse import urlencode
+from uuid import uuid4
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.outreach import evidence, queue
+from pyracast.outreach.models import Comparison, OutreachKind, OutreachMail
+from tests.support.api import verified_admin
+from tests.support.compared_month import (
+    DAYS,
+    OCTOBER,
+    ComparedPlant,
+    energies,
+    recalculated_plant,
+    team_member,
+)
+from tests.support.domain import NOW
+from tests.support.outreach import CONNECTED, Mailbox, firm_with_team, sender
+from tests.support.passkeys import PasskeyDevice
+from tests.support.series_reads import SeriesReads
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.step_up import with_proof
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+TURKISH = {"accept-language": "tr"}
+
+
+@pytest.fixture(autouse=True)
+def october_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    Mailbox.reset()
+    monkeypatch.setattr(evidence, "FIRST_MONTH", OCTOBER)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+
+def operator_console() -> tuple[Client, User]:
+    client, user = verified_admin()
+    User.objects.filter(pk=user.pk).update(email="deniz@operator.example")
+    factor = PasskeyDevice().seed(user, "Phone")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=factor.type, id=factor.pk)
+    return client, User.objects.get(pk=user.pk)
+
+
+def page(name: str, *args: object, **query: object) -> str:
+    address = reverse(f"admin:workspace_{name}", args=args)
+    return f"{address}?{urlencode(query)}" if query else address
+
+
+def text(response: Any, status: int = 200) -> str:
+    assert response.status_code == status, response.content[:400]
+    return unescape(response.content.decode())
+
+
+def answers(shown: Any, **data: object) -> dict[str, object]:
+    return {
+        "submission": str(uuid4()),
+        "seen": shown.context["seen"],
+        "period": "0",
+        "closing": "table",
+    } | data
+
+
+def opened(plant: ComparedPlant) -> tuple[Client, User, dict[str, object]]:
+    client, operator = operator_console()
+    member = team_member(plant)
+    sender(operator)
+    return client, member, {"firm": plant.firm.tenant_id, "to": f"member-{member.pk}"}
+
+
+@override_settings(**CONNECTED)
+def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesReads) -> None:
+    plant = recalculated_plant(series_reads)
+    client, member, whom = opened(plant)
+    assert "email" in text(client.get(page("email_text", **whom)))
+    shown = client.get(page("email_comparison", **whom), headers=TURKISH)
+    body = text(shown)
+    assert "Geçen ay: yüzde 25 daha az" in body
+    assert "Ekim 2026" in body
+    assert 'value="0" checked' in body
+    assert "sonradan hesaplandı" in body  # noqa: RUF001 -- Turkish copy.
+
+    client.post(page("email_comparison", **whom), answers(shown))
+    mail = OutreachMail.objects.get()
+    assert (mail.kind, mail.address) == (OutreachKind.COMPARISON, member.email)
+    assert mail.subject.endswith(": Ekim 2026 tahmin karşılaştırması")  # noqa: RUF001 -- Turkish copy.
+    preview = text(client.get(page("email_draft_preview", mail.submission)))
+    assert "hatamız %25 daha az" in preview  # noqa: RUF001 -- Turkish copy.
+    assert "Excel olarak göndereyim mi?" in preview
+    comparison = Comparison.objects.get()
+    file = client.get(page("email_comparison_table", comparison.pk))
+    assert file.content == bytes(comparison.table)
+
+    edit = page("email_edit", mail.submission)
+    texts = {"submission": str(mail.submission), "subject": mail.subject, "message": "Merhaba, bu."}
+    refused = client.post(edit, texts | {"closing": "%40 daha az hata."}, headers=TURKISH)
+    assert "elle yazılamaz" in text(refused, 400)  # noqa: RUF001 -- Turkish copy.
+    client.post(edit, texts | {"closing": "Konuşalım mı?"})  # noqa: RUF001 -- Turkish copy.
+    look = client.get(page("email_look", mail.submission))
+    assert "goes separately" in text(look)
+    client.post(page("email_look", mail.submission), {"seen": look.context["seen"], "when": "soon"})
+    planned = OutreachMail.objects.get()
+    assert planned.planned_at is not None
+    queue.send_outreach_mail(planned.pk, planned.planned_at)
+    assert "Konuşalım" in str(Mailbox.sent[0].body)  # noqa: RUF001 -- Turkish copy.
+
+    assert "Send the hourly table" in text(client.get(page("email", planned.pk)))
+    for _press in range(2):
+        look = client.post(page("email_table", planned.pk), follow=True)
+        assert "Attached" in text(look)
+    table = OutreachMail.objects.get(kind=OutreachKind.TABLE)
+    assert table.comparison_id == comparison.pk
+
+
+def test_figures_that_changed_after_the_page_opened_are_not_sent(
+    series_reads: SeriesReads,
+) -> None:
+    plant = recalculated_plant(series_reads)
+    client, _member, whom = opened(plant)
+    shown = client.get(page("email_comparison", **whom))
+    plant.measure(DAYS[0], energies(-3), minute=30)
+    again = client.post(page("email_comparison", **whom), answers(shown))
+    assert "The figures changed" in text(again, 400)
+    assert again.context["seen"] != shown.context["seen"]
+    assert not OutreachMail.objects.exists()
+
+
+def test_a_company_that_uses_us_gets_its_report_in_a_month_with_gaps(
+    series_reads: SeriesReads,
+) -> None:
+    plant = recalculated_plant(series_reads, without_output=DAYS[:7])
+    client, _member, whom = opened(plant)
+    shown = client.get(page("email_comparison", **whom), headers=TURKISH)
+    body = text(shown)
+    assert "31 günden 7 günde üretim verisi eksik" in body
+    assert "Uygun değil" not in body
+    client.post(page("email_comparison", **whom), answers(shown, period="0"))
+    assert "bir sonuç için veri yeterli değil" in str(Comparison.objects.get().statement)
+
+
+def test_a_stranger_gets_a_lead_or_no_figure(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = recalculated_plant(series_reads, without_output=DAYS[:7])
+    client, _member, whom = opened(plant)
+    monkeypatch.setattr("pyracast.platform_admin.outreach_comparison.uses_us", lambda _firm: False)
+    monkeypatch.setattr("pyracast.platform_admin.outreach.uses_us", lambda _firm: False)
+    shown = client.get(page("email_comparison", **whom), headers=TURKISH)
+    body = text(shown)
+    assert "Uygun değil" in body
+    assert "5 Aralık" in body  # noqa: RUF001 -- Turkish copy.
+    refused = client.post(page("email_comparison", **whom), answers(shown))
+    assert refused.status_code == 400
+
+    introduction = client.get(shown.context["introduction"])
+    assert "30 gün ücretsiz" in text(introduction)
+    own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
+    ticked = client.post(
+        page("email_text", **whom), own | {"plant": plant.read.plant.pk}, headers=TURKISH
+    )
+    assert "gönderilemez" in text(ticked, 400)
+    assert not OutreachMail.objects.exists()
+
+
+def test_an_own_text_can_carry_last_month(series_reads: SeriesReads) -> None:
+    plant = recalculated_plant(series_reads)
+    client, _member, whom = opened(plant)
+    own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
+    client.post(page("email_text", **whom), own | {"plant": plant.read.plant.pk})
+    mail = OutreachMail.objects.get()
+    assert mail.kind == OutreachKind.OWN_TEXT
+    assert "hatamız %25 daha az" in text(  # noqa: RUF001 -- Turkish copy.
+        client.get(page("email_draft_preview", mail.submission))
+    )
+
+
+def test_a_plant_of_another_company_is_not_found(series_reads: SeriesReads) -> None:
+    client, _operator = operator_console()
+    other, user = firm_with_team("Başka Enerji")
+    whom = {"firm": other.tenant_id, "to": f"member-{user.pk}", "plant": series_reads.plant.pk}
+    text(client.get(page("email_comparison", **whom)), 404)
+    own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
+    client.post(page("email_text", **whom), own | {"plant": series_reads.plant.pk})
+    assert OutreachMail.objects.get().comparison is None

@@ -48,7 +48,7 @@ from pyracast.notifications.models import (
     NotificationSettings,
     ReminderSchedule,
 )
-from pyracast.outreach.models import OutreachMail, OutreachStatus
+from pyracast.outreach.models import Comparison, OutreachMail, OutreachStatus
 from pyracast.plants import events
 from pyracast.plants.models import (
     CalibrationActivation,
@@ -172,6 +172,8 @@ PAGES = (
     # Pages of one company; without its name in the address there is nothing to show.
     ("workspace_email_text", (), 404),
     ("workspace_email_firm", (), 404),
+    ("workspace_email_comparison", (), 404),
+    ("workspace_email_comparison_table", ("comparison_id",), 200),
     ("workspace_email_sender", (), 200),
     ("workspace_email_refusals", (), 200),
     ("jsi18n", (), 200),
@@ -188,6 +190,7 @@ POST_ONLY = {
     "workspace_email_contact_deletion",
     "workspace_email_contact_register",
     "workspace_email_register",
+    "workspace_email_table",
     "workspace_market_collection_stop",
     "workspace_market_collection_reopen",
     "workspace_market_collection_incident_recheck",
@@ -258,6 +261,17 @@ def console_pages(
         "account_id": system.account.pk,
         "submission": written.submission,
         "mail_id": sent.pk,
+        "comparison_id": Comparison.objects.create(
+            plant=records.plant,
+            plant_name=records.plant.name,
+            first_month=NOW.date(),
+            last_month=NOW.date(),
+            public=True,
+            statement={},
+            table=b"table",
+            table_name="table.xlsx",
+            created_at=NOW,
+        ).pk,
     }
     pages = [
         (reverse(f"admin:{name}", args=[arguments[arg] for arg in args]), status)
