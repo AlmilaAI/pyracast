@@ -40,7 +40,13 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.parameters import PlantParameters
-from pyracast.regions.models import Region, RegionLocationChangeRequest, RegionStatus
+from pyracast.regions.audit import record_audit
+from pyracast.regions.models import (
+    AuditAction,
+    Region,
+    RegionLocationChangeRequest,
+    RegionStatus,
+)
 from pyracast.regions.operations import request_location_change, submit_region
 from pyracast.regions.review import set_review_status
 from pyracast.solar import daylight_window, forecast_cutoff
@@ -313,6 +319,14 @@ def seed_review(other: OtherWorkspace) -> Review:
         Values(12, 12, mounting_type="fixed", inverter_capacity_mw=10),
         latitude=39.5,
         longitude=28.5,
+    )
+    # A plant approved before moves again only after a review.
+    record_audit(
+        actor=other.owner,
+        region=region,
+        action=AuditAction.REGION_APPROVED,
+        revision=region.revision,
+        details={"market_code": None},
     )
     location_change = request_location_change(
         Member(other.owner),
