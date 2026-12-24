@@ -573,7 +573,7 @@ test("a customer manages one plant site through the real API", async ({
     await page.getByLabel("Hide recipients from each other").uncheck();
     await expect(
         reminders.getByText(
-            "Every day around 09:30, at the latest 10:00; again if the forecast changes.",
+            "Every day at 09:00; again if the forecast changes.",
             { exact: true },
         ),
     ).toBeVisible();
