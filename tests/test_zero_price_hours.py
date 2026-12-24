@@ -1,7 +1,7 @@
 import re
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -42,7 +42,7 @@ from pyracast.plants.regime import plant_regime, record_regime
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.domain import NOW as REGISTERED
 from tests.support.invariants import stored_again
-from tests.support.method_email import TOMORROW
+from tests.support.method_email import TODAY, TOMORROW
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
 from tests.support.outbox import deliver_mail
@@ -279,30 +279,41 @@ def shorter_stop_proposed_for_the_price(plant: Morning) -> None:
     propose_stop(plant, "14:03", (12, 14))
 
 
-def unlicensed_from_tomorrow(plant: Morning) -> None:
-    publish_prices(LUNCH_PAID)
+def record_from(plant: Morning, first_day: date, **facts: Any) -> None:
     row = asked_plants().get(pk=plant.facts.plant_id)
     regime = plant_regime(row)
     assert regime is not None
     revision, rows = regime
     record_regime(
         row,
-        (
-            *rows,
-            replace(
-                rows[-1],
-                entry=rows[-1].entry + 1,
-                first_day=TOMORROW,
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                scheme=SchemeKind.UNLICENSED_PURCHASE,
-            ),
-        ),
+        (*rows, replace(rows[-1], entry=rows[-1].entry + 1, first_day=first_day, **facts)),
         actor=plant.system.member,
         origin=RegimeOrigin.WORKSPACE,
         revision=revision + 1,
         recorded_at=REGISTERED,
     )
+
+
+def unlicensed_from_tomorrow(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    record_from(
+        plant,
+        TOMORROW,
+        licence_kind=LicenceKind.UNLICENSED,
+        seller=SellerKind.INCUMBENT_SUPPLIER,
+        scheme=SchemeKind.UNLICENSED_PURCHASE,
+    )
+
+
+def contract_price_from_tomorrow(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    record_from(plant, TODAY, scheme=SchemeKind.MARKET)
+    record_from(plant, TOMORROW, scheme=SchemeKind.YEKA)
+
+
+def yekdem_through_tomorrow(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    record_from(plant, TODAY, scheme=SchemeKind.YEKDEM, scheme_ends_on=TOMORROW)
 
 
 def restored_after_the_prices(plant: Morning) -> None:
@@ -337,6 +348,8 @@ def restored_after_the_prices(plant: Morning) -> None:
         shorter_stop_for_the_price,
         shorter_stop_proposed_for_the_price,
         unlicensed_from_tomorrow,
+        contract_price_from_tomorrow,
+        yekdem_through_tomorrow,
         restored_after_the_prices,
     ],
 )
@@ -346,6 +359,35 @@ def test_nobody_is_asked_without_a_decision_to_make(
     prepare(plant)
     assert ask(plant, "14:05") == 0
     assert not OutboundMail.objects.exists()
+
+
+@pytest.mark.parametrize("scheme", [SchemeKind.YEKDEM, SchemeKind.YEKA])
+def test_the_page_asks_no_plant_at_a_fixed_price(plant: Morning, scheme: SchemeKind) -> None:
+    publish_prices(LUNCH_PAID)
+    record_from(plant, TODAY, scheme=scheme)
+    assert question(plant, "14:05") is None
+
+
+def test_a_plant_whose_market_price_begins_tomorrow_is_asked(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    record_from(plant, TODAY, scheme=SchemeKind.YEKDEM)
+    record_from(plant, TOMORROW, scheme=SchemeKind.MARKET)
+    assert ask(plant, "14:05") == 1
+
+
+def test_a_plant_whose_fixed_price_ends_today_is_asked(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    record_from(plant, TODAY, scheme=SchemeKind.YEKDEM, scheme_ends_on=TODAY)
+    assert ask(plant, "14:05") == 1
+
+
+@pytest.mark.parametrize("scheme", [None, SchemeKind.OTHER])
+def test_a_plant_whose_price_is_not_known_is_asked(
+    plant: Morning, scheme: SchemeKind | None
+) -> None:
+    publish_prices(LUNCH_PAID)
+    record_from(plant, TODAY, scheme=scheme)
+    assert ask(plant, "14:05") == 1
 
 
 def test_prices_that_arrive_after_three_ask_nothing_by_email(plant: Morning) -> None:
@@ -386,6 +428,16 @@ def test_a_stop_entered_before_the_email_leaves_answers_it(plant: Morning) -> No
     plant.at(at("14:05"))
     ask_about_zero_prices(at("14:05"))
     plan_stop(plant, "14:05", (9, 12), (13, 18))
+
+    assert deliver_mail(at("14:06")) == 0
+    assert OutboundMail.objects.get().last_error == "subject_unavailable"
+
+
+def test_a_fixed_price_recorded_before_the_email_leaves_ends_it(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    plant.at(at("14:05"))
+    ask_about_zero_prices(at("14:05"))
+    record_from(plant, TOMORROW, scheme=SchemeKind.YEKDEM)
 
     assert deliver_mail(at("14:06")) == 0
     assert OutboundMail.objects.get().last_error == "subject_unavailable"
@@ -592,6 +644,17 @@ def test_an_updated_forecast_sent_after_three_no_longer_asks(
     late = max(update.available_at, at("15:01"))
     plant.at(late)
     assert process_notification(update.pk, late)
+    assert "60.00 MWh" in mail.outbox[-1].body
+    assert "stop-hours" not in mail.outbox[-1].body
+
+
+def test_an_updated_forecast_drops_the_question_once_a_fixed_price_is_recorded(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update = update_with_the_question_not_sent(plant, monkeypatch, "14:30")
+    record_from(plant, TOMORROW, scheme=SchemeKind.YEKDEM)
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
     assert "60.00 MWh" in mail.outbox[-1].body
     assert "stop-hours" not in mail.outbox[-1].body
 

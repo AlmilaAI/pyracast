@@ -1,13 +1,17 @@
 # Zero-price hours
 
-A licensed plant may prefer to stand still when tomorrow's price is zero. The person who files its
-plan by 15:30 decides; Pyracast shows the facts once and records the answer as a planned outage.
+A plant paid the market price may prefer to stand still when tomorrow's price is zero. The person who
+files its plan by 15:30 decides; Pyracast shows the facts once and records the answer as a planned outage.
 
 ## When there is a question
 
 - Every price of tomorrow is there, at least `HOURS_WORTH_ASKING` hours are at price zero, and the
   forecast has the plant producing in each of them (`standing.produced`, the meter's own rule).
-- The plant is licensed for tomorrow and in the Turkish market. Hours an existing outage already
+- The plant is in the Turkish market, licensed and paid the market price tomorrow (`paid_market_price`).
+  YEKDEM and YEKA pay a fixed price until their recorded end, so there is nothing to decide; a scheme
+  that is other or not recorded is asked. Record a YEKA plant as Market while it may sell on the
+  market, and as YEKA from the day its contract price begins.
+- Hours an existing outage already
   covers do not count, and an outage for the price planned or proposed in any of them is the answer.
 - The question is derived on every read and never stored. Doing nothing changes no forecast.
 
