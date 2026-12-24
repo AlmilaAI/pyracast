@@ -112,6 +112,10 @@ def _five_stations_out(read: SeriesReads, first: date, end: date | None) -> Any:
         NOW - timedelta(days=9),
         (Row(1, HISTORY_FROM, 100, 130.48, 28),),
     )
+    return _stations_out(read, first, end)
+
+
+def _stations_out(read: SeriesReads, first: date, end: date | None, **earlier: int) -> Any:
     start, _ = local_day_bounds(first, ZONE.key)
     return save_incident(
         Member(read.system.member),
@@ -126,6 +130,7 @@ def _five_stations_out(read: SeriesReads, first: date, end: date | None) -> Any:
         effect="stations_out",
         stations_out=[1, 2, 3, 4, 5],
         available_dc_mw=None,
+        **earlier,
     )
 
 
@@ -162,7 +167,7 @@ def test_a_day_names_the_stations_its_forecast_counted_on_only_when_some_were_ou
         assert day["assumed_state"]["since"] == local_day(-3).isoformat()
 
 
-def test_a_damaged_record_leaves_out_the_stations_and_keeps_the_figures(
+def test_a_damaged_earlier_record_leaves_out_the_stations_and_keeps_the_figures(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -170,10 +175,11 @@ def test_a_damaged_record_leaves_out_the_stations_and_keeps_the_figures(
     for offset in (-2, -1):
         read.meter(offset, 20)
         pinned(read.issue(offset), record)
+    _stations_out(read, local_day(-3), None, incident_id=record.pk, expected_revision=1)
     before = read.compare(-2, -1)
     assert [day["assumed_state"]["stations_in_service"] for day in before] == [23, 23]
 
-    revision = record.revisions.get()
+    revision = record.revisions.get(revision=1)
     stored_again(revision, snapshot={**revision.snapshot, "title": None})
     assert read.compare(-2, -1) == [{**day, "assumed_state": None} for day in before]
 
