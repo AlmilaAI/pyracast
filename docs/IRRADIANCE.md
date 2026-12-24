@@ -29,13 +29,11 @@ page holds the provider data conventions; the code is in `src/pyracast/irradianc
   an interval mean into invented day and night parts.
 
 ## Plant power limit
-- Outage scenarios clip at `pyracast.plants.forecasting.power_limit`: the row's inverter capacity, and for a `net_export` meter basis also the row's export limit — a positive limit
-  clips at that value, `0` clips to zero output, and `None` (not known) leaves the export limit out, never
-  invented.
-- The forecast method has its own cap (`pyracast.plants.layout.method_cap_mw`,
-  [FORECAST_METHOD.md](FORECAST_METHOD.md)): on `net_export` it refuses an export limit of `0` or `None` instead
-  of clipping to zero or leaving it out, and on `ac_generation` an unknown inverter capacity or an export limit
-  below it.
+- Forecasts and their outage scenarios clip at `pyracast.plants.layout.method_cap_mw`
+  ([FORECAST_METHOD.md](FORECAST_METHOD.md)): on `net_export` it refuses an export limit of `0` or `None`, and
+  on `ac_generation` an unknown inverter capacity or an export limit below it.
+- The checks of meter readings use `pyracast.plants.forecasting.power_limit`, which takes an export limit of
+  `0` as zero and leaves an unknown one out.
 - Clipping applies to each native interval before hourly aggregation: a mean cannot recover finer clipping.
 
 ## Sources
