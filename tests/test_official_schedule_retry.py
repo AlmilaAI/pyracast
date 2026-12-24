@@ -197,6 +197,26 @@ def test_discovery_cooldown_survives_connection_revision_change(
     assert first.provider_pause_until == resume
 
 
+def test_an_unforeseen_error_in_the_link_search_is_tried_again_after_an_hour(
+    plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = plant_site
+    job = _discovery(plant, system.admin)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("a value nobody foresaw")
+
+    monkeypatch.setattr(official_schedules, "discover_official_schedule_mapping", broken)
+    assert not run_official_schedule_discovery(job.pk, now=NOW)
+
+    job.refresh_from_db()
+    assert (job.status, job.last_error, job.available_at) == (
+        EpiasJobStatus.PENDING,
+        OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
+        NOW + timedelta(hours=1),
+    )
+
+
 @pytest.mark.parametrize("override", [False, True], ids=["restore", "manual-override"])
 def test_resuming_rate_limited_collection_keeps_the_jobs_delay_and_attempts(
     plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, override: bool
