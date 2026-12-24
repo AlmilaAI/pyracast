@@ -11,7 +11,6 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import (
-    CalibrationRun,
     ForecastIssuance,
     ForecastSeries,
     Plant,
@@ -39,8 +38,8 @@ from tests.support.notifications import (
     prepare_without_wait,
     ready,
 )
-from tests.support.performance_history import activated_calibration, estimated_actuals
-from tests.support.plant_operations import publish_snapshot, snapshot_for
+from tests.support.performance_history import estimated_actuals
+from tests.support.plant_operations import publish_snapshot, snapshot_for, stored_calibration
 from tests.support.series_reads import SeriesReads, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -57,27 +56,7 @@ def morning_email(
 
 
 def add_provider_data(system: ProviderSystem, plant: Plant) -> tuple[ForecastSnapshot, ...]:
-    configuration = plant.current_configuration
-    assert configuration is not None
-    training_start = TODAY - timedelta(days=20)
-    active = activated_calibration(system, configuration, 0.8, training_start, NOW)
-    CalibrationRun.objects.create(
-        plant=plant,
-        configuration=configuration,
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=training_start,
-        window_end=training_start + timedelta(days=7),
-        cutoff_at=NOW,
-        completed_at=NOW,
-        status="ready",
-        factor=0.9,
-    )
-    Plant.objects.filter(pk=plant.pk).update(
-        automatic_calibration_enabled=True,
-        automatic_calibration_enabled_by=system.member,
-        next_calibration_check_at=NOW,
-    )
+    stored_calibration(system, plant)
     snapshots = tuple(
         publish_snapshot(snapshot_for(system, day, collected_at=NOW, power_kw=power))
         for day, power in ((TODAY, 0.43), (TOMORROW, 0.57))
@@ -85,7 +64,6 @@ def add_provider_data(system: ProviderSystem, plant: Plant) -> tuple[ForecastSna
     actuals = estimated_actuals(system, TODAY, 0.68, SLOT - timedelta(minutes=1))
     cache_saved_days(actuals, NOW)
     assert ForecastIssuance.objects.filter(plant=plant, snapshot__in=snapshots).count() == 2
-    assert active.factor == 0.8
     CollectionJob.objects.create(
         binding=system.binding,
         scheduled_for=SLOT,

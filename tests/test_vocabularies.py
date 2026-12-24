@@ -34,12 +34,10 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.plants.models import (
-    CalibrationAssessment,
     CalibrationRun,
     PlantConfiguration,
     PlantEvent,
 )
-from pyracast.plants.numerics import FitAssessment
 from pyracast.regions.models import AuditAction, AuditEvent
 from tests.support.change_request_boundaries import (
     incident_request,
@@ -48,7 +46,7 @@ from tests.support.change_request_boundaries import (
 )
 from tests.support.domain import NOW, make_system, with_provider_site
 from tests.support.epias_api import archive_source
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.metering import connected
 from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.vocabularies import (
@@ -420,10 +418,6 @@ def test_a_cancelled_incident_change_is_stored_with_a_blank_kind_and_title(
 def test_every_mail_failure_can_be_stored_on_a_reminder_delivery() -> None:
     assert set(MailFailure) <= set(NotificationDeliveryError)
     assert set(PAUSED_DELIVERY_ERRORS) <= set(NotificationDeliveryError)
-
-
-def test_every_fitted_assessment_can_be_stored_on_a_calibration_run() -> None:
-    assert set(get_args(FitAssessment)) == set(CalibrationAssessment)
 
 
 def test_supported_languages_have_one_value_set() -> None:

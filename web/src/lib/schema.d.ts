@@ -1659,7 +1659,6 @@ export interface components {
          *     * `background` - Background work
          *     * `outage_detection` - Outage detection
          *     * `notifications` - Notifications
-         *     * `calibration` - Calibration
          *     * `retention` - Retention
          *     * `metering` - Metering
          * @enum {string}
@@ -1671,7 +1670,6 @@ export interface components {
             | "background"
             | "outage_detection"
             | "notifications"
-            | "calibration"
             | "retention"
             | "metering";
         /**
@@ -1793,10 +1791,6 @@ export interface components {
          *     * `reminder_disclosure_changed` - Reminder Disclosure Changed
          *     * `plant_not_approved` - Plant Not Approved
          *     * `configuration_changed` - Configuration Changed
-         *     * `production_source_changed` - Production Source Changed
-         *     * `outage_history_changed` - Outage History Changed
-         *     * `incumbent_changed` - Incumbent Changed
-         *     * `calibration_not_activatable` - Calibration Not Activatable
          *     * `review_reason_required` - Review Reason Required
          *     * `plant_parameters_changed` - Plant Parameters Changed
          *     * `plant_code_changed` - Plant Code Changed
@@ -1893,10 +1887,6 @@ export interface components {
             | "reminder_disclosure_changed"
             | "plant_not_approved"
             | "configuration_changed"
-            | "production_source_changed"
-            | "outage_history_changed"
-            | "incumbent_changed"
-            | "calibration_not_activatable"
             | "review_reason_required"
             | "plant_parameters_changed"
             | "plant_code_changed"

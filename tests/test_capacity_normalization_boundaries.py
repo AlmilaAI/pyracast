@@ -23,17 +23,13 @@ from pyracast.forecasts.models import (
     ReferenceCapacityNormalization,
 )
 from pyracast.forecasts.trust import normalization_problems
-from pyracast.local_time import local_day_bounds
-from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
-from pyracast.plants.preparation import prepare_calibration
-from pyracast.plants.training import run_calibration
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.capacity_normalization import normalize, scaled_system
 from tests.support.domain import NOW, ProviderSystem
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import publish_snapshot, snapshot_for
-from tests.support.plant_training import actual_snapshot_for
+from tests.support.provider_actuals import actual_snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -246,57 +242,6 @@ def test_normalization_replays_are_serialized_and_unique_in_postgresql(
     record.snapshot = record.source_snapshot
     with pytest.raises(IntegrityError), transaction.atomic():
         record.save(force_insert=True)
-
-
-def test_normalized_hobby_days_enter_current_calibration_with_original_provenance(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, target = scaled_system(monkeypatch)
-    plant = Plant.objects.get(region=system.region)
-    configuration_id = plant.current_configuration_id
-    assert configuration_id is not None
-    PlantConfiguration.objects.filter(pk=configuration_id).update(
-        binding=target, region_revision=target.region_revision
-    )
-    for offset in range(7):
-        day = date(2026, 10, 25) + timedelta(days=offset)
-        actual_snapshot_for(system, day)
-        start, _ = local_day_bounds(day, target.timezone)
-        ProductionObservation.objects.bulk_create(
-            [
-                ProductionObservation(
-                    plant=plant,
-                    configuration_id=configuration_id,
-                    measurement_basis="net_export",
-                    starts_at=start + timedelta(hours=hour),
-                    ends_at=start + timedelta(hours=hour + 1),
-                    energy_mwh=26,
-                    quality="valid",
-                    source="meter",
-                    recorded_by=system.member,
-                )
-                for hour in range(24)
-            ]
-        )
-    normalized_ids = normalize(system, target)
-    run = prepare_calibration(plant.pk)
-    assert run is not None
-    assert run_calibration(run.pk, NOW)
-    run.refresh_from_db()
-    assert run.status == "ready"
-    assert run.result["valid_days"] == 7
-    validation = run.result["current_source_validation"]
-    assert validation["valid_days"] == 7
-    assert validation["native_valid_days"] == 0
-    assert validation["capacity_normalized_valid_days"] == 7
-    assert not validation["eligible"]
-    assert {source["snapshot_id"] for source in run.dataset_manifest["sources"].values()} == set(
-        normalized_ids
-    )
-    assert all(
-        source["capacity_normalization"]["source_capacity_kw"] == 1
-        for source in run.dataset_manifest["sources"].values()
-    )
 
 
 def test_normalization_records_do_not_block_authorized_region_purge(

@@ -5,7 +5,7 @@ import pytest
 from django.core.management import CommandError
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import PhaseOutcome
 from pyracast.connections.contracts import ProviderData
@@ -19,12 +19,8 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.scheduler import enqueue_due as enqueue_reminders
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.management.commands import dispatch as dispatch_command
-from pyracast.plants.activation import reset_calibration
 from pyracast.plants.history import plant_outlook
-from pyracast.plants.models import CalibrationRun, Plant
 from pyracast.plants.operations import configuration_is_current
-from pyracast.plants.preparation import prepare_calibration
-from pyracast.plants.training import run_calibration
 from pyracast.regions.models import Region
 from pyracast.retention import Retention
 from pyracast.trash import purge_expired, restore_region, trash_region
@@ -32,7 +28,7 @@ from tests.support.domain import NOW, FakeAdapter
 from tests.support.jobs import calculate, collect, publish
 from tests.support.kinds import stub_actors
 from tests.support.notifications import SLOT, configured
-from tests.support.plant_operations import make_plant, make_provider_plant, request_run
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.trash_boundaries import _race_before_region_lock
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -47,9 +43,6 @@ def test_trashed_location_blocks_domain_and_restores_access(
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert not binding_is_current(system.binding)
     assert not configuration_is_current(configuration)
-    assert prepare_calibration(plant.pk) is None
-    with pytest.raises(Region.DoesNotExist):
-        reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     with pytest.raises(Region.DoesNotExist):
         plant_outlook(
             Member(system.member),
@@ -86,11 +79,10 @@ def test_region_trash_prevents_inflight_publication_and_new_jobs(
 def test_purged_queue_identifiers_are_ignored() -> None:
     assert claim(987654321, NOW) is None
     assert not collect(987654321, FakeAdapter(), calculate, NOW)
-    assert not run_calibration(987654321, NOW)
     assert not process_notification(987654321, NOW)
 
 
-def test_dispatch_runs_method_notifications_collection_calibration_retention_metering_in_order(
+def test_dispatch_runs_method_notifications_collection_retention_metering_in_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
@@ -106,7 +98,6 @@ def test_dispatch_runs_method_notifications_collection_calibration_retention_met
 
     monkeypatch.setattr(dispatcher, "RETENTION", (Retention("rows", timedelta(0), sweep),))
     for name in (
-        "dispatch_calibrations",
         "dispatch_notifications",
         "dispatch_epias",
     ):
@@ -136,7 +127,6 @@ def test_dispatch_runs_method_notifications_collection_calibration_retention_met
         "dispatch_method_issues",
         "dispatch_notifications",
         "dispatch",
-        "dispatch_calibrations",
         "purge",
         "sweep",
         "dispatch_epias",
@@ -173,23 +163,3 @@ def test_reminder_candidate_purged_before_region_lock(monkeypatch: pytest.Monkey
         )
         == []
     )
-
-
-def test_calibration_identity_purged_before_region_lock(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = request_run(system, plant)
-
-    def purge() -> None:
-        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-        purge_expired(NOW + timedelta(days=31))
-
-    assert (
-        _race_before_region_lock(
-            monkeypatch, "get", lambda: run_calibration(run.pk, NOW), purge, lock_model=Tenant
-        )
-        is False
-    )
-    assert not Plant.objects.filter(pk=plant.pk).exists()
-    assert not CalibrationRun.objects.filter(pk=run.pk).exists()

@@ -412,37 +412,22 @@ def test_rollback_returns_both_the_workspace_and_plant_turn(weather: WeatherScen
     assert not ServiceCursor.objects.filter(scope="method:internal").exists()
 
 
-def test_ordinary_work_displaces_internal_claims_in_secondary_lanes(
+def test_ordinary_collections_displace_internal_claims(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.forecasts.jobs.claim import claim
     from pyracast.forecasts.jobs.ready import pending_job_ids
     from pyracast.forecasts.models import CollectionJob
-    from pyracast.plants import training
-    from pyracast.plants.models import CalibrationRun
 
     internal = make_provider_plant(monkeypatch, label="private")
     ordinary = make_provider_plant(monkeypatch, label="customer")
     Tenant.objects.filter(pk=internal[0].tenant.pk).update(is_internal=True)
-    for system, plant in (internal, ordinary):
+    for system, _ in (internal, ordinary):
         assert CollectionJob.objects.filter(binding=system.binding, scheduled_for=NOW).exists()
-        CalibrationRun.objects.create(
-            plant=plant,
-            configuration=plant.current_configuration,
-            binding=system.binding,
-            requested_by=system.member,
-            window_start=NOW.date() - timedelta(days=1),
-            window_end=NOW.date() - timedelta(days=1),
-            cutoff_at=NOW,
-        )
-    system, plant = internal
+    system, _ = internal
     private = CollectionJob.objects.get(binding=system.binding, scheduled_for=NOW)
     assert private.pk not in pending_job_ids(NOW)
     assert not claim(private.pk, NOW)
-    assert training.pending_calibration_ids(NOW) == [
-        CalibrationRun.objects.get(plant=ordinary[1]).pk
-    ]
-    assert not training.run_calibration(CalibrationRun.objects.get(plant=plant).pk, NOW)
 
 
 def test_a_security_code_displaces_internal_notices_and_reminders_at_claim(

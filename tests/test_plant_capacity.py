@@ -26,13 +26,11 @@ from pyracast.plants.capacity import (
     covering,
     current_capacity,
     first_difference,
-    limit_changes,
 )
 from pyracast.plants.models import PlantCapacityRow, PlantConfiguration, PlantEvent
 from pyracast.regions.models import RegionStatus
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import with_provider_site
 from tests.support.method_issues import weather_transport
 from tests.support.plant_capacity import (
     EARLIEST,
@@ -49,7 +47,6 @@ from tests.support.plant_capacity import (
 from tests.support.plant_capacity import (
     capacity_site as capacity_site,
 )
-from tests.support.plant_operations import request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -135,9 +132,6 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
 ) -> None:
     site = capacity_site
     assert site.plant.current_configuration_id is not None
-    with_provider_site(site.system)
-    site.plant.refresh_from_db()
-    run = request_run(site.system, site.plant)
     counts = (
         PlantConfiguration.objects.count(),
         EpiasCollectionJob.objects.count(),
@@ -169,10 +163,6 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
         CollectionJob.objects.count(),
     )
     assert sent == []
-    run.refresh_from_db()
-    assert run.status == "superseded"
-    completion = PlantEvent.objects.get(plant=site.plant, action="calibration_completed")
-    assert completion.details["reason"] == "capacity_changed"
     _, viewer = add_viewer(site)
     assert viewer.get(site.plants_url).json()["results"][0]["capacity"] == shown
     assert viewer.get(f"{site.tenant_url}sites/").json()["results"][0]["plant"]["capacity"] == shown
@@ -981,17 +971,6 @@ def test_the_first_difference_of_equal_lists_is_none() -> None:
     rows = (Row(1, EARLIEST, 93.01, 121.08), Row(2, STEP, 100, 130.48))
     assert first_difference(rows, rows) is None
     assert first_difference(rows, rows[:1]) == STEP
-
-
-def test_the_dated_limits_keep_the_first_row_of_each_run_of_equal_limits() -> None:
-    rows = (
-        Row(1, EARLIEST, 93.01, 121.08),
-        Row(2, STEP, 93.01, 121.08),
-        Row(3, TODAY, 100, 130.48),
-        Row(4, PLANNED, 93.01, 121.08),
-    )
-    assert limit_changes(rows) == (rows[0], rows[2], rows[3])
-    assert limit_changes(()) == ()
 
 
 def test_a_day_before_the_earliest_row_is_not_covered() -> None:

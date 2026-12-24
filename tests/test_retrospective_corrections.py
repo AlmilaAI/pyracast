@@ -22,7 +22,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from tests.support.concurrency import committed_elsewhere
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect
 from tests.support.method_issues import (

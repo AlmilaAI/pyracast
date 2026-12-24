@@ -97,7 +97,6 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellation
 from pyracast.notifications.transmitting import try_lock_delivery_sender
-from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     CalibrationActivation,
@@ -211,10 +210,6 @@ def restore_blocker(region: Region, now: datetime) -> ErrorCode | None:
     return None
 
 
-def _cancel_calibrations(plants: list[int], now: datetime) -> None:
-    supersede_open_runs(plants, SupersedeReason.TRASHED, now)
-
-
 def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Region:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
@@ -244,7 +239,6 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
             status=CollectionJobStatus.STALE, last_error="", lease_token=None, lease_expires_at=None
         )
         cancel_region_imports(region_id, now)
-        _cancel_calibrations([plant.pk for plant in plants], now)
         cancel_plant_notices(
             OutboundMail.objects.filter(audit_event__region=region, kind__in=REVIEW_MAIL.values()),
             now,

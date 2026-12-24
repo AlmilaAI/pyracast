@@ -61,7 +61,7 @@ from pyracast.plants.observations import (
     with_later_neighbours,
 )
 from pyracast.plants.operations import configuration_is_current
-from pyracast.plants.preparation import readings_changed
+from pyracast.plants.stop_checks import readings_arrived
 from pyracast.regions.models import Region
 
 PRODUCTION_BATCH_LIMIT = 2000
@@ -606,7 +606,7 @@ def change_production(
                 action=PlantEventAction.PRODUCTION_CHANGED,
                 details=_audit(effective_audit, configuration.pk, list(saved.values()), unchanged),
             )
-            readings_changed(plant_id, min(row.starts_at for row in writes))
+            readings_arrived(plant_id, min(row.starts_at for row in writes), timezone.now())
         return {
             "created": len(prepared) - unchanged,
             "existing": unchanged,

@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Protocol
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -23,36 +22,15 @@ from pyracast.forecasts.models import (
 from pyracast.regions.models import Region
 
 
-class IssuanceArchive[Prepared](Protocol):
-    def save(
-        self, prepared: Prepared, snapshot: ForecastSnapshot, published_at: datetime
-    ) -> None: ...
-
-
-class PublicationHooks[Prepared](Protocol):
-    """What a publication does for the plants of its region; the publisher owns the transaction."""
-
-    def prepare(self, snapshot: ForecastSnapshot) -> Prepared: ...
-
-    # Called inside the transaction after the job lock and before the provider account lock.
-    def lock(self, region_id: int) -> IssuanceArchive[Prepared]: ...
-
-    def actuals_published(self, binding: SiteBinding, now: datetime) -> None: ...
-
-
-def publish[Prepared](
+def publish(
     lease: Lease,
     snapshot: ForecastSnapshot,
     payload: dict[str, object],
     now: datetime,
     *,
-    hooks: PublicationHooks[Prepared],
     daily_payloads: dict[str, dict[str, object]] | None = None,
-    prepared_issuances: Prepared | None = None,
 ) -> bool:
     clock = Clock(now)
-    if prepared_issuances is None:
-        prepared_issuances = hooks.prepare(snapshot)
     with transaction.atomic():
         Region.objects.select_for_update().get(pk=lease.binding.region_id)
         job = CollectionJob.objects.select_for_update().get(pk=lease.job_id)
@@ -66,7 +44,6 @@ def publish[Prepared](
         )
         if snapshot.source_kind != expected_kind:
             raise ValidationError("Snapshot source must match the collection endpoint.")
-        archive = hooks.lock(lease.binding.region_id)
         ProviderAccount.objects.select_for_update().get(pk=lease.binding.provider_account_id)
         now = clock.now()
         if not owns(job, lease.token, CollectionJobStatus.RUNNING, now):
@@ -85,7 +62,6 @@ def publish[Prepared](
                         "daily_payloads": daily_payloads or {},
                     },
                 )
-                archive.save(prepared_issuances, snapshot, now)
             ForecastSnapshot.objects.filter(pk=snapshot.pk, available_at__isnull=True).update(
                 available_at=now
             )
@@ -111,9 +87,4 @@ def publish[Prepared](
                     )
         release(job)
         job.save(update_fields=("status", "last_error", "lease_token", "lease_expires_at"))
-        if (
-            job.status == CollectionJobStatus.SUCCEEDED
-            and job.endpoint == CollectionEndpoint.ESTIMATED_ACTUALS
-        ):
-            hooks.actuals_published(binding, now)
         return job.status == CollectionJobStatus.SUCCEEDED

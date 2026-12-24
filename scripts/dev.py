@@ -406,12 +406,11 @@ def wait_for_jobs(timeout: float = DRAIN.total_seconds()) -> None:
     from pyracast.forecasts.models import CollectionJob
     from pyracast.metering.models import EpiasCollectionJob
     from pyracast.notifications.models import NotificationDelivery
-    from pyracast.plants.models import CalibrationRun
 
     deadline = time.monotonic() + timeout
     while any(
         model.objects.filter(status="running").exists()
-        for model in (CollectionJob, EpiasCollectionJob, CalibrationRun)
+        for model in (CollectionJob, EpiasCollectionJob)
     ) or any(
         model.objects.filter(status="sending").exists()
         for model in (NotificationDelivery, OutboundMail)

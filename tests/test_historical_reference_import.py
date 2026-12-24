@@ -1,13 +1,12 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 from threading import Barrier
 from typing import Any
 
-import psycopg
 import pytest
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.management import call_command
@@ -21,7 +20,6 @@ from django.db import (
 )
 from psycopg.errors import LockNotAvailable
 
-from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.coverage import history_day_complete
@@ -32,11 +30,8 @@ from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, Historica
 from pyracast.forecasts.trust import PROBLEM_MESSAGES, reference_problems
 from pyracast.irradiance.solcast_export import read_trusted_file
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.capacity import Values
-from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditEvent, Region
-from tests.support.domain import NOW, plant_today
+from tests.support.domain import NOW
 from tests.support.historical_reference_import import (
     REFERENCE,
     archive,
@@ -44,7 +39,7 @@ from tests.support.historical_reference_import import (
     system_for_import,
 )
 from tests.support.invariants import stored_again
-from tests.support.plant_training import actual_snapshot_for
+from tests.support.provider_actuals import actual_snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -395,36 +390,6 @@ def test_archive_failure_rolls_back_all_days_before_preparation(
     assert not ForecastSnapshot.objects.exists()
     assert not CollectionJob.objects.filter(endpoint="historical_import").exists()
     assert not AuditEvent.objects.filter(action="historical_reference_imported").exists()
-
-
-def test_calibration_is_prepared_once_after_whole_archive_commits(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = system_for_import(monkeypatch)
-    system.binding.refresh_from_db()
-    plant = create_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(production_start=plant_today(), name="Plant"),
-        Values(1, 1),
-    )
-    path = power_file(tmp_path)
-    observed: list[int] = []
-
-    def prepare(plant_id: int, now: datetime | None = None) -> None:
-        with psycopg.connect(**connection.get_connection_params(), autocommit=True) as other:
-            assert other.execute("SELECT count(*) FROM forecasts_forecastsnapshot").fetchone() == (
-                2,
-            )
-        observed.append(plant_id)
-
-    monkeypatch.setattr("pyracast.plants.preparation.prepare_calibration", prepare)
-    record = archive(system, path)
-    assert observed == [plant.pk]
-    assert archive(system, path) == record
-    assert observed == [plant.pk]
 
 
 def test_database_uniqueness_preserves_regular_slots_and_import_days(

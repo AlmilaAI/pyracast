@@ -57,8 +57,6 @@ from pyracast.orchestration.kinds import METHOD_ISSUE
 from pyracast.plants.capacity import Row
 from pyracast.plants.measurements import Measurement, select_plant_meter
 from pyracast.plants.models import (
-    CalibrationRun,
-    CalibrationStatus,
     Plant,
     PlantConfiguration,
     PlantMethodFacts,
@@ -70,7 +68,6 @@ from pyracast.plants.production_changes import (
     ObservationInput,
     change_production,
 )
-from pyracast.plants.training import run_calibration
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import correct_location
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
@@ -165,11 +162,6 @@ def _record_day(plant: Plant, day: date, *, quality: str = "valid") -> list[int]
         ],
     )
     assert result["count"] == 24
-    calibration_ids = CalibrationRun.objects.filter(
-        plant=plant, status=CalibrationStatus.PENDING
-    ).values_list("pk", flat=True)
-    for run_id in calibration_ids:
-        assert run_calibration(run_id)
     return result["ids"]
 
 

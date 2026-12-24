@@ -76,8 +76,8 @@ from tests.support.invariants import (
     stored_violations,
 )
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected
-from tests.support.plant_operations import make_plant, make_provider_plant, request_run
-from tests.support.plant_training import actual_snapshot_for
+from tests.support.plant_operations import make_plant, make_provider_plant, stored_calibration
+from tests.support.provider_actuals import actual_snapshot_for
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db
@@ -226,7 +226,7 @@ def meter_period_continued_over(**identity: object) -> Stage:
 
 
 def calibration_run(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    run = request_run(*make_provider_plant(monkeypatch))
+    run = stored_calibration(*make_provider_plant(monkeypatch), status="pending", completed_at=None)
     return CalibrationRun.objects.filter(pk=run.pk)
 
 
@@ -345,12 +345,6 @@ def rejected_request(monkeypatch: pytest.MonkeyPatch) -> Rows:
 
 def incident_change(monkeypatch: pytest.MonkeyPatch) -> Rows:
     return IncidentChange.objects.filter(request=incident_request(make_request_case(monkeypatch)))
-
-
-def reminder_schedule(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    system = make_system()
-    schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
-    return ReminderSchedule.objects.filter(pk=schedule.pk)
 
 
 def audit_event(monkeypatch: pytest.MonkeyPatch) -> Rows:

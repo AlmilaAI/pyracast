@@ -8,8 +8,15 @@ from astral import Observer, refraction_at_zenith
 from astral.sun import sunrise, sunset, zenith
 from hypothesis import example, given, strategies
 
+from pyracast.connections.models import SiteBinding
 from pyracast.local_time import local_day_bounds
-from pyracast.solar import DAYLIGHT_POLICY, Daylight, daylight_from_events, daylight_window
+from pyracast.solar import (
+    DAYLIGHT_POLICY,
+    Daylight,
+    daylight_from_events,
+    daylight_window,
+    forecast_cutoff,
+)
 
 # Astral's sunrise convention: upper solar limb on the sea-level horizon, with refraction.
 HORIZON_ZENITH = 90 + 32 / 120 + refraction_at_zenith(90 + 32 / 120)
@@ -205,6 +212,13 @@ def test_polar_night_has_no_required_meter_intervals(latitude: float, longitude:
     assert result.windows == ()
     assert result.sunrise is None
     assert result.sunset is None
+
+
+@pytest.mark.parametrize("day", [date(2026, 6, 21), date(2026, 12, 21)])
+def test_polar_cutoff_is_local_day_start(day: date) -> None:
+    site = SiteBinding(timezone="Europe/Oslo", latitude=80.0, longitude=18)
+    midnight = datetime.combine(day, time(), ZoneInfo(site.timezone))
+    assert forecast_cutoff(day, site) == midnight
 
 
 @pytest.mark.parametrize("latitude", [float("nan"), float("inf"), -91, 91])

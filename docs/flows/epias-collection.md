@@ -48,7 +48,7 @@
   local gaps or changed EIC, real-time or settlement ID (established, or confirmed retry's retained
   absent ID). Subscriptions project from production start. **Code runs**
   (`src/pyracast/metering/code_runs.py`) break only on local gaps or EIC changes; renumbering
-  keeps configuration, entries and calibration.
+  keeps configuration and entries.
 - Immutable evidence records effective/knowledge times; new real-time IDs never inherit settlement.
   Missing/ambiguous settlement pauses reads, keeps history and rechecks daily; changed established
   settlement IDs hold settlement pending [operator verification](platform-console.md) of both IDs;

@@ -16,7 +16,6 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import delivery_matches_live
 from pyracast.notifications.reminder_notice import reminder_footer
 from pyracast.plants.models import Plant, PlantMethodFacts
-from tests.support.console_records import meter_and_calibration
 from tests.support.domain import System
 from tests.support.method_email import (
     MORNING,
@@ -52,8 +51,6 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     effect: str,
 ) -> None:
     system, plant, delivery, facts = method_email
-    _, calibration = meter_and_calibration(system, plant)
-    assert calibration.factor == 0.5
     count_stations(plant, system.admin, SLOT - timedelta(hours=2))
     today = issue(facts, TODAY, SLOT - timedelta(hours=24), 80)
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
@@ -78,12 +75,9 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     # This test checks outage overlay handling at SLOT without waiting for a forecast update.
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
 
-    with CaptureQueriesContext(connection) as queries:
-        delivered = process_notification(delivery.pk, SLOT)
-        assert delivered
+    assert process_notification(delivery.pk, SLOT)
     delivery.refresh_from_db()
     assert delivery.snapshot_id is None
-    assert all('"plants_calibrationrun"' not in query["sql"] for query in queries)
     assert delivery.prepared_message is not None
     context = delivery.prepared_message["report_context"]
     for row, source in zip(context["days"], (today, tomorrow), strict=True):

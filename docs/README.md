@@ -7,7 +7,7 @@ Read the page your change touches; each answers one kind of question.
 | Which system-wide rule my change touches: tenancy, sessions, jobs, providers, database, API | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | The rules of one product or operations area | [flows/README.md](flows/README.md) |
 | What the customer forecast method keeps, from weather to power | [FORECAST_METHOD.md](FORECAST_METHOD.md) |
-| What a provider's number means, and what the Solcast reference path claims | [IRRADIANCE.md](IRRADIANCE.md) |
+| What a provider's number means | [IRRADIANCE.md](IRRADIANCE.md) |
 | Which tables, columns and constraints exist (generated) | [DATA_MODEL.md](DATA_MODEL.md) |
 | What a solar plant must report, by when, what can be read, and what forecast error costs | [MARKET.md](MARKET.md) |
 | What binds a library or service, and where its version is pinned | [STACK.md](STACK.md) |

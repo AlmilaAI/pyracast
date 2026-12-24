@@ -35,7 +35,7 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str)
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 21
+    assert len(actors) == 20
     assert actors["collect_morning_weather"].queue_name == "method"
     assert ACTORS["collect_morning_weather"] == ActorBound(LEASE, TIME_LIMIT)
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
@@ -100,7 +100,6 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         ("dispatch_access_probe", 0),
         ("dispatch_forward_forecast_updates", 0),
         ("dispatch_stop_judgements", 0),
-        ("dispatch_calibrations", 0),
     ):
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
     monkeypatch.setattr(dispatcher, "reconcile", publisher("reconcile", PhaseOutcome()))
@@ -115,7 +114,6 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         "method",
         "notifications",
         "collection",
-        "calibration",
         "retention",
         "metering",
         "reconcile",
@@ -133,7 +131,6 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         "dispatch_notifications": ["send_forecast_reminder", "send_outbound_mail"],
         "dispatch_collections": ["collect_forecast"],
         "dispatch_revalidations": ["revalidate_provider_account"],
-        "dispatch_calibrations": ["calibrate_plant"],
         "dispatch_epias": [
             "collect_epias",
             "acquire_meter_period",
