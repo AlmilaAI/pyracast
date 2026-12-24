@@ -3594,9 +3594,9 @@ def test_non_integer_hour_timezone_uses_local_hour_for_coverage_and_revert_outco
     from pyracast.plants.production_changes import ProductionChange, batch_revert_outcomes
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, plant = make_provider_plant(monkeypatch, label="kolkata-tz")
+    system, plant = make_plant(monkeypatch, label="kolkata-tz")
     system.region.timezone = "Asia/Kolkata"
-    system.binding.save(update_fields=("timezone",))
+    system.region.save(update_fields=("timezone",))
     PlantConfiguration.objects.filter(plant=plant).update(timezone="Asia/Kolkata")
     plant.refresh_from_db()
 

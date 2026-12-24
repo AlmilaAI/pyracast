@@ -261,7 +261,8 @@ def test_history_preserves_dst_interval_bounds(
     monkeypatch: pytest.MonkeyPatch, day: date, count: int
 ) -> None:
     system, plant = make_provider_plant(monkeypatch)
-    system.region.timezone = "Europe/Berlin"
+    system.region.timezone = system.binding.timezone = "Europe/Berlin"
+    system.region.save(update_fields=("timezone",))
     system.binding.save(update_fields=("timezone",))
     PlantConfiguration.objects.filter(plant=plant).update(timezone=system.region.timezone)
     saved_actuals(system, day)
@@ -547,10 +548,9 @@ def test_production_grid_refuses_finer_view_than_effective_stored_rows(
 def test_dst_quarter_production_history_emits_92_and_100_intervals_with_midnight_boundary(
     monkeypatch: pytest.MonkeyPatch, day: date, quarters: int
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     zone = "Europe/Berlin"
     system.region.timezone = zone
-    system.binding.save(update_fields=("timezone",))
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
     PlantConfiguration.objects.filter(plant=plant).update(timezone=zone)
     plant.refresh_from_db()
