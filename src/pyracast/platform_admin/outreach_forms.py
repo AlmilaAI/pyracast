@@ -120,8 +120,11 @@ class TextForm(forms.Form):
         return text
 
 
-class SendForm(forms.Form):
+class SeenForm(forms.Form):
     seen = forms.CharField(max_length=64, widget=forms.HiddenInput)
+
+
+class SendForm(SeenForm):
     when = forms.ChoiceField(choices=[(when.value, when.name) for when in When])
 
 

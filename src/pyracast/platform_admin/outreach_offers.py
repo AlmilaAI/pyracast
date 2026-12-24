@@ -26,7 +26,7 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.offer_document import VAT_RATE, lira
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of, plants_of
-from pyracast.outreach.people import Firm, firm_of
+from pyracast.outreach.people import Firm, Person, firm_of, person_of
 from pyracast.platform_admin import outreach as emails
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.platform_admin.offer_rows import OfferRow
@@ -79,8 +79,7 @@ def _page(
     request: HttpRequest,
     site: PlatformAdminSite,
     form: OfferForm,
-    firm: Firm,
-    name: str,
+    person: Person,
     back: str,
     kinds: list[emails.KindChoice],
 ) -> HttpResponse:
@@ -91,8 +90,7 @@ def _page(
         _("What do we send?"),
         {
             "form": form,
-            "firm": firm,
-            "names": [name],
+            "written_to": emails._written_to([person]),
             "back": back,
             "kinds": kinds,
             "vat_rate": f"{VAT_RATE:f}",
@@ -103,12 +101,12 @@ def _page(
 
 @require_http_methods(["GET", "POST"])
 def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    addressees = emails._addressees(request)
+    everyone = emails._everyone_chosen(request)
     whom = emails._first_step(request)
-    if len(addressees) != 1:
+    if len(everyone) != 1:
         messages.error(request, _("An offer goes to one person. Choose one."))
         return redirect(whom)
-    (person,) = addressees
+    (person,) = everyone
     firm = person.firm
     form = OfferForm(firm, form_data(request), initial=_initial(firm, timezone.localdate()))
 
@@ -117,10 +115,8 @@ def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         offer_operations.write_offer(emails._platform(request), submission, person, form.terms())
         return redirect("admin:workspace_email_look", submission=submission)
 
-    kinds = emails.kind_choices(request, addressees, OutreachKind.OFFER)
-    return submitted(request, form, write) or _page(
-        request, site, form, firm, person.label, whom, kinds
-    )
+    kinds = emails.kind_choices(request, everyone, OutreachKind.OFFER)
+    return submitted(request, form, write) or _page(request, site, form, person, whom, kinds)
 
 
 @require_http_methods(["GET", "POST"])
@@ -146,8 +142,9 @@ def edit_offer(
         return redirect("admin:workspace_email_look", submission=submission)
 
     look = reverse("admin:workspace_email_look", args=(submission,))
-    name = mail.recipient_name or mail.address
-    return submitted(request, form, rewrite) or _page(request, site, form, firm, name, look, [])
+    return submitted(request, form, rewrite) or _page(
+        request, site, form, person_of(mail), look, []
+    )
 
 
 @csp_override(FILE_POLICY)

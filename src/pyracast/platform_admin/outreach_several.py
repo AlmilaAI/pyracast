@@ -22,7 +22,6 @@ from pyracast.platform_admin.forms import form_data, submitted
 from pyracast.platform_admin.outreach import (
     SECTION,
     Pages,
-    _addressees,
     _asked,
     _chosen_people,
     _drafts_or_result,
@@ -130,7 +129,7 @@ def new_comparisons(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRes
 
     if response := submitted(request, form, write):
         return response
-    addressees = _addressees(request)
+    everyone = [person for people in chosen.values() for person in people]
     return site.workspace_response(
         request,
         SECTION,
@@ -138,7 +137,7 @@ def new_comparisons(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRes
         {
             "form": form,
             "seen": seen,
-            "written_to": _written_to(addressees),
+            "written_to": _written_to(everyone),
             "asked": _asked(request),
             "span": span,
             "spans": _SPANS.items(),
@@ -147,7 +146,7 @@ def new_comparisons(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRes
             "left": [_shown(figures) for figures in left],
             "mails": mails,
             "back": _first_step(request),
-            "kinds": kind_choices(request, addressees, OutreachKind.COMPARISON),
+            "kinds": kind_choices(request, everyone, OutreachKind.COMPARISON),
         },
         status=400 if request.method == "POST" else 200,
         template="email_comparisons",

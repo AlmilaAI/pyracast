@@ -74,6 +74,7 @@ from pyracast.platform_admin.outreach_forms import (
     ContactForm,
     FirmForm,
     OutcomeForm,
+    SeenForm,
     SenderForm,
     SendForm,
     TextForm,
@@ -428,8 +429,9 @@ def _chosen_people(request: HttpRequest) -> dict[Firm, list[Person]]:
     return people_of
 
 
-def _addressees(request: HttpRequest) -> list[Person]:
-    return one_mail_each(chain.from_iterable(_chosen_people(request).values()))
+def _everyone_chosen(request: HttpRequest) -> list[Person]:
+    """Who is chosen in two companies stands here twice."""
+    return [*chain.from_iterable(_chosen_people(request).values())]
 
 
 def _firms_of(people: Sequence[Person]) -> list[Firm]:
@@ -441,7 +443,8 @@ def _written_to(people: Sequence[Person]) -> str:
     firms = ", ".join(firm.name for firm in _firms_of(people))
     if len(_firms_of(people)) == 1:
         return f"{', '.join(person.label for person in people)} · {firms}"
-    count = ngettext("%(count)s person", "%(count)s people", len(people)) % {"count": len(people)}
+    persons = len(one_mail_each(people))
+    count = ngettext("%(count)s person", "%(count)s people", persons) % {"count": persons}
     return f"{count} · {firms}"
 
 
@@ -499,7 +502,8 @@ def _starting_text(introduced: Plant | None, addressees: Sequence[Person]) -> di
 
 @require_http_methods(["GET", "POST"])
 def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    addressees = _addressees(request)
+    everyone = _everyone_chosen(request)
+    addressees = one_mail_each(everyone)
     if not addressees:
         messages.error(request, _("Choose at least one person."))
         return redirect(_first_step(request))
@@ -538,7 +542,7 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             "form": form,
             "written_to": _written_to(addressees),
             "back": _first_step(request),
-            "kinds": kind_choices(request, addressees, OutreachKind.OWN_TEXT),
+            "kinds": kind_choices(request, everyone, OutreachKind.OWN_TEXT),
         },
         section=SECTION,
     )
@@ -641,8 +645,8 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
             messages.info(request, _("This email was sent before; nothing is sent twice."))
         return waiting
     copy_wanted = request.POST.get("action") == "copy"
-    reminds = waiting[0].kind == OutreachKind.REMINDER
-    form = (ReminderSendForm if reminds and not copy_wanted else SendForm)(form_data(request))
+    send_form = ReminderSendForm if waiting[0].kind == OutreachKind.REMINDER else SendForm
+    form = (SeenForm if copy_wanted else send_form)(form_data(request))
 
     def send() -> HttpResponse:
         seen, access = form.cleaned_data["seen"], _platform(request)
@@ -838,26 +842,28 @@ def firm_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
 
 def _contact_change(
     request: HttpRequest, contact_id: int, change: Callable[[Platform, int], None], done: str
-) -> HttpResponse:
+) -> Firm:
     contact = get_object_or_404(Contact.objects.select_related("tenant"), pk=contact_id)
     firm = (
         Firm(contact.tenant.name, contact.tenant.pk) if contact.tenant else Firm(contact.firm_name)
     )
     _done(request, partial(change, _platform(request), contact.pk), done)
-    page = "email_people" if change is operations.record_iys_check else "email_firm"
-    return redirect(f"{reverse(f'admin:workspace_{page}')}?{firm_query(firm)}")
+    return firm
 
 
 @require_POST
 def contact_deletion(request: HttpRequest, contact_id: int) -> HttpResponse:
-    return _contact_change(
+    firm = _contact_change(
         request, contact_id, operations.delete_contact, _("The person was deleted.")
     )
+    return redirect(f"{reverse('admin:workspace_email_firm')}?{firm_query(firm)}")
 
 
 @require_POST
 def contact_register_check(request: HttpRequest, contact_id: int) -> HttpResponse:
-    return _contact_change(request, contact_id, operations.record_iys_check, _("Saved."))
+    firm = _contact_change(request, contact_id, operations.record_iys_check, _("Saved."))
+    query = _same_people(request) or firm_query(firm)
+    return redirect(f"{reverse('admin:workspace_email_people')}?{query}")
 
 
 @require_http_methods(["GET", "POST"])

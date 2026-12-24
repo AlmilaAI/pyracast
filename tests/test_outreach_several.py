@@ -162,6 +162,17 @@ def test_a_second_company_joins_the_same_page(console: Client) -> None:
     assert next(k for k in text_page.context["kinds"] if k.label == "Teklif").address is None
 
 
+def test_the_register_check_keeps_the_other_companies(console: Client) -> None:
+    first, member = firm_with_team("Örnek Enerji")
+    query = f"firm={first.tenant_id}&to=member-{member.pk}&name=Yayla"
+    entry = {"name": "Santral", "address": "info@yayla.example", "reason": "general_address"}
+    people = console.post(f"{url('email_people')}?{query}", entry | {"company": "1"})["Location"]
+    check = f"{url('email_contact_register', Contact.objects.get().pk)}?{people.split('?')[1]}"
+    assert f'action="{check}"' in text(console.get(people))
+    assert console.post(check)["Location"] == people
+    assert console.get(people).context["unchecked"] == []
+
+
 def test_more_companies_than_a_day_can_take_are_no_page(console: Client) -> None:
     query = "&".join(f"name=Firma {index}" for index in range(operations.DAILY_MAILS + 1))
     assert console.get(f"{url('email_people')}?{query}").status_code == 404
@@ -377,7 +388,13 @@ def test_a_second_tab_takes_the_last_places(console: Client) -> None:
     assert "4 of the day's 10 places are free" in text(again)
     OutreachMail.objects.filter(submission=other).update(planned_at=NOON + timedelta(days=1))
     plan(operator(), draft(operator(), Firm("Göl Örnek")), NOON)
-    assert "No room for 6 emails" in text(console.get(url("email_look", submission)))
+    page = console.get(url("email_look", submission))
+    assert "No room for 6 emails" in text(page)
+    # The copy to the operator takes no place and needs no day.
+    copy = {"seen": page.context["seen"], "action": "copy"}
+    assert "The copy goes to" in text(
+        console.post(url("email_look", submission), copy, follow=True)
+    )
 
 
 def test_a_person_of_two_companies_gets_one_mail(console: Client, firms: ComparedFirms) -> None:
@@ -393,9 +410,16 @@ def test_a_person_of_two_companies_gets_one_mail(console: Client, firms: Compare
     query = f"?firm={first.tenant_id}&to=team&firm={second.tenant_id}&to=member-{member.pk}"
     (left,) = console.get(url("email_comparison") + query).context["left"]
     assert left["reason"].endswith("The same person already gets the email of Örnek Enerji.")
+    page = console.get(url("email_comparison") + query, headers=TURKISH)
+    assert "1 kişi · Örnek Enerji, Bozkır Örnek" in text(page)  # noqa: RUF001 -- Turkish copy.
+    # An offer names one company, so a person chosen in two gets none.
+    assert next(k for k in page.context["kinds"] if k.label == "Teklif").address is None
+    assert console.get(url("email_offer") + query).status_code == 302
     # Without figures in the first company the mail of the second one goes.
     del firms.by_plant[Plant.objects.get(name="Örnek Enerji GES").pk]
     Plant.objects.filter(name="Örnek Enerji GES").delete()
+    kinds = console.get(url("email_text") + query, headers=TURKISH).context["kinds"]
+    assert "Karşılaştırma" in [kind.label for kind in kinds]  # noqa: RUF001 -- Turkish copy.
     (sent,) = console.get(url("email_comparison") + query).context["sendable"]
     assert sent["firm"] == second
 

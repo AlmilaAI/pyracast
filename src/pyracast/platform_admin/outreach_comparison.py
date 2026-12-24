@@ -31,9 +31,9 @@ from pyracast.platform_admin.forms import form_data, submitted
 from pyracast.platform_admin.outreach import (
     SECTION,
     Pages,
-    _addressees,
     _asked,
-    _chosen_people,
+    _everyone_chosen,
+    _firms_of,
     _first_step,
     _platform,
     _same_people,
@@ -86,11 +86,11 @@ def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRo
 
 @require_http_methods(["GET", "POST"])
 def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    addressees = _addressees(request)
+    addressees = _everyone_chosen(request)
     if not addressees:
         messages.error(request, _("Choose at least one person."))
         return redirect(_first_step(request))
-    firm, *others = _chosen_people(request)
+    firm, *others = _firms_of(addressees)
     if others:
         return new_comparisons(request, site=site)
     plants = list(comparable_plants(firm))
