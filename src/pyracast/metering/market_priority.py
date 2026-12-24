@@ -22,6 +22,7 @@ from pyracast.metering.models import (
     MarketPrice,
     MarketPriceFeed,
     MeterRequirement,
+    MeterSubscription,
     OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
@@ -29,7 +30,7 @@ from pyracast.metering.models import (
 from pyracast.metering.requirements import checks_yesterday
 from pyracast.plants.models import active_plant
 from pyracast.plants.morning_work import method_work_due
-from pyracast.regions.customer_order import plant_rank
+from pyracast.regions.customer_order import CustomerRank, plant_rank, rank_by
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import update_windows
 
@@ -53,6 +54,8 @@ class Candidate:
 
     internal: bool = False
     turn: tuple[int, ...] = ()
+    # A read of the whole market serves every plant, the mailed ones too.
+    rank: int = CustomerRank.MAILED
 
 
 PATHS = {
@@ -70,11 +73,12 @@ JOBS: dict[str, QuerySet[Any]] = {
 
 def urgent_rank(
     job: Candidate, now: datetime
-) -> tuple[datetime, bool, bool, tuple[int, ...], datetime, bool]:
+) -> tuple[datetime, bool, int, bool, tuple[int, ...], datetime, bool]:
     horizon = now + timedelta(minutes=30)
     return (
         min(job.due_at, horizon),
         job.due_at > horizon,
+        job.rank,
         not job.turn,
         job.turn,
         job.due_at,
@@ -148,6 +152,16 @@ def history_allowed(now: datetime, extra_live_due: ExtraLiveDue | None = None) -
     )
 
 
+def meter_feed_rank(feed: str) -> Case:
+    """The best rank among the plants that read this meter; `feed` is the lookup path to it."""
+    return rank_by(
+        feed,
+        lambda regions: MeterSubscription.objects.filter(
+            active=True, plant__region__in=regions.values("pk")
+        ).values("collection_id"),
+    )
+
+
 def _daily_meter() -> Q:
     return Q(
         period__collection__source_kind=EpiasSourceKind.REALTIME_GENERATION,
@@ -163,8 +177,13 @@ def meter_priority(job: MeterRequirement) -> int:
 
 
 def _first_meter(jobs: QuerySet[MeterRequirement], priority: int, field: str) -> Candidate | None:
-    row = jobs.order_by(field, "available_at", "pk").values_list("pk", field).first()
-    return Candidate(METER, row[0], priority, row[1]) if row else None
+    row = (
+        jobs.annotate(rank=meter_feed_rank("period__collection"))
+        .order_by("rank", field, "available_at", "pk")
+        .values_list("pk", field, "rank")
+        .first()
+    )
+    return Candidate(METER, row[0], priority, row[1], rank=row[2]) if row else None
 
 
 def due(now: datetime, *, reserved_id: int | None = None) -> Q:
@@ -292,7 +311,9 @@ def _candidate(
     tenant = path + "__region__tenant"
     plant = path + "_id"
     turns = rotation(market_scope(tier, internal), tenant + "_id", plant)
-    rows = rows.filter(**{tenant + "__is_internal": internal}).annotate(**turns)
+    rows = rows.filter(**{tenant + "__is_internal": internal}).annotate(
+        **turns, rank=plant_rank(path)
+    )
     order = ["workspace_wrap", tenant + "_id", "plant_wrap", plant]
     field = "available_at"
     if tier == 0:
@@ -302,15 +323,18 @@ def _candidate(
         )
         rows = rows.order_by(
             F("closing").asc(nulls_last=True),
+            "rank",
             *order,
             "-retry_until" if kind == PLAN else "retry_until",
             "available_at",
             "pk",
         )
     else:
-        rows = rows.order_by(plant_rank(path), *order, field, "pk")
-    row = rows.values_list("pk", field, *order).first()
-    return Candidate(kind, row[0], tier, row[1], internal, tuple(row[2:])) if row else None
+        rows = rows.order_by("rank", *order, field, "pk")
+    row = rows.values_list("pk", field, "rank", *order).first()
+    if row is None:
+        return None
+    return Candidate(kind, row[0], tier, row[1], internal, tuple(row[3:]), row[2])
 
 
 def _daily_publication(public: QuerySet[OfficialRequest], now: datetime) -> Candidate | None:
@@ -361,12 +385,16 @@ def _plan_candidate(work_id: int, now: datetime) -> Candidate:
 
 
 def _meter_candidate(work_id: int, now: datetime) -> Candidate:
-    meter = MeterRequirement.objects.filter(pk=work_id).first()
+    meter = (
+        MeterRequirement.objects.annotate(rank=meter_feed_rank("period__collection"))
+        .filter(pk=work_id)
+        .first()
+    )
     if meter is None:
         return Candidate(METER, work_id, 5, now)
     priority = meter_priority(meter)
     due_at = meter.retry_until if priority == 0 and meter.retry_until else meter.available_at
-    return Candidate(METER, work_id, priority, due_at)
+    return Candidate(METER, work_id, priority, due_at, rank=meter.rank)
 
 
 def candidate_for(kind: str, work_id: int, now: datetime) -> Candidate:
