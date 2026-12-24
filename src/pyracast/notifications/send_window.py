@@ -3,8 +3,12 @@ from zoneinfo import ZoneInfo
 
 from pyracast.background.deadlines import HEARTBEAT_LAG
 from pyracast.irradiance import local_day_bounds
-from pyracast.notifications.models import NotificationDelivery
-from pyracast.plants.plan_source import GateWindow
+from pyracast.notifications.models import (
+    ForecastUpdates,
+    NotificationDelivery,
+    ReminderSchedule,
+)
+from pyracast.plants.plan_source import GateWindow, MarketGate, gate_window
 
 # The longest our own late work may hold the email, and the latest start of its next attempt while
 # it can still be out within ten minutes, however many attempts have failed before.
@@ -28,6 +32,19 @@ def regular_deadline(slot: datetime) -> datetime:
 
 def last_safe_dispatch_at(window: GateWindow) -> datetime:
     return window.cutoff_at - LAST_SAFE_DISPATCH_LEAD
+
+
+def update_windows(schedule: ReminderSchedule, target_date: date) -> list[GateWindow]:
+    """The windows in which an updated forecast of `target_date` may leave. The evening's is only
+    for a firm that wants updates all day, and to complete an email sent once the plan is due."""
+    plan = gate_window(MarketGate.PLAN, target_date)
+    sent_at = regular_slot(
+        target_date - timedelta(days=1), schedule.region.timezone, schedule.send_time
+    )
+    windows = [gate_window(MarketGate.SALE, target_date), plan]
+    if schedule.updates == ForecastUpdates.DAY or sent_at >= plan.cutoff_at:
+        windows.append(gate_window(MarketGate.DAY, target_date))
+    return windows
 
 
 def update_due_at(window: GateWindow, source_changed_at: datetime) -> datetime:

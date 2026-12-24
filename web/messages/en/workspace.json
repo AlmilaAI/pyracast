@@ -366,7 +366,8 @@
         "updates": {
             "none": "Do not send again",
             "plan": "Send again until the plan is due (15:30)",
-            "untilPlanTime": "Send again until 15:30"
+            "untilPlanTime": "Send again until 15:30",
+            "day": "Send again throughout the day (intraday market, until 20:00)"
         },
         "noUpdatesAfter": "Nothing is sent again after the time you chose.",
         "update": "Update",

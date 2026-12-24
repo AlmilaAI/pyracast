@@ -159,7 +159,8 @@ class Morning:
         previous: PlantIncident | None = None,
         effect: str = "plant_stopped",
         title: str = "Private breaker",
-        since: date = TODAY,
+        since: date | datetime = TODAY,
+        until: datetime | None = None,
     ) -> PlantIncident:
         self.at(at)
         return save_incident(
@@ -170,8 +171,10 @@ class Morning:
             kind="grid",
             title=title,
             notes="Private notes",
-            starts_at=local_day_bounds(since, "Europe/Istanbul")[0],
-            ends_at=None,
+            starts_at=since
+            if isinstance(since, datetime)
+            else local_day_bounds(since, "Europe/Istanbul")[0],
+            ends_at=until,
             effect=effect,
             stations_out=[],
             available_dc_mw=60 if effect == "reduced_capacity" else None,
@@ -263,6 +266,7 @@ def lowered_version(
     number: int = 1,
     *,
     outages: tuple[PlantIncident, ...] = (),
+    reason: str = IssueVersionReason.CAPACITY_RECORD,
 ) -> MethodIssueVersion:
     assert row.payloads
     payloads = deepcopy(row.payloads)
@@ -283,7 +287,7 @@ def lowered_version(
             .order_by("pk")
             .values_list("pk", flat=True)
         ),
-        reason=IssueVersionReason.CAPACITY_RECORD,
+        reason=reason,
         calculated_at=at - SECOND,
         committed_at=at,
         inputs=row.inputs,

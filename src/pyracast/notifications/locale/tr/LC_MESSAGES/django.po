@@ -60,6 +60,12 @@ msgstr "%(plant)s: %(date)s tahmini henüz yok · %(workspace)s"
 
 #, python-format
 msgctxt "forecast mail update subject"
+msgid ""
+"%(plant)s: today's forecast updated, tomorrow unchanged · %(workspace)s"
+msgstr "%(plant)s: bugünün tahmini güncellendi, yarın aynı · %(workspace)s"
+
+#, python-format
+msgctxt "forecast mail update subject"
 msgid "%(plant)s: updated forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s için güncellenmiş tahmin · %(workspace)s"
 
@@ -106,11 +112,19 @@ msgstr "12:30 teklif öncesi"
 msgid "Before 15:30 plan"
 msgstr "15:30 plan öncesi"
 
+msgid "Between 15:30 and 20:00"
+msgstr "15:30 ile 20:00 arası"
+
 msgid "Blocked by uncertain prior email"
 msgstr "Belirsiz önceki e-posta nedeniyle durduruldu"
 
 msgid "Change no longer material"
 msgstr "Değişiklik artık eşik altında"
+
+#, python-format
+msgctxt "forecast mail update"
+msgid "Changed hours: %(days)s."
+msgstr "Değişen saatler: %(days)s."
 
 msgid "Changed past last safe dispatch time"
 msgstr "Son güvenli gönderim saatinden sonra değişti"
@@ -306,11 +320,19 @@ msgstr ""
 "Pyracast sizi çalışma alanı yöneticisi yaptı ve bekleyen davetleri geri "
 "çekti. Üyeleri kontrol edip gerekirse yeniden davet edin."
 
+#, python-format
+msgctxt "forecast mail update"
+msgid "Reason: %(causes)s."
+msgstr "Neden: %(causes)s."
+
 msgid ""
 "Restore the plant before then to keep it with its forecasts and history."
 msgstr ""
 "Santrali tahminleri ve geçmişiyle birlikte saklamak için bu zamandan önce "
 "geri yükleyin."
+
+msgid "Send again throughout the day"
+msgstr "Gün boyunca tekrar gönderilsin"
 
 msgid "Send again until 15:30"
 msgstr "15:30'a kadar tekrar gönderilsin"
@@ -428,6 +450,24 @@ msgstr "Bitiş"
 msgid "Today's forecast"
 msgstr "Bugünün tahmini"
 
+#, python-format
+msgctxt "forecast mail update lead"
+msgid ""
+"Today's forecast was updated and replaces the %(previous_time)s email. "
+"Tomorrow is unchanged."
+msgstr ""
+"Bugünün tahmini güncellendi; %(previous_time)s e-postasının yerine geçer. "
+"Yarın aynı."
+
+#, python-format
+msgctxt "forecast mail update lead"
+msgid ""
+"Today's forecast was updated. If you received the %(previous_time)s email, "
+"use this one instead. Tomorrow is unchanged."
+msgstr ""
+"Bugünün tahmini güncellendi. %(previous_time)s e-postası size ulaştıysa onun"
+" yerine bunu kullanın. Yarın aynı."
+
 msgid "Tomorrow"
 msgstr "Yarın"
 
@@ -510,3 +550,29 @@ msgstr "j F, H:i"
 msgctxt "forecast mail sentence day"
 msgid "l j F Y"
 msgstr "j F Y l"
+
+msgctxt "forecast mail update cause"
+msgid "the capacity record changed"
+msgstr "kurulu güç kaydı değişti"
+
+msgctxt "forecast mail update cause"
+msgid "the forecast is complete"
+msgstr "tahmin tamamlandı"
+
+msgctxt "forecast mail update cause"
+msgid "the outage record changed"
+msgstr "kesinti kaydı değişti"
+
+msgctxt "forecast mail update cause"
+msgid "the weather forecast was renewed"
+msgstr "hava tahmini yenilendi"
+
+#, python-format
+msgctxt "forecast mail update hours"
+msgid "today %(hours)s"
+msgstr "bugün %(hours)s"
+
+#, python-format
+msgctxt "forecast mail update hours"
+msgid "tomorrow %(hours)s"
+msgstr "yarın %(hours)s"

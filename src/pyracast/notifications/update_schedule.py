@@ -11,7 +11,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.background.failures import Deferrals, isolate
 from pyracast.background.retry_policy import FORECAST_MAIL
 from pyracast.plants.models import Plant
-from pyracast.plants.plan_source import MARKET_ZONE, GateWindow, MarketGate, gate_window
+from pyracast.plants.plan_source import MARKET_ZONE, GateWindow
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 from . import update_assessment
@@ -27,7 +27,7 @@ from .models import (
 )
 from .operations import recipient_limit
 from .preparation import settle_unchecked_outages
-from .send_window import RECHECK, delivery_closed, last_safe_dispatch_at
+from .send_window import RECHECK, delivery_closed, last_safe_dispatch_at, update_windows
 from .update_assessment import (
     Assessment,
     UpdateAssessmentKey,
@@ -90,7 +90,7 @@ def _plan_assessment(
     key = (schedule.pk, window.target_date, window.gate)
     if held is None and (evidence.unchanged() or _not_material_memo.get(key) == evidence.key):
         return None
-    assessment = update_assessment.compare_tomorrow_figure(evidence)
+    assessment = update_assessment.compare_mailed_days(evidence)
     if held is None and not _opens(latest, assessment):
         _not_material_memo[key] = assessment.key
         return None
@@ -212,20 +212,22 @@ def enqueue_updates(
         if key[1] < day:
             del _not_material_memo[key]
     excluded = set(_update_deferrals.active(now))
+    open_windows = {
+        s.pk: [w for w in update_windows(s, day) if w.window_start <= now <= w.cutoff_at]
+        for s in schedules
+    }
     candidates = {
         s.pk: s
         for s in schedules
-        if s.pk not in excluded and s.region.approved_revision is not None
+        if open_windows[s.pk] and s.pk not in excluded and s.region.approved_revision is not None
     }
-    windows = [gate_window(gate, day) for gate in MarketGate]
-    active_windows = [w for w in windows if w.window_start <= now <= w.cutoff_at]
     expired = Q(status__in=WAITING, cutoff_at__isnull=False) & (
         Q(cutoff_at__lt=now)
         | (~Q(schedule__region__timezone=MARKET_ZONE.key) & Q(target_date__lte=day))
     )
     unchecked = active_region("schedule__region__") & outages_unchecked(now)
     query = expired | unchecked
-    if candidates and active_windows:
+    if candidates:
         query |= (
             approved_at_current_revision("schedule__region__")
             & (
@@ -264,7 +266,7 @@ def enqueue_updates(
     eligible = {
         row.schedule_id: candidates[row.schedule_id]
         for row in rows
-        if active_windows and row.status not in WAITING and row.schedule_id in candidates
+        if row.status not in WAITING and row.schedule_id in candidates
     }
     unsettled: dict[int, list[Delivery]] = defaultdict(list)
     for row in rows:
@@ -286,7 +288,7 @@ def enqueue_updates(
         for row in unsettled.get(schedule.pk, ()):
             settle_unchecked_outages(row, now)
         due: list[int] = []
-        for window in active_windows if schedule.pk in eligible else ():
+        for window in open_windows[schedule.pk] if schedule.pk in eligible else ():
             gate_key = (schedule.pk, window.gate)
             pk = _reconcile_gate(
                 schedule,
@@ -308,7 +310,7 @@ def enqueue_updates(
         event="notification_update_schedule_failed",
         name=lambda s: f"schedule:{s.pk}",
         back_off=lambda s: _update_deferrals.defer(
-            s.pk, now, until=_back_off_until(active_windows, now)
+            s.pk, now, until=_back_off_until(open_windows.get(s.pk, []), now)
         ),
     )
     return [pk for group in groups for pk in group]

@@ -1,4 +1,5 @@
-{% autoescape off %}{% if update_lead %}{{ update_lead }}
+{% autoescape off %}{% if update_lead %}{{ update_lead }}{% for line in update_details %}
+{{ line }}{% endfor %}
 
 {% endif %}{% if heading %}{{ heading }}
 {{ workspace }}

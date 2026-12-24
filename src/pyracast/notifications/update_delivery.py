@@ -64,7 +64,7 @@ def window_for(delivery: NotificationDelivery) -> GateWindow:
 
 def assess_delivery(delivery: NotificationDelivery, now: datetime) -> Assessment | None:
     evidence = current_assessment_key(delivery.schedule, window_for(delivery), now)
-    return update_assessment.compare_tomorrow_figure(evidence) if evidence else None
+    return update_assessment.compare_mailed_days(evidence) if evidence else None
 
 
 def may_follow(ended: NotificationDelivery, assessment: Assessment) -> bool:

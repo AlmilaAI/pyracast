@@ -2065,9 +2065,10 @@ export interface components {
         /**
          * @description * `none` - Do not send again
          *     * `plan` - Send again until 15:30
+         *     * `day` - Send again throughout the day
          * @enum {string}
          */
-        ForecastUpdatesEnum: "none" | "plan";
+        ForecastUpdatesEnum: "none" | "plan" | "day";
         /**
          * @description * `missing_inverter_capacity` - Missing Inverter Capacity
          *     * `export_limit_not_known` - Export Limit Not Known

@@ -37,6 +37,13 @@ from pyracast.notifications.forecast_updates import (
 from pyracast.notifications.formats import assumed_day, update_moment_text
 from pyracast.notifications.links import outages_url
 from pyracast.notifications.mail import message_payload, render_message
+from pyracast.notifications.mail_changes import (
+    ChangedHours,
+    UpdateCause,
+    cause_line,
+    changed_hours,
+    changed_hours_line,
+)
 from pyracast.notifications.models import (
     ForecastUpdateGate,
     NotificationDelivery,
@@ -69,6 +76,7 @@ from pyracast.notifications.rendering import (
 from pyracast.notifications.report_data import (
     OPEN_LOSS_PROMPT_FAILED,
     PREVIOUS_TOTAL_FAILED,
+    UPDATE_DETAILS_FAILED,
     isolate_optional_part,
     report_context,
     report_plant,
@@ -127,6 +135,7 @@ class PreparedForecast:
     tomorrow_update_status: str
     kind: PreparedMessageKind
     context: dict[str, object]
+    update_causes: tuple[UpdateCause, ...] = ()
 
 
 def is_proven_unsent(delivery: NotificationDelivery) -> bool:
@@ -426,6 +435,8 @@ class ProductionDays:
     missing_forecast: Mapping[str, str] | None = None
     assumed_state: AssumedState | None = None
     outages_read: bool = True
+    # Why an updated forecast leaves; empty where that could not be read.
+    update_causes: tuple[UpdateCause, ...] = ()
 
 
 NOTHING_READ = ProductionDays({})
@@ -644,6 +655,7 @@ def compose(
         tomorrow_update_status=cast(str, tomorrow_row["update_status"]),
         kind=_message_kind(delivery, issue, now),
         context=context,
+        update_causes=production.update_causes if production else (),
     )
 
 
@@ -885,38 +897,77 @@ def revalidate_before_transmit(
     return True
 
 
+def _update_lead(*, arrived: bool, only_today: bool) -> str:
+    if only_today and arrived:
+        return pgettext(
+            "forecast mail update lead",
+            "Today's forecast was updated and replaces the %(previous_time)s email. "
+            "Tomorrow is unchanged.",
+        )
+    if only_today:
+        return pgettext(
+            "forecast mail update lead",
+            "Today's forecast was updated. If you received the %(previous_time)s email, "
+            "use this one instead. Tomorrow is unchanged.",
+        )
+    if arrived:
+        return pgettext(
+            "forecast mail update lead",
+            "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
+        )
+    return pgettext(
+        "forecast mail update lead",
+        "The forecast for %(day)s was updated. If you received the %(previous_time)s "
+        "email, use this one instead.",
+    )
+
+
 def _replaced_email(
-    delivery: NotificationDelivery, prior: NotificationDelivery
+    delivery: NotificationDelivery,
+    prior: NotificationDelivery,
+    prepared: PreparedForecast,
+    prepared_at: datetime,
 ) -> dict[str, object]:
     today, tomorrow = slot_days(delivery)
+    timezone = delivery.schedule.region.timezone
     arrived = prior.status == NotificationDeliveryStatus.SENT
+
+    def mailed() -> Mapping[str, Any] | None:
+        return cast(Mapping[str, Any], prior.prepared_message or {}).get("report_context")
+
+    def compared() -> ChangedHours | None:
+        told = mailed()
+        return changed_hours(told, prepared.context, prepared_at) if told else None
+
+    def details() -> list[str]:
+        return [
+            *([cause_line(prepared.update_causes)] if prepared.update_causes else []),
+            *([changed_hours_line(changed, timezone)] if changed and changed.any else []),
+        ]
+
+    changed = isolate_optional_part(delivery.pk, compared, None, event=UPDATE_DETAILS_FAILED)
+    only_today = changed is not None and changed.only_today
     with translation.override(delivery.language):
-        lead = (
-            pgettext(
-                "forecast mail update lead",
-                "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
-            )
-            if arrived
-            else pgettext(
-                "forecast mail update lead",
-                "The forecast for %(day)s was updated. If you received the %(previous_time)s "
-                "email, use this one instead.",
-            )
-        ) % {
+        lead = _update_lead(arrived=arrived, only_today=only_today) % {
             "day": assumed_day(tomorrow),
             "previous_time": update_moment_text(
                 prior.sent_at or prior.transmit_started_at or prior.scheduled_for,
-                timezone=delivery.schedule.region.timezone,
+                timezone=timezone,
                 today=today,
             ),
         }
+        lines: list[str] = isolate_optional_part(
+            delivery.pk, details, [], event=UPDATE_DETAILS_FAILED
+        )
 
     def previous_total() -> float | None:
-        mailed = cast(Mapping[str, Any], prior.prepared_message or {}).get("report_context")
-        return tomorrow_total(mailed) if arrived and mailed else None
+        told = mailed()
+        return tomorrow_total(told) if arrived and told else None
 
     return {
         "update_lead": lead,
+        "update_details": lines,
+        "only_today_changed": only_today,
         "previous_total_mwh": isolate_optional_part(
             delivery.pk, previous_total, None, event=PREVIOUS_TOTAL_FAILED
         ),
@@ -941,7 +992,10 @@ def _freeze(
     if delivery.is_update and not forecast_complete:
         raise ValueError("An updated forecast must be complete.")
     if delivery.predecessor is not None:
-        context = {**context, **_replaced_email(delivery, delivery.predecessor)}
+        context = {
+            **context,
+            **_replaced_email(delivery, delivery.predecessor, prepared, prepared_at),
+        }
     message = render_message(
         delivery,
         context,

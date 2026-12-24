@@ -19,8 +19,8 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { sectionUnavailable } from "@/lib/on-demand";
 import {
     EMPTY,
-    PLAN_DUE,
     edited,
+    updatesFollow,
     type Answer,
     type Desk,
     type Outcome,
@@ -48,7 +48,7 @@ const START: Panel = { draft: EMPTY, outcome: "none", dropped: [] };
 function ReminderView({ answer }: { answer: Answer }) {
     const t = useTranslations("Reminders");
     if (!answer.enabled) return null;
-    const updated = answer.updates === "plan" && answer.send_time < PLAN_DUE;
+    const updated = updatesFollow(answer.updates, answer.send_time);
     return (
         <>
             <p>
