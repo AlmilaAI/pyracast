@@ -54,8 +54,6 @@ def daylight_energy_windows(
 
 
 def _daylight_overlap(daylight: Daylight, begin: datetime, stop: datetime) -> timedelta:
-    if begin >= stop:
-        return timedelta()
     return sum(
         (
             min(stop, right) - max(begin, left)

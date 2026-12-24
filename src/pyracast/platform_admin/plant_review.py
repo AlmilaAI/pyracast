@@ -18,7 +18,6 @@ from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST
-from rest_framework.exceptions import ValidationError as APIValidationError
 
 from pyracast.accounts.authorization import Platform, lock_platform_operator
 from pyracast.accounts.support import has_live_support_visit
@@ -304,10 +303,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     )
 
 
-def _applied(
-    form: forms.Form, operation: Callable[[], Notice | None], *, named: bool = False
-) -> Notice | None:
-    """`named` shows the operation's own refusal; its messages are translated texts."""
+def _applied(form: forms.Form, operation: Callable[[], Notice]) -> Notice | None:
     if not form.is_valid():
         return None
     try:
@@ -321,9 +317,7 @@ def _applied(
             code = refusal.code
         form.add_error(None, ValidationError(refusal.message, code=code))
     except ValidationError as refusal:
-        form.add_error(None, " ".join(refusal.messages) if named else str(SETUP_REFUSED))
-    except ObjectDoesNotExist, APIValidationError:
-        form.add_error(None, str(SETUP_REFUSED))
+        form.add_error(None, " ".join(refusal.messages))
     return None
 
 
@@ -369,7 +363,7 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
             return messages.SUCCESS, _("Plant approved.")
         return messages.INFO, _("This plant is already approved.")
 
-    return _applied(form, run, named=True)
+    return _applied(form, run)
 
 
 def unknown(_request: HttpRequest, page: PlantPage) -> None:
