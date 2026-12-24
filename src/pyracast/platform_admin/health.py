@@ -176,12 +176,22 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
-    "weather_history_stopped": Presentation(
-        gettext_lazy("Weather collection stopped"),
+    "weather_without_access": Presentation(
+        gettext_lazy("No weather access left"),
         gettext_lazy(
-            "Settings shows what stopped it. If the key was refused, check the payment or the key; "
-            "access opens by itself once the service accepts the same key. Confirm a changed key "
-            "or any other incident in Settings."
+            "The paid and the free weather access are both refused, so forecasts use the weather "
+            "already stored, which lasts about one more morning. Check the payment or the key now."
+        ),
+        gettext_lazy("Review weather collection"),
+        "action",
+    ),
+    "weather_history_stopped": Presentation(
+        gettext_lazy("Weather access refused or collection stopped"),
+        gettext_lazy(
+            "Settings shows the reason. While the paid access is refused, weather comes from the "
+            "free access and forecasts go on. Check the payment or the key; the paid access "
+            "returns by itself once the service accepts the same key. Confirm a changed key or "
+            "any other incident in Settings."
         ),
         gettext_lazy("Review weather collection"),
         "action",
@@ -297,9 +307,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_key_refused": Presentation(
         gettext_lazy("Weather data key refused"),
         gettext_lazy(
-            "Forecast updates continue from the weather data already stored. Check the payment or "
-            "the key; access opens by itself once the service accepts the same key. Confirm a "
-            "changed key or a renewed quota in Settings."
+            "The free access did not help either, so forecasts use the weather data already "
+            "stored. Check the payment or the key; access opens by itself once the service "
+            "accepts the same key. Confirm a changed key in Settings."
         ),
         PLANTS,
         "action",

@@ -10,7 +10,13 @@ from django.db.models.functions import ExtractHour
 
 from pyracast.openmeteo.series import HOUR, stamp
 
-from .contracts import CONTRACT_META_KEYS, VALUE_ARRAYS, contract_digest, run_contract_fields
+from .contracts import (
+    CONTRACT_META_KEYS,
+    VALUE_ARRAYS,
+    contract_digest,
+    run_contract_fields,
+    weather_hosts,
+)
 from .models import HostedRun, HostedRunEvidence, WeatherGridChange, WeatherGridDisposition
 from .plan import LEAD_DAYS, Kind
 from .selection import metadata_valid
@@ -71,8 +77,8 @@ def _coordinate(value: str, expected: Decimal, limit: int) -> bool:
 def _matches_request(run: HostedRun, profile: dict[str, Any], request: dict[str, Any]) -> bool:
     if any(
         not isinstance(profile[k], str) or request.get(k) != profile[k]
-        for k in ("endpoint", "host", "path")
-    ):
+        for k in ("endpoint", "path")
+    ) or request.get("host") not in weather_hosts(run.mode, profile["endpoint"]):
         return False
     params: dict[str, str] = {}
     for pair in request["params"]:

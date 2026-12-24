@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import TypedDict
 
 from django.db import transaction
-from django.db.models import Max, Q, QuerySet
+from django.db.models import Q, QuerySet
 
 from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
@@ -42,11 +42,12 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.roads import next_open_road
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.hosted_weather.store import publish_availability
 from pyracast.openmeteo.access import Access, Mode
-from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.update_clock import window_checks
@@ -91,6 +92,7 @@ class Observation:
     requested: bool = False
     yielded: bool = False
     lost: bool = False
+    another_road: bool = False
 
 
 class RunRecord(TypedDict):
@@ -238,6 +240,10 @@ class Fetches:
     blocked_until: datetime | None = None
     yielded: set[HistoryItem] = field(default_factory=set)
     outcomes: dict[str, str] = field(default_factory=dict)
+    road: Access = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.road = self.access
 
     def _buyable(self, held: HeldItem) -> bool:
         if not held.buyable(self.check_at):
@@ -292,7 +298,7 @@ class Fetches:
         now = self.clock()
         decision = admission(
             service,
-            self.access,
+            self.road,
             item_spec(receipt.kind, self.access.mode),
             Usage.MORNING,
             now,
@@ -301,23 +307,34 @@ class Fetches:
         if isinstance(decision, str):
             if decision in CREDENTIAL_ERRORS:
                 self.outcomes["access"] = decision
-                return Observation(RunOutcome.BLOCKED)
+                return Observation(RunOutcome.BLOCKED, another_road=True)
             if decision in ACCESS_CODES.values():
                 self.outcomes["access"] = decision
-                return Observation(RunOutcome.KEY_REFUSED)
+                return Observation(RunOutcome.KEY_REFUSED, another_road=True)
             return Observation(
                 RunOutcome.BLOCKED,
                 service.rate_limited_until if decision == "rate_limited" else None,
             )
-        until = (
+        delayed = (
             morning_attempts(self.point, self.access.mode, self.slot)
-            .filter(retry_after_until__gt=now)
-            .aggregate(until=Max("retry_after_until"))["until"]
+            .filter(retry_after_until__gt=now, weatherreceipt__service=service)
+            .order_by("retry_after_until")
+            .last()
         )
-        if until:
-            return Observation(RunOutcome.BLOCKED, until)
-        if receipt.retry_after_until and receipt.retry_after_until > now:
-            return Observation(RunOutcome.BLOCKED)
+        if delayed:
+            return Observation(
+                RunOutcome.BLOCKED,
+                delayed.retry_after_until,
+                another_road=delayed.outcome == AttemptOutcome.TRANSIENT_FAILURE,
+            )
+        if (
+            receipt.retry_after_until
+            and receipt.retry_after_until > now
+            and not receipt.attempts.filter(retry_after_until=receipt.retry_after_until)
+            .exclude(weatherreceipt__service=service)
+            .exists()
+        ):
+            return Observation(RunOutcome.BLOCKED, another_road=True)
         if (
             receipt.cause == RecheckCause.MATURE_CONFIRMED_ABSENCE
             and receipt.due_at
@@ -339,7 +356,7 @@ class Fetches:
         deadline = self.lease_deadline()
         if deadline is None or (self.authorized is not None and not self.authorized()):
             return Observation(lost=True)
-        service = lock_service(self.access.mode, self.access)
+        service = lock_service(self.road.road, self.road)
         receipt = lock_item(self.point, self.access.mode, item)
         held = self._held(item, days)
         veto = self._gate(held, service, receipt)
@@ -417,7 +434,7 @@ class Fetches:
         }.get(AttemptOutcome(result.outcome))
         if denial:
             self.outcomes["access"] = denial
-            return Observation(RunOutcome.KEY_REFUSED, requested=sent)
+            return Observation(RunOutcome.KEY_REFUSED, requested=sent, another_road=True)
         fault = failure(AttemptOutcome(result.outcome))
         if not sent and result.outcome == AttemptOutcome.RATE_LIMITED:
             fault = RunOutcome.BLOCKED
@@ -427,7 +444,12 @@ class Fetches:
         same_morning = result.buyer == AttemptBuyer.MORNING and result.slot_at == self.slot
         if not sent and not same_morning and result.outcome != AttemptOutcome.RATE_LIMITED:
             until = None
-        return Observation(fault, until, requested=sent)
+        return Observation(
+            fault,
+            until,
+            requested=sent,
+            another_road=result.outcome == AttemptOutcome.TRANSIENT_FAILURE,
+        )
 
     def _request(
         self, item: HistoryItem, days: tuple[date, ...], claim: WeatherPurchaseAttempt
@@ -441,9 +463,10 @@ class Fetches:
                 raise RequestNotSentError
 
         run = item.window.start
+        key = f"{item.model.value}/{run.isoformat()}"
         try:
             response = fetch_run(
-                self.access,
+                self.road,
                 item.model,
                 self.point,
                 run,
@@ -456,13 +479,28 @@ class Fetches:
                 raise
             return veto
         except OpenMeteoError as error:
-            self.outcomes[f"{item.model.value}/{run.isoformat()}"] = error.code
+            self.outcomes[key] = error.code
             result = settle_acquisition_attempt(claim.token, error, clock=self.clock)
         else:
+            self.outcomes.pop(key, None)
             result = settle_acquisition_attempt(claim.token, response, clock=self.clock)
         return self._response(result, sent=True)
 
     def _purchase(
+        self, item: HistoryItem, days: tuple[date, ...], *, join: bool
+    ) -> Observation | None:
+        result = self._purchase_by_road(item, days, join=join)
+        while result and result.another_road:
+            onward = next_open_road(self.access.mode, self.road.road, Endpoint.SINGLE_RUNS)
+            if onward is None:
+                break
+            # The rest of this check stays on the road that answers; the next one starts anew.
+            self.road = self.access.by(onward)
+            self.outcomes.pop("access", None)
+            result = self._purchase_by_road(item, days, join=join)
+        return result
+
+    def _purchase_by_road(
         self, item: HistoryItem, days: tuple[date, ...], *, join: bool
     ) -> Observation | None:
         for _ in range(3):

@@ -1150,6 +1150,7 @@ def _retry(weather: WeatherScenario, plant: Plant) -> None:
     )
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("failure", ["stop", "reset", "reset-at-cap"])
 def test_weather_transient_faults_retry_exactly_once_per_delivery(
     weather: WeatherScenario, failure: str
@@ -1216,6 +1217,7 @@ def test_an_empty_weather_scope_quotes_no_work(weather: WeatherScenario) -> None
     assert quote_scope(WeatherScope(site, frozenset()), AS_OF) == WeatherHistoryQuote()
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_weather_retry_after_503_delays_only_its_load(weather: WeatherScenario) -> None:
     failing = _annual_plant(weather, name="Rate limited plant")
     load = new_load(weather, failing)
@@ -1270,6 +1272,7 @@ def test_weather_429_holds_existing_and_new_loads_until_retry_after(
     assert _allowance(AS_OF) == 2
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("status", [400, 401, 403])
 def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
     weather: WeatherScenario,
@@ -2247,6 +2250,7 @@ def test_weather_progress_resets_the_streak_before_a_transient_cooldown(
     assert health.counts["weather_history_stopped"] == 0
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize(("fault", "attempts"), [(IntegrityError, 1), (RuntimeError, 6)])
 def test_weather_storage_faults_consume_the_bounded_failure_budget(
     weather: WeatherScenario,
@@ -2550,6 +2554,7 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     assert charged(neighbor) == 20
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("outcome", ["success", "timeout", "refusal", "pre-send-crash", "rollback"])
 def test_only_validated_recovery_suppresses_another_delivery(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, outcome: str
@@ -3047,6 +3052,7 @@ def test_retry_requires_the_displayed_feed_and_generation_after_suspension(
     assert LogEntry.objects.count() == before + 1
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("initial", ["stopped-refusal", "queued-refusal", "stopped-empty"])
 def test_weather_load_resumes_through_its_existing_retry_or_queued_schedule(
     weather: WeatherScenario, initial: str

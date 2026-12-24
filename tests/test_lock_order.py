@@ -1148,7 +1148,8 @@ def test_an_access_probe_and_its_closing_take_platform_locks_without_a_morning_j
     morning.transport(transport)
     with weather_lock_order() as transactions:
         morning.cycle(REFERENCE + TICK)
-    assert WeatherIncident.objects.get().resolution_evidence_kind == "request_accepted"
+    closed = WeatherIncident.objects.values_list("service__mode", "resolution_evidence_kind")
+    assert set(closed) == {("paid", "request_accepted"), ("free", "request_accepted")}
     assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1,), (2,)}
 
 

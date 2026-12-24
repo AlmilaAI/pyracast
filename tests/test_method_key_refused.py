@@ -25,7 +25,10 @@ from tests.support.morning import (
 from tests.support.morning import morning as morning
 from tests.support.weather_loads import verified_absence
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 
 
 @pytest.mark.parametrize("status", [401, 403])

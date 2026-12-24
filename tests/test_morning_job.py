@@ -68,7 +68,10 @@ from tests.support.morning import morning as morning
 from tests.support.weather_accounts import key_refusal
 from tests.support.weather_loads import verified_absence
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 
 
 def late_icon(request: httpx.Request) -> httpx.Response:

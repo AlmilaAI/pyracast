@@ -511,6 +511,7 @@ def test_reconciliation_waits_if_quiet_time_ends_after_selection(weather: Weathe
     assert not weather.requests
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_no_feed_is_needed_to_count_a_standing_account_refusal(weather: WeatherScenario) -> None:
     settle_acquisition_attempt(
         purchase(NAMED, AS_OF).token,

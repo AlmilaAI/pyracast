@@ -31,9 +31,10 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import DeliveryOutcome
+from pyracast.hosted_weather.roads import next_open_road, open_road
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-from pyracast.openmeteo.access import Access, configured_access
-from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.access import Access, Mode, configured_access
+from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.series import ModelSeries, Point
 from pyracast.update_clock import in_update_window
 
@@ -412,6 +413,7 @@ def _run_slice(
             lease.token,
             item,
             now=now,
+            road=access.road,
             extension=lease.extension,
             within_actor_time=lambda: monotonic() < deadline,
         )
@@ -485,6 +487,19 @@ def _items(lease: DeliveryLease, now: datetime) -> tuple[HistoryItem, ...]:
     )
 
 
+def _work(lease: DeliveryLease, now: datetime) -> tuple[Mode, tuple[HistoryItem, ...]]:
+    """After a request without an answer the open roads that have room take turns."""
+    mode = Mode(lease.feed.mode)
+    items = _items(lease, now)
+    first = open_road(mode, Endpoint.SINGLE_RUNS)
+    failures = lease.extension_failures if lease.extension else lease.feed.failures
+    if failures % 2 and (other := next_open_road(mode, first, Endpoint.SINGLE_RUNS)):
+        eligible = background_allowance(now, road=other).eligible(lease.feed, items)
+        if eligible:
+            return other, eligible
+    return first, background_allowance(now, road=first).eligible(lease.feed, items)
+
+
 def deliver_weather_feed(
     feed_id: int,
     *,
@@ -499,7 +514,7 @@ def deliver_weather_feed(
     if lease is None:
         return
     try:
-        items = background_allowance(now()).eligible(lease.feed, _items(lease, now()))
+        road, items = _work(lease, now())
         if not items:
             _finish_slice(lease, now, answered=False)
             return
@@ -511,7 +526,7 @@ def deliver_weather_feed(
         if access.mode != lease.feed.mode:
             _refuse_access(lease, now)
             return
-        _run_slice(lease, access, items, now, monotonic, sleep, deadline)
+        _run_slice(lease, access.by(road), items, now, monotonic, sleep, deadline)
     except Exception as error:
         log_failure(logger, "weather_history_delivery_failed", error, feed=feed_id)
         if isinstance(error, IntegrityError):

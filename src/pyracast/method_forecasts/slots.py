@@ -5,7 +5,7 @@ from django.db.models import Q, QuerySet
 
 from pyracast.background.lease import holding
 from pyracast.forecasts.timing import update_start
-from pyracast.hosted_weather.capacity import provider_denial
+from pyracast.hosted_weather.roads import denied_everywhere
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.morning_work import available_slots, issuable_plant, morning_phase
@@ -81,7 +81,7 @@ def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlot
 
 def refusal_cleared(slot: datetime, now: datetime) -> bool:
     """Whether the last check ahead of the mail can still ask for the newest weather."""
-    return now < catch_up_checks(slot)[0] and not provider_denial(Mode.PAID)
+    return now < catch_up_checks(slot)[0] and not denied_everywhere(Mode.PAID)
 
 
 @transaction.atomic

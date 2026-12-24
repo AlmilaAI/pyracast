@@ -174,18 +174,19 @@ def test_health_filter_lists_only_affected_plants_and_preserves_search(
         (
             "en",
             "Weather data key refused",
-            "Forecast updates continue from the weather data already stored. "
-            "Check the payment or the key; access opens by itself once the service accepts the "
-            "same key. Confirm a changed key or a renewed quota in Settings.",
+            "The free access did not help either, so forecasts use the weather data already "
+            "stored. Check the payment or the key; access opens by itself once the service "
+            "accepts the same key. Confirm a changed key in Settings.",
             "The weather data key was refused at the latest update.",
         ),
         (
             "tr",
             "Hava verisi anahtar\u0131 reddedildi",
-            "Tahmin güncellemeleri kay\u0131tl\u0131 hava verisiyle sürüyor. "
+            "Ücretsiz erişim de yan\u0131t vermedi; tahminler kay\u0131tl\u0131 hava verisiyle "
+            "sürüyor. "
             "Ödemeyi veya anahtar\u0131 kontrol edin; servis ayn\u0131 anahtar\u0131 kabul edince "
             "erişim kendiliğinden aç\u0131l\u0131r. Değişen anahtar\u0131 "
-            "veya yenilenen kotay\u0131 Ayarlar sayfas\u0131nda onaylay\u0131n.",
+            "Ayarlar sayfas\u0131nda onaylay\u0131n.",
             "Hava verisi anahtar\u0131 son güncellemede reddedildi.",
         ),
     ],
@@ -451,6 +452,7 @@ def test_metering_periods_publication_waits_and_email_content_are_distinct(
     assert "Waiting for provider publication" in response.content.decode()
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_weather_stop_links_only_affected_points_to_settings(
     weather: WeatherScenario,
 ) -> None:
@@ -482,10 +484,10 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     assert before.alarms["weather_history_stopped"] == 1
     issue = "/admin/settings/?issue=weather_history_stopped#weather-history"
     overview = weather.client.get("/admin/")
-    assert "Weather collection stopped" in overview.content.decode()
+    assert "Weather access refused or collection stopped" in overview.content.decode()
     assert (
-        "If the key was refused, check the payment or the key; access opens by itself once the "
-        "service accepts the same key." in overview.content.decode()
+        "While the paid access is refused, weather comes from the free access and forecasts go on."
+        in overview.content.decode()
     )
     assert issue in overview.content.decode()
     assert "Plant schedule (KGÜP)" in overview.content.decode()

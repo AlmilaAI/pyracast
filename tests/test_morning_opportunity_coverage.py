@@ -374,6 +374,7 @@ def test_a_busy_gate_passes_a_rate_limit_to_the_next_opportunity(morning: Mornin
     assert row.blocked_until == morning.now + MINUTE
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_morning_opportunity_buys_through_weather_accounting_and_respects_refusals(
     morning: Morning,
 ) -> None:

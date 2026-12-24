@@ -963,6 +963,7 @@ def test_estimates_keep_repairs_and_entry_separate_and_measure_the_monthly_wait(
     assert not weather.requests
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_extension_transient_backoff_and_access_refusal_do_not_trip_the_ordinary_point(
     weather: WeatherScenario,
 ) -> None:
