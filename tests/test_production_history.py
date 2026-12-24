@@ -18,6 +18,7 @@ from pyracast.plants.availability import (
     actual_power_intervals,
     reference_intervals,
 )
+from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.operations import revise_plant
@@ -394,6 +395,19 @@ def test_invalid_source_intervals_are_damage_of_their_snapshot(
     with pytest.raises(DamagedStoredDataError) as damage:
         actual_power_intervals(source, configuration, model_version=MODEL_VERSION)
     assert (damage.value.identity, damage.value.fault) == (source.pk, fault)
+
+
+def test_the_source_gives_no_power_before_the_first_capacity_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_provider_plant(monkeypatch)
+    configuration = plant.configurations.get()
+    rows = capacity_rows(current_capacity(plant.pk))
+    first_day = rows[0].first_day
+    before = saved_actuals(system, first_day - timedelta(days=1))
+    since = saved_actuals(system, first_day)
+    assert not actual_power_intervals(before, configuration, model_version=MODEL_VERSION, rows=rows)
+    assert actual_power_intervals(since, configuration, model_version=MODEL_VERSION, rows=rows)
 
 
 def _seed_observations(

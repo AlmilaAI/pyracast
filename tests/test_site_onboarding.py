@@ -394,10 +394,13 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
 
 
 def test_approval_rejects_missing_technical_declaration_atomically() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     Plant.objects.create(region=system.region, name="Incomplete legacy plant")
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     with raises_code("plant_submission_required"):
-        approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
     system.region.refresh_from_db()
     assert system.region.status == "pending"
     assert system.region.approved_binding_id is None
