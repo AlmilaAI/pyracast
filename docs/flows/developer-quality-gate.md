@@ -4,8 +4,8 @@
 
 - `scripts/check.py` runs Python, API schema and web static checks before pytest. Only local runs skip web
   checks when `web/node_modules` is missing.
-- Python parts run one xdist worker per vCPU. When `Python coverage` reports uneven parts or missing modules, run
-  `uv run --locked python -m scripts.refresh_test_durations`: it takes the table the newest successful run measured.
+- Each hosted Python part imports only the modules it runs, shared out by measured times. When `Python coverage`
+  reports uneven parts or missing modules, run `uv run --locked python -m scripts.refresh_test_durations`.
 - Ordinary tests have a 360 s limit (`pyproject.toml`); the `migration` marker on `test_*_migration.py` and
   `test_*_migrations.py` (`tests/conftest.py`) gives 900 s unless overridden.
 - `tests/test_pytest_shard.py` keeps migration test modules within 5 % of total suite weight. Test a new
@@ -13,8 +13,8 @@
   it, retire its data code and its test as [ARCHITECTURE.md](../ARCHITECTURE.md#database) says,
   in the same change.
 - Python parts check `--session-timeout` between tests: leave an ordinary test and teardown in the step
-  limit, setup and uploads in the job's. The limits let a machine three times slower than usual finish;
-  other long jobs get about 2.5 times their longest successful run.
+  limit, setup and uploads in the job's. Limits let a machine three times slower than usual finish, other
+  long jobs 2.5 times.
 - Every Sunday the Python suite also runs at 00:20, 09:20 and 23:50 Istanbul time
   (`.github/workflows/time-of-day.yml`, 00:20 five days ahead), gating nothing: repair what a red run names.
 - Web check commands run `scripts/check_web.py` outside the project environment; after editing its header,
