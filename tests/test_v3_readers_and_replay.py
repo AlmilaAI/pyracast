@@ -10,7 +10,6 @@ from django.test import Client
 
 from pyracast.forecast_method import method
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
-from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.models import UnitOutcome
 from pyracast.method_forecasts.retrospective import (
@@ -214,7 +213,6 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
             assert forbidden not in text
 
     # Retrospective follows open-blend-v4.
-    CollectionJob.objects.filter(binding=morning.system.binding).update(status="succeeded")
     retro_now = REFERENCE + 4 * HOUR
     morning.now = retro_now
     morning.plant.refresh_from_db()
@@ -287,7 +285,6 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
             at=REFERENCE - 4 * DAY,
             rows=(Row(1, HISTORY_FROM, 70.0, 92.0, arrays=TRACKING_ARRAYS),),
         )
-    CollectionJob.objects.filter(binding=mixed_system.binding).update(status="succeeded")
     prev_slot = REFERENCE - 2 * DAY
     yesterday = TODAY - DAY
     morning.now = prev_slot + TICK
@@ -341,7 +338,6 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
             at=REFERENCE - 4 * DAY,
             rows=(Row(1, HISTORY_FROM, 70.0, 92.0, arrays=TRACKING_ARRAYS),),
         )
-    CollectionJob.objects.filter(binding=v2_system.binding).update(status="succeeded")
     morning.now = REFERENCE + TICK
     v2_job = pending_slot(v2_plant, REFERENCE)
     with morning.monkeypatch.context() as legacy_v2:
@@ -532,7 +528,6 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
         for forbidden in forbidden_v4:
             assert forbidden not in text
 
-    CollectionJob.objects.filter(binding=morning.system.binding).update(status="succeeded")
     retro_now = REFERENCE + 4 * HOUR
     morning.now = retro_now
     morning.plant.refresh_from_db()
@@ -573,7 +568,6 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
             at=REFERENCE - 5 * DAY,
             rows=(Row(1, HISTORY_FROM, 70.0, 92.0, arrays=TRACKING_ARRAYS),),
         )
-    CollectionJob.objects.filter(binding=mixed_system.binding).update(status="succeeded")
     day_v2, day_v3, day_v4 = TODAY - 3 * DAY, TODAY - DAY, TOMORROW
     for slot_offset, version_name in (
         (4, "open-blend-v2"),

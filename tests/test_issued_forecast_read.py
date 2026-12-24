@@ -25,7 +25,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_forecast_uses_the_published_issue_at_each_resolution(
     series_reads: SeriesReads, resolution: int
 ) -> None:
-    series_reads.snapshot(1)
     issue = series_reads.issue(1)
 
     answer = series_reads.forecast(1, resolution)
@@ -181,7 +180,6 @@ def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(
 
 @pytest.mark.parametrize("mode", ["auto", "best"])
 def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads, mode: str) -> None:
-    series_reads.snapshot(3)
     response = series_reads.client.get(
         series_reads.path("forecast"), {"date": local_day(3).isoformat(), "selection_mode": mode}
     )

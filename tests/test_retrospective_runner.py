@@ -20,6 +20,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import ACTORS
+from pyracast.connections.models import ProviderAccount
 from pyracast.db import read_snapshot, violated_constraint
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus
 from pyracast.metering.market_priority import (
@@ -56,9 +57,9 @@ from pyracast.orchestration.kinds import (
 from pyracast.plants.approval import decide_review
 from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType
 from pyracast.trash import trash_region
-from pyracast.update_clock import morning_of, update_windows
+from pyracast.update_clock import update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
-from tests.support.domain import System
+from tests.support.domain import System, with_provider_site
 from tests.support.job_states import (
     complete_meter_requirement,
     complete_meter_requirements,
@@ -117,7 +118,6 @@ def site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, PlantMethodFac
     leave_out_prices(monkeypatch)
     install_store(monkeypatch)
     system, plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     return system, plant, facts
 
 
@@ -243,10 +243,10 @@ def test_a_due_method_slot_keeps_priority_while_its_collection_is_waiting(
     system, plant, facts = site
     request_days(system, facts)
     job = pending_slot(plant, NOW)
-    binding_id = plant.region.approved_binding_id
-    assert binding_id is not None
+    provider = with_provider_site(system)
+    CollectionJob.objects.update(status="succeeded")
     CollectionJob.objects.create(
-        binding_id=binding_id,
+        binding=provider.binding,
         endpoint="forecasts",
         scheduled_for=job.slot_at,
         available_at=NOW + STEP,
@@ -264,6 +264,8 @@ def test_only_live_forecast_collection_blocks_past_day_work(
     site: tuple[System, Plant, PlantMethodFacts], endpoint: str, block: bool
 ) -> None:
     system, _, facts = site
+    system = with_provider_site(system)
+    CollectionJob.objects.update(status="succeeded")
     unit = request_days(system, facts).units.get()
     CollectionJob.objects.create(
         binding=system.binding,
@@ -363,9 +365,11 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
 
 def make_live_retry(system: System, plant: Plant, kind: str, due: datetime) -> None:
     if kind == "forecasts":
-        type(system.account).objects.filter(pk=system.account.pk).update(request_blocked_until=due)
+        provider = with_provider_site(system)
+        CollectionJob.objects.update(status="succeeded")
+        ProviderAccount.objects.filter(pk=provider.account.pk).update(request_blocked_until=due)
         CollectionJob.objects.create(
-            binding=system.binding,
+            binding=provider.binding,
             endpoint="forecasts",
             scheduled_for=due - timedelta(hours=1),
             available_at=due,
@@ -462,6 +466,8 @@ def test_the_phase_yields_to_calibration_that_can_use_the_worker(
     site: tuple[System, Plant, PlantMethodFacts], status: str, block: bool
 ) -> None:
     system, plant, facts = site
+    system = with_provider_site(system)
+    CollectionJob.objects.update(status="succeeded")
     unit = request_days(system, facts).units.get()
     configuration = plant.current_configuration
     assert configuration is not None
@@ -583,17 +589,6 @@ def test_a_past_day_claim_yields_when_the_morning_starts_during_its_identity_che
 
 def newer_request_facts(system: System, monkeypatch: pytest.MonkeyPatch) -> PlantMethodFacts:
     other = sibling_plant(system)
-    binding_id = other.region.approved_binding_id
-    configuration_id = other.current_configuration_id
-    assert binding_id is not None
-    assert configuration_id is not None
-    CollectionJob.objects.create(
-        binding_id=binding_id,
-        target_date=NOW.date(),
-        scheduled_for=NOW - timedelta(days=1),
-        available_at=NOW - timedelta(days=1),
-        status="succeeded",
-    )
     set_plant_mounting(other, MountingType.TRACKING)
     other.refresh_from_db()
     return enroll(system, other, monkeypatch, at=NOW, with_feed=False)
@@ -1023,24 +1018,6 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
     assert meter.enabled
     assert not EpiasCollectionJob.objects.exists()
     now = local_clock("2026-12-02T00:00:00")
-    morning = morning_of(now)
-    CollectionJob.objects.create(
-        binding=system.binding,
-        endpoint="forecasts",
-        scheduled_for=morning,
-        available_at=morning,
-        target_date=date(2026, 12, 2),
-        status="succeeded",
-    )
-    CollectionJob.objects.create(
-        binding=system.binding,
-        endpoint="estimated_actuals",
-        scheduled_for=now,
-        available_at=now,
-        target_date=date(2026, 12, 1),
-        retry_until=local_clock("2026-12-02T09:00:00"),
-        status="succeeded",
-    )
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr("pyracast.forecasts.runtime.datetime", SimpleNamespace(now=lambda _: now))
     broker = StubBroker()

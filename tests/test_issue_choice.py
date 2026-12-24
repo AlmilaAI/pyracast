@@ -453,7 +453,6 @@ def test_comparison_omits_a_damaged_issue_before_an_available_day(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     read = series_reads
-    read.snapshot(-2)
     read.meter(-2)
     read.meter(-1)
     damaged = read.issue(-2)
@@ -473,7 +472,6 @@ def test_comparison_omits_a_damaged_issue_between_available_days(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     read = series_reads
-    read.snapshot(-2)
     for offset in (-3, -2, -1):
         read.meter(offset)
     first = read.issue(-3)

@@ -13,7 +13,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.failures import PhaseOutcome
-from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
@@ -21,7 +20,8 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
 from tests.support.budgets import assert_scale_invariant
 from tests.support.domain import NOW, System
@@ -47,24 +47,7 @@ def enrolled_plant(system: System, monkeypatch: pytest.MonkeyPatch) -> Plant:
         longitude=30,
         timezone="Europe/Istanbul",
     )
-    binding = SiteBinding.objects.create(
-        region=region,
-        provider_account=system.account,
-        region_revision=1,
-        site_id=f"site-{added}",
-        capacity_kw=1,
-        latitude=region.latitude,
-        longitude=region.longitude,
-        timezone=region.timezone,
-        validated_at=NOW,
-        validated_credential_revision=system.account.credential_revision,
-    )
-    Region.objects.filter(pk=region.pk).update(
-        status="approved",
-        approved_binding=binding,
-        approved_revision=binding.region_revision,
-        approved_at=NOW - timedelta(days=100),
-    )
+    set_review_status(region, RegionStatus.APPROVED, now=NOW - timedelta(days=100))
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
         plant = create_plant(

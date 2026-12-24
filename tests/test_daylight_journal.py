@@ -8,7 +8,7 @@ from django.test import Client
 from pyracast.plants import production
 from pyracast.plants.models import ProductionObservation
 from pyracast.plants.production_changes import ObservationInput
-from tests.support.plant_operations import make_plant, saved_actuals
+from tests.support.plant_operations import make_plant
 from tests.support.production_history import upload
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -20,9 +20,7 @@ SET = datetime(2026, 11, 8, 16, 42, tzinfo=UTC)
 def test_daylight_journal_preserves_boundary_slots_and_defaults_to_one_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    for offset in range(3):
-        saved_actuals(system, DAY - timedelta(days=offset))
+    _system, plant = make_plant(monkeypatch)
     monkeypatch.setattr(
         production,
         "daylight_window",
@@ -44,7 +42,6 @@ def test_daylight_journal_leaves_night_records_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    saved_actuals(system, DAY)
     night = RISE.replace(hour=0, minute=0)
     upload(system, plant, [ObservationInput(night, night + timedelta(hours=1), Decimal("0.25"))])
     monkeypatch.setattr(
@@ -62,7 +59,6 @@ def test_daylight_journal_leaves_night_records_out(
 
 def test_daylight_journal_api_and_polar_night(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    saved_actuals(system, DAY)
     monkeypatch.setattr(
         production,
         "daylight_window",

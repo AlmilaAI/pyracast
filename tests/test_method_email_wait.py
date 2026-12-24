@@ -21,7 +21,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW, System, plant_today
+from tests.support.domain import NOW, System, plant_today, with_provider_site
 from tests.support.method_email import MORNING, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import enroll
@@ -235,7 +235,7 @@ def test_provider_job_status_does_not_delay_the_email(
     finished_morning(plant)
     send = selected.scheduled_for
     CollectionJob.objects.create(
-        binding=system.binding,
+        binding=with_provider_site(system).binding,
         scheduled_for=send,
         available_at=send,
         target_date=TOMORROW,

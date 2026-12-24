@@ -419,7 +419,7 @@ def test_rehearsal_counts_only_daylight_inside_each_plants_private_history(
         ("Before history", day + DAY, 9),
         ("Future history", TODAY, 9),
     ):
-        plant = weather.plant(label, reference_days=(day,))
+        plant = weather.plant(label)
         PlantMethodFacts.objects.create(
             plant=plant,
             revision=1,

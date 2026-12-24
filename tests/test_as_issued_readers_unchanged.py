@@ -54,7 +54,7 @@ def _make_delivery(rp: ReplayPlant, scheduled_for: datetime) -> NotificationDeli
         },
     )
     return NotificationDelivery.objects.create(
-        region_revision=rp.system.binding.region_revision,
+        region_revision=rp.system.region.revision,
         schedule=schedule,
         language="en",
         scheduled_for=scheduled_for,

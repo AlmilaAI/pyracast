@@ -13,7 +13,6 @@ from django.db import connections, transaction
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
 from pyracast.background.deadlines import LEASE
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.models import (
@@ -177,7 +176,6 @@ def test_meter_evidence_does_not_select_the_feed_inventory(
     weather: WeatherScenario, case: str
 ) -> None:
     system = make_system(approved=True, label="history")
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,

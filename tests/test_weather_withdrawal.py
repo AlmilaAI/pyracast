@@ -12,7 +12,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import ConflictError
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import HostedRun, WeatherPurchaseAttempt
 from pyracast.hosted_weather.selection import admissible_runs, evaluate_held_weather
 from pyracast.method_forecasts.models import RetrospectiveRequest
@@ -103,9 +102,6 @@ def site(
     system, plant = neutral_plant(monkeypatch)
     recorded_access(monkeypatch, settings)
     monkeypatch.setattr(timezone, "now", lambda: WITHDRAW)
-    CollectionJob.objects.filter(binding=system.binding).update(
-        status=CollectionJobStatus.SUCCEEDED
-    )
     enrol_capacity(plant, system.admin, NOW - 2 * HOUR)
     plant.refresh_from_db()
     return system, plant, held_run(RUN, fetched_at=NOW - 2 * HOUR)

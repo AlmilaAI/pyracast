@@ -34,7 +34,7 @@ def test_native_shifted_hour_keeps_bounds_originals_and_missing_remainders(
     config = plant.current_configuration
     assert config is not None
     acquisition((config, provider(system, plant)))
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     slot = start + timedelta(hours=10, minutes=30)
     saved = ProductionObservation.objects.create(
         plant=plant,
@@ -89,7 +89,7 @@ def test_half_hours_are_native_and_hour_grid_only_sums_existing_manual_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     slot = start + timedelta(hours=10)
     write(
         system,
@@ -125,7 +125,7 @@ def test_native_writes_refuse_partial_provider_hour_coverage(
     config = plant.current_configuration
     assert config is not None
     acquisition((config, provider(system, plant)))
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     slot = start + timedelta(hours=10)
 
     def prepare(observations: list[ObservationInput]) -> Any:
@@ -199,7 +199,7 @@ def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_afte
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
     tombstone = write(
         system,
@@ -268,7 +268,7 @@ def test_invalid_batches_fail_at_application_boundary(
     message: str,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     rows = [edit(start)]
     if changes == "empty":
         rows = []
@@ -285,7 +285,7 @@ def test_invalid_batches_fail_at_application_boundary(
 
 def test_native_api_preview_roundtrip_and_scope_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     base = (
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/"
     )
@@ -343,7 +343,7 @@ def test_huge_finite_energy_is_refused_at_entry_boundary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     for huge in (Decimal("1000000000"), Decimal("1e308")):
         with pytest.raises(ValidationError, match=r"This value is too large\."):
             write(system, plant, [edit(start, huge)], confirm_implausible=True)
@@ -354,7 +354,7 @@ def test_reentry_reads_only_the_live_head_and_can_replace_a_withdrawal(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     original = write(system, plant, [edit(start, 2)])["ids"][0]
     replacement = write(system, plant, [edit(start, 3, revision_id=original)])["ids"][0]
 
@@ -408,7 +408,7 @@ def test_sum_tiled_energy_snaps_to_watt_hour_grid_without_negative_zero(
     assert math.copysign(1.0, zero) == 1.0
 
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h10 = start + timedelta(hours=10)
     write(
         system,

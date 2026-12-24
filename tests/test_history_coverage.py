@@ -11,7 +11,7 @@ from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.irradiance import local_day_bounds
 from tests.support.invariants import stored_again
 from tests.support.performance_history import estimated_actuals
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_provider_plant
 
 
 @pytest.mark.parametrize(
@@ -139,7 +139,7 @@ def test_stored_intervals_that_are_not_an_array_are_damage_of_the_snapshot(store
 def test_a_damaged_estimated_actual_candidate_leaves_no_database_cursor_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     day = timezone.now().date() - timedelta(days=3)
     _, end = local_day_bounds(day, system.binding.timezone)
     snapshot = estimated_actuals(system, day, 0.3, end + timedelta(hours=2))

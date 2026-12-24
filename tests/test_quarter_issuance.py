@@ -80,7 +80,7 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.plant_operations import (
-    make_plant,
+    make_provider_plant,
     publish_snapshot,
     ready_run,
     snapshot_for,
@@ -291,7 +291,6 @@ def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shad
     run_00z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=morning_ref - 4 * DAY)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     recorded_access(monkeypatch, settings)
     now = morning_ref
     monkeypatch.setattr(timezone, "now", lambda: now)
@@ -420,7 +419,7 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
     day = date(2026, 11, 10)
 
     # 1. Computable single-axis tracker with calibration factor=0.5 and ongoing stop at publish.
-    system_t, plant_t = make_plant(monkeypatch, mounting_type="tracking", label="trk")
+    system_t, plant_t = make_provider_plant(monkeypatch, mounting_type="tracking", label="trk")
     SiteBinding.objects.filter(pk=system_t.binding.pk).update(dc_capacity_kw=1)
     cal = ready_run(system_t, plant_t)
     cal.result["transfer_model"] = tracking.DEFAULT_MODEL
@@ -428,7 +427,7 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
     activate_calibration(
         Platform(system_t.admin), system_t.tenant.pk, system_t.region.pk, plant_t.pk, cal.pk
     )
-    start_t, end_t = local_day_bounds(day, system_t.binding.timezone)
+    start_t, end_t = local_day_bounds(day, system_t.region.timezone)
     monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(minutes=1))
     ongoing = incident(system_t, plant_t, NOW - timedelta(hours=1), None)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -585,14 +584,14 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
     )
 
     # 2. Declared-azimuth fixed plant with partial snapshot (incomplete hours -> missing quarters).
-    system_f, plant_f = make_plant(monkeypatch, mounting_type="fixed", label="dec")
+    system_f, plant_f = make_provider_plant(monkeypatch, mounting_type="fixed", label="dec")
     enrol_capacity(
         plant_f,
         system_f.admin,
         NOW - timedelta(days=10),
         (Row(1, date(2025, 10, 23), 100.0, 130.0, arrays=SOUTH_FIXED),),
     )
-    start_f, _ = local_day_bounds(day, system_f.binding.timezone)
+    start_f, _ = local_day_bounds(day, system_f.region.timezone)
     partial_rows = [
         {
             "start": (start_f + timedelta(minutes=30 * i)).isoformat(),
@@ -623,7 +622,7 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
         assert q_row["mean_power_mw"] is None
 
     # 3. Fixed plant with assumed azimuth -> refused by layout_refusal, zero PlantMethodFacts.
-    system_r, plant_r = make_plant(monkeypatch, mounting_type="fixed", label="ref")
+    system_r, plant_r = make_provider_plant(monkeypatch, mounting_type="fixed", label="ref")
     snap_r = snapshot_for(system_r, day, collected_at=NOW)
     with CaptureQueriesContext(connection) as queries:
         prepared_r = prepare_forecast_issuances(snap_r)
@@ -861,7 +860,9 @@ def test_archive_quarter_failure_is_isolated_and_preserves_hourly_issuance(
     from pyracast.plants import forecast_archive as archive_mod
 
     day = date(2026, 11, 10)
-    system, plant = make_plant(monkeypatch, mounting_type="tracking", label=f"fail-{failure_stage}")
+    system, plant = make_provider_plant(
+        monkeypatch, mounting_type="tracking", label=f"fail-{failure_stage}"
+    )
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
     monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(minutes=1))
     incident(system, plant, NOW - timedelta(hours=1), None)

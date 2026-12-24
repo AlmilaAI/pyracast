@@ -289,7 +289,7 @@ def test_finished_twentieth_miss_preserves_the_breaker_for_forward_work(
     additional = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY + DAY))
     keys = [*initial, additional]
     production_days = sorted({key.first_hour.date() + DAY for key in initial})
-    plant = weather.plant(first=FIRST_DAY, reference_days=(*production_days, TODAY - DAY))
+    plant = weather.plant(first=FIRST_DAY)
     seed_held(plant, complete_horizon(ANNUAL_FLOOR).difference(keys))
     for day in production_days:
         _record_production(plant, day)
@@ -341,7 +341,7 @@ def test_single_request_slices_share_the_weather_history_response_count(
         fixed,
         *(WeatherKey(Model.ICON_GLOBAL, midnight(day)) for day in production_days[1:]),
     ]
-    plant = weather.plant(first=first, reference_days=tuple(production_days))
+    plant = weather.plant(first=first)
     sequence.reverse()
     seed_held(plant, complete_horizon(ANNUAL_FLOOR).difference(sequence))
     original = weather.feeds(plant).get()
@@ -1461,7 +1461,7 @@ def test_an_isolated_day_needs_only_the_midnight_runs_available_that_morning(
     from pyracast.method_forecasts.weather_history_planning import quote_weather_history
 
     day = date(2026, 6, 21)
-    plant = weather.plant(first=day, reference_days=(day,))
+    plant = weather.plant(first=day)
     _record_production(plant, day)
     quote = quote_weather_history(plant, AS_OF)
     assert {item.model for item in quote.keys if item.run_time == midnight(day)} == {

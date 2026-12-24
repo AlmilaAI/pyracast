@@ -12,7 +12,6 @@ from django.test import Client
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import WeatherHistorySettings, WeatherService
 from pyracast.hosted_weather.plan import history_plan, run_published_at
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
@@ -90,7 +89,6 @@ def _register(system: System) -> Plant:
 
 def _empty_approved() -> System:
     system = make_system(approved=True)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     return system
 
 

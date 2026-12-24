@@ -15,9 +15,9 @@ from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.models import CalibrationRun
 from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
 from tests.support.api import verified_admin
-from tests.support.domain import NOW
+from tests.support.domain import NOW, with_provider_site
 from tests.support.method_issues import neutral_plant
-from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.plant_operations import make_provider_plant, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -65,6 +65,7 @@ def test_reference_path_tracks_any_single_axis_geometry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
+    system = with_provider_site(system)
     system.binding.dc_capacity_kw = 1.0
     system.binding.losses_percent = 0.0
     system.binding.save(update_fields=("dc_capacity_kw", "losses_percent"))
@@ -162,7 +163,7 @@ def test_reference_forecast_handles_zero_and_unknown_export_limit(
     assert zero_num["energy_mwh"] == 0.0
     assert zero_num["limit_mw"] == 0.0
 
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
     admin_client, _ = verified_admin()
@@ -221,7 +222,7 @@ def test_reference_forecast_handles_zero_and_unknown_export_limit(
 def test_plausibility_ceiling_falls_back_on_zero_export(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, plant = make_plant(monkeypatch)
+    _, plant = make_provider_plant(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
     monkeypatch.setattr(
@@ -241,7 +242,7 @@ def test_plausibility_ceiling_falls_back_on_zero_export(
 def test_dated_inverter_ac_drives_calibration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
     workspace_client = Client()

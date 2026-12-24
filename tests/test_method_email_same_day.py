@@ -40,7 +40,7 @@ def test_the_email_uses_the_newest_available_today_and_anchors_its_kind_to_tomor
 ) -> None:
     system, _, send, facts = method_email
     slot = MORNING
-    start, _ = local_day_bounds(TODAY, system.binding.timezone)
+    start, _ = local_day_bounds(TODAY, system.region.timezone)
     cutoff = start + 7 * HOUR
     issue(facts, TODAY, slot - DAY, 55, cutoff_at=cutoff)
     previous = issue(facts, TODAY, slot - HOUR, 60, cutoff_at=cutoff)

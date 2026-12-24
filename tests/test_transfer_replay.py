@@ -11,10 +11,10 @@ from pyracast.plants.activation import activate_calibration
 from pyracast.plants.incident_forecasts import incident_scenario
 from pyracast.plants.models import ForecastIssuance, Plant
 from pyracast.plants.numerics import MODEL_VERSION
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.incident_calibration import incident
 from tests.support.plant_operations import (
-    make_plant,
+    make_provider_plant,
     publish_snapshot,
     ready_run,
     set_plant_mounting,
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 10)
 
 
-def _declare_tracking(system: System, plant: Plant) -> None:
+def _declare_tracking(system: ProviderSystem, plant: Plant) -> None:
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
     set_plant_mounting(plant, "tracking")
 
@@ -42,7 +42,7 @@ def _stored(plant: Plant, snapshot: ForecastSnapshot) -> ForecastIssuance:
 def test_saved_forecast_keeps_its_calibration_after_the_transfer_model_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     activate_calibration(
         Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
@@ -68,7 +68,7 @@ def test_saved_forecast_keeps_its_calibration_after_the_transfer_model_changes(
 def test_outage_scenario_replays_the_transfer_model_of_its_saved_forecast(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
     _declare_tracking(system, plant)
     saved = _stored(plant, source)

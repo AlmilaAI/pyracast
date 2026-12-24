@@ -78,7 +78,7 @@ def test_tomorrows_rows_commit_before_today_under_the_same_lease(
             REFERENCE,
             REFERENCE + TICK,
         )
-        assert saved.cutoff_at == forecast_cutoff(TODAY, morning.system.binding) < REFERENCE
+        assert saved.cutoff_at == forecast_cutoff(TODAY, morning.system.region) < REFERENCE
         assert saved.inputs["target_days"] == [TODAY.isoformat()]
         assert saved.steps is not None
         assert len(saved.steps) == 24
