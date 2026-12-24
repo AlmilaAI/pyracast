@@ -5,12 +5,12 @@ from django.apps import apps
 from django.db import connection, models
 
 from pyracast.schema_objects import (
-    LIVING_OBJECTS,
     CompositeForeignKey,
     ConstraintTrigger,
     Extension,
     RowTrigger,
 )
+from tests.support.living_schema import LIVING_OBJECTS
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

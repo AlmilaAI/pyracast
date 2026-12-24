@@ -4,7 +4,8 @@ import pytest
 from django.apps import apps
 from django.db import connection, models
 
-from pyracast.schema_objects import LIVING_OBJECTS, CompositeForeignKey, ConstraintTrigger
+from pyracast.schema_objects import CompositeForeignKey, ConstraintTrigger
+from tests.support.living_schema import LIVING_OBJECTS
 
 KINDS = {"chk", "uniq", "excl", "idx", "fk"}
 # Names PostgreSQL or Django give objects no model declares: primary keys, unique and positive

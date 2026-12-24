@@ -2699,11 +2699,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
 )
 
 
-LIVING_OBJECTS: tuple[SchemaObject, ...] = tuple(
-    item for item in SCHEMA_OBJECTS if isinstance(item, Extension) or item.dropped_by is None
-)
-
-
 def operations(app_label: str, migration: str) -> list[Operation]:
     selected = [item for item in SCHEMA_OBJECTS if item.migration == (app_label, migration)]
     created: list[Operation] = [
