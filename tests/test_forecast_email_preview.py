@@ -1,6 +1,7 @@
 from datetime import timedelta
 from io import StringIO
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -20,6 +21,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
     ReminderSchedule,
 )
+from pyracast.notifications.send_window import REGULAR_WAIT
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import REMINDER
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, PublishedSeries
@@ -242,10 +244,12 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
     assert "The forecast could not be updated." not in message.body
 
     EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
-    job.status = SlotStatus.PENDING
+    job.status = SlotStatus.RUNNING
     job.attempts = 0
     job.finished_at = None
-    job.save(update_fields=("status", "attempts", "finished_at"))
+    job.lease_token = uuid4()
+    job.lease_expires_at = SLOT + timedelta(minutes=5)
+    job.save(update_fields=("status", "attempts", "finished_at", "lease_token", "lease_expires_at"))
     args = (
         "--username",
         system.admin.username,
@@ -268,7 +272,7 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
         call_command("preview_forecast_email", *args, stdout=output)
         assert "update is still pending" in output.getvalue()
         output = StringIO()
-        monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=28))
+        monkeypatch.setattr(timezone, "now", lambda: SLOT + REGULAR_WAIT)
         call_command("preview_forecast_email", *args, stdout=output)
         assert "update is still pending" not in output.getvalue()
     assert console.getvalue().count(f"To: {ADDRESS}\n") == 2

@@ -198,7 +198,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         assert forbidden not in sites_resp.content.decode()
 
     # Morning forecast email delivers open-blend-v4 without exposing method version names.
-    email_at = REFERENCE + 50 * MINUTE
+    email_at = REFERENCE + 20 * MINUTE
     morning.cycle(email_at)
     delivery = NotificationDelivery.objects.get(
         schedule__region_id=morning.system.region.pk, scheduled_for=email_at
@@ -517,7 +517,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     for forbidden in forbidden_v4:
         assert forbidden not in sites_resp.content.decode()
 
-    email_at = REFERENCE + 50 * MINUTE
+    email_at = REFERENCE + 20 * MINUTE
     morning.cycle(email_at)
     delivery = NotificationDelivery.objects.get(
         schedule__region_id=morning.system.region.pk, scheduled_for=email_at

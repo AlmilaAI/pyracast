@@ -1809,7 +1809,7 @@ def test_unpaired_earlier_weather_and_a_neighbor_change_no_issued_or_future_fore
     morning.hold_previous()
     fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK)
-    when = REFERENCE + 50 * MINUTE
+    when = REFERENCE + 20 * MINUTE
     morning.cycle(when)
     delivery = NotificationDelivery.objects.get(schedule__region=a.region, scheduled_for=when)
     assert process_notification(delivery.pk, when)

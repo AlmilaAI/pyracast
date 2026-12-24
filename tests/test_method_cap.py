@@ -203,7 +203,7 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
     assert frozen_scenario["result"]["energy_mwh"] == 0.0
 
     # Schedule reminder delivery before advancing past TOMORROW.
-    email_at = REFERENCE + 50 * MINUTE
+    email_at = REFERENCE + 20 * MINUTE
     morning.cycle(email_at)
     delivery = NotificationDelivery.objects.get(
         schedule__region_id=morning.system.region.pk, scheduled_for=email_at

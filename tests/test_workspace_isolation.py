@@ -2082,7 +2082,7 @@ def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
     issues = MethodIssue.objects.filter(plant=a.plant, status="issued", mode="paid", origin="live")
     assert issues.exists(), list(MethodIssue.objects.values("status", "diagnostics"))
     delivery = NotificationDelivery.objects.get(
-        schedule__region_id=a.plant.region_id, scheduled_for=MORNING + timedelta(minutes=50)
+        schedule__region_id=a.plant.region_id, scheduled_for=MORNING + timedelta(minutes=20)
     )
     assert delivery.status == "sent"
     assert delivery.prepared_message
@@ -3531,7 +3531,7 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         assert reconcile_production()
         archived_realtime(a.plant, clock.now, 71)
         drain(clock)
-        for instant in (MORNING, MORNING + timedelta(minutes=50), clock.now + timedelta(days=2)):
+        for instant in (MORNING, MORNING + timedelta(minutes=20), clock.now + timedelta(days=2)):
             clock.advance(instant - clock.now)
             drain(clock)
         _creation_step(100)

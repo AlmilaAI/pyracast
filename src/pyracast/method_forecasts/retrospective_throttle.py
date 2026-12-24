@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from django.db.models import Exists, F, Q, QuerySet, Value
@@ -82,12 +82,10 @@ def _foreground_projection_open(
 def live_work_open(
     now: datetime,
     *,
-    morning_lookahead: timedelta = LIVE_WORK_LOOKAHEAD,
     withdrawal_context: WithdrawalProjectionContext | None = None,
     classify: ProjectionClassifier = projection_priorities,
 ) -> bool:
     lookahead = now + LIVE_WORK_LOOKAHEAD
-    morning_ahead = now + morning_lookahead
     meter_condition = holding(EpiasJobStatus.RUNNING, now)
     if period_store.store is not None:
         meter_condition = (
@@ -107,8 +105,8 @@ def live_work_open(
     )
     projections = _projection_candidates(now, lookahead)
     probes = (
-        _probe(open_method_slots(now, morning_ahead)),
-        _probe(open_morning_opportunities(now, morning_ahead)),
+        _probe(open_method_slots(now, lookahead)),
+        _probe(open_morning_opportunities(now, lookahead)),
         _probe(
             CollectionJob.objects.filter(
                 holding(CollectionJobStatus.RUNNING, now)
@@ -159,7 +157,4 @@ def live_priority(now: datetime) -> bool:
 
 
 def forward_updates_held(now: datetime) -> bool:
-    """After the morning window an update need not stand back for the next look for late weather:
-    the daily email waits for both."""
-    morning_lookahead = LIVE_WORK_LOOKAHEAD if in_update_window(now) else timedelta(0)
-    return in_pre_morning_quiet(now) or live_work_open(now, morning_lookahead=morning_lookahead)
+    return in_pre_morning_quiet(now) or live_work_open(now)

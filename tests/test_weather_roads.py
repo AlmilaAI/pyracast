@@ -174,7 +174,7 @@ def test_a_refusal_in_the_middle_asks_only_for_the_runs_still_missing(morning: M
     assert set(HostedRun.objects.values_list("version", flat=True)) == {1}
 
 
-def test_a_key_refused_at_the_last_check_still_brings_the_newest_run_into_the_mail(
+def test_a_key_refused_after_the_window_still_brings_the_newest_run_into_a_later_mail(
     morning: Morning,
 ) -> None:
     morning.hold_previous()
@@ -187,10 +187,10 @@ def test_a_key_refused_at_the_last_check_still_brings_the_newest_run_into_the_ma
     assert _tomorrows_icon_run(morning) < GATE_ICON.isoformat()
 
     morning.transport(_by_road(lambda _: key_refusal(403)))
-    for at in (CATCH_UP[0], SEND):
+    for at in (SEND, CATCH_UP[0]):
         morning.cycle(at + TICK)
     assert _roads(morning) == ["paid", "free"]
-    issue = compose(reminder(), SEND + TICK).issue
+    issue = compose(reminder(), CATCH_UP[0] + TICK).issue
     assert issue
     assert issue.target_date == TOMORROW
     assert issue.inputs["target_runs"][ICON]["initialised_at"] == GATE_ICON.isoformat()

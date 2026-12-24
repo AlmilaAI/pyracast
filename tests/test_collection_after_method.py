@@ -23,6 +23,7 @@ from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import COLLECTION, METHOD_ISSUE, register_actors
 from pyracast.plants.models import Plant
 from pyracast.trash import trash_region
+from pyracast.update_clock import catch_up_checks, window_checks
 from tests.support.concurrency import behind_open_transaction
 from tests.support.method_issues import SLOT, enroll, pending_slot
 from tests.support.plant_operations import make_plant
@@ -32,8 +33,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 MORNING = SLOT.replace(hour=5, minute=40)
 AFTER_MORNING = MORNING + timedelta(seconds=5)
-LAST_CHECK = MORNING + timedelta(minutes=15)
-FIRST_CATCH_UP = MORNING + timedelta(minutes=45)
+LAST_CHECK = window_checks(MORNING)[-1]
+FIRST_CATCH_UP = catch_up_checks(MORNING)[0]
 
 
 def collection_messages(broker: StubBroker) -> set[int]:

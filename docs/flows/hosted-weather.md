@@ -61,8 +61,8 @@
   negatives get one recheck. Invalid metadata cannot authorize spending.
 - [Bad answers](weather-extensions.md#bad-answers) hold up only their own span.
 - Twenty first misses trigger hourly trials. A refused key, quota or satellite request is retried hourly,
-  the first two also twice before the last pre-mail check; changed keys and other incidents need dated
-  evidence in Settings. Buyers share each service's rate limit, at most a day.
+  the first two also twice before the window's last look and the first catch-up one; changed keys and
+  other incidents need dated evidence in Settings. Buyers share each service's rate limit, at most a day.
   A refused diagnostic or satellite read blocks only that endpoint use.
 
 ## Release and recovery
