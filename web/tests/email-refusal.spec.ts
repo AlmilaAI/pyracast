@@ -52,3 +52,34 @@ test("a link without a usable token offers another way to stop the emails", asyn
         );
     }
 });
+
+test("a question that could not be read can be asked again, also for another link", async ({
+    page,
+}) => {
+    await mockApi(page, { anonymous: true });
+    let fails = true;
+    await page.route("**/api/email-refusals/preview/", (route) =>
+        fails
+            ? route.abort()
+            : route.fulfill({
+                  json: answer("MailRefusalOutput", {
+                      address: "m•••••@ornek.example",
+                      refused: true,
+                  }),
+              }),
+    );
+    await page.goto(PAGE);
+    const main = page.getByRole("main");
+    await expect(main.getByRole("alert")).toBeVisible();
+    fails = false;
+    await main.getByRole("button").click();
+    await expect(
+        page.getByRole("heading", { name: "These emails have stopped" }),
+    ).toBeVisible();
+    await page.evaluate(() => {
+        window.location.hash = "";
+    });
+    await expect(main.getByRole("alert")).toContainText(
+        "Reply to the email and we stop writing to you.",
+    );
+});

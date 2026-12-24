@@ -11,7 +11,7 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from pyracast.outreach import queue
+from pyracast.outreach import operations, queue
 from pyracast.outreach.models import (
     Contact,
     MailRefusal,
@@ -21,7 +21,15 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.people import Firm, team
 from tests.support.api import verified_admin
-from tests.support.outreach import CONNECTED, NOON, Mailbox, add_contact, firm_with_team, sender
+from tests.support.outreach import (
+    CONNECTED,
+    NOON,
+    Mailbox,
+    add_contact,
+    draft,
+    firm_with_team,
+    sender,
+)
 from tests.support.step_up import with_proof
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -323,3 +331,124 @@ def test_the_overview_lists_every_draft(console: Client) -> None:
     assert {row.subject for row in OutreachMail.objects.all()} == {"Yeni"}
     console.post(url("email_draft_deletion", submission))
     assert not OutreachMail.objects.exists()
+
+
+@override_settings(**CONNECTED)
+def test_several_people_get_a_mail_each_and_all_can_be_stopped(console: Client) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    add_contact(_operator(), firm, "mehmet@baska.example")
+    submission = str(draft(_operator(), firm))
+    page = text(console.get(url("email_look", submission), headers=TURKISH))
+    assert "2 e-postayı gönder" in page  # noqa: RUF001 -- Turkish copy.
+    listed = press(console, submission, when="workday")
+    assert "Stop all" in text(listed)
+    assert "tomorrow 10:00" in text(listed)
+    mails = list(OutreachMail.objects.values_list("pk", flat=True))
+    stopped = console.post(url("emails_stop"), {"mail": [*mails, "x"]}, follow=True)
+    assert "Stop all" not in text(stopped)
+    assert set(OutreachMail.objects.values_list("status", flat=True)) == {"draft"}
+    # The page of a mail that waits as a draft is the page that sends it.
+    assert "Look and send" in text(console.get(url("email", mails[0]), follow=True))
+
+
+@override_settings(**CONNECTED)
+def test_a_mail_for_after_the_weekend_names_its_day(
+    console: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm)
+    friday = NOON + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: friday)
+    page = text(console.get(url("email_look", submission), headers=TURKISH))
+    assert "28 Aralık Pazartesi 10:00" in page  # noqa: RUF001 -- Turkish copy.
+
+
+def test_an_address_without_its_company_or_mail_is_not_found(console: Client) -> None:
+    firm, _user = firm_with_team()
+    for path, query in (
+        ("email_people", {"firm": "x"}),
+        ("email_firm", {"name": ""}),
+        ("email_firm", {}),
+    ):
+        assert console.get(url(path), query).status_code == 404
+    missing = str(uuid4())
+    for name in ("email_look", "email_edit", "email_draft_preview"):
+        assert console.get(url(name, missing)).status_code == 404
+    nobody = console.get(url("email_text"), {"firm": str(firm.tenant_id)}, follow=True)
+    assert "Choose at least one person." in text(nobody)
+
+
+@override_settings(**CONNECTED)
+def test_a_text_can_be_changed_only_while_it_waits(console: Client) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm, "Merhaba,\n\nEn iyi tahmini garanti ederiz.")
+    look = text(console.get(url("email_look", submission)))
+    assert "Check these words: En iyi, garanti." in look
+    assert "garanti ederiz" in text(console.get(url("email_edit", submission)))
+    press(console, submission)
+    moved = console.get(url("email_edit", submission))
+    row = OutreachMail.objects.get()
+    assert moved.headers["Location"] == url("email", row.pk)
+
+
+@override_settings(**CONNECTED)
+def test_a_press_during_a_support_visit_says_why_nothing_happened(
+    console: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm)
+    press(console, submission)
+    monkeypatch.setattr(operations, "has_live_support_visit", lambda _user: True)
+    row = OutreachMail.objects.get()
+    stopped = console.post(url("emails_stop"), {"mail": row.pk}, follow=True)
+    assert "End the active support visit" in text(stopped)
+    registered = console.post(url("email_register"), follow=True)
+    assert "End the active support visit" in text(registered)
+    row.refresh_from_db()
+    assert row.status == "planned"
+
+
+@override_settings(**CONNECTED)
+def test_the_copy_form_pressed_after_the_mail_left_the_drafts(
+    console: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firm, _user = firm_with_team()
+    sender(_operator())
+    submission = write(console, firm)
+    monkeypatch.setattr(operations, "send_copy", lambda *_arguments: None)
+    assert "The copy goes to" not in text(press(console, submission, action="copy"))
+    monkeypatch.setattr(operations, "plan_mails", lambda *_arguments: [])
+    assert "nothing is sent twice" in text(press(console, submission))
+
+
+def test_a_contact_of_a_company_without_a_workspace(console: Client) -> None:
+    firm = Firm("Göl Örnek")
+    add_contact(_operator(), firm, "info@gol.example")
+    contact = Contact.objects.get()
+    page = console.post(url("email_contact_deletion", contact.pk), follow=True)
+    assert "The person was deleted." in text(page)
+    assert "Göl Örnek" in text(page)
+    assert "Nobody here yet." in text(page)
+    assert "Göl Örnek" in text(console.get(url("email_people"), {"name": "Göl Örnek"}))
+
+
+def test_a_sender_detail_takes_no_figure(console: Client) -> None:
+    page = console.post(url("email_sender"), {"name": "%40 Deniz", "phone": "0500", "address": ""})
+    assert "cannot be typed by hand" in text(page, 400)
+    assert "The law asks for it" in text(page, 400)
+    assert not SenderDetails.objects.exists()
+
+
+def test_a_refused_mailbox_is_named_where_it_is_repaired(console: Client) -> None:
+    sender(_operator())
+    SenderDetails.objects.update(mailbox_refused_at=NOON)
+    operations_page = text(console.get(reverse("admin:workspace_operations"), headers=TURKISH))
+    assert "Firma e-postalarının kutusu kabul edilmiyor" in operations_page  # noqa: RUF001 -- Turkish copy.
+    assert f'href="{url("email_sender")}"' in operations_page
+    with override_settings(**CONNECTED):
+        page = text(console.get(url("email_sender"), headers=TURKISH))
+    assert "Google kabul etmedi" in page
