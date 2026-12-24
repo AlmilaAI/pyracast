@@ -69,8 +69,8 @@
   `official_schedule_incidents` open across retries, rechecks and link changes until a validated
   receipt arrives.
 - EPİAŞ names no revision, so several
-  units or pages give no KGÜP total but withheld receipts with
-  edition links, allowing rechecks without totals. Sibling failures keep committed editions; retries
+  units or pages give no KGÜP total: screens and mails of such a plant carry no KGÜP figure, and withheld
+  receipts with edition links allow rechecks. Sibling failures keep committed editions; retries
   reuse them. A stored day takes a newer shared edition without another request.
 - `retrieved_at` marks provider observation; `ScheduleKnowledge.available_at` gates private
   visibility/screen times; `src/pyracast/metering/official_schedule_knowledge.py` orders per-plant
