@@ -753,7 +753,7 @@ ACTIVITY = {
         ("EPIAS disconnected", "Plant code changed", "member"),
         (
             "Technical details revision created",
-            "Provider connection, Inverter capacity (MW AC)",
+            "Inverter capacity (MW AC)",
             "member",
         ),
         ("Technical details revision created", "", "member"),
@@ -767,7 +767,6 @@ ACTIVITY = {
         ),
         (
             "Teknik bilgilerin yeni revizyonu olu\u015fturuldu",
-            "Sa\u011flay\u0131c\u0131 ba\u011flant\u0131s\u0131, "
             "\u0130nverter g\u00fcc\u00fc (MW AC)",
             "member",
         ),
@@ -825,7 +824,7 @@ def test_the_plant_page_lists_plant_and_audit_events_newest_first(
     assert len(activity) == 5
     assert (activity[4].label, activity[4].created_at) == (audit_label, audit.created_at)
     page = verified_admin()[0].get(reverse("admin:workspace_plant", args=(system.region.pk,)))
-    assert "Provider connection, Inverter capacity (MW AC)" in page.content.decode()
+    assert "Inverter capacity (MW AC)" in page.content.decode()
 
 
 def test_the_records_list_shows_the_changed_fields_of_a_configuration_event() -> None:

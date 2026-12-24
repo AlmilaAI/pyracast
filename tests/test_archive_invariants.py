@@ -74,7 +74,7 @@ def _sibling_configuration(configuration: PlantConfiguration) -> PlantConfigurat
     region = Region.objects.create(
         tenant=source.tenant,
         name="Other site",
-        latitude=source.latitude,
+        latitude=source.latitude + 1,
         longitude=source.longitude,
         timezone=source.timezone,
     )
