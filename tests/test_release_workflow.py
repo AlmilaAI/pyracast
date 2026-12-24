@@ -643,7 +643,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
     assert "--combine-shards" in commands(jobs["python_coverage"])
     assert "npm run test:coverage-combine" in commands(jobs["web_coverage"])
     assert set(jobs["sonar"]["needs"]) == {PROOF_JOB, "python_coverage", "web_coverage"}
-    for name in ("audit", "python_coverage", "web_coverage", "same_tree"):
+    for name in ("audit", "web_coverage", "same_tree"):
         assert jobs[name]["runs-on"] == "ubuntu-slim"
     assert {
         name: jobs[name]["timeout-minutes"]
@@ -1368,10 +1368,13 @@ def test_an_operator_dispatch_looks_up_no_release_and_fails_at_a_failed_download
 
 IMAGE_CHECKS = {
     "scan": SCAN_IMAGES_COMMAND,
-    "smoke": (
-        "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
-        '"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"'
-    ),
+    **{
+        f"smoke-{part}": (
+            "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
+            f'"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE" {part}'
+        )
+        for part in ("service", "recovery")
+    },
     "broker-rollback": 'bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"',
 }
 
@@ -2361,7 +2364,6 @@ SLIM_JOBS = {
         "ci_result",
         "same_tree",
         "audit",
-        "python_coverage",
         "web_coverage",
         *STOP_JOBS,
     },
@@ -2372,14 +2374,6 @@ SLIM_JOBS = {
 SLIM_TOOL_JOBS = {
     f"{SCHEDULED_AUDIT} audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
     "ci.yml audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
-    "ci.yml python_coverage": [
-        "actions/checkout",
-        "astral-sh/setup-uv",
-        "actions/download-artifact",
-        "actions/upload-artifact",
-        "actions/upload-artifact",
-        "actions/upload-artifact",
-    ],
     "ci.yml web_coverage": [
         "actions/checkout",
         "actions/setup-node",
