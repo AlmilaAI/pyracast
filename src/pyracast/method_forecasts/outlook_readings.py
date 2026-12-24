@@ -23,16 +23,18 @@ def outlook_readings(
     plant: Plant, now: datetime, target_date: date, shown: Chosen | None, *, coming: bool
 ) -> OutlookReadings:
     """Call it outside a transaction: once a read fails or takes too long, no other is tried."""
-    record = production_record(plant, now) if coming and shown else METERED
+    issue = shown.issue if shown else None
+    if issue is None and not coming:
+        return OutlookReadings()
+    record = production_record(plant, now) if coming and issue else METERED
     if record.source is RecordSource.UNREAD:
         return UNAVAILABLE
 
     def read() -> OutlookReadings:
-        if shown is None or shown.issue is None:
-            reasons = forecast_wait_reasons(plant, now, target_date) if coming else ()
-            return OutlookReadings(forecast_reasons=reasons)
+        if shown is None or issue is None:
+            return OutlookReadings(forecast_reasons=forecast_wait_reasons(plant, now, target_date))
         return OutlookReadings(
-            latest_usable_day=safe_latest_usable_production_day(shown.issue, shown.version),
+            latest_usable_day=safe_latest_usable_production_day(issue, shown.version),
             production_by_upload=record.source is RecordSource.UPLOAD,
             old_production_day=record.old_day,
         )

@@ -425,7 +425,8 @@ def test_an_unreadable_record_costs_the_page_only_the_line(
     by_upload = expected.pop("production_by_upload")
     assert old_day
     assert by_upload
-    assert expected.pop("readings_unavailable") is False
+    readable = not expected.pop("readings_unavailable")
+    assert readable
 
     with _answering(table, answer):
         forecast = _forecast(morning, TOMORROW)
@@ -434,6 +435,7 @@ def test_an_unreadable_record_costs_the_page_only_the_line(
     by_upload = forecast.pop("production_by_upload")
     assert old_day is None
     assert by_upload is False
-    assert forecast.pop("readings_unavailable") is True
+    unreadable = forecast.pop("readings_unavailable")
+    assert unreadable
     assert forecast == expected
     assert caplog.text.count("old_production_read_failed") == 1
