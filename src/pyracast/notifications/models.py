@@ -60,6 +60,7 @@ SEND_TIMES = tuple(time(*divmod(minute, 60)) for minute in range(9 * 60, 20 * 60
 class ForecastUpdates(models.TextChoices):
     NONE = "none", gettext_lazy("Do not send again")
     PLAN = "plan", gettext_lazy("Send again until 15:30")
+    DAY = "day", gettext_lazy("Send again throughout the day")
 
 
 class ReminderSchedule(models.Model):
@@ -264,6 +265,7 @@ class NotificationDeliveryStatus(models.TextChoices):
 class ForecastUpdateGate(models.TextChoices):
     SALE = "sale", gettext_lazy("Before 12:30 bids")
     PLAN = "plan", gettext_lazy("Before 15:30 plan")
+    DAY = "day", gettext_lazy("Between 15:30 and 20:00")
 
 
 class ForecastUpdateMailReason(models.TextChoices):

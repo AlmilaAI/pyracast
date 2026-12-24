@@ -102,6 +102,7 @@ def issue(
     mode: str = "paid",
     status: str = "issued",
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
+    daylight_hours: tuple[int, int] = (9, 11),
     continuous_daylight: bool = False,
     polar_night: bool = False,
     cutoff_at: datetime | None = None,
@@ -109,8 +110,9 @@ def issue(
     stages: dict[str, object] | None = None,
 ) -> MethodIssue:
     start, end = local_day_bounds(day, "Europe/Istanbul")
-    daylight_start = start if continuous_daylight else start + 9 * HOUR
-    daylight_end = end if continuous_daylight else daylight_start + 2 * HOUR
+    rises, sets = daylight_hours
+    daylight_start = start if continuous_daylight else start + rises * HOUR
+    daylight_end = end if continuous_daylight else start + sets * HOUR
     daylight_status = "polar_day" if continuous_daylight else "normal"
     if polar_night:
         daylight_end = daylight_start

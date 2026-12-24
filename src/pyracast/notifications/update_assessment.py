@@ -1,8 +1,10 @@
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import cast
 
-from django.db.models import Q
+from django.db.models import F, Q
 
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.models import PARTIAL_EFFECTS, WHOLE_PLANT_EFFECTS, IncidentRevision
@@ -29,9 +31,9 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
 )
-from pyracast.plants.plan_source import GateWindow
+from pyracast.plants.plan_source import GateWindow, MarketGate
 
-from .delivery_ends import MAY_HAVE_ARRIVED
+from .delivery_ends import MAY_HAVE_ARRIVED, last_told_of_today
 from .models import (
     ForecastUpdateMailReason as Reason,
 )
@@ -55,9 +57,25 @@ from .presentation import (
 )
 
 DAY = timedelta(days=1)
+# The intraday market closes 60 minutes before the hour; the rest is time to read and trade.
+TRADE_LEAD = timedelta(minutes=90)
 _LEFT_WITHOUT_OUTAGES = Q(
     **{f"prepared_message__report_context__{OUTAGES_UNCHECKED_SINCE}__isnull": False}
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TodayKey:
+    """What stands for today, of which only the hours from `ahead_from` on can still be traded, and
+    the last email that carried it."""
+
+    mail_id: int
+    ahead_from: datetime
+    ends_at: datetime
+    issue_id: int
+    version_id: int | None
+    overlay_ids: tuple[int, ...]
+    open_due_since: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +96,14 @@ class UpdateAssessmentKey:
     interval: int
     units: DisplayUnits
     zone: str
+    # Only for a firm that wants updates throughout the day.
+    today: TodayKey | None = None
+
+    @property
+    def completes_only(self) -> bool:
+        return self.updates == ForecastUpdates.NONE or (
+            self.gate == MarketGate.DAY and self.updates != ForecastUpdates.DAY
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +112,7 @@ class Evidence:
     plant: Plant
     anchor: Delivery
     at: datetime
+    today_mail: Delivery | None = None
 
     def unchanged(self) -> bool:
         anchor, key = self.anchor, self.key
@@ -102,6 +129,23 @@ class Evidence:
             == (key.issue_id, key.version_id, key.overlay_ids)
             and key.open_due_since is None
             and key.dirty_since is None
+            and self._today_unchanged()
+        )
+
+    def _today_unchanged(self) -> bool:
+        mail, today = self.today_mail, self.key.today
+        return (
+            today is None
+            or mail is None
+            or (
+                (
+                    mail.today_issue_id,
+                    mail.today_issue_version_id,
+                    tuple(cast(list[int], mail.today_overlay_revision_ids)),
+                )
+                == (today.issue_id, today.version_id, today.overlay_ids)
+                and today.open_due_since is None
+            )
         )
 
 
@@ -110,6 +154,19 @@ class Assessment:
     key: UpdateAssessmentKey
     changed_at: datetime | None = None
     reason: str = ""
+    # No update leaves without a whole forecast of tomorrow, also not for a change of today.
+    complete: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class DayChange:
+    """What changed for one day since the last email; `prior` is empty if it carried nothing."""
+
+    source: PinnedDay
+    prior: PinnedDay | None
+    records: set[int]
+    bounds: tuple[datetime, datetime]
+    open_due_since: datetime | None
 
 
 def day_deliveries(schedule: ReminderSchedule, day: date) -> Q:
@@ -201,6 +258,30 @@ def _open_due(identity: ForwardIdentity, zone: str, at: datetime) -> datetime | 
     )
 
 
+def _today_key(
+    mail: Delivery, plant_id: int, today: date, zone: str, at: datetime
+) -> TodayKey | None:
+    ends_at = local_day_bounds(today, zone)[1]
+    ahead_from = _next_hour(at + TRADE_LEAD)
+    identity = forward_identity(plant_id, today, at) if ahead_from < ends_at else None
+    if identity is None:
+        return None
+    return TodayKey(
+        mail.pk,
+        ahead_from,
+        ends_at,
+        identity.issue.pk,
+        identity.version_id,
+        _overlay_key(plant_id, today, zone, at),
+        _open_due(identity, zone, at),
+    )
+
+
+def _next_hour(moment: datetime) -> datetime:
+    whole = moment.replace(minute=0, second=0, microsecond=0)
+    return whole if whole == moment else whole + timedelta(hours=1)
+
+
 def current_assessment_key(
     schedule: ReminderSchedule, window: GateWindow, now: datetime
 ) -> Evidence | None:
@@ -218,6 +299,7 @@ def current_assessment_key(
         return None
     zone = plant.current_configuration.timezone
     identity = forward_identity(plant.pk, day, at)
+    today_mail = last_told_of_today(anchor) if schedule.updates == ForecastUpdates.DAY else None
     key = UpdateAssessmentKey(
         window.gate,
         schedule.updates,
@@ -235,8 +317,9 @@ def current_assessment_key(
         plant.forecast_interval_minutes,
         plant_display_units(plant, today=day - DAY),
         zone,
+        _today_key(today_mail, plant.pk, day - DAY, zone, at) if today_mail else None,
     )
-    return Evidence(key, plant, anchor, at)
+    return Evidence(key, plant, anchor, at, today_mail)
 
 
 def _report_day(
@@ -283,18 +366,28 @@ def material_energy_change(
     units: DisplayUnits,
     told: tuple[IncidentEvidence, ...],
     live: tuple[IncidentEvidence, ...],
+    *,
+    ahead_from: datetime | None = None,
 ) -> bool:
+    """With `ahead_from` only the hours from then on count, against the whole day's total."""
     old, new = figure(previous), figure(current)
-    if old.value is None or new.value is None:
+    if new.value is None:
         return False
-    if _visible_change(Decimal(repr(old.value)), Decimal(repr(new.value)), units, hourly=False):
-        return True
     before = hourly_decimal_values(previous, old)
     after = hourly_decimal_values(current, new)
+    hours: Iterable[tuple[datetime, datetime]] = before.keys() & after.keys()
+    if ahead_from is not None:
+        hours = [hour for hour in hours if hour[0] >= ahead_from]
+    if old.value is not None:
+        total, new_total = Decimal(repr(old.value)), Decimal(repr(new.value))
+        if ahead_from is not None:
+            new_total = total + sum((after[hour] - before[hour] for hour in hours), Decimal(0))
+        if _visible_change(total, new_total, units, hourly=False):
+            return True
     return any(
         not _only_effect_unknown(hour, told, live)
         and _visible_change(before[hour], after[hour], units, hourly=True)
-        for hour in before.keys() & after.keys()
+        for hour in hours
     )
 
 
@@ -317,31 +410,24 @@ def _record_changes(
     return list(times.values())
 
 
-def derive_source_changed_at(
-    evidence: Evidence,
-    source: PinnedDay,
-    baseline: MethodIssueVersion | None,
-    changed: set[int],
-) -> datetime:
-    anchor, key, plant = evidence.anchor, evidence.key, evidence.plant
-    issue, version = source.issue, source.version
+def derive_source_changed_at(evidence: Evidence, change: DayChange) -> datetime:
+    key, plant = evidence.key, evidence.plant
+    issue, version = change.source.issue, change.source.version
     times: list[datetime] = []
-    if anchor.forecast_kind == Kind.UNAVAILABLE or issue.pk != anchor.method_issue_id:
+    baseline: MethodIssueVersion | None = None
+    if change.prior is None or issue.pk != change.prior.issue.pk:
         times.append(max(issue.issued_at, issue.slot_at))
-        baseline = None
+    else:
+        baseline = change.prior.version
     if version is not None and version != baseline:
         times.append(
             change_introducing_time(issue, baseline, version, cutoff=evidence.at)
             or version.committed_at
         )
-    if changed:
-        times.extend(
-            _record_changes(
-                plant.pk, changed, *local_day_bounds(issue.target_date, key.zone), evidence.at
-            )
-        )
-    if key.open_due_since:
-        times.append(key.open_due_since)
+    if change.records:
+        times.extend(_record_changes(plant.pk, change.records, *change.bounds, evidence.at))
+    if change.open_due_since:
+        times.append(change.open_due_since)
     if key.dirty_since:
         call = call_key_for_issue(issue, key.zone)
         assessment = assess_plant_calls(plant, evidence.at, call_keys=(call,))
@@ -351,7 +437,7 @@ def derive_source_changed_at(
     return max((t for t in times if t <= evidence.at), default=evidence.at)
 
 
-def _partial_losses(
+def partial_losses(
     plant_id: int, day: PinnedDay, start: datetime, end: datetime
 ) -> frozenset[tuple[object, ...]]:
     """The partial outages of the day that its stored figure was calculated with."""
@@ -391,11 +477,94 @@ def _left_unfinished(evidence: Evidence) -> bool:
     )
 
 
+def _changed_records(
+    told: tuple[IncidentEvidence, ...],
+    live: tuple[IncidentEvidence, ...],
+    bounds: tuple[datetime, datetime],
+) -> set[int]:
+    return {
+        item[0]
+        for item in overlay_record_signature(told, *bounds)
+        ^ overlay_record_signature(live, *bounds)
+    }
+
+
+def _covered_by_gate(evidence: Evidence, change: DayChange) -> bool:
+    """A gate gets one update for the weather; a further one needs another outage record. Until the
+    plan is due an update for an outage takes the weather's place too; throughout the day not."""
+    prior, plant_id = change.prior, evidence.plant.pk
+    if prior is None or evidence.anchor.gate != evidence.key.gate or change.records:
+        return False
+    if partial_losses(plant_id, prior, *change.bounds) != partial_losses(
+        plant_id, change.source, *change.bounds
+    ):
+        return False
+    awaits_weather = (
+        evidence.key.updates == ForecastUpdates.DAY
+        and change.source.issue.pk != prior.issue.pk
+        and not _gate_took_weather(evidence.anchor)
+    )
+    return not awaits_weather
+
+
+def _gate_took_weather(anchor: Delivery) -> bool:
+    new_tomorrow = ~Q(method_issue_id=F("predecessor__method_issue_id"))
+    new_today = Q(today_issue_id__isnull=False, predecessor__today_issue_id__isnull=False) & ~Q(
+        today_issue_id=F("predecessor__today_issue_id")
+    )
+    return Delivery.objects.filter(
+        MAY_HAVE_ARRIVED,
+        new_tomorrow | new_today,
+        schedule_id=anchor.schedule_id,
+        region_revision=anchor.region_revision,
+        target_date=anchor.target_date,
+        gate=anchor.gate,
+    ).exists()
+
+
+def _today_changed_at(evidence: Evidence, mail: Delivery, today: TodayKey) -> datetime | None:
+    key, plant = evidence.key, evidence.plant
+    prior_key = (cast(int, mail.today_issue_id), mail.today_issue_version_id)
+    current_key = (today.issue_id, today.version_id)
+    days = pinned_days(plant.pk, [prior_key, current_key])
+    prior, current = days.get(prior_key), days[current_key]
+    told = pinned_incidents(plant.pk, cast(list[int], mail.today_overlay_revision_ids))
+    live = overlay_records(
+        plant.pk, *local_day_bounds(current.issue.target_date, key.zone), evidence.at
+    )
+    if prior is None or not material_energy_change(
+        _report_day(evidence, prior, told, cast(int, mail.today_served_minutes)),
+        _report_day(evidence, current, live, key.interval),
+        key.units,
+        told,
+        live,
+        ahead_from=today.ahead_from,
+    ):
+        return None
+    bounds = (today.ahead_from, today.ends_at)
+    change = DayChange(
+        current, prior, _changed_records(told, live, bounds), bounds, today.open_due_since
+    )
+    return (
+        None if _covered_by_gate(evidence, change) else derive_source_changed_at(evidence, change)
+    )
+
+
+def compare_mailed_days(evidence: Evidence) -> Assessment:
+    """Whether the forecast differs from the last email enough to be mailed again."""
+    tomorrow = compare_tomorrow_figure(evidence)
+    mail, today = evidence.today_mail, evidence.key.today
+    if mail is None or today is None or tomorrow.reason or not tomorrow.complete:
+        return tomorrow
+    changes = (tomorrow.changed_at, _today_changed_at(evidence, mail, today))
+    return replace(tomorrow, changed_at=max((at for at in changes if at), default=None))
+
+
 def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
     key, anchor, plant = evidence.key, evidence.anchor, evidence.plant
-    if key.issue_id is None or (
-        key.updates == ForecastUpdates.NONE and not _left_unfinished(evidence)
-    ):
+    if key.issue_id is None:
+        return Assessment(key, complete=False)
+    if key.completes_only and not _left_unfinished(evidence):
         return Assessment(key)
     unavailable = key.kind == Kind.UNAVAILABLE
     old_id = None if unavailable else anchor.method_issue_id
@@ -407,10 +576,9 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
     live = overlay_records(plant.pk, *bounds, evidence.at)
     candidate = _report_day(evidence, current, live, key.interval)
     if figure(candidate).gap:
-        return Assessment(key)
+        return Assessment(key, complete=False)
     previous: tuple[IncidentEvidence, ...] = ()
     prior = days.get(prior_key) if prior_key else None
-    baseline = prior.version if prior else None
     if not unavailable:
         if (
             prior is None
@@ -428,20 +596,8 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
                 return Assessment(key, reason=Reason.UNCOMPARABLE_PREDECESSOR)
             if not gap and not material_energy_change(before, candidate, key.units, previous, live):
                 return Assessment(key)
-    changed = {
-        item[0]
-        for item in overlay_record_signature(previous, *bounds)
-        ^ overlay_record_signature(live, *bounds)
-    }
-    if (
-        anchor.gate == key.gate
-        and not changed
-        and (
-            prior is None
-            or _partial_losses(plant.pk, prior, *bounds)
-            == _partial_losses(plant.pk, current, *bounds)
-        )
-    ):
-        # A gate gets one update for the weather; a further one needs another outage record.
+    records = _changed_records(previous, live, bounds)
+    change = DayChange(current, prior, records, bounds, key.open_due_since)
+    if _covered_by_gate(evidence, change):
         return Assessment(key)
-    return Assessment(key, derive_source_changed_at(evidence, current, baseline, changed))
+    return Assessment(key, derive_source_changed_at(evidence, change))

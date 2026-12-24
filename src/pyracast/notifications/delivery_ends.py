@@ -52,6 +52,19 @@ def holds_gate(update: NotificationDelivery) -> bool:
     return update.status in OPEN_STATUSES
 
 
+def last_told_of_today(mail: NotificationDelivery) -> NotificationDelivery | None:
+    """The email itself or the last one before it that carried today's forecast."""
+    while (
+        mail.today_issue_id is None
+        or mail.today_overlay_revision_ids is None
+        or mail.today_served_minutes is None
+    ):
+        if mail.predecessor_id is None:
+            return None
+        mail = NotificationDelivery.objects.defer("prepared_message").get(pk=mail.predecessor_id)
+    return mail
+
+
 def superseded(delivery: NotificationDelivery) -> bool:
     """A later update went out in its place or holds its gate, so a late refusal ends it."""
     return NotificationDelivery.objects.filter(

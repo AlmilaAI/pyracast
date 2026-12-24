@@ -9,8 +9,20 @@ export type Choice = Role | null;
 export type Body = Schemas["ReminderInput"];
 export type Previewed = Schemas["ReminderPreviewOutput"];
 
-// The last updates start just before the plan is due.
-export const PLAN_DUE: Answer["send_time"] = "15:30";
+// The last updates start just before these times.
+const UPDATES_END: Record<Answer["updates"], Answer["send_time"] | null> = {
+    none: null,
+    plan: "15:30",
+    day: "20:00",
+};
+
+export const updatesFollow = (
+    updates: Answer["updates"],
+    sendTime: Answer["send_time"],
+) => {
+    const end = UPDATES_END[updates];
+    return end !== null && sendTime < end;
+};
 
 export type Row = { id: number; text: string };
 export const rowsOf = (values: string[]): Row[] =>
