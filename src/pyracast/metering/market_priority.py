@@ -444,9 +444,12 @@ def _leading_band(
         )
         if directory:
             return Candidate(DIRECTORY, directory.pk, 3, directory.available_at)
-    history = _candidate(plans, PLAN, 4, internal, now)
     # A forecast learns from past readings; past plans only serve the comparison.
-    if history and not (allowed and _past_readings_wait(now)):
+    if (
+        allowed
+        and (history := _candidate(plans, PLAN, 4, internal, now))
+        and not _past_readings_wait(now)
+    ):
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)
