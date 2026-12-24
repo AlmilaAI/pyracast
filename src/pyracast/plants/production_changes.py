@@ -222,19 +222,36 @@ def lock_production_configuration(
 def _replays(
     change: ProductionChange,
     head: ProductionObservation | None,
-    configuration: PlantConfiguration,
+    named: ProductionObservation | None,
     values: tuple[Decimal, str, str],
 ) -> bool:
-    if (
-        head is None
-        or head.supersedes_id != change.expected_revision_id
-        or (head.measurement_basis, head.code_run)
-        != (configuration.measurement_basis, configuration.code_run)
-    ):
+    if head is None:
         return False
+    superseded = head.supersedes_id == change.expected_revision_id
     if change.action == "revert":
-        return head.is_reverted
-    return not head.is_reverted and (head.energy_mwh, head.quality, head.source) == values
+        return superseded and head.is_reverted
+    overlaid = (
+        named is not None
+        and named.code_run < head.code_run
+        and (named.starts_at, named.ends_at) == (head.starts_at, head.ends_at)
+    )
+    return (
+        (superseded or overlaid)
+        and not head.is_reverted
+        and (head.energy_mwh, head.quality, head.source) == values
+    )
+
+
+def _entry_to_remove(
+    change: ProductionChange,
+    shown: ProductionObservation | None,
+    removals: dict[int | None, ProductionObservation],
+) -> ProductionObservation | None:
+    """The entry shown for the interval, or the removal that already answered this change."""
+    removal = removals.get(change.expected_revision_id)
+    if removal is not None and (shown is None or shown.code_run < removal.code_run):
+        return removal
+    return shown
 
 
 def _step_error(hourly_units: DisplayUnits) -> str:
@@ -332,28 +349,33 @@ def prepare_production_changes(
         ProductionObservation.objects.filter(
             plant_id=configuration.plant_id,
             measurement_basis=configuration.measurement_basis,
-            code_run=configuration.code_run,
             is_current=True,
             starts_at__lt=max(end for _, end in spans),
             ends_at__gt=spans[0][0],
         ).order_by("starts_at")
     )
-    indexed = {(row.starts_at, row.ends_at): row for row in heads}
-    live = [row for row in heads if not row.is_reverted]
+    own = [row for row in heads if row.code_run == configuration.code_run]
+    indexed = {(row.starts_at, row.ends_at): row for row in own}
+    shown = {(row.starts_at, row.ends_at): row for row in effective_entries(heads)}
+    removals = {row.supersedes_id: row for row in heads if row.is_reverted}
+    by_id: dict[int | None, ProductionObservation] = {row.pk: row for row in heads}
+    live = [row for row in own if not row.is_reverted]
     live_starts, live_ends = [row.starts_at for row in live], [row.ends_at for row in live]
     result: list[PreparedChange] = []
     step_pairs: list[tuple[Decimal, PreparedChange]] = []
     for change, (start, end, raw_mwh, value, quality, source) in zip(
         changes, normalized, strict=True
     ):
-        previous = indexed.get((start, end))
+        previous, entry = indexed.get((start, end)), shown.get((start, end))
+        if change.action == "revert":
+            previous = _entry_to_remove(change, entry, removals) or previous
         replayed = False
-        if not capture_revisions and (previous.pk if previous else None) != (
-            change.expected_revision_id
-        ):
-            if not allow_replay or not _replays(
-                change, previous, configuration, (value, quality, source)
-            ):
+        if not capture_revisions and change.expected_revision_id not in {
+            previous.pk if previous else None,
+            entry.pk if entry else None,
+        }:
+            named = by_id.get(change.expected_revision_id)
+            if not allow_replay or not _replays(change, previous, named, (value, quality, source)):
                 raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
             replayed = True
         if change.action == "revert" and (
@@ -453,7 +475,9 @@ def _commit(
             plant_id=configuration.plant_id,
             configuration=configuration,
             measurement_basis=configuration.measurement_basis,
-            code_run=configuration.code_run,
+            code_run=row.previous.code_run
+            if row.reverted and row.previous
+            else configuration.code_run,
             production_import=production_import,
             starts_at=row.starts_at,
             ends_at=row.ends_at,

@@ -922,8 +922,8 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     hist_after = production_history(plant, start_date=DAY, end_date=DAY)
     assert hist_after["intervals"][10]["effective"] is None
 
-    # Run-0 entry stays after first connect, cannot be edited via expected_revision_id,
-    # and a new run-1 entry overrides it cleanly across Production, Comparison and morning reader.
+    # Run-0 entry stays after first connect, and a new run-1 entry overrides it cleanly across
+    # Production, Comparison and morning reader.
     sys2, plant2 = make_provider_plant(monkeypatch, label="p21-run0")
     saved_actuals(sys2, DAY)
     slot10 = start + timedelta(hours=10)
@@ -971,13 +971,8 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     assert (before_by_slot[slot10], before_by_slot[slot11]) == (2.0, 4.0)
     assert all(v == 0.0 for k, v in before_by_slot.items() if k not in (slot10, slot11))
 
-    # Editing the run-0 observation by its id is refused as a revision conflict.
-    with pytest.raises(ConflictError) as run0_conflict:
-        write(sys2, plant2, [edit(slot10, 7.0, revision_id=obs0_10.pk)])
-    assert run0_conflict.value.code == ErrorCode.PRODUCTION_REVISION_CHANGED
-
-    # New run-1 correction (expected_revision_id=None) is accepted and overrides slot10.
-    new_id = write(sys2, plant2, [edit(slot10, 7.0)])["ids"][0]
+    # A correction names the run-0 entry it was shown and is saved in run 1.
+    new_id = write(sys2, plant2, [edit(slot10, 7.0, revision_id=obs0_10.pk)])["ids"][0]
     new_obs = ProductionObservation.objects.get(pk=new_id)
     assert new_obs.supersedes_id is None
     assert _attr(new_obs, "code_run") == 1
@@ -2032,6 +2027,12 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
     class _CountedDatetime(datetime):
         counter: list[int]
 
+        def __new__(cls, *values: Any, **options: Any) -> Self:
+            # A moment computed from a counted one is built here, without `wrap`.
+            moment = super().__new__(cls, *values, **options)
+            moment.counter = [0]
+            return moment
+
         @classmethod
         def wrap(cls, value: datetime, counter: list[int]) -> Self:
             wrapped = cls(
@@ -2186,7 +2187,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                 )
             )
         assert len(effective_entries(obs_rows)) == hours
-        index = RevertPreviewIndex(1, obs_rows, (), NO_OUTAGES)
+        index = RevertPreviewIndex(obs_rows, (), NO_OUTAGES)
         for row in obs_rows:
             if row.code_run == 1:
                 assert len(index.overlapping_after_revert(row.id, row.starts_at, row.ends_at)) == 1

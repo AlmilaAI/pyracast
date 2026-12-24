@@ -14,7 +14,6 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.epias import EpiasPlant
-from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
@@ -494,7 +493,7 @@ def test_recorded_v2_method_issue_replays_unchanged_while_new_issues_pin_v4(
             recorded_call(bad_issue)
 
 
-def test_entries_stay_across_a_code_switch_and_return_and_a_stale_run0_id_conflicts(
+def test_entries_stay_across_a_code_switch_and_return(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plant: Plant
@@ -508,7 +507,7 @@ def test_entries_stay_across_a_code_switch_and_return_and_a_stale_run0_id_confli
     slot10 = start + 10 * HOUR
 
     write(system, plant, [edit(slot08, 2.0)])
-    obs0_09_id = write(system, plant, [edit(slot09, 3.0)])["ids"][0]
+    write(system, plant, [edit(slot09, 3.0)])
 
     # Connect code A (code_run: 0 -> 1).
     connect(plant, system.admin, client=_DualCodeClient(), identity=PROVIDER_PLANT)
@@ -516,11 +515,6 @@ def test_entries_stay_across_a_code_switch_and_return_and_a_stale_run0_id_confli
     c_run1 = plant.current_configuration
     assert c_run1 is not None
     assert c_run1.code_run == 1
-
-    # Stale run-0 revision id fails with 409 ConflictError (not "earlier technical details").
-    with pytest.raises(ConflictError) as conflict:
-        write(system, plant, [edit(slot09, 7.0, revision_id=obs0_09_id)])
-    assert conflict.value.code == ErrorCode.PRODUCTION_REVISION_CHANGED
 
     # Boundary overlap: a legacy stored run-1 30-min observation [08:30, 09:00) masks the run-0
     # [08:00, 09:00) observation even when querying only [08:00, 08:30) under v3 and v2 replay.

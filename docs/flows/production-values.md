@@ -22,10 +22,10 @@
 
 ## Entering and correcting values
 
-- Saves append actor-named revisions; removals append reversions revealing earlier runs' entries, meter
-  readings or gaps. Basis or run changes block writes and invalidate proposals
-  ([change-requests.md](change-requests.md)).
-- Changes name the current revision and removals name `expected_revert_token`; stale or mixed
+- Saves append actor-named revisions in the present code run. Removals append reversions in the run of
+  the entry shown, revealing earlier runs' entries, meter readings or gaps. Basis or run changes block
+  writes and invalidate proposals ([change-requests.md](change-requests.md)).
+- Changes name the revision shown and removals name `expected_revert_token`; stale or mixed
   batches fail while applied batches replay. Mean power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
