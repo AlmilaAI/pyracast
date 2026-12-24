@@ -23,9 +23,9 @@ import { keys } from "@/lib/api/keys";
 import {
     answerSentAt,
     cadence,
+    prefetchList,
     QueryOwner,
     useApiList,
-    usePrefetchList,
     useRefresh,
 } from "@/lib/api/query";
 import { routes, screenOf, type Screen } from "@/lib/routes";
@@ -190,14 +190,6 @@ function DeviceWorkspace({
     return null;
 }
 
-// The address already names the workspace, so its plants need not wait for the workspace list.
-function PlantsAhead({ tenantId }: { tenantId: number }) {
-    usePrefetchList("/api/tenants/{tenant_id}/sites/", {
-        path: { tenant_id: tenantId },
-    });
-    return null;
-}
-
 function Shell({
     tenantId,
     visit = false,
@@ -235,6 +227,15 @@ function Shell({
                 confirmAnswer(sentAt);
         });
     }, [client, owner]);
+    const showsPlants = screen === "portfolio" || screen === "plant";
+    // The address already names the workspace, so its plants need not wait for the workspace list.
+    useEffect(() => {
+        if (owner === undefined || tenantId === undefined || !showsPlants)
+            return;
+        prefetchList(client, owner, "/api/tenants/{tenant_id}/sites/", {
+            path: { tenant_id: tenantId },
+        });
+    }, [client, owner, tenantId, showsPlants]);
     const rows = tenants.data?.results ?? [];
     const tenant =
         tenantId === undefined
@@ -292,10 +293,6 @@ function Shell({
             >
                 {t("skipContent")}
             </a>
-            {tenantId !== undefined &&
-                (screen === "portfolio" || screen === "plant") && (
-                    <PlantsAhead tenantId={tenantId} />
-                )}
             {!visit && (
                 <DeviceWorkspace
                     tenant={tenant?.id}

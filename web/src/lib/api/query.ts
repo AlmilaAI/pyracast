@@ -2,7 +2,6 @@
 import {
     partialMatchKey,
     QueryClient,
-    usePrefetchQuery,
     useQuery,
     useQueryClient,
     type QueryCacheNotifyEvent,
@@ -304,13 +303,15 @@ function listQuery<P extends ListPath>(
 }
 
 // Starts a read that a screen not shown yet will ask for; `useApiList` there takes its answer.
-export function usePrefetchList<P extends ListPath>(
+export function prefetchList<P extends ListPath>(
+    client: QueryClient,
+    owner: string,
     path: P,
     options: RequestOptions<P, "get">,
 ) {
-    usePrefetchQuery<Stored<Answer<P, "get">>>(
-        listQuery(useOwner(), path, options),
-    );
+    const query = listQuery(owner, path, options);
+    if (client.getQueryState(query.queryKey)) return;
+    void client.query<Stored<Answer<P, "get">>>(query).catch(() => {});
 }
 
 export function readListOnce<P extends ListPath>(

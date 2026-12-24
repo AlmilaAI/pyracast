@@ -1,3 +1,4 @@
+import type { Route } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import { errorBody } from "./support/errors";
 import {
@@ -27,24 +28,28 @@ function outageSection(page: Page) {
 const outage = (page: Page) =>
     page.getByRole("heading", { name: "Inverter disconnected" });
 
+const answerBusy = (route: Route) =>
+    route.fulfill({
+        status: 503,
+        json: errorBody("busy", "Service is busy."),
+    });
+
 async function failFirstRead(page: Page, url: string) {
     let failed = false;
     await page.route(url, (route) => {
         if (route.request().method() !== "GET" || failed)
             return route.fallback();
         failed = true;
-        return route.fulfill({
-            status: 503,
-            json: errorBody("busy", "Service is busy."),
-        });
+        return answerBusy(route);
     });
 }
 
-async function retryFailedRead(page: Page) {
+async function retryFailedRead(page: Page, recover?: () => Promise<void>) {
     const failure = page
         .getByRole("alert")
         .filter({ hasText: "Service is busy." });
     await expect(failure).toBeVisible();
+    await recover?.();
     await failure
         .getByRole("button", { name: "Try again", exact: true })
         .click();
@@ -378,14 +383,32 @@ test("a first outage list read that failed offers Retry, which reads it again", 
     await expect(outage(page)).toBeVisible();
 });
 
-test("a first plant list read that failed offers Retry, which opens the plant", async ({
+test("a plant list that cannot be read offers Retry, which opens the plant", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(now);
+    await signIn(page);
+    const plants = "**/api/tenants/1/sites/";
+    await page.route(plants, answerBusy);
+    await page.goto("/app/w/1/plants/11/forecast/");
+    await retryFailedRead(page, () => page.unroute(plants, answerBusy));
+    await expect(
+        page.getByRole("heading", { name: "East array", level: 1 }),
+    ).toBeVisible();
+});
+
+test("a plant list read that failed before the workspace list arrived is repeated by the screen", async ({
     page,
 }) => {
     await page.clock.setFixedTime(now);
     await signIn(page);
     await failFirstRead(page, "**/api/tenants/1/sites/");
+    const failed = page.waitForResponse("**/api/tenants/1/sites/");
+    await page.route("**/api/tenants/", async (route) => {
+        await failed;
+        await route.fallback();
+    });
     await page.goto("/app/w/1/plants/11/forecast/");
-    await retryFailedRead(page);
     await expect(
         page.getByRole("heading", { name: "East array", level: 1 }),
     ).toBeVisible();
