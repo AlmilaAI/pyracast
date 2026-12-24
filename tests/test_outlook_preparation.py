@@ -1,24 +1,17 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
 from pyracast.forecasts.intraday import native_actual_snapshots
 from pyracast.forecasts.models import CollectionJob
-from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
-from pyracast.plants import incident_forecasts
-from pyracast.plants.forecasting import forecast_payload
-from pyracast.plants.transfer import transfer_model
 from tests.support.domain import NOW
 from tests.support.errors import raises_code
-from tests.support.method_issues import rows_at
 from tests.support.plant_operations import make_provider_plant, publish_snapshot, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -86,51 +79,3 @@ def test_selection_outside_a_snapshot_rejects_a_source_revoked_between_its_reads
         raises_code("forecast_sources_changed"),
     ):
         native_actual_snapshots(system.binding, start, end, NOW)
-
-
-def test_ended_incident_still_produces_completed_day_scenario(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    day = NOW.date() - timedelta(days=1)
-    snapshot = publish_snapshot(snapshot_for(system, day, power_kw=0.2))
-    start, _ = local_day_bounds(day, system.binding.timezone)
-    save_incident(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        kind="panels",
-        title="Disconnected panels",
-        notes="",
-        starts_at=start,
-        ends_at=start + timedelta(hours=1),
-        effect="plant_stopped",
-        stations_out=[],
-        available_dc_mw=None,
-    )
-    configuration = plant.current_configuration
-    assert configuration is not None
-    normal = forecast_payload(
-        configuration,
-        snapshot,
-        None,
-        day,
-        60,
-        model_version=transfer_model(configuration, None, rows_at(plant.pk, snapshot.collected_at)),
-        rows=rows_at(plant.pk, snapshot.collected_at),
-    )
-    outlook: dict[str, Any] = {
-        "result": normal,
-        "configuration_id": configuration.pk,
-        "plant_id": plant.pk,
-        "calibration_id": None,
-    }
-    scenario = incident_forecasts.incident_scenario(outlook, day, 60, timezone.now()).scenario
-    assert scenario is not None
-    intervals = cast(list[dict[str, Any]], normal["intervals"])
-    [stopped] = [row for row in intervals if row["start"] == start.isoformat()]
-    assert stopped["energy_mwh"] > 0
-    assert cast(dict[str, Any], scenario["result"])["energy_mwh"] == pytest.approx(
-        normal["energy_mwh"] - stopped["energy_mwh"]
-    )

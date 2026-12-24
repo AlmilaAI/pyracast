@@ -97,10 +97,6 @@ class ErrorCode(models.TextChoices):
     REMINDER_DISCLOSURE_CHANGED = "reminder_disclosure_changed"
     PLANT_NOT_APPROVED = "plant_not_approved"
     CONFIGURATION_CHANGED = "configuration_changed"
-    PRODUCTION_SOURCE_CHANGED = "production_source_changed"
-    OUTAGE_HISTORY_CHANGED = "outage_history_changed"
-    INCUMBENT_CHANGED = "incumbent_changed"
-    CALIBRATION_NOT_ACTIVATABLE = "calibration_not_activatable"
     REVIEW_REASON_REQUIRED = "review_reason_required"
     PLANT_PARAMETERS_CHANGED = "plant_parameters_changed"
     PLANT_CODE_CHANGED = "plant_code_changed"
@@ -302,20 +298,6 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
         "The forecast email can be turned on once Pyracast approves the plant."
     ),
     ErrorCode.CONFIGURATION_CHANGED: TECHNICAL_DETAILS_CHANGED,
-    ErrorCode.PRODUCTION_SOURCE_CHANGED: _(
-        "The source of the actual production changed after this calibration was calculated. "
-        "Calculate a new calibration."
-    ),
-    ErrorCode.OUTAGE_HISTORY_CHANGED: _(
-        "Outages in its period changed after this calibration was calculated. "
-        "Calculate a new calibration."
-    ),
-    ErrorCode.INCUMBENT_CHANGED: _(
-        "The calibration in use changed after this one was calculated. Calculate a new calibration."
-    ),
-    ErrorCode.CALIBRATION_NOT_ACTIVATABLE: _(
-        "Only a calculated calibration that was checked on test days can be used."
-    ),
     ErrorCode.REVIEW_REASON_REQUIRED: _("Enter the reason the customer will read."),
     ErrorCode.PLANT_PARAMETERS_CHANGED: _(
         "The technical details changed after you opened them. Check the values and save again."

@@ -1,8 +1,8 @@
-# Irradiance and the reference path
+# Irradiance and power conventions
 
 Customers see only the forecast of [FORECAST_METHOD.md](FORECAST_METHOD.md), built on Open-Meteo weather. This
-page holds the provider data conventions and the Solcast reference path behind calibration; its code is in
-`src/pyracast/irradiance/`, `src/pyracast/solar.py` and `src/pyracast/plants/`.
+page holds the provider data conventions; the code is in `src/pyracast/irradiance/`,
+`src/pyracast/solar.py` and `src/pyracast/plants/`.
 
 ## Conventions
 - A missing value stays missing and zero is a value. A day or daylight total exists only when valid values
@@ -28,46 +28,15 @@ page holds the provider data conventions and the Solcast reference path behind c
 - Daylight energy keeps every whole native interval that touches daylight, so sunrise and sunset never split
   an interval mean into invented day and night parts.
 
-## Reference power transfer
-- Normalized reference power scales to the plant's DC capacity and clips at `pyracast.plants.forecasting.power_limit`:
-  the row's inverter capacity, and for a `net_export` meter basis also the row's export limit — a positive limit
-  clips at that value, `0` clips to zero output, and `None` (not known) leaves the export limit out, never
-  invented.
-- The forecast method has its own cap (`pyracast.plants.layout.method_cap_mw`,
-  [FORECAST_METHOD.md](FORECAST_METHOD.md)): on `net_export` it refuses an export limit of `0` or `None` instead
-  of clipping to zero or leaving it out, and on `ac_generation` an unknown inverter capacity or an export limit
-  below it.
+## Plant power limit
+- Forecasts and their outage scenarios clip at `pyracast.plants.layout.method_cap_mw`
+  ([FORECAST_METHOD.md](FORECAST_METHOD.md)): on `net_export` it refuses an export limit of `0` or `None`, and
+  on `ac_generation` an unknown inverter capacity or an export limit below it.
+- The checks of meter readings use `pyracast.plants.forecasting.power_limit`, which takes an export limit of
+  `0` as zero and leaves an unknown one out.
 - Clipping applies to each native interval before hourly aggregation: a mean cannot recover finer clipping.
-
-## Tracking geometry transfer
-- One scalar cannot map a horizontal reference to a tracker, so a plant whose capacity rows share a single
-  single-axis array (`single_axis_for_reference`) and whose reference site declares DC capacity multiplies
-  reference power by a solar-geometry gain. Axis, row spacing, bifacial gain and terrain are assumed on the
-  reference path, not modelled; `scripts/check_scientific.py` holds the gains to an independent pvlib chain in
-  CI.
-- Erbs decomposition takes the true zenith and tracker geometry the apparent zenith. v2 follows this; v1 feeds
-  the refraction-adjusted zenith to both. `scripts/evaluate_tracker_geometry.py` decides whether
-  `pyracast.plants.tracking.DEFAULT_MODEL` moves to v2 and prints its rule with the verdict.
-- Every result records its transfer model and replays under it; stored results are never recomputed. A
-  calibration applies only within the transfer family it was fitted under, so a calibrated plant changes model
-  only by a refit.
-- The rooftop reference includes Solcast's snow soiling, and the gain only multiplies it, so a snow-covered
-  reference near zero stays near zero.
-
-## Calibration fit
-- The fit finds one positive factor against metered energy, with Solcast estimated actuals as the reference,
-  never archived forecasts. It corrects the combined transfer bias; it is no degradation or irradiance
-  estimate.
-- Night readings are never filled with zeros; recorded outages exclude meter intervals, low output alone
-  never.
-- Intervals near the cap and samples without reference power cannot identify a factor, so training skips them;
-  the holdout keeps them. The holdout is the last days of the series and is never refitted.
-- The improvement margin `pyracast.plants.numerics.MIN_IMPROVEMENT` is an operational rule, not a significance
-  test. The production diagnostic's median ratio signals a shortfall; it is no fault diagnosis or capacity
-  estimate.
 
 ## Sources
 - [Solcast Hobby contract](https://docs.solcast.com.au/docs/section/rooftop-sites-hobbyist),
-  [EPİAŞ electricity API](https://seffaflik.epias.com.tr/electricity-service/technical/tr/index.html),
-  [pvlib Erbs decomposition](https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.irradiance.erbs.html).
+  [EPİAŞ electricity API](https://seffaflik.epias.com.tr/electricity-service/technical/tr/index.html).
 - [DUY articles 81–85, official English translation](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf).

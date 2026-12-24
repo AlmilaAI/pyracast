@@ -14,13 +14,12 @@ from pyracast.accounts.models import Membership, Tenant
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
 from pyracast.plants.capacity import Values
-from pyracast.plants.incident_policy import excluded_periods
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.domain import NOW, System, make_system, plant_today
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.outage_cards import outage_card
 from tests.support.trash_operations import sibling
 
@@ -107,9 +106,7 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     assert member.post(target, changed, content_type="application/json").status_code == 403
     assert outsider.post(target, changed, content_type="application/json").status_code == 403
     assert IncidentRevision.objects.count() == 0
-    assert (
-        excluded_periods(select_incidents(plant.pk, START, NOW, timezone.now()), START, NOW) == ()
-    )
+    assert select_incidents(plant.pk, START, NOW, timezone.now()) == ()
 
     stale = admin.post(
         target, {**changed, "expected_revision": 20}, content_type="application/json"
@@ -127,9 +124,8 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     revision = IncidentRevision.objects.get(incident_id=decision["incident_id"])
     assert revision.snapshot["title"] == changed["title"]
     assert revision.snapshot["effect"] == changed["effect"]
-    assert excluded_periods(select_incidents(plant.pk, START, NOW, timezone.now()), START, NOW) == (
-        (START + HOUR, START + 2 * HOUR),
-    )
+    recorded = select_incidents(plant.pk, START, NOW, timezone.now())
+    assert [(row.starts_at, row.ends_at) for row in recorded] == [(START + HOUR, START + 2 * HOUR)]
     assert admin.post(target, changed, content_type="application/json").status_code == 409
     assert IncidentRevision.objects.count() == 1
 

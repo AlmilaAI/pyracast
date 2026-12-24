@@ -1281,7 +1281,7 @@ def test_plant_forecast_read_defaults_to_plant_interval_and_falls_back_to_hourly
 ) -> None:
     from pyracast.accounts.authorization import Member
     from pyracast.plants.operations import set_plant_forecast_interval
-    from tests.support.incident_calibration import incident
+    from tests.support.incidents import incident
 
     zone = series_reads.system.region.timezone
     live_day = local_day(1)

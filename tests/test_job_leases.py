@@ -27,9 +27,6 @@ from pyracast.notifications import outbox
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
-from pyracast.plants import training
-from pyracast.plants.models import CalibrationRun
-from pyracast.plants.training import pending_calibration_ids
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system, with_provider_site
@@ -40,7 +37,6 @@ from tests.support.metering import connected, day_data, foreground_jobs_ready_at
 from tests.support.notification_transmission import OpeningBackend, replying
 from tests.support.notifications import SLOT, candidates, member_set, ready
 from tests.support.outbox import pending_mail_ids
-from tests.support.plant_operations import make_provider_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -184,41 +180,6 @@ def test_trash_supersedes_the_waiting_and_running_epias_jobs_of_its_region(
     assert lease_of(EpiasCollectionJob.objects.filter(pk=running.pk)) == ("superseded", 1, None)
     assert not EpiasSnapshot.objects.exists()
     assert lease_violations()["metering_epiascollectionjob"] == 0
-
-
-def test_two_workers_cannot_both_hold_one_calibration_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stored = request_run(*make_provider_plant(monkeypatch))
-    run = CalibrationRun.objects.filter(pk=stored.pk)
-
-    held, refused = behind_open_transaction(
-        lambda: training._claim(stored.pk, NOW), lambda: training._claim(stored.pk, NOW)
-    )
-
-    assert held is not None
-    assert refused is None
-    assert lease_of(run) == ("running", 1, held.token)
-    assert expires_one_lease_after(run, NOW)
-
-
-def test_an_interrupted_calibration_run_is_reclaimed_and_its_first_owner_is_ignored(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stored = request_run(*make_provider_plant(monkeypatch))
-    run = CalibrationRun.objects.filter(pk=stored.pk)
-    first = training._claim(stored.pk, NOW)
-    assert first is not None
-
-    assert pending_calibration_ids(NOW + LEASE - SECOND) == []
-    assert pending_calibration_ids(EXPIRED) == [stored.pk]
-    second = training._claim(stored.pk, EXPIRED)
-
-    assert second is not None
-    assert second.token != first.token
-    training._fail(first, EXPIRED)
-    assert lease_of(run) == ("running", 2, second.token)
-    assert expires_one_lease_after(run, EXPIRED)
 
 
 def test_two_workers_cannot_both_send_one_reminder() -> None:

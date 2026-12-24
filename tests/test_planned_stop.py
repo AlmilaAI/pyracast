@@ -14,7 +14,6 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.operations import submit_incident
 from pyracast.change_requests.queries import request_detail
-from pyracast.connections.models import SiteBinding
 from pyracast.errors import ForbiddenError
 from pyracast.incidents.evidence import IncidentEvidence, incident_evidence
 from pyracast.incidents.models import IncidentRevision, PlantIncident
@@ -31,7 +30,6 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Row
 from pyracast.plants.incident_forecasts import overlay_records
-from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.measurements import (
     MeterHoursBySource,
@@ -40,7 +38,7 @@ from pyracast.plants.measurements import (
     select_plant_meter,
 )
 from pyracast.plants.meter_outages import MeterOutages
-from pyracast.plants.models import CalibrationRun, MethodIssue, ProductionObservation
+from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError
 from tests.support.change_request_boundaries import approve, incident_values, make_request_case
@@ -683,36 +681,6 @@ def test_an_outage_recorded_inside_a_plan_changes_what_training_leaves_out(
         zone=series_reads.system.region.timezone,
     )
     assert changed == ([], [], [(local_day(1), local_day(1))])
-
-
-def test_an_outage_recorded_inside_a_plan_makes_a_calibration_stale(
-    series_reads: SeriesReads, at: Clock
-) -> None:
-    read = series_reads
-    start = stop_yesterday(read, at)
-    pinned = [row.pk for row in IncidentRevision.objects.all()]
-    run = CalibrationRun(
-        plant=read.plant,
-        binding=SiteBinding(timezone=read.system.region.timezone),
-        window_start=local_day(-2),
-        window_end=local_day(-1),
-        incident_revision_ids=pinned,
-    )
-    assert not exclusions_changed(run, NOW)
-    create_incidents(
-        Member(read.system.member),
-        read.system.tenant.pk,
-        read.system.region.pk,
-        read.plant.pk,
-        periods=[(start + 10 * HOUR, start + 11 * HOUR)],
-        kind="grid",
-        title="Trip",
-        notes="",
-        effect="plant_stopped",
-        stations_out=[],
-        available_dc_mw=None,
-    )
-    assert exclusions_changed(run, NOW + MINUTE)
 
 
 def plan_tomorrow(

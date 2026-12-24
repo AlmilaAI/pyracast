@@ -30,9 +30,6 @@ LEASE_MARGIN = timedelta(seconds=DATABASE_STATEMENT_SECONDS + 30)
 TIME_LIMIT = LEASE - LEASE_MARGIN
 # A message can wait behind one leased job before the shared worker claims it.
 DISPATCH_RESERVATION = TIME_LIMIT + LEASE_MARGIN
-# 90 days of quarter-hour samples fit in 8.4 s on a development workstation (2026-11-20); the
-# host is taken as up to 3.5 times slower.
-CALIBRATION_FIT = timedelta(seconds=30)
 PROVIDER_REQUEST = timedelta(seconds=HTTP_BODY_SECONDS + HTTP_READ_SECONDS)
 # The last moment after its start at which a job may send a provider request: the request and the
 # commit after it still end before the time limit.
@@ -73,7 +70,6 @@ ACTORS: dict[str, ActorBound] = {
     "collect_official_publication": ActorBound(LEASE, TIME_LIMIT),
     "collect_first_kgup": ActorBound(LEASE, TIME_LIMIT),
     "discover_first_kgup": ActorBound(LEASE, TIME_LIMIT),
-    "calibrate_plant": ActorBound(LEASE, TIME_LIMIT),
     "revalidate_provider_account": ActorBound(LEASE, TIME_LIMIT),
     "send_forecast_reminder": ActorBound(LEASE, None),
     "send_outbound_mail": ActorBound(LEASE, None),

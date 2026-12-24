@@ -21,11 +21,8 @@ from pyracast.incidents.operations import save_incident
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
     ForecastIssuance,
     ForecastUpdateRefusalReason,
     IssueVersionReason,
@@ -42,7 +39,7 @@ from tests.support.invariants import stored_again
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT, member_set, prepare_without_wait
-from tests.support.plant_operations import publish_snapshot, ready_run, snapshot_for
+from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.weather_acquisitions import grid_change
 
 MARKER_FORECAST = 913.5827
@@ -56,7 +53,6 @@ MARKER_OUTAGE_NOTE = "MARKER-OUTAGE-NOTE"
 MARKER_REQUEST_REASON = "MARKER-REQUEST-REASON"
 MEMBER_ADDRESS = "workspace-member@example.com"
 INVITATION_ADDRESS = "workspace-invite@example.com"
-CALIBRATION_REASON = "insufficient_training_support"
 
 
 @dataclass(frozen=True)
@@ -66,7 +62,6 @@ class ConsoleRecords:
     plant: Plant
     result: ForecastResult
     observation: ProductionObservation
-    calibration: CalibrationRun
     delivery: NotificationDelivery
 
 
@@ -88,9 +83,7 @@ def published_result(system: ProviderSystem) -> ForecastResult:
     return result
 
 
-def meter_and_calibration(
-    system: System, plant: Plant
-) -> tuple[ProductionObservation, CalibrationRun]:
+def metered_upload(system: System, plant: Plant) -> ProductionObservation:
     configuration = plant.current_configuration
     assert configuration is not None
     end = NOW - timedelta(days=2)
@@ -104,12 +97,6 @@ def meter_and_calibration(
         source="meter",
         recorded_by=system.member,
     )
-    run = ready_run(system, plant)
-    run.dataset_manifest = build_calibration_dataset(run, configuration).manifest
-    assert str(MARKER_METER) in str(run.dataset_manifest)
-    run.result.update(reasons=[CALIBRATION_REASON], power_regime_mw={"maximum": MARKER_METER})
-    run.save(update_fields=("dataset_manifest", "result"))
-    CalibrationActivation.objects.create(plant=plant, configuration=configuration, calibration=run)
     record_plant_event(
         PlantEventAction.PRODUCTION_CHANGED,
         plant_id=plant.pk,
@@ -123,7 +110,7 @@ def meter_and_calibration(
             "file_sha256": "e" * 64,
         },
     )
-    return observation, run
+    return observation
 
 
 @pytest.fixture
@@ -207,7 +194,7 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     prepare_without_wait(delivery, SLOT)
     delivery.refresh_from_db()
     assert str(MARKER_FORECAST) in str(delivery.prepared_message)
-    observation, calibration = meter_and_calibration(system, plant)
+    observation = metered_upload(system, plant)
     AccountAdapter().send_mail(
         OutboundMailKind.EMAIL_CHANGED,
         MARKER_MAIL,
@@ -245,6 +232,4 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     NotificationSettings.objects.get_or_create(pk=1)
     DispatcherStatus.objects.create(phase="notifications", attempted_at=NOW, succeeded_at=NOW)
     assert CollectionJob.objects.filter(pk=result.snapshot.job_id, status="succeeded").exists()
-    return ConsoleRecords(
-        grid_change().pk, system, plant, result, observation, calibration, delivery
-    )
+    return ConsoleRecords(grid_change().pk, system, plant, result, observation, delivery)

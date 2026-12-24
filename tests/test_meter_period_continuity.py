@@ -37,20 +37,12 @@ from pyracast.metering.scheduler import (
     enqueue_settlement_backfill,
 )
 from pyracast.method_forecasts.weather_history_eligibility import HistorySite, meter_evidence
-from pyracast.plants import training
-from pyracast.plants.activation import record_activation
-from pyracast.plants.forecast_archive import prepare_forecast_issuances
-from pyracast.plants.measurements import production_identity_at, production_identity_current
 from pyracast.plants.models import (
-    CalibrationRun,
-    CalibrationStatus,
     Plant,
     PlantEvent,
 )
-from pyracast.plants.preparation import prepare_calibration
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System, with_provider_site
-from tests.support.historical_production_identity import record_identity
+from tests.support.domain import NOW
 from tests.support.market_directory import check_proposal
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_periods import (
@@ -80,11 +72,8 @@ from tests.support.metering import (
 )
 from tests.support.plant_capacity import MORNING, CapacitySite
 from tests.support.plant_capacity import capacity_site as capacity_site
-from tests.support.plant_operations import make_plant, snapshot_for
-from tests.support.plant_training import actual_snapshot_for
 from tests.support.provisional_measurements import DAY as SNAPSHOT_DAY
 from tests.support.provisional_measurements import hourly_readings
-from tests.support.settlement_calibration import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1341,203 +1330,6 @@ def test_a_replaced_settlement_id_collects_the_whole_range_and_repairs_again(
 
 
 # M13 · A restart in the gap keeps the meter.
-
-
-# M5 · Settlement evidence counts inside the meter period it was collected in.
-
-
-def settlement_evidence(plant: Any, at_moment: datetime) -> tuple[CalibrationRun, EpiasSnapshot]:
-    linked = EpiasConnection.objects.get(plant=plant)
-    configuration = configuration_of_plant(plant)
-    job = job_for(
-        linked,
-        configuration,
-        SETTLEMENT,
-        SNAPSHOT_DAY,
-        at_moment,
-        status=EpiasJobStatus.SUCCEEDED,
-        period_end_day=SNAPSHOT_DAY,
-    )
-    EpiasCollectionJob.objects.filter(pk=job.pk).update(created_at=at_moment)
-    snapshot = snapshot_of(job, SNAPSHOT_DAY, at_moment, readings=hourly_readings(["26"] * 24))
-    run = CalibrationRun(
-        plant=plant, configuration=configuration, production_snapshot_ids=[snapshot.pk]
-    )
-    return run, snapshot
-
-
-def without_settlement_jobs(plant: Any) -> None:
-    linked = EpiasConnection.objects.get(plant=plant)
-    EpiasCollectionJob.objects.filter(
-        connection=linked, connection_revision=linked.revision, source_kind=SETTLEMENT
-    ).delete()
-
-
-def test_settlement_evidence_carries_across_a_same_meter_reconnect(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = unconnected(monkeypatch)
-    attach(monkeypatch, plant, system.admin, NOW - 3 * HOUR, Meter(settlement=17))
-    run, _ = settlement_evidence(plant, NOW - 170 * MINUTE)
-    detach(monkeypatch, plant, system.admin, NOW - 2 * HOUR)
-    attach(monkeypatch, plant, system.admin, NOW - HOUR, Meter(settlement=17))
-    without_settlement_jobs(plant)
-
-    assert production_identity_at(run, NOW)
-    assert production_identity_current(run)
-
-
-def test_settlement_evidence_of_an_earlier_code_run_of_the_same_id_does_not_count(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = unconnected(monkeypatch)
-    admin = system.admin
-    attach(monkeypatch, plant, admin, NOW - 4 * HOUR, Meter(settlement=17))
-    first, _ = settlement_evidence(plant, NOW - 230 * MINUTE)
-    # Renumbering settlement id under the same code keeps the code run and calibration evidence.
-    attach(monkeypatch, plant, admin, NOW - 3 * HOUR, Meter(settlement=29))
-    assert production_identity_current(first)
-    # Switching to another code and back starts a new code run and invalidates earlier evidence.
-    attach(monkeypatch, plant, admin, NOW - 150 * MINUTE, Meter(code=OTHER_CODE, settlement=29))
-    replaced, _ = settlement_evidence(plant, NOW - 140 * MINUTE)
-    attach(monkeypatch, plant, admin, NOW - 2 * HOUR, Meter(settlement=17))
-    third, _ = settlement_evidence(plant, NOW - 110 * MINUTE)
-    assert not production_identity_at(first, NOW - 100 * MINUTE)
-    detach(monkeypatch, plant, admin, NOW - 90 * MINUTE)
-    attach(monkeypatch, plant, admin, NOW - HOUR, Meter(settlement=17))
-    without_settlement_jobs(plant)
-
-    linked = EpiasConnection.objects.get(plant=plant)
-    assert starts(linked)[-1] == (5, 4)
-    assert not production_identity_at(first, NOW)
-    assert not production_identity_at(replaced, NOW)
-    assert production_identity_at(third, NOW)
-    assert not production_identity_current(first)
-    assert production_identity_current(third)
-
-
-def test_a_later_activation_without_its_row_takes_the_evidence_out_of_force(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = unconnected(monkeypatch)
-    attach(monkeypatch, plant, system.admin, NOW - 3 * HOUR, Meter(settlement=17))
-    run, _ = settlement_evidence(plant, NOW - 170 * MINUTE)
-    linked = EpiasConnection.objects.get(plant=plant)
-    EpiasConnection.objects.filter(pk=linked.pk).update(revision=2, provider_plant_id=8)
-    linked.refresh_from_db()
-    activated = NOW - HOUR
-    job = job_for(linked, configuration_of_plant(plant), REALTIME, SNAPSHOT_DAY, activated)
-    EpiasCollectionJob.objects.filter(pk=job.pk).update(created_at=activated)
-
-    assert production_identity_at(run, activated - MINUTE)
-    assert not production_identity_at(run, NOW)
-    assert not production_identity_current(run)
-
-
-def replacement_meter(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnection]:
-    """A plant whose real-time meter was replaced under the same code; the settlement id stays."""
-    system, plant = make_plant(monkeypatch)
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic=CODE,
-        name="Plant",
-        connected_by=system.member,
-    )
-    record_identity(monkeypatch, connection, NOW - 80 * DAY)
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    return system, plant, connection
-
-
-def replace_meter(monkeypatch: pytest.MonkeyPatch, connection: EpiasConnection) -> None:
-    connection.provider_plant_id = 3
-    connection.revision += 1
-    record_identity(monkeypatch, connection, NOW - 10 * DAY)
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-
-
-NEW_METER = {"id": 3, "eic": CODE, "name": "Plant"}
-TRAINING_DAYS = [date(2026, 9, 1) + offset * DAY for offset in range(7)]
-
-
-def test_calibration_after_a_replacement_trains_and_issues_on_the_new_meter_period(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, connection = replacement_meter(monkeypatch)
-    system = with_provider_site(system)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    for day in TRAINING_DAYS:
-        actual_snapshot_for(system, day)
-        settlement(connection, configuration, day)
-    latest = date(2026, 11, 8)
-    settlement(connection, configuration, latest)
-    replace_meter(monkeypatch, connection)
-    pinned = [
-        settlement(connection, configuration, day, source_kind=REALTIME, identity=NEW_METER)
-        for day in TRAINING_DAYS[:5]
-    ]
-    pinned += [settlement(connection, configuration, day) for day in TRAINING_DAYS[5:]]
-    settlement(
-        connection, configuration, latest, source_kind=REALTIME, identity=NEW_METER, hours=range(0)
-    )
-
-    run = prepare_calibration(plant.pk)
-    assert run is not None
-    assert (run.window_start, run.window_end) == (TRAINING_DAYS[0], TRAINING_DAYS[-1])
-    assert sorted(run.production_snapshot_ids) == sorted(snapshot.pk for snapshot in pinned)
-    assert training.run_calibration(run.pk, NOW)
-    run.refresh_from_db()
-    assert run.status == "ready"
-    assert run.result["provisional_production"] is True
-    assert run.result["production_sources"] == [REALTIME, "settlement_injection"]
-    assert prepare_calibration(plant.pk) is None
-    assert CalibrationRun.objects.filter(plant=plant).count() == 1
-
-    record_activation(None, plant, configuration, run)
-    issued = prepare_forecast_issuances(
-        snapshot_for(system, NOW.date() + DAY, collected_at=NOW + HOUR)
-    )
-    assert issued
-    assert run.factor is not None
-    assert {(row.calibration_id, row.factor) for row in issued} == {(run.pk, float(run.factor))}
-
-
-def test_a_run_on_the_earlier_meter_period_does_not_hold_back_its_recollected_replacement(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant, connection = replacement_meter(monkeypatch)
-    system = with_provider_site(system)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    for day in TRAINING_DAYS:
-        actual_snapshot_for(system, day)
-        settlement(connection, configuration, day)
-    earlier = prepare_calibration(plant.pk)
-    assert earlier is not None
-    assert training.run_calibration(earlier.pk, NOW)
-    assert CalibrationRun.objects.get(pk=earlier.pk).status == CalibrationStatus.READY
-    # Under Ruling 1, renumbering realtime id under the same code keeps `earlier` current;
-    # a code switch and return starts a new code run so recollected data trains a replacement.
-    replace_meter(monkeypatch, connection)
-    assert production_identity_current(CalibrationRun.objects.get(pk=earlier.pk))
-    connection.eic = OTHER_CODE
-    connection.revision += 1
-    record_identity(monkeypatch, connection, NOW - 9 * DAY)
-    connection.eic = CODE
-    connection.revision += 1
-    record_identity(monkeypatch, connection, NOW - 8 * DAY)
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    recollected = [settlement(connection, configuration, day, minute=1) for day in TRAINING_DAYS]
-
-    replacement = prepare_calibration(plant.pk)
-    assert replacement is not None
-    assert replacement.input_sha256 == CalibrationRun.objects.get(pk=earlier.pk).input_sha256
-    assert sorted(replacement.production_snapshot_ids) == [row.pk for row in recollected]
-    assert training.run_calibration(replacement.pk, NOW)
-    assert prepare_calibration(plant.pk) is None
-    assert CalibrationRun.objects.filter(plant=plant).count() == 2
 
 
 # M6 · Weather history counts the meter period's complete days.

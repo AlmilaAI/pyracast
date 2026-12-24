@@ -108,7 +108,6 @@ def test_shutdown_finishes_active_work_and_closes_broker(
                 command.purge_expired = lambda now: record("ready")
                 command.warn_before_purge = MagicMock()
                 command.dispatch_collections = MagicMock()
-                command.dispatch_calibrations = MagicMock()
                 command.dispatch_notifications = MagicMock()
                 command.dispatch_epias = MagicMock(return_value=0)
                 command.RETENTION = ()

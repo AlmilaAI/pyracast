@@ -106,10 +106,11 @@ def test_history_coverage_rejects_duplicate_interval_straddling_local_midnight()
         {"start": "2026-11-08T00:00:00+00:00", "end": "invalid"},
         {"start": "2026-11-08T00:00:00+00:00"},
         {"end": "2026-11-09T00:00:00+00:00"},
+        {"start": "2026-11-09T00:00:00+00:00", "end": "2026-11-09T00:00:00+00:00"},
         "invalid row",
     ],
 )
-def test_a_malformed_or_naive_interval_is_damage_of_the_snapshot(malformed: object) -> None:
+def test_a_malformed_naive_or_empty_interval_is_damage_of_the_snapshot(malformed: object) -> None:
     snapshot = ForecastSnapshot(
         pk=7,
         normalized_intervals=[

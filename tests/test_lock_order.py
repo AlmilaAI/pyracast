@@ -36,18 +36,13 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import RecipientRole, ReminderRecipient, ReminderSchedule
 from pyracast.notifications.operations import MemberChoice, configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants import training
-from pyracast.plants.automation import prepare_due_calibrations, set_calibration_automation
-from pyracast.plants.models import CalibrationRun, Plant
+from pyracast.plants.models import Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.preparation import prepare_requested_calibrations
 from pyracast.regions.workspaces import open_workspace
-from tests.support.calibration_automation import evaluated_run, import_fit_history
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, ProviderSystem, System, make_system, with_provider_site
 from tests.support.lock_order import (
-    CALIBRATION_LOCK_ORDER,
     PERSON,
     WORKSPACE,
     LockOrder,
@@ -67,25 +62,12 @@ from tests.support.notifications import (
     member_set,
     schedule_addresses,
 )
-from tests.support.plant_operations import make_plant, request_run
+from tests.support.plant_operations import make_plant
 from tests.support.support_visits import editing_on, operator_in_visit
 from tests.support.weather_loads import WeatherScenario
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def automated(system: System, plant: Plant) -> None:
-    set_calibration_automation(
-        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
-    )
-
-
-def exhausted_run(system: System, plant: Plant, attempts: int) -> CalibrationRun:
-    automated(system, plant)
-    run = request_run(system, plant)
-    CalibrationRun.objects.filter(pk=run.pk).update(attempts=attempts)
-    return run
 
 
 def departure(leave: Callable[[User], object], system: System) -> Callable[[], object]:
@@ -268,44 +250,6 @@ def source_disconnection(
     return lambda: disconnect(plant, system.admin)
 
 
-def due_check(
-    monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
-) -> Callable[[], object]:
-    automated(system, plant)
-    return lambda: prepare_due_calibrations(NOW + timedelta(days=1))
-
-
-def enabling(
-    monkeypatch: pytest.MonkeyPatch, system: ProviderSystem, plant: Plant
-) -> Callable[[], object]:
-    evaluated_run(system, plant)
-    return lambda: automated(system, plant)
-
-
-def claim(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> Callable[[], object]:
-    run = exhausted_run(system, plant, 3)
-    return lambda: training._claim(run.pk, NOW)
-
-
-def publication(
-    monkeypatch: pytest.MonkeyPatch, system: ProviderSystem, plant: Plant
-) -> Callable[[], object]:
-    automated(system, plant)
-    import_fit_history(system, plant)
-    run = CalibrationRun.objects.get()
-    return lambda: training.run_calibration(run.pk, NOW)
-
-
-def failure(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> Callable[[], object]:
-    run = exhausted_run(system, plant, 2)
-
-    def unusable(*_args: object) -> object:
-        raise ValueError("unusable calibration data")
-
-    monkeypatch.setattr(training, "build_calibration_dataset", unusable)
-    return lambda: training.run_calibration(run.pk, NOW)
-
-
 def reclamation(
     monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant
 ) -> Callable[[], object]:
@@ -321,38 +265,22 @@ def reclamation(
     return reclaim
 
 
-def requested_preparation(
-    monkeypatch: pytest.MonkeyPatch, system: ProviderSystem, plant: Plant
-) -> Callable[[], object]:
-    automated(system, plant)
-    evaluated_run(system, plant)
-    Plant.objects.filter(pk=plant.pk).update(calibration_preparation_due_at=NOW)
-    return lambda: prepare_requested_calibrations(NOW)
-
-
 @pytest.mark.parametrize(
-    ("operation", "locks_person"),
+    "operation",
     [
-        (erasure, True),
-        (removal, True),
-        (console_removal, True),
-        (support_write, True),
-        (support_removal, True),
-        (acceptance, True),
-        (source_disconnection, True),
-        (due_check, False),
-        (enabling, False),
-        (claim, False),
-        (publication, False),
-        (failure, False),
-        (requested_preparation, False),
-        (reclamation, True),
+        erasure,
+        removal,
+        console_removal,
+        support_write,
+        support_removal,
+        acceptance,
+        source_disconnection,
+        reclamation,
     ],
 )
 def test_workspace_lock_order(
     monkeypatch: pytest.MonkeyPatch,
     operation: Callable[[pytest.MonkeyPatch, ProviderSystem, Plant], Callable[[], object]],
-    locks_person: bool,
 ) -> None:
     system, plant, _linked = connected(monkeypatch)
     run = operation(monkeypatch, with_provider_site(system), plant)
@@ -360,14 +288,9 @@ def test_workspace_lock_order(
     with lock_order() as order:
         run()
 
-    assert (PERSON in order.locked) is locks_person
+    assert PERSON in order.locked
     assert order.locked & WORKSPACE
     assert order.late == []
-    if not locks_person:
-        assert order.calibration
-        for locked in order.calibration:
-            assert locked[0] == "accounts_tenant"
-            assert locked == [table for table in CALIBRATION_LOCK_ORDER if table in locked]
 
 
 def test_removing_an_account_that_is_no_member_of_the_workspace_locks_no_account() -> None:

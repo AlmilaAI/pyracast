@@ -33,8 +33,6 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_discovery import actionable_discovery_jobs
 from pyracast.metering.official_schedule_runtime import actionable_official_collection_jobs
-from pyracast.plants.models import CalibrationRun, CalibrationStatus
-from pyracast.plants.training import ready_calibrations
 from pyracast.regions.customer_order import plant_rank
 from pyracast.update_clock import in_pre_morning_quiet, in_update_window
 
@@ -151,13 +149,6 @@ def live_work_open(
         _probe(plans.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
         _probe(discoveries.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
         _probe(OfficialRequest.objects.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
-        _probe(ready_calibrations(lookahead).filter(plant__region__tenant__is_internal=False)),
-        _probe(
-            CalibrationRun.objects.filter(
-                holding(CalibrationStatus.RUNNING, now),
-                plant__region__tenant__is_internal=False,
-            )
-        ),
         _probe(plans.filter(not_paused, published, delivery_days_open(now)), _MARKET_HIT),
         _probe(discoveries.filter(not_paused, published), _MARKET_HIT),
         _probe(

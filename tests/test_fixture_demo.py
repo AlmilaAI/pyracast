@@ -9,7 +9,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.management.commands import fixture_demo
 from pyracast.forecasts.models import CollectionJob, ForecastResult
-from pyracast.plants.models import ForecastIssuance, Plant
+from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
@@ -49,7 +49,6 @@ def test_fixture_demo_prints_a_workspace_path_for_support(demo_user: User) -> No
 
     plant = Plant.objects.get()
     assert path == f"/admin/workspaces/{plant.region.tenant_id}/"
-    assert ForecastIssuance.objects.filter(plant=plant).exists()
     client, _ = verified_admin()
     answer = client.get(path)
     assert answer.status_code == 200

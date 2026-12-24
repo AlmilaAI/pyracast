@@ -1,4 +1,3 @@
-import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -6,7 +5,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from django.contrib.auth.models import User
 from django.core.exceptions import ImproperlyConfigured
 from django.core.paginator import Paginator
 from django.db.models import Model, QuerySet
@@ -31,7 +29,7 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.orchestration.kinds import QUEUES
-from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionImportJob
+from pyracast.plants.models import Plant, ProductionImportJob
 from pyracast.platform_admin import read_models
 from tests.support.api import verified_admin
 from tests.support.budgets import assert_scale_invariant
@@ -47,8 +45,6 @@ TURKISH = {
     "Outage detection": "Kesinti tespiti",
     "Plant preparation": "Santral haz\u0131rl\u0131ğ\u0131",
     "Background work": "Arka plan işleri",
-    "Calibration runs": "Kalibrasyon çal\u0131şmalar\u0131",
-    "Failed calibrations": "Başar\u0131s\u0131z kalibrasyonlar",
     "Workers": "Arka plan işleri",
     "Queues": "Kuyruklar",
     "Dead letters": "Teslim edilemeyen mesajlar",
@@ -121,52 +117,6 @@ def broker(monkeypatch: pytest.MonkeyPatch, reachable: bool) -> None:
     monkeypatch.setattr("pyracast.background.broker.make_broker", make)
 
 
-def failed_calibration(system: ProviderSystem, plant: Plant) -> CalibrationRun:
-    return CalibrationRun.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=NOW - timedelta(days=1),
-        status="failed",
-        attempts=3,
-        last_error="attempt_limit",
-        completed_at=NOW - timedelta(hours=1),
-    )
-
-
-@pytest.mark.parametrize("language", ["en", "tr"])
-def test_operations_lists_calibrations_behind_their_health_check(
-    monkeypatch: pytest.MonkeyPatch, language: str
-) -> None:
-    system, plant = make_provider_plant(monkeypatch, mounting_type="tracking")
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    broker(monkeypatch, reachable=False)
-    recent_forecast(system)
-    dispatched()
-    run = failed_calibration(system, plant)
-    client = console(language)
-
-    overview = client.get("/admin/")
-    checks = {check.key: check for check in overview.context["health_summary"].checks}
-    assert set(checks) == {"broker", "failed_calibrations", "plants_not_forecast_yet"}
-    assert checks["failed_calibrations"].action_url == (
-        "/admin/operations/?issue=failed_calibrations#calibrations-title"
-    )
-    assert text(language, "Failed calibrations") in overview.content.decode()
-
-    page = client.get(checks["failed_calibrations"].action_url)
-    assert page.context["health_filter"].key == "failed_calibrations"
-    assert [row["id"] for row in page.context["calibrations"]] == [run.pk]
-    assert page.context["show_collections"] is False
-    content = page.content.decode()
-    assert text(language, "Calibration runs") in content
-    assert 'id="calibrations-title"' in content
-    assert plant.name in content
-
-
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
     monkeypatch: pytest.MonkeyPatch, language: str
@@ -199,7 +149,6 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
         for queue in page.context["broker"].queues
     ] == [
         ("default", 7, 1, 3),
-        ("calibration", 0, 0, 0),
         ("notifications", 0, 0, 0),
         ("epias", 0, 0, 0),
         ("method", 0, 0, 0),
@@ -256,7 +205,6 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
         for queue in page.context["broker"].queues
     ] == [
         ("default", 1, 0, False),
-        ("calibration", 0, 0, False),
         ("notifications", 0, 0, False),
         ("epias", 0, 0, False),
         ("method", 0, 0, False),
@@ -497,28 +445,12 @@ def old_metering(_system: System, _plant: Plant, old: datetime) -> list[int]:
     return jobs
 
 
-def old_calibrations(system: ProviderSystem, plant: Plant, old: datetime) -> list[int]:
-    waiting = CalibrationRun.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=old,
-    )
-    runs = [waiting.pk, failed_calibration(system, plant).pk]
-    CalibrationRun.objects.filter(pk__in=runs).update(created_at=old)
-    return runs
-
-
 @pytest.mark.parametrize(
     ("scope", "rows"),
     [
         ("collections", old_collections),
         ("deliveries", old_deliveries),
         ("metering", old_metering),
-        ("calibrations", old_calibrations),
     ],
 )
 def test_open_work_older_than_a_day_stays_listed_until_it_ends(
@@ -561,12 +493,11 @@ def test_a_filtered_operations_page_reads_only_the_list_it_shows(
 
     paged.clear()
     client.get("/admin/operations/")
-    assert len(paged) == 7
+    assert len(paged) == 6
     assert set(paged) == {
         CollectionJob,
         NotificationDelivery,
         EpiasCollectionJob,
-        CalibrationRun,
         ProductionImportJob,
         OfficialIncident,
         OfficialResource,
@@ -605,17 +536,17 @@ def test_the_window_links_keep_the_rest_of_the_query_and_start_each_list_again(
     )
 
     everything = client.get(
-        "/admin/operations/?issue=provider_cooldowns&window=all&calibrations_page=2"
+        "/admin/operations/?issue=provider_cooldowns&window=all&deliveries_page=2"
     )
     assert 'href="/admin/operations/?issue=provider_cooldowns"' in everything.content.decode()
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-@pytest.mark.parametrize("query", ["", "?window=all&collections_page=2&calibrations_page=x"])
+@pytest.mark.parametrize("query", ["", "?window=all&collections_page=2&deliveries_page=x"])
 def test_the_operations_page_reads_a_fixed_number_of_statements_whatever_it_lists(
     monkeypatch: pytest.MonkeyPatch, query: str
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
     dispatched()
@@ -623,8 +554,6 @@ def test_the_operations_page_reads_a_fixed_number_of_statements_whatever_it_list
 
     def seed(count: int) -> None:
         failed_jobs(system, count, NOW - timedelta(minutes=1))
-        for _ in range(count):
-            failed_calibration(system, plant)
 
     assert_scale_invariant(
         seed, lambda: client.get(f"/admin/operations/{query}"), small=1, large=30
@@ -663,34 +592,6 @@ def test_a_stopped_message_broker_is_an_alarm_on_the_overview(
     assert [check.key for check in summary.checks] == ["broker"]
     assert summary.tone == "attention"
     assert 'href="/admin/operations/#queues-title"' in page.content.decode()
-
-
-def test_running_calibrations_are_not_a_health_problem(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_provider_plant(monkeypatch, mounting_type="tracking")
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    broker(monkeypatch, reachable=True)
-    recent_forecast(system)
-    dispatched()
-    CalibrationRun.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        binding=system.binding,
-        requested_by=User.objects.get(username="member"),
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=NOW - timedelta(days=1),
-        status="running",
-        attempts=1,
-        lease_token=uuid.uuid4(),
-        lease_expires_at=NOW + timedelta(minutes=1),
-    )
-    client = console("en")
-
-    page = client.get("/admin/")
-    assert page.context["health"].healthy is True
-    assert [check.key for check in page.context["health_summary"].checks] == [
-        "plants_not_forecast_yet"
-    ]
 
 
 WAITING_STEP_TEXTS = {

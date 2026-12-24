@@ -82,7 +82,6 @@ def quarter_payload(
     limit_mw: float | None,
     factor: float,
     hourly_cap_mw: FloatArray | None = None,
-    provenance_extra: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
     rows = hourly_payload["intervals"]
@@ -134,17 +133,13 @@ def quarter_payload(
         end=end_utc,
         resolution_minutes=15,
         limit_mw=limit_mw,
-        factor=1.0,
         daylight=daylight,
         energy_windows=energy_windows,
     )
     result["factor"] = factor
     result["model_version"] = hourly_payload["model_version"]
     result["configuration"] = deepcopy(hourly_payload["configuration"])
-    provenance = deepcopy(cast(dict[str, object], hourly_payload["provenance"]))
-    if provenance_extra:
-        provenance.update(provenance_extra)
-    result["provenance"] = provenance
+    result["provenance"] = deepcopy(hourly_payload["provenance"])
 
     flags = list(cast(list[str], hourly_payload["quality_flags"]))
     if result["complete"] is False and "incomplete" not in flags:

@@ -8,22 +8,20 @@ from django.core.exceptions import ValidationError
 from django.test import Client
 from django.utils import timezone, translation
 
-from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import accept_workspace_invitation, invite_workspace_member
 from pyracast.accounts.models import WorkspaceInvitation
-from pyracast.connections.models import ProviderAccount
 from pyracast.errors import DomainError
 from pyracast.incidents.operations import save_incident
-from pyracast.plants.activation import activate_calibration
 from pyracast.plants.capacity import Values
-from pyracast.plants.operations import create_plant, revise_plant
+from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput, validate_batch
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_mfa_bootstrap import TEST_PASSWORD
 from tests.support.admin_recovery_security import AUTH, RECOVERY, authenticated_account, submit
-from tests.support.domain import NOW, System, declared_start, established_start, make_system
-from tests.support.plant_operations import make_plant, make_provider_plant, ready_run
+from tests.support.domain import NOW, System, established_start, make_system
+from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
 from tests.support.workspaces import (
     administered_workspace,
@@ -53,7 +51,6 @@ EIC_MISTYPED = {
     "tr": "Bu kod hatal\u0131 yaz\u0131lm\u0131ş görünüyor. Her karakteri kontrol edin.",
 }
 VALUE = {"en": "Enter a value.", "tr": "Bir değer girin."}
-TEN_UPDATE_TIMES = [f"{hour:02}:00" for hour in range(10)]
 
 
 def language(value: str) -> dict[str, str]:
@@ -177,67 +174,6 @@ def test_entered_production_does_not_depend_on_weather_availability(
         observations=[ObservationInput(end - timedelta(hours=1), end, Decimal(1))],
     )
     assert result["created"] == 1
-
-
-@pytest.mark.parametrize(
-    ("accept", "text"),
-    [
-        (
-            "en",
-            "This calibration was calculated for earlier technical details. "
-            "Calculate a new calibration.",
-        ),
-        (
-            "tr",
-            "Bu kalibrasyon önceki teknik bilgilerle hesapland\u0131. "
-            "Yeni kalibrasyon hesaplay\u0131n.",
-        ),
-    ],
-)
-def test_a_calibration_of_earlier_technical_details_asks_for_a_new_calibration(
-    monkeypatch: pytest.MonkeyPatch, accept: str, text: str
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = ready_run(system, plant)
-    revise_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        PlantParameters(
-            production_start=declared_start(plant) - timedelta(days=1),
-            name="Changed",
-        ),
-    )
-
-    with translation.override(accept), pytest.raises(DomainError) as refusal:
-        activate_calibration(
-            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-        )
-    with translation.override(accept):
-        assert (refusal.value.code, refusal.value.messages) == ("configuration_changed", [text])
-
-
-@pytest.mark.parametrize(
-    ("accept", "text"),
-    [
-        ("en", "No new forecast data is arriving for this plant."),
-        ("tr", "Bu santral için yeni tahmin verisi gelmiyor."),
-    ],
-)
-def test_a_calibration_of_a_plant_whose_connection_is_blocked_says_no_data_arrives(
-    monkeypatch: pytest.MonkeyPatch, accept: str, text: str
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = ready_run(system, plant)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
-
-    with translation.override(accept), pytest.raises(DomainError) as refusal:
-        activate_calibration(
-            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-        )
-    with translation.override(accept):
-        assert (refusal.value.code, refusal.value.messages) == ("configuration_changed", [text])
 
 
 @pytest.mark.parametrize(

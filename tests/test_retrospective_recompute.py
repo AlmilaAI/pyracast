@@ -54,7 +54,7 @@ from pyracast.plants.performance import ComparedDay, ComparisonResult, plant_pro
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere, paused_in
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.method_issues import (
     VERSION,
     capacity_of,

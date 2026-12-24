@@ -10,7 +10,6 @@ from pyracast.method_forecasts.weather_history_eligibility import (
     batched_meter_evidence,
 )
 from pyracast.plants.measurements import (
-    latest_measurement_day,
     select_measurements,
     select_plant_meter,
 )
@@ -61,19 +60,16 @@ def assert_every_reader_sees(screen: Screen, expected: list[float]) -> None:
     end = FIRST + 5 * HOUR
     day = FIRST.date()
     learning, _ = select_plant_meter(plant, FIRST, end, now)
-    calibration, _ = select_measurements(configuration, FIRST, end, now)
+    selected, _ = select_measurements(configuration, FIRST, end, now)
     page = production_history(plant, start_date=day, end_date=day, native_intervals=True)
     comparison = native_production_days(plant, day, day, now).days[0].slots
     shown = [row["effective"] for row in page["intervals"] if row["effective"]]
     assert [row.energy_mwh for row in learning] == expected
-    assert [row.energy_mwh for row in calibration] == expected
+    assert [row.energy_mwh for row in selected] == expected
     assert [value["energy_mwh"] for value in shown] == expected
     assert [slot.effective["energy_mwh"] for slot in comparison if slot.effective] == expected
     judged = daylight_hours(plant, configuration, FIRST, now)
     assert len([hour for hour in judged if hour.output is not Output.UNKNOWN]) == len(expected)
-    midnight = (end + timedelta(days=1)).replace(hour=0)
-    newest = ProductionObservation.objects.latest("pk").pk
-    assert latest_measurement_day(configuration, midnight, now, newest) == day
     window = MeterEvidenceWindow(
         configuration.pk, configuration.measurement_basis, day, day, FIRST, end
     )

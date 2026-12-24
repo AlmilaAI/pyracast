@@ -30,7 +30,6 @@ class BackoffPolicy(Backoff, RetryPolicy):
 
 # Collection and EPIAS jobs take their delays from the provider's answer and their windows.
 PROVIDER_JOB = RetryPolicy(max_attempts=3)
-CALIBRATION = RetryPolicy(max_attempts=3)
 METHOD_ISSUE = RetryPolicy(max_attempts=5)
 PRODUCTION_IMPORT = RetryPolicy(max_attempts=5)
 RETROSPECTIVE_UNIT = RetryPolicy(max_attempts=3)

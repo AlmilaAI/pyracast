@@ -66,8 +66,7 @@ per plant for today and the following two days.
   different checks apart, and checks target, eligibility and withdrawals before writing. A moved target
   costs no attempt; a timeout on the final one excludes only that target.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios. `"15"` is left out when
-  building it fails (`method_quarter_payload_failed`, `archive_quarter_payload_failed`) and on archive
-  rows with a refused layout.
+  building it fails (`method_quarter_payload_failed`).
 - `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
   issues on common post-lead daylight hours, with excess energy under `--tolerance-percent`.

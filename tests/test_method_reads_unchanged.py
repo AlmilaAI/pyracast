@@ -35,14 +35,10 @@ LEGACY_READ_MODULES = {
     "forecasts.projections",
     "forecasts.history",
     "forecasts.sources",
-    "plants.forecast_archive",
     "plants.forecast_choice",
     "plants.automatic_forecast",
     "plants.current_forecast",
     "plants.satellite_data",
-    "plants.automation",
-    "plants.activation",
-    "plants.forecasting.calibration_at",
 }
 LEGACY_READ_SYMBOLS = {
     "ForecastSnapshot",
@@ -50,7 +46,6 @@ LEGACY_READ_SYMBOLS = {
     "ForecastIssuance",
     "CalibrationRun",
     "CalibrationActivation",
-    "calibration_at",
 }
 
 
@@ -342,12 +337,6 @@ def test_the_console_reads_a_forecast_summary_through_the_shared_selector() -> N
             "plants/history.py",
             "from pyracast.plants.forecasting import retrospective_days",
             "retrospective_days",
-        ),
-        (
-            _retired_forecast_references,
-            "plants/history.py",
-            "from pyracast.plants import forecasting\nforecasting.calibration_at()",
-            "calibration_at",
         ),
     ],
 )

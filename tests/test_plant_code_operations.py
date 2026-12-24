@@ -73,12 +73,9 @@ from pyracast.metering.operations import retry_eic_lookup
 from pyracast.metering.plant_codes import connect_proposal
 from pyracast.orchestration.onboarding import reconcile_eic_lookup, reconcile_production
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
-from pyracast.plants.activation import activate_calibration
 from pyracast.plants.approval import decide_review, resubmit_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.measurements import (
-    production_identity_at,
-    production_identity_current,
     select_plant_meter,
 )
 from pyracast.plants.models import (
@@ -111,7 +108,7 @@ from tests.support.market_directory import UNRELATED, check_proposal, publish
 from tests.support.meter_periods import Meter, attach, detach, release, seed_revision
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.official_schedule import record_basis, stored_snapshot
-from tests.support.plant_operations import make_plant, make_provider_plant, ready_run, saved_actuals
+from tests.support.plant_operations import make_plant, make_provider_plant, saved_actuals
 from tests.support.support_visits import (
     changes,
     editing_on,
@@ -657,14 +654,6 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
         reason="Meter check",
         idempotency_key=uuid4(),
     )
-    cal_run = ready_run(system, plant)
-    activate_calibration(
-        Platform(system.admin),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        calibration_id=cal_run.pk,
-    )
     ref = OutageReferenceDecision.objects.create(
         configuration=config,
         meter_identity=rev_row,
@@ -774,7 +763,6 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
     assert not EpiasCollectionJob.objects.filter(
         connection=conn, status=EpiasJobStatus.SUPERSEDED
     ).exists()
-    assert production_identity_current(cal_run)
     assert OutageReferenceDecision.objects.filter(pk=ref.pk).exists()
     assert candidate.review_status == OutageReviewStatus.REJECTED
     assert candidate.retired_at is None
@@ -1035,7 +1023,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     assert EpiasConnection.objects.get(plant=p1).eic == CODE_C
 
 
-def test_p4_renumbered_realtime_id_keeps_calibration_evidence_and_hides_old_readings(
+def test_p4_renumbered_realtime_id_hides_old_readings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1045,23 +1033,11 @@ def test_p4_renumbered_realtime_id_keeps_calibration_evidence_and_hides_old_read
     config = _current_cfg(plant)
     mon = date(2026, 11, 2)
     saved_actuals(system, mon)
-    snap = _record_meter_day(conn, config, mon, 10.0)
-    cal_run = ready_run(system, plant)
-    cal_run.production_snapshot_ids = [snap.pk]
-    cal_run.save(update_fields=("production_snapshot_ids",))
-    activate_calibration(
-        Platform(system.admin),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        calibration_id=cal_run.pk,
-    )
-    assert production_identity_current(cal_run)
+    _record_meter_day(conn, config, mon, 10.0)
 
     renumbered = EpiasPlant(171, CODE_A, PLANT_A.name, "A2")
     stub.realtime = (renumbered,)
     connect(plant, system.admin, client=stub.client(), identity=renumbered)
-    assert production_identity_current(cal_run)
     mon_start, mon_end = local_day_bounds(mon, TIMEZONE.key)
     rows, _ = select_plant_meter(plant, mon_start, mon_end, NOW)
     assert rows == []
@@ -1084,7 +1060,7 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
     config = _current_cfg(plant)
     conn = EpiasConnection.objects.get(plant=plant)
     mon, tue = date(2026, 11, 2), date(2026, 11, 3)
-    mon_snap = _record_meter_day(conn, config, mon, 10.0)
+    _record_meter_day(conn, config, mon, 10.0)
     _record_meter_day(conn, config, tue, 10.0)
     tue_13 = local_day_bounds(tue, TIMEZONE.key)[0] + timedelta(hours=13)
     change_production(
@@ -1117,19 +1093,8 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
         reason="Meter check",
         idempotency_key=uuid4(),
     )
-    cal_run = ready_run(system, plant)
-    cal_run.production_snapshot_ids = [mon_snap.pk]
-    cal_run.save(update_fields=("production_snapshot_ids",))
-    activate_calibration(
-        Platform(system.admin),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        calibration_id=cal_run.pk,
-    )
     saved_actuals(system, mon)
     saved_actuals(system, tue)
-    assert production_identity_current(cal_run)
 
     new_rt = EpiasPlant(171 if kind == "realtime" else PLANT_A.id, CODE_A, PLANT_A.name, "A2")
     new_st = EpiasPlant(1911 if kind == "settlement" else PLANT_A_ST.id, CODE_A, PLANT_A.name, "A2")
@@ -1234,8 +1199,6 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
     assert plant.current_configuration_id == config.pk
     assert rev2.meter_period_start == rev2.revision
     assert _attr(rev2, "code_run_start") == 1
-    assert production_identity_current(cal_run)
-    assert production_identity_at(cal_run, NOW)
     tue_start, tue_end = local_day_bounds(tue, TIMEZONE.key)
     rows, _ = select_plant_meter(plant, tue_start, tue_end, NOW)
     assert [(r.starts_at, r.energy_mwh) for r in rows] == [(tue_13, 6.0)]
@@ -1311,7 +1274,7 @@ def test_p4_switch_aba_isolates_readings_and_keeps_entries(
     cfg_a = _current_cfg(plant)
     conn = EpiasConnection.objects.get(plant=plant)
     mon, tue = date(2026, 11, 2), date(2026, 11, 3)
-    snap_a = _record_meter_day(conn, cfg_a, mon, 10.0)
+    _record_meter_day(conn, cfg_a, mon, 10.0)
     _record_meter_day(conn, cfg_a, tue, 10.0)
     tue_noon = local_day_bounds(tue, TIMEZONE.key)[0] + timedelta(hours=12)
     typed = tue_noon - timedelta(hours=1)
@@ -1324,16 +1287,6 @@ def test_p4_switch_aba_isolates_readings_and_keeps_entries(
         unit="MWh",
         changes=[ProductionChange(typed, typed + timedelta(hours=1), None, "set", Decimal("9.0"))],
     )
-    cal_a = ready_run(system, plant)
-    cal_a.production_snapshot_ids = [snap_a.pk]
-    cal_a.save(update_fields=("production_snapshot_ids",))
-    activate_calibration(
-        Platform(system.admin),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        calibration_id=cal_a.pk,
-    )
     saved_actuals(system, mon)
     saved_actuals(system, tue)
 
@@ -1343,7 +1296,6 @@ def test_p4_switch_aba_isolates_readings_and_keeps_entries(
     conn.refresh_from_db()
     assert cfg_b.pk != cfg_a.pk
     assert (cfg_b.eic, _attr(cfg_b, "code_run")) == (CODE_B, 2)
-    assert not production_identity_current(cal_a)
     cfg_ev = PlantEvent.objects.filter(plant=plant, action="configuration_created").latest("pk")
     assert cfg_ev.details["changed_fields"] == ["eic"]
 
@@ -1388,8 +1340,6 @@ def test_p4_switch_aba_isolates_readings_and_keeps_entries(
     cfg_a2 = _current_cfg(plant)
     assert cfg_a2.pk != cfg_b.pk
     assert (cfg_a2.eic, _attr(cfg_a2, "code_run")) == (CODE_A, 3)
-    assert not production_identity_current(cal_a)
-    assert not production_identity_at(cal_a, NOW)
     rows_a2, _ = select_plant_meter(plant, mon_start, tue_end, NOW)
     assert [(r.starts_at, r.energy_mwh) for r in rows_a2] == [(typed, 3.5)]
     change_production(

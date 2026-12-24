@@ -51,7 +51,7 @@ from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.models import CalibrationRun, MethodIssueOrigin, Plant, PlantConfiguration
+from pyracast.plants.models import MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
@@ -575,9 +575,7 @@ def test_background_admission_respects_both_morning_boundaries(
         assert take_phase(cycle, "background") == PhaseOutcome(published=1)
 
 
-@pytest.mark.parametrize(
-    "work", ["catch-up", "running-method", "forecast-lookahead", "foreground", "calibration"]
-)
+@pytest.mark.parametrize("work", ["catch-up", "running-method", "forecast-lookahead", "foreground"])
 def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, work: str
 ) -> None:
@@ -616,23 +614,8 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
                 "status": "retry",
             },
         )
-    elif work == "foreground":
-        blocker = production_job(linked, NOW, background=False, retry_until=NOW + LEASE)
     else:
-        configuration = plant.current_configuration
-        assert configuration is not None
-        blocker = CalibrationRun.objects.create(
-            plant=plant,
-            configuration=configuration,
-            binding=system.binding,
-            requested_by=system.member,
-            window_start=NOW.date() - DAY,
-            window_end=NOW.date() - DAY,
-            cutoff_at=NOW,
-            status="running",
-            lease_token=uuid4(),
-            lease_expires_at=NOW + LEASE,
-        )
+        blocker = production_job(linked, NOW, background=False, retry_until=NOW + LEASE)
 
     assert take_phase(cycle, "background") == PhaseOutcome(published=0)
     seen: list[date] = []

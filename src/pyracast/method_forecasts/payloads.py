@@ -4,7 +4,6 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, date, datetime
-from typing import cast
 
 import numpy as np
 from django.core.serializers.json import DjangoJSONEncoder
@@ -118,26 +117,15 @@ def figures(
         configuration.measurement_basis,
     )
     hourly_payload.update(common)
-    hourly_payload["quality_flags"] = [
-        flag
-        for flag in cast(list[str], hourly_payload["quality_flags"])
-        if flag != "unvalidated_plant_proxy"
-    ]
     incidents = scenario_records(configuration.plant_id, start, end, slot)
     hourly_scenario = incident_scenario(
-        {
-            "plant_id": configuration.plant_id,
-            "configuration_id": configuration.pk,
-            "calibration_id": None,
-            "result": hourly_payload,
-        },
-        day.day,
+        hourly_payload,
+        configuration,
+        method_day,
+        incidents,
         DEFAULT_FORECAST_INTERVAL_MINUTES,
         slot,
-        method_day=method_day,
-        configuration=configuration,
-        incidents=incidents,
-    ).scenario
+    )
     payloads: dict[str, dict[str, object]] = {"60": hourly_payload}
     scenarios: dict[str, dict[str, object] | None] = {"60": hourly_scenario}
     try:
@@ -171,24 +159,17 @@ def figures(
                 ),
                 inverter_ac,
             ),
-            provenance_extra=None,
         )
         quarter_steps = issue_power_intervals(quarter_result, 15)
         quarter_scenario = incident_scenario(
-            {
-                "plant_id": configuration.plant_id,
-                "configuration_id": configuration.pk,
-                "calibration_id": None,
-                "result": quarter_result,
-            },
-            day.day,
+            quarter_result,
+            configuration,
+            MethodDayPower(quarter_steps, daylight, capacity, hourly_steps=steps),
+            incidents,
             15,
             slot,
-            method_day=MethodDayPower(quarter_steps, daylight, capacity, hourly_steps=steps),
-            configuration=configuration,
-            incidents=incidents,
             hourly_scenario=hourly_scenario,
-        ).scenario
+        )
     except Exception as error:
         log_failure(
             logger,

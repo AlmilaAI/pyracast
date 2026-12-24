@@ -51,8 +51,6 @@ from pyracast.notifications.models import (
 from pyracast.outreach.models import Comparison, OutreachMail, OutreachStatus
 from pyracast.plants import events
 from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueRefusal,
@@ -69,7 +67,6 @@ from pyracast.regions.operations import submit_region
 from tests.support.admin_setup import submitted_plant
 from tests.support.api import verified_admin
 from tests.support.console_records import (
-    CALIBRATION_REASON,
     INVITATION_ADDRESS,
     MARKER_FORECAST,
     MARKER_MAIL,
@@ -118,8 +115,6 @@ RECORD_MODELS: tuple[type[Model], ...] = (
     NotificationDelivery,
     NotificationSettings,
     OutboundMail,
-    CalibrationActivation,
-    CalibrationRun,
     MethodIssue,
     MethodIssueVersion,
     MethodIssueRefusal,
@@ -501,9 +496,6 @@ def test_first_kgup_console_keeps_provider_values_scoped_to_the_selected_plant(
         (OutboundMail, "recipient__icontains", MARKER_MAIL),
         (OutboundMail, "context__to_email__startswith", MARKER_MAIL_CONTEXT),
         (PlantEvent, "details__file_name", MARKER_UPLOAD),
-        (CalibrationRun, "dataset_manifest__icontains", str(MARKER_METER)),
-        (CalibrationRun, "result__power_regime_mw__maximum", str(MARKER_METER)),
-        (CalibrationRun, "result__power_regime_mw__maximum__icontains", str(MARKER_METER)),
         (NotificationDelivery, "prepared_message__icontains", str(MARKER_FORECAST)),
         (MethodIssue, "payloads__icontains", str(MARKER_FORECAST)),
         (MethodIssue, "diagnostics__icontains", str(MARKER_FORECAST)),
@@ -570,28 +562,6 @@ def test_the_plant_event_record_shows_operational_details(console_records: Conso
     assert b"&quot;origin&quot;: &quot;csv&quot;" in detail.content
     assert f"&quot;file_sha256&quot;: &quot;{'e' * 64}&quot;".encode() in detail.content
     assert MARKER_UPLOAD.encode() not in detail.content
-
-
-@pytest.mark.parametrize("view", ["changelist", "change"])
-def test_calibration_pages_leave_large_inputs_unselected(
-    console_records: ConsoleRecords, view: str
-) -> None:
-    client, _ = verified_admin()
-    args = (console_records.calibration.pk,) if view == "change" else ()
-    with CaptureQueriesContext(connection) as captured:
-        response = client.get(record_url(CalibrationRun, view, *args))
-    assert response.status_code == 200
-    select_sql = "\n".join(
-        query["sql"] for query in captured.captured_queries if query["sql"].startswith("SELECT")
-    )
-    assert '"plants_calibrationrun"."status"' in select_sql
-    deferred = (
-        "dataset_manifest",
-        "production_snapshot_ids",
-        "reference_snapshot_ids",
-        "incident_revision_ids",
-    )
-    assert [field for field in deferred if f'"{field}"' in select_sql] == []
 
 
 def test_shadow_method_issues_stay_read_only_and_within_the_console_data_boundary(
@@ -690,17 +660,6 @@ def test_each_plant_event_declares_the_details_the_console_may_show() -> None:
     for action, keys in allowed.items():
         assert keys <= events.PLANT_EVENT_DETAILS[action].keys(), action
     assert "file_name" not in allowed[PlantEventAction.PRODUCTION_CHANGED]
-
-
-def test_the_console_shows_calibration_reasons_without_data_or_power_metrics(
-    console_records: ConsoleRecords,
-) -> None:
-    client, _ = verified_admin()
-    detail = client.get(record_url(CalibrationRun, "change", console_records.calibration.pk))
-    assert detail.status_code == 200
-    html = detail.content.decode()
-    assert [marker for marker in (str(MARKER_METER), "power_regime_mw") if marker in html] == []
-    assert f'<div class="readonly">{CALIBRATION_REASON}</div>' in html
 
 
 def test_workspaces_keep_member_and_invitation_addresses(console_records: ConsoleRecords) -> None:
@@ -864,28 +823,6 @@ def test_delivery_outcomes_keep_their_operational_context(
     assert b'<div class="readonly">Sent</div>' in detail.content
     for field in ("attempts", "last_error", "scheduled_for", "sent_at"):
         assert f"field-{field}".encode() in detail.content
-
-
-def test_calibration_records_keep_status_factor_and_window_where_rendered(
-    console_records: ConsoleRecords,
-) -> None:
-    client, _ = verified_admin()
-    run = console_records.calibration
-    listed = client.get(record_url(CalibrationRun, "changelist"))
-    assert record_url(CalibrationRun, "change", run.pk).encode() in listed.content
-    assert b"ready" in listed.content.lower()
-    detail = client.get(record_url(CalibrationRun, "change", run.pk))
-    for field in ("status", "factor", "window_start", "window_end"):
-        assert f"field-{field}".encode() in detail.content
-    assert b'<div class="readonly">0.5</div>' in detail.content
-    operations = client.get(reverse("admin:workspace_operations"))
-    (row,) = operations.context["calibrations"]
-    assert (row["status"], row["window_start"], row["window_end"]) == (
-        run.status,
-        run.window_start,
-        run.window_end,
-    )
-    assert b'<td data-label="Period">' in operations.content
 
 
 @pytest.mark.django_db(transaction=True)

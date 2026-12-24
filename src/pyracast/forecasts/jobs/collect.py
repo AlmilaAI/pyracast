@@ -20,7 +20,7 @@ from pyracast.connections.contracts import (
 )
 from pyracast.forecasts.acquisition import missing_actuals_window
 from pyracast.forecasts.jobs.claim import Failure, Lease, RetryKind, claim, retry
-from pyracast.forecasts.jobs.publish import PublicationHooks, publish
+from pyracast.forecasts.jobs.publish import publish
 from pyracast.forecasts.models import (
     CollectionEndpoint,
     CollectionJob,
@@ -240,11 +240,10 @@ def _acquire(
     return persist_snapshot(lease, data, clock())
 
 
-def _collect_leased[Prepared](
+def _collect_leased(
     lease: Lease,
     adapter: ProviderAdapter,
     calculator: Calculator,
-    hooks: PublicationHooks[Prepared],
     progress: _Progress,
 ) -> bool:
     clock = progress.clock.now
@@ -270,11 +269,10 @@ def _collect_leased[Prepared](
     if snapshot.source_kind != expected_kind:
         raise CollectionFailureError(Failure(CollectionJobError.INVALID_SOURCE_KIND))
     if actuals:
-        return publish(lease, snapshot, {}, clock(), hooks=hooks)
+        return publish(lease, snapshot, {}, clock())
     try:
         data = snapshot_data(snapshot)
         payload = calculator(lease.binding, lease.target_date, data)
-        prepared_issuances = hooks.prepare(snapshot)
     except Exception as exc:
         logger.warning(
             "Forecast calculation failed job_id=%s error_type=%s", lease.job_id, type(exc).__name__
@@ -288,26 +286,22 @@ def _collect_leased[Prepared](
         snapshot,
         payload,
         clock(),
-        hooks=hooks,
         daily_payloads=daily_payloads,
-        prepared_issuances=prepared_issuances,
     )
 
 
-def collect[Prepared](
+def collect(
     job_id: int,
     adapter: ProviderAdapter,
     calculator: Calculator,
     now: datetime,
-    *,
-    hooks: PublicationHooks[Prepared],
 ) -> bool:
     progress = _Progress(Clock(now))
     lease = claim_unless_contended("collect_forecast", job_id, lambda: claim(job_id, now))
     if lease is None:
         return False
     try:
-        return _collect_leased(lease, adapter, calculator, hooks, progress)
+        return _collect_leased(lease, adapter, calculator, progress)
     except CollectionFailureError as exc:
         failure = exc.failure
     except DatabaseError as exc:

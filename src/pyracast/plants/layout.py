@@ -67,7 +67,6 @@ __all__ = [
     "plant_version",
     "served_plant_ids",
     "simple_assumed_mounting",
-    "single_axis_for_reference",
     "with_latest_capacity_id",
 ]
 
@@ -389,12 +388,6 @@ def method_serves_plant(plant: Plant) -> bool:
         return False
     today = local_day(timezone.now(), plant.region.timezone)
     return method_serves_rows(forecast_rows(rows, today), configuration.measurement_basis)
-
-
-def single_axis_for_reference(rows: Sequence[Row]) -> bool:
-    return bool(rows) and all(
-        len(row.arrays) == 1 and row.arrays[0].mount == MountKind.SINGLE_AXIS for row in rows
-    )
 
 
 def simple_assumed_mounting(rows: Sequence[Row]) -> MountingType | None:

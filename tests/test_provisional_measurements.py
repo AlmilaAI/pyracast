@@ -8,18 +8,12 @@ from django.db import IntegrityError, transaction
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.plants.measurements import (
-    MEASUREMENT_POLICY,
-    latest_measurement_day,
     meter_hours_by_source,
-    production_identity_current,
     select_measurements,
     select_plant_meter,
     select_provider_measurements,
-    selection_fingerprint,
 )
 from pyracast.plants.models import (
-    CalibrationRun,
-    MeasurementBasis,
     PlantConfiguration,
     ProductionObservation,
 )
@@ -62,18 +56,6 @@ def test_hour_precedence_preserves_zero_fallback_and_manual_quality(
     assert set(ids) == {realtime.pk, settlement.pk}
     assert rows[4].pk == manual.pk
     assert all(row.ends_at - row.starts_at == timedelta(hours=1) for row in rows if row.snapshot)
-    assert latest_measurement_day(configuration, end, NOW, manual.pk) == DAY
-
-
-def test_the_meter_gives_no_latest_day_to_a_plant_measured_at_its_inverters(
-    source: tuple[PlantConfiguration, EpiasConnection],
-) -> None:
-    configuration, _ = source
-    acquisition(source, values=["9"] * 24)
-    _, end = local_day_bounds(DAY, configuration.timezone)
-    assert latest_measurement_day(configuration, end, NOW, 0) == DAY
-    configuration.measurement_basis = MeasurementBasis.AC_GENERATION
-    assert latest_measurement_day(configuration, end, NOW, 0) is None
 
 
 def test_latest_per_source_never_backfills_an_older_acquisition(
@@ -127,7 +109,6 @@ def test_an_answer_without_a_reading_never_hides_an_earlier_one(
     meter, dropped = select_plant_meter(configuration.plant, start, end, NOW)
     assert [(row.energy_mwh, row.quality) for row in meter] == [(20, "valid")] * 24
     assert dropped == 0
-    assert latest_measurement_day(configuration, end, NOW, 0) == DAY
 
 
 def test_an_empty_reread_keeps_a_partial_answer_until_an_answer_with_readings_replaces_it(
@@ -147,23 +128,6 @@ def test_an_empty_reread_keeps_a_partial_answer_until_an_answer_with_readings_re
     rows, ids = select_measurements(configuration, start, end, NOW)
     assert [row.energy_mwh for row in rows] == [0] * 24
     assert ids == [zeros.pk]
-
-
-def test_equal_energy_settlement_replaces_provisional_fingerprint(
-    source: tuple[PlantConfiguration, EpiasConnection],
-) -> None:
-    configuration, _ = source
-    acquisition(source)
-    start, end = local_day_bounds(DAY, configuration.timezone)
-    provisional, _ = select_measurements(configuration, start, end, NOW)
-    assert len(provisional) == 24
-    before = selection_fingerprint(configuration, provisional, NOW)[0]
-    acquisition(source, minute=1)
-    repeated, _ = select_measurements(configuration, start, end, NOW)
-    assert selection_fingerprint(configuration, repeated, NOW)[0] == before
-    acquisition(source, "settlement_injection")
-    settled, _ = select_measurements(configuration, start, end, NOW)
-    assert selection_fingerprint(configuration, settled, NOW)[0] != before
 
 
 @pytest.mark.parametrize("field", ["collected_at", "available_at"])
@@ -245,40 +209,6 @@ def test_pinned_sources_replay_their_selection(
     )
 
 
-@pytest.mark.parametrize("change", ["eic", "job_kind", "normalization"])
-def test_provisional_identity_guard_checks_service_specific_identity(
-    source: tuple[PlantConfiguration, EpiasConnection], change: str
-) -> None:
-    configuration, connection = source
-    snapshot = acquisition(source)
-    run = CalibrationRun(
-        plant=configuration.plant,
-        configuration=configuration,
-        production_snapshot_ids=[snapshot.pk],
-        measurement_selection_policy=MEASUREMENT_POLICY,
-    )
-    assert production_identity_current(run)
-    connection.enabled = False
-    connection.save(update_fields=("enabled",))
-    assert production_identity_current(run)
-    # Renumbering provider_plant_id under the same code keeps calibration current (Ruling 1).
-    connection.provider_plant_id = 3
-    connection.save(update_fields=("provider_plant_id",))
-    assert production_identity_current(run)
-    if change == "eic":
-        connection.eic = "40X000000000002P"
-        connection.save(update_fields=("eic",))
-    elif change == "job_kind":
-        snapshot.job.source_kind = "settlement_injection"
-        snapshot.job.save(update_fields=("source_kind",))
-    else:
-        unknown = acquisition(source, minute=1, normalization_policy="unknown")
-        run.production_snapshot_ids = [unknown.pk]
-    assert not production_identity_current(run)
-    run.production_snapshot_ids = []
-    assert production_identity_current(run)
-
-
 def test_provisional_selection_requires_enabled_net_export_connection(
     source: tuple[PlantConfiguration, EpiasConnection],
 ) -> None:
@@ -309,14 +239,12 @@ def test_invalid_job_source_and_unknown_policy_are_rejected(
         select_measurements(configuration, start, end, NOW, policy="unknown")
 
 
-def test_latest_day_includes_provisional_but_only_completed_local_dates(
+def test_a_range_starting_inside_an_hour_selects_from_the_next_whole_hour(
     source: tuple[PlantConfiguration, EpiasConnection],
 ) -> None:
     configuration, _ = source
     acquisition(source)
     start, end = local_day_bounds(DAY, configuration.timezone)
-    assert latest_measurement_day(configuration, end, NOW, 0) == DAY
-    assert latest_measurement_day(configuration, end - timedelta(minutes=1), NOW, 0) is None
     assert select_measurements(configuration, start + timedelta(minutes=30), end, NOW)[0][
         0
     ].starts_at == start + timedelta(hours=1)
@@ -327,9 +255,9 @@ def test_any_manual_quality_suppresses_provider_hour_with_pinned_watermark(
     source: tuple[PlantConfiguration, EpiasConnection], quality: str
 ) -> None:
     configuration, _ = source
-    snapshot = acquisition(source, values=["9"])
+    acquisition(source, values=["9"])
     start, end = local_day_bounds(DAY, configuration.timezone)
-    manual = ProductionObservation.objects.create(
+    ProductionObservation.objects.create(
         plant=configuration.plant,
         configuration=configuration,
         measurement_basis=configuration.measurement_basis,
@@ -343,11 +271,6 @@ def test_any_manual_quality_suppresses_provider_hour_with_pinned_watermark(
     rows, ids = select_measurements(configuration, start, end, NOW)
     assert ids == []
     assert [(row.energy_mwh, row.quality, row.source) for row in rows] == [(1, quality, "manual")]
-    before_manual, ids = select_measurements(
-        configuration, start, end, NOW, observation_id_cutoff=manual.pk - 1
-    )
-    assert ids == [snapshot.pk]
-    assert [row.energy_mwh for row in before_manual] == [9]
 
 
 @pytest.mark.parametrize("boundary", ["snapshot", "job"])

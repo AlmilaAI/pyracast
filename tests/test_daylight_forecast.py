@@ -336,7 +336,6 @@ def test_outage_fragments_keep_whole_native_boundary_scope() -> None:
         native,
         (OperatingLimit(start + timedelta(minutes=10), None, stopped=True),),
         normal_limit_mw=100,
-        factor=1,
     )
     result = forecast(
         pieces,
@@ -363,7 +362,6 @@ def test_unknown_outage_before_sunrise_within_native_boundary_keeps_total_missin
         (PowerInterval(start, end, 100),),
         (OperatingLimit(start, start + timedelta(minutes=10), stopped=False),),
         normal_limit_mw=100,
-        factor=1,
     )
     result = forecast(
         pieces,

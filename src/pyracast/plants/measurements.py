@@ -11,20 +11,15 @@ from operator import or_
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from django.db.models import F, Func, JSONField, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import F, Func, JSONField, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 
 from pyracast.db import JsonPathExists
 from pyracast.epias import TIMEZONE
-from pyracast.forecasts.actuals import ACTUAL_COMPOSITION_POLICY, select_archived_actual_source
-from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
-from pyracast.forecasts.intraday import completed_actual_intervals
-from pyracast.forecasts.models import CollectionEndpoint
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.meter_periods import current_meter_period_start, meter_identity_at
 from pyracast.metering.models import (
-    EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasMeterEvidence,
@@ -33,8 +28,7 @@ from pyracast.metering.models import (
     MeterWithdrawal,
     carries_reading,
 )
-from pyracast.plants.forecast_sources import compose_snapshots
-from pyracast.plants.incident_policy import ExcludedPeriods, excludes_meter_hours
+from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY as LEGACY_MEASUREMENT_POLICY,
@@ -51,7 +45,6 @@ from pyracast.plants.measurement_policy import (
 )
 from pyracast.plants.meter_outages import NO_OUTAGES, MeterOutages, meter_outages
 from pyracast.plants.models import (
-    CalibrationRun,
     MeasurementBasis,
     Plant,
     PlantCapacity,
@@ -240,11 +233,6 @@ def _resolved_run(code_run: int, starts: Mapping[int, datetime], cutoff: datetim
     return 0 if started is not None and started > cutoff else code_run
 
 
-def _code_run_at(configuration: PlantConfiguration, cutoff: datetime) -> int:
-    starts = _code_run_starts(configuration.plant_id, (configuration.code_run,))
-    return _resolved_run(configuration.code_run, starts, cutoff)
-
-
 def _legacy_manual_scope(
     configurations: Sequence[PlantConfiguration], run: int, measurement_basis: str
 ) -> Q:
@@ -266,9 +254,8 @@ def _legacy_select_manual(
     *,
     start: datetime,
     end: datetime,
-    observation_id_cutoff: int | None = None,
 ) -> list[ProductionObservation]:
-    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
+    heads_query = observation_heads(cutoff=cutoff)
     eligible = list(
         heads_query.filter(
             _legacy_manual_scope(configurations, run, measurement_basis),
@@ -293,75 +280,6 @@ def _legacy_select_manual(
     return [
         row for row in effective_entries(eligible) if row.starts_at < end and row.ends_at > start
     ]
-
-
-def latest_measurement_day(
-    configuration: PlantConfiguration,
-    completed_before: datetime,
-    cutoff: datetime,
-    observation_id_cutoff: int,
-    *,
-    policy: str = MEASUREMENT_POLICY,
-) -> date | None:
-    _source_kinds(policy)
-    zone = ZoneInfo(configuration.timezone)
-    heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-    if uses_scoped_manual_policy(policy):
-        scope = manual_observation_scope(configuration.plant_id, configuration.measurement_basis)
-    else:
-        run = _code_run_at(configuration, cutoff)
-        scope = _legacy_manual_scope((configuration,), run, configuration.measurement_basis)
-    # An entry of a later run covers the whole interval it replaces, so the last end stays.
-    last_manual = (
-        heads.filter(scope, ends_at__lte=completed_before, is_reverted=False)
-        .order_by("-ends_at")
-        .values_list("ends_at", flat=True)
-        .first()
-    )
-    manual_day = (
-        (last_manual - timedelta(microseconds=1)).astimezone(zone).date()
-        if last_manual is not None
-        else None
-    )
-    if (
-        uses_scoped_manual_policy(policy)
-        and configuration.measurement_basis != MeasurementBasis.NET_EXPORT
-    ):
-        return manual_day
-    days = (
-        _current_meter_snapshots([configuration], cutoff, policy)
-        .filter(
-            target_date__lte=(completed_before - timedelta(microseconds=1))
-            .astimezone(TIMEZONE)
-            .date()
-        )
-        .order_by("-target_date", "-collected_at", "-available_at", "-pk")
-        .distinct("target_date")
-        .values_list("target_date", flat=True)
-    )
-    seen: set[date] = set()
-    for provider_day in days:
-        provider_start, provider_end = local_day_bounds(provider_day, str(TIMEZONE))
-        first_day = provider_start.astimezone(zone).date()
-        day = (provider_end - timedelta(microseconds=1)).astimezone(zone).date()
-        while day >= first_day:
-            if manual_day is not None and day <= manual_day:
-                return manual_day
-            start, end = local_day_bounds(day, configuration.timezone)
-            if day not in seen and end <= completed_before:
-                rows, _ = select_measurements(
-                    configuration,
-                    start,
-                    end,
-                    cutoff,
-                    observation_id_cutoff=observation_id_cutoff,
-                    policy=policy,
-                )
-                if rows:
-                    return day
-                seen.add(day)
-            day -= timedelta(days=1)
-    return manual_day
 
 
 # Bound empty-day cadence lookup to the newest snapshot days so a plant whose recent snapshots
@@ -419,28 +337,16 @@ def select_measurements(
     end: datetime,
     cutoff: datetime,
     *,
-    observation_id_cutoff: int | None = None,
-    code_run: int | None = None,
-    configuration_only: bool = False,
     production_snapshot_ids: list[int] | None = None,
-    incident_revision_ids: list[int] | None = None,
-    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
-    marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> tuple[list[Measurement], list[int]]:
     selection = _select_sources(
         [configuration],
         start,
         end,
         cutoff,
-        observation_id_cutoff=observation_id_cutoff,
-        code_run=code_run,
-        configuration_only=configuration_only,
         production_snapshot_ids=production_snapshot_ids,
-        incident_revision_ids=incident_revision_ids,
-        evidence=evidence,
         policy=policy,
-        marks_outage=marks_outage,
     )[configuration.pk]
     return selection.effective, selection.snapshot_ids
 
@@ -529,9 +435,6 @@ def _select_sources(
     end: datetime,
     cutoff: datetime,
     *,
-    observation_id_cutoff: int | None = None,
-    code_run: int | None = None,
-    configuration_only: bool = False,
     production_snapshot_ids: list[int] | None = None,
     incident_revision_ids: list[int] | None = None,
     meter_withdrawal_ids: list[int] | None = None,
@@ -543,39 +446,24 @@ def _select_sources(
     plant_id = configurations[0].plant_id
     manual: dict[int, list[ProductionObservation]] = {row.pk: [] for row in configurations}
     fallback_manual: list[ProductionObservation] = []
-    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-    if configuration_only:
-        for observation in heads_query.filter(
-            configuration_id__in=manual,
-            is_reverted=False,
-            starts_at__lt=end,
-            ends_at__gt=start,
-            ends_at__lte=cutoff,
-        ).order_by("starts_at", "id"):
-            manual[observation.configuration_id].append(observation)
-    elif uses_scoped_manual_policy(policy):
+    if uses_scoped_manual_policy(policy):
         selected_manual = select_manual_observations(
             plant_id,
             configurations[-1].measurement_basis,
             cutoff,
             start=start,
             end=end,
-            observation_id_cutoff=observation_id_cutoff,
         )
         for row in configurations:
             manual[row.pk] = selected_manual
     else:
-        if code_run is not None:
-            active_run = code_run
-            active_configs = list(configurations)
-        else:
-            starts = _code_run_starts(plant_id, {row.code_run for row in configurations})
-            active_run = _resolved_run(configurations[-1].code_run, starts, cutoff)
-            active_configs = [
-                row
-                for row in configurations
-                if _resolved_run(row.code_run, starts, cutoff) == active_run
-            ]
+        starts = _code_run_starts(plant_id, {row.code_run for row in configurations})
+        active_run = _resolved_run(configurations[-1].code_run, starts, cutoff)
+        active_configs = [
+            row
+            for row in configurations
+            if _resolved_run(row.code_run, starts, cutoff) == active_run
+        ]
         active_basis = configurations[-1].measurement_basis
         # Active-run entries stay scoped to their own configuration for pairing and provider
         # masking; eligible pre-meter fallbacks keep their original configuration for pairing
@@ -587,7 +475,6 @@ def _select_sources(
             cutoff,
             start=start,
             end=end,
-            observation_id_cutoff=observation_id_cutoff,
         ):
             if observation.code_run == active_run:
                 manual[observation.configuration_id].append(observation)
@@ -600,8 +487,7 @@ def _select_sources(
                 manual[target].append(observation)
                 fallback_manual.append(observation)
     if (
-        not configuration_only
-        and uses_scoped_manual_policy(policy)
+        uses_scoped_manual_policy(policy)
         and configurations[-1].measurement_basis != MeasurementBasis.NET_EXPORT
     ):
         providers: dict[int, tuple[list[Measurement], list[int]]] = {
@@ -1426,273 +1312,3 @@ def meter_hours_by_source(
 
 def _energies(rows: Mapping[datetime, Measurement]) -> dict[datetime, float]:
     return {starts_at.astimezone(UTC): row.energy_mwh for starts_at, row in rows.items()}
-
-
-def selection_fingerprint(
-    configuration: PlantConfiguration,
-    rows: list[Measurement],
-    cutoff: datetime,
-    excluded_periods: ExcludedPeriods = (),
-    *,
-    policy: str = MEASUREMENT_POLICY,
-) -> tuple[str, dict[str, object]]:
-    zone = ZoneInfo(configuration.timezone)
-    days = sorted({r.starts_at.astimezone(zone).date() for r in rows})
-    references: dict[str, object] = {}
-    reference_content: dict[str, Any] = {}
-    for day in days:
-        source = select_archived_actual_source(configuration.binding, day, cutoff)
-        snapshot = source.snapshot if source is not None else None
-        references[day.isoformat()] = source.pin if source is not None else None
-        reference_content[day.isoformat()] = (
-            {
-                "intervals": snapshot.normalized_intervals,
-                "endpoint": snapshot.job.endpoint,
-                "historical_import": snapshot.job.reference_import_id is not None,
-            }
-            if snapshot
-            else None
-        )
-        if (
-            source is not None
-            and snapshot is not None
-            and snapshot.job.endpoint == CollectionEndpoint.ESTIMATED_ACTUALS
-            and snapshot.job.reference_import_id is None
-        ):
-            start, end = local_day_bounds(day, configuration.timezone)
-            composition = source.composition or compose_snapshots([snapshot], start, end)
-            reference_content[day.isoformat()] = {
-                "intervals": [
-                    {
-                        key: value
-                        for key, value in row.items()
-                        if key not in {"source_snapshot_id", "source_kind"}
-                    }
-                    for row in completed_actual_intervals(composition.intervals, cutoff)
-                ],
-                "endpoint": "estimated_actuals",
-                "historical_import": False,
-                "selection_policy": ACTUAL_COMPOSITION_POLICY,
-            }
-    values = [
-        {
-            "start": r.starts_at.isoformat(),
-            "end": r.ends_at.isoformat(),
-            "energy": r.energy_mwh,
-            "quality": r.quality,
-            "source": r.source,
-            "manual_id": r.pk,
-            "provider": r.snapshot.provider_plant if r.snapshot else None,
-        }
-        for r in rows
-    ]
-    payload = {
-        "policy": policy,
-        "reference_selection_policy": HISTORY_SELECTION_POLICY,
-        "native_composition_policy": ACTUAL_COMPOSITION_POLICY,
-        "configuration": configuration.pk,
-        "rows": values,
-        "reference": reference_content,
-        "excluded_periods": [
-            (start.isoformat(), end.isoformat()) for start, end in excluded_periods
-        ],
-    }
-    digest = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
-    return digest, references
-
-
-def production_identity_current(run: CalibrationRun) -> bool:
-    return run.pk in current_production_identities((run,))
-
-
-def _collecting_identity(as_of: datetime | None = None) -> QuerySet[EpiasSnapshot]:
-    revision = EpiasConnectionRevision.objects.filter(
-        connection_id=OuterRef("connection_id"), revision=OuterRef("job__connection_revision")
-    )
-    evidence = EpiasMeterEvidence.objects.filter(
-        connection_id=OuterRef("connection_id"),
-        connection_revision__revision=OuterRef("job__connection_revision"),
-    ).order_by("-effective_at", "-known_at", "-pk")
-    if as_of is not None:
-        evidence = evidence.filter(known_at__lte=as_of, effective_at__lte=as_of)
-    return EpiasSnapshot.objects.alias(
-        realtime=Subquery(revision.values("provider_plant_id")[:1]),
-        settlement=Subquery(evidence.values("settlement_plant_id")[:1]),
-        outcome=Subquery(evidence.values("outcome")[:1]),
-    ).filter(
-        Q(
-            source_kind="realtime_generation",
-            provider_plant__id=Func(F("realtime"), function="to_jsonb", output_field=JSONField()),
-        )
-        | (
-            Q(source_kind="settlement_injection")
-            & (
-                Q(outcome__isnull=True)
-                | Q(outcome="unknown")
-                | Q(
-                    provider_plant__id=Func(
-                        F("settlement"), function="to_jsonb", output_field=JSONField()
-                    )
-                )
-            )
-        ),
-        realtime__isnull=False,
-        job__plant_id=F("connection__plant_id"),
-        configuration__plant_id=F("connection__plant_id"),
-    )
-
-
-def current_production_identities(runs: Collection[CalibrationRun]) -> set[int]:
-    """The runs whose production evidence still belongs to the plant's current code run."""
-    current = {run.pk for run in runs if not run.production_snapshot_ids}
-    bound = [run for run in runs if run.production_snapshot_ids]
-    connections = {
-        row.plant_id: row
-        for row in EpiasConnection.objects.filter(plant_id__in={run.plant_id for run in bound})
-    }
-    scoped = [(run, connections[run.plant_id]) for run in bound if run.plant_id in connections]
-    if not scoped:
-        return current
-    starts = dict(
-        EpiasConnectionRevision.objects.filter(
-            reduce(
-                or_,
-                (
-                    Q(connection_id=connection.pk, revision=connection.revision)
-                    for _, connection in scoped
-                ),
-            )
-        ).values_list("connection_id", "code_run_start")
-    )
-    snapshots = {
-        row.pk: row
-        for row in _collecting_identity()
-        .filter(reduce(or_, (_evidence_scope(run, connection) for run, connection in scoped)))
-        .select_related("job")
-    }
-    current.update(
-        run.pk
-        for run, connection in scoped
-        if (start := starts.get(connection.pk)) is not None
-        and _evidence_current(
-            run,
-            connection,
-            snapshots,
-            range(start, connection.revision + 1),
-        )
-    )
-    return current
-
-
-def _evidence_scope(run: CalibrationRun, connection: EpiasConnection) -> Q:
-    return Q(
-        pk__in=run.production_snapshot_ids,
-        configuration_id=run.configuration_id,
-        connection=connection,
-        source_kind__in=_source_kinds(run.measurement_selection_policy),
-    )
-
-
-def _collected_in_code_run(snapshot: EpiasSnapshot, connection_id: int, revisions: range) -> bool:
-    return (
-        snapshot.job.connection_id == connection_id
-        and snapshot.job.connection_revision in revisions
-    )
-
-
-def _snapshot_provider_matches(snapshot: EpiasSnapshot, eic: str) -> bool:
-    provider = snapshot.provider_plant
-    provider_id = _provider_identifier(provider.get("id"))
-    job_provider = snapshot.job.provider_plant
-    return (
-        provider_id is not None
-        and provider.get("eic") == eic
-        and _provider_identifier(job_provider.get("id")) == provider_id
-        and job_provider.get("eic") == eic
-        and snapshot.job.source_kind == snapshot.source_kind
-        and snapshot.normalization_policy == "hour-start-istanbul-v1"
-    )
-
-
-def _evidence_current(
-    run: CalibrationRun,
-    connection: EpiasConnection,
-    snapshots: dict[int, EpiasSnapshot],
-    code_run: range,
-) -> bool:
-    kinds = _source_kinds(run.measurement_selection_policy)
-    # The batched read holds every run's scope, so each run checks its rows against its own.
-    evidence = {
-        pk: snapshot
-        for pk in run.production_snapshot_ids
-        if (snapshot := snapshots.get(pk)) is not None
-        and snapshot.configuration_id == run.configuration_id
-        and snapshot.connection_id == connection.pk
-        and snapshot.source_kind in kinds
-    }
-    return len(evidence) == len(run.production_snapshot_ids) and all(
-        _snapshot_provider_matches(snapshot, connection.eic)
-        and snapshot.job.configuration_id == run.configuration_id
-        and _collected_in_code_run(snapshot, connection.pk, code_run)
-        for snapshot in evidence.values()
-    )
-
-
-def production_identity_at(run: CalibrationRun, as_of: datetime) -> bool:
-    if not run.production_snapshot_ids:
-        return True
-    identity = (
-        EpiasConnectionRevision.objects.filter(
-            connection__plant_id=run.plant_id, connected_at__lte=as_of
-        )
-        .order_by("-connected_at", "-revision")
-        .first()
-    )
-    if (
-        identity is None
-        # A job of a later activation proves a revision whose row is missing was in force.
-        or EpiasCollectionJob.objects.filter(
-            connection_id=identity.connection_id,
-            connection_revision__gt=identity.revision,
-            created_at__lte=as_of,
-        ).exists()
-    ):
-        return False
-    code_run = range(identity.code_run_start, identity.revision + 1)
-    snapshots = list(
-        _collecting_identity(as_of)
-        .filter(
-            pk__in=run.production_snapshot_ids,
-            configuration_id=run.configuration_id,
-            configuration__plant_id=run.plant_id,
-            connection__plant_id=run.plant_id,
-            job__connection_id=F("connection_id"),
-            job__configuration_id=run.configuration_id,
-            job__plant_id=run.plant_id,
-            job__created_at__lte=as_of,
-            source_kind__in=_source_kinds(run.measurement_selection_policy),
-            collected_at__lte=as_of,
-            available_at__lte=as_of,
-        )
-        .select_related("job")
-    )
-    if len(snapshots) != len(run.production_snapshot_ids):
-        return False
-    return all(
-        _historical_provider_matches(snapshot, identity)
-        and _collected_in_code_run(snapshot, identity.connection_id, code_run)
-        for snapshot in snapshots
-    )
-
-
-def _historical_provider_matches(
-    snapshot: EpiasSnapshot,
-    identity: EpiasConnectionRevision,
-) -> bool:
-    return _snapshot_provider_matches(snapshot, identity.eic)
-
-
-def _provider_identifier(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
