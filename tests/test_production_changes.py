@@ -55,7 +55,7 @@ from pyracast.plants.production_changes import (
     prepare_production_changes,
 )
 from tests.support.change_request_boundaries import make_request_case, review_fingerprint
-from tests.support.domain import NOW, System, declared_start
+from tests.support.domain import NOW, System, declared_start, make_system
 from tests.support.errors import raises_code
 from tests.support.incidents import incident
 from tests.support.meter_periods import (
@@ -66,9 +66,10 @@ from tests.support.meter_periods import (
     release,
 )
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
-from tests.support.plant_operations import make_plant, make_provider_plant, saved_actuals
+from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations, import_file
+from tests.support.provider_rows import make_plant_with_provider_rows, saved_actuals
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.settlement_snapshots import settlement
 
@@ -894,7 +895,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, plant = make_provider_plant(monkeypatch, label="p21-period")
+    system, plant = make_plant_with_provider_rows(monkeypatch, label="p21-period")
     client = _SettledClient()
     conn = connect(plant, system.admin, client=client)
     plant.refresh_from_db()
@@ -904,7 +905,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     settled = _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.SETTLEMENT_INJECTION, minute=2)
 
     release(monkeypatch, plant, system.admin, NOW)
-    other_sys, other_plant = make_provider_plant(monkeypatch, label="p21-other")
+    other_sys, other_plant = make_plant_with_provider_rows(monkeypatch, label="p21-other")
     connect(other_plant, other_sys.admin, client=client)
     release(monkeypatch, other_plant, other_sys.admin, NOW)
     connect(plant, system.admin, client=client)
@@ -924,7 +925,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
 
     # Run-0 entry stays after first connect, and a new run-1 entry overrides it cleanly across
     # Production, Comparison and morning reader.
-    sys2, plant2 = make_provider_plant(monkeypatch, label="p21-run0")
+    sys2, plant2 = make_plant_with_provider_rows(monkeypatch, label="p21-run0")
     saved_actuals(sys2, DAY)
     slot10 = start + timedelta(hours=10)
     slot11 = start + timedelta(hours=11)
@@ -2476,7 +2477,6 @@ def _tiered_plant(
     from pyracast.plants.models import LicenceKind, MeasurementBasis, SellerKind
     from pyracast.plants.operations import create_plant
     from pyracast.plants.regime import InitialRegime
-    from tests.support.domain import make_system
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True, label=label)

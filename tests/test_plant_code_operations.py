@@ -108,7 +108,8 @@ from tests.support.market_directory import UNRELATED, check_proposal, publish
 from tests.support.meter_periods import Meter, attach, detach, release, seed_revision
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.official_schedule import record_basis, stored_snapshot
-from tests.support.plant_operations import make_plant, make_provider_plant, saved_actuals
+from tests.support.plant_operations import make_plant
+from tests.support.provider_rows import make_plant_with_provider_rows, saved_actuals
 from tests.support.support_visits import (
     changes,
     editing_on,
@@ -546,7 +547,7 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
         expected_status=system.region.status,
     )
     system.region.refresh_from_db()
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     cfg_reapproved = _current_cfg(plant)
     assert cfg_reapproved.pk != cfg.pk
@@ -587,7 +588,6 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
     approve_region(
         pending_sys.admin,
         pending_sys.region.pk,
-        None,
         NOW,
         verified_market_code=False,
     )
@@ -607,7 +607,7 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub(realtime=(PLANT_A, PLANT_B), settlement=(PLANT_A_ST,))
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username="p2-viewer", email="p2-viewer@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -900,7 +900,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     assert acc.json()["proposal"]["awaits_approval"] is True
     assert not EpiasConnection.objects.filter(plant=p1).exists()
 
-    approve_region(sys1.admin, sys1.region.pk, None, NOW, verified_market_code=False)
+    approve_region(sys1.admin, sys1.region.pk, NOW, verified_market_code=False)
     reconcile_production()
     conn1 = EpiasConnection.objects.get(plant=p1)
     assert conn1.enabled
@@ -943,7 +943,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     )
     assert acc_b.status_code == 200
     assert acc_b.json()["proposal"]["state"] == "accepted"
-    approve_region(sys1.admin, sys1.region.pk, None, NOW, verified_market_code=False)
+    approve_region(sys1.admin, sys1.region.pk, NOW, verified_market_code=False)
     reconcile_production()
     p1.refresh_from_db()
     cfg_b = _current_cfg(p1)
@@ -1002,7 +1002,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     )
     assert disc.status_code == 302
     epias_count_before = PlantEvent.objects.filter(plant=p1, action="epias_connected").count()
-    approve_region(sys1.admin, sys1.region.pk, None, NOW, verified_market_code=False)
+    approve_region(sys1.admin, sys1.region.pk, NOW, verified_market_code=False)
     cfg_after_approve = Plant.objects.get(pk=p1.pk).current_configuration_id
     reconcile_production()
     assert PlantEvent.objects.filter(plant=p1, action="epias_connected").count() == (
@@ -1028,7 +1028,7 @@ def test_p4_renumbered_realtime_id_hides_old_readings(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub(realtime=(PLANT_A,), settlement=(PLANT_A_ST,))
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     conn = connect(plant, system.admin, client=stub.client(), identity=PLANT_A)
     config = _current_cfg(plant)
     mon = date(2026, 11, 2)
@@ -1049,7 +1049,7 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub()
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username=f"p4v-{kind}", email=f"p4v-{kind}@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -1263,7 +1263,7 @@ def test_p4_switch_aba_isolates_readings_and_keeps_entries(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub()
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username="p4-viewer", email="p4-viewer@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -1821,7 +1821,7 @@ def test_p7_console_platform_limits_and_e2_enabled_recheck_rules(
     assert PlantCodeProposal.objects.get(pk=pid_acc).accepted_at is not None
 
     # Unnamed result: every Connect 409 / refused, console offers Retry only.
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     st_uw = _get_code(ws_client, system, plant)
     _post_code(
         ws_client,
@@ -2700,7 +2700,7 @@ def test_forecast_distinguishes_acceptance_connection_and_collection(
     )
     assert accepted.json()["proposal"]["state"] == "accepted"
     assert reasons() == [review]
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     weather = ("waiting_for_weather_data", None)
     assert reasons() == [("no_production_data", "market_code_connecting"), weather]
     console, _ = verified_admin()
@@ -2847,18 +2847,17 @@ def test_deferred_confirmation_follows_local_match_evidence(
         approve_location_change(system.admin, change.pk, expected_revision=region.revision)
         check_acceptance()
         approve_region(
-            system.admin, region.pk, None, NOW, verified_market_code=reviewed_market_code(b.plant)
+            system.admin, region.pk, NOW, verified_market_code=reviewed_market_code(b.plant)
         )
         check_acceptance()
         assert decide_review(system.admin, region.pk, "suspend", reason="Recheck")
         check_acceptance()
-        approve_region(system.admin, region.pk, None, NOW, verified_market_code=False)
+        approve_region(system.admin, region.pk, NOW, verified_market_code=False)
         assert b.state()["proposal"]["state"] == "found"
         check_acceptance()
     approve_region(
         a.system.admin,
         a.system.region.pk,
-        None,
         NOW,
         verified_market_code=reviewed_market_code(a.plant),
     )
@@ -2911,7 +2910,6 @@ def test_purging_a_former_holder_preserves_the_open_match(
     approve_region(
         a.system.admin,
         a.system.region.pk,
-        None,
         NOW,
         verified_market_code=reviewed_market_code(a.plant),
     )
@@ -2954,7 +2952,6 @@ def _approve_applicant(a: CodeApplicant) -> None:
     approve_region(
         a.system.admin,
         a.plant.region_id,
-        None,
         NOW,
         verified_market_code=reviewed_market_code(a.plant),
     )

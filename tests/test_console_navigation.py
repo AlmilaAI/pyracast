@@ -9,8 +9,9 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.urls import reverse
 
-from tests.support.admin_setup import admin_system, setup_input
+from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.domain import make_system
 
 pytestmark = pytest.mark.django_db
 ROOT = Path(__file__).resolve().parents[1]
@@ -185,12 +186,15 @@ def test_the_console_rail_draws_the_brand_mark_beside_its_name() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_successful_plant_setup_reports_success() -> None:
-    system = admin_system()
+def test_a_successful_plant_approval_reports_success() -> None:
+    system = make_system()
+    submitted_plant(system)
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
 
-    saved = client.post(url, setup_input(system, site_id="moved-site"))
+    saved = client.post(
+        url, {**form_fields(client.get(url).content, "approve"), "action": "approve"}
+    )
 
     assert saved.status_code == 302
     assert 'class="notice notice--success"' in client.get(url).content.decode()

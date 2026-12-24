@@ -284,9 +284,7 @@ def test_reapproving_a_suspended_region_preserves_discovery_delay_and_attempts(
     resume = NOW + timedelta(seconds=30)
     actor = OFFICIAL_SCHEDULE_DISCOVERY.make_actor(StubBroker())
     assert dispatch_official_schedule_discovery(actor, now=resume) == 0
-    assert approve_region(
-        system.admin, system.region.pk, None, resume, verified_market_code=False
-    ).changed
+    assert approve_region(system.admin, system.region.pk, resume, verified_market_code=False)
     assert dispatch_official_schedule_discovery(actor, now=resume) == 0
     job.refresh_from_db()
     assert (job.status, job.attempts) == (EpiasJobStatus.PENDING, 2)

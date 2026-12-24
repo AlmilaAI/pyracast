@@ -11,13 +11,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.connections.contracts import ProviderError
-from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBinding
 from pyracast.db import read_snapshot
 from pyracast.epias import EpiasPlant
-from pyracast.errors import ConflictError, ErrorCode
-from pyracast.forecasts.models import CollectionJob
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection, PlantCodeProposal
 from pyracast.metering.plant_codes import (
     DirectoryMatches,
@@ -35,20 +30,11 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import plant_review
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
-from pyracast.regions.operations import configure_binding, request_location_change
-from tests.support.admin_setup import admin_system, form_fields, submitted_plant
+from pyracast.regions.operations import approve_location_change, request_location_change
+from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import (
-    NOW,
-    FakeAdapter,
-    ProviderSystem,
-    System,
-    declared_start,
-    make_system,
-    plant_today,
-    with_provider_site,
-)
+from tests.support.domain import NOW, System, declared_start, make_system, plant_today
 from tests.support.meter_periods import Meter, attach
 from tests.support.plant_operations import make_plant
 
@@ -65,9 +51,6 @@ STATUS_CHANGED = (
     "The review status changed after this page opened. Reload the plant and review it again."
 )
 DECISION_UNAVAILABLE = "This review decision is unavailable for the current review status."
-LAST_VALIDATION_FAILED = (
-    "The last validation failed. Validate the connection again before approval."
-)
 REJECTED = "Plant not approved."
 ALREADY_REJECTED = "This plant is already marked not approved."
 REVIEW_NOT_APPLIED = "The review could not be applied. Reload and review the current plant."
@@ -83,14 +66,9 @@ def decision_url(region: Region) -> str:
     return reverse("admin:workspace_decision", args=(region.pk,))
 
 
-def validated(system: ProviderSystem) -> ProviderSystem:
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
-    return system
-
-
 def actions_of(response: Any) -> dict[str, str]:
-    """The hidden inputs of the form that holds the validate and approve buttons."""
-    return form_fields(response.content, "validate")
+    """The hidden inputs of the approval form."""
+    return form_fields(response.content, "approve")
 
 
 def page_actions(client: Client, region: Region) -> dict[str, str]:
@@ -119,7 +97,7 @@ def status_of(region: Region) -> str:
 
 
 def test_approval_is_refused_when_the_declaration_changed_after_the_page_opened() -> None:
-    system = validated(admin_system())
+    system = make_system()
     plant = submitted_plant(system)
     client, _ = verified_admin()
     seen = page_actions(client, system.region)
@@ -146,13 +124,12 @@ def test_approval_is_refused_when_the_declaration_changed_after_the_page_opened(
     assert DECLARATION_CHANGED in summary[2]
     assert f'<a href="{url}">Reload plant</a>' in summary[2]
     assert 'value="approve"' in html
-    assert 'value="validate"' in html
     assert status_of(system.region) == RegionStatus.PENDING
     assert not PlantConfiguration.objects.filter(plant=plant).exists()
 
 
 def test_approval_from_a_page_opened_before_a_rejection_is_refused() -> None:
-    system = validated(admin_system())
+    system = make_system()
     submitted_plant(system)
     client, _ = verified_admin()
     seen = page_actions(client, system.region)
@@ -166,13 +143,16 @@ def test_approval_from_a_page_opened_before_a_rejection_is_refused() -> None:
 
 
 def test_a_rejected_plant_cannot_be_approved() -> None:
-    system = validated(admin_system())
+    system = make_system()
     submitted_plant(system)
     client, _ = verified_admin()
+    seen = page_actions(client, system.region)
     client.post(decision_url(system.region), review_decision(system.region, "reject"))
+    assert b'value="approve"' not in client.get(plant_url(system.region)).content
 
     response = client.post(
-        plant_url(system.region), {**page_actions(client, system.region), "action": "approve"}
+        plant_url(system.region),
+        {**seen, "expected_status": RegionStatus.REJECTED, "action": "approve"},
     )
 
     assert response.status_code == 400
@@ -194,28 +174,8 @@ def test_a_suspended_plant_is_reinstated_by_approval(monkeypatch: pytest.MonkeyP
     assert status_of(system.region) == RegionStatus.APPROVED
 
 
-def test_approval_after_a_rejected_key_is_refused_until_validation_succeeds() -> None:
-    system = validated(admin_system())
-    submitted_plant(system)
-
-    def reject_key() -> None:
-        raise ProviderError("provider_request_failed", retryable=False, status_code=401)
-
-    with pytest.raises(ProviderError):
-        validate_binding(system.admin, system.binding.pk, FakeAdapter(reject_key), timezone.now())
-    client, _ = verified_admin()
-
-    response = client.post(
-        plant_url(system.region), {**page_actions(client, system.region), "action": "approve"}
-    )
-
-    assert response.status_code == 400
-    assert LAST_VALIDATION_FAILED in response.content.decode()
-    assert status_of(system.region) == RegionStatus.PENDING
-
-
 def test_a_double_approval_reports_the_approval_once() -> None:
-    system = validated(admin_system())
+    system = make_system()
     submitted_plant(system)
     client, _ = verified_admin()
     seen = {**page_actions(client, system.region), "action": "approve"}
@@ -228,7 +188,7 @@ def test_a_double_approval_reports_the_approval_once() -> None:
 
 
 def test_a_double_rejection_reports_the_rejection_once() -> None:
-    system = admin_system()
+    system = make_system()
     client, _ = verified_admin()
     seen = review_decision(system.region, "reject")
 
@@ -240,7 +200,7 @@ def test_a_double_rejection_reports_the_rejection_once() -> None:
 
 
 def test_a_location_decision_without_a_location_change_is_refused() -> None:
-    system = admin_system()
+    system = make_system()
     client, _ = verified_admin()
 
     outcome = notices(
@@ -251,7 +211,7 @@ def test_a_location_decision_without_a_location_change_is_refused() -> None:
 
 
 def test_a_double_location_approval_reports_the_approval_once() -> None:
-    system = admin_system()
+    system = make_system(approved=True)
     change = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -271,7 +231,7 @@ def test_a_double_location_approval_reports_the_approval_once() -> None:
 
 
 def test_a_location_decision_is_refused_after_the_review_status_changed() -> None:
-    system = admin_system()
+    system = make_system(approved=True)
     change = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -282,7 +242,7 @@ def test_a_location_decision_is_refused_after_the_review_status_changed() -> Non
     )
     client, _ = verified_admin()
     seen = {**review_decision(system.region, "reject_location"), "location_change_id": change.pk}
-    decide_review(system.admin, system.region.pk, ReviewDecision.REJECT, reason=REASON)
+    decide_review(system.admin, system.region.pk, ReviewDecision.SUSPEND, reason=REASON)
 
     assert notices(client, decision_url(system.region), seen) == (302, [STATUS_CHANGED])
     change.refresh_from_db()
@@ -308,10 +268,10 @@ def customer_edit(system: System, plant: Plant, **changes: Any) -> None:
     )
 
 
-def edited_while_approved_then_back_in_review() -> tuple[ProviderSystem, Plant, SiteBinding]:
+def edited_while_approved_then_moved() -> tuple[System, Plant]:
     """Submitted at 100 MW and approved, edited to 150 MW while approved, then back in review
-    with a replacement binding; the first submission row still holds 100 MW."""
-    system = with_provider_site(make_system())
+    after a location change; the first submission row still holds 100 MW."""
+    system = make_system()
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -322,37 +282,33 @@ def edited_while_approved_then_back_in_review() -> tuple[ProviderSystem, Plant, 
         ),
         Values(100, 100, mounting_type="fixed", inverter_capacity_mw=100),
     )
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     customer_edit(system, plant, inverter_capacity_mw=150, measurement_basis="ac_generation")
-    replacement = configure_binding(
-        system.admin,
+    change = request_location_change(
+        Member(system.member),
         system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="replacement",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        latitude=41,
+        longitude=30,
     )
-    validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
+    approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
     assert status_of(system.region) == RegionStatus.PENDING
-    return system, plant, replacement
+    return system, plant
 
 
-def activated(plant: Plant) -> tuple[int, int, float]:
+def activated(plant: Plant) -> tuple[int, float]:
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None
-    assert configuration.binding_id is not None
     rows = capacity_rows(current_capacity(plant.pk))
     ac = rows[0].inverter_capacity_mw
     assert ac is not None
-    return configuration.binding_id, configuration.revision, ac
+    return configuration.revision, ac
 
 
 def test_the_review_page_shows_and_approval_activates_the_values_edited_while_approved() -> None:
-    system, plant, replacement = edited_while_approved_then_back_in_review()
+    system, plant = edited_while_approved_then_moved()
     client, _ = verified_admin()
 
     page = client.get(plant_url(system.region)).content.decode()
@@ -361,7 +317,7 @@ def test_the_review_page_shows_and_approval_activates_the_values_edited_while_ap
     assert '<td data-label="Inverter capacity (MW AC)">100</td>' not in page
     approval = {**page_actions(client, system.region), "action": "approve"}
     assert notices(client, plant_url(system.region), approval) == (302, [APPROVED])
-    assert activated(plant) == (replacement.pk, 3, 150)
+    assert activated(plant) == (3, 150)
 
 
 @pytest.mark.parametrize(
@@ -370,7 +326,7 @@ def test_the_review_page_shows_and_approval_activates_the_values_edited_while_ap
     ids=["back_to_the_value_of_the_earlier_submission", "rename"],
 )
 def test_an_edit_after_the_review_page_opened_refuses_the_approval(edit: dict[str, Any]) -> None:
-    system, plant, _ = edited_while_approved_then_back_in_review()
+    system, plant = edited_while_approved_then_moved()
     client, _ = verified_admin()
     seen = page_actions(client, system.region)
 
@@ -380,7 +336,7 @@ def test_an_edit_after_the_review_page_opened_refuses_the_approval(edit: dict[st
     assert response.status_code == 400
     assert DECLARATION_CHANGED in response.content.decode()
     assert status_of(system.region) == RegionStatus.PENDING
-    assert activated(plant) == (system.binding.pk, 2, edit["inverter_capacity_mw"])
+    assert activated(plant) == (2, edit["inverter_capacity_mw"])
 
 
 def shown_inverter_capacity(response: Any) -> float:
@@ -394,7 +350,7 @@ def shown_inverter_capacity(response: Any) -> float:
 def test_the_values_a_review_page_shows_are_the_values_its_approval_activates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, replacement = edited_while_approved_then_back_in_review()
+    system, plant = edited_while_approved_then_moved()
     client, _ = verified_admin()
     read = approval.declarations
     edits = iter([175])
@@ -422,11 +378,11 @@ def test_the_values_a_review_page_shows_are_the_values_its_approval_activates(
     customer_edit(system, plant, measurement_basis="ac_generation", inverter_capacity_mw=shown)
     approved = {**actions_of(page), "action": "approve"}
     assert notices(client, plant_url(system.region), approved) == (302, [APPROVED])
-    assert activated(plant) == (replacement.pk, 3, shown)
+    assert activated(plant) == (3, shown)
 
 
-def refused_after_an_edit_to_175() -> tuple[ProviderSystem, Plant, SiteBinding, Client, Any]:
-    system, plant, replacement = edited_while_approved_then_back_in_review()
+def refused_after_an_edit_to_175() -> tuple[System, Plant, Client, Any]:
+    system, plant = edited_while_approved_then_moved()
     client, _ = verified_admin()
     seen = page_actions(client, system.region)
     customer_edit(system, plant, measurement_basis="ac_generation", inverter_capacity_mw=175)
@@ -434,26 +390,26 @@ def refused_after_an_edit_to_175() -> tuple[ProviderSystem, Plant, SiteBinding, 
     assert refused.status_code == 400
     assert DECLARATION_CHANGED in refused.content.decode()
     assert shown_inverter_capacity(refused) == 175
-    return system, plant, replacement, client, refused
+    return system, plant, client, refused
 
 
 def test_a_page_refused_for_changed_values_approves_the_values_it_shows() -> None:
-    system, plant, replacement, client, refused = refused_after_an_edit_to_175()
+    system, plant, client, refused = refused_after_an_edit_to_175()
 
     again = {**actions_of(refused), "action": "approve"}
 
     assert notices(client, plant_url(system.region), again) == (302, [APPROVED])
-    assert activated(plant) == (replacement.pk, 3, 175)
+    assert activated(plant) == (3, 175)
 
 
 def test_a_page_refused_for_changed_values_carries_the_form_a_fresh_page_carries() -> None:
-    system, _, _, client, refused = refused_after_an_edit_to_175()
+    system, _, client, refused = refused_after_an_edit_to_175()
 
     assert actions_of(refused) == page_actions(client, system.region)
 
 
 def test_a_page_refused_for_changed_values_refuses_when_they_change_again() -> None:
-    system, plant, _, client, refused = refused_after_an_edit_to_175()
+    system, plant, client, refused = refused_after_an_edit_to_175()
     customer_edit(system, plant, inverter_capacity_mw=180)
 
     again = client.post(plant_url(system.region), {**actions_of(refused), "action": "approve"})
@@ -461,11 +417,11 @@ def test_a_page_refused_for_changed_values_refuses_when_they_change_again() -> N
     assert again.status_code == 400
     assert DECLARATION_CHANGED in again.content.decode()
     assert shown_inverter_capacity(again) == 180
-    assert activated(plant) == (system.binding.pk, 2, 180)
+    assert activated(plant) == (2, 180)
 
 
 def test_values_edited_away_and_back_after_the_review_page_opened_are_approved() -> None:
-    system, plant, replacement = edited_while_approved_then_back_in_review()
+    system, plant = edited_while_approved_then_moved()
     client, _ = verified_admin()
     seen = {**page_actions(client, system.region), "action": "approve"}
 
@@ -473,7 +429,7 @@ def test_values_edited_away_and_back_after_the_review_page_opened_are_approved()
     customer_edit(system, plant, measurement_basis="ac_generation", inverter_capacity_mw=150)
 
     assert notices(client, plant_url(system.region), seen) == (302, [APPROVED])
-    assert activated(plant) == (replacement.pk, 3, 150)
+    assert activated(plant) == (3, 150)
 
 
 def trash(region: Region) -> None:
@@ -483,7 +439,7 @@ def trash(region: Region) -> None:
 def test_a_review_page_whose_location_moved_to_the_trash_before_it_rendered_is_not_found(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, _ = edited_while_approved_then_back_in_review()
+    system, _ = edited_while_approved_then_moved()
     client, _ = verified_admin()
 
     def trashed_before_snapshot() -> Any:
@@ -498,7 +454,7 @@ def test_a_review_page_whose_location_moved_to_the_trash_before_it_rendered_is_n
 def test_trash_during_review_takes_effect_on_the_next_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _, _ = edited_while_approved_then_back_in_review()
+    system, _ = edited_while_approved_then_moved()
     client, _ = verified_admin()
     url = plant_url(system.region)
     original = page_actions(client, system.region)
@@ -519,7 +475,7 @@ def test_trash_during_review_takes_effect_on_the_next_request(
 def test_an_approval_whose_location_moved_to_the_trash_while_it_waited_is_not_found(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, _ = edited_while_approved_then_back_in_review()
+    system, plant = edited_while_approved_then_moved()
     client, _ = verified_admin()
     seen = {**page_actions(client, system.region), "action": "approve"}
 
@@ -530,13 +486,13 @@ def test_an_approval_whose_location_moved_to_the_trash_while_it_waited_is_not_fo
     monkeypatch.setattr(plant_review, "approve_region", trashed_while_waiting)
 
     assert client.post(plant_url(system.region), seen).status_code == 404
-    assert activated(plant) == (system.binding.pk, 2, 150)
+    assert activated(plant) == (2, 150)
 
 
 def test_the_review_page_names_the_plant_from_the_read_its_values_and_hash_come_from(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, _ = edited_while_approved_then_back_in_review()
+    system, plant = edited_while_approved_then_moved()
     client, _ = verified_admin()
 
     def renamed_after_the_read(region_id: int) -> Any:
@@ -555,7 +511,7 @@ def test_the_review_page_names_the_plant_from_the_read_its_values_and_hash_come_
 
 
 def test_layout_change_after_review_opens_refuses_approval() -> None:
-    system = with_provider_site(make_system())
+    system = make_system()
     member_client = Client()
     member_client.force_login(system.member)
     created = member_client.post(
@@ -574,7 +530,6 @@ def test_layout_change_after_review_opens_refuses_approval() -> None:
         content_type="application/json",
     )
     assert created.status_code == 201, created.content
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
 
     admin_client, _ = verified_admin()
     seen = page_actions(admin_client, system.region)
@@ -616,7 +571,7 @@ def test_layout_change_after_review_opens_refuses_approval() -> None:
 def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves_hash() -> None:
     from datetime import timedelta
 
-    system = validated(admin_system())
+    system = make_system()
     plant = submitted_plant(system)
     member_client = Client()
     member_client.force_login(system.member)
@@ -697,12 +652,8 @@ def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves
     assert status_of(system.region) == RegionStatus.APPROVED
 
 
-def _market_review(bound: bool) -> tuple[ProviderSystem, Plant, Client]:
-    system = admin_system()
-    if bound:
-        validated(system)
-    else:
-        system.binding.delete()
+def _market_review() -> tuple[System, Plant, Client]:
+    system = make_system()
     plant = submitted_plant(system)
     admin, _ = verified_admin()
     return system, plant, admin
@@ -745,12 +696,11 @@ def _confirm_match(system: System, plant: Plant, proposal: PlantCodeProposal) ->
     )
 
 
-@pytest.mark.parametrize("bound", [False, True])
 @pytest.mark.parametrize(
     "change", ["replace", "withdraw", "name", "realtime", "settlement", "accept"]
 )
-def test_approval_refuses_stale_market_identity_on_both_paths(bound: bool, change: str) -> None:
-    system, plant, admin = _market_review(bound)
+def test_approval_refuses_a_stale_market_identity(change: str) -> None:
+    system, plant, admin = _market_review()
     row = _review_match(plant)
     url = plant_url(system.region)
     seen = form_fields(admin.get(url).content, "approve")
@@ -802,14 +752,11 @@ def test_approval_refuses_stale_market_identity_on_both_paths(bound: bool, chang
         }
 
 
-@pytest.mark.parametrize("bound", [False, True])
 def test_connected_e1_grounds_approval_while_pending_e2_is_shown_separately(
     monkeypatch: pytest.MonkeyPatch,
-    bound: bool,
 ) -> None:
-    system, plant, admin = _market_review(bound)
-    binding_id = system.binding.pk if bound else None
-    approve_region(system.admin, plant.region_id, binding_id, NOW, verified_market_code=False)
+    system, plant, admin = _market_review()
+    approve_region(system.admin, plant.region_id, NOW, verified_market_code=False)
     plant.refresh_from_db()
     live = attach(monkeypatch, plant, system.admin, NOW, Meter(71, 81, "40W0000000000014"))
     other = _review_match(plant, "40W000000000123R")
@@ -852,7 +799,6 @@ def test_connected_e1_grounds_approval_while_pending_e2_is_shown_separately(
     assert AuditEvent.objects.filter(
         region=system.region, action=AuditAction.REGION_APPROVED
     ).latest("pk").details == {
-        "binding_id": binding_id,
         "market_code": {
             "kind": "connection",
             "connection_revision": 1,
@@ -878,7 +824,7 @@ def _commit_separately(write: Callable[[], object]) -> None:
 def test_review_page_reads_declaration_and_market_identity_from_one_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, admin = _market_review(True)
+    system, plant, admin = _market_review()
     proposal = _review_match(plant)
     url = plant_url(system.region)
     original = actions_of(admin.get(url))
@@ -917,8 +863,8 @@ def test_review_page_reads_declaration_and_market_identity_from_one_snapshot(
 def test_a_changed_connected_meter_refuses_reapproval_and_refreshes_the_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, admin = _market_review(False)
-    approve_region(system.admin, plant.region_id, None, NOW, verified_market_code=None)
+    system, plant, admin = _market_review()
+    approve_region(system.admin, plant.region_id, NOW, verified_market_code=None)
     plant.refresh_from_db()
     link = attach(monkeypatch, plant, system.admin, NOW, Meter(71, None, "40W0000000000014"))
     assert decide_review(system.admin, plant.region_id, "suspend", reason="Check")
@@ -936,57 +882,3 @@ def test_a_changed_connected_meter_refuses_reapproval_and_refreshes_the_evidence
         region=system.region, action=AuditAction.REGION_APPROVED
     ).latest("pk")
     assert event.details["market_code"]["settlement_id"] == 89
-
-
-@pytest.mark.parametrize(
-    ("account_changes", "binding_changes", "message"),
-    [
-        (
-            {},
-            {"validated_at": None, "validated_credential_revision": None},
-            "Validate the current setup and key revision before approval.",
-        ),
-        (
-            {},
-            {"health": BindingHealth.ERROR},
-            "The last validation failed. Validate the connection again before approval.",
-        ),
-        (
-            {"authentication_failed_revision": 1},
-            {},
-            "The provider rejected this account's current key. Replace it, then validate again.",
-        ),
-        (
-            {"enabled": False},
-            {},
-            "The provider account is disabled or not authorized for this service.",
-        ),
-        (
-            {},
-            {"installation_date": None},
-            "Confirm the provider site settings and installation date before approval.",
-        ),
-    ],
-    ids=["unvalidated", "last-validation-failed", "key-rejected", "disabled", "unconfirmed"],
-)
-def test_approval_with_a_provider_retains_all_five_blockers(
-    account_changes: dict[str, object], binding_changes: dict[str, object], message: str
-) -> None:
-    system = admin_system()
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    if account_changes:
-        ProviderAccount.objects.filter(pk=system.account.pk).update(**account_changes)
-    if binding_changes:
-        SiteBinding.objects.filter(pk=system.binding.pk).update(**binding_changes)
-
-    with pytest.raises(ConflictError) as refusal:
-        approve_region(
-            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-        )
-
-    assert refusal.value.code == ErrorCode.CONFLICT
-    assert refusal.value.messages == [message]
-    system.region.refresh_from_db()
-    assert system.region.status == RegionStatus.PENDING
-    assert system.region.approved_binding_id is None
-    assert not CollectionJob.objects.filter(binding=system.binding).exists()

@@ -8,7 +8,6 @@ from pyracast.platform_admin.records import ADMINS, RECORD_LABELS, all_records
 from pyracast.platform_admin.weather_account import Opening
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, dispatched
-from tests.support.domain import make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -57,18 +56,3 @@ def test_every_record_list_is_reached_from_operations_and_leads_back_to_the_cons
         assert f"<h1>{label}</h1>" in html
         assert '<a href="/admin/">Back to the console</a>' in html
         assert 'id="nav-sidebar"' not in html
-
-
-@pytest.mark.parametrize("connected", [True, False])
-def test_the_connection_column_appears_only_with_a_connection(connected: bool) -> None:
-    system = make_system()
-    if connected:
-        with_provider_site(system)
-    client, _ = verified_admin()
-
-    for url in (
-        reverse("admin:workspace_plants"),
-        reverse("admin:workspace_tenant", args=(system.tenant.pk,)),
-    ):
-        html = client.get(url).content.decode()
-        assert (">Connection</th>" in html) is connected

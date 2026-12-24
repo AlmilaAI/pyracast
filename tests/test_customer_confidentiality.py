@@ -29,7 +29,6 @@ from pyracast.accounts.models import Membership, SupportVisit, WorkspaceInvitati
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import reject_request, submit_production
 from pyracast.connections.models import ProviderAccount, SiteBinding
-from pyracast.connections.secrets import encrypt_secret
 from pyracast.epias import EpiasPlant
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import (
@@ -67,7 +66,7 @@ from tests.support.change_request_boundaries import (
     production_request,
     review_fingerprint,
 )
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import hold_directory
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import TODAY, TOMORROW, issue
@@ -76,6 +75,7 @@ from tests.support.notifications import LOCAL_MAIL, SLOT, attached_workbook
 from tests.support.outage_cards import outage_card
 from tests.support.performance_history import ProviderReads, with_provider_archive
 from tests.support.production_changes import provider
+from tests.support.provider_rows import with_provider_rows
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.series_reads import (
     HOUR,
@@ -502,7 +502,6 @@ CUSTOMER_FIELDS = {
     "source_age_seconds",
     "source_kind",
     "source_version",
-    "stale",
     "stale_reason",
     "start",
     "start_date",
@@ -846,7 +845,7 @@ def _store_provider_records(read: ProviderReads) -> None:
         provider="solcast",
         external_account_id="private-account-k05",
         authorization_reference="private-authorization-k05",
-        encrypted_api_key=encrypt_secret("private-key-k05"),
+        encrypted_api_key="encrypted:v1:private-key-k05",
     )
     SiteBinding.objects.filter(pk=system.binding.pk).update(site_id="private-site-k05")
     job = CollectionJob.objects.filter(binding=system.binding).earliest("pk")
@@ -1185,7 +1184,7 @@ def test_production_history_returns_customer_source_text_unchanged(
 def test_reminder_settings_ignore_the_request_ledger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     client = Client()
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"

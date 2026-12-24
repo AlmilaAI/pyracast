@@ -1,19 +1,16 @@
-from datetime import timedelta
-
 import pytest
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
 from django.db.models import F
 from django.test import Client
 from django.urls import reverse
-from django.utils import timezone
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceAdminChange, WorkspaceRole
-from pyracast.connections.models import ProviderAccount
 from pyracast.notifications.models import NotificationSettings
-from pyracast.regions.models import AuditAction, AuditEvent, Region
-from tests.support.admin_setup import admin_system, setup_input, setup_url
+from pyracast.regions.models import Region
+from tests.support.admin_setup import form_fields, setup_url, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.domain import make_system
 
 pytestmark = pytest.mark.django_db
 
@@ -25,8 +22,6 @@ ALREADY_ADMINISTRATOR = "viewer@example.com is already the workspace administrat
 OWNER_ALREADY_ADMINISTRATOR = "owner@example.com is already the workspace administrator."
 RENAMED = "Sunny workspace is the new workspace name."
 ALREADY_NAMED = "Sunny workspace is already the workspace name."
-WAIT_CLEARED = "Provider wait cleared. Queued collection can resume within the remaining quota."
-NO_WAIT = "There is no provider wait to clear."
 PLANT_CHANGED = "The plant changed after this page opened. Reload the plant and review it again."
 
 
@@ -90,35 +85,21 @@ def test_a_double_submitted_rename_reports_the_change_once() -> None:
     assert LogEntry.objects.count() == 1
 
 
-def test_a_double_submitted_provider_wait_clearance_reports_it_once() -> None:
-    system = admin_system()
-    until = timezone.now().replace(microsecond=0) + timedelta(hours=1)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(request_blocked_until=until)
-    client, _ = verified_admin()
-    url = reverse("admin:workspace_provider_account_delay", args=(system.account.pk,))
-    clearance: dict[str, object] = {
-        "expected_revision": system.account.credential_revision,
-        "expected_blocked_until": until.isoformat(),
-        "provider_recovered": "on",
-    }
-
-    assert notices(client, url, clearance) == (302, [WAIT_CLEARED])
-    assert notices(client, url, clearance) == (302, [NO_WAIT])
-    assert AuditEvent.objects.filter(action=AuditAction.PROVIDER_COOLDOWN_CLEARED).count() == 1
-
-
 @pytest.mark.django_db(transaction=True)
-def test_a_refused_provider_setup_names_its_reason() -> None:
-    system = admin_system()
+def test_a_refused_approval_names_its_reason() -> None:
+    system = make_system()
+    submitted_plant(system)
     client, _ = verified_admin()
+    url = setup_url(system)
+    seen = form_fields(client.get(url).content, "approve")
     Region.objects.filter(pk=system.region.pk).update(revision=F("revision") + 1)
 
-    response = client.post(setup_url(system), setup_input(system, site_id="moved-site"))
+    response = client.post(url, {**seen, "action": "approve"})
 
     assert response.status_code == 400
     html = response.content.decode()
     assert PLANT_CHANGED in html
-    assert f'<a href="{setup_url(system)}">Reload plant</a>' in html
+    assert f'<a href="{url}">Reload plant</a>' in html
 
 
 def test_choosing_the_current_administrator_says_nothing_changed() -> None:

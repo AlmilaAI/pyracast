@@ -6,14 +6,10 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.management.commands import fixture_demo
-from pyracast.forecasts.models import CollectionJob, ForecastResult
+from pyracast.plants.management.commands import fixture_demo
 from pyracast.plants.models import Plant
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
-from tests.support.approvals import approve_region
-from tests.support.domain import NOW
 
 pytestmark = pytest.mark.django_db
 
@@ -31,10 +27,8 @@ def test_fixture_demo(settings: LazySettings) -> None:
     path = call_command("fixture_demo", "--username", "demo")
     assert path == f"/admin/workspaces/{Tenant.objects.get().pk}/"
     assert not Membership.objects.exists()
-    assert ForecastResult.objects.get().payload["complete"] is True
-    reference = SiteBinding.objects.get()
-    assert reference.capacity_kw == reference.dc_capacity_kw == 1000
-    assert reference.azimuth_degrees == reference.losses_percent == 0
+    assert Region.objects.get().status == RegionStatus.APPROVED
+    assert Plant.objects.get().current_configuration_id is not None
 
 
 @pytest.fixture
@@ -63,34 +57,7 @@ def test_fixture_demo_reruns_and_reports_the_existing_demo(demo_user: User) -> N
 
     assert second == first
     assert Region.objects.count() == Plant.objects.count() == 1
-    assert ForecastResult.objects.count() == 1
     assert not Membership.objects.exists()
-
-
-def test_fixture_demo_keeps_approval_without_a_provider_site(demo_user: User) -> None:
-    workspace = fixture_demo._workspace(demo_user)
-    region = fixture_demo._region(demo_user, workspace)
-    fixture_demo._plant(demo_user, region)
-    approve_region(demo_user, region.pk, None, NOW, verified_market_code=False)
-
-    with pytest.raises(CommandError, match="already approved without a provider site"):
-        call_command("fixture_demo", "--username", "demo")
-
-    assert not SiteBinding.objects.exists()
-    assert not CollectionJob.objects.exists()
-
-
-def test_fixture_demo_names_a_missing_provider_forecast_job(
-    demo_user: User, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with monkeypatch.context() as patch:
-        patch.setattr(fixture_demo, "collect", lambda *args, **kwargs: False)
-        with pytest.raises(CommandError, match="ended as"):
-            call_command("fixture_demo", "--username", "demo")
-    CollectionJob.objects.all().delete()
-
-    with pytest.raises(CommandError, match="no provider forecast job"):
-        call_command("fixture_demo", "--username", "demo")
 
 
 def test_fixture_demo_resumes_the_same_workspace_after_a_username_change(demo_user: User) -> None:
@@ -102,24 +69,6 @@ def test_fixture_demo_resumes_the_same_workspace_after_a_username_change(demo_us
 
     assert second == first
     assert Tenant.objects.count() == Region.objects.count() == Plant.objects.count() == 1
-    assert ForecastResult.objects.count() == 1
-
-
-def test_fixture_demo_resumes_after_an_interrupted_run(
-    demo_user: User, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def interrupted(*args: object, **kwargs: object) -> bool:
-        raise KeyboardInterrupt
-
-    with monkeypatch.context() as patch:
-        patch.setattr(fixture_demo, "collect", interrupted)
-        with pytest.raises(KeyboardInterrupt):
-            call_command("fixture_demo", "--username", "demo")
-
-    call_command("fixture_demo", "--username", "demo")
-
-    assert CollectionJob.objects.get().status == "succeeded"
-    assert ForecastResult.objects.count() == 1
 
 
 def test_fixture_demo_leaves_a_namesake_workspace_with_members_alone(
@@ -171,21 +120,3 @@ def test_fixture_demo_reports_a_refused_step_as_a_command_error(
 
     with pytest.raises(CommandError, match=r"stopped: .*plant_limit_reached"):
         call_command("fixture_demo", "--username", "demo")
-
-
-@pytest.mark.parametrize(("status", "succeeds"), [("succeeded", True), ("retry", False)])
-def test_fixture_demo_reports_a_collection_that_did_not_publish(
-    demo_user: User, monkeypatch: pytest.MonkeyPatch, status: str, succeeds: bool
-) -> None:
-    def deferred(job_id: int, *args: object, **kwargs: object) -> bool:
-        CollectionJob.objects.filter(pk=job_id).update(status=status)
-        return False
-
-    monkeypatch.setattr(fixture_demo, "collect", deferred)
-
-    if succeeds:
-        path = call_command("fixture_demo", "--username", "demo")
-        assert path == f"/admin/workspaces/{Tenant.objects.get().pk}/"
-    else:
-        with pytest.raises(CommandError, match="retry"):
-            call_command("fixture_demo", "--username", "demo")

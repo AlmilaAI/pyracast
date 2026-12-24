@@ -76,4 +76,4 @@
   Production cells keep the storage scale and show `hourly_decimals`; files upload back unchanged.
   Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
-- Omit provenance, internal ids and Solcast data.
+- Omit provenance and internal ids.

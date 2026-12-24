@@ -315,7 +315,7 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
         PlantParameters(production_start=date(2026, 11, 20), name="Other"),
         Values(100, 130, MARKET_DAY),
     )
-    approve_region(system.admin, region.pk, None, AFTERNOON, verified_market_code=False)
+    approve_region(system.admin, region.pk, AFTERNOON, verified_market_code=False)
     plant.refresh_from_db()
     assert plant.current_configuration_id is not None
     second = EpiasConnection.objects.create(

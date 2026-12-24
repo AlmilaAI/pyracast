@@ -82,12 +82,7 @@ def test_client_schema_describes_only_current_forecast_fields() -> None:
     schemas = schema["components"]["schemas"]
     assert "ForecastSourceKindEnum" not in schemas
     assert "connection_inactive" not in set(_properties_and_values(schema, schema, set()))
-    assert "estimated_actuals_unavailable" in schemas["ErrorCode"]["enum"]
-    for endpoint in ("forecast", "days", "performance"):
-        response = schema["paths"][f"{PLANT}/{endpoint}/"]["get"]["responses"]["200"]
-        assert "estimated_actuals_unavailable" not in set(
-            _properties_and_values(response, schema, set())
-        )
+    assert "estimated_actuals_unavailable" not in schemas["ErrorCode"]["enum"]
 
 
 def test_comparison_days_expose_the_issue_time_instead_of_a_saved_forecast_id(

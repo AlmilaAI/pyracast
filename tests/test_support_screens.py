@@ -13,8 +13,6 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT
 from pyracast.change_requests.models import ChangeRequest
-from pyracast.connections.operations import create_account
-from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.capacity import Values
@@ -23,7 +21,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, plant_today, seed_binding
+from tests.support.domain import NOW, plant_today
 from tests.support.support_visits import editing_on, operator_in_visit, reads, support_headers
 from tests.support.workspace_screens import (
     ADDRESS,
@@ -217,14 +215,6 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
         latitude=40,
         longitude=29,
     )
-    account = create_account(
-        visit.user, provider="fixture", external_account_id="foreign-customer", api_key=""
-    )
-    binding = seed_binding(
-        visit.user, region.pk, provider_account_id=account.pk, site_id="foreign-site", capacity_kw=1
-    )
-    validate_binding(visit.user, binding.pk, FakeAdapter(), NOW)
-    approve_region(visit.user, region.pk, binding.pk, NOW, verified_market_code=False)
     plant = create_plant(
         Member(other),
         foreign.pk,
@@ -232,6 +222,8 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
         PlantParameters(name="Foreign plant", production_start=plant_today()),
         Values(10, 10),
     )
+    approve_region(visit.user, region.pk, NOW, verified_market_code=False)
+    plant.refresh_from_db()
     assert plant.current_configuration_id is not None
     proposal = ChangeRequest.objects.create(
         plant=plant,

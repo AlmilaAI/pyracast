@@ -1,6 +1,5 @@
 import logging
 import re
-from datetime import date
 from time import time
 from typing import Any
 
@@ -10,7 +9,6 @@ from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret
 from django.contrib.auth.models import AnonymousUser, User
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.test import Client, RequestFactory
-from django.utils import timezone
 from rest_framework.exceptions import ValidationError as APIValidationError
 
 from pyracast.accounts.authorization import Member
@@ -18,28 +16,13 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.errors import exception_handler
 from pyracast.api.serializers import RegionInput
 from pyracast.api.views import TenantsView
-from pyracast.calculation import calculate
-from pyracast.connections.contracts import ProviderError
-from pyracast.connections.models import SiteBinding
-from pyracast.connections.operations import create_account
-from pyracast.forecasts.models import ForecastResult
-from pyracast.forecasts.quota import QuotaExceededError
-from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import ReviewDecision, decide_review
-from pyracast.plants.capacity import Values
-from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.records import ReadOnlyAdmin
 from pyracast.platform_admin.site import site
-from pyracast.providers import FixtureProvider, adapter_for
 from pyracast.regions.models import Region
-from pyracast.regions.operations import configure_binding, submit_region
+from pyracast.regions.operations import submit_region
 from tests.support.account_sessions import totp_clock
 from tests.support.api import verified_admin
-from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import totp_code
-from tests.support.domain import plant_today, seed_binding
-from tests.support.jobs import collect
 
 pytestmark = pytest.mark.django_db
 
@@ -56,19 +39,6 @@ def customer() -> tuple[Client, User, Tenant]:
 
 def region_input() -> dict[str, Any]:
     return {"name": "Reference", "latitude": 39.9, "longitude": 32.8}
-
-
-def setup_binding(operator: User, region_id: int) -> SiteBinding:
-    account = create_account(operator, provider="fixture", external_account_id="canonical")
-    return seed_binding(
-        operator,
-        region_id,
-        provider_account_id=account.pk,
-        site_id="reference",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-        installation_date=date(2020, 1, 1),
-    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -104,50 +74,6 @@ def test_tenant_isolation_and_read_only_ownership(customer: tuple[Client, User, 
     assert region.deleted_at is None
 
 
-@pytest.mark.django_db(transaction=True)
-def test_fixture_workflow_and_freshness(customer: tuple[Client, User, Tenant]) -> None:
-    client, user, tenant = customer
-    region = submit_region(Member(user), tenant.pk, **region_input())
-    admin_client, operator = verified_admin()
-    plant = create_plant(
-        Member(user),
-        tenant.pk,
-        region.pk,
-        PlantParameters(production_start=plant_today(), name="Plant"),
-        Values(130, 130),
-    )
-    binding = setup_binding(operator, region.pk)
-    with pytest.raises(ValidationError):
-        approve_region(operator, region.pk, binding.pk, timezone.now(), verified_market_code=False)
-    validate_binding(operator, binding.pk, adapter_for(binding), timezone.now())
-    job = approve_region(
-        operator, region.pk, binding.pk, timezone.now(), verified_market_code=False
-    ).job
-    assert job is not None
-    path = (
-        f"/api/tenants/{tenant.pk}/regions/{region.pk}/plants/{plant.pk}/"
-        f"forecast/?date={job.target_date}"
-    )
-    assert client.get(path).json()["freshness"] == "missing"
-    assert collect(job.pk, FixtureProvider(), calculate, timezone.now())
-    response = client.get(path)
-    assert response.status_code == 200
-    data = response.json()
-    assert data["freshness"] == "missing"
-    assert data["result"] is data["issue"] is None
-    stored = ForecastResult.objects.get().payload
-    assert stored["energy_kwh_m2"] == pytest.approx(7.2)
-    assert stored["complete"] is True
-    assert "unvalidated" in stored["quality_flags"]
-    assert not collect(job.pk, FixtureProvider(), calculate, timezone.now())
-    assert ForecastResult.objects.count() == 1
-    decide_review(operator, region.pk, ReviewDecision.SUSPEND, reason="Paused for review.")
-    assert client.get(path.replace(str(job.target_date), "1900-01-01")).status_code == 400
-    assert client.get(path.replace(str(job.target_date), "invalid")).status_code == 400
-    assert admin_client.get("/admin/").status_code == 200
-    assert admin_client.get("/admin/regions/region/").status_code == 200
-
-
 def test_mfa_and_admin_read_only_boundaries() -> None:
     user = User.objects.create_user(username="unverified", is_staff=True, is_superuser=True)
     client = Client()
@@ -169,8 +95,6 @@ def test_mfa_and_admin_read_only_boundaries() -> None:
     [
         (ObjectDoesNotExist(), 404),
         (ValidationError("invalid"), 400),
-        (QuotaExceededError(), 429),
-        (ProviderError("secret"), 503),
         (APIValidationError("invalid"), 400),
     ],
 )
@@ -239,31 +163,6 @@ def test_entrypoints(monkeypatch: pytest.MonkeyPatch) -> None:
     cli.main()
     assert seen == [True]
     assert callable(wsgi.application)
-
-
-def test_binding_records_megawatt_reference_metadata(
-    customer: tuple[Client, User, Tenant],
-) -> None:
-    _, user, tenant = customer
-    region = submit_region(Member(user), tenant.pk, **region_input())
-    _, operator = verified_admin()
-    previous = setup_binding(operator, region.pk)
-    reference = configure_binding(
-        operator,
-        region.pk,
-        provider_account_id=previous.provider_account_id,
-        site_id=previous.site_id,
-        capacity_kw=1000,
-        dc_capacity_kw=1000,
-        capacity_semantics_verified=True,
-        installation_date=date(2026, 11, 1),
-    )
-    assert reference.pk != previous.pk
-    assert reference.capacity_kw == reference.dc_capacity_kw == 1000
-    assert reference.azimuth_degrees == reference.losses_percent == 0
-    previous.refresh_from_db()
-    assert previous.capacity_kw == 1
-    assert previous.dc_capacity_kw is None
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

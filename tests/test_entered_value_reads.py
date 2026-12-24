@@ -74,9 +74,10 @@ from tests.support.domain import NOW, declared_start
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant, recorded_access
-from tests.support.plant_operations import make_plant, make_provider_plant, saved_actuals
+from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, revert_token, write
 from tests.support.production_files import enter_observations
+from tests.support.provider_rows import make_plant_with_provider_rows, saved_actuals
 from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.retrospective import held_issue, held_run
 
@@ -108,7 +109,7 @@ def _interval_by_start(history: dict[str, object], start: datetime) -> dict[str,
 def test_same_scope_reapproval_keeps_entered_values_across_screen_method_and_editor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
     start, end = local_day_bounds(DAY, c1.timezone)
@@ -601,7 +602,7 @@ def test_ac_generation_configuration_ignores_epias_snapshot_stored_under_it(
     from pyracast.plants.measurements import select_provider_measurements
     from pyracast.plants.performance import production_comparison
     from pyracast.plants.production import native_production_days
-    from tests.support.plant_operations import set_plant_inverter
+    from tests.support.plant_operations import make_plant, set_plant_inverter
 
     plant: Plant
     system, plant = make_plant(monkeypatch)
@@ -687,7 +688,7 @@ def test_fully_covered_daylight_dual_basis_day_total_excludes_other_basis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.solar import daylight_window
-    from tests.support.plant_operations import set_plant_inverter
+    from tests.support.plant_operations import make_plant, set_plant_inverter
 
     plant: Plant
     system, plant = make_plant(monkeypatch)
@@ -880,7 +881,7 @@ def _seed_guard_tracker_with_net_export_history(
             inverter_capacity_mw=80.0,
         ),
     )
-    approve_region(admin, region.pk, None, approved_at, verified_market_code=False)
+    approve_region(admin, region.pk, approved_at, verified_market_code=False)
     region.refresh_from_db()
     plant.refresh_from_db()
     facts = PlantMethodFacts.objects.create(

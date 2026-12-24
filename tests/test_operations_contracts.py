@@ -15,6 +15,7 @@ import sys
 import threading
 import urllib.request
 from collections import Counter
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -48,9 +49,9 @@ from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.authentication import login_identity
 from pyracast.accounts.models import Membership, Tenant
-from pyracast.forecasts.historical_upload import MAX_UPLOAD_BYTES
 from pyracast.mail import gmail
 from pyracast.method_forecasts import background_admission
+from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.orchestration import kinds
 from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.management.commands.check_delivery_health import (
@@ -304,32 +305,41 @@ def test_smoke_sign_in_uses_a_verified_email_identity(tmp_path: Path) -> None:
 
 
 @pytest.mark.django_db
-def test_smoke_approves_a_validated_synthetic_site_for_the_worker(tmp_path: Path) -> None:
+def test_smoke_approves_a_plant_and_leaves_the_worker_a_job_that_shows_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "PYRACAST_OPENMETEO_API_KEY", "test-only-WEATHER")
+    asked: list[object] = []
+    monkeypatch.setattr(
+        "pyracast.method_forecasts.stop_light.fetch_light",
+        lambda request, *_args, **_kwargs: asked.append(request),
+    )
     [probe] = [
         body
         for body in re.findall(r"<<'PY'\n(.*?)\nPY$", text(DEPLOY / "smoke.sh"), re.M | re.S)
         if "approve_region(" in body
     ]
     imports = re.findall(r"^(?:from \S+ )?import .*$", probe, re.M)
-    setup = re.search(r"^actor = .*?^job = approve_region\(.*?$", probe, re.M | re.S)
+    setup = re.search(r"^actor = .*?(?=^broker = )", probe, re.M | re.S)
     assert setup
     fixture = tmp_path / "smoke_approval.py"
     fixture.write_text("\n".join([*imports, setup[0]]), encoding="utf-8")
 
     namespace = runpy.run_path(str(fixture))
 
-    region, binding, job = namespace["region"], namespace["binding"], namespace["job"]
+    region, plant, now = namespace["region"], namespace["plant"], namespace["now"]
     region.refresh_from_db()
-    binding.refresh_from_db()
-    assert region.approved_revision == region.revision == binding.region_revision
-    assert (binding.latitude, binding.longitude, binding.timezone) == (
-        region.latitude,
-        region.longitude,
-        region.timezone,
-    )
-    assert binding.validated_at is not None
-    assert job is not None
-    assert job.binding_id == binding.pk
+    plant.refresh_from_db()
+    assert region.approved_revision == region.revision
+    assert plant.current_configuration_id is not None
+    assert plant.stop_judgement_due_at == now + timedelta(days=1)
+    assert plant.stops_unjudged_since is not None
+
+    deliver_stop_judgement(plant.pk)
+
+    plant.refresh_from_db()
+    assert plant.stops_unjudged_since is None
+    assert asked == []
 
 
 def test_release_drains_every_application_service_within_its_stop_grace_period() -> None:
@@ -698,7 +708,7 @@ def test_each_router_admits_its_largest_body_and_the_smoke_probes_one_byte_over(
             ("api", "/api/tenants/1/sites/"),
             ("api_production_import", "/api/tenants/1/regions/1/plants/1/production/imports/"),
             ("authentication", "/api/auth/browser/v1/auth/login"),
-            ("admin", "/admin/historical/"),
+            ("admin", "/admin/plants/1/"),
             ("backend", "/health/ready/"),
             ("frontend", "/app/"),
         ]
@@ -714,8 +724,8 @@ def test_each_router_admits_its_largest_body_and_the_smoke_probes_one_byte_over(
         )
     }
     assert body_limit("api_production_import") == 8 * 1024 * 1024
-    assert body_limit("admin") > MAX_UPLOAD_BYTES
-    assert body_limit("api") == body_limit("authentication") == settings.DATA_UPLOAD_MAX_MEMORY_SIZE
+    for router in ("api", "authentication", "admin"):
+        assert body_limit(router) == settings.DATA_UPLOAD_MAX_MEMORY_SIZE
     assert body_limit("backend") == body_limit("frontend") < body_limit("api")
     probed = {
         (routed_router(path), int(size))
@@ -1785,7 +1795,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "security",
             "client-rate",
             "client-in-flight",
-            "admin-body-limit",
+            "api-body-limit",
             "maintenance-api",
             "compression",
         ],

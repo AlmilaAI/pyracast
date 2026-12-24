@@ -156,7 +156,7 @@ def verified_schedule(
         latitude=latitude,
         longitude=29,
     )
-    approve_region(system.admin, region.pk, None, now, verified_market_code=False)
+    approve_region(system.admin, region.pk, now, verified_market_code=False)
     return automatic_mapping(
         system,
         Plant.objects.get(region=region),
