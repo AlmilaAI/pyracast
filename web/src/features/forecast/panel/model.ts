@@ -323,19 +323,18 @@ export function quarterHourGroups(
           );
 }
 
-export function daylightIntervals<
-    T extends { start: string; end: string; energy_mwh?: number | null },
->(rows: T[], daylight: Schemas["DaylightOutput"] | undefined): T[] {
+export function daylightIntervals<T extends { start: string; end: string }>(
+    rows: T[],
+    daylight: Schemas["DaylightOutput"] | undefined,
+): T[] {
     const windows = daylight?.windows;
     if (!windows) return rows;
-    return rows.filter(
-        (row) =>
-            row.energy_mwh ||
-            windows.some(
-                (window) =>
-                    Date.parse(row.start) < Date.parse(window.end) &&
-                    Date.parse(row.end) > Date.parse(window.start),
-            ),
+    return rows.filter((row) =>
+        windows.some(
+            (window) =>
+                Date.parse(row.start) < Date.parse(window.end) &&
+                Date.parse(row.end) > Date.parse(window.start),
+        ),
     );
 }
 

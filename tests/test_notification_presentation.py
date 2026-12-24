@@ -3,6 +3,7 @@ from base64 import b64decode
 from datetime import UTC, date, datetime, timedelta, timezone
 from html import unescape
 from io import BytesIO
+from itertools import pairwise
 from math import nextafter
 from typing import cast
 from zipfile import ZipFile
@@ -531,7 +532,7 @@ def tomorrow_file(
     *,
     zone: str = "Europe/Istanbul",
 ) -> dict[str, list[tuple[object, ...]]]:
-    """What the attached file lists of tomorrow under each heading: clock and values."""
+    """What the attached file lists of tomorrow under each heading: from, to and values."""
     source = context(normal, outage, status="estimated")
     source["timezone"] = zone
     days = cast(list[dict[str, object]], source["days"])
@@ -548,58 +549,60 @@ def tomorrow_file(
             if second is None:
                 block = first.date()
             elif block == day:
-                listed[heading].append((first.strftime("%H:%M"), *values))
+                assert isinstance(second, datetime)
+                listed[heading].append((f"{first:%H:%M}", f"{second:%H:%M}", *values))
     return listed
 
 
 @pytest.mark.parametrize(
-    ("day", "zone", "first", "last", "count"),
+    ("day", "zone", "first", "last"),
     [
-        (date(2026, 12, 25), "Europe/Istanbul", "07:00", "17:00", 11),
-        (date(2026, 6, 21), "Europe/Istanbul", "05:00", "20:00", 16),
-        (date(2026, 3, 29), "Europe/Berlin", "05:00", "18:00", 14),
-        (date(2026, 10, 25), "Europe/Berlin", "05:00", "15:00", 11),
+        (date(2026, 12, 25), "Europe/Istanbul", 7, 17),
+        (date(2026, 6, 21), "Europe/Istanbul", 5, 20),
+        (date(2026, 3, 29), "Europe/Berlin", 5, 18),
+        (date(2026, 10, 25), "Europe/Berlin", 5, 15),
     ],
     ids=["winter", "summer", "23 hours", "25 hours"],
 )
 def test_the_file_lists_only_the_daylight_hours_of_tomorrow(
-    day: date, zone: str, first: str, last: str, count: int
+    day: date, zone: str, first: int, last: int
 ) -> None:
     hours = tomorrow_file(day, solar_day(day, zone), zone=zone)["Hourly values"]
-    assert (hours[0][0], hours[-1][0], len(hours)) == (first, last, count)
-    assert {energy for _, energy in hours} == {1.5}
+    assert hours == [(f"{hour:02}:00", f"{hour + 1:02}:00", 1.5) for hour in range(first, last + 1)]
 
 
 def test_a_daylight_hour_without_a_forecast_stays_in_the_file_and_is_empty() -> None:
     day = date(2026, 12, 25)
     hours = tomorrow_file(day, solar_day(day, without_forecast=("12:00",)))["Hourly values"]
     assert len(hours) == 11
-    assert [clock for clock, energy in hours if energy is None] == ["12:00"]
+    assert [begin for begin, _, energy in hours if energy is None] == ["12:00"]
 
 
 def test_a_stopped_daylight_hour_stays_in_the_file_as_zero() -> None:
     day = date(2026, 12, 25)
     hours = tomorrow_file(day, solar_day(day), solar_day(day, energy=0))["Hourly values"]
     assert len(hours) == 11
-    assert {(stopped, without) for _, stopped, without in hours} == {(0, 1.5)}
+    assert {(stopped, without) for *_, stopped, without in hours} == {(0, 1.5)}
 
 
 def test_the_file_lists_only_the_daylight_quarters_of_a_quarter_hour_plant() -> None:
     day = date(2026, 12, 25)
     listed = tomorrow_file(day, solar_day(day, minutes=15, energy=0.25))
-    quarters = listed["15-minute values"]
-    assert (quarters[0][0], quarters[-1][0]) == ("07:45", "17:15")
-    assert {energy for _, energy in quarters} == {0.25}
+    minutes = range(7 * 60 + 45, 17 * 60 + 31, 15)
+    edges = [f"{minute // 60:02}:{minute % 60:02}" for minute in minutes]
+    assert listed["15-minute values"] == [(*pair, 0.25) for pair in pairwise(edges)]
     hours = listed["Hourly values"]
-    assert (hours[0], hours[-1]) == (("07:00", 0.25), ("17:00", 0.5))
+    assert (hours[0], hours[-1]) == (("07:00", "08:00", 0.25), ("17:00", "18:00", 0.5))
 
 
-def test_a_quarter_with_energy_beside_the_daylight_stays_in_the_file() -> None:
+def test_a_quarter_outside_the_daylight_is_not_listed_even_with_energy() -> None:
     day = date(2026, 12, 25)
     normal = solar_day(day, minutes=15, energy=0.25)
-    cast(list[dict[str, object]], normal["intervals"])[30]["energy_mwh"] = 0.01
-    quarters = tomorrow_file(day, normal)["15-minute values"]
-    assert quarters[0] == ("07:30", 0.01)
+    dark = cast(list[dict[str, object]], normal["intervals"])[30]
+    dark["energy_mwh"] = 0.01
+    listed = tomorrow_file(day, normal)
+    assert listed["15-minute values"][0] == ("07:45", "08:00", 0.25)
+    assert listed["Hourly values"][0] == ("07:00", "08:00", 0.26)
 
 
 def test_a_day_without_a_forecast_or_daylight_lists_no_zeros() -> None:

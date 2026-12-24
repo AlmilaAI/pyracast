@@ -60,7 +60,7 @@ class ReportDay:
         return tuple(
             item
             for item in self.quarter_intervals
-            if item.energy or _overlaps_daylight(item.start, item.end, self.daylight)
+            if _overlaps_daylight(item.start, item.end, self.daylight)
         )
 
 

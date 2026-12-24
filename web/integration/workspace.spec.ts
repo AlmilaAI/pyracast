@@ -178,7 +178,7 @@ test("a customer manages one plant site through the real API", async ({
                     energy_mwh: number;
                     windows: { start: string; end: string }[];
                 };
-                intervals: { start: string; end: string; energy_mwh: number }[];
+                intervals: { start: string; end: string }[];
             };
         };
         expect(forecast.result.daylight.complete).toBe(true);
@@ -202,14 +202,12 @@ test("a customer manages one plant site through the real API", async ({
             .first()
             .click();
         const rows = await downloadedRecords(await download);
-        const daylightHours = hourlyForecast.intervals.filter(
-            (row) =>
-                row.energy_mwh > 0 ||
-                hourlyDaylight.windows.some(
-                    (window) =>
-                        Date.parse(row.start) < Date.parse(window.end) &&
-                        Date.parse(row.end) > Date.parse(window.start),
-                ),
+        const daylightHours = hourlyForecast.intervals.filter((row) =>
+            hourlyDaylight.windows.some(
+                (window) =>
+                    Date.parse(row.start) < Date.parse(window.end) &&
+                    Date.parse(row.end) > Date.parse(window.start),
+            ),
         );
         expect(rows).toHaveLength(daylightHours.length);
         const positive = rows.filter(
