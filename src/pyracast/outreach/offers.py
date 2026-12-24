@@ -19,6 +19,7 @@ from pyracast.outreach.models import (
     OutreachMail,
 )
 from pyracast.outreach.offer_document import Seller
+from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.wording import name_key
 
 # The last number given by hand before the console gave them.
@@ -122,6 +123,7 @@ def refuse_second_offer(offer: Offer) -> None:
 def issue(offer: Offer, issued_on: date, seller: Seller) -> None:
     """From here on the offer binds as soon as its mail leaves."""
     offer.issued_on, offer.state = issued_on, OfferState.OPEN
+    offer.terms_version = TERMS_VERSION
     offer.seller_name, offer.seller_phone = seller.name, seller.phone
     offer.seller_registration, offer.seller_mailbox = seller.registration, seller.mailbox
     refuse_second_offer(offer)

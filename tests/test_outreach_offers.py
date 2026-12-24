@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.mail import EmailMultiAlternatives
 from django.db import IntegrityError, transaction
@@ -18,6 +19,7 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.erasure import erase_account
 from pyracast.errors import ConflictError, DomainError
 from pyracast.mail.errors import MailFailure, NotSentError
+from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import offer_operations, offer_terms, operations, queue
 from pyracast.outreach.models import (
@@ -51,6 +53,7 @@ from tests.support.offers import (
 )
 from tests.support.outreach import (
     CONNECTED,
+    MAILBOX,
     NOON,
     Mailbox,
     firm_with_team,
@@ -139,7 +142,7 @@ def test_an_offer_leaves_with_its_pdf_and_stays_as_it_was_sent(
     assert (kept.number, kept.state, kept.issued_on) == ("2026-13", "open", date(2026, 12, 24))
     assert (kept.net_price, kept.total_price) == (Decimal(84000), Decimal(100800))
     assert (kept.plant_name, kept.seller_name) == ("Örnek GES", "Deniz Örnek")
-    assert kept.terms_version == "2026-12"
+    assert kept.terms_version == "2027-01"
     assert [str(kept), str(OutreachFile.objects.get()), str(OfferCounter.objects.get())] == [
         "Offer 2026-13",
         "Pyracast-Teklif-2026-13.pdf",
@@ -171,6 +174,72 @@ def test_only_a_plant_whose_plan_we_read_is_promised_its_kgup(
     for part in (composed.text, composed.html, " ".join(first_page.split())):
         assert ("KGÜP" in part) == (licence == LicenceKind.LICENSED)
         assert (f"{PLAN_GATE_DEADLINE:%H.%M}" in part) != (licence == LicenceKind.LICENSED)
+
+
+def _included_member(_operator: User, schedule: ReminderSchedule) -> None:
+    schedule.include_workspace_members = True
+
+
+def _typed(address: str) -> Callable[[User, ReminderSchedule], None]:
+    def add(_operator: User, schedule: ReminderSchedule) -> None:
+        ReminderRecipient.objects.create(schedule=schedule, address=address, key=address)
+
+    return add
+
+
+def _switched_off(_operator: User, schedule: ReminderSchedule) -> None:
+    _typed("filer@plan.example")(_operator, schedule)
+    schedule.enabled = False
+
+
+def _only_we_are_members(_operator: User, schedule: ReminderSchedule) -> None:
+    EmailAddress.objects.update(email=f"second-{MAILBOX}")
+    User.objects.filter(membership__tenant=schedule.region.tenant).update(email=f"second-{MAILBOX}")
+    schedule.include_workspace_members = True
+
+
+@pytest.mark.parametrize(
+    ("receives", "ends"),
+    [
+        (_included_member, True),
+        (_typed("filer@plan.example"), True),
+        (_typed("deniz@operator.example"), False),
+        (_typed(f"second-{MAILBOX}"), False),
+        (_only_we_are_members, False),
+        (_switched_off, False),
+        (lambda _operator, _schedule: None, False),
+    ],
+    ids=["member", "address", "operator", "our-domain", "our-account", "off", "nobody"],
+)
+def test_silence_ends_the_forecast_emails_only_where_the_firm_gets_them(
+    operator: User,
+    firm: Firm,
+    receives: Callable[[User, ReminderSchedule], None],
+    ends: bool,
+) -> None:
+    schedule = ReminderSchedule.objects.create(
+        region=Region.objects.get(), enabled=True, effective_from=NOON
+    )
+    submission = write_offer(operator, firm)
+    receives(operator, schedule)
+    schedule.save()
+    composed = operations.offer(
+        list(operations.drafts(submission)), SenderDetails.objects.get(), NOON
+    ).composed
+    assert "Kabul gelmezse ücret doğmaz" in composed.text
+    assert ("tahmin e-postaları sona erer" in composed.text) == ends  # noqa: RUF001 -- Turkish copy.
+
+
+def test_an_older_draft_leaves_with_the_terms_of_the_day_it_is_sent(
+    operator: User, firm: Firm
+) -> None:
+    submission = write_offer(operator, firm)
+    Offer.objects.update(terms_version="2026-12")
+    (mail,) = plan(operator, submission, NOON)
+    assert Offer.objects.get().terms_version == "2027-01"
+    first_page = PdfReader(BytesIO(mail.files.get().content)).pages[0].extract_text()
+    assert "Kabul için bir e-posta yeterli" in first_page
+    assert "Örnek Mah. No: 1" in first_page
 
 
 def test_a_form_sent_twice_takes_one_number(operator: User, firm: Firm) -> None:
@@ -533,8 +602,9 @@ def test_a_reminder_goes_once_after_seven_days_into_the_same_thread(
     assert second.extra_headers["References"] == first.extra_headers["Message-ID"]
     assert second.subject == f"Re: {first.subject}"
     assert second.attachments == first.attachments
-    assert "Yıllık bedel 84.000 TL + KDV; teklif 31 Ocak 2027 günü sonuna" in str(second.body)  # noqa: RUF001 -- Turkish copy.
+    assert "Yıllık bedel 84.000 TL + KDV; teklif 31 Ocak 2027 Pazar günü sonuna" in str(second.body)  # noqa: RUF001 -- Turkish copy.
     assert "24 Aralık 2026 günü Örnek GES" in str(second.body)  # noqa: RUF001 -- Turkish copy.
+    assert f"cümleyi {MAILBOX} adresine yazmanız yeterli." in str(second.body)  # noqa: RUF001 -- Turkish copy.
     assert reminder_of(operator, offer) == reminder
     answer(operator, offer.mail, OfferAnswer.TALKING)
     assert held(reminder) == ("sent", "")

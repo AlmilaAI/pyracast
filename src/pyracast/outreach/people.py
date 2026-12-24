@@ -8,9 +8,12 @@ from django.db.models import Q, QuerySet
 from pyracast.accounts.authorization import platform_accounts
 from pyracast.accounts.event_mail import reachable_members
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.notifications.models import ReminderSchedule
+from pyracast.notifications.recipients import effective, explicit_recipients, workspaces
 from pyracast.outreach import mailbox
 from pyracast.outreach.models import Contact, ContactReason, OutreachMail
 from pyracast.outreach.refusals import refused_among
+from pyracast.regions.models import active_region
 
 SEARCH_LIMIT = 20
 
@@ -76,6 +79,27 @@ def own_address(address: str) -> bool:
     """Ours: the sending domains and every platform account, also in a firm's workspace."""
     ours = {_domain(parseaddr(settings.DEFAULT_FROM_EMAIL)[1]), _domain(mailbox.address())}
     return _domain(address) in ours or platform_accounts().filter(email__iexact=address).exists()
+
+
+def regions_mailing_their_firm(region_ids: Collection[int]) -> set[int]:
+    """Those whose forecast email is on and reaches somebody other than ourselves."""
+    schedules = ReminderSchedule.objects.filter(
+        active_region("region__"), region_id__in=region_ids, enabled=True
+    ).select_related("region")
+    typed = explicit_recipients(schedule.pk for schedule in schedules)
+    members = workspaces(schedule.region.tenant_id for schedule in schedules)
+    return {
+        schedule.region_id
+        for schedule in schedules
+        if any(
+            not own_address(address)
+            for address in effective(
+                schedule.include_workspace_members,
+                typed.get(schedule.pk, []),
+                members[schedule.region.tenant_id],
+            )
+        )
+    }
 
 
 def team(firm: Firm) -> list[Person]:
