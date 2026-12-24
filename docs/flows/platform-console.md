@@ -12,16 +12,14 @@ review plants and workspaces, change settings and read records.
   `/admin/` and `/app/` redirect to each other.
 
 ## Market collection
-- It shows official unit collections, subscribers and open incidents. Stop, Reopen and Check again
-  require fresh confirmation and log each action. Stop and Reopen need a reason and the displayed revision;
-  Stop needs zero subscribers. Rechecking a stopped unit keeps daily collection stopped; returning subscribers
-  reopen it automatically. Plant schedules show active capacity refusals.
-- It shows shared meter feeds, subscriptions, coverage gaps, scheduled checks and incidents with request outcome
-  and HTTP status. Check again queues one check per affected period,
-  unless one is pending or under an hour old.
-- Stop needs zero active subscriptions, preserves history and incidents, and leaves other feeds, plans and
-  email untouched. Reopen resumes collection. Both require the displayed version and a reason. All three need
-  recent confirmation, audit public identity and are unavailable during support visits.
+- It shows official unit collections (subscribers, open incidents) and shared meter feeds (subscriptions,
+  coverage gaps, scheduled checks, incidents with request outcome and HTTP status). Plant schedules show
+  active capacity refusals.
+- Stop, Reopen and Check again need recent confirmation, are logged under the public identity and are
+  unavailable during support visits. Stop and Reopen need a reason and the displayed version; Stop needs
+  zero active subscriptions, keeps history and incidents and leaves other feeds, plans and email untouched.
+- Rechecking a stopped unit keeps daily collection stopped; returning subscribers reopen it. Check again on
+  a feed queues one check per affected period, unless one is pending or under an hour old.
 
 ## Records and pages
 - Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (forecast
