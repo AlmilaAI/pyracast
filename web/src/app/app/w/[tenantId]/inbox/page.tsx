@@ -1,4 +1,4 @@
-import { InboxPage } from "@/features/workspace/workspace-pages";
+import { InboxPage } from "@/features/workspace/inbox-page";
 
 export default function Inbox() {
     return <InboxPage />;

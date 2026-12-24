@@ -4,7 +4,6 @@ from dataclasses import asdict
 from datetime import date, datetime
 
 from django.core.management.base import CommandError
-from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.metering.models import EpiasSnapshot, MeterEdition, MeterWithdrawal
@@ -19,7 +18,6 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
-from pyracast.plants.morning_work import morning_phase
 
 from .inputs import (
     Prepared,
@@ -28,7 +26,7 @@ from .inputs import (
     recorded_call,
     recorded_inputs_match,
 )
-from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
+from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
 
@@ -46,38 +44,6 @@ def issued_arrival_rows(
         .order_by("reference_at", "target_date", "slot_at")
         .values_list("reference_at", "target_date", "inputs__target_runs", "diagnostics__members")
     )
-
-
-def regions_with_weather_key_refusal(since: datetime) -> QuerySet[MethodIssue, int]:
-    live = MethodIssue.objects.filter(origin=MethodIssueOrigin.LIVE)
-    latest_reference = (
-        live.filter(plant_id=OuterRef("plant_id"))
-        .order_by("-reference_at")
-        .values("reference_at")[:1]
-    )
-    issue_refusals = live.filter(
-        reference_at=Subquery(latest_reference),
-        issued_at__gte=since,
-        inputs__provider_outcomes__access__in=(
-            "provider_access_denied",
-            "provider_authentication_failed",
-            "provider_quota_exceeded",
-            "stale_credential_generation",
-            "admission_paused",
-        ),
-    ).values_list("plant__region_id", flat=True)
-    jobs = MethodSlotJob.objects.filter(
-        morning_phase(), status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED)
-    )
-    latest_job = (
-        jobs.filter(plant_id=OuterRef("plant_id")).order_by("-slot_at").values("slot_at")[:1]
-    )
-    job_refusals = jobs.filter(
-        slot_at=Subquery(latest_job),
-        key_refused=True,
-        finished_at__gte=since,
-    ).values_list("plant__region_id", flat=True)
-    return issue_refusals.union(job_refusals)
 
 
 def _issue(row: MethodIssue) -> dict[str, object]:

@@ -41,8 +41,8 @@ from pyracast.platform_admin.read_models import (
 from pyracast.platform_admin.recipient_limit import crowded_plants, newly_paused
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
-    STOP_REASONS,
     collected_sources,
+    set_aside_rows,
     stopped_reason,
     weather_history_notices,
 )
@@ -210,8 +210,7 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         if item["spend"].extension_stop_reason:
             item["reason"] = stopped_reason(item["spend"].extension_stop_reason)
             item["resumes"] = item["spend"].extension_stop_reason in PASSING_STOPS
-    for row in context.get("set_aside_items", ()):
-        row["reason"] = STOP_REASONS[row["stop"]]
+    context["set_aside_rows"] = set_aside_rows(context.get("set_aside_spans", []))
     if issue in attention_conditions(now):
         count = len(points) + weather_counts({}, now).get(issue, 0)
         context["health_filter"] = presented(issue, count)
