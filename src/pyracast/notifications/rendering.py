@@ -1,6 +1,6 @@
 from base64 import b64encode
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -31,7 +31,6 @@ from pyracast.notifications.presentation import (
     figure,
     interval_value,
     present_report,
-    with_every_hour,
 )
 from pyracast.notifications.report_notes import (
     NBSP,
@@ -511,13 +510,12 @@ def render_forecast(
 ) -> dict[str, str]:
     report = present_report(report_context, prepared_at=prepared_at, stale=stale)
     rendered = _render_report_bodies(report, mail=mail, loss_prompt=loss_prompt)
-    today, tomorrow = report.days
+    tomorrow = report.days[-1]
     if figure(tomorrow).gap == "missing":
         return {"format": PreparedMessageFormat.XLSX, **rendered}
-    listed = replace(report, days=(today, with_every_hour(tomorrow, report.timezone)))
     return {
         "format": PreparedMessageFormat.XLSX,
         **rendered,
         "attachment_name": file_name(report, tomorrow.day, mail.edition),
-        "attachment_base64": b64encode(build_workbook(listed)).decode("ascii"),
+        "attachment_base64": b64encode(build_workbook(report)).decode("ascii"),
     }

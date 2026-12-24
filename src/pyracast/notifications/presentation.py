@@ -55,6 +55,14 @@ class ReportDay:
     update_as_of: datetime | None = None
     daylight: tuple[tuple[datetime, datetime], ...] = ()
 
+    @property
+    def listed_quarters(self) -> tuple[ReportInterval, ...]:
+        return tuple(
+            item
+            for item in self.quarter_intervals
+            if item.energy or _overlaps_daylight(item.start, item.end, self.daylight)
+        )
+
 
 @dataclass(frozen=True)
 class ForecastReport(MailIdentity):
@@ -268,20 +276,6 @@ def _intervals(
             )
         )
     return tuple(rows)
-
-
-def with_every_hour(day: ReportDay, timezone: str) -> ReportDay:
-    """Lists the whole local day: zero at night, no value where the forecast is missing."""
-    known = {item.start.astimezone(UTC): item for item in day.intervals}
-    begin, day_end = local_day_bounds(day.day, timezone)
-    hours: list[ReportInterval] = []
-    while begin < day_end:
-        end = begin + timedelta(hours=1)
-        night = not _overlaps_daylight(begin, end, day.daylight)
-        energy = 0.0 if night else None
-        hours.append(known.get(begin) or ReportInterval(begin, end, energy, energy, night, night))
-        begin = end
-    return replace(day, intervals=tuple(hours))
 
 
 def _day_interval(normal: dict[str, object] | None, fallback: int) -> int:
