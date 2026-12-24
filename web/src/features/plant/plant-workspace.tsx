@@ -275,6 +275,7 @@ export function PlantWorkspace({
                                     }
                                     productionFromFiles={
                                         configuration !== null &&
+                                        !currentPlant.readings_unavailable &&
                                         (configuration.measurement_basis ===
                                             "ac_generation" ||
                                             currentPlant.market_code === null)

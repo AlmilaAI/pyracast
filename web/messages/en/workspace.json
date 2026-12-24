@@ -225,6 +225,7 @@
         "eicCharacters": "Use only letters A-Z, digits or hyphens.",
         "eicMistyped": "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: {contact}",
         "eicOutsideMarket": "This code does not start with 40W. Compare it with the code in your plant's market registration.",
+        "notReadable": "Cannot be read right now",
         "notSet": "Not set",
         "invalidInverterCapacity": "Enter an inverter capacity as a number.",
         "positiveExportLimit": "Enter a number above 0.",

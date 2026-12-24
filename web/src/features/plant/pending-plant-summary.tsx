@@ -37,6 +37,7 @@ export function PendingPlantSummary({
     scope: PlantScope;
 }) {
     const t = useTranslations("PendingPlant");
+    const forecast = useTranslations("Forecast");
     const onboarding = useTranslations("PlantOnboarding");
     const config = useTranslations("PlantConfiguration");
     const plantCode = useTranslations("PlantCode");
@@ -335,6 +336,9 @@ export function PendingPlantSummary({
                     {t(canManage ? "inReview" : "inReviewReadonly")}
                     {!region.reminder && ` ${t("forecastEmailAfterApproval")}`}
                 </p>
+            )}
+            {plant.readings_unavailable && (
+                <Notice>{forecast("waitUnavailable")}</Notice>
             )}
             {reasons.length || (canManage && missingLimit) ? (
                 <Notice>

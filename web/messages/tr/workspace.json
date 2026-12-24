@@ -225,6 +225,7 @@
         "eicCharacters": "Yalnızca A-Z harfleri, rakam veya kısa çizgi kullanın.",
         "eicMistyped": "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: {contact}",
         "eicOutsideMarket": "Bu kod 40W ile başlamıyor. Santralinizin piyasa kaydındaki kodla karşılaştırın.",
+        "notReadable": "Şu an okunamıyor",
         "notSet": "Girilmedi",
         "invalidInverterCapacity": "İnverter gücünü sayı olarak girin.",
         "positiveExportLimit": "0'dan büyük bir sayı girin.",
