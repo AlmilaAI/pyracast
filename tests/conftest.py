@@ -333,6 +333,13 @@ def fresh_deferrals(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def fresh_quiet_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.method_forecasts import retrospective_throttle
+
+    monkeypatch.setattr(retrospective_throttle._Quiet, "since", None)
+
+
+@pytest.fixture(autouse=True)
 def retry_jitter(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
     def set_jitter(seconds: int) -> None:
         checked = provider_retry.checked_jitter_seconds(seconds)

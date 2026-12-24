@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -29,6 +29,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.metering import period_store
 from pyracast.metering.collection_models import CheckReason
 from pyracast.metering.jobs import (
+    ProjectionPriority,
     WithdrawalProjectionContext,
     pending_epias_ids,
     withdrawal_projection_context,
@@ -64,7 +65,7 @@ from pyracast.method_forecasts import (
 from pyracast.method_forecasts.background_admission import (
     Resource,
     background_projections_allowed,
-    place_free,
+    free_places,
 )
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import (
@@ -78,6 +79,7 @@ from pyracast.method_forecasts.models import (
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.retrospective_throttle import (
     LIVE_WORK_LOOKAHEAD,
+    READINGS_JUDGED,
     live_work_open,
 )
 from pyracast.method_forecasts.weather_extension_discovery import discover_weather_extensions
@@ -274,7 +276,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     assert len(idle_statements) <= 3
 
     with captured_statements() as flight_statements:
-        assert place_free(at, Resource.COMPUTATION)
+        assert free_places(at, Resource.COMPUTATION)
     assert len(flight_statements) <= 1
 
     # Existing-phase update uses one statement instead of update_or_create.
@@ -462,6 +464,9 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
         status=EpiasJobStatus.PENDING,
         available_at=at,
     )
+    assert live_work_open(at) is False
+    # A plan whose own day has passed waits behind past readings, so it may not hold them.
+    OfficialScheduleJob.objects.filter(pk=plan_job.pk).update(retry_until=at)
     assert live_work_open(at) is False
     OfficialScheduleJob.objects.filter(pk=plan_job.pk).update(retry_until=at + HOUR)
     assert live_work_open(at) is True
@@ -1198,7 +1203,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
         available_at=at - 2 * DAY,
         expires_at=at - MINUTE,
     )
-    assert not place_free(at, Resource.COMPUTATION)
+    assert not free_places(at, Resource.COMPUTATION)
     facts = PlantMethodFacts.objects.create(
         plant=plant,
         revision=1,
@@ -1487,6 +1492,103 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         ]
         == 1
     )
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    at = QUIET_AT
+    system, plant = make_plant(monkeypatch)
+    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
+    assert plant.current_configuration is not None
+    eic = "40X000000000001R"
+    identity = {"id": 701, "eic": eic}
+    collection = MeterCollection.objects.create(
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        eic=eic,
+        provider_plant_id=701,
+        opened_at=at - 500 * DAY,
+    )
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=701,
+        eic=eic,
+        name="Site",
+        connected_by=system.admin,
+    )
+    first_day = at.date() - 500 * DAY
+    subscription = MeterSubscription.objects.create(
+        connection=connection,
+        collection=collection,
+        meter_period_start=connection.revision,
+        source_kind=collection.source_kind,
+        plant=plant,
+        entry_market_day=first_day,
+        entry_floor_day=first_day,
+        entered_at=at - 500 * DAY,
+        active=True,
+    )
+    waiting = []
+    for age in range(2, 402):
+        day = at.date() - age * DAY
+        period, _, receipt, _ = _seed_edition_with_receipt(collection, day, acquired_at=at - HOUR)
+        MeterPeriod.objects.filter(pk=period.pk).update(latest_receipt=receipt)
+        waiting.append(
+            EpiasCollectionJob(
+                plant=plant,
+                connection=connection,
+                subscription=subscription,
+                configuration=plant.current_configuration,
+                connection_revision=connection.revision,
+                source_kind=collection.source_kind,
+                target_date=day,
+                scheduled_for=at,
+                available_at=at,
+                receipt=receipt,
+                provider_plant=identity,
+            )
+        )
+
+    def statements() -> int:
+        with captured_statements() as asked:
+            assert not live_work_open(at)
+        return len(asked)
+
+    EpiasCollectionJob.objects.bulk_create(waiting[:1])
+    alone = statements()
+    EpiasCollectionJob.objects.bulk_create(waiting[1:])
+    assert statements() == alone
+
+    # Readings of days already known may be corrections; only the newest of them are judged.
+    EpiasSnapshot.objects.bulk_create(
+        EpiasSnapshot(
+            job=job,
+            attempt=1,
+            connection=connection,
+            configuration=plant.current_configuration,
+            target_date=job.target_date,
+            source_kind=job.source_kind,
+            provider_plant=identity,
+            collected_at=at,
+            available_at=at,
+            raw_payload={},
+            readings=[],
+            content_sha256="0" * 64,
+            complete=True,
+        )
+        for job in waiting
+    )
+    judged: list[date] = []
+
+    def classify(
+        jobs: Sequence[EpiasCollectionJob], _now: datetime
+    ) -> dict[int, ProjectionPriority]:
+        judged.extend(job.target_date for job in jobs)
+        return {job.pk: ProjectionPriority(foreground=False, deadline=None) for job in jobs}
+
+    assert not live_work_open(at, classify=classify)
+    assert judged == [job.target_date for job in waiting[:READINGS_JUDGED]]
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

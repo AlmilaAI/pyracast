@@ -38,7 +38,7 @@ from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import in_update_window
 
-from .retrospective_throttle import live_priority
+from .retrospective_throttle import live_priority_beside_requests
 from .weather_extension_budget import history_remaining_room, ordinary_commitments
 from .weather_extension_planning import archive_floors, extension_purchase
 from .weather_feed_planning import opportunity, pending_purchase
@@ -132,6 +132,9 @@ def reserve_weather_call(
     extension: bool = False,
     within_actor_time: Callable[[], bool] = lambda: True,
 ) -> ReservedCall | BusyItem | ReservationDecision:
+    # Asked before the weather account is locked, so other points do not wait for the answer.
+    if live_priority_beside_requests(now()):
+        return ReservationDecision.PAUSE
     for _ in range(3):
         try:
             with transaction.atomic(durable=True):
@@ -202,8 +205,8 @@ def _reserve(
     settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
     sampled = now()
     state = spend if extension else None
-    if _request_closed(feed, sampled, within_actor_time, state) or live_priority(
-        sampled, market=False
+    if _request_closed(feed, sampled, within_actor_time, state) or live_priority_beside_requests(
+        sampled
     ):
         return ReservationDecision.PAUSE
     floors = archive_floors(feed.mode, lock=True) if extension else {}
@@ -223,7 +226,7 @@ def _reserve(
         limit := _extension_limit(feed, spend, repair, service, settings, now(), purchase.bucket)
     ):
         return limit
-    if live_priority(now(), market=False):
+    if live_priority_beside_requests(now()):
         return ReservationDecision.PAUSE
     sampled = now()
     if _request_closed(feed, sampled, within_actor_time, state):
@@ -348,7 +351,7 @@ def arm_history(
                         and not _request_closed(feed, now(), within_actor_time, spend)
                     )
                 )
-                and not live_priority(now(), market=False)
+                and not live_priority_beside_requests(now())
             )
         sampled = now()
         allowed = bool(
@@ -384,7 +387,7 @@ def arm_history(
                 and request_fits_lease(feed.lease_expires_at, final)
                 and within_actor_time()
                 and not in_update_window(final)
-                and not live_priority(final, market=False)
+                and not live_priority_beside_requests(final)
             ),
         ):
             return

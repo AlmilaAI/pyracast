@@ -47,6 +47,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts import retrospective, weather_feed_planning
+from pyracast.method_forecasts.retrospective_throttle import QUIET_KEPT
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.method_forecasts.weather_history_spending import allowance_used
@@ -1547,14 +1548,19 @@ def test_history_yields_when_a_morning_becomes_due_during_http(
     plant = _annual_plant(weather)
     load = new_load(weather, plant)
 
+    sent: list[datetime] = []
+
     def release_live_work(request: httpx.Request) -> httpx.Response:
-        committed_elsewhere(lambda: pending_slot(plant, weather.clock.now))
+        if not sent:
+            committed_elsewhere(lambda: pending_slot(plant, weather.clock.now))
+        sent.append(weather.clock.now)
         return weather_answer(request)
 
     weather.answer = release_live_work
     weather.slice(load.pk)
     load.refresh_from_db()
-    assert (load.status, load.failures, charged(load), len(weather.requests)) == ("active", 0, 1, 1)
+    assert (load.status, load.failures, charged(load)) == ("active", 0, len(sent))
+    assert sent[-1] - sent[0] < QUIET_KEPT
 
 
 def _observe_missing_run(
@@ -2956,15 +2962,19 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     elif change == "recheck-not-due":
         _observe_missing_run(plant, WeatherKey(item.model, item.window.start), AS_OF - DAY)
 
+    moment = AS_OF
+
     def reserve() -> ReservationDecision | ReservedCall | BusyItem:
-        return reserve_weather_call(load_id, token, item, now=lambda: AS_OF)
+        return reserve_weather_call(load_id, token, item, now=lambda: moment)
 
     def open_a_morning_while_count_is_locked(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
     ) -> Any:
+        nonlocal moment
         result = execute(sql, params, many, context)
         if "hosted_weather_weatherservice" in sql and "FOR UPDATE" in sql:
             committed_elsewhere(lambda: pending_slot(plant, AS_OF))
+            moment = AS_OF + QUIET_KEPT
         return result
 
     if change == "concurrent-delete":

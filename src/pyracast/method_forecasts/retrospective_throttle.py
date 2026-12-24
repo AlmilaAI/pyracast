@@ -1,10 +1,12 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from django.db.models import Exists, F, Q, QuerySet, Value
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Value
+from django.db.models.functions import Coalesce
 
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import holding
+from pyracast.epias import TIMEZONE
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
 from pyracast.metering import period_store
@@ -21,6 +23,7 @@ from pyracast.metering.market_priority import (
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
+    EpiasSnapshot,
     MarketAccount,
     MeterRequirement,
     OfficialRequest,
@@ -41,6 +44,9 @@ LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
 _LIVE_HIT = 1
 _PROJECTION_HIT = 2
 _MARKET_HIT = 3
+# Judging one reading loads its values, so a question judges the newest and leaves a backlog.
+READINGS_JUDGED = 20
+QUIET_KEPT = timedelta(seconds=5)
 
 
 def _probe(rows: QuerySet[Any], tag: int = _LIVE_HIT) -> QuerySet[Any, Any]:
@@ -59,6 +65,17 @@ def _projection_candidates(now: datetime, lookahead: datetime) -> QuerySet[Epias
     )
 
 
+def _possibly_urgent(now: datetime) -> Q:
+    """Yesterday's readings and corrections of a day already known; a first reading of an older
+    day is never urgent (projection_priority.py)."""
+    yesterday = now.astimezone(TIMEZONE).date() - timedelta(days=1)
+    known = EpiasSnapshot.objects.filter(
+        configuration__plant_id=OuterRef("plant_id"),
+        target_date__range=(OuterRef("target_date"), OuterRef("last_day")),
+    )
+    return Q(target_date__lte=yesterday, last_day__gte=yesterday) | Q(Exists(known))
+
+
 def _foreground_projection_open(
     base: QuerySet[EpiasCollectionJob],
     now: datetime,
@@ -67,13 +84,16 @@ def _foreground_projection_open(
     classify: ProjectionClassifier,
 ) -> bool:
     candidates = list(
-        base.filter(current_projection_filter(now, context=withdrawal_context)).select_related(
+        base.alias(last_day=Coalesce("period_end_day", "target_date"))
+        .filter(_possibly_urgent(now), current_projection_filter(now, context=withdrawal_context))
+        .select_related(
             "subscription__collection",
             "connection",
             "configuration",
             "plant__region",
             "requirement",
         )
+        .order_by("-target_date", "pk")[:READINGS_JUDGED]
     )
     if not candidates:
         return False
@@ -146,7 +166,7 @@ def live_work_open(
         _probe(actionable_discovery_jobs(now).filter(not_paused), _MARKET_HIT),
         _probe(
             actionable_official_collection_jobs(now).filter(
-                Q(retry_until__isnull=False) | Q(recheck_requested_at__isnull=False), not_paused
+                Q(retry_until__gt=now) | Q(recheck_requested_at__isnull=False), not_paused
             ),
             _MARKET_HIT,
         ),
@@ -164,3 +184,20 @@ def live_work_open(
 
 def live_priority(now: datetime, *, market: bool = True) -> bool:
     return in_update_window(now) or live_work_open(now, market=market)
+
+
+class _Quiet:
+    """When this process last found no live work. A yes is never kept."""
+
+    since: datetime | None = None
+
+
+def live_priority_beside_requests(now: datetime) -> bool:
+    """`live_priority` without the market, for the questions around each weather request: a no
+    stands for `QUIET_KEPT`, a morning window always counts."""
+    if in_update_window(now):
+        return True
+    if _Quiet.since is not None and _Quiet.since <= now < _Quiet.since + QUIET_KEPT:
+        return False
+    _Quiet.since = None if (live := live_work_open(now, market=False)) else now
+    return live
