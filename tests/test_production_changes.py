@@ -14,7 +14,7 @@ from django.db import IntegrityError, close_old_connections, connection, transac
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.change_requests.operations import submit_production, withdraw_request
 from pyracast.epias import EpiasPlant
@@ -29,13 +29,10 @@ from pyracast.metering.models import (
     EpiasSourceKind,
 )
 from pyracast.plants import production as production_module
-from pyracast.plants.activation import activate_calibration
 from pyracast.plants.measurements import (
     MeasurementSelection,
     ProductionMeasurements,
     RevertPreviewIndex,
-    latest_measurement_day,
-    production_identity_current,
     select_measurements,
     select_plant_meter,
     select_production_measurements,
@@ -60,7 +57,7 @@ from pyracast.plants.production_changes import (
 from tests.support.change_request_boundaries import make_request_case, review_fingerprint
 from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.meter_periods import (
     OTHER_CODE,
     Meter,
@@ -69,11 +66,11 @@ from tests.support.meter_periods import (
     release,
 )
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
-from tests.support.plant_operations import make_plant, make_provider_plant, ready_run, saved_actuals
+from tests.support.plant_operations import make_plant, make_provider_plant, saved_actuals
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations, import_file
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
-from tests.support.settlement_calibration import settlement
+from tests.support.settlement_snapshots import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -172,8 +169,6 @@ def test_as_of_correction_and_revert_preserve_old_measurements(
     assert select_measurements(config, start, end, NOW)[0][0].energy_mwh == 2
     assert select_measurements(config, start, end, NOW + timedelta(minutes=1))[0][0].energy_mwh == 3
     assert select_measurements(config, start, end, NOW + timedelta(minutes=2))[0] == []
-    newest = ProductionObservation.objects.latest("pk").pk
-    assert latest_measurement_day(config, end, NOW + timedelta(minutes=2), newest) is None
 
 
 def _production_api(system: System, plant: Plant) -> tuple[Client, str]:
@@ -909,19 +904,8 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     plant.refresh_from_db()
     cfg1 = _current_cfg(plant)
     saved_actuals(system, DAY)
-    rt_snap = _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.REALTIME_GENERATION)
+    _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.REALTIME_GENERATION)
     settled = _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.SETTLEMENT_INJECTION, minute=2)
-    cal_run = ready_run(system, plant)
-    cal_run.production_snapshot_ids = [rt_snap.pk]
-    cal_run.save(update_fields=("production_snapshot_ids",))
-    activate_calibration(
-        Platform(system.admin),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        calibration_id=cal_run.pk,
-    )
-    assert production_identity_current(cal_run)
 
     release(monkeypatch, plant, system.admin, NOW)
     other_sys, other_plant = make_provider_plant(monkeypatch, label="p21-other")
@@ -934,7 +918,6 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     assert [row.snapshot for row in kept] == [settled] * 24
     history = production_history(plant, start_date=DAY, end_date=DAY)
     assert history["intervals"][10]["effective"]["energy_mwh"] == 26
-    assert production_identity_current(cal_run)
 
     attach(monkeypatch, plant, system.admin, NOW, Meter(code=OTHER_CODE))
     connect(plant, system.admin, client=client)
@@ -942,7 +925,6 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     assert select_plant_meter(plant, start, end, NOW)[0] == []
     hist_after = production_history(plant, start_date=DAY, end_date=DAY)
     assert hist_after["intervals"][10]["effective"] is None
-    assert not production_identity_current(cal_run)
 
     # Run-0 entry stays after first connect, cannot be edited via expected_revision_id,
     # and a new run-1 entry overrides it cleanly across Production, Comparison and morning reader.
@@ -1156,9 +1138,6 @@ def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_en
         source="operator",
         recorded_by=system.member,
     )
-    day_end = local_day_bounds(other_day + timedelta(days=1), system.region.timezone)[0]
-    watermark_before = ProductionObservation.objects.latest("pk").pk
-    assert latest_measurement_day(cfg, day_end, NOW, watermark_before) == other_day
     rev_id = write(system, plant, [edit(other_slot, 5.0)])["ids"][0]
     write(
         system,
@@ -1172,8 +1151,6 @@ def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_en
             )
         ],
     )
-    watermark_after = ProductionObservation.objects.latest("pk").pk
-    assert latest_measurement_day(cfg, day_end, NOW, watermark_after) == other_day
 
 
 def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage(

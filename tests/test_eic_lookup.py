@@ -69,21 +69,16 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.approval import decide_review, resubmit_region
-from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationRun,
     ForecastIssuance,
     Plant,
     PlantEvent,
-    ProductionObservation,
 )
-from pyracast.plants.operations import create_plant
-from pyracast.plants.parameters import PlantParameters, declaration
-from pyracast.plants.preparation import prepare_calibration
+from pyracast.plants.parameters import declaration
 from pyracast.trash import restore_region, trash_region
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
-from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import (
     FirstRead,
     behind_open_transaction,
@@ -91,7 +86,6 @@ from tests.support.concurrency import (
     delivered_again_while_first_reads,
     paused_in,
 )
-from tests.support.domain import make_system, with_provider_site
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import (
     cleanup_discovered_schedules,
@@ -100,8 +94,7 @@ from tests.support.job_states import (
 )
 from tests.support.market_prices import leave_out_prices
 from tests.support.official_schedule import stored_snapshot
-from tests.support.plant_training import actual_snapshot_for
-from tests.support.settlement_calibration import settlement
+from tests.support.settlement_snapshots import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1016,65 +1009,6 @@ def test_two_simultaneous_claims_of_a_reserved_lookup_admit_one(
     )
     assert DirectoryRefresh.objects.get().attempts == 1
     assert directories.calls == []
-
-
-@pytest.mark.parametrize("source", ["meter", "import"])
-def test_automatic_calibration_has_no_requester_even_with_human_recorded_readings(
-    monkeypatch: pytest.MonkeyPatch, source: str
-) -> None:
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = with_provider_site(make_system(approved=True))
-    first = date(2026, 11, 1)
-    last = date(2026, 11, 7)
-    plant = create_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(name="Bound plant", production_start=first),
-        Values(100, 130, first),
-    )
-    configuration = plant.current_configuration
-    assert configuration is not None
-    assert configuration.binding_id == system.binding.pk
-    measurements: set[int] = set()
-    automatic: CalibrationRun | None
-    if source == "import":
-        add_days(system, plant, 1, 7)
-        assert ProductionObservation.objects.filter(plant=plant).exists()
-        automatic = CalibrationRun.objects.get(plant=plant)
-    else:
-        linked = legacy_connection(plant, system.admin)
-        for offset in range(7):
-            day = first + timedelta(days=offset)
-            actual_snapshot_for(system, day)
-            reading = settlement(
-                linked, configuration, day, identity={"id": SETTLEMENT.id, "eic": EIC}
-            )
-            measurements.add(reading.pk)
-        assert not ProductionObservation.objects.filter(plant=plant).exists()
-        automatic = prepare_calibration(plant.pk)
-
-    assert automatic is not None
-    assert automatic.requested_by_id is None
-    assert automatic.binding_id == system.binding.pk
-    assert (automatic.window_start, automatic.window_end) == (first, last)
-    assert set(automatic.production_snapshot_ids) == measurements
-    scheduled = PlantEvent.objects.get(plant=plant, action="calibration_scheduled")
-    assert scheduled.actor_id is None
-
-    CalibrationRun.objects.filter(pk=automatic.pk).update(status="superseded", completed_at=NOW)
-    call_command(
-        "calibrate_plant",
-        username=system.admin.username,
-        plant_id=plant.pk,
-        configuration_id=configuration.pk,
-        start_date=first.isoformat(),
-        end_date=last.isoformat(),
-        stdout=StringIO(),
-    )
-    manual = CalibrationRun.objects.exclude(pk=automatic.pk).get(plant=plant)
-    requested = PlantEvent.objects.get(plant=plant, action="calibration_requested")
-    assert (manual.requested_by_id, requested.actor_id) == (system.admin.pk, system.admin.pk)
 
 
 def test_the_first_activation_holds_the_code_without_changing_another_match(

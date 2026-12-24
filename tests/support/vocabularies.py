@@ -162,7 +162,7 @@ from tests.support.change_request_boundaries import (
 )
 from tests.support.domain import NOW, make_system, plant_today, provider_key, with_provider_site
 from tests.support.epias_api import archive_source
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.metering import connected
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll
 from tests.support.notifications import chosen, configured, member_set, ready

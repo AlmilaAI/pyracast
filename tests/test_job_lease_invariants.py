@@ -19,9 +19,6 @@ from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.models import DirectoryRefresh, EpiasCollectionJob
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.plants import training
-from pyracast.plants.models import CalibrationRun
-from pyracast.plants.training import pending_calibration_ids, run_calibration
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
@@ -32,7 +29,7 @@ from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import connected, day_data, disconnect, foreground_jobs_ready_at
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
-from tests.support.plant_operations import make_provider_plant, request_run
+from tests.support.plant_operations import make_provider_plant, stored_calibration
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -82,7 +79,9 @@ def _public_check(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return request_run(*make_provider_plant(monkeypatch))
+    return stored_calibration(
+        *make_provider_plant(monkeypatch), status="pending", completed_at=None
+    )
 
 
 def _delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -258,30 +257,6 @@ def test_metering_lease_writers_keep_the_lease_with_the_running_status(
     disconnect(plant, system.admin)
     fourth.refresh_from_db()
     assert fourth.status == "superseded"
-    assert lease_violations() == CLEAN
-
-
-def test_calibration_lease_writers_keep_the_lease_with_the_running_status(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = request_run(system, plant)
-    lease = training._claim(run.pk, NOW)
-    assert lease is not None
-    assert lease_violations() == CLEAN
-    assert pending_calibration_ids(EXPIRED) == [run.pk]
-    training._fail(lease, NOW)
-    assert lease_violations() == CLEAN
-    assert run_calibration(run.pk, NOW)
-    run.refresh_from_db()
-    assert run.status == "insufficient"
-    assert lease_violations() == CLEAN
-
-    pending = CalibrationRun.objects.get(pk=request_run(system, plant).pk)
-    assert training._claim(pending.pk, NOW) is not None
-    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-    pending.refresh_from_db()
-    assert pending.status == "superseded"
     assert lease_violations() == CLEAN
 
 

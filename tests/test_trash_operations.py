@@ -59,8 +59,8 @@ from tests.support.notifications import chosen
 from tests.support.plant_operations import (
     make_plant,
     make_provider_plant,
-    request_run,
     snapshot_for,
+    stored_calibration,
 )
 from tests.support.trash_operations import (
     provider_sibling,
@@ -133,7 +133,7 @@ def linked_records(
     source.job.status = "succeeded"
     source.job.save()
     ForecastResult.objects.create(snapshot=source, payload={"complete": True}, published_at=NOW)
-    run = request_run(system, plant)
+    run = stored_calibration(system, plant)
     CalibrationActivation.objects.create(
         plant=plant, configuration=configuration, calibration=run, actor=system.member
     )
@@ -185,10 +185,6 @@ def test_region_trash_preserves_history_and_invalidates_pending_work(
 ) -> None:
     system, plant = make_provider_plant(monkeypatch)
     source, schedule = linked_records(system, plant)
-    run = CalibrationRun.objects.get()
-    CalibrationRun.objects.filter(pk=run.pk).update(
-        status="running", lease_token=uuid.uuid4(), lease_expires_at=NOW + timedelta(minutes=5)
-    )
     CollectionJob.objects.exclude(pk=source.job_id).update(
         status="running", lease_token=uuid.uuid4(), lease_expires_at=NOW + timedelta(minutes=5)
     )
@@ -203,11 +199,6 @@ def test_region_trash_preserves_history_and_invalidates_pending_work(
     assert stale.status == "stale"
     assert stale.lease_token is None
     assert stale.lease_expires_at is None
-    run.refresh_from_db()
-    assert run.status == "superseded"
-    assert run.lease_token is None
-    assert run.lease_expires_at is None
-    assert run.completed_at == NOW
     states = list(NotificationDelivery.objects.order_by("scheduled_for"))
     assert [row.status for row in states] == [
         "cancelled",
@@ -240,7 +231,6 @@ def test_restore_is_idempotent_and_restarts_future_schedules(
     assert region.deleted_at is None
     schedule.refresh_from_db()
     assert schedule.effective_from == restored_at
-    assert CalibrationRun.objects.get().status == "superseded"
     assert restore_region(*args).deleted_at is None
     assert AuditEvent.objects.filter(region=region, action="region_restored").count() == 1
 

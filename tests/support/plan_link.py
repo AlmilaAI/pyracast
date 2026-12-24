@@ -46,7 +46,7 @@ from tests.support.market_prices import leave_out_prices
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.notification_groups import second_workspace
 from tests.support.series_reads import ROWS
-from tests.support.settlement_calibration import settlement
+from tests.support.settlement_snapshots import settlement
 
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")
 PLANT_CODE = "40W000000000788C"

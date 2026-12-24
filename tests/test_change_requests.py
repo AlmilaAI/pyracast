@@ -30,7 +30,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import Add, Correct, capacity_rows
-from pyracast.plants.measurements import select_measurements, selection_fingerprint
+from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import ProductionObservation
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -352,14 +352,13 @@ def test_non_finite_incident_values_do_not_create_requests(
     assert not ChangeRequest.objects.exists()
 
 
-def test_pending_changes_do_not_enter_measurements_or_selection_fingerprint(
+def test_pending_changes_do_not_enter_measurements(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = make_request_case(monkeypatch)
     configuration = case.plant.current_configuration
     assert configuration is not None
     before = select_measurements(configuration, NOW - timedelta(days=1), NOW, NOW)[0]
-    fingerprint = selection_fingerprint(configuration, before, NOW)
     production_request(case)
     submit_incident(
         *case.scope(case.proposer),
@@ -369,7 +368,6 @@ def test_pending_changes_do_not_enter_measurements_or_selection_fingerprint(
     )
     after = select_measurements(configuration, NOW - timedelta(days=1), NOW, NOW)[0]
     assert before == after
-    assert selection_fingerprint(configuration, after, NOW) == fingerprint
     assert not PlantIncident.objects.exists()
     assert not IncidentRevision.objects.exists()
 
@@ -637,9 +635,7 @@ def test_calculation_modules_do_not_import_requests() -> None:
     root = Path(__file__).resolve().parents[1] / "src" / "pyracast"
     for relative in (
         "plants/measurements.py",
-        "plants/calibration_data.py",
         "plants/history.py",
-        "plants/forecast_archive.py",
         "notifications/report_data.py",
     ):
         tree = ast.parse((root / relative).read_text(encoding="utf-8"))
@@ -1022,7 +1018,7 @@ def test_member_proposals_enforce_plant_step_exempt_untouched_energy_and_survive
     from pyracast.plants.production_import_jobs import review_action, upload
     from pyracast.plants.production_import_runtime import deliver_production_import
     from tests.support.metering import connect
-    from tests.support.settlement_calibration import settlement
+    from tests.support.settlement_snapshots import settlement
 
     def post_proposal(
         case: RequestCase,

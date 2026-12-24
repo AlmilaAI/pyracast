@@ -9,8 +9,7 @@ from django.db import transaction
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member, Platform
-from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
+from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.operations import create_incident, record_open_loss_answer
@@ -26,13 +25,10 @@ from pyracast.plants.capacity import (
 from pyracast.plants.models import (
     CalibrationRun,
     CapacityOrigin,
+    ForecastIssuance,
     Plant,
 )
-from pyracast.plants.numerics import POLICY_VERSION
-from pyracast.plants.operations import (
-    create_plant,
-    request_calibration,
-)
+from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import plant_today
 from tests.support.domain import (
@@ -179,29 +175,22 @@ def snapshot_for(
 def publish_snapshot(
     snapshot: ForecastSnapshot, *, published_at: datetime | None = None
 ) -> ForecastSnapshot:
+    """A finished collection with the provider forecast an earlier release archived for it."""
     from pyracast.calculation import calculate
     from pyracast.forecasts.projections import prepare_daily_payloads
     from pyracast.forecasts.sources import snapshot_data
-    from pyracast.plants.forecast_archive import (
-        prepare_forecast_issuances,
-        save_forecast_issuances,
-    )
 
     snapshot.coverage_start = datetime.fromisoformat(snapshot.normalized_intervals[0]["start"])
     snapshot.coverage_end = datetime.fromisoformat(snapshot.normalized_intervals[-1]["end"])
     published_at = published_at or snapshot.collected_at
     snapshot.available_at = published_at
     stored_again(snapshot)
-    prepared = prepare_forecast_issuances(snapshot)
     data = snapshot_data(snapshot)
     payload = calculate(snapshot.binding, snapshot.job.target_date, data)
     daily_payloads = prepare_daily_payloads(
         snapshot.binding, snapshot.job.target_date, data, calculate, payload
     )
     with transaction.atomic():
-        plant = (
-            Plant.objects.select_for_update().filter(region_id=snapshot.binding.region_id).first()
-        )
         snapshot.job.status = "succeeded"
         snapshot.job.save(update_fields=["status"])
         ForecastResult.objects.create(
@@ -210,20 +199,63 @@ def publish_snapshot(
             daily_payloads=daily_payloads,
             published_at=published_at,
         )
-        save_forecast_issuances(prepared, snapshot, published_at, plant=plant)
+        if snapshot.source_kind == "forecast":
+            _archive_forecast(snapshot, published_at)
     return snapshot
 
 
-def request_run(system: System, plant: Plant) -> CalibrationRun:
-    assert plant.current_configuration_id is not None
-    return request_calibration(
-        Platform(system.admin),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
+def _archive_forecast(snapshot: ForecastSnapshot, published_at: datetime) -> None:
+    plant = Plant.objects.filter(region_id=snapshot.binding.region_id).first()
+    if plant is None or plant.current_configuration_id is None:
+        return
+    capacity = latest_capacity(plant.pk)
+    assert capacity is not None
+    dc_capacity_mw = capacity_rows(capacity)[-1].dc_capacity_mw
+    intervals = [
+        {"mean_power_mw": power, "energy_mwh": power / 2}
+        | {key: row[key] for key in ("start", "end")}
+        for row in snapshot.normalized_intervals
+        for power in (row["power_kw"] * dc_capacity_mw,)
+    ]
+    energy_mwh = sum(row["energy_mwh"] for row in intervals)
+    ForecastIssuance.objects.create(
+        plant=plant,
         configuration_id=plant.current_configuration_id,
-        start_date=date(2026, 11, 2),
-        end_date=date(2026, 11, 8),
+        snapshot=snapshot,
+        target_date=snapshot.job.target_date,
+        published_at=published_at,
+        cutoff_at=published_at + timedelta(days=2),
+        model_version="provider-1",
+        factor=1,
+        payloads={
+            "60": {
+                "energy_mwh": energy_mwh,
+                "daylight": {"energy_mwh": energy_mwh},
+                "intervals": intervals,
+            }
+        },
+        outage_scenarios={"60": None},
+    )
+
+
+def stored_calibration(system: ProviderSystem, plant: Plant, **values: Any) -> CalibrationRun:
+    """A run an earlier release stored; nothing in the product starts or reads one."""
+    assert plant.current_configuration_id is not None
+    return CalibrationRun.objects.create(
+        **{
+            "plant": plant,
+            "configuration_id": plant.current_configuration_id,
+            "binding": system.binding,
+            "requested_by": system.member,
+            "window_start": date(2026, 11, 2),
+            "window_end": date(2026, 11, 8),
+            "cutoff_at": NOW,
+            "completed_at": NOW,
+            "status": "ready",
+            "assessment": "provisional",
+            "factor": 0.5,
+        }
+        | values
     )
 
 
@@ -236,23 +268,6 @@ def saved_actuals(system: ProviderSystem, day: date) -> ForecastSnapshot:
     source.job.endpoint, source.job.status = "estimated_actuals", "succeeded"
     source.job.save()
     return source
-
-
-def ready_run(system: System, plant: Plant) -> CalibrationRun:
-    run = request_run(system, plant)
-    run.status, run.factor, run.assessment, run.completed_at = "ready", 0.5, "provisional", NOW
-    run.result = {
-        "policy_version": POLICY_VERSION,
-        "holdout_days": 2,
-        "baseline": {"daily_mae_mwh": 2},
-        "candidate": {"daily_mae_mwh": 1},
-    }
-    run.dataset_manifest = {
-        "selection_policy": HISTORY_SELECTION_POLICY,
-        "source_kind": "estimated_actuals",
-    }
-    run.save()
-    return run
 
 
 def set_plant_mounting(plant: Plant, mounting_type: str) -> None:

@@ -47,8 +47,6 @@ TURKISH = {
     "Outage detection": "Kesinti tespiti",
     "Plant preparation": "Santral haz\u0131rl\u0131ğ\u0131",
     "Background work": "Arka plan işleri",
-    "Calibration runs": "Kalibrasyon çal\u0131şmalar\u0131",
-    "Failed calibrations": "Başar\u0131s\u0131z kalibrasyonlar",
     "Workers": "Arka plan işleri",
     "Queues": "Kuyruklar",
     "Dead letters": "Teslim edilemeyen mesajlar",
@@ -138,36 +136,6 @@ def failed_calibration(system: ProviderSystem, plant: Plant) -> CalibrationRun:
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_operations_lists_calibrations_behind_their_health_check(
-    monkeypatch: pytest.MonkeyPatch, language: str
-) -> None:
-    system, plant = make_provider_plant(monkeypatch, mounting_type="tracking")
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    broker(monkeypatch, reachable=False)
-    recent_forecast(system)
-    dispatched()
-    run = failed_calibration(system, plant)
-    client = console(language)
-
-    overview = client.get("/admin/")
-    checks = {check.key: check for check in overview.context["health_summary"].checks}
-    assert set(checks) == {"broker", "failed_calibrations", "plants_not_forecast_yet"}
-    assert checks["failed_calibrations"].action_url == (
-        "/admin/operations/?issue=failed_calibrations#calibrations-title"
-    )
-    assert text(language, "Failed calibrations") in overview.content.decode()
-
-    page = client.get(checks["failed_calibrations"].action_url)
-    assert page.context["health_filter"].key == "failed_calibrations"
-    assert [row["id"] for row in page.context["calibrations"]] == [run.pk]
-    assert page.context["show_collections"] is False
-    content = page.content.decode()
-    assert text(language, "Calibration runs") in content
-    assert 'id="calibrations-title"' in content
-    assert plant.name in content
-
-
-@pytest.mark.parametrize("language", ["en", "tr"])
 def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
@@ -199,7 +167,6 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
         for queue in page.context["broker"].queues
     ] == [
         ("default", 7, 1, 3),
-        ("calibration", 0, 0, 0),
         ("notifications", 0, 0, 0),
         ("epias", 0, 0, 0),
         ("method", 0, 0, 0),
@@ -255,7 +222,6 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
         for queue in page.context["broker"].queues
     ] == [
         ("default", 1, 0, False),
-        ("calibration", 0, 0, False),
         ("notifications", 0, 0, False),
         ("epias", 0, 0, False),
         ("method", 0, 0, False),
@@ -495,28 +461,12 @@ def old_metering(_system: System, _plant: Plant, old: datetime) -> list[int]:
     return jobs
 
 
-def old_calibrations(system: ProviderSystem, plant: Plant, old: datetime) -> list[int]:
-    waiting = CalibrationRun.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=old,
-    )
-    runs = [waiting.pk, failed_calibration(system, plant).pk]
-    CalibrationRun.objects.filter(pk__in=runs).update(created_at=old)
-    return runs
-
-
 @pytest.mark.parametrize(
     ("scope", "rows"),
     [
         ("collections", old_collections),
         ("deliveries", old_deliveries),
         ("metering", old_metering),
-        ("calibrations", old_calibrations),
     ],
 )
 def test_open_work_older_than_a_day_stays_listed_until_it_ends(
@@ -559,12 +509,11 @@ def test_a_filtered_operations_page_reads_only_the_list_it_shows(
 
     paged.clear()
     client.get("/admin/operations/")
-    assert len(paged) == 7
+    assert len(paged) == 6
     assert set(paged) == {
         CollectionJob,
         NotificationDelivery,
         EpiasCollectionJob,
-        CalibrationRun,
         ProductionImportJob,
         OfficialIncident,
         OfficialResource,

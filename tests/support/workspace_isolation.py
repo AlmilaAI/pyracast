@@ -2697,7 +2697,6 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     for module in (
         "epias",
         "notifications.runtime",
-        "plants.runtime",
         "forecasts.runtime",
         "provider_retry",
     ):

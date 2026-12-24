@@ -40,7 +40,7 @@ from pyracast.plants.models import (
 from pyracast.plants.performance import plant_production_comparison
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.job_states import fail_meter_requirements, seed_completed_meter_history
 from tests.support.meter_periods import Meter
 from tests.support.metering import PROVIDER_PLANT, connect, run_admitted_epias_job

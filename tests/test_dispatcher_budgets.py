@@ -101,8 +101,6 @@ from pyracast.orchestration.delivery_health import (
 from pyracast.orchestration.dispatcher import phases, record_dispatch_phase
 from pyracast.orchestration.kinds import METERING, RETROSPECTIVE_UNIT, register_actors
 from pyracast.plants.models import (
-    CalibrationRun,
-    CalibrationStatus,
     MeasurementBasis,
     MethodFactsOrigin,
     MethodIssueOrigin,
@@ -480,24 +478,6 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     plan_job.delete()
     MarketAccount.objects.filter(pk=1).update(provider_pause_until=None)
 
-    # 7. CalibrationRun ready at lookahead and holding running.
-    cal = CalibrationRun.objects.create(
-        plant=plant,
-        configuration=plant.current_configuration,
-        binding=system.binding,
-        status=CalibrationStatus.PENDING,
-        window_start=at - 30 * DAY,
-        window_end=at,
-        cutoff_at=at,
-        available_at=lookahead,
-    )
-    assert live_work_open(at) is True
-    cal.status = CalibrationStatus.RUNNING
-    cal.lease_token = uuid4()
-    cal.lease_expires_at = at + MINUTE
-    cal.save(update_fields=("status", "lease_token", "lease_expires_at"))
-    assert live_work_open(at) is True
-    cal.delete()
     assert live_work_open(at) is False
 
 
@@ -1150,34 +1130,8 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     broker2.close()
     assert live_calls == 2
 
-    # Phase 4 (calibration) with a due CalibrationRun blocks metering & reconcile in the same
-    # cycle with the same two evaluations.
     MorningOpportunity.objects.update(status=MorningOpportunityStatus.SUPERSEDED)
-    monkeypatch.setattr(timezone, "now", lambda: at)
-    cal = CalibrationRun.objects.create(
-        plant=plant,
-        configuration=plant.current_configuration,
-        binding=system.binding,
-        status=CalibrationStatus.PENDING,
-        window_start=at - 30 * DAY,
-        window_end=at,
-        cutoff_at=at,
-        available_at=at,
-    )
-    live_calls = 0
-    broker_cal = StubBroker()
-    actors_cal = register_actors(broker_cal)
-    for name, operation in phases(actors_cal, at):
-        if name == "collection":
-            continue
-        assert not operation().error
-    queued_cal = [Message.decode(raw).actor_name for raw in broker_cal.queues[METERING.queue].queue]
-    assert METERING.actor not in queued_cal
-    broker_cal.close()
-    assert live_calls == 2
-    cal.delete()
-
-    # Expired ProductionImportJob purged in phase 5 (retention) unblocks phase 8 (background).
+    # Expired ProductionImportJob purged in phase 4 (retention) unblocks phase 7 (background).
     MorningOpportunity.objects.filter(status=MorningOpportunityStatus.PENDING).update(
         status=MorningOpportunityStatus.SUPERSEDED
     )
@@ -1395,7 +1349,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         provider_plant={"id": 955, "eic": "40X000000000055R"},
     )
 
-    # Collections, deliveries, mail, calibrations (ordinary + internal).
+    # Collections, deliveries, mail (ordinary + internal).
     sched_a = ReminderSchedule.objects.create(
         region=sys_a.region, enabled=True, effective_from=t_early - DAY
     )
@@ -1423,17 +1377,6 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         finished_at=t_early - MINUTE,
         context={},
     )
-    CalibrationRun.objects.create(
-        plant=plant_a,
-        configuration=plant_a.current_configuration,
-        binding=sys_a.binding,
-        status=CalibrationStatus.PENDING,
-        window_start=t_early - 30 * DAY,
-        window_end=t_early,
-        cutoff_at=t_early - HOUR,
-        available_at=t_early - HOUR,
-    )
-
     platform_scopes = {
         "weather",
         "grid",

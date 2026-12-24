@@ -56,7 +56,7 @@ from pyracast.orchestration.kinds import (
     register_actors,
 )
 from pyracast.plants.approval import decide_review
-from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType
+from pyracast.plants.models import MethodIssue, MountingType
 from pyracast.trash import trash_region
 from pyracast.update_clock import update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
@@ -457,37 +457,6 @@ def test_claim_respects_the_live_retry_lookahead(
     else:
         assert lease is not None
         assert (unit.status, unit.attempts, unit.lease_token) == ("running", 1, lease.token)
-
-
-@pytest.mark.parametrize(
-    ("status", "block"), [("pending", True), ("running", True), ("ready", False)]
-)
-def test_the_phase_yields_to_calibration_that_can_use_the_worker(
-    site: tuple[System, Plant, PlantMethodFacts], status: str, block: bool
-) -> None:
-    system, plant, facts = site
-    system = with_provider_site(system)
-    CollectionJob.objects.update(status="succeeded")
-    unit = request_days(system, facts).units.get()
-    configuration = plant.current_configuration
-    assert configuration is not None
-    CalibrationRun.objects.create(
-        plant=plant,
-        configuration=configuration,
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=DAY,
-        window_end=DAY,
-        cutoff_at=NOW,
-        status=status,
-        completed_at=NOW if status == "ready" else None,
-        lease_token=uuid4() if status == "running" else None,
-        lease_expires_at=NOW + STEP if status == "running" else None,
-    )
-    actor = MagicMock()
-
-    assert publish_background(actor) == int(not block)
-    assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
 
 
 @pytest.mark.parametrize("held", [True, False])

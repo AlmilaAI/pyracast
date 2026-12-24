@@ -40,7 +40,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.method_issues import capacity_of, count_stations, fake_version, recorded_access
 from tests.support.morning import Morning
 from tests.support.plant_operations import set_plant_mounting

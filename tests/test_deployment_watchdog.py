@@ -1546,7 +1546,7 @@ def test_first_delivery_check_runs_and_records_its_time(watched: Host) -> None:
 def test_an_unhealthy_delivery_report_names_its_failing_checks_and_counts(watched: Host) -> None:
     output = delivery_report(
         healthy=False,
-        alarms={"overdue_collections": 2, "failed_calibrations": 1},
+        alarms={"overdue_collections": 2, "failed_mail": 1},
         overdue_collections=2,
         paused_notifications=4,
         unhealthy_dispatch_phases=["collection"],
@@ -1563,12 +1563,12 @@ def test_an_unhealthy_delivery_report_names_its_failing_checks_and_counts(watche
     assert lasting_delivery_check(watched, output) == 0
     assert watched.details("pyracast_delivery_unhealthy") == [
         {
-            "alarms": {"overdue_collections": 2, "failed_calibrations": 1},
+            "alarms": {"overdue_collections": 2, "failed_mail": 1},
             "dispatch_phases": ["collection"],
             "broker_unreachable": False,
             "missing_queues": ["collections"],
             "unconsumed_queues": [],
-            "checks": "dispatch_phases,failed_calibrations,missing_queues,overdue_collections",
+            "checks": "dispatch_phases,failed_mail,missing_queues,overdue_collections",
         }
     ]
     assert "pyracast_runtime_unhealthy" not in watched.names()

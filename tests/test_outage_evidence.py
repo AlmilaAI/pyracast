@@ -1,39 +1,28 @@
-from copy import deepcopy
 from dataclasses import replace
 from datetime import date, timedelta
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from django.test import Client
-from django.utils import timezone
 
-from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.errors import DomainError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.capacity_save import save_capacity
-from pyracast.plants.activation import activate_calibration
 from pyracast.plants.capacity import Correct, capacity_rows
-from pyracast.plants.forecast_archive import prepare_forecast_issuances
-from pyracast.plants.forecasting import forecast_payload
-from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
-from pyracast.plants.models import CalibrationActivation, Plant
+from pyracast.plants.models import Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.transfer import transfer_model
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, ProviderSystem, System, declared_start
-from tests.support.incident_calibration import incident
-from tests.support.method_issues import capacity_of, rows_at
+from tests.support.domain import NOW, System, declared_start
+from tests.support.incidents import incident
+from tests.support.method_issues import capacity_of
 from tests.support.plant_operations import (
     make_plant,
-    make_provider_plant,
-    publish_snapshot,
-    ready_run,
-    snapshot_for,
 )
 from tests.support.trash_operations import sibling_plant
 
@@ -49,75 +38,6 @@ def admin(system: System) -> Client:
     client = Client()
     client.force_login(system.member)
     return client
-
-
-def _prepared_outage(system: ProviderSystem, day: date) -> dict[str, Any]:
-    snapshot = snapshot_for(system, day, collected_at=timezone.now() + timedelta(minutes=1))
-    [prepared] = prepare_forecast_issuances(snapshot)
-    assert prepared.target_date == day
-    scenario = prepared.outage_scenarios["60"]
-    assert scenario is not None
-    return scenario
-
-
-def test_outage_keeps_zero_power_after_rename_and_parameter_edit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    day = date(2026, 11, 10)
-    start, _ = local_day_bounds(day, system.region.timezone)
-    monkeypatch.setattr(timezone, "now", lambda: start + timedelta(hours=2))
-    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    declared = plant.current_configuration_id
-    incident(system, plant, start + timedelta(hours=1), None)
-    edited = revise_plant(
-        *scope,
-        PlantParameters(
-            production_start=declared_start(plant) - timedelta(days=1),
-            name="Renamed",
-        ),
-    )
-    assert edited.current_configuration_id != declared
-    scenario = _prepared_outage(system, day)
-    assert scenario["status"] == "estimated"
-    assert scenario["result"]["intervals"][9]["mean_power_mw"] == 0
-    assert scenario["result"]["intervals"][0]["mean_power_mw"] > 0
-    assert "unknown_outage_impact" not in scenario["result"]["quality_flags"]
-    assert scenario["result"]["provenance"]["scenario_policy"] == "reported-operating-limits-v3"
-
-
-def test_an_unknown_effect_never_invents_affected_power(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    incident(system, plant, NOW - timedelta(hours=1), None, effect="unknown")
-
-    scenario = _prepared_outage(system, date(2026, 11, 10))
-
-    assert scenario["status"] == "unknown_impact"
-    assert scenario["result"]["energy_mwh"] is None
-    assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {None}
-
-
-def test_a_stop_stays_zero_after_the_plant_is_rebuilt(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    incident(system, plant, NOW - timedelta(hours=1), None)
-    revise_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        PlantParameters(
-            production_start=declared_start(plant) - timedelta(days=1),
-            name="Rebuilt",
-        ),
-    )
-
-    scenario = _prepared_outage(system, date(2026, 11, 10))
-
-    assert scenario["status"] == "estimated"
-    assert scenario["result"]["energy_mwh"] == 0
-    assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {0}
 
 
 def test_reopening_a_resolved_panel_record_declares_and_validates_the_current_capacity(
@@ -246,126 +166,3 @@ def test_outage_write_behind_a_held_lock_answers_busy_and_records_nothing(
     assert response.json()["code"] == "busy"
     assert response.headers["Retry-After"]
     assert not PlantIncident.objects.exists()
-
-
-def test_an_outage_scenario_retains_the_calibration_of_its_forecast(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    ready = ready_run(system, plant)
-    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
-    target = date(2026, 11, 10)
-    snapshot = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
-    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
-    history_start, _ = local_day_bounds(date(2026, 11, 4), system.region.timezone)
-    incident(system, plant, history_start + timedelta(hours=9), history_start + timedelta(hours=10))
-    day_start, _ = local_day_bounds(target, system.region.timezone)
-    active = incident(system, plant, day_start + timedelta(hours=8), None)
-    payload = forecast_payload(
-        ready.configuration,
-        snapshot,
-        ready,
-        target,
-        60,
-        model_version=transfer_model(
-            ready.configuration, ready, rows_at(plant.pk, snapshot.collected_at)
-        ),
-        rows=rows_at(plant.pk, snapshot.collected_at),
-    )
-    outlook = {
-        "plant_id": plant.pk,
-        "configuration_id": ready.configuration_id,
-        "calibration_id": ready.pk,
-        "result": payload,
-    }
-    evaluated = incident_scenario(outlook, target, 60, timezone.now())
-    normal = cast(dict[str, Any], with_calibration_evidence(payload, evaluated.evidence_changed))
-    scenario = cast(dict[str, Any], evaluated.scenario)
-    assert normal["factor"] == 0.5
-    assert outlook["calibration_id"] == ready.pk
-    assert "uncalibrated" not in normal["quality_flags"]
-    assert "calibration_evidence_changed" in normal["quality_flags"]
-    assert scenario["status"] == "estimated"
-    assert scenario["incidents"][0]["id"] == active.pk
-    assert scenario["result"]["factor"] == 0.5
-    assert scenario["result"]["energy_mwh"] < normal["energy_mwh"]
-    assert "calibration_evidence_changed" in scenario["result"]["quality_flags"]
-    assert scenario["result"]["provenance"]["snapshot_id"] == normal["provenance"]["snapshot_id"]
-
-
-def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evidence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    ready = ready_run(system, plant)
-    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
-    target = date(2026, 11, 10)
-    snapshot = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
-    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
-    normal = forecast_payload(
-        ready.configuration,
-        snapshot,
-        ready,
-        target,
-        60,
-        model_version=transfer_model(
-            ready.configuration, ready, rows_at(plant.pk, snapshot.collected_at)
-        ),
-        rows=rows_at(plant.pk, snapshot.collected_at),
-    )
-    outlook = {
-        "plant_id": plant.pk,
-        "configuration_id": ready.configuration_id,
-        "calibration_id": ready.pk,
-        "result": normal,
-    }
-    assert outlook["calibration_id"] == ready.pk
-    before = deepcopy(outlook)
-    history_start, _ = local_day_bounds(date(2026, 11, 4), system.region.timezone)
-    incident(system, plant, history_start + timedelta(hours=9), history_start + timedelta(hours=10))
-    evaluated = incident_scenario(outlook, target, 60, timezone.now())
-    assert outlook == before
-    assert evaluated.scenario is None
-    assert evaluated.evidence_changed is True
-    normal = cast(dict[str, object], outlook["result"])
-    flagged = with_calibration_evidence(normal, evaluated.evidence_changed)
-    assert flagged["factor"] == 0.5
-    assert "calibration_evidence_changed" in cast(list[str], flagged["quality_flags"])
-    assert flagged["provenance"] == normal["provenance"]
-    assert with_calibration_evidence(flagged, False) == normal
-
-
-def test_a_new_issuance_keeps_the_calibration_in_use_for_both_scenarios(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = ready_run(system, plant)
-    run.created_at = run.completed_at = run.cutoff_at = NOW - timedelta(hours=3)
-    run.save()
-    monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(hours=2))
-    CalibrationActivation.objects.create(
-        plant=plant, configuration=run.configuration, calibration=run
-    )
-    monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(hours=1))
-    window, _ = local_day_bounds(run.window_end, system.region.timezone)
-    incident(system, plant, window + timedelta(hours=9), window + timedelta(hours=10))
-    active = incident(system, plant, NOW - timedelta(minutes=90), None)
-    day = date(2026, 11, 10)
-    prepared = {
-        item.target_date: item
-        for item in prepare_forecast_issuances(snapshot_for(system, day, collected_at=NOW))
-    }[day]
-    assert prepared.factor == 0.5
-    assert prepared.calibration_id == run.pk
-    assert prepared.payloads["60"]["factor"] == 0.5
-    assert "calibration_evidence_changed" in cast(
-        list[str], prepared.payloads["60"]["quality_flags"]
-    )
-    scenario = cast(dict[str, Any], prepared.outage_scenarios["60"])
-    assert scenario["status"] == "estimated"
-    assert scenario["incidents"][0]["id"] == active.pk
-    assert scenario["result"]["factor"] == 0.5
-    assert scenario["result"]["energy_mwh"] < prepared.payloads["60"]["energy_mwh"]
-    assert "calibration_evidence_changed" in scenario["result"]["quality_flags"]

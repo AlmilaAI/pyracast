@@ -7,7 +7,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row
-from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario, scenario_records
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
 from tests.support.method_issues import SLOT, VERSION, count_stations, neutral_plant
@@ -65,40 +65,37 @@ def test_outage_scenario_uses_the_method_steps_and_slot_vintage_and_skips_partia
         )
         for index in range(24)
     )
-    result = incident_scenario(
+    configuration = plant.current_configuration
+    assert configuration is not None
+    scenario = incident_scenario(
         {
-            "plant_id": plant.pk,
-            "configuration_id": plant.current_configuration_id,
-            "calibration_id": None,
-            "result": {
-                "model_version": VERSION,
-                "factor": 1.0,
-                "configuration": {},
-                "limit_mw": 70.0,
-                "quality_flags": [],
-                "provenance": {"series": VERSION},
-            },
+            "model_version": VERSION,
+            "factor": 1.0,
+            "configuration": {},
+            "limit_mw": 70.0,
+            "quality_flags": [],
+            "provenance": {"series": VERSION},
         },
-        day,
-        60,
-        SLOT,
-        method_day=MethodDayPower(
+        configuration,
+        MethodDayPower(
             steps,
             daylight_window(
                 day, system.region.timezone, system.region.latitude, system.region.longitude
             ),
             Row(1, day, 70.0, 130.0),
         ),
+        scenario_records(plant.pk, start, start + timedelta(days=1), SLOT),
+        60,
+        SLOT,
     )
     assert not MethodIssue.objects.filter(plant=plant).exists()
-    assert result.evidence_changed is False
     if status is None:
-        assert result.scenario is None
+        assert scenario is None
     else:
-        assert result.scenario is not None
-        assert result.scenario["status"] == status
-        assert result.scenario["evaluated_at"] == SLOT.isoformat()
-        forecast = result.scenario["result"]
+        assert scenario is not None
+        assert scenario["status"] == status
+        assert scenario["evaluated_at"] == SLOT.isoformat()
+        forecast = scenario["result"]
         assert isinstance(forecast, dict)
         assert forecast["intervals"][12]["mean_power_mw"] == expected
         if status == "unknown_impact":
@@ -396,10 +393,8 @@ def test_twilight_mid_hour_incident_preserves_hourly_daylight_windows(
         assert live_15["outage_scenario"]["result"]["daylight"] == frozen_15["result"]["daylight"]
 
 
-def test_issue_power_intervals_and_preloaded_configuration_validate_inputs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from datetime import UTC, date, datetime
+def test_issue_power_intervals_validates_its_input() -> None:
+    from datetime import UTC, datetime
 
     from pyracast.plants.incident_forecasts import issue_power_intervals
 
@@ -452,71 +447,6 @@ def test_issue_power_intervals_and_preloaded_configuration_validate_inputs(
                 "intervals": [{**valid_q1, "complete": False}, valid_q2],
             },
             15,
-        )
-
-    with pytest.raises(ValueError, match="must not carry energy"):
-        issue_power_intervals(
-            {
-                "start": start.isoformat(),
-                "end": end.isoformat(),
-                "intervals": [{**valid_q1, "complete": False}, valid_q2],
-            },
-            15,
-            allow_incomplete=True,
-        )
-
-    with pytest.raises(ValueError, match="must not carry energy"):
-        issue_power_intervals(
-            {
-                "start": start.isoformat(),
-                "end": end.isoformat(),
-                "intervals": [
-                    {**valid_q1, "complete": False, "energy_mwh": None, "mean_power_mw": 4.0},
-                    valid_q2,
-                ],
-            },
-            15,
-            allow_incomplete=True,
-        )
-
-    steps = issue_power_intervals(
-        {
-            "start": start.isoformat(),
-            "end": end.isoformat(),
-            "intervals": [
-                {
-                    "start": start.isoformat(),
-                    "end": q1_end.isoformat(),
-                    "complete": False,
-                    "energy_mwh": None,
-                    "mean_power_mw": None,
-                },
-                valid_q2,
-            ],
-        },
-        15,
-        allow_incomplete=True,
-    )
-    assert steps == (PowerInterval(start, q1_end, None), PowerInterval(q1_end, end, 2.0))
-
-    _system, plant = neutral_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    with pytest.raises(ValueError, match="Preloaded configuration does not match outlook"):
-        incident_scenario(
-            {"result": {}, "configuration_id": configuration.pk + 999, "plant_id": plant.pk},
-            date(2026, 6, 15),
-            60,
-            start,
-            configuration=configuration,
-        )
-    with pytest.raises(ValueError, match="Preloaded configuration does not match outlook"):
-        incident_scenario(
-            {"result": {}, "configuration_id": configuration.pk, "plant_id": plant.pk + 999},
-            date(2026, 6, 15),
-            60,
-            start,
-            configuration=configuration,
         )
 
 

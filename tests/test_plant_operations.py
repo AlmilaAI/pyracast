@@ -17,15 +17,11 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
-from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import EpiasConnection, PlantCodeProposal
 from pyracast.metering.plant_codes import propose_code, remove_code
-from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
     Plant,
     PlantCapacityRow,
     PlantConfiguration,
@@ -36,7 +32,6 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import (
     StaleParametersError,
     create_plant,
-    request_calibration,
     revise_plant,
     revise_plant_outcome,
 )
@@ -55,139 +50,18 @@ from tests.support.domain import (
     declared_start,
     make_system,
     plant_today,
-    with_provider_site,
 )
 from tests.support.errors import raises_code
-from tests.support.plant_operations import make_plant, make_provider_plant, ready_run, request_run
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("policy", ["regularized-huber-v1", "regularized-huber-v2"])
-def test_older_policy_ready_candidate_cannot_be_activated(
-    monkeypatch: pytest.MonkeyPatch, policy: str
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = ready_run(system, plant)
-    run.result["policy_version"] = policy
-    run.save(update_fields=("result",))
-    with pytest.raises(DomainError) as refusal:
-        activate_calibration(
-            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-        )
-    assert refusal.value.code == "calibration_not_activatable"
-    assert not CalibrationActivation.objects.exists()
-
-
-def test_ready_candidate_cannot_replace_a_changed_incumbent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = ready_run(system, plant)
-    reset = reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
-    with pytest.raises(DomainError) as refusal:
-        activate_calibration(
-            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-        )
-    assert (refusal.value.code, refusal.value.messages) == (
-        "incumbent_changed",
-        [
-            "The calibration in use changed after this one was calculated. "
-            "Calculate a new calibration."
-        ],
-    )
-    assert CalibrationActivation.objects.get().pk == reset.pk
-
-
-def test_manual_request_pins_current_activation(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    incumbent = ready_run(system, plant)
-    activation = activate_calibration(
-        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, incumbent.pk
-    )
-    run = request_run(system, plant)
-    assert run.comparison_activation_id == activation.pk
-    assert request_run(system, plant).comparison_activation_id == activation.pk
-
-
-def test_concurrent_candidates_cannot_both_replace_the_same_incumbent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    candidates = (ready_run(system, plant), ready_run(system, plant))
-    barrier = Barrier(2)
-
-    def activate(run: CalibrationRun) -> int | None:
-        close_old_connections()
-        try:
-            barrier.wait(timeout=10)
-            try:
-                return activate_calibration(
-                    Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-                ).pk
-            except ValidationError:
-                return None
-        finally:
-            connection.close()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        activations = list(pool.map(activate, candidates))
-    assert sum(value is not None for value in activations) == 1
-    assert CalibrationActivation.objects.count() == 1
-
-
-@pytest.mark.parametrize(
-    "manifest",
-    [
-        {},
-        {"selection_policy": "first-available-day-ahead-v1", "source_kind": "forecast"},
-        {"selection_policy": HISTORY_SELECTION_POLICY, "source_kind": "forecast"},
-        {
-            "selection_policy": "latest-complete-estimated-actuals-v2",
-            "source_kind": "estimated_actuals",
-        },
-    ],
-)
-def test_forecast_calibration_cannot_be_newly_activated(
-    monkeypatch: pytest.MonkeyPatch, manifest: dict[str, str]
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = ready_run(system, plant)
-    run.dataset_manifest = manifest
-    run.save(update_fields=("dataset_manifest",))
-    with pytest.raises(DomainError) as refusal:
-        activate_calibration(
-            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-        )
-    assert (refusal.value.code, refusal.value.messages) == (
-        "calibration_not_activatable",
-        ["Only a calculated calibration that was checked on test days can be used."],
-    )
-    assert not CalibrationActivation.objects.exists()
-
-
-def test_configuration_revision_and_activation_history(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configuration_revision_history(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_provider_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     first = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
-    run = ready_run(system, plant)
-    activation = activate_calibration(
-        Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-    )
-    assert (
-        activate_calibration(
-            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-        ).pk
-        == activation.pk
-    )
-    reset = reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
-    assert reset.calibration_id is None
-    assert (
-        reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk).pk
-        == reset.pk
-    )
-    pending = request_run(system, plant)
     revised = revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -198,13 +72,10 @@ def test_configuration_revision_and_activation_history(monkeypatch: pytest.Monke
             name="New",
         ),
     )
-    pending.refresh_from_db()
     first.refresh_from_db()
-    assert pending.status == "superseded"
     assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 130
     assert revised.current_configuration is not None
     assert revised.current_configuration.revision == 2
-    assert CalibrationActivation.objects.count() == 2
     assert PlantEvent.objects.filter(action="configuration_created").count() == 2
 
 
@@ -325,8 +196,6 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             PlantParameters(production_start=plant_today(), name="X"),
             Values(1, 1),
         )
-    with pytest.raises(ValidationError):
-        request_run(system, plant)
     Region.objects.filter(pk=system.region.pk).update(approved_binding=None)
     with pytest.raises(ValidationError):
         create_plant(
@@ -499,33 +368,6 @@ def test_invalid_observations(monkeypatch: pytest.MonkeyPatch, case: str) -> Non
     assert not ProductionObservation.objects.exists()
 
 
-def test_calibration_request_bounds_dedup_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = request_run(system, plant)
-    assert request_run(system, plant).pk == run.pk
-    assert plant.current_configuration_id is not None
-    for config_id, start, end in [
-        (0, date(2026, 11, 2), date(2026, 11, 8)),
-        (plant.current_configuration_id, date(2026, 11, 2), date(2026, 11, 9)),
-        (plant.current_configuration_id, date(2026, 11, 5), date(2026, 11, 8)),
-        (plant.current_configuration_id, date(2026, 11, 1), date(2026, 11, 8)),
-    ]:
-        with pytest.raises(ValidationError):
-            request_calibration(
-                Platform(system.admin),
-                system.tenant.pk,
-                system.region.pk,
-                plant.pk,
-                configuration_id=config_id,
-                start_date=start,
-                end_date=end,
-            )
-    with pytest.raises(ValidationError):
-        activate_calibration(
-            Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
-        )
-
-
 def test_concurrent_observation_replay_is_one_row(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
     barrier = Barrier(2)
@@ -556,16 +398,10 @@ def test_concurrent_observation_replay_is_one_row(monkeypatch: pytest.MonkeyPatc
     assert ProductionObservation.objects.count() == 1
 
 
-def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
+def test_historical_imports_keep_revision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    other_region = Region.objects.create(
-        tenant=system.tenant, name="Unfinished", latitude=41, longitude=29, timezone="UTC"
-    )
-    unfinished = Plant.objects.create(region=other_region, name="Unfinished")
-    with raises_code("configuration_unavailable"):
-        reset_calibration(Platform(system.admin), system.tenant.pk, other_region.pk, unfinished.pk)
     old_id = plant.current_configuration_id
     assert old_id is not None
     observation = ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), Decimal(0))
@@ -627,41 +463,14 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
         )
 
 
-def test_concurrent_calibration_requests_share_one_durable_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    barrier = Barrier(2)
-
-    def enqueue() -> int:
-        close_old_connections()
-        try:
-            barrier.wait(timeout=10)
-            return request_run(system, plant).pk
-        finally:
-            connection.close()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        ids = list(pool.map(lambda _: enqueue(), range(2)))
-    assert len(set(ids)) == 1
-    assert CalibrationRun.objects.count() == 1
-
-
-def test_identical_save_keeps_configuration_calibration_and_jobs(
+def test_identical_save_keeps_configuration_and_jobs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.metering.models import EpiasCollectionJob
     from tests.support.metering import connected
 
     system, plant, _ = connected(monkeypatch)
-    with_provider_site(system)
     configuration_id = plant.current_configuration_id
-    Plant.objects.filter(pk=plant.pk).update(
-        automatic_calibration_enabled=True,
-        automatic_calibration_enabled_by=system.member,
-        next_calibration_check_at=NOW,
-    )
-    pending = request_run(system, plant)
     jobs = EpiasCollectionJob.objects.count()
     events = PlantEvent.objects.count()
     saved = revise_plant(
@@ -672,14 +481,7 @@ def test_identical_save_keeps_configuration_calibration_and_jobs(
         PlantParameters(production_start=declared_start(plant), name=" Plant "),
     )
     plant.refresh_from_db()
-    pending.refresh_from_db()
     assert saved.current_configuration_id == plant.current_configuration_id == configuration_id
-    assert (
-        plant.automatic_calibration_enabled,
-        plant.automatic_calibration_enabled_by_id,
-        plant.next_calibration_check_at,
-    ) == (True, system.member.pk, NOW)
-    assert pending.status == "pending"
     assert PlantConfiguration.objects.count() == 1
     assert EpiasCollectionJob.objects.count() == jobs
     assert PlantEvent.objects.count() == events

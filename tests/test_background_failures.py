@@ -49,9 +49,9 @@ def test_log_failure_names_innermost_pyracast_frame_without_message(
 def test_log_failure_without_pyracast_frame_names_no_origin(
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
-    log_failure(logger, "calibration_attempt_failed", KeyError("secret"))
+    log_failure(logger, "collection_attempt_failed", KeyError("secret"))
     assert [record.getMessage() for record in pyracast_logs.records] == [
-        "calibration_attempt_failed error_type=KeyError origin=unknown"
+        "collection_attempt_failed error_type=KeyError origin=unknown"
     ]
 
 

@@ -3,14 +3,14 @@ from datetime import date, datetime, timedelta
 
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
-    Plant,
-    PlantConfiguration,
-)
+from pyracast.plants.models import Plant
 from tests.support.domain import NOW, ProviderSystem, with_provider_site
-from tests.support.plant_operations import half_hours, publish_snapshot, snapshot_for
+from tests.support.plant_operations import (
+    half_hours,
+    publish_snapshot,
+    snapshot_for,
+    stored_calibration,
+)
 from tests.support.series_reads import HOUR, SeriesReads, local_day
 
 
@@ -38,44 +38,6 @@ def estimated_actuals(
     return snapshot
 
 
-def activated_calibration(
-    system: ProviderSystem,
-    configuration: PlantConfiguration,
-    factor: float,
-    first_training_day: date,
-    activated_at: datetime,
-    *,
-    transfer_model: str | None = None,
-) -> CalibrationRun:
-    run = CalibrationRun.objects.create(
-        plant_id=configuration.plant_id,
-        configuration=configuration,
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=first_training_day,
-        window_end=first_training_day + timedelta(days=6),
-        cutoff_at=activated_at,
-        completed_at=activated_at,
-        status="ready",
-        factor=factor,
-        result={
-            "training_day_dates": [
-                (first_training_day + timedelta(days=offset)).isoformat() for offset in range(7)
-            ]
-        }
-        | ({"transfer_model": transfer_model} if transfer_model is not None else {}),
-    )
-    CalibrationRun.objects.filter(pk=run.pk).update(created_at=activated_at)
-    activation = CalibrationActivation.objects.create(
-        plant_id=configuration.plant_id,
-        configuration=configuration,
-        calibration=run,
-        actor=system.member,
-    )
-    CalibrationActivation.objects.filter(pk=activation.pk).update(created_at=activated_at)
-    return run
-
-
 @dataclass(frozen=True)
 class ProviderReads(SeriesReads):
     system: ProviderSystem
@@ -90,11 +52,7 @@ class ProviderReads(SeriesReads):
     def seed_readings(self) -> None:
         for offset in (-2, -1, 0, 1, 2):
             self.snapshot(offset)
-        configuration = self.plant.current_configuration
-        assert configuration is not None
-        activated_calibration(
-            self.system, configuration, 0.8, local_day(-20), NOW - timedelta(days=10)
-        )
+        stored_calibration(self.system, self.plant)
         estimated_actuals(self.system, local_day(-1), 0.25, NOW - HOUR)
         for offset in (-4, -3, -2, -1):
             self.meter(offset)

@@ -40,14 +40,14 @@ def test_dispatch_reconnects_after_its_postgresql_session_is_terminated(
             assert cursor.fetchone() == (True,)
         CollectionJob.objects.count()
 
-    def next_phase(_: object) -> None:
+    def next_phase(_: object, **_kwargs: object) -> None:
         assert CollectionJob.objects.count() == 0
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_backend_pid()")
             sessions.append(cursor.fetchone()[0])
 
     monkeypatch.setattr(command, "dispatch_notifications", interrupt_notifications)
-    monkeypatch.setattr(command, "dispatch_calibrations", next_phase)
+    monkeypatch.setattr(command, "dispatch_epias", next_phase)
     with pytest.raises(CommandError, match="notifications"):
         call_command("dispatch")
     assert len(sessions) == 2
@@ -55,5 +55,5 @@ def test_dispatch_reconnects_after_its_postgresql_session_is_terminated(
     failed = DispatcherStatus.objects.get(phase="notifications")
     assert failed.last_error == "OperationalError"
     assert failed.succeeded_at is None
-    assert DispatcherStatus.objects.get(phase="calibration").succeeded_at is not None
+    assert DispatcherStatus.objects.get(phase="metering").succeeded_at is not None
     broker.close.assert_called_once()

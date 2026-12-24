@@ -37,7 +37,7 @@ from pyracast.plants.plant_days import plant_days
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, System, plant_today
-from tests.support.incident_calibration import incident
+from tests.support.incidents import incident
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import provider

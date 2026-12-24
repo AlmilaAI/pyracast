@@ -14,13 +14,7 @@ from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.actuals import select_archived_actual_source
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.availability import (
-    actual_power_intervals,
-    reference_intervals,
-)
-from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
-from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
@@ -33,7 +27,6 @@ from tests.support.plant_operations import (
     make_plant,
     make_provider_plant,
     saved_actuals,
-    snapshot_for,
 )
 from tests.support.production_files import enter_observations
 from tests.support.production_history import upload
@@ -103,24 +96,6 @@ def test_history_saves_where_astral_misses_an_event(monkeypatch: pytest.MonkeyPa
         "count": 1,
         "ids": [ProductionObservation.objects.get().pk],
     }
-
-
-@pytest.mark.parametrize("power", [None, -1])
-def test_reference_holes_drop_only_their_own_intervals(
-    monkeypatch: pytest.MonkeyPatch, power: Any
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    source = saved_actuals(system, DAY)
-    source.normalized_intervals[1]["power_kw"] = power
-    stored_again(source)
-    assert len(reference_intervals(plant.configurations.get(), DAY, NOW)) == 47
-    start, _ = local_day_bounds(DAY, system.region.timezone)
-    assert (
-        upload(system, plant, [ObservationInput(start, start + timedelta(hours=1), Decimal(0))])[
-            "created"
-        ]
-        == 1
-    )
 
 
 @pytest.mark.parametrize("power", [True, "bad", 10**400], ids=["boolean", "text", "beyond-a-float"])
@@ -222,32 +197,6 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
         )
 
 
-def test_forecasts_and_future_publications_are_no_reference(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    snapshot_for(system, DAY)
-    configuration = plant.configurations.get()
-    assert reference_intervals(configuration, DAY, NOW) == ()
-    source = saved_actuals(system, DAY)
-    source.available_at = NOW + timedelta(seconds=1)
-    stored_again(source)
-    assert reference_intervals(configuration, DAY, NOW) == ()
-    source.available_at = NOW
-    stored_again(source)
-    assert len(reference_intervals(configuration, DAY, NOW)) == 48
-
-
-def test_a_plant_without_a_provider_connection_has_no_reference(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    saved_actuals(system, DAY)
-    plant.configurations.update(binding=None)
-    assert reference_intervals(plant.configurations.get(), DAY, NOW) == ()
-    assert len(production_history(plant, start_date=DAY, end_date=DAY)["intervals"]) == 24
-
-
 def test_a_suspended_region_refuses_entry(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
@@ -327,8 +276,10 @@ def test_a_damaged_reference_day_leaves_the_production_page_readable(
     assert damage.value.identity == source.pk
 
 
-def test_configless_history_and_source_interval_validation(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+def test_history_of_a_plant_without_a_configuration_refuses_edits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant = make_provider_plant(monkeypatch)
     plant.current_configuration_id = None
     plant.save()
     result = production_history(plant)
@@ -336,21 +287,13 @@ def test_configless_history_and_source_interval_validation(monkeypatch: pytest.M
     assert all(
         row["edit_unavailable_reason"] == "configuration_unavailable" for row in result["intervals"]
     )
-    configuration = plant.configurations.get()
-    assert reference_intervals(configuration, DAY, NOW) == ()
-    source = saved_actuals(system, DAY)
-    source.normalized_intervals[0]["start"] = "2026-11-07T21:00:00"
-    stored_again(source)
-    with pytest.raises(DamagedStoredDataError) as damage:
-        reference_intervals(configuration, DAY, NOW)
-    assert damage.value.identity == source.pk
 
 
 @pytest.mark.parametrize("invalid_bounds", ["naive_start", "naive_end", "zero", "reversed"])
 def test_invalid_actual_bounds_refuse_the_snapshot_instead_of_an_older_one(
     monkeypatch: pytest.MonkeyPatch, invalid_bounds: str
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     saved_actuals(system, DAY)
     latest = saved_actuals(system, DAY)
     first = latest.normalized_intervals[0]
@@ -365,49 +308,11 @@ def test_invalid_actual_bounds_refuse_the_snapshot_instead_of_an_older_one(
     else:
         first["end"] = (datetime.fromisoformat(original_start) - timedelta(minutes=30)).isoformat()
     stored_again(latest)
-    for read in (
-        lambda: select_archived_actual_source(system.binding, DAY, NOW),
-        lambda: reference_intervals(plant.configurations.get(), DAY, NOW),
-    ):
-        with pytest.raises(DamagedStoredDataError) as damage:
-            read()
-        assert (damage.value.kind, damage.value.identity) == ("forecast_snapshot", latest.pk)
+    with pytest.raises(DamagedStoredDataError) as damage:
+        select_archived_actual_source(system.binding, DAY, NOW)
+    assert (damage.value.kind, damage.value.identity) == ("forecast_snapshot", latest.pk)
     latest.refresh_from_db()
     assert latest.normalized_intervals[0] == first
-
-
-@pytest.mark.parametrize(
-    ("case", "fault"),
-    [("nonfinite", "ValueError"), ("naive_end", "ValueError"), ("reversed", "ValueError")],
-)
-def test_invalid_source_intervals_are_damage_of_their_snapshot(
-    monkeypatch: pytest.MonkeyPatch, case: str, fault: str
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    configuration = plant.configurations.get()
-    source = saved_actuals(system, DAY)
-    if case == "nonfinite":
-        source.normalized_intervals[0]["power_kw"] = float("inf")
-    elif case == "naive_end":
-        source.normalized_intervals[0]["end"] = "2026-11-07T21:30:00"
-    else:
-        source.normalized_intervals[0]["end"] = source.normalized_intervals[0]["start"]
-    with pytest.raises(DamagedStoredDataError) as damage:
-        actual_power_intervals(source, configuration, model_version=MODEL_VERSION)
-    assert (damage.value.identity, damage.value.fault) == (source.pk, fault)
-
-
-def test_the_source_gives_no_power_before_the_first_capacity_day(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    configuration = plant.configurations.get()
-    rows = capacity_rows(current_capacity(plant.pk))
-    first_day = rows[0].first_day
-    before = saved_actuals(system, first_day - timedelta(days=1))
-    since = saved_actuals(system, first_day)
-    assert not actual_power_intervals(before, configuration, model_version=MODEL_VERSION, rows=rows)
-    assert actual_power_intervals(since, configuration, model_version=MODEL_VERSION, rows=rows)
 
 
 def _seed_observations(
