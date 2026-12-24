@@ -13,6 +13,7 @@ import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
 import {
     chartIntervals,
+    daylightIntervals,
     quarterHourGroups,
     scenarioIntervals,
     shownDay,
@@ -59,11 +60,10 @@ export function ForecastPanel({
         day.kind === "issued" ? (forecast.outage_scenario ?? null) : null;
     const isUnknown = scenario?.status === "unknown_impact";
     const intervals: Interval[] = figure.intervals ?? [];
-    const exportRows = scenarioIntervals(
+    const allRows = scenarioIntervals(
         intervals,
         scenario && (scenario.result.intervals ?? []),
     );
-    const allRows = scenario ? exportRows : intervals;
     const isQuarter = figure.resolution_minutes === 15;
     const rawHourGroups = isQuarter
         ? quarterHourGroups(allRows, {
@@ -118,14 +118,17 @@ export function ForecastPanel({
                     result={day.result}
                     scenario={scenario}
                     names={names}
-                    rows={exportRows}
+                    rows={daylightIntervals(allRows, day.result.daylight)}
                     onToggleAsIssued={onToggleAsIssued}
                 />
             ) : (
                 <RetrospectiveSummary
                     date={forecast.date}
                     value={day.value}
-                    rows={day.value.intervals ?? []}
+                    rows={daylightIntervals(
+                        day.value.intervals ?? [],
+                        day.value.daylight,
+                    )}
                     productionFromFiles={productionFromFiles}
                 />
             )}

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
     chartIntervals,
     chartScale,
+    daylightIntervals,
     displayedForecastVersion,
     quarterHourGroups,
     scenarioIntervals,
@@ -44,6 +45,26 @@ test("a scenario adds its values to the interval with the same start", () => {
             affected_quality_flags: ["clipped"],
         },
     ]);
+});
+
+test("the file lists the hours that touch daylight, whatever they hold", () => {
+    const rows = [
+        interval(5, 7),
+        interval(6, 0),
+        interval(7, null),
+        interval(8, 2),
+        interval(9, 7),
+    ];
+    const daylight = {
+        status: "normal" as const,
+        windows: [
+            { start: "2026-11-20T06:30:00Z", end: "2026-11-20T08:30:00Z" },
+        ],
+    };
+    expect(daylightIntervals(rows, daylight)).toEqual(rows.slice(1, 4));
+    expect(
+        daylightIntervals(rows, { status: "polar_night", windows: [] }),
+    ).toEqual([]);
 });
 
 test("the chart shows the generation hours", () => {

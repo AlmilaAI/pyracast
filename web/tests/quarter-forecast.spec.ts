@@ -303,16 +303,20 @@ test("15-minute forecast renders gapless quarter chart, closed hour table with d
     );
     expect(overflow).toBe(false);
 
-    // The file holds one row per quarter in plant time and no subtotal rows.
+    // The file holds one row per daylight quarter (06:00-17:00) in plant time and no subtotal rows.
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
     const parsed = await downloadedRecords(await download);
-    expect(parsed).toHaveLength(96);
+    expect(parsed).toHaveLength(44);
     expect(parsed[0]).toMatchObject({
-        Start: "2026-11-14 00:00",
-        End: "2026-11-14 00:15",
+        Start: "2026-11-14 06:00",
+        End: "2026-11-14 06:15",
+    });
+    expect(parsed.at(-1)).toMatchObject({
+        Start: "2026-11-14 16:45",
+        End: "2026-11-14 17:00",
     });
 
     // Another day starts with every hour closed again.
@@ -346,6 +350,11 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
         .first()
         .evaluate((el) => getComputedStyle(el).borderLeftWidth);
     expect(borderWidth).toBe("1px");
+    const download = page.waitForEvent("download");
+    await page
+        .getByRole("button", { name: "Excel indir", exact: true })
+        .click();
+    expect(await downloadedRecords(await download)).toHaveLength(44);
 
     // Fallback day whose issue holds only "60" stays hourly with no notice.
     await openQuarterForecast(page, { resolution: 60, language: "en" });
