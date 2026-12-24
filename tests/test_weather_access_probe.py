@@ -394,6 +394,10 @@ def test_a_key_changed_while_the_probe_is_out_stays_for_a_person_to_confirm(
     assert _open() == ["authentication_failed"]
     morning.transport()
     assert _probe(morning, REFERENCE + 4 * HOUR) == 0
+    client, _ = verified_admin()
+    page = client.get(reverse("admin:workspace_settings")).content.decode()
+    assert "Resolve the open incident below." in page
+    assert "The paid access returns by itself" not in page
 
 
 def test_settings_says_when_access_opened_again_by_itself(morning: Morning) -> None:

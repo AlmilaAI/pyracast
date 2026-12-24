@@ -21,18 +21,26 @@ pull_skopeo() {
 }
 pull_skopeo
 
+load_image() {
+  local image=$1 expected actual
+  docker run "${options[@]}" -v /var/run/docker.sock:/var/run/docker.sock "$skopeo" \
+    --override-os linux --override-arch amd64 copy \
+    "oci-archive:/images/$image.oci.tar" "docker-daemon:pyracast-$image:ci"
+  expected=$(jq -er --arg image "$image" '.images[$image].config_digest' "$directory/images.json")
+  actual=$(docker run "${options[@]}" -v /var/run/docker.sock:/var/run/docker.sock "$skopeo" \
+    inspect --raw "docker-daemon:pyracast-$image:ci" | jq -er '.config.digest')
+  [[ "$actual" == "$expected" ]]
+  [[ "$(docker image inspect "pyracast-$image:ci" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" == "$revision" ]]
+}
+
 case "$mode" in
   load)
+    loads=()
     for image in backend web gateway postgres rabbitmq; do
-      docker run "${options[@]}" -v /var/run/docker.sock:/var/run/docker.sock "$skopeo" \
-        --override-os linux --override-arch amd64 copy \
-        "oci-archive:/images/$image.oci.tar" "docker-daemon:pyracast-$image:ci"
-      expected=$(jq -er --arg image "$image" '.images[$image].config_digest' "$directory/images.json")
-      actual=$(docker run "${options[@]}" -v /var/run/docker.sock:/var/run/docker.sock "$skopeo" \
-        inspect --raw "docker-daemon:pyracast-$image:ci" | jq -er '.config.digest')
-      [[ "$actual" == "$expected" ]]
-      [[ "$(docker image inspect "pyracast-$image:ci" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" == "$revision" ]]
+      load_image "$image" &
+      loads+=("$!")
     done
+    for load in "${loads[@]}"; do wait "$load"; done
     ;;
   publish)
     registry=${4:?Registry is required}
