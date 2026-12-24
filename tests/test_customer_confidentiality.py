@@ -548,6 +548,7 @@ CUSTOMER_FIELDS = {
     "interval_minutes",
     "job_id",
     "latest",
+    "refused",
     "review",
     "review_version",
     "stop_reason",

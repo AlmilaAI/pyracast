@@ -1,0 +1,145 @@
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from email.utils import parseaddr
+
+from django.conf import settings
+from django.db.models import Q, QuerySet
+
+from pyracast.accounts.authorization import platform_accounts
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.outreach import mailbox
+from pyracast.outreach.models import Contact, OutreachMail
+from pyracast.outreach.refusals import refused_among
+
+SEARCH_LIMIT = 20
+
+
+@dataclass(frozen=True)
+class Firm:
+    name: str
+    tenant_id: int | None = None
+
+    def contacts(self) -> QuerySet[Contact]:
+        rows = Contact.objects.order_by("name", "pk")
+        if self.tenant_id is not None:
+            return rows.filter(tenant_id=self.tenant_id)
+        return rows.filter(tenant__isnull=True, firm_name=self.name)
+
+    def mails(self) -> QuerySet[OutreachMail]:
+        rows = OutreachMail.objects.filter(copy_of__isnull=True)
+        if self.tenant_id is not None:
+            return rows.filter(tenant_id=self.tenant_id)
+        return rows.filter(tenant__isnull=True, firm_name=self.name)
+
+
+def firm_of(mail: OutreachMail) -> Firm:
+    return Firm(mail.firm_name, mail.tenant_id)
+
+
+@dataclass(frozen=True)
+class Person:
+    firm: Firm
+    name: str
+    address: str
+    refused: bool
+    member_id: int | None = None
+    administrator: bool = False
+    contact: Contact | None = None
+
+    @property
+    def key(self) -> str:
+        return f"member-{self.member_id}" if self.contact is None else f"contact-{self.contact.pk}"
+
+    @property
+    def label(self) -> str:
+        return self.name or self.address
+
+
+def _domain(address: str) -> str:
+    return address.rpartition("@")[2].lower()
+
+
+def own_address(address: str) -> bool:
+    """Ours: the sending domains and every platform account, also in a firm's workspace."""
+    ours = {_domain(parseaddr(settings.DEFAULT_FROM_EMAIL)[1]), _domain(mailbox.address())}
+    return _domain(address) in ours or platform_accounts().filter(email__iexact=address).exists()
+
+
+def team(firm: Firm) -> list[Person]:
+    if firm.tenant_id is None:
+        return []
+    members = [
+        member
+        for member in Membership.objects.filter(tenant_id=firm.tenant_id, user__is_active=True)
+        .exclude(user__email="")
+        .select_related("user")
+        .order_by("role", "user__first_name", "user_id")
+        if not own_address(member.user.email)
+    ]
+    refusals = refused_among([member.user.email for member in members])
+    return [
+        Person(
+            firm,
+            member.user.get_full_name(),
+            member.user.email.lower(),
+            member.user.email in refusals,
+            member_id=member.user_id,
+            administrator=member.role == WorkspaceRole.ADMIN,
+        )
+        for member in members
+    ]
+
+
+def outsiders(firm: Firm, members: Sequence[Person]) -> list[Person]:
+    addresses = {member.address for member in members}
+    contacts = [contact for contact in firm.contacts() if contact.address not in addresses]
+    refusals = refused_among([contact.address for contact in contacts])
+    return [
+        Person(firm, contact.name, contact.address, contact.address in refusals, contact=contact)
+        for contact in contacts
+    ]
+
+
+def chosen(firm: Firm, keys: Collection[str]) -> list[Person]:
+    members = team(firm)
+    return [
+        person
+        for person in [*members, *outsiders(firm, members)]
+        if person.key in keys and not person.refused and not own_address(person.address)
+    ]
+
+
+def unfamiliar_domain(firm: Firm, address: str) -> bool:
+    known = {_domain(member.address) for member in team(firm)}
+    known |= {_domain(contact) for contact in firm.contacts().values_list("address", flat=True)}
+    return bool(known) and _domain(address) not in known
+
+
+def find_firms(text: str) -> list[Firm]:
+    workspaces = (
+        Tenant.objects.filter(
+            Q(name__icontains=text)
+            | Q(
+                pk__in=Membership.objects.filter(
+                    Q(user__email__icontains=text)
+                    | Q(user__first_name__icontains=text)
+                    | Q(user__last_name__icontains=text)
+                ).values("tenant_id")
+            )
+            | Q(pk__in=_people_named(text).exclude(tenant=None).values("tenant_id"))
+        )
+        .order_by("name", "pk")
+        .values_list("name", "pk")[:SEARCH_LIMIT]
+    )
+    typed = (
+        Contact.objects.filter(tenant=None)
+        .filter(Q(firm_name__icontains=text) | Q(pk__in=_people_named(text).values("pk")))
+        .order_by("firm_name")
+        .values_list("firm_name", flat=True)
+        .distinct()[:SEARCH_LIMIT]
+    )
+    return [*(Firm(name, pk) for name, pk in workspaces), *(Firm(name) for name in typed)]
+
+
+def _people_named(text: str) -> QuerySet[Contact]:
+    return Contact.objects.filter(Q(name__icontains=text) | Q(address__icontains=text))

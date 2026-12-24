@@ -44,6 +44,7 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
+from pyracast.outreach.operations import forget_person
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -374,6 +375,7 @@ def _erase(account_id: int) -> Erasure:
     changes: Counter[str] = Counter()
     changes.update(erase_account_recipients(account_id, memberships, list(locked_regions), keys))
     _forget_mail(account_id, addresses.addresses, changes)
+    changes.update(forget_person(account_id, addresses.addresses))
     _forget_sessions(account, addresses.addresses, changes)
     _forget_identity(account_id, changes)
     staff = account.is_staff or account.is_superuser

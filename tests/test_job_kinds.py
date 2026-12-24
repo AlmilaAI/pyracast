@@ -35,7 +35,7 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str)
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 21
+    assert len(actors) == 22
     assert actors["collect_morning_weather"].queue_name == "method"
     assert ACTORS["collect_morning_weather"] == ActorBound(LEASE, TIME_LIMIT)
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)

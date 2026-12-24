@@ -1,0 +1,121 @@
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from typing import Any, ClassVar
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+from django.contrib.auth.models import User
+from django.core.mail import EmailMessage
+from django.core.mail.backends.base import BaseEmailBackend
+
+from pyracast.accounts.authorization import Platform
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.outreach import operations
+from pyracast.outreach.models import ContactReason, OutreachMail, SenderDetails
+from pyracast.outreach.operations import NewContact, Signature, When
+from pyracast.outreach.people import Firm, chosen, outsiders, team
+
+ZONE = ZoneInfo("Europe/Istanbul")
+MAILBOX = "deniz@posta.example"
+LOCAL_MAIL = {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}
+CONNECTED: dict[str, Any] = {
+    "MAILERS": {
+        "default": LOCAL_MAIL,
+        "outreach": {"BACKEND": "tests.support.outreach.Mailbox"},
+    },
+    "PYRACAST_OUTREACH_FROM_EMAIL": MAILBOX,
+}
+MESSAGE = "Merhaba,\n\nGeçen hafta konuştuğumuz deneme için."
+
+
+def local(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=ZONE)
+
+
+NOON = local("2026-12-24 13:52")
+
+
+class Mailbox(BaseEmailBackend):
+    """Stands for the separate mailbox: accepts, or fails and waits where a test says so."""
+
+    sent: ClassVar[list[EmailMessage]] = []
+    on_open: ClassVar[Callable[[], None] | None] = None
+    on_send: ClassVar[Callable[[], None] | None] = None
+
+    @classmethod
+    def reset(cls) -> None:
+        cls.sent, cls.on_open, cls.on_send = [], None, None
+
+    def open(self) -> bool:
+        if (on_open := Mailbox.on_open) is not None:
+            on_open()
+        return True
+
+    def send_messages(self, email_messages: Sequence[EmailMessage] | None) -> int:
+        assert email_messages is not None
+        if (on_send := Mailbox.on_send) is not None:
+            on_send()
+        self.sent.extend(email_messages)
+        return len(email_messages)
+
+
+def platform_operator() -> User:
+    return User.objects.create_user(
+        "deniz", "deniz@operator.example", is_staff=True, is_superuser=True
+    )
+
+
+def sender(operator: User) -> SenderDetails:
+    operations.save_sender(
+        Platform(operator), Signature("Deniz Örnek", "0500 000 00 00", "Örnek Mah. No: 1")
+    )
+    return SenderDetails.objects.get()
+
+
+def firm_with_team(name: str = "Örnek Enerji") -> tuple[Firm, User]:
+    tenant = Tenant.objects.create(name=name)
+    user = User.objects.create_user(
+        f"ayse-{tenant.pk}", f"ayse@firma{tenant.pk}.example", first_name="Ayşe", last_name="Gök"
+    )
+    Membership.objects.create(tenant=tenant, user=user, role=WorkspaceRole.ADMIN)
+    return Firm(tenant.name, tenant.pk), user
+
+
+def add_contact(operator: User, firm: Firm, address: str) -> None:
+    operations.add_contact(
+        Platform(operator),
+        firm,
+        NewContact(
+            "Mehmet Demir",
+            address,
+            ContactReason.ASKED,
+            "Telefonda istedi, 21.12",
+            domain_confirmed=True,
+        ),
+    )
+
+
+def draft(operator: User, firm: Firm, keys: Sequence[str] = ()) -> UUID:
+    submission = uuid4()
+    members = team(firm)
+    everyone = [person.key for person in [*members, *outsiders(firm, members)]]
+    operations.write_drafts(
+        Platform(operator),
+        submission,
+        chosen(firm, keys or everyone),
+        "Örnek GES: 30 günlük deneme",
+        MESSAGE,
+    )
+    return submission
+
+
+def seen(submission: UUID, now: datetime) -> str:
+    return operations.offer(
+        list(operations.drafts(submission)), SenderDetails.objects.filter(pk=1).first(), now
+    ).seen
+
+
+def plan(
+    operator: User, submission: UUID, now: datetime, when: When = When.SOON
+) -> list[OutreachMail]:
+    return operations.plan_mails(Platform(operator), submission, seen(submission, now), when)

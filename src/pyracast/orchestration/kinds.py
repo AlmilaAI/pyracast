@@ -33,6 +33,7 @@ from pyracast.method_forecasts.retrospective_runtime import deliver_retrospectiv
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
+from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.plants.models import ForecastUpdateLane
 from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.plants.publication import PUBLICATION
@@ -137,6 +138,7 @@ PRODUCTION_IMPORT = JobKind(
 )
 WEATHER_FEED = JobKind("deliver_weather_feed", BACKGROUND_QUEUE, deliver_weather_feed, priority=80)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
+OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
 KINDS = (
     COLLECTION,
     CALIBRATION,
@@ -153,6 +155,7 @@ KINDS = (
     WEATHER_FEED,
     PRODUCTION_IMPORT,
     STOP_JUDGEMENT,
+    OUTREACH_MAIL,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 # The mail queue has a worker service of its own (deploy/compose.yaml), as BACKGROUND_QUEUE has.

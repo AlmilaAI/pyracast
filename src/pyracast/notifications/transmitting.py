@@ -14,6 +14,7 @@ from django.utils import timezone
 from pyracast.accounts.models import OutboundMail, OutboundMailStatus
 from pyracast.background.lease import holding
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
+from pyracast.outreach.models import OutreachMail, OutreachStatus
 
 # Two-key shared advisory lock ("PYMS", the monotonic second the sender took it), taken first in
 # the transaction that commits a transmit marker and held until the outcome is committed.
@@ -134,7 +135,9 @@ def transmitting_mail() -> TransmittingMail:
     now = timezone.now()
     may_begin = _may_begin(
         NotificationDelivery.objects.all(), NotificationDeliveryStatus.SENDING, now
-    ) + _may_begin(OutboundMail.objects.all(), OutboundMailStatus.SENDING, now)
+    )
+    may_begin += _may_begin(OutboundMail.objects.all(), OutboundMailStatus.SENDING, now)
+    may_begin += _may_begin(OutreachMail.objects.all(), OutreachStatus.SENDING, now)
     at_work, oldest_second = _senders_at_work()
     oldest = 0 if oldest_second is None else max(0, int(monotonic()) - oldest_second)
     return TransmittingMail(may_begin + at_work, oldest)

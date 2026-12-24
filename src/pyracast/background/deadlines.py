@@ -77,6 +77,7 @@ ACTORS: dict[str, ActorBound] = {
     "revalidate_provider_account": ActorBound(LEASE, TIME_LIMIT),
     "send_forecast_reminder": ActorBound(LEASE, None),
     "send_outbound_mail": ActorBound(LEASE, None),
+    "send_outreach_mail": ActorBound(LEASE, None),
 }
 DRAIN = max(bound.longest_run for bound in ACTORS.values())
 # deploy/compose.yaml and the release scripts stop the background services within this.

@@ -1,6 +1,7 @@
 # Sending mail
 
-How every mail leaves the system; the code is in `src/pyracast/mail` and `src/pyracast/notifications`.
+How every mail leaves the system; the code is in `src/pyracast/mail`, `src/pyracast/notifications` and, for the
+mail a platform administrator writes to a company, `src/pyracast/outreach`.
 
 - Personal security mail precedes workspace notices, then forecast emails. A queued reminder can
   give its turn to one urgent message. Each worker invocation attempts at most one exchange.
@@ -30,3 +31,21 @@ How every mail leaves the system; the code is in `src/pyracast/mail` and `src/py
   ([accounts-and-sign-in.md](accounts-and-sign-in.md)) per hour and skips the rest.
 - `PYRACAST_EMAIL_BACKEND` chooses SMTP, Gmail or, in debug only, the console; the deployment check refuses
   production mail that cannot deliver. Gmail sends only as the configured sender, with the send scope alone.
+
+## Emails to companies
+
+- They leave from a mailbox of their own on another domain (`PYRACAST_OUTREACH_*`, queue `outreach` on
+  `worker`), so neither a slow server nor a bad reputation reaches the daily forecast. Until all four values are
+  set only drafts exist; nothing falls back to the operational mailbox.
+- A mail is planned only by a press on what the page showed: the form carries a digest of text, people and
+  sender, and a changed mail refuses it. It waits five minutes, at most ten leave on a day, none between
+  08:00 and 09:45.
+- The worker checks again under lock before its transmit marker: a stop, a refusal, a person who left the
+  company, one of our own addresses or an incomplete sender returns the mail to its draft with the reason. After the
+  marker it is sent, or "not known" and never sent again. A restore returns every planned mail to its draft.
+- An address that refused, by the link in the mail or recorded in the console, gets none of these mails from any
+  company; its daily forecast and account mail go on.
+- An outside address that fails raises no alarm. A refused credential raises `outreach_mailbox_refused` until a
+  mail leaves; a spent daily limit ends that day and the page says so.
+- No workspace screen, export or support visit shows these rows. Account erasure deletes a person's contacts and unsent
+  mails and keeps what was sent.
