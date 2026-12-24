@@ -183,7 +183,6 @@ INVARIANT_AUDIT = frozenset(
         "test_plant_operations",
         "test_platform_workspace_authority",
         "test_production_changes",
-        "test_provider_retry",
         "test_region_editing",
         "test_reminder_boundary",
         "test_reminder_catch_up",
@@ -205,7 +204,7 @@ SELECTION_SETS = {
     "subprocess": SUBPROCESS,
     "migration": MIGRATION,
     "browser": frozenset(path.stem for path in E2E.glob("test_*.py")),
-    "live": frozenset({"test_epias_live", "test_live_queue"}),
+    "live": frozenset({"test_epias_live"}),
 }
 MODULE_MARKERS = {
     module: frozenset(marker for marker, modules in SELECTION_SETS.items() if module in modules)

@@ -13,8 +13,11 @@ from pyracast.provider_retry import (
     checked_jitter_seconds,
     next_retry_at,
     retry_after_seconds,
+    retry_delay,
 )
 from tests.support.domain import NOW
+
+MAX_RETRY_SECONDS = 315_537_897_599
 
 
 def test_retry_after_two_days_is_not_shortened() -> None:
@@ -118,3 +121,58 @@ def test_weather_failed_attempt_tracks_reset_stop_timezone_and_max_cap() -> None
 def test_weather_failed_attempt_rejects_invalid_jitter(invalid: object) -> None:
     with pytest.raises(ValueError, match="jitter_seconds"):
         FailedAttempt(1).retry_at(NOW, jitter_seconds=cast(Any, invalid))
+
+
+@pytest.mark.parametrize("jitter", [0, 30])
+@pytest.mark.parametrize(
+    ("attempts", "base"),
+    [
+        (0, 30),
+        (1, 60),
+        (2, 120),
+        (3, 240),
+        (4, 480),
+        (5, 960),
+        (6, 1920),
+        (7, 1920),
+        (100, 1920),
+    ],
+)
+def test_retry_delay_attempt_ladder_caps_exponent_before_adding_jitter(
+    attempts: int, base: int, jitter: int
+) -> None:
+    assert retry_delay(attempts, jitter_seconds=jitter) == timedelta(seconds=base + jitter)
+
+
+@pytest.mark.parametrize("jitter", [0, 30])
+@pytest.mark.parametrize(
+    ("attempts", "retry_after", "minimum_seconds", "base"),
+    [
+        (1, None, 0, 60),
+        (1, 0, 0, 60),
+        (1, 10, 0, 60),
+        (1, 60, 0, 60),
+        (1, 900, 0, 900),
+        (1, 172800, 0, 172800),
+        (1, MAX_RETRY_SECONDS + 500, 0, MAX_RETRY_SECONDS),
+        (1, None, 1800, 1800),
+        (1, None, 2400, 2400),
+        (6, None, 2400, 2400),
+        (1, 2400, 1800, 2400),
+        (1, 900, 1800, 1800),
+    ],
+)
+def test_retry_jitter_is_bounded_and_preserves_provider_minimum(
+    attempts: int, retry_after: int | None, minimum_seconds: int, base: int, jitter: int
+) -> None:
+    assert retry_delay(
+        attempts, retry_after, minimum_seconds=minimum_seconds, jitter_seconds=jitter
+    ) == timedelta(seconds=base + jitter)
+
+
+@pytest.mark.parametrize("invalid", [-1, 31, True, False, 0.5])
+def test_retry_delay_rejects_invalid_jitter(invalid: object) -> None:
+    with pytest.raises(ValueError, match="jitter_seconds"):
+        checked_jitter_seconds(cast(Any, invalid))
+    with pytest.raises(ValueError, match="jitter_seconds"):
+        retry_delay(1, jitter_seconds=cast(Any, invalid))
