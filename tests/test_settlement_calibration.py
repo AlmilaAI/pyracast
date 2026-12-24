@@ -26,7 +26,7 @@ from tests.support.meter_periods import (
     record_settlement_identity,
     seed_activation,
 )
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
 
@@ -105,7 +105,7 @@ def test_selection_keeps_quality_override_and_excludes_stale_identity(
 def test_settlement_only_automatically_prepares_and_pins_revision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
     connection = meter_source(plant, system.member)
@@ -139,7 +139,7 @@ def test_settlement_only_automatically_prepares_and_pins_revision(
 def test_changed_settlement_identity_cannot_publish_or_activate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
     connection = meter_source(plant, system.member)

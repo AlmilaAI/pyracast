@@ -31,10 +31,10 @@ from pyracast.plants.operations import request_calibration
 from pyracast.plants.preparation import prepare_calibration
 from tests.support.calibration_automation import evaluated_run
 from tests.support.concurrency import paused_in
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.incident_calibration import incident
 from tests.support.plant_operations import (
-    make_plant,
+    make_provider_plant,
     publish_snapshot,
     ready_run,
     request_run,
@@ -45,11 +45,13 @@ from tests.support.plant_training import history
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _scope(system: System, plant: Plant) -> tuple[Member, int, int, int]:
+def _scope(system: ProviderSystem, plant: Plant) -> tuple[Member, int, int, int]:
     return Member(system.member), system.tenant.pk, system.region.pk, plant.pk
 
 
-def _edit(system: System, plant: Plant, outage: PlantIncident, **changes: object) -> PlantIncident:
+def _edit(
+    system: ProviderSystem, plant: Plant, outage: PlantIncident, **changes: object
+) -> PlantIncident:
     values = {
         "kind": outage.kind,
         "title": outage.title,
@@ -72,7 +74,7 @@ def _edit(system: System, plant: Plant, outage: PlantIncident, **changes: object
     )
 
 
-def _training_night(system: System) -> datetime:
+def _training_night(system: ProviderSystem) -> datetime:
     start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
     return start
 
@@ -97,7 +99,7 @@ def _calibration_events(plant: Plant) -> list[int]:
 
 
 def _settled_calibration(
-    system: System,
+    system: ProviderSystem,
     plant: Plant,
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -131,7 +133,7 @@ def _settled_calibration(
 def test_an_unchanged_settled_calibration_does_not_prepare_another_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = _settled_calibration(system, plant, monkeypatch)
 
     assert prepare_calibration(plant.pk) is None
@@ -142,7 +144,7 @@ def test_an_unchanged_settled_calibration_does_not_prepare_another_run(
 def test_an_outage_before_the_first_meter_day_prepares_a_successor(
     monkeypatch: pytest.MonkeyPatch, empty_digest: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     first_day = date(2026, 11, 1)
     start, end = local_day_bounds(first_day, system.binding.timezone)
     run = _settled_calibration(system, plant, monkeypatch, start_date=first_day)
@@ -165,7 +167,7 @@ def test_an_outage_before_the_first_meter_day_prepares_a_successor(
 def test_a_run_without_a_digest_keeps_its_pinned_outage_before_the_first_meter_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     first_day = date(2026, 11, 1)
     start, end = local_day_bounds(first_day, system.binding.timezone)
     outage = incident(system, plant, start, start + timedelta(hours=1))
@@ -185,7 +187,7 @@ def test_a_run_without_a_digest_keeps_its_pinned_outage_before_the_first_meter_d
 def test_changed_outage_evidence_blocks_a_candidate_and_automatic_promotion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     scope = _scope(system, plant)
     set_calibration_automation(Platform(system.admin), *scope[1:], enabled=True)
     run = evaluated_run(system, plant)
@@ -212,7 +214,7 @@ def test_changed_outage_evidence_blocks_a_candidate_and_automatic_promotion(
 def test_late_outage_supersedes_fit_preserves_meter_readings_and_cancel_restores_eligibility(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     history(system, plant)
     pending = request_run(system, plant)
     config = plant.current_configuration
@@ -273,7 +275,7 @@ def test_late_outage_supersedes_fit_preserves_meter_readings_and_cancel_restores
 def test_outage_recorded_while_fitting_prevents_publication(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     history(system, plant)
     run = request_run(system, plant)
     start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
@@ -294,7 +296,7 @@ def test_outage_recorded_while_fitting_prevents_publication(
 def test_fit_pins_night_outage_and_ignores_changes_outside_its_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     history(system, plant)
     start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
     night = incident(system, plant, start, start + timedelta(hours=1))
@@ -316,7 +318,7 @@ def test_fit_pins_night_outage_and_ignores_changes_outside_its_window(
 def test_preparing_an_issuance_keeps_the_calibration_when_outage_evidence_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     scope = _scope(system, plant)
     with transaction.atomic():
         history(system, plant)
@@ -347,7 +349,7 @@ def test_preparing_an_issuance_keeps_the_calibration_when_outage_evidence_change
 def test_replacing_the_calibration_clears_the_changed_evidence_flag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     scope = _scope(system, plant)
     activate_calibration(Platform(system.admin), *scope[1:], ready_run(system, plant).pk)
     target = date(2026, 11, 10)
@@ -372,7 +374,7 @@ def test_replacing_the_calibration_clears_the_changed_evidence_flag(
 def test_the_calibration_in_use_can_be_chosen_again_after_its_evidence_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     scope = _scope(system, plant)
     run = ready_run(system, plant)
     activation = activate_calibration(Platform(system.admin), *scope[1:], run.pk)
@@ -384,7 +386,7 @@ def test_the_calibration_in_use_can_be_chosen_again_after_its_evidence_changes(
 def test_a_successor_compares_against_the_factor_still_in_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     with transaction.atomic():
         history(system, plant)
         run = ready_run(system, plant)
@@ -399,7 +401,7 @@ def test_a_successor_compares_against_the_factor_still_in_use(
 def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     ready = ready_run(system, plant)
     scope = _scope(system, plant)
     activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
@@ -427,7 +429,7 @@ def test_an_issuance_keeps_its_payload_and_scenario_after_later_outage_edits(
 def test_pinned_outage_replay_keeps_the_original_meter_interval_labels(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     history(system, plant)
     start = _training_night(system)
     outage = incident(system, plant, start, start + timedelta(hours=1))
@@ -458,7 +460,7 @@ def test_pinned_outage_replay_keeps_the_original_meter_interval_labels(
 def test_editing_outage_details_keeps_the_open_run_and_the_factor_in_use(
     monkeypatch: pytest.MonkeyPatch, changes: dict[str, object]
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     start = _training_night(system)
     outage = incident(system, plant, start, start + timedelta(hours=1))
     ready = _settled_calibration(system, plant, monkeypatch)
@@ -485,7 +487,7 @@ def test_editing_outage_details_keeps_the_open_run_and_the_factor_in_use(
 def test_editing_an_outage_title_does_not_duplicate_a_settled_run(
     monkeypatch: pytest.MonkeyPatch, empty_digest: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     start = _training_night(system)
     outage = incident(system, plant, start, start + timedelta(hours=1))
     ready = _settled_calibration(system, plant, monkeypatch)
@@ -505,7 +507,7 @@ def test_editing_an_outage_title_does_not_duplicate_a_settled_run(
 def test_an_outage_title_edit_leaves_a_ready_candidate_activatable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     start = _training_night(system)
     outage = incident(system, plant, start, start + timedelta(hours=1))
     run = ready_run(system, plant)
@@ -523,7 +525,7 @@ def test_an_outage_title_edit_leaves_a_ready_candidate_activatable(
 def test_ending_an_outage_after_the_calibration_window_does_not_prepare_a_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     _, end = local_day_bounds(date(2026, 11, 8), system.binding.timezone)
     outage = incident(system, plant, end - timedelta(hours=1), None)
     ready = _settled_calibration(system, plant, monkeypatch)
@@ -550,7 +552,7 @@ def test_ending_an_outage_after_the_calibration_window_does_not_prepare_a_run(
 def test_the_fingerprint_tracks_outage_periods_across_revisions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     history(system, plant)
     configuration = plant.current_configuration
     assert configuration is not None
@@ -572,7 +574,7 @@ def test_the_fingerprint_tracks_outage_periods_across_revisions(
 def test_an_outage_write_waits_for_fit_publication_and_prepares_one_successor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     history(system, plant)
     run = request_run(system, plant)
     start = _training_night(system)
@@ -598,7 +600,7 @@ def test_an_outage_write_waits_for_fit_publication_and_prepares_one_successor(
 def test_a_fit_waits_for_the_outage_revision_before_checking_its_evidence(
     monkeypatch: pytest.MonkeyPatch, change_period: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     history(system, plant)
     start = _training_night(system)
     outage = incident(system, plant, start, start + timedelta(hours=1))

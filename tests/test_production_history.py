@@ -28,7 +28,12 @@ from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, declared_start
 from tests.support.invariants import stored_again
-from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
+from tests.support.plant_operations import (
+    make_plant,
+    make_provider_plant,
+    saved_actuals,
+    snapshot_for,
+)
 from tests.support.production_files import enter_observations
 from tests.support.production_history import upload
 
@@ -39,15 +44,15 @@ DAY = date(2026, 11, 8)
 def test_the_last_seven_days_open_and_take_values_whatever_the_reference_covers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     older = DAY - timedelta(days=9)
     saved_actuals(system, older)
     result = production_history(plant)
     assert result["start_date"] == date(2026, 11, 2)
     assert result["end_date"] == DAY
     assert len(result["intervals"]) == 168
-    uncovered, _ = local_day_bounds(DAY, system.binding.timezone)
-    covered, _ = local_day_bounds(older, system.binding.timezone)
+    uncovered, _ = local_day_bounds(DAY, system.region.timezone)
+    covered, _ = local_day_bounds(older, system.region.timezone)
     assert (
         upload(
             system,
@@ -68,7 +73,7 @@ ASTRAL_MISS_DAY = date(2026, 11, 4)
 
 
 def pacific_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     location = {"latitude": -20.0, "longitude": -87.5, "timezone": "America/Lima"}
     SiteBinding.objects.filter(pk=system.binding.pk).update(**location)
     Region.objects.filter(pk=system.region.pk).update(**location)
@@ -103,12 +108,12 @@ def test_history_saves_where_astral_misses_an_event(monkeypatch: pytest.MonkeyPa
 def test_reference_holes_drop_only_their_own_intervals(
     monkeypatch: pytest.MonkeyPatch, power: Any
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = saved_actuals(system, DAY)
     source.normalized_intervals[1]["power_kw"] = power
     stored_again(source)
     assert len(reference_intervals(plant.configurations.get(), DAY, NOW)) == 47
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     assert (
         upload(system, plant, [ObservationInput(start, start + timedelta(hours=1), Decimal(0))])[
             "created"
@@ -121,7 +126,7 @@ def test_reference_holes_drop_only_their_own_intervals(
 def test_a_reference_power_that_is_not_a_number_refuses_the_reference_alone(
     monkeypatch: pytest.MonkeyPatch, power: Any
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = saved_actuals(system, DAY)
     source.normalized_intervals[1]["power_kw"] = power
     stored_again(source)
@@ -134,9 +139,9 @@ def test_a_reference_power_that_is_not_a_number_refuses_the_reference_alone(
 def test_mixed_resolution_preserves_observations_after_revision_and_reference_loss(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = saved_actuals(system, DAY)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     row = ObservationInput(start, start + timedelta(minutes=30), Decimal(0))
     assert upload(system, plant, [row])["created"] == 1
     source.source_kind = "forecast"
@@ -219,7 +224,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
 def test_forecasts_and_future_publications_are_no_reference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     snapshot_for(system, DAY)
     configuration = plant.configurations.get()
     assert reference_intervals(configuration, DAY, NOW) == ()
@@ -235,7 +240,7 @@ def test_forecasts_and_future_publications_are_no_reference(
 def test_a_plant_without_a_provider_connection_has_no_reference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     saved_actuals(system, DAY)
     plant.configurations.update(binding=None)
     assert reference_intervals(plant.configurations.get(), DAY, NOW) == ()
@@ -255,10 +260,10 @@ def test_a_suspended_region_refuses_entry(monkeypatch: pytest.MonkeyPatch) -> No
 def test_history_preserves_dst_interval_bounds(
     monkeypatch: pytest.MonkeyPatch, day: date, count: int
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    system.binding.timezone = "Europe/Berlin"
+    system, plant = make_provider_plant(monkeypatch)
+    system.region.timezone = "Europe/Berlin"
     system.binding.save(update_fields=("timezone",))
-    PlantConfiguration.objects.filter(plant=plant).update(timezone=system.binding.timezone)
+    PlantConfiguration.objects.filter(plant=plant).update(timezone=system.region.timezone)
     saved_actuals(system, day)
     result = production_history(plant, start_date=day, end_date=day, resolution_minutes=30)
     assert len(result["intervals"]) == count
@@ -300,7 +305,7 @@ def test_history_api_validates_bounds_and_tenant_scope(monkeypatch: pytest.Monke
 def test_a_damaged_reference_day_leaves_the_production_page_readable(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = saved_actuals(system, DAY)
     rows = [dict(row) for row in source.normalized_intervals]
     rows[3]["start"] = "08.11.2026 03:00"
@@ -321,7 +326,7 @@ def test_a_damaged_reference_day_leaves_the_production_page_readable(
 
 
 def test_configless_history_and_source_interval_validation(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     plant.current_configuration_id = None
     plant.save()
     result = production_history(plant)
@@ -343,7 +348,7 @@ def test_configless_history_and_source_interval_validation(monkeypatch: pytest.M
 def test_invalid_actual_bounds_refuse_the_snapshot_instead_of_an_older_one(
     monkeypatch: pytest.MonkeyPatch, invalid_bounds: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     saved_actuals(system, DAY)
     latest = saved_actuals(system, DAY)
     first = latest.normalized_intervals[0]
@@ -376,7 +381,7 @@ def test_invalid_actual_bounds_refuse_the_snapshot_instead_of_an_older_one(
 def test_invalid_source_intervals_are_damage_of_their_snapshot(
     monkeypatch: pytest.MonkeyPatch, case: str, fault: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.configurations.get()
     source = saved_actuals(system, DAY)
     if case == "nonfinite":
@@ -417,7 +422,7 @@ def test_production_reads_support_15_30_60_sum_complete_only_and_preserve_native
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     q = timedelta(minutes=15)
     _seed_observations(
         system,
@@ -484,7 +489,7 @@ def test_production_grid_refuses_finer_view_than_effective_stored_rows(
     from tests.support.production_changes import edit, revert_token, write
 
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     client = Client()
     client.force_login(system.member)
     url = (
@@ -528,7 +533,7 @@ def test_production_grid_refuses_finer_view_than_effective_stored_rows(
     assert superseded_resp.json()["intervals"][0]["effective"]["energy_mwh"] == 1.0
 
     other_day = DAY - timedelta(days=1)
-    other_start, _ = local_day_bounds(other_day, system.binding.timezone)
+    other_start, _ = local_day_bounds(other_day, system.region.timezone)
     _seed_observations(system, plant, [(other_start, other_start + timedelta(minutes=30), 2.0)])
     other_query = {"start_date": other_day.isoformat(), "end_date": other_day.isoformat()}
     assert client.get(url, {**other_query, "resolution_minutes": "15"}).status_code == 400
@@ -542,9 +547,9 @@ def test_production_grid_refuses_finer_view_than_effective_stored_rows(
 def test_dst_quarter_production_history_emits_92_and_100_intervals_with_midnight_boundary(
     monkeypatch: pytest.MonkeyPatch, day: date, quarters: int
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     zone = "Europe/Berlin"
-    system.binding.timezone = zone
+    system.region.timezone = zone
     system.binding.save(update_fields=("timezone",))
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
     PlantConfiguration.objects.filter(plant=plant).update(timezone=zone)

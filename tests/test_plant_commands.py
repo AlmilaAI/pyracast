@@ -26,9 +26,15 @@ from pyracast.plants.models import (
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.calibration_automation import import_fit_history
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 from tests.support.metering import PROVIDER_PLANT, connect
-from tests.support.plant_operations import make_plant, ready_run, request_run, saved_actuals
+from tests.support.plant_operations import (
+    make_plant,
+    make_provider_plant,
+    ready_run,
+    request_run,
+    saved_actuals,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -49,7 +55,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_calibration_commands_are_reserved_for_platform_administrators(
     monkeypatch: pytest.MonkeyPatch, command: str, choice: str, role: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     next_check = NOW + timedelta(days=1)
     if choice == "off":
@@ -137,7 +143,7 @@ def test_calibration_commands_are_reserved_for_platform_administrators(
 def test_calibrate_plant_run_reports_the_result_when_automation_promotes_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     set_calibration_automation(
         Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
@@ -168,7 +174,7 @@ def test_calibrate_plant_run_reports_the_result_when_automation_promotes_it(
 def test_calibrate_plant_run_refuses_to_fit_before_the_cutoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     CalibrationRun.objects.filter(pk=run.pk).update(cutoff_at=NOW + timedelta(minutes=1))
     output = StringIO()
@@ -217,7 +223,7 @@ def test_calibration_automation_requires_exactly_one_switch(
 
 
 def test_operator_workflow_and_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     saved_actuals(system, date(2020, 1, 1))
     monkeypatch.chdir(tmp_path)
     out = StringIO()

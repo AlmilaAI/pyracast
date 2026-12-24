@@ -69,7 +69,7 @@ from tests.support.meter_periods import (
     release,
 )
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
-from tests.support.plant_operations import make_plant, ready_run, saved_actuals
+from tests.support.plant_operations import make_plant, make_provider_plant, ready_run, saved_actuals
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations, import_file
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
@@ -86,7 +86,7 @@ def test_correction_survives_imports_and_revert_uses_latest_provider(
     assert config is not None
     source = (config, provider(system, plant))
     original = acquisition(source)
-    start, end = local_day_bounds(DAY, system.binding.timezone)
+    start, end = local_day_bounds(DAY, system.region.timezone)
     slot = start + timedelta(hours=10)
     first = write(system, plant, [edit(slot, 3500)], unit="kWh")["ids"][0]
     newer = acquisition(source, minute=1, values=["30"] * 24)
@@ -152,7 +152,7 @@ def test_as_of_correction_and_revert_preserve_old_measurements(
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
-    start, end = local_day_bounds(DAY, system.binding.timezone)
+    start, end = local_day_bounds(DAY, system.region.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
     second = write(system, plant, [edit(start, 3, revision_id=first)])["ids"][0]
@@ -204,7 +204,7 @@ def test_settlement_original_wins_once_per_hour(monkeypatch: pytest.MonkeyPatch)
     source = _current_cfg(plant), provider(system, plant)
     settled = acquisition(source, "settlement_injection", values=["12"] * 24)
     acquisition(source, minute=1)
-    start, end = local_day_bounds(DAY, system.binding.timezone)
+    start, end = local_day_bounds(DAY, system.region.timezone)
     selected, _ = select_measurements(source[0], start, end, NOW)
     assert len(selected) == 24
     assert all(row.snapshot == settled for row in selected)
@@ -235,7 +235,7 @@ def test_review_and_reversal_follow_visible_meter_results(
     config = _current_cfg(plant)
     source = config, provider(system, plant)
     first = acquisition(source)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     slot = start + timedelta(hours=10)
     hour = timedelta(hours=1)
     revision = write(system, plant, [edit(slot, 3)])["ids"][0]
@@ -343,7 +343,7 @@ def test_correction_checks_the_manual_revision_after_a_meter_change(
     source = config, provider(system, plant)
     acquisition(source)
     client, base = _production_api(system, plant)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     hour = timedelta(hours=1)
     row = {
         "action": "set",
@@ -411,7 +411,7 @@ def test_a_saved_status_uploaded_unchanged_under_an_outage_and_after_its_cancell
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    day_start, _ = local_day_bounds(DAY, system.binding.timezone)
+    day_start, _ = local_day_bounds(DAY, system.region.timezone)
     slot = day_start + timedelta(hours=10)
     saved = write(system, plant, [edit(slot, 2)])["ids"][0]
     outage = incident(system, plant, slot - timedelta(hours=1), slot + timedelta(hours=2))
@@ -442,7 +442,7 @@ def test_status_and_source_cells_are_stored_as_written(
     monkeypatch: pytest.MonkeyPatch, word: str
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    day_start, _ = local_day_bounds(DAY, system.binding.timezone)
+    day_start, _ = local_day_bounds(DAY, system.region.timezone)
     slot = day_start + timedelta(hours=10)
     saved = write(system, plant, [edit(slot, 2)])["ids"][0]
     client, base = _production_api(system, plant)
@@ -498,7 +498,7 @@ def test_a_downloaded_day_of_provider_values_with_one_corrected_hour_writes_one_
     values: list[str | None] = ["0"] * 9
     values.extend(["24", "26", "28"] + ["0"] * 12)
     acquisition((config, provider(system, plant)), values=values)
-    day_start, _ = local_day_bounds(DAY, system.binding.timezone)
+    day_start, _ = local_day_bounds(DAY, system.region.timezone)
     corrected = day_start + timedelta(hours=10)
     incident(system, plant, corrected - timedelta(hours=1), corrected + timedelta(hours=2))
     client, base = _production_api(system, plant)
@@ -540,7 +540,7 @@ def test_an_energy_in_kilowatt_hours_equals_the_same_energy_in_megawatt_hours(
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
-    day_start, _ = local_day_bounds(DAY, system.binding.timezone)
+    day_start, _ = local_day_bounds(DAY, system.region.timezone)
     provided, entered = day_start + timedelta(hours=10), day_start + timedelta(hours=11)
     import_file(
         system,
@@ -578,7 +578,7 @@ def test_batch_rejects_stale_and_overlap_without_partial_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
     with raises_code("production_revision_changed"):
         write(system, plant, [edit(start + timedelta(hours=1)), edit(start, 3)])
@@ -600,7 +600,7 @@ def test_half_hour_manual_quality_suppresses_whole_provider_hour(
     config = plant.current_configuration
     assert config is not None
     acquisition((config, provider(system, plant)))
-    start, end = local_day_bounds(DAY, system.binding.timezone)
+    start, end = local_day_bounds(DAY, system.region.timezone)
     slot = start + timedelta(hours=10)
     saved = ProductionObservation.objects.create(
         plant=plant,
@@ -639,7 +639,7 @@ def test_preview_units_stale_token_and_missing_are_explicit(
     config = plant.current_configuration
     assert config is not None
     acquisition((config, provider(system, plant)), values=["0", None] + ["26"] * 22)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     change = edit(start, 1500)
     prepared = prepare_production_changes(config, "kWh", [change])
     assert not ProductionObservation.objects.exists()
@@ -664,7 +664,7 @@ def test_current_configuration_and_meter_basis_boundaries(monkeypatch: pytest.Mo
     old_config = plant.current_configuration
     assert old_config is not None
     acquisition((old_config, provider(system, plant)))
-    start, end = local_day_bounds(DAY, system.binding.timezone)
+    start, end = local_day_bounds(DAY, system.region.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
     revise_plant(
         Member(system.member),
@@ -704,7 +704,7 @@ def test_current_configuration_and_meter_basis_boundaries(monkeypatch: pytest.Mo
 
 def test_api_permissions_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     base = (
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/"
     )
@@ -788,7 +788,7 @@ def test_api_permissions_and_validation(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_concurrent_corrections_have_one_winner(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
     barrier = Barrier(2)
 
@@ -816,7 +816,7 @@ def test_concurrent_corrections_have_one_winner(monkeypatch: pytest.MonkeyPatch)
 def test_database_current_overlap_and_revision_purge(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
     write(system, plant, [edit(start, 3, revision_id=first)])
     with pytest.raises(IntegrityError), transaction.atomic():
@@ -903,7 +903,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, plant = make_plant(monkeypatch, label="p21-period")
+    system, plant = make_provider_plant(monkeypatch, label="p21-period")
     client = _SettledClient()
     conn = connect(plant, system.admin, client=client)
     plant.refresh_from_db()
@@ -924,7 +924,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     assert production_identity_current(cal_run)
 
     release(monkeypatch, plant, system.admin, NOW)
-    other_sys, other_plant = make_plant(monkeypatch, label="p21-other")
+    other_sys, other_plant = make_provider_plant(monkeypatch, label="p21-other")
     connect(other_plant, other_sys.admin, client=client)
     release(monkeypatch, other_plant, other_sys.admin, NOW)
     connect(plant, system.admin, client=client)
@@ -946,7 +946,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
 
     # Run-0 entry stays after first connect, cannot be edited via expected_revision_id,
     # and a new run-1 entry overrides it cleanly across Production, Comparison and morning reader.
-    sys2, plant2 = make_plant(monkeypatch, label="p21-run0")
+    sys2, plant2 = make_provider_plant(monkeypatch, label="p21-run0")
     saved_actuals(sys2, DAY)
     slot10 = start + timedelta(hours=10)
     slot11 = start + timedelta(hours=11)
@@ -1053,7 +1053,7 @@ def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_en
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="s1-revert")
-    start, end = local_day_bounds(DAY, system.binding.timezone)
+    start, end = local_day_bounds(DAY, system.region.timezone)
     slot10 = start + timedelta(hours=10)
     slot11 = start + timedelta(hours=11)
 
@@ -1143,7 +1143,7 @@ def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_en
 
     # On a day with a pre-meter entry overridden and reverted in run 1, the entry remains effective.
     other_day = DAY - timedelta(days=1)
-    other_start, _ = local_day_bounds(other_day, system.binding.timezone)
+    other_start, _ = local_day_bounds(other_day, system.region.timezone)
     other_slot = other_start + timedelta(hours=10)
     ProductionObservation.objects.create(
         plant=plant,
@@ -1156,7 +1156,7 @@ def test_reverting_a_correction_over_a_pre_meter_entry_restores_the_pre_meter_en
         source="operator",
         recorded_by=system.member,
     )
-    day_end = local_day_bounds(other_day + timedelta(days=1), system.binding.timezone)[0]
+    day_end = local_day_bounds(other_day + timedelta(days=1), system.region.timezone)[0]
     watermark_before = ProductionObservation.objects.latest("pk").pk
     assert latest_measurement_day(cfg, day_end, NOW, watermark_before) == other_day
     rev_id = write(system, plant, [edit(other_slot, 5.0)])["ids"][0]
@@ -1181,7 +1181,7 @@ def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="s5-preview")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h10 = start + timedelta(hours=10)
     h10_30 = h10 + timedelta(minutes=30)
     h11 = h10 + timedelta(hours=1)
@@ -1239,7 +1239,7 @@ def test_coverage_rule_refuses_half_hour_on_suppressed_straddling_pre_meter_entr
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="t5-boundary")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h10 = start + timedelta(hours=10)
     h10_30 = h10 + timedelta(minutes=30)
     h11 = h10 + timedelta(hours=1)
@@ -1386,7 +1386,7 @@ def test_straddling_active_and_pre_meter_entries_do_not_duplicate_boundary_heads
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="t5-straddle-dedup")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h10_30 = start + timedelta(hours=10, minutes=30)
     h11 = start + timedelta(hours=11)
     h12 = start + timedelta(hours=12)
@@ -1440,7 +1440,7 @@ def test_production_interval_output_reports_revert_effective_for_all_three_outco
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="s1-revert-output")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     slot09 = start + timedelta(hours=9)
     slot10 = start + timedelta(hours=10)
     slot11 = start + timedelta(hours=11)
@@ -1680,7 +1680,7 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="r1-s1-bounds")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h09 = start + timedelta(hours=9)
     h09_30 = h09 + timedelta(minutes=30)
     h10 = start + timedelta(hours=10)
@@ -2227,7 +2227,7 @@ def test_direct_undo_refuses_when_settlement_changes_displayed_outcome_and_prese
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="s3-direct-undo")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
 
@@ -2427,7 +2427,7 @@ def test_direct_quality_edit_preserves_mwh_energy_bit_for_bit(
     system, plant = make_plant(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = h10 + timedelta(hours=1)
     exact_energy = Decimal("0.001005")
@@ -2574,7 +2574,7 @@ def test_file_import_stores_watt_hour_decimals_removes_sum_tail_and_compares_on_
     assert not stored[3].energy_mwh.is_signed()
 
     history = production_history(plant, start_date=DAY, end_date=DAY)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h11 = start + timedelta(hours=11)
     h11_slot = next(row for row in history["intervals"] if row["starts_at"] == h11)
     assert h11_slot["effective"]["energy_mwh"] == 3.647062
@@ -2663,7 +2663,7 @@ def test_hand_entry_enforces_plant_step_in_mwh_refuses_overflow_and_normalizes_n
     sys800, p800 = _tiered_plant(
         monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="step800"
     )
-    start800, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    start800, _ = local_day_bounds(DAY, sys800.region.timezone)
     h10 = start800 + timedelta(hours=10)
     for unit, bad in (
         ("kWh", 123.4),
@@ -2696,7 +2696,7 @@ def test_hand_entry_enforces_plant_step_in_mwh_refuses_overflow_and_normalizes_n
     sys30, p30 = _tiered_plant(
         monkeypatch, dc_mw=0.03, licence_kind=LicenceKind.UNLICENSED, label="step30"
     )
-    start30, _ = local_day_bounds(DAY, sys30.binding.timezone)
+    start30, _ = local_day_bounds(DAY, sys30.region.timezone)
     h10_30 = start30 + timedelta(hours=10)
     for bad in (24.45, 1234.0004):
         en = post_change(sys30, p30, h10_30, unit="kWh", energy=bad, lang="en")
@@ -2714,7 +2714,7 @@ def test_hand_entry_enforces_plant_step_in_mwh_refuses_overflow_and_normalizes_n
     sys15, p15 = _tiered_plant(
         monkeypatch, dc_mw=15.0, licence_kind=LicenceKind.LICENSED, label="step15"
     )
-    start15, _ = local_day_bounds(DAY, sys15.binding.timezone)
+    start15, _ = local_day_bounds(DAY, sys15.region.timezone)
     h10_15 = start15 + timedelta(hours=10)
     for bad in (1.2345, 1.2340004, "1.234" + "0" * 35 + "1"):
         en = post_change(sys15, p15, h10_15, unit="MWh", energy=bad, lang="en")
@@ -2767,7 +2767,7 @@ def test_hand_entry_exempts_untouched_stored_energy_and_preserves_replay_after_t
     sys800, p800 = _tiered_plant(
         monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="qual800"
     )
-    start, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    start, _ = local_day_bounds(DAY, sys800.region.timezone)
     h10, h11, h12 = (start + timedelta(hours=h) for h in (10, 11, 12))
     day_text = DAY.isoformat()
 
@@ -2872,7 +2872,7 @@ def test_hand_entry_exempts_untouched_stored_energy_and_preserves_replay_after_t
     sys30, p30 = _tiered_plant(
         monkeypatch, dc_mw=0.03, licence_kind=LicenceKind.UNLICENSED, label="tier30"
     )
-    start30, _ = local_day_bounds(DAY, sys30.binding.timezone)
+    start30, _ = local_day_bounds(DAY, sys30.region.timezone)
     h10_30 = start30 + timedelta(hours=10)
     h11_30 = start30 + timedelta(hours=11)
     cfg30 = p30.current_configuration
@@ -2943,7 +2943,7 @@ def test_decimal_write_replay_equality_and_json_number_observation_output(
     system, plant = make_plant(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
     day_text = DAY.isoformat()
@@ -3025,7 +3025,7 @@ def test_database_check_constraints_reject_negative_and_overflow_observation_ene
     system, plant = make_plant(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h10 = start + timedelta(hours=10)
 
     def create_raw(value: Decimal, offset: int) -> None:
@@ -3344,7 +3344,7 @@ def test_quarter_hour_coverage_rule_enforces_whole_hour_over_provider_and_earlie
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="quarter-coverage")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     q = timedelta(minutes=15)
     h08 = start + timedelta(hours=8)
     h09 = start + timedelta(hours=9)
@@ -3594,8 +3594,8 @@ def test_non_integer_hour_timezone_uses_local_hour_for_coverage_and_revert_outco
     from pyracast.plants.production_changes import ProductionChange, batch_revert_outcomes
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, plant = make_plant(monkeypatch, label="kolkata-tz")
-    system.binding.timezone = "Asia/Kolkata"
+    system, plant = make_provider_plant(monkeypatch, label="kolkata-tz")
+    system.region.timezone = "Asia/Kolkata"
     system.binding.save(update_fields=("timezone",))
     PlantConfiguration.objects.filter(plant=plant).update(timezone="Asia/Kolkata")
     plant.refresh_from_db()
@@ -3647,7 +3647,7 @@ def test_import_classify_and_manual_projection_agree_on_coverage_violations(
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="proj-parity")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     h08 = start + timedelta(hours=8)
     h08_30 = h08 + timedelta(minutes=30)
     h09 = start + timedelta(hours=9)
@@ -3754,7 +3754,7 @@ def test_production_endpoints_parse_raw_json_decimals_strictly_and_refuse_extrem
     )
     cfg = p800.current_configuration
     assert cfg is not None
-    start, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    start, _ = local_day_bounds(DAY, sys800.region.timezone)
     h10 = start + timedelta(hours=10)
     h11 = start + timedelta(hours=11)
 
@@ -3857,7 +3857,7 @@ def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_direct
     sys800, p800 = _tiered_plant(
         monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="invrun0"
     )
-    start, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    start, _ = local_day_bounds(DAY, sys800.region.timezone)
     h12 = start + timedelta(hours=12)
     day_text = DAY.isoformat()
 
@@ -3912,7 +3912,7 @@ def test_three_entered_quarters_with_gap_over_provider_hour_can_be_previewed_and
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="gap-group-revert")
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     q = timedelta(minutes=15)
     h08 = start + timedelta(hours=8)
 
@@ -4005,7 +4005,7 @@ def test_only_hours_a_plant_stood_still_or_may_have_are_shown_as_an_outage(
     system, plant = make_plant(monkeypatch)
     config = _current_cfg(plant)
     acquisition((config, provider(system, plant)), values=["1"] * 24)
-    start, end = local_day_bounds(DAY, system.binding.timezone)
+    start, end = local_day_bounds(DAY, system.region.timezone)
     hour = timedelta(hours=1)
     corrected, stopped, unknown = (start + n * hour for n in (8, 11, 14))
     correction = write(system, plant, [edit(corrected, 2)])["ids"][0]

@@ -23,7 +23,7 @@ def test_production_loads_provider_once_and_preserves_original_under_manual_over
     configuration = plant.current_configuration
     assert configuration is not None
     acquisition((configuration, provider(system, plant)))
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     observation = ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,

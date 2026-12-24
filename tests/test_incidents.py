@@ -353,7 +353,7 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
         PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
-    other_region, _ = sibling(system)
+    other_region = sibling(system)
     other = create_plant(
         Member(system.member),
         system.tenant.pk,

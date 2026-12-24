@@ -80,7 +80,7 @@ from tests.support.domain import NOW, declared_start
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant, recorded_access
-from tests.support.plant_operations import make_plant, saved_actuals
+from tests.support.plant_operations import make_plant, make_provider_plant, saved_actuals
 from tests.support.production_changes import edit, revert_token, write
 from tests.support.production_files import enter_observations
 from tests.support.provisional_measurements import DAY, acquisition
@@ -114,7 +114,7 @@ def _interval_by_start(history: dict[str, object], start: datetime) -> dict[str,
 def test_same_scope_reapproval_keeps_entered_values_across_screen_calibration_method_and_editor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
     start, end = local_day_bounds(DAY, c1.timezone)
@@ -528,7 +528,7 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
     from pyracast.forecasts.intraday import completed_actual_intervals
     from pyracast.plants.forecast_sources import compose_snapshots
 
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
     start, end = local_day_bounds(DAY, c1.timezone)

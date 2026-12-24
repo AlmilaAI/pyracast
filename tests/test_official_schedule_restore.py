@@ -130,9 +130,7 @@ def test_automatic_seeding_respects_precedence_and_does_not_reopen_terminal_work
         expect_next=(PLAN, changed.pk),
     )
     changed = supersede_official_schedule_job(changed, now=NOW, competing=(), expect_next=None)
-    approve_region(
-        system.admin, plant.region_id, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, plant.region_id, None, NOW, verified_market_code=False)
     failed = OfficialScheduleJob.objects.create(
         mapping=manual,
         target_date=TODAY + DAY,

@@ -1357,7 +1357,6 @@ def test_a_previously_absent_code_can_complete_its_first_settlement_check(market
 
 def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) -> None:
     from pyracast.background.clock import Clock
-    from pyracast.forecasts.models import CollectionJob
     from pyracast.metering.market_priority import METER
     from pyracast.metering.models import MeterRequirement
     from pyracast.method_forecasts.background_candidates import (
@@ -1368,7 +1367,6 @@ def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) 
 
     market.patch.setattr(Clock, "elapsed", lambda _: 0.0)
     system, plant = market.site("history")
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     linked = attach(market.patch, plant, system.admin, NOW)
     candidate = next(ranked_background_candidates(NOW))
     req = MeterRequirement.objects.get(pk=candidate.job_id, background=True)

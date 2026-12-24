@@ -25,10 +25,16 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.transfer import transfer_model
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, System, declared_start
+from tests.support.domain import NOW, ProviderSystem, System, declared_start
 from tests.support.incident_calibration import incident
 from tests.support.method_issues import capacity_of, rows_at
-from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
+from tests.support.plant_operations import (
+    make_plant,
+    make_provider_plant,
+    publish_snapshot,
+    ready_run,
+    snapshot_for,
+)
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -45,7 +51,7 @@ def admin(system: System) -> Client:
     return client
 
 
-def _prepared_outage(system: System, day: date) -> dict[str, Any]:
+def _prepared_outage(system: ProviderSystem, day: date) -> dict[str, Any]:
     snapshot = snapshot_for(system, day, collected_at=timezone.now() + timedelta(minutes=1))
     [prepared] = prepare_forecast_issuances(snapshot)
     assert prepared.target_date == day
@@ -57,9 +63,9 @@ def _prepared_outage(system: System, day: date) -> dict[str, Any]:
 def test_outage_keeps_zero_power_after_rename_and_parameter_edit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     day = date(2026, 11, 10)
-    start, _ = local_day_bounds(day, system.binding.timezone)
+    start, _ = local_day_bounds(day, system.region.timezone)
     monkeypatch.setattr(timezone, "now", lambda: start + timedelta(hours=2))
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     declared = plant.current_configuration_id
@@ -83,7 +89,7 @@ def test_outage_keeps_zero_power_after_rename_and_parameter_edit(
 def test_an_unknown_effect_never_invents_affected_power(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     incident(system, plant, NOW - timedelta(hours=1), None, effect="unknown")
 
     scenario = _prepared_outage(system, date(2026, 11, 10))
@@ -94,7 +100,7 @@ def test_an_unknown_effect_never_invents_affected_power(
 
 
 def test_a_stop_stays_zero_after_the_plant_is_rebuilt(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     incident(system, plant, NOW - timedelta(hours=1), None)
     revise_plant(
         Member(system.member),
@@ -245,16 +251,16 @@ def test_outage_write_behind_a_held_lock_answers_busy_and_records_nothing(
 def test_an_outage_scenario_retains_the_calibration_of_its_forecast(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     ready = ready_run(system, plant)
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
     target = date(2026, 11, 10)
     snapshot = publish_snapshot(snapshot_for(system, target, collected_at=NOW))
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
-    history_start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
+    history_start, _ = local_day_bounds(date(2026, 11, 4), system.region.timezone)
     incident(system, plant, history_start + timedelta(hours=9), history_start + timedelta(hours=10))
-    day_start, _ = local_day_bounds(target, system.binding.timezone)
+    day_start, _ = local_day_bounds(target, system.region.timezone)
     active = incident(system, plant, day_start + timedelta(hours=8), None)
     payload = forecast_payload(
         ready.configuration,
@@ -291,7 +297,7 @@ def test_an_outage_scenario_retains_the_calibration_of_its_forecast(
 def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     ready = ready_run(system, plant)
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     activate_calibration(Platform(system.admin), *scope[1:], ready.pk)
@@ -317,7 +323,7 @@ def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evi
     }
     assert outlook["calibration_id"] == ready.pk
     before = deepcopy(outlook)
-    history_start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
+    history_start, _ = local_day_bounds(date(2026, 11, 4), system.region.timezone)
     incident(system, plant, history_start + timedelta(hours=9), history_start + timedelta(hours=10))
     evaluated = incident_scenario(outlook, target, 60, timezone.now())
     assert outlook == before
@@ -334,7 +340,7 @@ def test_scenario_of_a_calibrated_outlook_keeps_its_factor_and_flags_changed_evi
 def test_a_new_issuance_keeps_the_calibration_in_use_for_both_scenarios(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     run.created_at = run.completed_at = run.cutoff_at = NOW - timedelta(hours=3)
     run.save()
@@ -343,7 +349,7 @@ def test_a_new_issuance_keeps_the_calibration_in_use_for_both_scenarios(
         plant=plant, configuration=run.configuration, calibration=run
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(hours=1))
-    window, _ = local_day_bounds(run.window_end, system.binding.timezone)
+    window, _ = local_day_bounds(run.window_end, system.region.timezone)
     incident(system, plant, window + timedelta(hours=9), window + timedelta(hours=10))
     active = incident(system, plant, NOW - timedelta(minutes=90), None)
     day = date(2026, 11, 10)

@@ -26,7 +26,6 @@ from pyracast.change_requests.operations import approve_request, submit_producti
 from pyracast.change_requests.queries import request_detail
 from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasError, EpiasPlant
 from pyracast.errors import DomainError, ForbiddenError
-from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.detection_state import (
     OutageReferenceDecision,
     OutageReferenceSource,
@@ -106,13 +105,13 @@ from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_directory import UNRELATED, check_proposal, publish
 from tests.support.meter_periods import Meter, attach, detach, release, seed_revision
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.official_schedule import record_basis, stored_snapshot
-from tests.support.plant_operations import make_plant, ready_run, saved_actuals
+from tests.support.plant_operations import make_plant, make_provider_plant, ready_run, saved_actuals
 from tests.support.support_visits import (
     changes,
     editing_on,
@@ -588,13 +587,10 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
         lease_token=p_lease,
         lease_expires_at=expires,
     )
-    validate_binding(
-        pending_sys.admin, pending_sys.binding.pk, FakeAdapter(), NOW - timedelta(hours=1)
-    )
     approve_region(
         pending_sys.admin,
         pending_sys.region.pk,
-        pending_sys.binding.pk,
+        None,
         NOW,
         verified_market_code=False,
     )
@@ -614,7 +610,7 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub(realtime=(PLANT_A, PLANT_B), settlement=(PLANT_A_ST,))
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username="p2-viewer", email="p2-viewer@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -916,8 +912,7 @@ def test_p3_deferred_connect_deferred_switch_and_r6_version_guard(
     assert acc.json()["proposal"]["awaits_approval"] is True
     assert not EpiasConnection.objects.filter(plant=p1).exists()
 
-    validate_binding(sys1.admin, sys1.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(sys1.admin, sys1.region.pk, sys1.binding.pk, NOW, verified_market_code=False)
+    approve_region(sys1.admin, sys1.region.pk, None, NOW, verified_market_code=False)
     reconcile_production()
     conn1 = EpiasConnection.objects.get(plant=p1)
     assert conn1.enabled
@@ -1045,7 +1040,7 @@ def test_p4_renumbered_realtime_id_keeps_calibration_evidence_and_hides_old_read
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub(realtime=(PLANT_A,), settlement=(PLANT_A_ST,))
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     conn = connect(plant, system.admin, client=stub.client(), identity=PLANT_A)
     config = _current_cfg(plant)
     mon = date(2026, 11, 2)
@@ -1078,7 +1073,7 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub()
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username=f"p4v-{kind}", email=f"p4v-{kind}@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -1305,7 +1300,7 @@ def test_p4_switch_aba_isolates_readings_and_keeps_entries(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub()
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username="p4-viewer", email="p4-viewer@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -2393,9 +2388,7 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
         PlantParameters(production_start=START, name="Sibling"),
         Values(100, 130, START),
     )
-    sys_sib = System(
-        system.member, system.admin, system.tenant, region2, system.account, system.binding
-    )
+    sys_sib = System(system.member, system.admin, system.tenant, region2)
     _connect_via_api(client, sys_sib, plant2, CODE_A, stub)
     st_sib = _get_code(client, sys_sib, plant2)
     assert (
@@ -2757,10 +2750,7 @@ def test_forecast_distinguishes_acceptance_connection_and_collection(
     )
     assert accepted.json()["proposal"]["state"] == "accepted"
     assert reasons() == [review]
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
     weather = ("waiting_for_weather_data", None)
     assert reasons() == [("no_production_data", "market_code_connecting"), weather]
     console, _ = verified_admin()
@@ -2816,7 +2806,6 @@ class CodeApplicant:
 def _applicant(label: str, *, pending: bool = False) -> CodeApplicant:
     if pending:
         system = make_system(label=label)
-        system.binding.delete()
         plant = create_plant(
             Member(system.member),
             system.tenant.pk,

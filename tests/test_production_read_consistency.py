@@ -22,7 +22,7 @@ def test_production_keeps_manual_metadata_and_effective_value_from_the_same_read
     configuration = plant.current_configuration
     assert configuration is not None
     acquisition((configuration, provider(system, plant)))
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     published = False
 
     def record_after_selection(

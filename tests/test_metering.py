@@ -17,7 +17,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.background.clock import Clock
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasError, EpiasPlant, EpiasReading
-from pyracast.forecasts.models import CollectionJob, RequestAttempt
+from pyracast.forecasts.models import RequestAttempt
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import LEASE_DURATION, pending_epias_ids
 from pyracast.metering.market_admission import finish_permit
@@ -278,8 +278,7 @@ def test_daily_slot_uses_market_night_independently_of_forecast_times(
 def test_duplicate_workers_only_one_external_acquisition(
     monkeypatch: pytest.MonkeyPatch, nightly: bool
 ) -> None:
-    system, _, _ = connected(monkeypatch)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    _system, _, _ = connected(monkeypatch)
     identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT) if nightly else []
     job_id = (
         EpiasCollectionJob.objects.filter(pk__in=identifiers).first()
@@ -766,7 +765,7 @@ def test_reapproving_suspended_region_with_unchanged_configuration_reopens_meter
     approve_region(
         system.admin,
         system.region.pk,
-        system.binding.pk,
+        None,
         NOW,
         verified_market_code=reviewed_market_code(plant),
     )

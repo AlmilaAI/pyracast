@@ -48,6 +48,7 @@ from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 from pyracast.trash import RETENTION, _BudgetSpentError, _delete, purge_expired, trash_region
 from tests.support.api import verified_admin
+from tests.support.domain import with_provider_site
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
 from tests.support.method_issues import capacity_of, enrol_capacity, neutral_plant, rows_at
@@ -84,6 +85,13 @@ DAY = timedelta(days=1)
 
 
 FIRST_OUT = datetime(2026, 2, 28, 21, tzinfo=UTC)
+
+
+@pytest.fixture
+def provider_capacity_site(capacity_site: CapacitySite) -> CapacitySite:
+    system = with_provider_site(capacity_site.system)
+    capacity_site.plant.refresh_from_db()
+    return replace(capacity_site, system=system)
 
 
 def incident_values(available_dc_mw: float) -> dict[str, Any]:
@@ -129,10 +137,10 @@ def test_a_panel_figure_is_below_the_first_days_panels_and_stays_absolute(
 
 @pytest.mark.parametrize("change", ["capacity", "inverter", "meter"])
 def test_a_panel_record_gives_no_outage_scenario_on_either_path(
-    capacity_site: CapacitySite,
+    provider_capacity_site: CapacitySite,
     change: str,
 ) -> None:
-    site = capacity_site
+    site = provider_capacity_site
     scope = (
         Member(site.system.member),
         site.system.tenant.pk,
@@ -157,7 +165,9 @@ def test_a_panel_record_gives_no_outage_scenario_on_either_path(
             ).current_configuration
     configuration = site.plant.current_configuration
     assert configuration is not None
-    snapshot = snapshot_for(site.system, target, power_kw=1, collected_at=MORNING)
+    snapshot = snapshot_for(
+        with_provider_site(site.system), target, power_kw=1, collected_at=MORNING
+    )
     normal = forecast_payload(
         configuration,
         snapshot,
@@ -211,9 +221,9 @@ def test_a_panel_record_requires_a_positive_finite_value(
 
 
 def test_calibration_window_cannot_start_before_the_current_capacity_row(
-    capacity_site: CapacitySite,
+    provider_capacity_site: CapacitySite,
 ) -> None:
-    site = capacity_site
+    site = provider_capacity_site
     configuration_id = site.plant.current_configuration_id
     assert configuration_id is not None
     with pytest.raises(ValidationError, match=r"Choose a period that starts on .+ or later\."):
@@ -229,9 +239,9 @@ def test_calibration_window_cannot_start_before_the_current_capacity_row(
 
 
 def test_a_calibration_of_an_older_capacity_list_cannot_be_activated(
-    capacity_site: CapacitySite,
+    provider_capacity_site: CapacitySite,
 ) -> None:
-    site = capacity_site
+    site = provider_capacity_site
     old = ready_run(site.system, site.plant)
     response = site.save("add", **FUTURE)
     assert response.status_code == 200, response.content
@@ -249,9 +259,9 @@ def test_a_calibration_of_an_older_capacity_list_cannot_be_activated(
 
 
 def test_repeating_the_activation_of_a_fit_from_before_the_cutover_keeps_it_active(
-    capacity_site: CapacitySite,
+    provider_capacity_site: CapacitySite,
 ) -> None:
-    site = capacity_site
+    site = provider_capacity_site
     scope = (
         Platform(site.system.admin),
         site.system.tenant.pk,
@@ -270,9 +280,9 @@ def test_repeating_the_activation_of_a_fit_from_before_the_cutover_keeps_it_acti
 
 @pytest.mark.parametrize("change", [{"inverter_station_count": 28}, {"dc_capacity_mw": 131}])
 def test_every_corrected_capacity_supersedes_the_open_run(
-    capacity_site: CapacitySite, change: dict[str, Any]
+    provider_capacity_site: CapacitySite, change: dict[str, Any]
 ) -> None:
-    site = capacity_site
+    site = provider_capacity_site
     run = request_run(site.system, site.plant)
     response = site.save("correct", entry=2, **(SECOND | change))
     assert response.status_code == 200, response.content
@@ -280,8 +290,10 @@ def test_every_corrected_capacity_supersedes_the_open_run(
     assert run.status == "superseded"
 
 
-def test_a_run_without_a_capacity_pin_is_superseded_at_claim(capacity_site: CapacitySite) -> None:
-    site = capacity_site
+def test_a_run_without_a_capacity_pin_is_superseded_at_claim(
+    provider_capacity_site: CapacitySite,
+) -> None:
+    site = provider_capacity_site
     run = request_run(site.system, site.plant)
     type(run).objects.filter(pk=run.pk).update(capacity_id=None)
     run_calibration(run.pk, MORNING)
@@ -292,9 +304,9 @@ def test_a_run_without_a_capacity_pin_is_superseded_at_claim(capacity_site: Capa
 
 
 def test_a_run_pinned_to_an_earlier_list_is_superseded_at_claim(
-    capacity_site: CapacitySite,
+    provider_capacity_site: CapacitySite,
 ) -> None:
-    site = capacity_site
+    site = provider_capacity_site
     run = request_run(site.system, site.plant)
     rows = capacity_rows(capacity_of(site.plant))
     enrol_capacity(
@@ -309,8 +321,9 @@ def test_a_run_pinned_to_an_earlier_list_is_superseded_at_claim(
 
 def test_calibration_normalizes_by_the_current_capacity_row(capacity_site: CapacitySite) -> None:
     site = capacity_site
-    history(site.system, site.plant)
-    run = request_run(site.system, site.plant)
+    system = with_provider_site(site.system)
+    history(system, site.plant)
+    run = request_run(system, site.plant)
     assert run_calibration(run.pk, MORNING)
     run.refresh_from_db()
     assert run.result["normalization_mw"] == 130.48
@@ -332,13 +345,13 @@ def test_production_plausibility_uses_the_ceiling_on_each_observed_day(
 
 
 def test_background_intervals_scale_by_the_panels_in_force_on_each_day(
-    capacity_site: CapacitySite,
+    provider_capacity_site: CapacitySite,
 ) -> None:
-    site = capacity_site
+    site = provider_capacity_site
     configuration = site.plant.current_configuration
     assert configuration is not None
     days = [datetime(2026, 3, day, 10, tzinfo=UTC) for day in (7, 8, 9)]
-    snapshot = snapshot_for(site.system, days[0].date(), collected_at=MORNING)
+    snapshot = snapshot_for(with_provider_site(site.system), days[0].date(), collected_at=MORNING)
     intervals = tuple(
         {"start": start.isoformat(), "end": (start + HOUR).isoformat(), "power_kw": 1}
         for start in days
@@ -393,7 +406,7 @@ def test_production_before_the_earliest_row_has_no_reference_or_warning(
     configuration = site.plant.current_configuration
     assert configuration is not None
     day = EARLIEST - DAY
-    saved_actuals(site.system, day)
+    saved_actuals(with_provider_site(site.system), day)
     assert reference_intervals(configuration, day, MORNING) == ()
     start = datetime.combine(day, datetime.min.time(), UTC) + 10 * HOUR
     change = PreparedChange(start, start + HOUR, Decimal(500), "valid", "operator", False, None)
@@ -404,16 +417,15 @@ def test_a_forecast_collected_before_the_capacity_list_has_no_issue_or_scenario(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site
+    system = with_provider_site(site.system)
     configuration = site.plant.current_configuration
     assert configuration is not None
     day = date(2026, 11, 20)
-    before_list = snapshot_for(
-        site.system, day, collected_at=datetime(2026, 11, 19, 12, tzinfo=UTC)
-    )
+    before_list = snapshot_for(system, day, collected_at=datetime(2026, 11, 19, 12, tzinfo=UTC))
     assert prepare_forecast_issuances(before_list) == ()
     earlier_day = EARLIEST - DAY
     PlantConfiguration.objects.filter(pk=configuration.pk).update(production_start=earlier_day)
-    before_rows = snapshot_for(site.system, earlier_day, collected_at=MORNING - DAY)
+    before_rows = snapshot_for(system, earlier_day, collected_at=MORNING - DAY)
     for target, snapshot in ((day, before_list), (earlier_day, before_rows)):
         start, _ = local_day_bounds(target, configuration.timezone)
         save_incident(
@@ -450,6 +462,7 @@ def test_a_list_starting_after_plant_local_today_offers_no_current_capacity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     site = make_capacity_site(monkeypatch, [period(TODAY, 100, 130)])
+    with_provider_site(site.system)
     configuration_id = site.plant.current_configuration_id
     assert configuration_id is not None
     behind = "Pacific/Pago_Pago"
@@ -479,6 +492,7 @@ def test_the_archive_skips_a_day_before_the_list_and_prepares_the_covered_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
+    system = with_provider_site(system)
     configuration = PlantConfiguration.objects.filter(plant=plant)
     # The only row is entered at 00:00 on its first day in Kiritimati (UTC+14); after a move to
     # Pago Pago (UTC-11) a snapshot collected at 03:00 local on the day before has no capacity.

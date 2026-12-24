@@ -15,6 +15,7 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import OutboundMail
 from pyracast.background.clock import Clock
 from pyracast.epias import (
@@ -25,7 +26,6 @@ from pyracast.epias import (
     EpiasDay,
     EpiasPlant,
 )
-from pyracast.forecasts.validation import validate_binding
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.directory_models import DirectoryScope
@@ -60,11 +60,13 @@ from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import MethodIssue, PlantConfiguration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import submit_region
+from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import (
     cleanup_discovered_schedules,
@@ -139,10 +141,7 @@ def enabled_feed(
     system.member.email = "member@example.com"
     system.member.save(update_fields=("email",))
     EmailAddress.objects.create(user=system.member, email=system.member.email, verified=True)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    set_review_status(system.region, RegionStatus.APPROVED, now=NOW)
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -867,6 +866,7 @@ def test_moving_a_recent_start_earlier_creates_one_new_batch_during_a_scheduler_
     )
     old_id = connection.plant.current_configuration_id
     enqueue_initial_backfill(connection, AFTERNOON)
+    invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     issues = set(MethodIssue.objects.values_list("pk", flat=True))
     mail = set(OutboundMail.objects.values_list("pk", flat=True))
     assert mail
