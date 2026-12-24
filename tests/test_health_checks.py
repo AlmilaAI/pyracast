@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -8,12 +9,16 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import LEASE
+from pyracast.hosted_weather.models import MorningOpportunityStatus
 from pyracast.method_forecasts.background_admission import ready_production_imports
-from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
+from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
+from pyracast.method_forecasts.morning_schedule import opportunity
 from pyracast.method_forecasts.scheduler import pending_method_job_ids
 from pyracast.notifications.jobs import pending_notification_ids
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
+from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.series import Point
 from pyracast.orchestration.delivery_health import (
     CHECKS,
     HealthReport,
@@ -26,6 +31,7 @@ from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants import production_import_runtime as import_runtime
 from pyracast.plants.capacity import StorageSpec, capacity_rows
 from pyracast.plants.layout import LAYOUT_REFUSALS
+from pyracast.plants.models import Plant
 from pyracast.platform_admin.health import PRESENTATION, summarize_health
 from pyracast.regions.models import Region
 from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
@@ -120,9 +126,51 @@ def test_listed_morning_updates_are_jobs_the_dispatcher_publishes(
         assert regions <= published, key
 
 
+def _forecast_ended(plant: Plant, morning: datetime, at: datetime) -> None:
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=morning,
+        available_at=morning,
+        status=SlotStatus.SUCCEEDED,
+        finished_at=at,
+    )
+
+
+def _check_ended_before_the_next(plant: Plant, morning: datetime, at: datetime) -> None:
+    job = MethodSlotJob.objects.create(
+        plant=plant, slot_at=morning, available_at=at + timedelta(hours=1), status=SlotStatus.RETRY
+    )
+    MethodCheck.objects.create(
+        job=job,
+        check_at=morning,
+        started_at=morning,
+        finished_at=at,
+        runs=[],
+        issued=[],
+        late_days=[],
+        meter_day_complete=True,
+    )
+
+
+def _weather_look_ended(plant: Plant, morning: datetime, at: datetime) -> None:
+    region = plant.region
+    look = opportunity(
+        Point(region.latitude, region.longitude), Mode.PAID, region.timezone, morning, morning
+    )
+    look.status = MorningOpportunityStatus.SEALED
+    look.started_at = look.snapshot_at = morning
+    look.sealed_at = at
+    look.weather_ids, look.runs, look.outcomes = [], [], {}
+    look.all_gates_settled = True
+    look.save()
+
+
 @pytest.mark.django_db(transaction=True)
-def test_a_forecast_nobody_looks_at_is_late_only_once_the_forecasts_stand_still(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "work_ended", [_forecast_ended, _check_ended_before_the_next, _weather_look_ended]
+)
+def test_a_forecast_nobody_looks_at_is_late_only_once_the_morning_stands_still(
+    monkeypatch: pytest.MonkeyPatch, work_ended: Callable[[Plant, datetime, datetime], None]
 ) -> None:
     morning = datetime(2026, 11, 12, 5, 40, tzinfo=UTC)
     served, silent, visible = plants = [
@@ -138,13 +186,7 @@ def test_a_forecast_nobody_looks_at_is_late_only_once_the_forecasts_stand_still(
     late = morning + timedelta(minutes=40)
     pending_slot(silent[1], morning)
     pending_slot(visible[1], morning)
-    MethodSlotJob.objects.create(
-        plant=served[1],
-        slot_at=morning,
-        available_at=morning,
-        status=SlotStatus.SUCCEEDED,
-        finished_at=late,
-    )
+    work_ended(served[1], morning, late)
 
     def counts(at: datetime) -> tuple[int, int]:
         found = delivery_health(at, LAG).counts

@@ -34,8 +34,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - The printed report goes to Cloud Logging: counts and names, never tenant data, addresses or keys.
 - Overdue checks compare due times with lag; designed waits move their due time without exemption. Morning
   updates share overdue, interrupted and failed checks. A forecast that nobody outside Pyracast sees waits
-  behind all others: `overdue_method_jobs` and `tomorrow_missing` count it once no forecast runs or ended
-  within five minutes. Morning method alarms exclude shadow slots, and `failed_method_jobs` excludes
+  behind all others: `overdue_method_jobs` and `tomorrow_missing` count it once no morning weather
+  look or forecast runs or ended within five minutes. Morning method alarms exclude shadow slots, and `failed_method_jobs` excludes
   `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
   runtime faults alarming. `overdue_forecast_updates` leaves
   internal workspaces out and alarms on active, approved, configured plants with forward work or dirty history
@@ -63,8 +63,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   their own informational count. Valid publication gaps alone raise only `meter_days_missing`.
 - Delayed and interrupted checks count public work once per requirement. A night's read is overdue only when
   the market account started no request within the lag or the reads of plants somebody sees no longer fit
-  before the night ends; the others go on the next night.
-  Answers of days before yesterday wait for these reads: `overdue_metering` counts them when the account
-  stands still, or the reads are done and nobody takes them.
+  before the night ends, behind all reads of yesterday; the others go on the next night.
+  Answers of days before yesterday wait for these reads and the morning's forecasts: `overdue_metering`
+  counts them when the account stands still, or both are done and nobody takes them.
 - `missing_market_prices` alarms from 15:00 when reads fail or stop; when only tomorrow is missing, from the
   first read after 15:45, the latest publication.

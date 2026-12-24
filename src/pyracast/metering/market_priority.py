@@ -110,6 +110,8 @@ def candidate_outranks(
         ):
             return job.due_at >= ahead.due_at
         return urgent_rank(job, now) <= urgent_rank(ahead, now)
+    if job.priority == 1:
+        return continuation or job.rank <= ahead.rank
     return True
 
 
@@ -162,7 +164,7 @@ def meter_feed_rank(feed: str) -> Case:
     )
 
 
-def _daily_meter() -> Q:
+def daily_meter() -> Q:
     return Q(
         period__collection__source_kind=EpiasSourceKind.REALTIME_GENERATION,
         period__period_start=TruncDate("scheduled_for", tzinfo=TIMEZONE) - timedelta(days=1),
@@ -429,7 +431,7 @@ def _leading_band(
         for job in (
             _candidate(plans.filter(retry_until__gt=now), PLAN, 0, internal, now),
             None if internal else _daily_publication(public, now),
-            None if internal else _first_meter(meters.filter(_daily_meter()), 0, "retry_until"),
+            None if internal else _first_meter(meters.filter(daily_meter()), 0, "retry_until"),
             price if price and price.priority == 0 else None,
         )
         if job

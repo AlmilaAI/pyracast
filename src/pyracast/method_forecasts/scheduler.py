@@ -25,6 +25,7 @@ from pyracast.background.failures import (
 )
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
+from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
 from pyracast.plants.layout import (
     LAYOUT_REFUSALS,
     layout_filters,
@@ -172,17 +173,29 @@ def _schedule_shadow(now: datetime) -> None:
         )
 
 
-def silent_forecasts_in_turn(now: datetime) -> QuerySet[MethodSlotJob]:
-    """Forecasts nobody outside Pyracast sees: they follow all others, so while forecasts go on
-    a long wait is no fault."""
-    going_on = MethodSlotJob.objects.filter(
-        holding(SlotStatus.RUNNING, now) | Q(finished_at__gte=now - HEARTBEAT_LAG),
+def morning_goes_on(now: datetime) -> Q:
+    """Whether the one forecast worker works on this morning's weather looks and forecasts."""
+    reference, since = morning_of(now), now - HEARTBEAT_LAG
+    forecasts = MethodSlotJob.objects.filter(
+        holding(SlotStatus.RUNNING, now) | Q(finished_at__gte=since),
         morning_phase(),
+        slot_at=reference,
     )
+    checks = MethodCheck.objects.filter(job__slot_at=reference, finished_at__gte=since)
+    looks = MorningOpportunity.objects.filter(
+        holding(MorningOpportunityStatus.RUNNING, now) | Q(sealed_at__gte=since),
+        reference_at=reference,
+    )
+    return Q(Exists(forecasts)) | Q(Exists(checks)) | Q(Exists(looks))
+
+
+def silent_forecasts_in_turn(now: datetime) -> QuerySet[MethodSlotJob]:
+    """Forecasts nobody outside Pyracast sees: they follow all others, so while the morning goes on
+    a long wait is no fault."""
     return (
         open_method_slots(now, now)
         .alias(rank=plant_rank("plant"))
-        .filter(Exists(going_on), rank=CustomerRank.SILENT)
+        .filter(morning_goes_on(now), rank=CustomerRank.SILENT)
     )
 
 
