@@ -162,7 +162,10 @@ def _values(
             _require_asked(sections, run, field, step)
             front = _front(sections, count)
             if front is not None:
-                return front[cells]
+                values = front[cells]
+                if not np.isfinite(values).all():
+                    raise unreadable()
+                return values
             if len(body) == size:
                 raise unreadable()
             body += objects.part(path, len(body), min(_FURTHER_BYTES, size - len(body)))
