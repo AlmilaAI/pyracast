@@ -3,7 +3,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from functools import partial
+from functools import partial, update_wrapper
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
 
@@ -23,6 +23,13 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
+from pyracast.accounts.security import (
+    CONFIRMATION,
+    CONSOLE_PROOF,
+    has_passkey_evidence,
+    holds_passkey,
+)
+from pyracast.accounts.support import has_live_support_visit
 from pyracast.outreach import departure, mailbox, operations
 from pyracast.outreach.models import (
     TRANSMITTED,
@@ -38,6 +45,7 @@ from pyracast.outreach.models import (
 from pyracast.outreach.people import Firm, Person, chosen, find_firms, firm_of, outsiders, team
 from pyracast.outreach.wording import LONG_TEXT_WORDS, hints
 from pyracast.platform_admin.forms import form_data, form_page, submitted
+from pyracast.platform_admin.navigation import SAFE_METHODS
 from pyracast.platform_admin.outreach_forms import (
     GREETING,
     ContactForm,
@@ -311,10 +319,10 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
 
     def write() -> HttpResponse:
         data = form.cleaned_data
-        operations.write_drafts(
+        written = operations.write_drafts(
             _platform(request), data["submission"], addressees, data["subject"], data["message"]
         )
-        return redirect("admin:workspace_email_look", submission=data["submission"])
+        return redirect("admin:workspace_email_look", submission=written)
 
     return submitted(request, form, write) or form_page(
         site,
@@ -358,8 +366,10 @@ def edit_text(
 
     def rewrite() -> HttpResponse:
         data = form.cleaned_data
-        operations.rewrite_drafts(_platform(request), submission, data["subject"], data["message"])
-        return redirect("admin:workspace_email_look", submission=submission)
+        rewritten = operations.rewrite_drafts(
+            _platform(request), submission, data["subject"], data["message"]
+        )
+        return redirect("admin:workspace_email_look", submission=rewritten)
 
     return submitted(request, form, rewrite) or form_page(
         site,
@@ -620,7 +630,33 @@ def refusals(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     )
 
 
+def _guarded(view: Callable[..., HttpResponse], site: PlatformAdminSite) -> Any:
+    """The pages show people of every company: a passkey opens them, a support visit never does."""
+
+    def refuse(request: HttpRequest, refusal: str) -> HttpResponse:
+        return site.workspace_response(
+            request, SECTION, _("Emails"), {"refusal": refusal}, status=403, template="email_closed"
+        )
+
+    def guarded(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        user = cast(User, request.user)
+        if not holds_passkey(user):
+            return refuse(request, _("Emails open only with a passkey."))
+        window = CONSOLE_PROOF if request.method in SAFE_METHODS else CONFIRMATION
+        if not has_passkey_evidence(request, within=window):
+            return site.demand_confirmation(request, cancel=reverse("admin:index"))
+        if has_live_support_visit(user.pk):
+            return refuse(request, _("End the active support visit before opening emails."))
+        return view(request, *args, **kwargs)
+
+    return update_wrapper(guarded, view)
+
+
 def routes(site: PlatformAdminSite) -> tuple[tuple[str, Callable[..., HttpResponse], str], ...]:
+    return tuple((path, _guarded(view, site), name) for path, view, name in _pages(site))
+
+
+def _pages(site: PlatformAdminSite) -> tuple[tuple[str, Callable[..., HttpResponse], str], ...]:
     draft = "emails/drafts/<uuid:submission>/"
     mail = "emails/<int:mail_id>/"
     contact = "emails/contacts/<int:contact_id>/"

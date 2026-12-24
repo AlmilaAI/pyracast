@@ -1690,6 +1690,9 @@ msgstr "E-posta sayfaları"
 msgid "Emails"
 msgstr "E-postalar"
 
+msgid "Emails open only with a passkey."
+msgstr "E-postalar yalnızca geçiş anahtarıyla açılır."
+
 msgid "End"
 msgstr "Bitiş"
 
@@ -1704,6 +1707,9 @@ msgstr ""
 
 msgid "End the active support visit before connecting a market code."
 msgstr "Piyasa kodu bağlamadan önce etkin destek ziyaretini sonlandırın."
+
+msgid "End the active support visit before opening emails."
+msgstr "E-postaları açmadan önce açık destek ziyaretini bitirin."
 
 msgid "End the active support visit before reviewing weather grid changes."
 msgstr ""
@@ -6386,6 +6392,9 @@ msgstr "Bu kayıt zaten incelenmiş veya kanıtları sayfayla eşleşmiyor."
 
 msgid "This outage is no longer ongoing."
 msgstr "Bu kesinti artık devam etmiyor."
+
+msgid "This page already wrote to other people. Start a new email."
+msgstr "Bu sayfayla başka kişilere yazıldı. Yeni bir e-posta başlatın."
 
 msgid "This person is already in the team."
 msgstr "Bu kişi zaten ekipte."

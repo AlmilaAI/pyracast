@@ -11,6 +11,8 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.models import SupportVisit
+from pyracast.accounts.security import CONFIRMATION
 from pyracast.outreach import operations, queue
 from pyracast.outreach.models import (
     Contact,
@@ -30,6 +32,7 @@ from tests.support.outreach import (
     firm_with_team,
     sender,
 )
+from tests.support.passkeys import PasskeyDevice
 from tests.support.step_up import with_proof
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -47,9 +50,14 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> None:
 def console() -> Client:
     client, user = verified_admin()
     User.objects.filter(pk=user.pk).update(email="deniz@operator.example")
-    factor = Authenticator.objects.get(user=user)
-    with_proof(client, user, "mfa", age=0, reauthenticated=True, type="totp", id=factor.pk)
+    prove(client, PasskeyDevice().seed(user, "Phone"))
     return client
+
+
+def prove(client: Client, factor: Authenticator, *, age: float = 0) -> None:
+    with_proof(
+        client, factor.user, "mfa", age=age, reauthenticated=True, type=factor.type, id=factor.pk
+    )
 
 
 def url(name: str, *args: object) -> str:
@@ -392,6 +400,10 @@ def test_a_text_can_be_changed_only_while_it_waits(console: Client) -> None:
     moved = console.get(url("email_edit", submission))
     row = OutreachMail.objects.get()
     assert moved.headers["Location"] == url("email", row.pk)
+    # The page of the draft opened again leads to the mail and claims no second press.
+    assert "nothing is sent twice" not in text(
+        console.get(url("email_look", submission), follow=True)
+    )
 
 
 @override_settings(**CONNECTED)
@@ -410,6 +422,77 @@ def test_a_press_during_a_support_visit_says_why_nothing_happened(
     assert "End the active support visit" in text(registered)
     row.refresh_from_db()
     assert row.status == "planned"
+
+
+def test_an_authenticator_code_opens_no_emails() -> None:
+    client, _user = verified_admin()
+    for path in (url("emails"), url("email_people")):
+        assert "Emails open only with a passkey." in text(client.get(path), 403)
+    details = {"name": "Deniz", "phone": "0500", "address": "Örnek Mah."}
+    assert client.post(url("email_sender"), details).status_code == 403
+    assert not SenderDetails.objects.exists()
+
+
+@override_settings(**CONNECTED)
+def test_a_press_needs_a_recent_passkey_confirmation(console: Client) -> None:
+    firm, _user = firm_with_team()
+    operator = _operator()
+    sender(operator)
+    submission = write(console, firm)
+    form = {"seen": console.get(url("email_look", submission)).context["seen"], "when": "soon"}
+    passkey = Authenticator.objects.get(user=operator, type="webauthn")
+    code = Authenticator.objects.get(user=operator, type="totp")
+    client = Client()
+    client.force_login(operator)
+    prove(client, code)
+    page = text(client.get(url("email_look", submission)), 403)
+    assert 'data-passkey-action="confirm"' in page
+    assert f'href="{reverse("admin:index")}"' in page
+    prove(client, passkey, age=CONFIRMATION.seconds() + 1)
+    assert client.get(url("email_look", submission)).status_code == 200
+    for action in ("", "copy"):
+        refused = client.post(url("email_look", submission), form | {"action": action})
+        assert refused.status_code == 403
+        assert "X-Console-Confirmation" in refused.headers
+    assert [row.status for row in OutreachMail.objects.all()] == ["draft"]
+
+
+def test_a_support_visit_reads_no_emails(console: Client) -> None:
+    firm, _user = firm_with_team()
+    submission = write(console, firm)
+    SupportVisit.objects.create(
+        user=_operator(),
+        tenant_id=firm.tenant_id or 0,
+        workspace=firm.name,
+        reason="Checking a screen",
+        session_digest="a" * 64,
+        started_at=NOON,
+        ends_at=NOON + timedelta(minutes=30),
+    )
+    for path in (
+        url("emails"),
+        url("email_look", submission),
+        url("email_draft_preview", submission),
+    ):
+        page = text(console.get(path, headers=TURKISH), 403)
+        assert "açık destek ziyaretini bitirin" in page  # noqa: RUF001 -- Turkish copy.
+        assert "Örnek GES" not in page
+
+
+def test_a_form_that_wrote_to_one_company_writes_to_no_other(console: Client) -> None:
+    firm, _user = firm_with_team()
+    submission = write(console, firm)
+    form = {"submission": submission, "subject": "Yeni konu", "message": "Merhaba,\n\nBaşka."}
+    # Back in the browser and forward again with another text.
+    again = console.post(f"{url('email_text')}?firm={firm.tenant_id}&to=team", form)
+    assert again.headers["Location"] == url("email_look", submission)
+    other, _user = firm_with_team("Göl Enerji")
+    answer = console.post(
+        f"{url('email_text')}?firm={other.tenant_id}&to=team", form | {"subject": "Deneme"}
+    )
+    assert "already wrote to other people" in text(answer, 400)
+    row = OutreachMail.objects.get()
+    assert (row.firm_name, row.subject) == ("Örnek Enerji", "Yeni konu")
 
 
 @override_settings(**CONNECTED)

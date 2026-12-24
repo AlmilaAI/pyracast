@@ -381,6 +381,9 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     pages = dict(console_pages(console_records, pending.pk, passkey.pk))
     if not uses_passkey:
         pages[removal_url] = 404
+        # Emails open only with a passkey.
+        emails = reverse("admin:workspace_emails")
+        pages |= {url: 403 for url in pages if url.startswith(emails)}
     leaks = []
     if markers := leaked_markers(workspace_html):
         leaks.append(f"{workspace_url} {markers}")
