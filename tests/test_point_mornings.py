@@ -295,9 +295,9 @@ def test_morning_outage_budget_belongs_to_the_point(
     for check in (*WINDOW, *CATCH_UP):
         now = check + TICK
         dispatch(now)
-    assert len(received) == 41
+    assert len(received) == 61
     assert sum(map(is_previous, received)) == 1
-    assert WeatherPurchaseAttempt.objects.filter(buyer="morning").count() == 41
+    assert WeatherPurchaseAttempt.objects.filter(buyer="morning").count() == 61
 
 
 @pytest.mark.usefixtures("paid_road_only")

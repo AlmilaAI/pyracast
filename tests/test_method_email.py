@@ -476,7 +476,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
         "--to",
         address,
         "--at",
-        SLOT.isoformat(),
+        (SLOT - timedelta(minutes=12)).isoformat(),
     )
     assert link in mail.outbox[-1].body
     from pyracast.incidents.capacity_in_service import dated_facts_in_service
@@ -1476,7 +1476,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
         "--to",
         address,
         "--at",
-        (before_answer - timedelta(minutes=20)).isoformat(),
+        (before_answer - timedelta(minutes=32)).isoformat(),
     )
     before_body = str(mail.outbox[-1].body)
     assert "Only 122 MWp of panel capacity in service since 7 Dec 2026. Still so?" in before_body

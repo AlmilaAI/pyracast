@@ -20,10 +20,10 @@ def test_morning_clock_keeps_the_gate_and_history_set() -> None:
     clock = import_module("pyracast.update_clock")
     assert time(5, 40, tzinfo=UTC) == clock.MORNING_UTC
     assert tuple(time(5, m, tzinfo=UTC) for m in (40, 45, 50, 55)) == clock.WINDOW_CHECKS_UTC
-    assert (
-        tuple(time(h, m, tzinfo=UTC) for h in (6, 7, 8) for m in (25, 55))
-        == clock.CATCH_UP_CHECKS_UTC
-    )
+    assert [f"{at:%H:%M}" for at in clock.CATCH_UP_CHECKS_UTC] == [
+        *("06:25", "06:30", "06:35", "06:40", "06:45", "06:50", "06:55"),
+        *("07:25", "07:55", "08:25", "08:55"),
+    ]
     assert {"Europe/Istanbul"} == clock.QUALIFIED_ZONES
     assert clock.qualified_zone("Europe/Istanbul")
     for zone in ("Europe/Berlin", "Asia/Dubai", "Asia/Kolkata", "UTC"):

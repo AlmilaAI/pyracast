@@ -227,7 +227,7 @@ def test_catch_up_issues_from_held_gates_when_remaining_weather_history_arrives_
     dict(phases(actors, now))["method"]()
     job = MethodSlotJob.objects.get(plant=plant, slot_at=REFERENCE)
 
-    for moment in (*WINDOW, *CATCH_UP[:4]):
+    for moment in (*WINDOW, *CATCH_UP[:-2]):
         now = moment + TICK
         deliver_method_issue(job.pk)
         job.refresh_from_db()
@@ -239,7 +239,7 @@ def test_catch_up_issues_from_held_gates_when_remaining_weather_history_arrives_
     )
     assert len(refusals) == 3
     assert all(row.status == MethodIssueStatus.SHORT_METER_HISTORY for row in refusals)
-    assert job.available_at == CATCH_UP[4]  # 08:25 UTC
+    assert job.available_at == CATCH_UP[-2]  # 08:25 UTC
 
     # Remaining historical weather arrives at 08:00 UTC.
     arrival = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
@@ -247,13 +247,13 @@ def test_catch_up_issues_from_held_gates_when_remaining_weather_history_arrives_
         39.0, 35.0, date(2026, 9, 20), TODAY - timedelta(days=6), fetched_at=arrival
     )
 
-    now = CATCH_UP[4] + TICK
+    now = CATCH_UP[-2] + TICK
     deliver_method_issue(job.pk)
     job.refresh_from_db()
     assert len(received) == 4
     assert (job.status, job.attempts) == (SlotStatus.SUCCEEDED, 0)
     issued = list(
-        MethodIssue.objects.filter(plant=plant, slot_at=CATCH_UP[4]).order_by("target_date")
+        MethodIssue.objects.filter(plant=plant, slot_at=CATCH_UP[-2]).order_by("target_date")
     )
     assert [row.target_date for row in issued] == [TODAY, TOMORROW, AFTER]
     assert all(row.status == MethodIssueStatus.ISSUED for row in issued)

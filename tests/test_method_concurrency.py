@@ -272,7 +272,7 @@ def test_an_outage_saved_under_the_plant_lock_as_the_claim_starts_is_read_by_bot
     morning.now = REFERENCE - MINUTE
 
     def stop() -> int:
-        return morning.stop(yesterday + 10 * HOUR, yesterday + 11 * HOUR).revisions.get().pk
+        return morning.outage(yesterday + 10 * HOUR, yesterday + 11 * HOUR).revisions.get().pk
 
     def claim() -> None:
         morning.now = REFERENCE + TICK

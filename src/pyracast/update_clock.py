@@ -5,8 +5,10 @@ from zoneinfo import ZoneInfo
 MORNING_UTC = time(5, 40, tzinfo=UTC)
 # The morning keeps the 05:50 run set while giving late runs until 05:55.
 WINDOW_CHECKS_UTC = tuple(time(5, minute, tzinfo=UTC) for minute in (40, 45, 50, 55))
-CATCH_UP_CHECKS_UTC = tuple(
-    time(hour, minute, tzinfo=UTC) for hour in (6, 7, 8) for minute in (25, 55)
+# Close together while the daily email can still wait for a late run.
+CATCH_UP_CHECKS_UTC = (
+    *(time(6, minute, tzinfo=UTC) for minute in range(25, 60, 5)),
+    *(time(hour, minute, tzinfo=UTC) for hour in (7, 8) for minute in (25, 55)),
 )
 QUIET_BEFORE = timedelta(minutes=10)
 QUIET_AFTER = timedelta(minutes=30)

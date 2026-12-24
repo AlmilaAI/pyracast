@@ -36,7 +36,6 @@ from pyracast.plants.models import (
     eligible_update_plant,
     plant_is_update_eligible,
 )
-from pyracast.update_clock import in_pre_morning_quiet
 
 from . import issue
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background
@@ -56,7 +55,7 @@ from .inputs import (
     recorded_weather_inputs_match,
 )
 from .payloads import day_diagnostics
-from .retrospective_throttle import live_work_open
+from .retrospective_throttle import forward_updates_held
 from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
@@ -125,11 +124,7 @@ def _claim_state(
             return None
         if not bypass_admission:
             if row.lane == ForecastUpdateLane.FORWARD:
-                if (
-                    in_pre_morning_quiet(now)
-                    or live_work_open(now)
-                    or not try_forward_update_lock()
-                ):
+                if forward_updates_held(now) or not try_forward_update_lock():
                     return None
                 if (
                     ForecastUpdateState.objects.filter(

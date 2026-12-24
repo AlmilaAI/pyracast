@@ -84,7 +84,7 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     setup_morning(morning)
 
     def answer(request: httpx.Request) -> httpx.Response:
-        if is_gate(request, ICON) and morning.now < CATCH_UP[1]:
+        if is_gate(request, ICON) and morning.now < CATCH_UP[7]:
             return empty_answer(request)
         return weather(request)
 
@@ -133,9 +133,9 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
             if target["member"] == ICON and target["day"] == AFTER.isoformat()
         ] == [PREVIOUS.isoformat()]
 
-    send = REFERENCE + timedelta(minutes=50)
+    send = REFERENCE + timedelta(minutes=77)
     morning.cycle(send)
-    delivery = NotificationDelivery.objects.get(scheduled_for=send)
+    delivery = NotificationDelivery.objects.get(scheduled_for=REFERENCE + timedelta(minutes=50))
     assert process_notification(delivery.pk, send)
     delivery.refresh_from_db()
     issue = morning.rows().get(target_date=TOMORROW, slot_at=REFERENCE)
@@ -167,11 +167,11 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     planned_before_catch_up = set(deliveries.values_list("pk", "scheduled_for"))
 
     morning.monkeypatch.setattr(fetching, "REQUEST_PREVIOUS", True)
-    morning.cycle(CATCH_UP[1] + TICK)
+    morning.cycle(CATCH_UP[7] + TICK)
     assert len(morning.received) == 10
     assert sum(map(is_previous, morning.received)) == 1
     assert is_gate(morning.received[-1], ICON)
-    recovered = morning.rows().filter(slot_at=CATCH_UP[1])
+    recovered = morning.rows().filter(slot_at=CATCH_UP[7])
     assert [
         (row.target_date, row.inputs["target_runs"][ICON]["initialised_at"]) for row in recovered
     ] == [(day, GATE_ICON.isoformat()) for day in DAYS]
@@ -198,7 +198,7 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
     assert icon["gate"]["requests"] == {"count": 6, "of_checks": 6}
     assert icon["previous"]["requests"] == {"count": 1, "of_checks": 1}
     for horizon in ("today", "tomorrow", "day_after"):
-        assert icon["gate"]["horizons"][horizon]["complete_at"]["06:55"] == 1
+        assert icon["gate"]["horizons"][horizon]["complete_at"]["07:25"] == 1
     assert summary["rungs"]["today"][ICON]["held_older"] == 1
     assert summary["rungs"]["tomorrow"][ICON]["held_older"] == 1
     assert summary["rungs"]["day_after"][ICON]["previous_cycle"] == 1
