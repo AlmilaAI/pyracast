@@ -63,6 +63,7 @@ from pyracast.platform_admin.read_models import waiting_step_actions
 from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import expired_admin, verified_admin
 from tests.support.approvals import approve_region
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import check_proposal, publish
 from tests.support.meter_periods import attach, release
@@ -1307,7 +1308,6 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
         MeterPeriod,
         MeterRequirement,
     )
-    from pyracast.orchestration.delivery_health import delivery_health
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     client, operator = verified_admin()
@@ -1342,7 +1342,7 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     assert stop in body
     assert reopen not in body
     assert feed.eic in body
-    assert delivery_health(NOW).counts["open_market_incidents"] == 1
+    assert health_count("open_market_incidents", NOW) == 1
     for invalid in (" ", "x" * 501):
         assert client.post(stop, {"reason": invalid, "expected_version": 1}).status_code == 400
     action = {"reason": "maintenance", "expected_version": 1}
@@ -1362,15 +1362,15 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
         already_stopped.content.decode()
     )
     assert client.post(check).status_code == 409
-    assert delivery_health(NOW).counts["open_market_incidents"] == 0
-    assert delivery_health(NOW).counts["paused_market_incidents"] == 1
+    assert health_count("open_market_incidents", NOW) == 0
+    assert health_count("paused_market_incidents", NOW) == 1
     body = client.get(page, headers=headers).content.decode()
     assert reopen in body
     assert check not in body
     assert stop not in body
     assert client.post(reopen, action).status_code == 409
     assert client.post(reopen, {**action, "expected_version": 2}).status_code == 302
-    assert delivery_health(NOW).counts["open_market_incidents"] == 1
+    assert health_count("open_market_incidents", NOW) == 1
     assert MeterRequirement.objects.filter(period=period).count() == 1
     assert client.post(check).status_code == 302
     from tests.support.job_states import fail_meter_requirements
@@ -1406,7 +1406,7 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     incident.resolved_at = NOW + timedelta(hours=1)
     incident.save(update_fields=("resolved_at",))
     assert client.post(check).status_code == 409
-    assert delivery_health(NOW + timedelta(hours=1)).counts["open_market_incidents"] == 0
+    assert health_count("open_market_incidents", NOW + timedelta(hours=1)) == 0
 
 
 @pytest.mark.parametrize(

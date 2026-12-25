@@ -74,6 +74,7 @@ from pyracast.trash import RETENTION, purge_expired, restore_region, trash_regio
 from tests.support.admin_setup import form_fields
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
+from tests.support.delivery_health import health_count
 from tests.support.job_states import complete_meter_requirements, fail_meter_requirements
 from tests.support.method_issues import enrol_capacity, fake_version, pending_slot
 from tests.support.openmeteo import body
@@ -2542,7 +2543,7 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
             "model", "first_hour", "recorded_at"
         )
     ) == [(young.model, young.first_hour, deadline)]
-    assert delivery_health(deadline).counts["weather_history_stopped"] == 0
+    assert health_count("weather_history_stopped", deadline) == 0
     assert 'value="retry_weather_feed"' not in weather.page(plant)
     neighbor = new_load(weather, _annual_plant(weather, name="Unblocked neighbor", longitude=36))
     weather.answer = weather_answer
@@ -3087,7 +3088,7 @@ def test_weather_load_resumes_through_its_existing_retry_or_queued_schedule(
     audit_before = audit.count()
     assert weather.publish() == []
     assert _allowance(AS_OF) == 20
-    assert delivery_health(AS_OF).counts["weather_history_stopped"] == (1 if queued else 2)
+    assert health_count("weather_history_stopped", AS_OF) == (1 if queued else 2)
 
     form: dict[str, str] | None = None
     url = reverse("admin:workspace_settings")
@@ -3139,7 +3140,7 @@ def test_weather_load_resumes_through_its_existing_retry_or_queued_schedule(
     assert list(weather.feeds(plant).values_list("pk", flat=True)) == [load.pk]
     assert [request_key(request) for _, request in weather.requests] == keys
     assert _allowance(AS_OF) == 20 + len(keys)
-    assert delivery_health(weather.clock.now).counts["weather_history_stopped"] == 1
+    assert health_count("weather_history_stopped", weather.clock.now) == 1
     other_load.refresh_from_db()
     assert (other_load.status, charged(other_load), other_load.stop_reason) == (
         "stopped",

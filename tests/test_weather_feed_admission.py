@@ -33,6 +33,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import paused_in
+from tests.support.delivery_health import health_count
 from tests.support.domain import System, make_system
 from tests.support.method_issues import TRACKING_ARRAYS
 from tests.support.production_files import import_file
@@ -384,7 +385,7 @@ def test_purged_plant_does_not_reset_point_entry_spend_for_new_plant_at_same_poi
         for key in keys
         if key.kind != "single_run" or run_published_at(key.model, key.first_hour) <= AS_OF
     ] == []
-    assert delivery_health(weather.clock.now).counts["weather_history_load_limit"] == 1
+    assert health_count("weather_history_load_limit", weather.clock.now) == 1
     _entry_limit(verified_admin()[0], 40)
     weather.reconcile()
     assert [m.actor_name for m in weather.publish()] == [WEATHER_ACTOR]

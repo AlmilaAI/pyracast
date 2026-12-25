@@ -40,6 +40,7 @@ from pyracast.errors import DomainError
 from pyracast.mail.errors import NotSentError, PermanentlyNotSentError, SendCancelledError
 from pyracast.orchestration.delivery_health import delivery_health
 from tests.support.api import verified_admin
+from tests.support.delivery_health import health_count
 from tests.support.outbox import after_the_lease, deliver_mail
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -247,7 +248,7 @@ def test_retries_end_after_a_bound_and_the_failure_is_reported(
     assert report.levelno == logging.ERROR
     assert "guest@example.com" not in report.getMessage()
     assert "relay unavailable" not in pyracast_logs.text
-    assert delivery_health(moment, timedelta(minutes=5)).counts["failed_outbound_mail"] == 1
+    assert health_count("failed_outbound_mail", moment, timedelta(minutes=5)) == 1
 
 
 def test_a_permanent_refusal_fails_at_once(
@@ -286,9 +287,7 @@ def test_an_intent_its_worker_abandoned_is_reported_once_its_lease_ends(
     with pytest.raises(WorkerCrash):
         deliver_mail()
 
-    assert (
-        delivery_health(timezone.now(), timedelta(minutes=5)).counts["overdue_outbound_mail"] == 0
-    )
+    assert health_count("overdue_outbound_mail", timezone.now(), timedelta(minutes=5)) == 0
     health = delivery_health(after_the_lease(), timedelta(minutes=5))
     assert health.counts["overdue_outbound_mail"] == 1
 

@@ -40,7 +40,6 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.transmitting import TransmittingMail, transmitting_mail
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import decide_review
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import correct_location, submit_region
@@ -48,7 +47,7 @@ from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import PASSWORD, Clock, submit
-from tests.support.delivery_health import answering_broker
+from tests.support.delivery_health import answering_broker, health_count
 from tests.support.domain import System, make_system
 from tests.support.notifications import LOCAL_MAIL, configured, delivery_at, member_set
 from tests.support.restore_hold import (
@@ -506,7 +505,7 @@ def test_a_restored_hourly_backup_records_the_slots_since_it_was_taken(
     assert outcome(slot(plant, local("09:00", day=1))) == ("skipped", "restored")
     assert mail.outbox == []
     assert "notification_slot_skipped" not in caplog.text
-    assert delivery_health(now.at).counts["missed_notifications"] == 0
+    assert health_count("missed_notifications", now.at) == 0
 
 
 def test_an_earlier_cutoff_sends_the_later_slots_once_and_late(

@@ -38,11 +38,12 @@ from pyracast.method_forecasts.weather_history_reservations import (
 )
 from pyracast.method_forecasts.weather_history_spending import allowance_used
 from pyracast.openmeteo.series import HourWindow, Model
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.delivery_health import check
 from pyracast.orchestration.dispatcher import phases
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import ObservationInput
 from tests.support.concurrency import committed_elsewhere, paused_in
+from tests.support.delivery_health import health_count
 from tests.support.production_files import enter_observations
 from tests.support.weather_loads import (
     AS_OF,
@@ -142,7 +143,8 @@ def _pinned(load: WeatherFeed, weather: WeatherScenario) -> list[WeatherKey]:
 
 
 def _alarm(weather: WeatherScenario) -> int:
-    return delivery_health(weather.clock.now).alarms.get(NO_DATA_ALARM, 0)
+    assert check(NO_DATA_ALARM).alarm
+    return health_count(NO_DATA_ALARM, weather.clock.now)
 
 
 def _assert_charges(weather: WeatherScenario, *loads: WeatherFeed, total: int) -> None:

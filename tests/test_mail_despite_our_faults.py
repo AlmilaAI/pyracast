@@ -20,11 +20,12 @@ from pyracast.notifications.jobs import pending_notification_ids, process_notifi
 from pyracast.notifications.models import ForecastUpdates, ReminderSchedule
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
+from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.method_outlook import overlay_method_figure
 from pyracast.plants.models import MethodIssue, Plant
 from tests.support.deferrals import reset_deferrals
+from tests.support.delivery_health import health_count
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
@@ -105,7 +106,7 @@ def _publish(m: Morning, power: float = 50) -> MethodIssue:
 
 
 def _failed_mails(moment: datetime) -> int:
-    return delivery_health(moment).counts["failed_notifications"]
+    return health_count("failed_notifications", moment)
 
 
 def _unchecked_mails(moment: datetime) -> int:

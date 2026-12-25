@@ -55,6 +55,7 @@ from pyracast.plants.models import MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.job_states import (
@@ -391,7 +392,7 @@ def test_initial_production_can_wait_without_a_delayed_collection_alarm(
     cycle.now += timedelta(minutes=6)
 
     assert unfinished_jobs(linked).count() == 90
-    assert delivery_health(cycle.now).counts["overdue_metering"] == 0
+    assert health_count("overdue_metering", cycle.now) == 0
 
     projection_job(linked, NOW + STEP, background=False, retry_until=NEXT_NIGHT)
     assert delivery_health(cycle.now).alarms["overdue_metering"] == 1

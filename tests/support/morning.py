@@ -35,6 +35,8 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration import reconcile as reconciliation
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import (
     FORECAST_UPDATE_FORWARD,
@@ -83,6 +85,10 @@ def weather(request: httpx.Request, *, missing: int | None = None) -> httpx.Resp
     if missing is not None:
         hourly["direct_normal_irradiance"][missing] = None
     return httpx.Response(200, json=data)
+
+
+def _nothing(*_: object, **__: object) -> int:
+    return 0
 
 
 def collect_point(now: datetime, check: datetime) -> None:
@@ -144,6 +150,7 @@ class Morning:
     monkeypatch: pytest.MonkeyPatch
     now: datetime = REFERENCE
     access_probes: bool = False
+    background_planned: bool = False
     received: list[httpx.Request] = field(default_factory=list, repr=False)
 
     def transport(self, answer: Callable[[httpx.Request], httpx.Response] = weather) -> None:
@@ -158,7 +165,22 @@ class Morning:
     def cycle(
         self, at: datetime, *, deliver: bool = True, leave_out: Container[str] = ()
     ) -> dict[str, list[int]]:
-        """Without a market connection the metering phase, a third of a cycle, finds nothing."""
+        """Without a market connection the metering phase, a third of a cycle, finds nothing.
+
+        The work of the background queue is planned in the first cycle only, because no cycle that
+        delivers carries it out.
+        """
+        with self.monkeypatch.context() as patch:
+            if deliver and self.background_planned:
+                patch.setattr(dispatcher, "dispatch_background", _nothing)
+                patch.setattr(reconciliation, "reconcile_weather_feeds", _nothing)
+                patch.setattr(reconciliation, "reconcile_retrospective", _nothing)
+            self.background_planned = True
+            return self._cycle(at, deliver=deliver, leave_out=leave_out)
+
+    def _cycle(
+        self, at: datetime, *, deliver: bool, leave_out: Container[str]
+    ) -> dict[str, list[int]]:
         self.now = at
         broker = StubBroker()
         actors = register_actors(broker)

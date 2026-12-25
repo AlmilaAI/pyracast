@@ -31,7 +31,7 @@ from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
 from pyracast.update_clock import in_update_window
 from tests.support.api import verified_admin
-from tests.support.delivery_health import answering_broker, weather_issue
+from tests.support.delivery_health import answering_broker, health_count, weather_issue
 from tests.support.domain import System
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.metering import NEXT_NIGHT, connect, connected, night_jobs
@@ -531,8 +531,8 @@ def test_unreadable_weather_changes_mornings_at_the_last_check(
     run_check(today, 10, {Member.ICON_GLOBAL: RunOutcome.INVALID}, run_offset=-timedelta(hours=6))
 
     end = REFERENCE + timedelta(minutes=10)
-    assert delivery_health(end - timedelta(seconds=1)).counts["weather_unreadable"] == 1
-    assert delivery_health(end).counts["weather_unreadable"] == 0
+    assert health_count("weather_unreadable", end - timedelta(seconds=1)) == 1
+    assert health_count("weather_unreadable", end) == 0
 
 
 def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
@@ -903,7 +903,7 @@ def test_grid_checks_match_weather_stored_at_the_rounded_plant_point(
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     client, _ = verified_admin()
 
-    assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == 1
+    assert health_count("weather_grid_cell_changed", REFERENCE) == 1
     page = client.get(f"/admin/weather-grid/{WeatherGridChange.objects.get().pk}/")
     assert [p.region_id for p in page.context["detail"].plants.items] == [plant.region_id]
 
@@ -929,7 +929,7 @@ def test_every_version_of_a_weather_run_can_record_a_grid_change(
     client, _ = verified_admin()
 
     expected = 1 if latest_changed else 2
-    assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == expected
+    assert health_count("weather_grid_cell_changed", REFERENCE) == expected
     page = client.get("/admin/weather-grid/")
     assert [item.after.version for item in page.context["page"].items] == (
         [2] if latest_changed else [2, 1]

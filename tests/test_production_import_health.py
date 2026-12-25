@@ -40,7 +40,7 @@ from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
 from tests.support.api import verified_admin
 from tests.support.budgets import captured_statements
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import answering_broker
+from tests.support.delivery_health import answering_broker, health_count
 from tests.support.domain import System
 from tests.support.plant_operations import add_capacity_row, make_plant
 from tests.support.production_changes import edit, write
@@ -270,7 +270,7 @@ def test_interrupted_production_imports_tracks_expired_leases_and_excludes_ineli
 
     # Before lease expiry: silent.
     before_expiry = start + LEASE - MICRO
-    assert delivery_health(before_expiry, LAG).counts["interrupted_production_imports"] == 0
+    assert health_count("interrupted_production_imports", before_expiry, LAG) == 0
 
     # At exact lease expiry: both analysing and writing alarm.
     at_expiry = start + LEASE

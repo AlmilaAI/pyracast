@@ -22,11 +22,11 @@ from pyracast.accounts.models import (
 from pyracast.background.failures import ItemsFailedError
 from pyracast.mail.errors import MailFailure, NotSentError, PermanentlyNotSentError
 from pyracast.notifications import outbox
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
+from tests.support.delivery_health import health_count
 from tests.support.outbox import deliver_mail
 from tests.support.support_visits import editing_on, operator_in_visit
 
@@ -495,11 +495,11 @@ def test_a_warning_proven_unsent_is_tried_until_the_purge(
         deliver_mail(at)
         at += timedelta(minutes=5)
     assert OutboundMail.objects.get().status == "retry"
-    assert delivery_health(at).counts["failed_outbound_mail"] == 1
+    assert health_count("failed_outbound_mail", at) == 1
     recorder.failure = None
 
     assert deliver_mail(back + timedelta(minutes=31)) == 1
-    assert delivery_health(at).counts["failed_outbound_mail"] == 0
+    assert health_count("failed_outbound_mail", at) == 0
 
 
 def test_a_warning_whose_worker_dies_waits_before_the_next_try(
