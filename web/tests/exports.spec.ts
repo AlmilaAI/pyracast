@@ -14,6 +14,7 @@ import {
     plantsForecastExport,
     productionExport,
     retrospectiveExport,
+    type PlantHours,
 } from "../src/lib/exports";
 import { forecastHours } from "../src/features/forecast/day-forecast";
 import type { Forecast } from "../src/lib/api";
@@ -715,6 +716,73 @@ test("the file of all plants holds the hours in which one of them has sun, by th
         ["2026-11-12 09:00", "2026-11-12 10:00", 2, 0, 2],
         ["2026-11-12 10:00", "2026-11-12 11:00", 2, 0, 2],
     ]);
+});
+
+test("the file of all plants has no first or last hour that is 0 at every plant, but keeps one that an outage brings to 0", () => {
+    const hour = (index: number, energy: number | null, without = energy) => ({
+        start: `2026-11-12T0${4 + index}:00:00Z`,
+        end: `2026-11-12T0${5 + index}:00:00Z`,
+        energy_mwh: energy,
+        without_outage_mwh: without,
+        sunlit: true,
+    });
+    const starts = (...plants: PlantHours["hours"][]) =>
+        lines(
+            plantsForecastExport(
+                plant,
+                "2026-11-12",
+                plants.map((hours, index) => ({
+                    name: `Plant ${index}`,
+                    displayUnits: plant.displayUnits,
+                    hours,
+                })),
+                "all-plants",
+            ),
+        )
+            .slice(1)
+            .map(([start]) => String(start).slice(-5));
+    const small = [0, 0.0004, 2, 0.0001, 0].map((energy, index) =>
+        hour(index, energy),
+    );
+    expect(starts(small, small)).toEqual(["09:00"]);
+    expect(starts(small, "no_forecast", "unreadable_forecast")).toEqual([
+        "09:00",
+    ]);
+    const zero = [0, 1, 2, 3, 4].map((index) => hour(index, 0));
+    expect(starts(small, zero.with(1, hour(1, 0, 1)))).toEqual([
+        "08:00",
+        "09:00",
+    ]);
+    expect(starts(small, zero.with(3, hour(3, null)))).toEqual([
+        "09:00",
+        "10:00",
+    ]);
+    expect(starts(zero, zero)).toHaveLength(5);
+});
+
+test("the hours of a stopped plant say what it would have made without the outage", () => {
+    const day: [string, string] = [
+        "2026-11-12T08:00:00Z",
+        "2026-11-12T09:00:00Z",
+    ];
+    const forecast = dayOf("2026-11-12", day, plant.timezone, { minutes: 15 });
+    const stopped = {
+        ...forecast,
+        outage_scenario: {
+            result: {
+                intervals: forecast.result!.intervals!.map((row) => ({
+                    ...row,
+                    energy_mwh: 0,
+                })),
+            },
+        },
+    } as unknown as Forecast;
+    const [running] = forecastHours(forecast);
+    expect(running).toMatchObject({
+        energy_mwh: 0.0016,
+        without_outage_mwh: 0.0016,
+    });
+    expect(forecastHours(stopped)).toEqual([{ ...running, energy_mwh: 0 }]);
 });
 
 for (const [date, day, hours] of [
