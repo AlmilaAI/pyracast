@@ -199,6 +199,7 @@ export function ForecastPerformance({
                           ? first
                           : undefined
                 }
+                firstDailyForecast={known?.first_daily_forecast_date}
                 whole={address.whole}
                 picker={periodPicker}
                 onChoose={(next, whole) =>
@@ -367,16 +368,22 @@ function ComparisonResults({
         days.some((day) => day.date === selectedDay && day.hours.length > 0);
     const coverageKind =
         data.compared_days < data.requested_days ? "partial" : "all";
+    const intervals =
+        data.compared_intervals < data.daylight_intervals ? "partial" : "all";
     const baseCoverage =
         data.comparison_interval_minutes === 15
             ? t("coverage_quarters", {
                   coverage: coverageKind,
+                  intervals,
+                  daylight: data.daylight_intervals,
                   days: data.compared_days,
                   requested: data.requested_days,
                   count: data.compared_intervals,
               })
             : t("coverage_hours", {
                   coverage: coverageKind,
+                  intervals,
+                  daylight: data.daylight_intervals,
                   days: data.compared_days,
                   requested: data.requested_days,
                   hours: data.compared_intervals,

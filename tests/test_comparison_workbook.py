@@ -93,10 +93,14 @@ def _synthetic_result(
         date=day,
         reason=None,
         forecast_slot_at=forecast_slot_at,
+        forecast_updated_at=None,
         forecast_calculated_afterwards=False,
+        assumed_state=None,
         provisional_production="none",
+        production_sources=frozenset(),
         provisional_record_days=None,
         plan_state="none",
+        daylight_intervals=len(hours),
         compared_intervals=len(scored),
         forecast_error_total_mwh=fc_total,
         forecast_error_average_mwh=fc_avg,
@@ -118,12 +122,14 @@ def _synthetic_result(
         start_date=day,
         end_date=day,
         first_forecast_date=day,
+        first_daily_forecast_date=day,
         evaluated_at=NOW,
         forecast_times=(),
         forecast_time=None,
         comparison_interval_minutes=interval_minutes,
         requested_days=1,
         compared_days=1 if scored else 0,
+        daylight_intervals=len(hours),
         compared_intervals=len(scored),
         plan_state="none",
         all_provisional=False,
@@ -205,9 +211,9 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
             book.close()
 
     automatic = summary(result)
-    assert list(automatic)[-4:] == [
+    assert [label for label in automatic if error in label] == [
         f"{name} {error}, {figure} (MWh)"
-        for name in ("Pyracast", "KGÜP")
+        for name in ("Pyracast", "\u0130lk KGÜP" if language == "tr" else "First KGÜP")
         for figure in (total, average)
     ]
     assert automatic[f"Pyracast {error}, {average} (MWh)"] == pytest.approx(1 / 3, abs=1e-12)

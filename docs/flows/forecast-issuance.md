@@ -29,12 +29,12 @@ per plant for today and the following two days.
   ([mailed plants first](background-processing.md), window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight). The window's last look, at 08:50 local,
   issues with the weather there is, ahead of the [email](forecast-email.md#the-daily-email); catch-up
-  looks for late runs half-hourly from 09:25.
-- `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at
-  `10:15 UTC` reading held `00 UTC` runs; without a newer run or same-day baseline it ends `no_new_run`
-  (`no_baseline`).
+  runs half-hourly from 09:25.
+- `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one `phase='shadow'` job at `10:15 UTC`
+  for each plant with a daily email. It reads held `00 UTC` runs only; without a newer run or same-day
+  baseline it ends `no_new_run` (`no_baseline`).
 - Every customer reader calls `MethodIssue.objects.customer_visible()`, and a PostgreSQL trigger on
-  `notifications_notificationdelivery` forbids linking `origin='shadow'` issues to email.
+  `notifications_notificationdelivery` refuses email links to `origin='shadow'` issues.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
   held weather). Private jobs share its weather and cutoff and reuse saved attempts.
 - Attempts count per phase: a spent window hands over to catch-up. A refused key ends the job;
