@@ -182,7 +182,7 @@ from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequ
 from pyracast.regions.operations import submit_region
 from pyracast.trash import restore_region, trash_region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, address, labelled
+from tests.support.domain import NOW, address, labelled, make_system
 from tests.support.epias import TICKET
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.market_prices import price_rows
@@ -2081,7 +2081,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ),
     **_noted(OUTAGE, "PUT", INCIDENT_FORM | _body({"/expected_revision": VERSION})),
     (OUTAGE + "cancel/", "POST", "body:/expected_revision"): VERSION,
-    **_noted(OUTAGE + "resolve/", "POST", _body({"/expected_revision": VERSION, "/ends_at": TIME})),
+    **_noted(
+        OUTAGE + "resolve/",
+        "POST",
+        _body({"/expected_revision": VERSION, "/ends_at": TIME, "/stations_back/*": STATION}),
+    ),
     (OUTAGE + "still-open/", "POST", "body:/expected_revision"): VERSION,
     **{
         (route, "GET", pointer): TIME
@@ -2214,7 +2218,6 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
     from pyracast.plants.operations import create_plant
     from pyracast.plants.parameters import PlantParameters
     from pyracast.plants.production_changes import ObservationInput
-    from tests.support.domain import make_system
     from tests.support.method_issues import capacity_of
     from tests.support.production_files import import_file
 
@@ -2231,7 +2234,7 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
         PlantParameters(production_start=first - timedelta(days=5), name="South"),
         CapacityValues(30, 40, first - timedelta(days=5), mounting_type="tracking"),
     )
-    approve_region(operator, region.pk, None, clock.now, verified_market_code=False)
+    approve_region(operator, region.pk, clock.now, verified_market_code=False)
     plant.refresh_from_db()
     boundary = datetime.combine(first, datetime.min.time(), TIMEZONE).astimezone(UTC)
     hour = timedelta(hours=1)
@@ -2279,7 +2282,7 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
     assert MethodIssue.objects.filter(plant=plant, origin="retrospective", status="issued").exists()
     suspended = decide_review(operator, region.pk, "suspend", reason="Check readings")
     assert suspended
-    approve_region(operator, region.pk, None, clock.now, verified_market_code=False)
+    approve_region(operator, region.pk, clock.now, verified_market_code=False)
     trash_region(access, system.tenant.pk, region.pk)
     restore_region(access, system.tenant.pk, region.pk)
     plant.refresh_from_db()
@@ -2710,7 +2713,6 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     for module in (
         "epias",
         "notifications.runtime",
-        "forecasts.runtime",
         "provider_retry",
     ):
         patch.setattr(f"pyracast.{module}.datetime", RunTime)
@@ -3473,7 +3475,6 @@ class Applicant:
         approve_region(
             operator,
             self.plant.region_id,
-            None,
             timezone.now(),
             verified_market_code=reviewed_market_code(self.plant),
         )
@@ -4224,7 +4225,7 @@ def _withdrawal_neighbour(patch: pytest.MonkeyPatch, run: HostedRun, now: dateti
         correct_location(
             access, region.pk, expected_revision=region.revision, latitude=coordinate, longitude=35
         )
-        approve_region(system.admin, region.pk, None, now, verified_market_code=False)
+        approve_region(system.admin, region.pk, now, verified_market_code=False)
         plant.refresh_from_db()
         assert latest_facts(plant, now) is None
     trash_region(access, system.tenant.pk, plant.region_id)

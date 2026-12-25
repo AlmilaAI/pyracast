@@ -13,8 +13,9 @@ from pyracast.notifications.models import (
 )
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.platform_admin.read_models import recent_work_context
-from tests.support.domain import NOW, with_provider_site
-from tests.support.notifications import SLOT, configured, ready, reminder_schedule_payload, saved
+from tests.support.domain import NOW
+from tests.support.notifications import SLOT, configured, ready, reminder_schedule_payload
+from tests.support.provider_rows import saved_forecast, with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 LAG = timedelta(minutes=5)
@@ -26,7 +27,7 @@ def listed_for(issue: str) -> list[NotificationDelivery]:
 
 def trimmed_history() -> tuple[ReminderSchedule, NotificationDelivery, NotificationDelivery]:
     system, schedule = configured()
-    snapshot = saved(with_provider_site(system), NOW - timedelta(hours=3))
+    snapshot = saved_forecast(with_provider_rows(system), NOW - timedelta(hours=3))
 
     def sent(hours: int, kind: str, complete: bool | None) -> NotificationDelivery:
         scheduled_for = NOW - timedelta(hours=hours)

@@ -3,14 +3,15 @@ from django.urls import reverse
 
 from pyracast.accounts.models import Tenant
 from pyracast.regions.models import Region
-from tests.support.admin_setup import admin_system, setup_url, submitted_plant
+from tests.support.admin_setup import setup_url, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.domain import make_system
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
 
 def _plants(language: str) -> str:
-    system = admin_system()
+    system = make_system()
     submitted_plant(system)
     Region.objects.create(
         tenant=Tenant.objects.create(name="Other company"),
@@ -41,17 +42,16 @@ def test_plant_list_counts_and_names_statuses_in_english() -> None:
 
 
 def test_plant_review_names_the_review_status_from_its_enumeration() -> None:
-    system = admin_system()
+    system = make_system()
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
     client, _ = verified_admin()
     html = client.get(setup_url(system), HTTP_ACCEPT_LANGUAGE="tr").content.decode()
     label = "Ask\u0131ya al\u0131nd\u0131"
     assert html.count(f'<span class="badge badge--suspended">{label}</span>') == 1
-    assert f'<span class="step-state">{label}</span>' in html
 
 
 def test_plant_list_states_an_empty_filter_and_the_page_in_one_sentence() -> None:
-    admin_system()
+    make_system()
     client, _ = verified_admin()
     html = client.get(
         "/admin/plants/?q=no-match&status=approved", HTTP_ACCEPT_LANGUAGE="tr"
@@ -60,7 +60,7 @@ def test_plant_list_states_an_empty_filter_and_the_page_in_one_sentence() -> Non
 
 
 def test_recipient_limit_is_a_translated_plural() -> None:
-    admin_system()
+    make_system()
     client, _ = verified_admin()
     html = client.get(
         reverse("admin:workspace_settings"), HTTP_ACCEPT_LANGUAGE="tr"

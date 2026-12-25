@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -232,6 +233,8 @@ def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
         "-p",
         "scripts.pytest_inventory",
         "--collect-only",
+        # Nothing runs, so no assertion needs the rewriting that explains its failure.
+        "--assert=plain",
         "-n",
         "0",
         "--no-cov",
@@ -254,12 +257,13 @@ def independent_inventory(root: Path, environment: dict[str, str]) -> list[str] 
     return expected
 
 
-def coverage_stages(files: list[Path]) -> list[Stage]:
-    coverage = [sys.executable, "-m", "coverage"]
-    return [
-        Stage("coverage combine", [*coverage, "combine", "--keep", *map(str, files)]),
-        Stage("coverage xml", [*coverage, "xml", "--fail-under=0"], requires=("coverage combine",)),
-    ]
+def combine_stage(files: list[Path]) -> Stage:
+    command = [sys.executable, "-m", "coverage", "combine", "--keep", *map(str, files)]
+    return Stage("coverage combine", command)
+
+
+def xml_stage() -> Stage:
+    return Stage("coverage xml", [sys.executable, "-m", "coverage", "xml", "--fail-under=0"])
 
 
 def floor_stage(floor: int) -> Stage:
@@ -356,14 +360,20 @@ def combine_shards(
     failures = evidence.failures
     with tempfile.TemporaryDirectory() as temporary:
         coverage_environment = environment | {"COVERAGE_FILE": str(Path(temporary) / ".coverage")}
-        if result := run_stages(coverage_stages(evidence.files), root, coverage_environment):
+        if result := run_stages([combine_stage(evidence.files)], root, coverage_environment):
             return result
+        with ThreadPoolExecutor() as pool:
+            reported, verdict = pool.map(
+                lambda stage: run_stages([stage], root, coverage_environment),
+                (xml_stage(), floor_stage(floor)),
+            )
+        if reported:
+            return reported
         write_json(root / "test-results.json", dict(sorted(evidence.results.items())))
         write_step_output(environment, "failed-tests", len(failures))
         if not failures:
             # A failed or bounded test's time is not its healthy time.
             write_json(root / "test-durations.json", evidence.durations())
-        verdict = run_stages([floor_stage(floor)], root, coverage_environment)
         lines: list[str] = []
         if failures:
             total = covered_percent(root, coverage_environment)

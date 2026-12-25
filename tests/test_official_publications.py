@@ -8,9 +8,12 @@ from typing import Any
 import pytest
 from django.apps import apps
 from django.contrib.admin.models import LogEntry
-from django.db import IntegrityError, connection, transaction
+from django.contrib.auth.models import User
+from django.db import IntegrityError, OperationalError, connection, transaction
+from django.db.models import Model
 
 from pyracast.background.clock import Clock
+from pyracast.background.deadlines import LEASE
 from pyracast.epias import (
     SCHEDULE_ORG_BATCH,
     EpiasCall,
@@ -22,6 +25,7 @@ from pyracast.epias import (
     kgup_day_bounds,
 )
 from pyracast.errors import ConflictError, ForbiddenError
+from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_controls import (
     recheck_official_incident,
     reopen_official_resource,
@@ -42,11 +46,12 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     OfficialSubscription,
 )
-from pyracast.metering.official_acquisition import Scope, demand
+from pyracast.metering.official_acquisition import Scope, demand, recover_expired
 from pyracast.metering.official_publication_runtime import (
     run_official_publication,
     seed_official_requests,
 )
+from pyracast.metering.official_publications import OfficialPublications
 from pyracast.metering.official_schedule_runtime import run_official_schedule_job
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
@@ -64,7 +69,11 @@ from pyracast.metering.official_subscriptions import subscribe
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
-from tests.support.concurrency import behind_open_transaction
+from tests.support.concurrency import (
+    behind_open_transaction,
+    row_locked_elsewhere,
+    short_lock_timeout,
+)
 from tests.support.domain import NOW, System
 from tests.support.job_states import supersede_official_schedule_job
 from tests.support.metering import connect
@@ -73,6 +82,10 @@ from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 HOUR = timedelta(hours=1)
+
+
+class WorkerLost(BaseException):
+    """Ends a run where a stopped process would, past every handler of errors."""
 
 
 class Publications(JobProvider):
@@ -119,6 +132,12 @@ class Publications(JobProvider):
             raise EpiasError("epias_request_failed", call=call, transport="timeout")
         if failure == "schema":
             return {"items": None}
+        if failure == "unforeseen":
+            raise KeyError("toplam")
+        if failure == "database":
+            raise OperationalError("the connection was lost")
+        if failure == "lost_worker":
+            raise WorkerLost
         count = {"partial": 23, "missing": 0}.get(failure, 24)
         page = body["page"]
         start = (page["number"] - 1) * page["size"]
@@ -689,6 +708,200 @@ def test_bounded_public_collection_distinguishes_gaps_outages_and_credential_rec
     assert OfficialIncident.objects.get().status == "resolved"
 
 
+def _shared_plan(monkeypatch: pytest.MonkeyPatch) -> tuple[Publications, OfficialRequest]:
+    """The day's plan request alone: the plant's own job, which would ask first, has ended."""
+    system, _, provider, job = _job(monkeypatch, 1)
+    assert revoke_official_schedule(job.mapping_id, actor=system.admin)
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    return provider, OfficialRequest.objects.get(product="plan")
+
+
+def test_an_unforeseen_error_in_the_plan_call_is_told_and_asked_no_more_often_than_a_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+    provider.failure = "unforeseen"
+    MarketAccount.objects.update_or_create(
+        pk=1, defaults={"last_call": "plan", "last_call_status": "503"}
+    )
+
+    assert not run_official_publication(row.pk, client=provider, now=NOW)
+
+    incident = OfficialIncident.objects.get()
+    assert (incident.product, incident.kind) == ("plan", "collection_failed")
+    assert OfficialAttempt.objects.get(request=row).status == "failed"
+    assert delivery_health(NOW).alarms["official_schedule_incidents"] == 1
+    account = MarketAccount.objects.get()
+    assert (account.last_call, account.last_call_status) == ("plan", "503")
+
+    for turn in range(1, 40):
+        run_official_publication(row.pk, client=provider, now=NOW + turn * timedelta(minutes=5))
+    assert 2 <= len(provider.sent) <= 7
+
+    provider.failure = ""
+    row.refresh_from_db()
+    assert row.status == "pending"
+    assert run_official_publication(row.pk, client=provider, now=row.available_at)
+    assert OfficialIncident.objects.get().status == "resolved"
+
+
+def test_an_unforeseen_error_before_the_plan_call_is_told_without_a_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise TypeError("a stored unit nobody can read")
+
+    monkeypatch.setattr(OfficialPublications, "resolve", broken)
+    assert not run_official_publication(row.pk, client=provider, now=NOW)
+
+    row.refresh_from_db()
+    assert (row.status, row.available_at >= NOW + timedelta(minutes=30)) == ("pending", True)
+    assert OfficialIncident.objects.get().kind == "collection_failed"
+    assert provider.sent == []
+
+
+def test_only_several_lost_workers_in_a_row_count_as_a_failed_plan_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+    provider.failure = "lost_worker"
+    at = NOW
+    for lost in (1, 2, 3):
+        assert not OfficialIncident.objects.exists()
+        with pytest.raises(WorkerLost):
+            run_official_publication(row.pk, client=provider, now=at)
+        at += LEASE + timedelta(minutes=1)
+        recover_expired(at)
+        row.refresh_from_db()
+        assert row.status == "pending"
+        assert (row.available_at == at) == (lost < 3)
+
+    assert set(OfficialAttempt.objects.filter(request=row).values_list("status", flat=True)) == {
+        "uncertain"
+    }
+    assert OfficialIncident.objects.get().kind == "collection_failed"
+    assert row.available_at >= at + timedelta(minutes=30)
+    provider.failure = ""
+    assert run_official_publication(row.pk, client=provider, now=row.available_at)
+    assert OfficialIncident.objects.get().status == "resolved"
+
+
+def test_a_plan_request_locked_elsewhere_ends_quietly_and_is_collected_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+    assert reserve(NOW) == (PUBLICATION, row.pk)
+
+    with row_locked_elsewhere(OfficialRequest, row.pk), short_lock_timeout():
+        assert not run_official_publication(row.pk, client=provider, now=NOW)
+
+    assert provider.sent == []
+    assert not OfficialAttempt.objects.filter(request=row).exists()
+    account = MarketAccount.objects.get()
+    assert (account.kind, account.reserved_until, account.lease_token) == ("", None, None)
+    assert run_official_publication(row.pk, client=provider, now=NOW)
+
+
+@pytest.mark.parametrize("during", ["resolving", "plan_call"])
+def test_a_database_fault_is_no_verdict_on_the_plan(
+    monkeypatch: pytest.MonkeyPatch, during: str
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+
+    def unreachable(*_args: object, **_kwargs: object) -> None:
+        raise OperationalError("the connection was lost")
+
+    with monkeypatch.context() as patch:
+        if during == "resolving":
+            patch.setattr(OfficialPublications, "resolve", unreachable)
+        else:
+            provider.failure = "database"
+        with pytest.raises(OperationalError):
+            run_official_publication(row.pk, client=provider, now=NOW)
+
+    assert not MarketAccount.objects.get().lease_token
+    assert not OfficialIncident.objects.exists()
+    provider.failure = ""
+    at = NOW + LEASE + timedelta(minutes=1)
+    recover_expired(at)
+    assert run_official_publication(row.pk, client=provider, now=at)
+
+
+def _lose_worker(provider: Publications, row: OfficialRequest) -> datetime:
+    provider.failure = "lost_worker"
+    with pytest.raises(WorkerLost):
+        run_official_publication(row.pk, client=provider, now=NOW)
+    return NOW + LEASE + timedelta(minutes=1)
+
+
+@pytest.mark.parametrize("model", [OfficialResource, OfficialRequest])
+def test_a_lost_plan_read_locked_elsewhere_is_recovered_in_a_later_cycle(
+    monkeypatch: pytest.MonkeyPatch, model: type[Model]
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+    at = _lose_worker(provider, row)
+    assert row.resource_id is not None
+    locked = row.resource_id if model is OfficialResource else row.pk
+
+    with row_locked_elsewhere(model, locked), short_lock_timeout():
+        recover_expired(at)
+        row.refresh_from_db()
+        assert row.status == "running"
+
+    recover_expired(at)
+    row.refresh_from_db()
+    assert row.status == "pending"
+
+
+def test_a_lost_plan_read_of_a_stopped_unit_is_not_asked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+    at = _lose_worker(provider, row)
+    resource = OfficialResource.objects.get()
+    stop_official_resource(
+        resource.pk,
+        actor=User.objects.get(is_superuser=True),
+        expected_revision=resource.revision,
+        reason="Retired",
+    )
+
+    recover_expired(at)
+
+    row.refresh_from_db()
+    assert (row.status, row.finished_at) == ("superseded", at)
+    assert OfficialAttempt.objects.get(request=row).status == "uncertain"
+    assert not OfficialIncident.objects.exists()
+
+
+def test_a_lost_console_query_is_not_asked_again_and_opens_no_alarm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    system, _ = make_plant(monkeypatch)
+    provider = JobProvider()
+    form = ScheduleCatalogForm({"effective_date": TODAY, "organization_id": 31})
+
+    def lost(*_args: object, **_kwargs: object) -> None:
+        raise WorkerLost
+
+    with monkeypatch.context() as patch:
+        patch.setattr(provider, "schedule_units", lost)
+        with pytest.raises(WorkerLost):
+            form.lookup(actor=system.admin, client=provider)
+    request = OfficialRequest.objects.get(purpose="console", status="running")
+    assert request.lease_expires_at is not None
+
+    recover_expired(request.lease_expires_at)
+
+    request.refresh_from_db()
+    assert request.status == "superseded"
+    assert OfficialAttempt.objects.get(request=request).status == "uncertain"
+    assert not OfficialIncident.objects.exists()
+
+
 def test_only_the_failed_catalogue_can_resolve_its_incident(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1196,7 +1409,7 @@ def test_returning_subscription_immediately_restores_the_open_alarm(
     if path == "restore":
         restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     elif path == "approval":
-        approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+        approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     else:
         seed_official_requests(NOW)
     resource.refresh_from_db()

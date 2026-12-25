@@ -16,13 +16,13 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.overview import reminder_overview
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import ForecastSeries, Plant, PlantMethodFacts, PublishedSeries
-from tests.support.domain import System, with_provider_site
+from tests.support.domain import System
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
-from tests.support.notification_preparation import complete_saved
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, prepare_without_wait
+from tests.support.provider_rows import saved_forecast, with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -41,7 +41,7 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
         delivery.method_issue_id
         == delivery.prepared_message["report_context"]["days"][1]["issue_id"]
     )
-    snapshot = complete_saved(with_provider_site(system), SLOT - timedelta(hours=1))
+    snapshot = saved_forecast(with_provider_rows(system), SLOT - timedelta(hours=1))
     with (
         pytest.raises(IntegrityError, match="notificationdelivery_one_forecast_source_chk"),
         transaction.atomic(),
@@ -172,4 +172,4 @@ def test_retry_that_sends_an_unavailable_notice_keeps_the_issue_and_omits_its_ti
     (row,) = response.json()["deliveries"]
     assert row["id"] == delivery.pk
     assert row["forecast_status"] == "unavailable"
-    assert (row["collected_at"], row["source_age_seconds"], row["stale"]) == (None, None, False)
+    assert (row["collected_at"], row["source_age_seconds"]) == (None, None)

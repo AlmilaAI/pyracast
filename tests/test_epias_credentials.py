@@ -111,6 +111,20 @@ def test_two_workers_after_a_refused_sign_in_send_one_request() -> None:
     assert requests == [AUTH_URL]
 
 
+def test_a_refused_ticket_is_renewed_at_the_next_try() -> None:
+    requests: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        return httpx.Response(401)
+
+    client = provider(answer, requests)
+    with pytest.raises(EpiasError) as error:
+        client.list_plants()
+    assert error.value.retryable is True
+
+
 @pytest.mark.parametrize("status", [429, 500, 503])
 def test_an_unavailable_sign_in_service_is_an_outage_tried_again(status: int) -> None:
     requests: list[str] = []

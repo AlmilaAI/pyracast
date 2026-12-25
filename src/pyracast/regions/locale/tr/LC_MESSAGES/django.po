@@ -57,6 +57,12 @@ msgid_plural "%(count)s minutes"
 msgstr[0] "%(count)s dakika"
 msgstr[1] "%(count)s dakika"
 
+#, python-format
+msgid "%(count)s person"
+msgid_plural "%(count)s people"
+msgstr[0] "%(count)s kişi"
+msgstr[1] "%(count)s kişi"
+
 msgid "%(count)s record awaiting recheck"
 msgid_plural "%(count)s records awaiting recheck"
 msgstr[0] "%(count)s kayıt yeniden kontrol edilmeyi bekliyor"
@@ -89,14 +95,9 @@ msgstr[1] ""
 "Bunu doğrulayana kadar kayıtlı %(count)s plan günü ölçülen enerjiyle "
 "karşılaştırılmaz."
 
-msgid ""
-"%(counter)s approved plant waits for revalidation with the current key."
-msgid_plural ""
-"%(counter)s approved plants wait for revalidation with the current key."
-msgstr[0] ""
-"%(counter)s onaylı santral mevcut anahtarla yeniden doğrulanmayı bekliyor."
-msgstr[1] ""
-"%(counter)s onaylı santral mevcut anahtarla yeniden doğrulanmayı bekliyor."
+#, python-format
+msgid "%(counter)s emails will leave"
+msgstr "%(counter)s e-posta gidecek"
 
 msgid "%(counter)s member"
 msgid_plural "%(counter)s members"
@@ -144,6 +145,10 @@ msgstr ""
 
 msgid "%(hours)s %(minutes)s"
 msgstr "%(hours)s %(minutes)s"
+
+#, python-format
+msgid "%(left)s of the day's %(daily_mails)s places are free"
+msgstr "O gün giden en çok %(daily_mails)s e-postadan %(left)s yer kaldı"
 
 msgid "%(member)s is already the workspace administrator."
 msgstr "%(member)s zaten çalışma alanı yöneticisi."
@@ -196,9 +201,6 @@ msgstr "yüzde %(percent)s daha az"
 msgid "%(price)s + VAT"
 msgstr "%(price)s + KDV"
 
-msgid "%(provider)s · %(identity)s · key revision %(revision)s"
-msgstr "%(provider)s · %(identity)s · anahtar revizyonu %(revision)s"
-
 msgid "%(ready)s of %(total)s records ready"
 msgstr "%(total)s kaydın %(ready)s tanesi hazır"
 
@@ -233,19 +235,8 @@ msgstr "(%(count)s zaten kayıtlı)"
 msgid "(Türkiye time)"
 msgstr "(Türkiye saati)"
 
-msgid "30 minutes"
-msgstr "30 dakika"
-
 msgid "5 minutes after you send"
 msgstr "Gönderdikten 5 dakika sonra"
-
-msgid "60 minutes"
-msgstr "60 dakika"
-
-msgid "A bounded capacity-only equivalence authorization is required."
-msgstr ""
-"Yalnızca kapasite farkını onaylayan, sınırlı uzunlukta bir yetkilendirme "
-"gereklidir."
 
 msgid "A calculation is already running for this plant."
 msgstr "Bu santralde bir hesaplama sürüyor."
@@ -310,9 +301,6 @@ msgstr ""
 "Bir üretim dosyası içe aktarması son 24 saatte deneme sınırına ulaşarak "
 "durdu. Santrali ve işçi günlüklerini inceleyin."
 
-msgid "A provider site identity is required."
-msgstr "Sağlayıcı site kimliği gereklidir."
-
 msgid "A recheck was already requested recently for this incident."
 msgstr "Bu olay için yakın zamanda zaten yeniden kontrol istendi."
 
@@ -337,27 +325,14 @@ msgstr ""
 msgid "A sentence of your own"
 msgstr "Kendi cümleniz"
 
-msgid "A service authorization reference is required."
-msgstr "Hizmet yetkilendirme referansı gereklidir."
-
 msgid "A value cannot run past midnight in plant time."
 msgstr "Bir değer santral saatine göre gece yarısını aşamaz."
-
-msgid "A verified horizontal reference configuration is required."
-msgstr "Doğrulanmış yatay referans yapılandırması gereklidir."
 
 msgid "AC"
 msgstr "AC"
 
 msgid "AC power (MW, optional)"
 msgstr "AC güç (MW, isteğe bağlı)"
-
-msgid ""
-"API key replaced. The account's plants are revalidated automatically within "
-"the daily request budget."
-msgstr ""
-"API anahtarı değiştirildi. Hesabın santralleri günlük istek bütçesi içinde "
-"otomatik olarak yeniden doğrulanır."
 
 #, python-format
 msgid "About %(days)s days to finish"
@@ -385,9 +360,6 @@ msgstr "Kabul edildi"
 msgid "Accepted market proposal"
 msgstr "Kabul edilen piyasa önerisi"
 
-msgid "Account"
-msgstr "Hesap"
-
 msgid "Account and alarm emails"
 msgstr "Hesap ve alarm e-postaları"
 
@@ -397,17 +369,8 @@ msgstr "Sonucu bilinmeyen hesap ve davet e-postaları"
 msgid "Account deactivated"
 msgstr "Hesap devre dışı"
 
-msgid "Account history"
-msgstr "Hesap geçmişi"
-
-msgid "Account quota must be between 1 and 10."
-msgstr "Hesap kotası 1 ile 10 arasında olmalıdır."
-
 msgid "Account security"
 msgstr "Hesap güvenliği"
-
-msgid "Account state"
-msgstr "Hesap durumu"
 
 msgid "Account unavailable"
 msgstr "Hesap kullanılamıyor"
@@ -438,6 +401,9 @@ msgstr ""
 "Bunu kaybetme ihtimaline karşı başka bir cihaza ikinci bir geçiş anahtarı "
 "ekleyin."
 
+msgid "Add another company"
+msgstr "Başka firma ekle"
+
 msgid "Add another passkey first."
 msgstr "Önce başka bir geçiş anahtarı ekleyin."
 
@@ -453,14 +419,14 @@ msgstr "Santral ekle"
 msgid "Add station"
 msgstr "İstasyon ekle"
 
+msgid "Add the company"
+msgstr "Firmayı ekle"
+
 msgid "Add the first plant"
 msgstr "İlk santrali ekle"
 
 msgid "Add the person"
 msgstr "Kişiyi ekle"
-
-msgid "Add this plant's Solcast account"
-msgstr "Bu santralin Solcast hesabını ekle"
 
 msgid "Added %(date)s"
 msgstr "Eklendi: %(date)s"
@@ -480,9 +446,6 @@ msgstr "Yönetici"
 
 msgid "Advanced options"
 msgstr "Gelişmiş seçenekler"
-
-msgid "Advanced reference settings"
-msgstr "Gelişmiş referans ayarları"
 
 msgid "Affected automatic altitude details"
 msgstr "Etkilenen otomatik rakım bilgileri"
@@ -550,17 +513,6 @@ msgstr "Rakım başka bir gözlemle doğrulandı."
 msgid "Ambiguous daylight-saving time"
 msgstr "Belirsiz yaz saati"
 
-msgid "Ambiguous or nonexistent local source timestamp."
-msgstr ""
-"Yaz saati geçişi nedeniyle belirsiz veya geçersiz bir saat var. Saat farkını"
-" dosyada açıkça belirtin."
-
-msgid "An AC or DC power basis is required."
-msgstr "AC veya DC güç esası gereklidir."
-
-msgid "An API key is required for a Solcast account."
-msgstr "Solcast hesabı için bir API anahtarı gereklidir."
-
 msgid "An answer to this offer is recorded; no reminder is sent."
 msgstr "Bu teklifin yanıtı kaydedildi; hatırlatma gönderilmez."
 
@@ -573,10 +525,6 @@ msgid ""
 msgstr ""
 "Etkin EPİAŞ üretim bağlantısı, eşleşen resmî program için otomatik olarak "
 "kontrol edilir."
-
-msgid "An explicit PT30M or PT60M interval period is required."
-msgstr ""
-"30 veya 60 dakikalık periyot bilgisi gerekli. Dosyada yoksa periyodu seçin."
 
 msgid "An offer goes to one person. Choose one."
 msgstr "Teklif tek kişiye gider. Birini seçin."
@@ -592,21 +540,11 @@ msgid "Analysing"
 msgstr "İnceleniyor"
 
 msgid ""
-"Another account already holds this key, or it could not be read. Replace "
-"this key with the account's own key."
-msgstr ""
-"Bu anahtar başka bir hesapta zaten kayıtlı ya da okunamadı. Bu anahtarı "
-"hesabın kendi anahtarıyla değiştirin."
-
-msgid ""
 "Another change to this record is in progress, so nothing was saved. Try "
 "again in a moment."
 msgstr ""
 "Bu kayıtta başka bir değişiklik sürüyor; hiçbir şey kaydedilmedi. Biraz "
 "sonra yeniden deneyin."
-
-msgid "Another company"
-msgstr "Başka firma"
 
 msgid ""
 "Another import is already open on this plant. Finish or cancel it before "
@@ -662,9 +600,6 @@ msgstr "Konum değişikliğini onayla"
 
 msgid "Approve plant"
 msgstr "Santrali onayla"
-
-msgid "Approve the current Solcast configuration before importing."
-msgstr "İçe aktarmadan önce güncel Solcast yapılandırmasını onaylayın."
 
 msgid ""
 "Approve the suspended plant again before changing its technical details."
@@ -772,20 +707,11 @@ msgstr "Yayımlama bekleniyor"
 msgid "Axis direction (° from north)"
 msgstr "Eksen yönü (kuzeyden °)"
 
-msgid "Azimuth"
-msgstr "Azimut"
-
-msgid "Azimuth (degrees)"
-msgstr "Azimut (derece)"
-
-msgid "Azimuth / losses"
-msgstr "Azimut / kayıplar"
-
-msgid "Azimuth must be between 0 and 360 degrees."
-msgstr "Azimut 0 ile 360 derece arasında olmalıdır."
-
 msgid "Back"
 msgstr "Geri"
+
+msgid "Back to all emails"
+msgstr "Bütün e-postalara dön"
 
 msgid "Back to plan history"
 msgstr "Plan geçmişine dön"
@@ -836,18 +762,6 @@ msgstr "Fatura dönemi kullanımı"
 
 msgid "Binding not current"
 msgstr "Bağlantı güncel değil"
-
-msgid "Both capacities must be finite and positive."
-msgstr "Her iki kapasite de sonlu ve pozitif olmalıdır."
-
-msgid "Both connections must declare their DC capacity."
-msgstr "Her iki bağlantı da DC kapasitesini bildirmelidir."
-
-msgid "Busiest UTC day of the last 7"
-msgstr "Son 7 günün en yoğun UTC günü"
-
-msgid "CSV rows must match the column header."
-msgstr "CSV satırları sütun başlıklarıyla eşleşmelidir."
 
 msgid "Calculated"
 msgstr "Hesaplandı"
@@ -932,40 +846,11 @@ msgstr "%(resource)s değiştirildi"
 msgid "Changes"
 msgstr "Değişiklikler"
 
-msgid ""
-"Changes in the console need a recent confirmation with your authenticator."
-msgstr ""
-"Konsoldaki değişiklikler, doğrulama uygulamanızla yakın zamanda verilmiş bir"
-" onay gerektirir."
-
-msgid "Changes in the console need a recent confirmation with your passkey."
-msgstr ""
-"Konsoldaki değişiklikler, geçiş anahtarınızla yakın zamanda verilmiş bir "
-"onay gerektirir."
-
-msgid "Changes need a recent confirmation with your authenticator."
-msgstr ""
-"Değişiklikler, doğrulama uygulamanızla yakın zamanda verilmiş bir onay "
-"gerektirir."
-
-msgid "Changes need a recent confirmation with your passkey."
-msgstr ""
-"Değişiklikler, geçiş anahtarınızla yakın zamanda verilmiş bir onay "
-"gerektirir."
-
 msgid "Charges from grid"
 msgstr "Şebekeden şarj"
 
-msgid "Check a JSON or CSV export before saving."
-msgstr "JSON veya CSV dosyasını kaydetmeden önce kontrol edin."
-
 msgid "Check again"
 msgstr "Yeniden kontrol et"
-
-msgid ""
-"Check and import an authorized historical JSON or CSV export for this plant."
-msgstr ""
-"Bu santrale ait geçmiş JSON veya CSV verilerini kontrol edip yükleyin."
 
 msgid "Check notification worker availability and the delivery deadline."
 msgstr ""
@@ -977,15 +862,6 @@ msgstr "EPİAŞ kimliklerini ve aşağıdaki mesajı denetleyin."
 msgid "Check the billing dates, existing periods and pending requests."
 msgstr ""
 "Fatura tarihlerini, mevcut dönemleri ve bekleyen istekleri kontrol edin."
-
-msgid "Check the collection dispatcher and worker."
-msgstr "Veri toplama dağıtıcısını ve işçisini denetleyin."
-
-msgid "Check the connection fields and messages below."
-msgstr "Bağlantı alanlarını ve aşağıdaki mesajları denetleyin."
-
-msgid "Check the connection, daily quota and recent collections."
-msgstr "Bağlantıyı, günlük kotayı ve son veri toplama işlerini kontrol edin."
 
 msgid ""
 "Check the dispatcher and worker; the dispatcher recovers expired leases."
@@ -1008,6 +884,13 @@ msgstr ""
 
 msgid "Check the notification worker and the dispatcher."
 msgstr "Bildirim çalışanını ve dağıtıcıyı kontrol edin."
+
+msgid ""
+"Check the payment or the key. The paid access returns by itself once the "
+"service accepts the same key."
+msgstr ""
+"Ödemeyi veya anahtarı kontrol edin. Servis aynı anahtarı kabul edince "
+"ücretli erişime kendiliğinden dönülür."
 
 msgid "Check the plant code"
 msgstr "Santral kodunu kontrol edin"
@@ -1038,9 +921,6 @@ msgstr "Kontrol zamanı"
 
 msgid "Checking EIC"
 msgstr "EIC kontrol ediliyor"
-
-msgid "Checking…"
-msgstr "Kontrol ediliyor…"
 
 msgid "Checks resume when collection reopens."
 msgstr "Toplama yeniden açıldığında kontroller devam eder."
@@ -1126,9 +1006,6 @@ msgstr "Her üyenin rolünü bir kez seçin."
 msgid "Choose now or an earlier time."
 msgstr "Şimdiki saati veya daha önceki bir saati seçin."
 
-msgid "Choose one file at a time."
-msgstr "Tek seferde bir dosya seçin."
-
 msgid "Choose one of this day's forecast times."
 msgstr "Bu günün tahmin saatlerinden birini seçin."
 
@@ -1149,6 +1026,9 @@ msgstr "Devre dışı olan istasyonları seçin."
 
 msgid "Choose the verified basis"
 msgstr "Doğrulanmış esası seçin"
+
+msgid "Choose tomorrow or an earlier day."
+msgstr "Yarını veya daha önceki bir günü seçin."
 
 msgid "Choose up to %(days)s day."
 msgid_plural "Choose up to %(days)s days."
@@ -1176,21 +1056,8 @@ msgstr "Seçili"
 msgid "Clear"
 msgstr "Temizle"
 
-msgid "Clear confirmed provider delay"
-msgstr "Doğrulanmış sağlayıcı beklemesini kaldır"
-
 msgid "Clear filters"
 msgstr "Filtreleri temizle"
-
-msgid "Clear the provider delay"
-msgstr "Sağlayıcı beklemesini kaldır"
-
-msgid ""
-"Clear this delay only after confirming recovery with the provider. The daily"
-" request budget is preserved."
-msgstr ""
-"Bu beklemeyi yalnızca sağlayıcıyla kurtarmayı doğruladıktan sonra kaldırın. "
-"Günlük istek bütçesi korunur."
 
 msgid "Code confirmed as registered"
 msgstr "Kod kayıtlı haliyle onaylandı"
@@ -1206,9 +1073,6 @@ msgstr "Toplanıyor"
 
 msgid "Collecting earlier history"
 msgstr "Daha eski geçmiş toplanıyor"
-
-msgid "Collection"
-msgstr "Veri toplama"
 
 msgid "Collection continues in the background."
 msgstr "Arşivleme arka planda sürüyor."
@@ -1228,12 +1092,6 @@ msgstr "Toplama zaten durdurulmuş."
 msgid "Collection is available for previously verified dates."
 msgstr "Daha önce doğrulanan tarihler için veri alınabilir."
 
-msgid "Collection job pages"
-msgstr "Toplama işi sayfaları"
-
-msgid "Collection jobs"
-msgstr "Veri toplama işleri"
-
 msgid "Collection progress"
 msgstr "Arşivleme durumu"
 
@@ -1245,6 +1103,9 @@ msgstr "Firma"
 
 msgid "Company name"
 msgstr "Firmanın adı"
+
+msgid "Company that is not in the list"
+msgstr "Listede olmayan firma"
 
 msgctxt "console"
 msgid "Compare"
@@ -1283,20 +1144,8 @@ msgstr "Ölçülen enerji karşılaştırma esasını doğrula"
 msgid "Confirm or update the altitude for this site."
 msgstr "Bu saha için rakımı onaylayın veya güncelleyin."
 
-msgid ""
-"Confirm the historical modeled product and selected reference settings."
-msgstr ""
-"Dosyanın seçili referansa ait geçmiş model verileri olduğunu onaylayın."
-
 msgid "Confirm the market unit and dates"
 msgstr "Piyasa birimini ve tarihleri onaylayın"
-
-msgid ""
-"Confirm the provider site settings and installation date before approval."
-msgstr "Onaydan önce sağlayıcı saha ayarlarını ve kurulum tarihini onaylayın."
-
-msgid "Confirm the selected reference configuration."
-msgstr "Seçili referans yapılandırmasını onaylayın."
 
 msgid "Confirm what the plan measures"
 msgstr "Planın neyi ölçtüğünü doğrulayın"
@@ -1319,9 +1168,6 @@ msgstr "İlerlemeyi görmek için kimliğinizi doğrulayın."
 msgid "Confirmed cause and remedy"
 msgstr "Doğrulanan neden ve çözüm"
 
-msgid "Confirmed site settings and installation date are required."
-msgstr "Doğrulanmış site ayarları ve kurulum tarihi gereklidir."
-
 msgid "Confirmed with your authenticator."
 msgstr "Doğrulama uygulamanızla onaylandı."
 
@@ -1330,12 +1176,6 @@ msgstr "Geçiş anahtarınızla onaylandı."
 
 msgid "Conflicting duplicate time"
 msgstr "Çakışan yinelenen zaman"
-
-msgid "Conflicting source metadata declarations."
-msgstr "Dosyada çelişen yapılandırma bilgileri var."
-
-msgid "Conflicts — import blocked"
-msgstr "Uyuşmazlıklar — içe aktarılamaz"
 
 msgid "Connect"
 msgstr "Bağla"
@@ -1350,21 +1190,14 @@ msgstr "Bağlı piyasa kimliği (sürüm %(revision)s)"
 msgid "Connected · Review EIC match"
 msgstr "Bağlı · EIC eşleşmesini kontrol edin"
 
-msgid "Connection"
-msgstr "Bağlantı"
-
-msgid "Connection validated"
-msgstr "Bağlantı doğrulandı"
-
-msgid ""
-"Connection validation failed. Check the private credentials and site "
-"settings."
-msgstr ""
-"Bağlantı doğrulanamadı. Özel kimlik bilgilerini ve tesis ayarlarını "
-"denetleyin."
-
 msgid "Consumers"
 msgstr "Tüketiciler"
+
+#, python-format
+msgid "Continue: %(counter)s email"
+msgid_plural "Continue: %(counter)s emails"
+msgstr[0] "Devam: %(counter)s e-posta"
+msgstr[1] "Devam: %(counter)s e-posta"
 
 msgid "Continue: look at the email"
 msgstr "Devam: e-postaya bak"
@@ -1386,12 +1219,6 @@ msgstr "Plan alınamadı: %(days)s"
 
 msgid "Coupling"
 msgstr "Bağlantı"
-
-msgid "Coverage (UTC)"
-msgstr "Tarih aralığı (UTC)"
-
-msgid "Coverage (plant time)"
-msgstr "Tarih aralığı (santral saati)"
 
 msgid "Covered by another version"
 msgstr "Başka bir sürümle karşılanıyor"
@@ -1438,26 +1265,11 @@ msgstr ""
 msgid "DC"
 msgstr "DC"
 
-msgid "DC capacity"
-msgstr "DC kapasitesi"
-
-msgid "DC capacity must be finite and positive when specified."
-msgstr "DC kapasite girildiyse sonlu ve pozitif olmalıdır."
-
-msgid "DC capacity not declared"
-msgstr "DC kapasitesi belirtilmemiş"
-
 msgid "DC share"
 msgstr "DC payı"
 
 msgid "Daily email not planned"
 msgstr "Günlük e-posta planlanmadı"
-
-msgid "Data"
-msgstr "Veri"
-
-msgid "Data collection"
-msgstr "Veri toplama"
 
 msgid "Data viewed"
 msgstr "Görüntülenen veriler"
@@ -1480,9 +1292,6 @@ msgstr "İstemiyor"
 
 msgid "Delayed account and invitation emails"
 msgstr "Geciken hesap ve davet e-postaları"
-
-msgid "Delayed collections"
-msgstr "Geciken veri toplama işleri"
 
 msgid "Delayed forecast emails"
 msgstr "Geciken tahmin e-postaları"
@@ -1575,14 +1384,14 @@ msgstr "Etkilenen açık seri"
 msgid "Distinct reviewed series"
 msgstr "İncelenen seri"
 
-msgid "Done"
-msgstr "Tamamlandı"
-
 msgid "Done: %(done)s of %(total)s"
 msgstr "Biten: %(done)s / %(total)s"
 
 msgid "Download"
 msgstr "İndir"
+
+msgid "Download the hourly table"
+msgstr "Saatlik tabloyu indir"
 
 msgid "Downloading weather history."
 msgstr "Hava durumu geçmişi indiriliyor."
@@ -1590,17 +1399,8 @@ msgstr "Hava durumu geçmişi indiriliyor."
 msgid "Draft"
 msgstr "Taslak"
 
-msgid "Drop a Solcast file here or choose a file"
-msgstr "Solcast dosyasını buraya bırakın veya dosya seçin"
-
 msgid "Due"
 msgstr "Bekleyen"
-
-msgid "Duplicate JSON object keys are not supported."
-msgstr "JSON dosyasında aynı alan birden fazla kez tanımlanmış."
-
-msgid "Duplicate source columns are not supported."
-msgstr "Dosyada aynı sütun birden fazla kez tanımlanmış."
 
 msgid "Duration"
 msgstr "Süre"
@@ -1711,15 +1511,18 @@ msgstr ""
 msgid "EPİAŞ verification is currently unavailable."
 msgstr "EPİAŞ doğrulaması şu anda yapılamıyor."
 
-msgid ""
-"Each account's key and daily request budget are shared by every plant that "
-"uses it."
-msgstr ""
-"Her hesabın anahtarı ve günlük istek bütçesi, onu kullanan tüm santrallerce "
-"paylaşılır."
-
 msgid "Each array must have a share above 0."
 msgstr "Her dizinin payı 0'dan büyük olmalıdır."
+
+msgid ""
+"Each is asked for again once the wait shown is over. The plant has nothing "
+"to do."
+msgstr ""
+"Yazan bekleme bitince kendiliğinden yeniden istenir. Santralin yapacağı bir "
+"şey yok."
+
+msgid "Each person gets an email of their own and sees nobody else."
+msgstr "Herkes kendi e-postasını alır, ötekileri görmez."
 
 msgid "Earlier history is waiting for archive verification."
 msgstr "Daha eski geçmiş arşiv doğrulaması bekliyor."
@@ -1887,12 +1690,6 @@ msgstr "Geçerli bir ağırlık girin."
 msgid "Enter a value."
 msgstr "Bir değer girin."
 
-msgid "Enter an API key for the new account."
-msgstr "Yeni hesap için bir API anahtarı girin."
-
-msgid "Enter an API key without spaces, up to 1024 characters."
-msgstr "Boşluk içermeyen, en fazla 1024 karakterlik bir API anahtarı girin."
-
 msgid "Enter an axis direction from 0 to under 360 degrees."
 msgstr "0 ile 360 derece arasında bir eksen yönü girin."
 
@@ -1956,13 +1753,6 @@ msgstr "Hata"
 msgid "Estimate unavailable"
 msgstr "Tahmin hesaplanamıyor"
 
-msgid ""
-"Every interval stays below 1% of the reference capacity; check the file's "
-"unit."
-msgstr ""
-"Tüm aralıklar referans kapasitenin %1'inin altında kalıyor; dosyanın "
-"birimini kontrol edin."
-
 msgid "Every requested day needs a verified UEVÇB mapping."
 msgstr "İstenen her gün için doğrulanmış bir UEVÇB eşlemesi gerekir."
 
@@ -1977,32 +1767,12 @@ msgstr "Kanıt tarihi (UTC)"
 msgid "Exceeds plant capacity"
 msgstr "Santral kapasitesini aşıyor"
 
-msgid "Existing Solcast account"
-msgstr "Mevcut Solcast hesabı"
-
-msgid "Existing account"
-msgstr "Mevcut hesap"
-
-msgid "Existing accounts retain their shared limit."
-msgstr "Mevcut hesapların paylaşılan sınırı korunur."
-
 msgid ""
 "Existing live forecasts and frozen emails stay unchanged. Future checks will"
 " select without this observation."
 msgstr ""
 "Mevcut canlı tahminler ve hazırlanmış e-postalar değişmez. Sonraki "
 "kontroller bu gözlem olmadan seçim yapar."
-
-msgid "Expected exactly one Solcast rooftop power column in kW."
-msgstr "Dosyada kW biriminde tek bir Solcast güç sütunu bulunmalıdır."
-
-msgid "Expected historical estimated_actuals, not forecasts or irradiance."
-msgstr ""
-"Dosya, geçmiş güç verilerini (estimated_actuals) içermelidir; tahmin veya "
-"ışınım verileri yüklenemez."
-
-msgid "Expected interval objects."
-msgstr "Dosyadaki kayıt biçimi geçersiz."
 
 msgid "Expired"
 msgstr "Süresi doldu"
@@ -2049,9 +1819,6 @@ msgid_plural "Failed after %(count)s tries"
 msgstr[0] "%(count)s denemede hesaplanamadı"
 msgstr[1] "%(count)s denemede hesaplanamadı"
 
-msgid "Failed collections"
-msgstr "Başarısız veri toplama işleri"
-
 msgid "Failed forecast updates"
 msgstr "Başarısız tahmin güncellemeleri"
 
@@ -2070,20 +1837,8 @@ msgstr "Eksik günleri getir"
 msgid "Fetched"
 msgstr "Alındı"
 
-msgid "File interpretation options"
-msgstr "Eksik dosya bilgileri"
-
-msgid "File preview"
-msgstr "Dosya önizlemesi"
-
 msgid "File refused"
 msgstr "Dosya reddedildi"
-
-msgid "File time zone"
-msgstr "Dosyanın saat dilimi"
-
-msgid "File time zone, only for timestamps without an offset"
-msgstr "Dosyanın saat dilimi (dosyada belirtilmemişse)"
 
 msgid "Filter"
 msgstr "Filtrele"
@@ -2099,6 +1854,9 @@ msgstr "Piyasa birimlerini bul"
 
 msgid "Find the missing production readings"
 msgstr "Eksik üretim verisini bulun"
+
+msgid "Finish the change of the weather key."
+msgstr "Hava verisi anahtarının değişimini tamamlayın."
 
 msgid "Finished"
 msgstr "Tamamlandı"
@@ -2143,9 +1901,6 @@ msgstr ""
 
 msgid "Fixed"
 msgstr "Sabit"
-
-msgid "Fixture accounts are available only in development."
-msgstr "Deneme hesapları yalnızca geliştirme ortamında kullanılabilir."
 
 msgid ""
 "For each additional unit, enter its organization ID, UEVÇB ID and EIC on one"
@@ -2219,9 +1974,6 @@ msgstr "Tahminin yerini yenisi aldı"
 
 msgid "Forecast unavailable"
 msgstr "Tahmin mevcut değil"
-
-msgid "Forecast update delayed. Pyracast will try again."
-msgstr "Tahmin güncellemesi gecikti. Pyracast yeniden deneyecek."
 
 msgid "Forecast update refusals"
 msgstr "Tahmin güncelleme retleri"
@@ -2357,9 +2109,6 @@ msgstr "Şebekeye veriş sınırı ve beyan edilen AC"
 msgid "Ground coverage ratio"
 msgstr "Zemin kaplama oranı"
 
-msgid "Health"
-msgstr "Sağlık"
-
 msgid "Health checks"
 msgstr "Sağlık denetimleri"
 
@@ -2372,29 +2121,8 @@ msgstr "Durdurulan EIC kodu silindi."
 msgid "Hide list"
 msgstr "Listeyi kapat"
 
-msgid "Historical Solcast data"
-msgstr "Geçmiş Solcast verileri"
-
-msgid "Historical Solcast file"
-msgstr "Geçmiş Solcast verileri"
-
-msgid "Historical data saved."
-msgstr "Geçmiş veriler kaydedildi."
-
-msgid "Historical input cannot contain future or incomplete intervals."
-msgstr "Gelecekteki veya henüz tamamlanmamış zaman aralıkları yüklenemez."
-
-msgid "Historical intervals must be sorted and non-overlapping."
-msgstr "Kayıtlar zaman sırasına göre dizilmeli ve çakışmamalıdır."
-
 msgid "Historical reference imported"
 msgstr "Geçmiş referans verileri içe aktarıldı"
-
-msgid "Historical upload must contain between 1 and 200000 intervals."
-msgstr "Dosya 1–200.000 kayıt içermelidir."
-
-msgid "Historical upload must contain between 1 byte and 7 MiB."
-msgstr "Dosya boş olmamalı ve 7 MiB boyutunu aşmamalıdır."
 
 msgid "History already archived"
 msgstr "Geçmiş veriler zaten arşivde"
@@ -2434,10 +2162,10 @@ msgid "I registered"
 msgstr "Kaydoldum"
 
 msgid ""
-"I verified a horizontal reference and matching power and capacity "
-"units/basis"
+"If you fill it in, the first email says: “Adresinizi … üzerinden aldık.”"
 msgstr ""
-"Yatay referansı ve eşleşen güç ile kapasite birimlerini/esasını doğruladım"
+"Yazarsanız ilk e-postada şöyle geçer: “Adresinizi … üzerinden aldık.” Örnek:"
+" web siteniz"
 
 msgid ""
 "If you found an employee's address on the web, do not write; call first. The"
@@ -2448,12 +2176,6 @@ msgstr ""
 
 msgid "If you have one."
 msgstr "Varsa yazın."
-
-msgid "Import historical Solcast data"
-msgstr "Geçmiş Solcast verilerini yükle"
-
-msgid "Import historical data"
-msgstr "Geçmiş verileri yükle"
 
 msgid ""
 "In more than 2% of the hours at least 10% of the installed capacity, or a "
@@ -2495,9 +2217,6 @@ msgstr "Lisans içinde"
 
 msgid "Inside market unit"
 msgstr "Piyasa biriminde"
-
-msgid "Installation date"
-msgstr "Kurulum tarihi"
 
 msgid "Insufficient"
 msgstr "Yetersiz"
@@ -2547,9 +2266,6 @@ msgstr "Dahili çalışma alanları"
 msgid "Interrupted before sending"
 msgstr "Gönderimden önce kesildi"
 
-msgid "Interrupted collections"
-msgstr "Kesintiye uğrayan veri toplama işleri"
-
 msgid "Interrupted during sending"
 msgstr "Gönderim sırasında kesildi"
 
@@ -2568,31 +2284,8 @@ msgstr "Kesintiye uğrayan üretim içe aktarmaları"
 msgid "Interrupted shared meter collection"
 msgstr "Kesintiye uğrayan paylaşılan sayaç toplama"
 
-msgid "Interval"
-msgstr "Periyot"
-
-msgid ""
-"Interval duration was declared by the operator, not provided by every row."
-msgstr "Eksik periyot bilgisi seçiminize göre tamamlandı."
-
 msgid "Interval not ended yet"
 msgstr "Henüz bitmemiş aralık"
-
-msgid ""
-"Interval power reaches %(power)s kW, above the reference capacity of "
-"%(capacity)s kW; check that the file is in kW."
-msgstr ""
-"Aralık gücü %(power)s kW değerine ulaşıyor ve %(capacity)s kW referans "
-"kapasitesini aşıyor; dosyanın kW cinsinden olduğunu kontrol edin."
-
-msgid "Interval, only when missing from the file"
-msgstr "Periyot (dosyada yoksa)"
-
-msgid "Intervals"
-msgstr "Kayıtlar"
-
-msgid "Intervals before the provider archive starts on 2007-01-01."
-msgstr "Aralıklar, sağlayıcı arşivinin başladığı 2007-01-01 tarihinden önce."
 
 msgid "Invalid calibration data"
 msgstr "Geçersiz kalibrasyon verisi"
@@ -2602,12 +2295,6 @@ msgstr "Geçersiz kesim zamanı"
 
 msgid "Invalid forecast email recipients"
 msgstr "Geçersiz tahmin e-postası alıcıları"
-
-msgid "Invalid period timestamp."
-msgstr "Kayıt zamanı geçersiz."
-
-msgid "Invalid provider account identity."
-msgstr "Sağlayıcı hesap kimliği geçersiz."
 
 msgid "Invalid recipient"
 msgstr "Geçersiz alıcı"
@@ -2677,15 +2364,6 @@ msgstr ""
 msgid "It runs in the background; you can close this page."
 msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
 
-msgid "JSON or CSV, up to 7 MiB."
-msgstr "JSON veya CSV, en fazla 7 MiB."
-
-msgid "Key rejected"
-msgstr "Anahtar reddedildi"
-
-msgid "Key revision"
-msgstr "Anahtar revizyonu"
-
 msgid "Kind"
 msgstr "Tür"
 
@@ -2720,9 +2398,6 @@ msgstr "Geçen ay"
 msgid "Last month's figures of %(plant)s cannot be sent. %(reason)s"
 msgstr "%(plant)s için geçen ayın rakamı gönderilemez. %(reason)s"
 
-msgid "Last provider forecast"
-msgstr "Son sağlayıcı tahmini"
-
 msgid "Last request"
 msgstr "Son istek"
 
@@ -2749,9 +2424,6 @@ msgstr "Son güncelleme %(time)s. Yeniden bağlanılıyor."
 
 msgid "Last used %(date)s"
 msgstr "Son kullanım: %(date)s"
-
-msgid "Last validation"
-msgstr "Son doğrulama"
 
 msgid "Latest complete"
 msgstr "Son tam dönem"
@@ -2790,6 +2462,9 @@ msgid ""
 "Leave other generation details blank when other generation on site is no."
 msgstr "Sahada başka üretim yoksa diğer üretim bilgilerini boş bırakın."
 
+msgid "Leave out"
+msgstr "Çıkar"
+
 msgid "Leave storage details blank when storage on site is no."
 msgstr "Sahada depolama yoksa depolama bilgilerini boş bırakın."
 
@@ -2802,17 +2477,11 @@ msgstr "Gidiyor"
 msgid "Left"
 msgstr "Ayrıldı"
 
-msgid "Left today"
-msgstr "Bugün kalan"
-
 msgid "Legacy (before receipt tracking)"
 msgstr "Eski kayıt (teslim zamanı öncesi)"
 
 msgid "Live work goes first. It then continues by itself."
 msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
-
-msgid "Local days"
-msgstr "Yerel tarihler"
 
 msgid "Location"
 msgstr "Konum"
@@ -2871,20 +2540,22 @@ msgstr "Boylam"
 msgid "Longitude (°)"
 msgstr "Boylam (°)"
 
+msgctxt "email"
+msgid "Look"
+msgstr "Bak"
+
 msgid "Look and send"
 msgstr "Bak ve gönder"
+
+#, python-format
+msgid "Look at every email first: %(count)s left."
+msgstr "Önce bütün e-postalara bakın: %(count)s kaldı."
 
 msgid "Look in your inbox first."
 msgstr "Önce gelen kutunuza bakın."
 
-msgid "Losses"
-msgstr "Kayıplar"
-
-msgid "Losses (%)"
-msgstr "Kayıplar (%)"
-
-msgid "Losses must be between 0 and 100 percent."
-msgstr "Kayıplar yüzde 0 ile 100 arasında olmalıdır."
+msgid "Looked at"
+msgstr "Bakıldı"
 
 msgid "Lower monthly limit kept pending review."
 msgstr "Düşük aylık sınır inceleme bekliyor."
@@ -2936,9 +2607,6 @@ msgstr "Yönetici yap"
 
 msgid "Manage in settings"
 msgstr "Ayarlarda yönet"
-
-msgid "Manage the provider account"
-msgstr "Sağlayıcı hesabını yönet"
 
 msgid "Manually verified mapping"
 msgstr "Operatör tarafından doğrulanan eşleme"
@@ -3012,9 +2680,6 @@ msgstr "Piyasa birimleri doğrulandı. Toplama otomatik başlayacak."
 
 msgid "Matched market proposal"
 msgstr "Eşleşen piyasa önerisi"
-
-msgid "Matches selected configuration"
-msgstr "Yapılandırmayla eşleşenler"
 
 msgid "Measurement basis changed"
 msgstr "Ölçüm esası değişti"
@@ -3120,8 +2785,19 @@ msgstr "Nokta başına aylık onarım çağrı sınırı"
 msgid "Monthly repair limit reached"
 msgstr "Aylık onarım sınırına ulaşıldı"
 
+#, python-format
+msgid "Monthly repair limit reached · Resumes %(date)s"
+msgstr "Aylık onarım sınırına ulaşıldı · %(date)s itibarıyla devam eder"
+
 msgid "Months still missing"
 msgstr "Hâlâ gelmeyen aylar"
+
+msgid ""
+"Morning forecast of %(day)s · with that morning's weather: %(current)s of "
+"%(plants)s plants"
+msgstr ""
+"%(day)s sabah tahmini · o sabahın hava verisiyle: %(plants)s santralden "
+"%(current)s"
 
 #, python-format
 msgid "Morning update of %(slot)s: %(reason)s"
@@ -3145,12 +2821,6 @@ msgstr "Montaj türü desteklenmiyor"
 msgid "Multiple market units or organizations matched"
 msgstr "Birden fazla piyasa birimi veya kuruluş eşleşti"
 
-msgid "Naive source timestamps were interpreted using the selected time zone."
-msgstr "Saat farkı bulunmayan kayıtlar seçilen saat dilimine göre yorumlandı."
-
-msgid "Naive timestamps require an explicit file time zone."
-msgstr "Dosyada saat farkı belirtilmemiş. Dosyanın saat dilimini seçin."
-
 msgid "Name (optional)"
 msgstr "Ad (isteğe bağlı)"
 
@@ -3166,30 +2836,12 @@ msgstr "Çalışma alanı yöneticisi gerekiyor"
 msgid "Needs attention"
 msgstr "İşlem gerekiyor"
 
-msgid "Needs validation"
-msgstr "Doğrulama gerekiyor"
-
 msgid "Never"
 msgstr "Hiçbir zaman"
 
 msgctxt "last sign-in"
 msgid "Never"
 msgstr "Hiç oturum açmadı"
-
-msgid "New Solcast API key"
-msgstr "Yeni Solcast API anahtarı"
-
-msgid "New Solcast account identity"
-msgstr "Yeni Solcast hesap kimliği"
-
-msgid "New account"
-msgstr "Yeni hesap"
-
-msgid "New account daily request limit"
-msgstr "Yeni hesap günlük istek sınırı"
-
-msgid "New account service authorization reference"
-msgstr "Yeni hesap hizmet yetkilendirme referansı"
 
 msgid "New calculation"
 msgstr "Yeni hesaplama"
@@ -3208,9 +2860,6 @@ msgstr "Sonraki"
 
 msgid "Next attempt"
 msgstr "Sonraki deneme"
-
-msgid "Next attempt:"
-msgstr "Sonraki deneme:"
 
 msgid "Next attempt: %(when)s"
 msgstr "Sonraki deneme: %(when)s"
@@ -3238,9 +2887,6 @@ msgstr "Yanıt kaydedilmedi"
 
 msgid "No changes"
 msgstr "Değişiklik yok"
-
-msgid "No collection jobs yet."
-msgstr "Henüz veri toplama işi yok."
 
 msgid "No company matches this search."
 msgstr "Aramaya uyan firma yok."
@@ -3272,6 +2918,10 @@ msgstr "Açık davet yok."
 msgid "No live forecast for today or later used this observation."
 msgstr "Bugün veya sonrası için bu gözlemi kullanan canlı tahmin yok."
 
+#, python-format
+msgid "No longer going: %(company)s, %(people)s. %(reason)s"
+msgstr "Artık gitmeyecek: %(company)s, %(people)s. %(reason)s"
+
 msgid "No market units verified yet."
 msgstr "Henüz bir piyasa birimi doğrulanmadı."
 
@@ -3290,9 +2940,6 @@ msgstr ""
 
 msgid "No meter feeds yet."
 msgstr "Henüz sayaç akışı yok."
-
-msgid "No new forecast data is arriving for this plant."
-msgstr "Bu santral için yeni tahmin verisi gelmiyor."
 
 msgid "No new forecast for %(day)s. Morning update: %(update)s"
 msgstr "%(day)s için yeni tahmin yok. Sabah güncellemesi: %(update)s"
@@ -3337,8 +2984,8 @@ msgstr "Bu konum için santral başvurusu yapılmamış."
 msgid "No plant is over the limit."
 msgstr "Sınırı aşan santral yok."
 
-msgid "No plant uses this account."
-msgstr "Bu hesabı kullanan santral yok."
+msgid "No plant of this company can be compared."
+msgstr "Bu firmanın karşılaştırılabilecek santrali yok."
 
 msgid "No plants currently match this check."
 msgstr "Bu kontrole şu anda uyan santral yok."
@@ -3394,18 +3041,6 @@ msgstr "Sayaçtan üretim gelmiyor"
 msgid "No production imports match this view."
 msgstr "Bu görünümle eşleşen üretim içe aktarması yok."
 
-msgid ""
-"No provider account yet. An account is added with the first plant that uses "
-"it."
-msgstr ""
-"Henüz sağlayıcı hesabı yok. Bir hesap, onu kullanan ilk santralle eklenir."
-
-msgid "No provider forecast yet."
-msgstr "Henüz sağlayıcı tahmini yok."
-
-msgid "No provider requests in the last 7 days."
-msgstr "Son 7 günde sağlayıcı isteği yok."
-
 msgid "No reason given"
 msgstr "Gerekçe belirtilmedi"
 
@@ -3415,11 +3050,9 @@ msgstr "Alıcı yok"
 msgid "No recorded activity yet."
 msgstr "Henüz kayıtlı etkinlik yok."
 
-msgid "No recorded change."
-msgstr "Kayıtlı değişiklik yok."
-
-msgid "No request today."
-msgstr "Bugün istek yok."
+#, python-format
+msgid "No room for %(counter)s emails"
+msgstr "%(counter)s e-posta için yer yok"
 
 msgid "No run yet"
 msgstr "Henüz çalıştırma yok"
@@ -3484,9 +3117,6 @@ msgctxt "support visit count"
 msgid "None"
 msgstr "Yok"
 
-msgid "Nonfinite JSON values are not supported."
-msgstr "JSON dosyasında geçersiz sayısal değer var."
-
 msgid "Not approved"
 msgstr "Onaylanmadı"
 
@@ -3502,9 +3132,6 @@ msgstr "Hesaplanamayan %(failed)s"
 
 msgid "Not calculated (%(count)s)"
 msgstr "Hesaplanamayanlar (%(count)s)"
-
-msgid "Not configured"
-msgstr "Yapılandırılmadı"
 
 msgid "Not confirmed"
 msgstr "Doğrulanmadı"
@@ -3537,14 +3164,14 @@ msgstr "Bilinmiyor (yok varsayılır)"
 msgid "Not known whether sent"
 msgstr "Gönderildiği belli değil"
 
+msgid "Not looked at yet"
+msgstr "Henüz bakılmadı"
+
 msgid "Not needed"
 msgstr "Gerekmiyor"
 
 msgid "Not on interval grid"
 msgstr "Aralık düzenine uymuyor"
-
-msgid "Not present in file"
-msgstr "Dosyada bulunmayanlar"
 
 msgid "Not scheduled"
 msgstr "Planlanmadı"
@@ -3599,9 +3226,6 @@ msgstr "Uygun değil"
 
 msgid "Not used yet"
 msgstr "Henüz kullanılmadı"
-
-msgid "Not validated"
-msgstr "Doğrulanmadı"
 
 msgid "Note for the customer (optional)"
 msgstr "Müşteriye not (isteğe bağlı)"
@@ -3735,20 +3359,6 @@ msgstr ""
 msgid "Only active members can be chosen."
 msgstr "Yalnızca etkin üyeler seçilebilir."
 
-msgid ""
-"Only information present in the file can be checked. Missing information is "
-"not independently verified."
-msgstr ""
-"Yalnızca dosyadaki bilgiler kontrol edilir. Eksik bilgiler doğrulanmış "
-"sayılmaz."
-
-msgid ""
-"Only the morning forecasts can still get new weather; past days and "
-"satellite light wait. Check the payment or the key now."
-msgstr ""
-"Yeni hava verisini yalnızca sabah tahminleri alabilir; geçmiş günler ve uydu"
-" ışınımı bekler. Ödemeyi veya anahtarı hemen kontrol edin."
-
 msgid "Only you see it."
 msgstr "Yalnız siz görürsünüz."
 
@@ -3792,6 +3402,9 @@ msgstr "Açık kayıt"
 
 msgid "Open operations"
 msgstr "İşlemleri aç"
+
+msgid "Open the plant; its page says why no forecast was saved."
+msgstr "Santrali açın; tahminin neden kaydedilmediği sayfasında yazar."
 
 msgid "Open the running calculation"
 msgstr "Süren hesaplamayı aç"
@@ -3891,9 +3504,6 @@ msgstr "Kesinti güncellendi"
 msgid "Outages"
 msgstr "Kesintiler"
 
-msgid "Outcome"
-msgstr "Sonuç"
-
 msgid "Outcomes need review"
 msgstr "İncelenmesi gereken kayıtlar"
 
@@ -3945,8 +3555,14 @@ msgstr "Geçiş anahtarı kaldırıldı."
 msgid "Passkeys"
 msgstr "Geçiş anahtarları"
 
-msgid "Past estimates"
-msgstr "Geçmiş tahminler"
+msgid ""
+"Past days and satellite light wait; the morning forecasts have only the "
+"public store left. Settings shows whether they have new weather. Check the "
+"payment or the key now."
+msgstr ""
+"Geçmiş günler ve uydu ışınımı bekler; sabah tahminlerine yalnızca açık veri "
+"deposu kaldı. Yeni hava verisi alıp almadıkları Ayarlar sayfasında yazar. "
+"Ödemeyi veya anahtarı hemen kontrol edin."
 
 msgid "Past plans"
 msgstr "Geçmiş planlar"
@@ -4009,11 +3625,11 @@ msgstr "Dönem"
 msgid "Period end (UTC)"
 msgstr "Dönem sonu (UTC)"
 
+msgid "Period for all companies"
+msgstr "Bütün firmalar için dönem"
+
 msgid "Period start (UTC)"
 msgstr "Dönem başlangıcı (UTC)"
-
-msgid "Period start/end bounds disagree with the interval duration."
-msgstr "Başlangıç ve bitiş saatleri periyot süresiyle uyuşmuyor."
 
 msgid "Phase"
 msgstr "Aşama"
@@ -4153,9 +3769,6 @@ msgstr "Santral teknik bilgileri"
 msgid "Plant technical details added"
 msgstr "Santral teknik bilgileri eklendi"
 
-msgid "Plant time zone"
-msgstr "Santralin saat dilimi"
-
 msgid "Plant, location or workspace"
 msgstr "Santral, konum veya çalışma alanı"
 
@@ -4168,17 +3781,8 @@ msgstr "Henüz tahmin edilmeyen santraller"
 msgid "Plants over the limit"
 msgstr "Sınırı aşan santraller"
 
-msgid "Plants using this account"
-msgstr "Bu hesabı kullanan santraller"
-
-msgid "Plants without recent forecasts"
-msgstr "Yakın tarihli tahmini bulunmayan santraller"
-
 msgid "Platform administrator accounts cannot join a workspace."
 msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
-
-msgid "Positive finite capacity is required."
-msgstr "Pozitif ve sonlu bir kapasite gereklidir."
 
 msgid "Positive value (MW)"
 msgstr "Pozitif değer (MW)"
@@ -4201,18 +3805,6 @@ msgstr "Güç (MW AC)"
 msgid "Power (MW)"
 msgstr "Güç (MW)"
 
-msgid "Power basis"
-msgstr "Güç türü"
-
-msgid "Power is plausible for the reference capacity"
-msgstr "Güç referans kapasitesine göre makul"
-
-msgid "Power must be a finite nonnegative number in kW."
-msgstr "Güç, kW biriminde sonlu ve sıfır veya pozitif bir sayı olmalıdır."
-
-msgid "Power stays within the reference capacity"
-msgstr "Güç referans kapasitesinin içinde kalıyor"
-
 msgid "Preparation"
 msgstr "Hazırlık"
 
@@ -4221,9 +3813,6 @@ msgstr "Hatırlatmayı hazırla"
 
 msgid "Preparing"
 msgstr "Hazırlanıyor"
-
-msgid "Preview file"
-msgstr "Dosyayı kontrol et"
 
 msgid "Previous"
 msgstr "Önceki"
@@ -4240,24 +3829,8 @@ msgstr "Dönemin bedeli, KDV hariç (TL)"
 msgid "Price, period and terms, with a PDF"
 msgstr "Bedel, dönem ve koşullar; PDF ekli"
 
-msgid "Private connection"
-msgstr "Özel bağlantı"
-
-msgid "Private connection saved"
-msgstr "Özel bağlantı kaydedildi"
-
-msgid "Private provider setup saved. Validate the connection before approval."
-msgstr ""
-"Özel sağlayıcı kurulumu kaydedildi. Onaydan önce bağlantıyı doğrulayın."
-
 msgid "Processing slots"
 msgstr "Eşzamanlı işlem sayısı"
-
-msgid "Product"
-msgstr "Veri ürünü"
-
-msgid "Production cannot be entered for this time range yet."
-msgstr "Bu zaman aralığı için üretim henüz girilemiyor."
 
 msgid "Production collection pages"
 msgstr "Üretim toplama sayfaları"
@@ -4368,17 +3941,11 @@ msgstr "Sağlayıcı erişimi reddetti"
 msgid "Provider account created"
 msgstr "Sağlayıcı hesabı oluşturuldu"
 
-msgid "Provider accounts"
-msgstr "Sağlayıcı hesapları"
-
 msgid "Provider allowance exhausted"
 msgstr "Sağlayıcı kullanım hakkı tükendi"
 
 msgid "Provider authentication failed"
 msgstr "Sağlayıcı kimlik doğrulaması başarısız"
-
-msgid "Provider bindings"
-msgstr "Sağlayıcı bağlantıları"
 
 msgid "Provider clarification and remedy confirmed"
 msgstr "Sağlayıcı açıklaması ve çözümü doğrulandı"
@@ -4398,14 +3965,8 @@ msgstr "Sağlayıcı bağlantısı doğrulandı"
 msgid "Provider connection validation failed"
 msgstr "Sağlayıcı bağlantısı doğrulanamadı"
 
-msgid "Provider delay"
-msgstr "Sağlayıcı beklemesi"
-
 msgid "Provider delay active until %(when)s."
 msgstr "Sağlayıcı beklemesi %(when)s zamanına kadar etkin."
-
-msgid "Provider delay until"
-msgstr "Sağlayıcı beklemesinin sonu:"
 
 msgid "Provider failure"
 msgstr "Sağlayıcı hatası"
@@ -4419,23 +3980,8 @@ msgstr "Sağlayıcı geçersiz yanıt verdi"
 msgid "Provider key rotated"
 msgstr "Sağlayıcı anahtarı yenilendi"
 
-msgid "Provider keys awaiting validation"
-msgstr "Doğrulama bekleyen sağlayıcı anahtarları"
-
-msgid "Provider keys needing attention"
-msgstr "İşlem gerektiren sağlayıcı anahtarları"
-
-msgid "Provider request delay"
-msgstr "Sağlayıcı istek beklemesi"
-
-msgid "Provider request delays"
-msgstr "Sağlayıcı istek beklemeleri"
-
 msgid "Provider request pause cleared"
 msgstr "Sağlayıcı istek beklemesi kaldırıldı"
-
-msgid "Provider requests per plant"
-msgstr "Santral başına sağlayıcı istekleri"
 
 msgid "Provider response changed"
 msgstr "Sağlayıcı yanıtı değişti"
@@ -4455,18 +4001,8 @@ msgstr "Beklenmeyen sağlayıcı hatası"
 msgid "Provider unreachable"
 msgstr "Sağlayıcıya ulaşılamadı"
 
-msgid ""
-"Provider wait cleared. Queued collection can resume within the remaining "
-"quota."
-msgstr ""
-"Sağlayıcı beklemesi kaldırıldı. Sıradaki veri toplama kalan kota içinde "
-"devam edebilir."
-
 msgid "Publication failure"
 msgstr "Yayımlama başarısız"
-
-msgid "Purpose"
-msgstr "Amaç"
 
 msgid "Pyracast console"
 msgstr "Pyracast konsolu"
@@ -4520,11 +4056,14 @@ msgstr "Kota tükendi"
 msgid "Raw value"
 msgstr "Ham değer"
 
-msgid "Read from file"
-msgstr "Dosyadan oku"
+msgid "Reading all companies took too long. Choose fewer."
+msgstr "Bütün firmaları okumak çok uzun sürdü. Daha az firma seçin."
 
 msgid "Reading this plant took too long. Try again."
 msgstr "Bu santralin verisini okumak çok uzun sürdü. Yeniden deneyin."
+
+msgid "Reading; this can take a minute"
+msgstr "Okunuyor, bir dakika sürebilir"
 
 msgid "Ready"
 msgstr "Hazır"
@@ -4611,46 +4150,14 @@ msgstr "Açılış bakiyesi beyanını kaydet"
 msgid "Record review"
 msgstr "İncelemeyi kaydet"
 
-msgid ""
-"Record the authorization permitting this account to be used by this service."
-msgstr ""
-"Bu hesabın hizmet tarafından kullanılmasına izin veren yetkilendirmeyi "
-"kaydedin."
-
-msgid ""
-"Record where the provider site's installation and model settings were "
-"checked."
-msgstr ""
-"Sağlayıcı tesisinin kurulum ve model ayarlarının nerede denetlendiğini "
-"kaydedin."
-
 msgid "Records:"
 msgstr "Kayıtlar:"
 
 msgid "Reference (invoice, ticket or release ID)"
 msgstr "Referans (fatura, destek kaydı veya sürüm kimliği)"
 
-msgid "Reference DC capacity (kW, optional)"
-msgstr "Referans DC kapasitesi (kW, isteğe bağlı)"
-
-msgid "Reference capacity"
-msgstr "Referans kapasitesi"
-
-msgid "Reference capacity (kW)"
-msgstr "Referans kapasitesi (kW)"
-
 msgid "Reference capacity normalized"
 msgstr "Referans kapasitesi normalize edildi"
-
-msgid "Reference power and capacity basis"
-msgstr "Referans güç ve kapasite esası"
-
-msgid "Reference power must be nonnegative numeric kW or missing."
-msgstr ""
-"Referans güç negatif olmayan bir kW değeri olmalı ya da boş bırakılmalıdır."
-
-msgid "Reference site"
-msgstr "Referans tesis"
 
 msgid "Reference time"
 msgstr "Esas alınan saat"
@@ -4754,20 +4261,8 @@ msgstr "%(eic)s birimi için toplama yeniden açıldı."
 msgid "Repair queued (one bounded attempt)"
 msgstr "Onarım sıraya alındı (tek sınırlı deneme)"
 
-msgid "Replace API key"
-msgstr "API anahtarını değiştir"
-
-msgid "Replace connection"
-msgstr "Bağlantıyı değiştir"
-
 msgid "Replace listed past-day estimates"
 msgstr "Listelenen geçmiş gün tahminlerini yenile"
-
-msgid "Replace the key for every plant that uses this account"
-msgstr "Bu hesabı kullanan tüm santraller için anahtarı değiştir"
-
-msgid "Replace this key"
-msgstr "Bu anahtarı değiştir"
 
 msgid "Replaced"
 msgstr "Yenisi açıldı"
@@ -4802,9 +4297,6 @@ msgstr ""
 msgid "Request approved"
 msgstr "Talep onaylandı"
 
-msgid "Request attempts"
-msgstr "İstek denemeleri"
-
 msgid "Request contract or endpoint fixed"
 msgstr "İstek sözleşmesi veya uç noktası düzeltildi"
 
@@ -4823,24 +4315,8 @@ msgstr "Talep eden"
 msgid "Requested location"
 msgstr "Talep edilen konum"
 
-msgid "Requests"
-msgstr "İstekler"
-
 msgid "Requests in progress"
 msgstr "Devam eden istekler"
-
-msgid ""
-"Requests resume automatically after the provider delay. Preserve the shared "
-"quota."
-msgstr ""
-"Sağlayıcının bekleme süresi dolunca istekler otomatik devam eder. Ortak "
-"kotayı koruyun."
-
-msgid "Requests today (UTC)"
-msgstr "Bugünkü istekler (UTC)"
-
-msgid "Requests wait until"
-msgstr "İstekler şu zamana kadar bekler:"
 
 msgid "Resend"
 msgstr "Yeniden gönder"
@@ -4857,11 +4333,8 @@ msgstr "Sıfırlama saati (UTC)"
 msgid "Resolve incident"
 msgstr "Olayı kapat"
 
-msgid "Resolve the file conflicts before importing."
-msgstr "İçe aktarmadan önce dosyadaki uyuşmazlıkları giderin."
-
-msgid "Resource ID"
-msgstr "Kaynak kimliği"
+msgid "Resolve the open incident below."
+msgstr "Aşağıdaki açık olayı kapatın."
 
 msgid "Result"
 msgstr "Sonuç"
@@ -4910,12 +4383,6 @@ msgstr "İncele ve kur"
 msgid "Review and set up %(name)s"
 msgstr "%(name)s için inceleme ve kurulum"
 
-msgid "Review and set up provider"
-msgstr "Sağlayıcıyı incele ve kur"
-
-msgid "Review collections"
-msgstr "Veri toplama kayıtlarını aç"
-
 msgid "Review confirmed grid-cell and elevation changes by weather series."
 msgstr ""
 "Hava serilerine göre doğrulanan ızgara hücresi ve rakım değişikliklerini "
@@ -4955,12 +4422,6 @@ msgstr "EPİAŞ kayıtlarını aç"
 msgid "Review production imports"
 msgstr "Üretim içe aktarmalarını incele"
 
-msgid "Review progress"
-msgstr "İnceleme ilerlemesi"
-
-msgid "Review provider connections"
-msgstr "Sağlayıcı bağlantılarını aç"
-
 msgid "Review queue"
 msgstr "İnceleme sırası"
 
@@ -4982,9 +4443,6 @@ msgstr "Durdurulmuş resmî birimleri incele"
 msgid "Review the changes"
 msgstr "Değişiklikleri inceleyin"
 
-msgid "Review the file"
-msgstr "Dosyayı kontrol edin"
-
 msgid "Review the form"
 msgstr "Formu kontrol edin"
 
@@ -5003,22 +4461,8 @@ msgstr "Santrali inceleyin"
 msgid "Review the plant and units"
 msgstr "Santrali ve üniteleri gözden geçirin"
 
-msgid "Review the plant collection history and approved connection."
-msgstr "Santralin veri toplama geçmişini ve onaylı bağlantısını inceleyin."
-
-msgid ""
-"Review the provider key and validate the connection after correcting it."
-msgstr ""
-"Sağlayıcı anahtarını kontrol edin; düzelttikten sonra bağlantıyı doğrulayın."
-
 msgid "Review the recipient limit"
 msgstr "Alıcı sınırını inceleyin"
-
-msgid ""
-"Review the recorded error and the plant connection before changing settings."
-msgstr ""
-"Ayarları değiştirmeden önce kayıtlı hatayı ve santral bağlantısını "
-"inceleyin."
 
 msgid ""
 "Review the recorded error, target period and reported-production connection."
@@ -5118,17 +4562,11 @@ msgstr "Değişiklikleri kaydet"
 msgid "Save corrected location"
 msgstr "Düzeltilmiş konumu kaydet"
 
-msgid "Save historical data"
-msgstr "Verileri kaydet"
-
 msgid "Save limit"
 msgstr "Sınırı kaydet"
 
 msgid "Save opening balance"
 msgstr "Açılış bakiyesini kaydet"
-
-msgid "Save private setup"
-msgstr "Özel kurulumu kaydet"
 
 msgid "Save the answer"
 msgstr "Yanıtı kaydet"
@@ -5154,9 +4592,6 @@ msgstr "Kaydedildi"
 msgid "Saved at"
 msgstr "Kayıt zamanı"
 
-msgid "Saved connection"
-msgstr "Kayıtlı bağlantı"
-
 msgid "Saved day"
 msgstr "Arşivlenmiş gün"
 
@@ -5170,19 +4605,6 @@ msgid "Saved."
 msgstr "Kaydedildi."
 
 msgid ""
-"Saving a changed setup creates a new pending revision that must be validated"
-" and approved again. Saving the same setup changes nothing."
-msgstr ""
-"Değiştirilmiş bir kurulumu kaydetmek, yeniden doğrulanması ve onaylanması "
-"gereken yeni bir bekleyen revizyon oluşturur. Aynı kurulumu kaydetmek hiçbir"
-" şeyi değiştirmez."
-
-msgid "Saving creates a pending revision that must be validated and approved."
-msgstr ""
-"Kaydetme işlemi, doğrulanması ve onaylanması gereken bekleyen bir revizyon "
-"oluşturur."
-
-msgid ""
 "Saving different coordinates rejects the open location change request and "
 "returns the plant to review."
 msgstr ""
@@ -5194,12 +4616,6 @@ msgid ""
 "supported."
 msgstr ""
 "Bu düzeni kaydetmek, desteklenene kadar bu santralin tahminlerini durdurur."
-
-msgid "Saving…"
-msgstr "Kaydediliyor…"
-
-msgid "Scaled reference power must be finite."
-msgstr "Ölçeklenen referans güç sonlu olmalıdır."
 
 msgid "Schedule changed"
 msgstr "Plan değişti"
@@ -5241,29 +4657,8 @@ msgstr ""
 "Ölçüm esasını, piyasa planında enerjinin nasıl ölçüldüğünü doğruladığınızda "
 "seçin."
 
-msgid "Select a file no larger than 7 MiB."
-msgstr "En fazla 7 MiB boyutunda bir dosya seçin."
-
 msgid "Select a review reason."
 msgstr "Bir inceleme nedeni seçin."
-
-msgid "Select an account"
-msgstr "Bir hesap seçin"
-
-msgid "Select an authorized provider account."
-msgstr "Yetkili bir sağlayıcı hesabı seçin."
-
-msgid ""
-"Select the same file again before saving. The file must match this preview."
-msgstr ""
-"Kaydetmek için aynı dosyayı yeniden seçin. Dosya bu önizlemeyle "
-"eşleşmelidir."
-
-msgid "Selected reference configuration"
-msgstr "Seçili referans yapılandırması"
-
-msgid "Selected time zone conflicts with the file's time zone."
-msgstr "Seçilen saat dilimi dosyadaki saat dilimiyle uyuşmuyor."
 
 msgid "Send %(counter)s emails"
 msgstr "%(counter)s e-postayı gönder"
@@ -5325,19 +4720,11 @@ msgid "Settings"
 msgstr "Ayarlar"
 
 msgid ""
-"Settings shows the reason. While the paid access is refused, weather comes "
-"from the free access and forecasts go on. Check the payment or the key; the "
-"paid access returns by itself once the service accepts the same key. Confirm"
-" a changed key or any other incident in Settings."
+"Settings shows which source brought the last weather, whether the morning "
+"forecasts have it and what to do."
 msgstr ""
-"Nedeni Ayarlar sayfasında yazar. Ücretli erişim reddedildiği sürece hava "
-"verisi ücretsiz erişimden gelir ve tahminler sürer. Ödemeyi veya anahtarı "
-"kontrol edin; servis aynı anahtarı kabul edince ücretli erişime "
-"kendiliğinden dönülür. Değişen anahtarı veya diğer olayları Ayarlar "
-"sayfasında onaylayın."
-
-msgid "Settings verification reference"
-msgstr "Ayar doğrulama referansı"
+"Son hava verisinin hangi kaynaktan geldiği, sabah tahminlerinde olup "
+"olmadığı ve ne yapılacağı Ayarlar sayfasında yazar."
 
 msgid "Settlement"
 msgstr "Uzlaştırma"
@@ -5473,21 +4860,6 @@ msgstr "Atlandı"
 msgid "Slot not configured"
 msgstr "Bu saat planda yok"
 
-msgid "Solcast API key"
-msgstr "Solcast API anahtarı"
-
-msgid "Solcast account"
-msgstr "Solcast hesabı"
-
-msgid "Solcast account for this plant"
-msgstr "Bu santral için Solcast hesabı"
-
-msgid "Solcast resource ID"
-msgstr "Solcast kaynak kimliği"
-
-msgid "Solcast setup for this plant"
-msgstr "Bu santral için Solcast kurulumu"
-
 msgid "Some earlier days are on hold."
 msgstr "Bazı eski günler beklemede."
 
@@ -5524,21 +4896,6 @@ msgstr ""
 
 msgid "Something went wrong. Try again."
 msgstr "Bir sorun oluştu. Tekrar deneyin."
-
-msgid "Source information checks"
-msgstr "Yapılandırma kontrolü"
-
-msgid "Source metadata conflicts with the selected reference: %(field)s."
-msgstr "Dosyadaki %(field)s bilgisi seçili referansla uyuşmuyor."
-
-msgid "Source metadata conflicts with the uploaded intervals: %(field)s."
-msgstr "Dosyadaki %(field)s bilgisi kayıtlarla uyuşmuyor."
-
-msgid "Source metadata must be an object."
-msgstr "Dosyanın yapılandırma bilgileri geçerli bir nesne olmalıdır."
-
-msgid "Source settings change within the uploaded file."
-msgstr "Dosya içindeki yapılandırma bilgileri tutarlı değil."
 
 msgid "Stale"
 msgstr "Güncel değil"
@@ -5609,9 +4966,6 @@ msgstr "Adım 3 / 3"
 msgid "Steps waiting for you"
 msgstr "Sizi bekleyen adımlar"
 
-msgid "Still needed by forecasts and revalidations today"
-msgstr "Bugün tahminlerin ve yeniden doğrulamaların hâlâ ihtiyaç duyduğu"
-
 msgid "Stop"
 msgstr "Durdur"
 
@@ -5638,8 +4992,11 @@ msgstr ""
 "%(eic)s birimi için toplama durduruldu. Açık olaylar durdurulmuş durumdayken"
 " uyarı vermeden kayıtlı kalır."
 
+#, python-format
 msgid "Stopped. The email waits as a draft."
-msgstr "Durduruldu. E-posta taslak olarak bekliyor."
+msgid_plural "%(count)s emails stopped. They wait as drafts."
+msgstr[0] "%(count)s e-posta durduruldu, taslak olarak bekliyor."
+msgstr[1] "%(count)s e-posta durduruldu, taslak olarak bekliyor."
 
 msgid "Stopped: %(reason)s"
 msgstr "Durdu: %(reason)s"
@@ -5741,29 +5098,17 @@ msgid_plural "All %(total)s days since %(first)s received."
 msgstr[0] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
 msgstr[1] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
 
-msgid "The DC to AC ratio differs between the connections."
-msgstr "DC/AC oranı bağlantılar arasında farklı."
-
 msgid "The EIC code details changed. Check them before continuing."
 msgstr "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin."
 
 msgid "The EPİAŞ plant ID and EIC did not match. Check both identifiers."
 msgstr "EPİAŞ santral kimliği ile EIC eşleşmedi. Her iki kimliği denetleyin."
 
-msgid "The JSON export is nested too deeply."
-msgstr "JSON dosyasının iç içe yapısı desteklenen sınırı aşıyor."
-
 msgid "The KGÜP beside our forecast, hour by hour"
 msgstr "KGÜP ile tahminimiz, saat saat"
 
 msgid "The KGÜP was closer to the production than we were."
 msgstr "KGÜP üretime bizden yakındı."
-
-msgid "The account changed. Reload before confirming recovery."
-msgstr "Hesap değişti. Kurtarmayı onaylamadan önce sayfayı yeniden yükleyin."
-
-msgid "The account changed. Reload this page."
-msgstr "Hesap değişti. Bu sayfayı yeniden yükleyin."
 
 msgid ""
 "The address is empty. The law asks for it in every promotional email; "
@@ -5776,9 +5121,6 @@ msgstr "Yanıtın tarihi teklif günü ile bugün arasında olmalı."
 
 msgid "The answer changed after you opened this page. Open it again."
 msgstr "Bu sayfayı açtıktan sonra yanıt değişti. Sayfayı yeniden açın."
-
-msgid "The capacities are equal; there is nothing to rescale."
-msgstr "Kapasiteler eşit; ölçeklenecek bir şey yok."
 
 msgid "The change took too long, so nothing was saved. Try again in a moment."
 msgstr ""
@@ -5808,18 +5150,18 @@ msgstr ""
 "Giderken bağlantı koptu. Posta kutusunun gönderilenlerine bakın; "
 "kendiliğinden yeniden gönderilmez."
 
-msgid "The connections differ in more than their capacity: %(field)s."
-msgstr "Bağlantılar kapasite dışında da farklı: %(field)s."
+msgid "The console needs a recent confirmation with your authenticator."
+msgstr ""
+"Konsol, doğrulama uygulamanızla yakın zamanda verilmiş bir onay ister."
+
+msgid "The console needs a recent confirmation with your passkey."
+msgstr "Konsol, geçiş anahtarınızla yakın zamanda verilmiş bir onay ister."
 
 msgid "The copy goes to %(address)s."
 msgstr "Kopyanın gideceği adres: %(address)s."
 
 msgid "The copy to you:"
 msgstr "Size gelen kopya:"
-
-msgid ""
-"The current provider connection is validated. The plant can now be approved."
-msgstr "Güncel sağlayıcı bağlantısı doğrulandı. Santral artık onaylanabilir."
 
 msgid ""
 "The daily email was due, but none was planned. Look first at the "
@@ -5855,10 +5197,6 @@ msgstr ""
 "Bu sayfa açıldıktan sonra beyan edilen santral bilgileri değişti. Şimdi "
 "gösterilen bilgiler güncel olanlardır; onaylamadan önce bunları inceleyin."
 
-#, python-format
-msgid "The difference is only %(percent)s percent; it may be chance."
-msgstr "Fark yalnız yüzde %(percent)s, şans olabilir."
-
 msgid "The directory no longer matches the meter."
 msgstr "Dizin artık sayaçla eşleşmiyor."
 
@@ -5874,37 +5212,19 @@ msgstr "Alıcının göreceği e-posta"
 msgid "The email changed after you opened this page. Look at it again."
 msgstr "Siz sayfayı açtıktan sonra e-posta değişti. Yeniden bakın."
 
+#, python-format
+msgid "The email says the address came from: %(source)s"
+msgstr "E-postada yazacak adres kaynağı: %(source)s"
+
 msgid "The end comes after the start, at most three years."
 msgstr "Bitiş başlangıçtan sonra ve en çok üç yıl içinde olmalı."
 
 msgid "The figures changed after you opened this page. Look at them again."
 msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 
-msgid "The file contains a NUL character."
-msgstr "Dosya bir NUL karakteri içeriyor."
-
-msgid ""
-"The file does not verify all reference settings; operator confirmation is "
-"required."
-msgstr ""
-"Dosyada tüm yapılandırma bilgileri yok. Seçili referansa ait olduğunu "
-"onaylayın."
-
-msgid "The file is not valid JSON."
-msgstr "Dosya geçerli bir JSON değil."
-
-msgid "The file or selected configuration changed. Preview the file again."
-msgstr "Dosya veya yapılandırma değişti. Dosyayı yeniden kontrol edin."
-
-msgid "The file was not imported before"
-msgstr "Dosya daha önce içe aktarılmadı"
-
 #, python-format
 msgid "The first KGÜP is missing on %(gap)s of %(days)s days."
 msgstr "%(days)s günün %(gap)s gününde ilk KGÜP eksik."
-
-msgid "The forecast data changed while loading. Try again."
-msgstr "Tahmin verisi yüklenirken değişti. Tekrar deneyin."
 
 msgid "The forecast for this day could not be calculated."
 msgstr "Bu günün tahmini hesaplanamadı."
@@ -5915,15 +5235,6 @@ msgid ""
 msgstr ""
 "Önümüzdeki bir günün tahmininde bir kesinti veya kurulu güç değişikliği "
 "eksik. Güncelleme her saat yeniden denenir; çalışanın günlüklerine bakın."
-
-msgid ""
-"The free access did not help either, so forecasts use the weather data "
-"already stored. Check the payment or the key; access opens by itself once "
-"the service accepts the same key. Confirm a changed key in Settings."
-msgstr ""
-"Ücretsiz erişim de yanıt vermedi; tahminler kayıtlı hava verisiyle sürüyor. "
-"Ödemeyi veya anahtarı kontrol edin; servis aynı anahtarı kabul edince erişim"
-" kendiliğinden açılır. Değişen anahtarı Ayarlar sayfasında onaylayın."
 
 msgid "The hourly table (Excel)"
 msgstr "Saatlik tablo (Excel)"
@@ -5947,10 +5258,14 @@ msgstr "%(email)s adresine davet gönderiliyor; durumu listede görünür."
 msgid "The last day must not be before the first day."
 msgstr "Son gün ilk günden önce olamaz."
 
-msgid ""
-"The last validation failed. Validate the connection again before approval."
-msgstr ""
-"Son doğrulama başarısız oldu. Onaydan önce bağlantıyı yeniden doğrulayın."
+msgid "The last weather came from the free access on %(when)s."
+msgstr "Son hava verisi ücretsiz erişimden geldi: %(when)s."
+
+msgid "The last weather came from the paid access on %(when)s."
+msgstr "Son hava verisi ücretli erişimden geldi: %(when)s."
+
+msgid "The last weather came from the public store on %(when)s."
+msgstr "Son hava verisi açık veri deposundan geldi: %(when)s."
 
 msgid "The latest market answer did not match what the collection reads."
 msgstr "Son piyasa yanıtı toplamanın okuduğu biçimle uyuşmadı."
@@ -6010,15 +5325,6 @@ msgstr "Sabah güncellemesi zamanı geçtiği hâlde bekliyor."
 
 msgid "The morning update was interrupted."
 msgstr "Sabah güncellemesi kesintiye uğradı."
-
-msgid ""
-"The new key replaces the current one for every plant that uses this account."
-" The plants are then revalidated automatically within the daily request "
-"budget."
-msgstr ""
-"Yeni anahtar, bu hesabı kullanan tüm santraller için mevcut anahtarın yerini"
-" alır. Santraller ardından günlük istek bütçesi içinde otomatik olarak "
-"yeniden doğrulanır."
 
 msgid ""
 "The number of inverter stations changes on %(date)s. Record the days before "
@@ -6116,24 +5422,11 @@ msgstr ""
 "Santralin tahminleri vardı; konumu veya ölçüm noktası değiştiğinden beri "
 "yok. Eksik olan listede yazar."
 
-msgid "The plant has no approved connection to normalize onto."
-msgstr "Santralin ölçeklenecek onaylı bir bağlantısı yok."
-
 msgid "The plant is no longer active."
 msgstr "Santral artık etkin değil."
 
-msgid "The plant is not approved with this reference connection."
-msgstr "Santral bu referans bağlantısıyla onaylı değil."
-
 msgid "The plant name contains an invisible character. Type the name again."
 msgstr "Santral adında görünmeyen bir karakter var. Adı yeniden yazın."
-
-msgid ""
-"The plant or its connection changed while saving, so nothing was saved. "
-"Reload this page."
-msgstr ""
-"Kaydederken santral ya da bağlantısı değiştiği için hiçbir şey kaydedilmedi."
-" Bu sayfayı yeniden yükleyin."
 
 msgid "The plant starts in review."
 msgstr "Santral incelemede başlar."
@@ -6172,9 +5465,6 @@ msgstr ""
 "Bu değerler girildikten sonra santralin teknik bilgileri değişti; değerler "
 "kaydedilemez."
 
-msgid "The plant's technical details changed. Preview the file again."
-msgstr "Santralin teknik bilgileri değişti. Dosyayı yeniden kontrol edin."
-
 msgid "The plant's technical details changed. Reload the page and try again."
 msgstr "Santralin teknik bilgileri değişti. Sayfayı yenileyip tekrar deneyin."
 
@@ -6182,118 +5472,15 @@ msgid ""
 "The potential outage changed. Review its current evidence and try again."
 msgstr "Olası kesinti değişti. Güncel kanıtları inceleyip tekrar deneyin."
 
-msgid "The preview expired or is invalid. Preview the file again."
-msgstr "Önizleme geçersiz veya süresi dolmuş. Dosyayı yeniden kontrol edin."
-
 #, python-format
 msgid "The price is between %(lowest)s and %(highest)s."
 msgstr "Bedel %(lowest)s ile %(highest)s arasında olmalı."
 
-msgid "The provider account has no recorded service authorization."
-msgstr "Sağlayıcı hesabının kayıtlı bir hizmet yetkilendirmesi yok."
-
-msgid "The provider account is disabled or not authorized for this service."
-msgstr "Sağlayıcı hesabı devre dışı ya da bu hizmet için yetkilendirilmemiş."
-
-msgid "The provider account is not a Solcast account."
-msgstr "Sağlayıcı hesabı bir Solcast hesabı değil."
-
-msgid "The provider answered with an error. Try validating again later."
-msgstr ""
-"Sağlayıcı bir hatayla yanıt verdi. Doğrulamayı daha sonra tekrar deneyin."
-
-msgid ""
-"The provider could not be reached. Try validating again in a few minutes."
-msgstr ""
-"Sağlayıcıya ulaşılamadı. Birkaç dakika sonra doğrulamayı tekrar deneyin."
-
-msgid "The provider delay changed. Reload before confirming recovery."
-msgstr ""
-"Sağlayıcı beklemesi değişti. Kurtarmayı onaylamadan önce sayfayı yeniden "
-"yükleyin."
-
-msgid ""
-"The provider found no site with this resource ID for this API key. Check the"
-" resource ID and that the key belongs to the account that owns the site."
-msgstr ""
-"Sağlayıcı bu API anahtarıyla bu kaynak kimliğine sahip bir tesis bulamadı. "
-"Kaynak kimliğini ve anahtarın, tesisin sahibi olan hesaba ait olduğunu "
-"denetleyin."
-
-msgid "The provider has confirmed that this account can make requests again"
-msgstr "Sağlayıcı, bu hesabın yeniden istek gönderebildiğini doğruladı"
-
-msgid "The provider is limiting requests. Wait before validating again."
-msgstr "Sağlayıcı istekleri sınırlıyor. Yeniden doğrulamadan önce bekleyin."
-
-msgid "The provider key changed and the connection is not validated."
-msgstr "Sağlayıcı anahtarı değişti ve bağlantı doğrulanmadı."
-
-msgid ""
-"The provider refused the request. Check the resource ID and site settings, "
-"then validate again."
-msgstr ""
-"Sağlayıcı isteği kabul etmedi. Kaynak kimliğini ve tesis ayarlarını "
-"denetleyip yeniden doğrulayın."
-
-msgid ""
-"The provider rejected the API key. Enter the current key for this account, "
-"then validate again."
-msgstr ""
-"Sağlayıcı API anahtarını reddetti. Bu hesabın güncel anahtarını girip "
-"yeniden doğrulayın."
-
-msgid "The provider rejected the current key."
-msgstr "Sağlayıcı güncel anahtarı reddetti."
-
-msgid ""
-"The provider rejected the current key. Replace the key to resume collection."
-msgstr ""
-"Sağlayıcı mevcut anahtarı reddetti. Veri toplamaya devam etmek için anahtarı"
-" değiştirin."
-
-msgid ""
-"The provider rejected this account's current key. Replace it, then validate "
-"again."
-msgstr ""
-"Sağlayıcı bu hesabın güncel anahtarını reddetti. Anahtarı değiştirip yeniden"
-" doğrulayın."
-
-msgid "The provider site settings have not been checked."
-msgstr "Sağlayıcıdaki saha ayarları kontrol edilmedi."
-
-msgid "The provider's answer could not be read. Try validating again later."
-msgstr "Sağlayıcının yanıtı okunamadı. Doğrulamayı daha sonra tekrar deneyin."
-
-msgid "The provider's request budget is unavailable. Try validation later."
-msgstr ""
-"Sağlayıcının istek bütçesi kullanılamıyor. Doğrulamayı daha sonra deneyin."
-
 msgid "The recipient limit is already %(limit)s."
 msgstr "Alıcı sınırı zaten %(limit)s."
 
-msgid "The reference capacity and power basis are not verified."
-msgstr "Referans kapasitesi ve güç esası doğrulanmadı."
-
-msgid "The reference connection has not been validated."
-msgstr "Referans bağlantısı doğrulanmadı."
-
-msgid ""
-"The reference connection uses a DC power basis; an AC basis is required."
-msgstr "Referans bağlantısı DC güç esasını kullanıyor; AC esası gereklidir."
-
-msgid "The request failed. Try again."
-msgstr "İşlem tamamlanamadı. Yeniden deneyin."
-
 msgid "The requested item was not found."
 msgstr "İstenen öğe bulunamadı."
-
-msgid ""
-"The resource ID contains characters the provider does not use. Use only "
-"letters, digits, hyphens and underscores."
-msgstr ""
-"Kaynak kimliği sağlayıcının kullanmadığı karakterler içeriyor. Yalnızca "
-"harf, rakam, kısa çizgi ve alt çizgi kullanın."
 
 msgid "The response could not be read"
 msgstr "Yanıt okunamadı"
@@ -6326,25 +5513,12 @@ msgstr ""
 "Bu sayfa açıldıktan sonra inceleme durumu değişti. Santrali yeniden yükleyip"
 " tekrar inceleyin."
 
-msgid "The saved API key cannot be read. Enter the key again, then validate."
-msgstr "Kayıtlı API anahtarı okunamıyor. Anahtarı yeniden girip doğrulayın."
-
-msgid ""
-"The selected account's key and daily quota are shared by every plant using "
-"that account."
-msgstr ""
-"Seçili hesabın anahtarı ve günlük kotası, hesabı kullanan tüm santraller "
-"tarafından paylaşılır."
+#, python-format
+msgid "The same person already gets the email of %(company)s."
+msgstr "Aynı kişi %(company)s e-postasını zaten alıyor."
 
 msgid "The selected data is not available for this date. Choose another date."
 msgstr "Seçilen veri bu tarih için yok. Başka bir tarih seçin."
-
-msgid ""
-"The selected reference has no declared DC capacity; settings matching is "
-"incomplete."
-msgstr ""
-"Seçili referansın DC kapasitesi belirtilmemiş. Yapılandırma eşleşmesi "
-"tamamlanamıyor."
 
 msgid "The selected results are already saved."
 msgstr "Seçilen sonuçlar zaten kayıtlı."
@@ -6362,24 +5536,6 @@ msgstr ""
 "Kurulum uygulanamadı. Değerleri denetleyin; santral veya hesap değiştiyse "
 "yeniden yükleyin."
 
-msgid "The source and the target are the same connection."
-msgstr "Kaynak ve hedef aynı bağlantı."
-
-msgid "The source connection is not healthy."
-msgstr "Kaynak bağlantı sağlıklı değil."
-
-msgid "The source connection was never validated."
-msgstr "Kaynak bağlantı hiç doğrulanmadı."
-
-msgid "The target connection has not been validated."
-msgstr "Hedef bağlantı doğrulanmadı."
-
-msgid "The target connection must use an AC power basis."
-msgstr "Hedef bağlantı AC güç esasını kullanmalıdır."
-
-msgid "The target is not the plant's current approved connection."
-msgstr "Hedef, santralin güncel onaylı bağlantısı değil."
-
 msgid ""
 "The technical details changed after you opened them. Check the values and "
 "save again."
@@ -6389,9 +5545,6 @@ msgstr ""
 
 msgid "The verified market unit mapping changed"
 msgstr "Doğrulanmış piyasa birimi eşlemesi değişti"
-
-msgid "The weather data key was refused at the latest update."
-msgstr "Hava verisi anahtarı son güncellemede reddedildi."
 
 msgid "The weather history call limits are already set to these values."
 msgstr "Hava geçmişi çağrı sınırları zaten bu değerlerde."
@@ -6444,23 +5597,29 @@ msgstr "Hesabı, santraller ve kaydedilmiş veriler korunur."
 msgid "There are no days to calculate for this plant."
 msgstr "Bu santral için hesaplanabilecek gün yok."
 
+msgid "There is no clear difference in this period."
+msgstr "Bu dönemde belirgin bir fark yok."
+
 msgid "There is no entered value to remove."
 msgstr "Kaldırılacak girilen değer yok."
 
 msgid "There is no first KGÜP to compare with."
 msgstr "Karşılaştırılacak ilk KGÜP yok."
 
-msgid "There is no provider wait to clear."
-msgstr "Kaldırılacak bir sağlayıcı beklemesi yok."
-
 msgid "Thermal class"
 msgstr "Isıl sınıf"
+
+msgid "These companies get their comparison"
+msgstr "Bu firmalara gidecek"
 
 msgid "These days are not tried again automatically."
 msgstr "Bu günler kendiliğinden yeniden denenmez."
 
 msgid "These forecasts were recalculated later; the email says so."
 msgstr "Bu tahminler sonradan hesaplandı, e-posta bunu söyler."
+
+msgid "These get no email"
+msgstr "Bunlara gitmeyecek"
 
 msgid "These open invitations are withdrawn:"
 msgstr "Şu açık davetler geri çekilir:"
@@ -6522,24 +5681,14 @@ msgstr "Bu çalışma alanının tahmin e-postalarını artık almaz."
 msgid "They want no more of these emails"
 msgstr "Bir daha yazmamızı istemiyor (günlük tahmin sürer)"
 
-msgid ""
-"This API key is already stored on the account %(account)s. Use that account "
-"instead."
-msgstr ""
-"Bu API anahtarı zaten %(account)s hesabında kayıtlı. Bunun yerine o hesabı "
-"kullanın."
-
-msgid "This account already exists. Select the existing account."
-msgstr "Bu hesap zaten var. Mevcut hesabı seçin."
-
-msgid "This account cannot be validated here. Select a Solcast account."
-msgstr "Bu hesap burada doğrulanamaz. Bir Solcast hesabı seçin."
-
 msgid "This account has no passkeys."
 msgstr "Bu hesapta geçiş anahtarı yok."
 
 msgid "This address belongs to this company"
 msgstr "Bu adres bu firmanın"
+
+msgid "This address no longer belongs to the company's people."
+msgstr "Bu adres artık firmanın kişileri arasında değil."
 
 msgid "This browser cannot use passkeys. Use another supported browser."
 msgstr ""
@@ -6565,19 +5714,8 @@ msgstr "Bu kod EPİAŞ'ta kayıtlı haliyle aynı"
 msgid "This code looks mistyped. Check each character."
 msgstr "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin."
 
-msgid ""
-"This connection is being validated now. Reload the page in a minute to see "
-"the result."
-msgstr ""
-"Bu bağlantı şu anda doğrulanıyor. Sonucu görmek için sayfayı bir dakika "
-"sonra yeniden yükleyin."
-
-msgid ""
-"This connection was validated after this page opened. Reload the page before"
-" validating again."
-msgstr ""
-"Bu bağlantı, sayfa açıldıktan sonra doğrulandı. Yeniden doğrulamadan önce "
-"sayfayı yenileyin."
+msgid "This comparison was sent or planned before."
+msgstr "Bu karşılaştırma daha önce gönderildi ya da planlandı."
 
 msgid "This could not be done right now. Try again in a moment."
 msgstr "Şu anda yapılamadı. Biraz sonra tekrar deneyin."
@@ -6612,12 +5750,6 @@ msgid ""
 "This file is larger than 7 MB. Split it into smaller files and try again."
 msgstr "Bu dosya 7 MB'tan büyük. Daha küçük dosyalara bölüp tekrar deneyin."
 
-msgid "This file was already imported on %(date)s by %(actor)s."
-msgstr "Bu dosya %(date)s tarihinde %(actor)s tarafından zaten içe aktarıldı."
-
-msgid "This file was already imported."
-msgstr "Bu dosya zaten içe aktarıldı."
-
 msgid ""
 "This form is out of date. Copy what you typed, reload the page and try "
 "again."
@@ -6635,17 +5767,8 @@ msgstr ""
 msgid "This incident is already resolved."
 msgstr "Bu sorun zaten çözüldü."
 
-msgid ""
-"This is historical model data for the selected reference configuration."
-msgstr ""
-"Bu dosya, seçili referans yapılandırmasına ait geçmiş model verilerini "
-"içeriyor."
-
 msgid "This is one of our own addresses."
 msgstr "Bu adres bizim."
-
-msgid "This is required for a new account."
-msgstr "Yeni hesap için bu alan zorunludur."
 
 msgid "This is the only reminder of this offer."
 msgstr "Bu teklif için tek hatırlatma budur."
@@ -6712,6 +5835,9 @@ msgstr "Bu sayfayla başka kişilere yazıldı. Yeni bir e-posta başlatın."
 msgid "This person can get no emails from us any more."
 msgstr "Bu kişiye artık e-posta gönderemeyiz."
 
+msgid "This person does not want our emails."
+msgstr "Bu kişi yazmamızı istemiyor."
+
 msgid "This person is already in the team."
 msgstr "Bu kişi zaten ekipte."
 
@@ -6722,9 +5848,6 @@ msgid ""
 "This plant allows at most %(limit)s distinct recipient addresses in total."
 msgstr ""
 "Bu santral toplam en fazla %(limit)s farklı alıcı adresine izin verir."
-
-msgid "This plant cannot take imported history yet"
-msgstr "Bu santral henüz içe aktarılan geçmiş verileri alamaz"
 
 msgid ""
 "This plant changed after you opened this page. Reload it to see the current "
@@ -6811,9 +5934,6 @@ msgstr ""
 msgid "Through"
 msgstr "Bitiş (dahil)"
 
-msgid "Tilt"
-msgstr "Eğim"
-
 msgid "Tilt (°)"
 msgstr "Eğim (°)"
 
@@ -6823,12 +5943,6 @@ msgstr "Zaman"
 msgid "Time zone"
 msgstr "Saat dilimi"
 
-msgid "Timestamp convention"
-msgstr "Zaman damgası tanımı"
-
-msgid "Timestamp offsets in file"
-msgstr "Dosyadaki saat farkları"
-
 msgctxt "email recipient"
 msgid "To"
 msgstr "Kime"
@@ -6836,14 +5950,8 @@ msgstr "Kime"
 msgid "To calculate: %(count)s"
 msgstr "Hesaplanacak: %(count)s"
 
-msgid "To do"
-msgstr "Yapılacak"
-
 msgid "To whom?"
 msgstr "Kime?"
-
-msgid "Today (UTC)"
-msgstr "Bugün (UTC)"
 
 msgid "Too few similar past days"
 msgstr "Benzer gün geçmişi yetersiz"
@@ -6889,9 +5997,6 @@ msgstr "Belirsiz"
 
 msgid "Uncertain transmissions: %(calls)s calls · %(weight)s weight"
 msgstr "Belirsiz gönderimler: %(calls)s çağrı · %(weight)s ağırlık"
-
-msgid "Unit"
-msgstr "Birim"
 
 msgid "Unit check"
 msgstr "Birim kontrolü"
@@ -6941,10 +6046,6 @@ msgstr "Doğrulanmamış önceki tüketim payı (ağırlık)"
 msgid "Unverified terms — rolling limit active"
 msgstr "Doğrulanmamış koşullar — kayan sınır etkin"
 
-msgid "Update the private API key before validating this connection again."
-msgstr ""
-"Bu bağlantıyı yeniden doğrulamadan önce özel API anahtarını güncelleyin."
-
 msgid "Update time"
 msgstr "Güncelleme saati"
 
@@ -6957,14 +6058,8 @@ msgstr "Doğrulanmış ağırlık kuralları güncellendi"
 msgid "Updates paused. Last updated %(time)s."
 msgstr "Güncellemeler durduruldu. Son güncelleme %(time)s."
 
-msgid "Upload a UTF-8 JSON or CSV export."
-msgstr "UTF-8 biçiminde bir JSON veya CSV dosyası yükleyin."
-
 msgid "Uploaded"
 msgstr "Yüklendi"
-
-msgid "Use an existing account (shared key and quota)"
-msgstr "Mevcut hesap kullan (paylaşılan anahtar ve kota)"
 
 msgid "Use at most 500 characters for the reason."
 msgstr "Gerekçe en fazla 500 karakter olabilir."
@@ -6981,9 +6076,6 @@ msgstr "Verilerin kullanılacağı ilk gün"
 
 msgid "Use each address once."
 msgstr "Her adresi bir kez kullanın."
-
-msgid "Use one power product and one interval period per upload."
-msgstr "Her dosyada tek bir güç ürünü ve periyot kullanılmalıdır."
 
 msgid "Use only letters A-Z, digits or hyphens."
 msgstr "Yalnızca A-Z harfleri, rakam veya kısa çizgi kullanın."
@@ -7002,11 +6094,6 @@ msgstr ""
 msgid "Use the new passkey once to finish."
 msgstr "Bitirmek için yeni geçiş anahtarını bir kez kullanın."
 
-msgid ""
-"Use these only if the file does not declare its time zone or interval. An "
-"existing timestamp offset is preserved."
-msgstr "Yalnızca dosyada eksikse doldurun. Dosyadaki saat farkları korunur."
-
 msgid "Use this match"
 msgstr "Bu eşleşmeyi kullan"
 
@@ -7020,28 +6107,7 @@ msgctxt "offer"
 msgid "Valid until"
 msgstr "Son geçerli gün"
 
-msgid "Validate"
-msgstr "Doğrula"
-
-msgid "Validate and approve"
-msgstr "Doğrula ve onayla"
-
-msgid "Validate connection"
-msgstr "Bağlantıyı doğrula"
-
-msgid "Validate the current private key before collections resume."
-msgstr "Veri toplamaya devam etmeden önce güncel özel anahtarı doğrulayın."
-
-msgid "Validate the current setup and key revision before approval."
-msgstr "Onaydan önce güncel kurulumu ve anahtar revizyonunu doğrulayın."
-
-msgid "Validated with the current key"
-msgstr "Mevcut anahtarla doğrulandı"
-
 msgid "Validation"
-msgstr "Doğrulama"
-
-msgid "Verification"
 msgstr "Doğrulama"
 
 msgid "Verification evidence"
@@ -7146,9 +6212,6 @@ msgstr "Yeniden deneme bekleniyor."
 msgid "Wants no emails"
 msgstr "Yazmamızı istemiyor"
 
-msgid "Warnings"
-msgstr "Uyarılar"
-
 msgid "We are talking"
 msgstr "Görüşüyoruz"
 
@@ -7157,6 +6220,13 @@ msgstr "Hava verisi erişimi reddedildi (neden doğrulanmadı)"
 
 msgid "Weather access refused or collection stopped"
 msgstr "Hava servisi erişimi reddetti veya toplama durdu"
+
+msgid ""
+"Weather access: nothing to do. A missing run is asked for again at every "
+"source."
+msgstr ""
+"Hava verisi erişimi için yapılacak bir şey yok. Eksik veri bütün "
+"kaynaklardan yeniden istenir."
 
 msgid "Weather account"
 msgstr "Hava verisi hesabı"
@@ -7195,9 +6265,6 @@ msgstr "Hava verisi kimlik bilgisi doğrulanmalı"
 
 msgid "Weather credential rejected"
 msgstr "Hava verisi kimlik bilgisi reddedildi"
-
-msgid "Weather data key refused"
-msgstr "Hava verisi anahtarı reddedildi"
 
 msgid ""
 "Weather data late on %(count)s mornings in the last 14 days: %(models)s"
@@ -7239,9 +6306,6 @@ msgstr "%(generation)s numaralı hava verisi olayı kapatıldı."
 
 msgid "Weather model"
 msgstr "Hava modeli"
-
-msgid "Weather now comes from the free access."
-msgstr "Hava verisi şu anda ücretsiz erişimden geliyor."
 
 msgid "Weather observation withdrawn from future use."
 msgstr "Hava gözlemi gelecekteki kullanımlardan geri çekildi."
@@ -7291,6 +6355,9 @@ msgstr "Ne olacak"
 
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
+
+msgid "Where did you get the address?"
+msgstr "Adresi nereden aldınız?"
 
 msgid "Who accepted?"
 msgstr "Kabul eden"
@@ -7400,13 +6467,6 @@ msgstr "Çalışma alanları"
 msgid "Write an introduction without figures"
 msgstr "Rakamsız tanışma yazısı hazırla"
 
-msgid "Write only. An existing account's key is replaced on its page."
-msgstr ""
-"Yalnızca yazılır. Mevcut bir hesabın anahtarı kendi sayfasında değiştirilir."
-
-msgid "Write only. It is never shown again."
-msgstr "Yalnızca yazılır. Bir daha gösterilmez."
-
 msgid "Write the price like 84.000 or 84.000,50."
 msgstr "Bedeli 84.000 veya 84.000,50 gibi yazın."
 
@@ -7498,12 +6558,6 @@ msgstr "%(end)s öncesi"
 msgid "days held: %(days)s · missing: %(missing)s"
 msgstr "eldeki gün: %(days)s · eksik: %(missing)s"
 
-msgid "failed"
-msgstr "başarısız"
-
-msgid "key revision"
-msgstr "anahtar revizyonu"
-
 msgid "leaves %(time)s"
 msgstr "gidiş: %(time)s"
 
@@ -7513,23 +6567,20 @@ msgstr "şu an gidiyor"
 msgid "location change"
 msgstr "konum değişikliği"
 
+msgid "no forecast: %(missing)s"
+msgstr "tahmin yok: %(missing)s"
+
 msgid "of"
 msgstr "/"
 
 msgid "our error beside the first KGÜP"
 msgstr "ilk KGÜP’e göre hatamız"
 
-msgid "passed"
-msgstr "geçti"
+msgid "partly or wholly with older weather: %(older)s"
+msgstr "kısmen veya tümüyle eski hava verisiyle: %(older)s"
 
 msgid "plant"
 msgstr "santral"
-
-msgid ""
-"sends a real Solcast request and uses the selected account's daily quota."
-msgstr ""
-"gerçek bir Solcast isteği gönderir ve seçili hesabın günlük kotasını "
-"kullanır."
 
 msgid "technical details"
 msgstr "teknik bilgiler"
@@ -7571,9 +6622,6 @@ msgstr "· Pyracast konsolu"
 msgid "· Requested"
 msgstr "· Talep tarihi:"
 
-msgid "· key revision"
-msgstr "· anahtar revizyonu"
-
 msgid "· revision"
 msgstr "· revizyon"
 
@@ -7588,6 +6636,12 @@ msgstr ""
 msgid ""
 "“%(figure)s” cannot be typed by hand. Write the sentence without the figure."
 msgstr "“%(figure)s” elle yazılamaz. Cümleyi rakamsız yazın."
+
+#, python-format
+msgid ""
+"“%(name)s” is a name. This text goes to several companies; write it without."
+msgstr ""
+"“%(name)s” bir ad. Bu yazı birden çok firmaya gidiyor; bu adı çıkarın."
 
 #, python-format
 msgid ""

@@ -2,18 +2,6 @@
 <section class="panel" aria-labelledby="outcomes-title">
   <div class="panel-head"><h2 id="outcomes-title">{% translate "Recent outcomes" %}</h2><a class="text-link" href="{% url 'admin:workspace_operations' %}">{% translate "All operations" %}</a></div>
   <div class="outcome-columns">
-    {% if has_provider_history %}
-    <div>
-      <h3>{% translate "Data collection" %}</h3>
-      {% if recent_collections %}<ul class="rows rows--tight">
-        {% for job in recent_collections %}<li class="row row--block">
-          <p><span class="badge badge--{{ job.status|slugify }}">{{ job.status_label }}</span> <time class="row-meta" datetime="{{ job.scheduled_for|date:'c' }}">{{ job.scheduled_for|date:"j M Y, H:i" }}</time></p>
-          <p class="row-meta">{{ job.kind }} · {{ job.target_date|date:"j M Y" }}</p>
-          {% if job.error_label %}<p class="row-meta">{{ job.error_label }}</p>{% endif %}
-        </li>{% endfor %}
-      </ul>{% else %}<p class="empty">{% translate "No collection jobs yet." %}</p>{% endif %}
-    </div>
-    {% endif %}
     <div>
       <h3>{% translate "Forecast email history" %}</h3>
       {% if recent_deliveries %}<ul class="rows rows--tight">

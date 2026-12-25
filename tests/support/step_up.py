@@ -61,7 +61,7 @@ def call(client: Client, method: str, path: str, data: dict[str, Any] | None = N
 
 
 def stamped(request: HttpRequest, user: User) -> None:
-    # The product records the account's credential state as it records a reauthentication.
+    # The product records the account's credential state at each sign-in and reauthentication.
     with transaction.atomic():
         record_authority(request, user)
 
@@ -86,10 +86,10 @@ def with_proof(
     record["at"] = time.time() - age
     if reauthenticated:
         record["reauthenticated"] = True
-        if retained:
-            request.session.pop(AUTHORITY, None)
-        else:
-            stamped(request, user)
+    if retained:
+        request.session.pop(AUTHORITY, None)
+    else:
+        stamped(request, user)
     request.session.save()
 
 

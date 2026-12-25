@@ -12,7 +12,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, active_region
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, plant_today
-from tests.support.plant_operations import make_provider_plant, snapshot_for
+from tests.support.provider_rows import make_plant_with_provider_rows, snapshot_for
 
 ROOT = Path(__file__).resolve().parents[1]
 LOOKUP = re.compile(r"deleted_at__|__deleted_at\b")
@@ -34,7 +34,7 @@ def test_soft_delete_lookups_are_written_only_by_their_owners() -> None:
 def test_active_rows_exclude_trashed_regions_and_everything_under_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     job = snapshot_for(system, NOW.date()).job
     kept = submit_region(
         Member(system.member),

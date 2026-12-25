@@ -105,6 +105,10 @@ export function powerToMw(
     return unit === "kW" ? Number((parsed / 1000).toPrecision(12)) : parsed;
 }
 
+export function powerInUnit(mw: number, unit: PowerUnit): number {
+    return unit === "kW" ? Number((mw * 1000).toPrecision(12)) : mw;
+}
+
 export function otherUnitPower(
     text: string,
     unit: PowerUnit,
@@ -114,5 +118,5 @@ export function otherUnitPower(
     if (parsed === undefined || Number.isNaN(parsed)) return null;
     return unit === "kW"
         ? { value: Number((parsed / 1000).toPrecision(12)), unit: "MW" }
-        : { value: Number((parsed * 1000).toPrecision(12)), unit: "kW" };
+        : { value: powerInUnit(parsed, "kW"), unit: "kW" };
 }

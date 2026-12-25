@@ -13,6 +13,12 @@ msgid_plural "%(count)d hours"
 msgstr[0] "%(count)d saat"
 msgstr[1] "%(count)d saat"
 
+msgid "%(count)d of %(daylight)d hours"
+msgstr "%(count)d/%(daylight)d saat"
+
+msgid "%(count)d of %(daylight)d quarter hours"
+msgstr "%(count)d/%(daylight)d çeyrek saat"
+
 msgid "%(count)d quarter hour"
 msgid_plural "%(count)d quarter hours"
 msgstr[0] "%(count)d çeyrek saat"
@@ -52,6 +58,12 @@ msgstr "Montaj açıklaması yalnızca montaj Başka seçildiğinde geçerlidir.
 
 msgid "AC-coupled"
 msgstr "AC bağlı"
+
+msgid "Absolute difference from production in every 15 minutes"
+msgstr "Her 15 dakikada üretimden farkın mutlak değeri"
+
+msgid "Absolute difference from production in every hour"
+msgstr "Her saatte üretimden farkın mutlak değeri"
 
 msgid "Acceptance date"
 msgstr "Kabul tarihi"
@@ -396,6 +408,9 @@ msgstr[1] "En fazla %(decimals)d ondalık basamak girin."
 msgid "Enter values only for intervals that have already ended."
 msgstr "Yalnızca bitmiş aralıklar için değer girin."
 
+msgid "Error"
+msgstr "Hata"
+
 msgid "Evidence recorded."
 msgstr "Belge kaydedildi."
 
@@ -413,6 +428,9 @@ msgstr "MWh başına ücret"
 
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
+
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
 
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
@@ -432,6 +450,9 @@ msgstr "Açık raf"
 
 msgid "From %(date)s (Ongoing)"
 msgstr "%(date)s tarihinden itibaren (Devam ediyor)"
+
+msgid "Full outages, curtailed hours and hours with a missing value"
+msgstr "Tam kesinti, kısılan saatler ve verisi eksik saatler"
 
 msgid "Grid level"
 msgstr "Şebeke seviyesi"
@@ -588,6 +609,9 @@ msgstr "Kuzeybatı"
 msgid "Not applicable"
 msgstr "Geçerli değil"
 
+msgid "Not counted"
+msgstr "Sayılmayan"
+
 msgid "Not declared yet."
 msgstr "Henüz girilmedi."
 
@@ -663,6 +687,9 @@ msgstr "Platform"
 msgid "Power in licence or connection agreement (MW, optional)"
 msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
 
+msgid "Production"
+msgstr "Üretim"
+
 msgid "Production changed"
 msgstr "Üretim değişti"
 
@@ -677,6 +704,9 @@ msgstr "Sağlayıcı bağlantısı"
 
 msgid "Provisional"
 msgstr "Geçici"
+
+msgid "Provisional meter values"
+msgstr "Geçici sayaç değerleri"
 
 msgid "Public and private services"
 msgstr "Kamu ve özel hizmetler"
@@ -735,6 +765,9 @@ msgstr "Yarı bütünleşik"
 
 msgid "Separate metering point"
 msgstr "Ayrı ölçüm noktası"
+
+msgid "Settlement (UEVM)"
+msgstr "Uzlaştırmaya esas veriş miktarı (UEVM)"
 
 msgid "Several directions"
 msgstr "Birkaç yöne"
@@ -802,6 +835,9 @@ msgstr ""
 
 msgid "The end date must be after the start date."
 msgstr "Bitiş tarihi başlangıç tarihinden sonra olmalıdır."
+
+msgid "The first version filed for the day"
+msgstr "Gün için girilen ilk sürüm"
 
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "
@@ -901,6 +937,12 @@ msgstr "Lisanssız, enerjinin tamamı şebekeye veriliyor"
 
 msgid "Unlicensed, its own site uses the energy first"
 msgstr "Lisanssız, enerjiyi önce kendi tesisi kullanıyor"
+
+msgid "Updated"
+msgstr "Güncellendi"
+
+msgid "Uploaded or typed in"
+msgstr "Dosyadan yüklenen veya elle girilen"
 
 msgid "West"
 msgstr "Batı"

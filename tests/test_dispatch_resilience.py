@@ -7,22 +7,17 @@ from unittest.mock import MagicMock
 
 import pytest
 from django.core.management import CommandError, call_command
-from django.db import OperationalError
-from django.db.models import Q
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
-from pyracast.forecasts import runtime, scheduler
-from pyracast.forecasts.scheduler import CollectionSchedulingError
 from pyracast.metering import scheduler as meter_scheduler
 from pyracast.metering.models import EpiasSourceKind, MeterCollection
-from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration import dispatcher as command
 from pyracast.orchestration.kinds import register_actors
 from pyracast.retention import Retention
 from pyracast.shutdown import ShutdownRequest
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW
 from tests.support.kinds import stub_actors
 
 
@@ -57,7 +52,6 @@ def isolated_monitoring(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     [
         "purge_expired",
         "dispatch_access_probe",
-        "dispatch_collections",
         "dispatch_epias",
     ],
 )
@@ -67,20 +61,19 @@ def test_dispatch_failure_does_not_suppress_email_and_one_shot_reports_failure(
     broker = MagicMock()
     monkeypatch.setattr(command, "make_broker", lambda: broker)
     stub_actors(monkeypatch)
-    monkeypatch.setattr(command, "dispatch_revalidations", MagicMock(return_value=0))
     monkeypatch.setattr(command, "RETENTION", ())
     operations = {}
     for name in (
         "purge_expired",
         "dispatch_access_probe",
-        "dispatch_collections",
+        "dispatch_method_issues",
         "dispatch_notifications",
         "dispatch_epias",
     ):
         operations[name] = MagicMock()
         monkeypatch.setattr(command, name, operations[name])
     operations["dispatch_access_probe"].return_value = 0
-    operations["dispatch_collections"].return_value = PhaseOutcome()
+    operations["dispatch_method_issues"].return_value = PhaseOutcome()
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     operations[failed_phase].side_effect = RuntimeError("private-provider-response")
     monkeypatch.setattr(command, "logger", logging.getLogger("test.dispatch"), raising=False)
@@ -101,7 +94,6 @@ def test_dispatch_monitoring_failure_does_not_skip_other_phases(
     broker = MagicMock()
     monkeypatch.setattr(command, "make_broker", lambda: broker)
     stub_actors(monkeypatch)
-    monkeypatch.setattr(command, "dispatch_revalidations", MagicMock(return_value=0))
     notifications = MagicMock()
     monkeypatch.setattr(command, "dispatch_notifications", notifications)
     monkeypatch.setattr(command, "RETENTION", ())
@@ -112,7 +104,7 @@ def test_dispatch_monitoring_failure_does_not_skip_other_phases(
         "dispatch_epias",
     ):
         monkeypatch.setattr(command, name, MagicMock())
-    monkeypatch.setattr(command, "dispatch_collections", MagicMock(return_value=PhaseOutcome()))
+    monkeypatch.setattr(command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome()))
     monkeypatch.setattr(command, "record_dispatch_phase", MagicMock(side_effect=ConnectionError))
     with pytest.raises(CommandError, match="monitoring"):
         call_command("dispatch")
@@ -125,7 +117,6 @@ def test_dispatch_loop_recovers_after_a_failed_cycle(
     broker = MagicMock()
     monkeypatch.setattr(command, "make_broker", lambda: broker)
     stub_actors(monkeypatch)
-    monkeypatch.setattr(command, "dispatch_revalidations", MagicMock(return_value=0))
     monkeypatch.setattr(command, "RETENTION", ())
     for name in (
         "purge_expired",
@@ -135,7 +126,7 @@ def test_dispatch_loop_recovers_after_a_failed_cycle(
     ):
         monkeypatch.setattr(command, name, MagicMock())
     collection = MagicMock(side_effect=[ConnectionError("private-broker-url"), PhaseOutcome()])
-    monkeypatch.setattr(command, "dispatch_collections", collection)
+    monkeypatch.setattr(command, "dispatch_method_issues", collection)
     stop_file = tmp_path / "stop"
     cycles = []
 
@@ -188,7 +179,6 @@ def test_every_meter_feed_is_swept_at_once_after_a_start_and_then_within_ten_cyc
 def mock_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "make_broker", MagicMock())
     stub_actors(monkeypatch)
-    monkeypatch.setattr(command, "dispatch_revalidations", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_forward_forecast_updates", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_background", MagicMock(return_value=0))
 
@@ -208,9 +198,6 @@ def test_phase_records_duration_and_published_count(
     mock_runtime(monkeypatch)
     monkeypatch.setattr(command, "dispatch_notifications", MagicMock(return_value=3))
     monkeypatch.setattr(
-        command, "dispatch_collections", MagicMock(return_value=PhaseOutcome(published=2))
-    )
-    monkeypatch.setattr(
         command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome(published=4))
     )
     monkeypatch.setattr(command, "dispatch_background", MagicMock(return_value=1))
@@ -222,7 +209,6 @@ def test_phase_records_duration_and_published_count(
     phases = recorded_phases(isolated_monitoring)
     assert {name: values[:2] for name, values in phases.items()} == {
         "notifications": ("", 3),
-        "collection": ("", 2),
         "method": ("", 4),
         "retention": ("", None),
         "metering": ("", 0),
@@ -236,7 +222,7 @@ def test_phase_records_duration_and_published_count(
         for record in pyracast_logs.records
         if record.getMessage().startswith("dispatch_phase_finished")
     ]
-    assert len(finished) == 8
+    assert len(finished) == 7
     assert re.fullmatch(
         r"dispatch_phase_finished phase=method duration_ms=\d+ published=4 error=", finished[0]
     )
@@ -252,7 +238,7 @@ def test_a_retention_sweep_runs_beside_retention_steps_whose_items_failed(
     mock_runtime(monkeypatch)
     for name in ("dispatch_notifications", "dispatch_epias"):
         monkeypatch.setattr(command, name, MagicMock(return_value=0))
-    monkeypatch.setattr(command, "dispatch_collections", MagicMock(return_value=PhaseOutcome()))
+    monkeypatch.setattr(command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome()))
     monkeypatch.setattr(command, "purge_expired", MagicMock(side_effect=ItemsFailedError(1)))
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     sweep = MagicMock(return_value=0)
@@ -270,113 +256,6 @@ def test_a_retention_sweep_runs_beside_retention_steps_whose_items_failed(
 
     sweep.assert_called_once()
     assert recorded_phases(isolated_monitoring)["retention"][:2] == ("items_failed:3", None)
-
-
-@pytest.mark.django_db(transaction=True)
-def test_collection_scheduling_failure_records_region_count_and_published_jobs(
-    monkeypatch: pytest.MonkeyPatch,
-    pyracast_logs: pytest.LogCaptureFixture,
-    isolated_monitoring: MagicMock,
-) -> None:
-    make_system(approved=True)
-    mock_runtime(monkeypatch)
-
-    def contended(*args: object) -> list[int]:
-        raise OperationalError("private lock detail")
-
-    monkeypatch.setattr(scheduler, "_enqueue_region", contended)
-    monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[11, 19]))
-    for name in ("dispatch_notifications", "dispatch_epias"):
-        monkeypatch.setattr(command, name, MagicMock(return_value=0))
-    monkeypatch.setattr(command, "purge_expired", MagicMock(return_value={}))
-    monkeypatch.setattr(command, "RETENTION", ())
-    with pytest.raises(CommandError, match="collection"):
-        call_command("dispatch")
-    assert recorded_phases(isolated_monitoring)["collection"][:2] == (
-        "collection_regions_failed:1",
-        2,
-    )
-    assert "private lock detail" not in pyracast_logs.text
-
-
-@pytest.mark.parametrize(
-    ("scheduling", "error"),
-    [
-        (CollectionSchedulingError([4, 8]), "collection_regions_failed:2"),
-        (None, "ConnectionError"),
-    ],
-)
-def test_collection_keeps_its_first_cause_when_publishing_fails(
-    monkeypatch: pytest.MonkeyPatch,
-    pyracast_logs: pytest.LogCaptureFixture,
-    scheduling: Exception | None,
-    error: str,
-) -> None:
-    monkeypatch.setattr(runtime, "enqueue_due", MagicMock(side_effect=scheduling))
-    monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[11, 19]))
-    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
-    monkeypatch.setattr(runtime, "close_old_connections", MagicMock())
-    actor = MagicMock()
-    actor.send.side_effect = [None, ConnectionError("private-broker-url")]
-    assert runtime.dispatch_collections(
-        actor, NOW, held_back=awaiting_method_issue
-    ) == PhaseOutcome(published=1, error=error)
-    assert "collection_publish_failed published=1 error_type=ConnectionError" in pyracast_logs.text
-    assert "private-broker-url" not in pyracast_logs.text
-
-
-@pytest.mark.parametrize(
-    ("scheduling", "error"),
-    [
-        (None, "OperationalError"),
-        (CollectionSchedulingError([4, 8]), "collection_regions_failed:2"),
-    ],
-)
-def test_a_failed_collection_hold_is_recorded_and_publication_goes_on(
-    monkeypatch: pytest.MonkeyPatch,
-    pyracast_logs: pytest.LogCaptureFixture,
-    scheduling: Exception | None,
-    error: str,
-) -> None:
-    hold = Q(pk=-1)
-    monkeypatch.setattr(runtime, "enqueue_due", MagicMock(side_effect=scheduling))
-    defer = MagicMock(side_effect=OperationalError("private lock detail"))
-    monkeypatch.setattr(runtime, "defer_held_back_jobs", defer)
-    pending = MagicMock(return_value=[11, 19])
-    monkeypatch.setattr(runtime, "pending_job_ids", pending)
-    reset = MagicMock()
-    monkeypatch.setattr(runtime, "close_old_connections", reset)
-    actor = MagicMock()
-
-    assert runtime.dispatch_collections(actor, NOW, held_back=lambda _: hold) == PhaseOutcome(
-        published=2, error=error
-    )
-
-    assert [call.args for call in actor.send.call_args_list] == [(11,), (19,)]
-    assert reset.call_count == (1 if scheduling is None else 2)
-    assert "collection_hold_failed error_type=OperationalError" in pyracast_logs.text
-    assert "private lock detail" not in pyracast_logs.text
-    defer.assert_called_once_with(NOW, hold)
-    assert pending.call_args.kwargs["held_back"] is hold
-
-
-def test_a_full_collection_queue_still_records_the_hold(monkeypatch: pytest.MonkeyPatch) -> None:
-    hold = Q(pk=-1)
-    monkeypatch.setattr(runtime, "enqueue_due", MagicMock())
-    monkeypatch.setattr(runtime, "queue_full", MagicMock(return_value=True))
-    defer = MagicMock(return_value=2)
-    monkeypatch.setattr(runtime, "defer_held_back_jobs", defer)
-    pending = MagicMock()
-    monkeypatch.setattr(runtime, "pending_job_ids", pending)
-    actor = MagicMock()
-
-    assert runtime.dispatch_collections(actor, NOW, held_back=lambda _: hold) == PhaseOutcome(
-        published=0
-    )
-
-    defer.assert_called_once_with(NOW, hold)
-    pending.assert_not_called()
-    actor.send.assert_not_called()
 
 
 def test_mail_is_published_between_dispatch_cycles_and_a_failure_does_not_end_the_wait(

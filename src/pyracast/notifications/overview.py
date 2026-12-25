@@ -100,7 +100,6 @@ class ReminderDelivery:
     collected_at: datetime | None
     late: bool | None
     source_age_seconds: float | None
-    stale: bool | None
     sent_at: datetime | None
     recipient_count: int | None
     recipients: list[str] | None
@@ -219,9 +218,6 @@ def _delivery(
         if delivery.sent_at and not delivery.is_update
         else None,
         source_age_seconds=age,
-        stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE
-        if delivery.snapshot_id is None and delivery.forecast_kind
-        else None,
         sent_at=delivery.sent_at,
         recipient_count=count,
         recipients=addresses if administrator and count is not None else None,
@@ -280,7 +276,7 @@ _INTERNAL_UPDATE = ~Q(gate="") & (
 )
 
 
-def _files_plan(region: Region, now: datetime) -> bool:
+def region_files_plan(region: Region, now: datetime) -> bool:
     tomorrow = now.astimezone(MARKET_ZONE).date() + timedelta(days=1)
     latest = PlantRegime.objects.filter(plant__region=region).order_by("-revision").values("pk")[:1]
     row = (
@@ -317,7 +313,6 @@ def reminder_overview(
             "prepared_at",
             "sent_at",
             "transmit_started_at",
-            "snapshot_id",
             "method_issue__slot_at",
         )
         .prefetch_related("recipient_rows")
@@ -335,7 +330,7 @@ def reminder_overview(
         next_send_at=next_slot(schedule, now)
         if assessment.state == ReminderState.SENDING
         else None,
-        files_plan=_files_plan(schedule.region, now),
+        files_plan=region_files_plan(schedule.region, now),
         recipient_limit=limit,
         recipient_count=len(assessment.recipients),
         workspace_member_count=len(members.addresses),

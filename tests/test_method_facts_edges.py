@@ -59,7 +59,7 @@ from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import paused_in
-from tests.support.domain import NOW, make_system, provider_key
+from tests.support.domain import NOW, make_system
 from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -93,9 +93,7 @@ def _make_site(
         PlantParameters(production_start=first_day, name=f"Plant {label}"),
         Values(80, 100, first_day, mounting_type=MountingType.TRACKING),
     )
-    approve_region(
-        admin, region.pk, None, QUIET_NOW - timedelta(days=2), verified_market_code=False
-    )
+    approve_region(admin, region.pk, QUIET_NOW - timedelta(days=2), verified_market_code=False)
     region.refresh_from_db()
     plant.refresh_from_db()
     return member, admin, tenant, region, plant
@@ -162,7 +160,7 @@ def test_history_refusal_returns_none_for_empty_target_days(
     )
 
 
-@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+@override_settings(PYRACAST_OPENMETEO_API_KEY="test-only-WEATHER")
 def test_reconcile_method_facts_defensive_rechecks_and_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -333,7 +331,7 @@ def test_console_provenance_shows_automatic_for_clamped_moved_history_from(
         longitude=32.8597,
     )
     approve_location_change(admin, change.pk, expected_revision=region.revision)
-    approve_region(admin, region.pk, None, now + timedelta(minutes=2), verified_market_code=False)
+    approve_region(admin, region.pk, now + timedelta(minutes=2), verified_market_code=False)
 
     client, _ = verified_admin()
     html = client.get(f"/admin/plants/{region.pk}/", HTTP_ACCEPT_LANGUAGE="en").content.decode()

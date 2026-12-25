@@ -10,8 +10,8 @@ import { useFormat } from "@/lib/format/use-format";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
 import {
     groupByLocalHour,
+    mergedRevertOutcome,
     revertOutcome,
-    type RevertInterval,
 } from "@/lib/production";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
@@ -434,37 +434,21 @@ export function ProposalDraft({
                     if (
                         bucket.items.every((item) => item.action === "revert")
                     ) {
-                        const seen = new Map<string, RevertInterval>();
-                        let allKnown = true;
-                        for (const item of bucket.items) {
-                            if (item.action !== "revert") continue;
-                            const resolved = effectiveRevertFor(
-                                item,
-                                items,
-                                batchPreview,
-                                draft.unit,
-                            );
-                            if (resolved == null) {
-                                allKnown = false;
-                                break;
-                            }
-                            for (const entry of resolved.intervals) {
-                                const entryKey = intervalKey(entry);
-                                if (!seen.has(entryKey))
-                                    seen.set(entryKey, entry);
-                            }
-                        }
-                        const restored = [...seen.values()].sort(
-                            (a, b) =>
-                                Date.parse(a.starts_at) -
-                                Date.parse(b.starts_at),
+                        const known = bucket.items.flatMap(
+                            (item) =>
+                                (item.action === "revert" &&
+                                    effectiveRevertFor(
+                                        item,
+                                        items,
+                                        batchPreview,
+                                        draft.unit,
+                                    )) ||
+                                [],
                         );
-                        const outcome = allKnown
-                            ? revertOutcome(
-                                  { intervals: restored, token: "" },
-                                  bucket.hour,
-                              )
-                            : null;
+                        const outcome =
+                            known.length === bucket.items.length
+                                ? mergedRevertOutcome(known, bucket.hour)
+                                : null;
                         const anyHeld = bucket.items.some((item) =>
                             controls.held.has(item.key),
                         );

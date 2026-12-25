@@ -320,17 +320,16 @@ test("the production file names its columns, saved statuses and sources in the r
     expect(last?.slice(3)).toEqual(["Normal", "Geçici"]);
 });
 
-test("values from before the plant's market code keep the source they were saved with", () => {
-    const rows = ["operator", "meter", "UEVM"].map((source, hour) => ({
-        ...interval(
+test("entered values keep the source they were saved with", () => {
+    const rows = ["operator", "meter", "UEVM"].map((source, hour) =>
+        interval(
             `2026-11-10T0${hour + 5}:00:00Z`,
             `2026-11-10T0${hour + 6}:00:00Z`,
             1,
             "manual",
             { source },
         ),
-        observation: null,
-    }));
+    );
     const file = productionExport(plant, "2026-11-10", rows, "production");
     expect(
         lines(file)

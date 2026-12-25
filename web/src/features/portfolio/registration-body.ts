@@ -3,8 +3,8 @@ import { normalizeEic } from "./eic";
 import { powerToMw } from "./onboarding-steps";
 import type {
     DraftAnswers,
-    DraftOverride,
     PowerUnit,
+    ReviewCorrections,
 } from "./registration-draft";
 
 type PlantBody = components["schemas"]["PlantRegistrationInput"];
@@ -12,7 +12,7 @@ type PlantBody = components["schemas"]["PlantRegistrationInput"];
 export function buildPlantBody(
     answers: DraftAnswers,
     powerUnit: PowerUnit,
-    overrides: DraftOverride[],
+    { overrides, inverterCapacityMw }: ReviewCorrections,
     locale: string,
 ): PlantBody | null {
     if (!answers.mount_card || !answers.licence_choice) return null;
@@ -54,6 +54,9 @@ export function buildPlantBody(
             : {}),
         dc_capacity_mw: dcMw,
         permitted_power_mw: permittedMw,
+        ...(inverterCapacityMw === undefined
+            ? {}
+            : { inverter_capacity_mw: inverterCapacityMw }),
         ...(answers.licence_choice === "unlicensed_own_site"
             ? { surplus_to_grid: answers.surplus_to_grid || null }
             : {}),

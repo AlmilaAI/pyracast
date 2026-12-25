@@ -9,6 +9,7 @@ Rules for the first administrator, console passkeys, lost factors and erasure; t
 - The factor reset removes every second factor, passkeys included, ends all sessions and mails a notice.
 - The bootstrap authenticator code works only until the first passkey: adding it deletes the app and its
   recovery codes. The last passkey cannot be removed, and a removal is confirmed with a passkey that stays.
+- Adding or removing a passkey needs its own recent confirmation; a sign-in does not count.
 - Passkeys are bound to the public origin's host: a new domain makes every passkey unusable. With all of
   them lost, reset the factors, run bootstrap again and add a passkey.
 - Erasure anonymizes the account in place and removes its credentials, sessions, addresses, memberships and

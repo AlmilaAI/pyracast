@@ -35,21 +35,15 @@ class ErrorCode(models.TextChoices):
     THROTTLED = "throttled"
     SESSION_BUSY = "session_busy"
     INVITATION_RATE_LIMITED = "invitation_rate_limited"
-    PROVIDER_THROTTLED = "provider_throttled"
-    QUOTA_EXHAUSTED = "quota_exhausted"
     SERVER_ERROR = "server_error"
-    PROVIDER_UNAVAILABLE = "provider_unavailable"
     BUSY = "busy"
     DATABASE_CONFLICT = "database_conflict"
     REQUEST_TIMEOUT = "request_timeout"
-    PROVIDER_AUTHENTICATION_FAILED = "provider_authentication_failed"
     MAINTENANCE = "maintenance"
     REQUEST_TOO_LARGE = "request_too_large"
-    FORECAST_SOURCES_CHANGED = "forecast_sources_changed"
     CONFIGURATION_UNAVAILABLE = "configuration_unavailable"
     LOCATION_ALREADY_HAS_PLANT = "location_already_has_plant"
     PLANT_SUBMISSION_REQUIRED = "plant_submission_required"
-    ESTIMATED_ACTUALS_UNAVAILABLE = "estimated_actuals_unavailable"
     LOCATION_UNCHANGED = "location_unchanged"
     LOCATION_ALREADY_EXISTS = "location_already_exists"
     CALCULATION_OUT_OF_RANGE = "calculation_out_of_range"
@@ -111,14 +105,12 @@ class ErrorCode(models.TextChoices):
 
 CONTACT_EMAIL = "info@pyracast.app"
 UNEXPECTED = _("Something went wrong. Try again.")
-FORECAST_UPDATE_DELAYED = _("Forecast update delayed. Pyracast will try again.")
 FUTURE_TIME = _("Choose now or an earlier time.")
 UNKNOWN_FORECAST = _("Choose one of this day's forecast times.")
 UNKNOWN_FORECAST_TIME = _("Choose one of this range's forecast times.")
 TECHNICAL_DETAILS_CHANGED = _(
     "The plant's technical details changed. Reload the page and try again."
 )
-NO_NEW_FORECAST_DATA = _("No new forecast data is arriving for this plant.")
 NOT_SAVED_NOW = _("This could not be saved right now. Try again in a moment.")
 SIGN_IN_AGAIN = _("Sign in again.")
 ENTER_A_VALUE = _("Enter a value.")
@@ -166,28 +158,20 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.THROTTLED: _("Too many attempts in a short time. Wait a moment and try again."),
     ErrorCode.SESSION_BUSY: _("This could not be done right now. Try again in a moment."),
     ErrorCode.INVITATION_RATE_LIMITED: _("Too many invitations were sent. Try again later."),
-    ErrorCode.PROVIDER_THROTTLED: FORECAST_UPDATE_DELAYED,
-    ErrorCode.QUOTA_EXHAUSTED: FORECAST_UPDATE_DELAYED,
     ErrorCode.SERVER_ERROR: UNEXPECTED,
-    ErrorCode.PROVIDER_UNAVAILABLE: FORECAST_UPDATE_DELAYED,
     ErrorCode.BUSY: NOT_SAVED_NOW,
     ErrorCode.DATABASE_CONFLICT: NOT_SAVED_NOW,
     ErrorCode.REQUEST_TIMEOUT: _("This took too long. Try again later."),
-    ErrorCode.PROVIDER_AUTHENTICATION_FAILED: NO_NEW_FORECAST_DATA,
     ErrorCode.MAINTENANCE: _(
         "Pyracast is being updated. Try again in a minute; your data is safe."
     ),
     ErrorCode.REQUEST_TOO_LARGE: UNEXPECTED,
-    ErrorCode.FORECAST_SOURCES_CHANGED: _("The forecast data changed while loading. Try again."),
     ErrorCode.CONFIGURATION_UNAVAILABLE: _("This plant has no current technical details."),
     ErrorCode.LOCATION_ALREADY_HAS_PLANT: _(
         "This location already has an active plant. Open the existing plant."
     ),
     ErrorCode.PLANT_SUBMISSION_REQUIRED: _(
         "Complete the plant's technical details before sending it for approval."
-    ),
-    ErrorCode.ESTIMATED_ACTUALS_UNAVAILABLE: _(
-        "Production cannot be entered for this time range yet."
     ),
     ErrorCode.LOCATION_UNCHANGED: _("Enter a location different from the current location."),
     ErrorCode.LOCATION_ALREADY_EXISTS: _(
@@ -336,11 +320,6 @@ class DomainError(ValidationError):
 
 class ConflictError(DomainError):
     status = 409
-
-
-class BusyError(DomainError):
-    status = 503
-    retry_after = 1
 
 
 class ForbiddenError(PermissionDenied):

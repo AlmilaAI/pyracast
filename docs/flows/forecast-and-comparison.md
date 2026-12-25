@@ -1,6 +1,6 @@
 # Forecast and Comparison
 
-`src/pyracast/plants/` serves both pages. Customers never see Solcast.
+`src/pyracast/plants/` serves both pages.
 
 ## Which issue a day shows
 - Forecast and saved days give basis and `latest_usable_production_day`; Forecast shows it only past
@@ -42,24 +42,26 @@
 
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
-  workbooks (`src/pyracast/plants/comparison_workbook.py`; `Days`/`Günler` and `Hours`/`Saatler` or
-  `15 minutes`/`15 dakika` sheets); a row's difference is that of its shown figures. Screens and exports
-  report only interval energy errors (`MWh`/`kWh`, never `MW`/`kW`, daily errors or costs) to every role.
+  workbooks (`src/pyracast/plants/comparison_workbook.py`); a row's difference is that of its shown figures. Screens and exports
+  report only interval energy errors (`MWh`/`kWh`, never daily errors or costs) to every role.
 - Intervals in full stops or unknown-effect outages (`outage=true`) and hours with a reading marked curtailed
-  (`curtailed=true`, the whole hour even for one quarter: the plant was limited from outside) stay visible
+  (`curtailed=true`, the whole hour even for one quarter) stay visible
   without differences and leave scored sums and the choice of the closest forecast; so do
   [false zeros](full-stops.md), shown as missing production. Partial unknown-effect days compare normally. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
-  yesterday; multi-day ranges with no comparison and one reason (or only missing production) show one notice.
+  yesterday.
+- Where estimates precede live forecasts, one range starts at the first live day. Ranges say how many daylight
+  hours count; an opened day names its forecast's update and reduced service.
 - Without a plan (`plan_state="none"`), the error card shows only average error and
   `forecast_error_share` (scored error sum over measured production; null at zero production), never shown
   with a plan.
 - With an official KGÜP link (`src/pyracast/metering/official_schedules.py`) and matching basis/code, Automatic
   and pre-15:30 times pair on non-outage daylight hours (`plan_state="paired"`), setting `lower_error` on shown
-  rounded values (`src/pyracast/plants/plan_comparison.py`). Paired days set `plan_matches_forecast` when every
-  compared hour equals the compared or newest pre-15:30 forecast version rounded half-up to plan decimals (0–3)
-  with `>= 4` positive plan hours: a compared match shows one shared card row, a note and no highlights;
-  a match at another time names it and keeps them; both mark `"Aynı"`/`"Same"` in the day list. Times
-  `>= 15:30` score the current version (`plan_state="late"`, `"15:30 sonrası"`/`"After 15:30"`) without KGÜP
+  rounded values (`src/pyracast/plants/plan_comparison.py`). The KGÜP is the first version filed. Paired days set
+  `plan_matches_forecast` when every compared hour equals the compared forecast or any version made before 15:30,
+  rounded half-up to plan decimals (0–3) with `>= 4` positive plan hours: a compared match shows one shared card
+  row, a note and no highlights; another match names the clock
+  that first said these figures and keeps them. Times
+  `>= 15:30` score the current version (`plan_state="late"`) without KGÜP
   columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.

@@ -501,6 +501,7 @@
                 "production_start": "2025-10-23"
               },
               "parameters_revision": 1,
+              "readings_unavailable": false,
               "regime": null,
               "region_id": 1
             }
@@ -1157,6 +1158,7 @@
           "plant_name": "Plant",
           "production_by_upload": false,
           "provisional_record_days": null,
+          "readings_unavailable": false,
           "region_id": 1,
           "result": null,
           "retrospective": null,
@@ -1218,8 +1220,10 @@
               "kind": "inverter",
               "notes": "Reported by the operator",
               "open_loss_answer_id": null,
+              "open_loss_confirmed_on": null,
               "open_loss_next_ask_on": null,
               "open_loss_question": null,
+              "open_loss_recorded_by": null,
               "pending_request_id": null,
               "pending_return_request_id": null,
               "planned": false,
@@ -1241,8 +1245,10 @@
           "compared_intervals": 0,
           "comparison_interval_minutes": 60,
           "configuration_id": 1,
+          "daylight_intervals": 11,
           "days": [
             {
+              "assumed_state": null,
               "compared_intervals": 0,
               "date": "2026-11-08",
               "forecast_calculated_afterwards": false,
@@ -1250,6 +1256,7 @@
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
               "forecast_slot_at": null,
+              "forecast_updated_at": null,
               "hours": [],
               "lower_error": null,
               "plan_error_average_mwh": null,
@@ -1275,6 +1282,7 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "first_daily_forecast_date": null,
           "first_forecast_date": null,
           "forecast_error_average_mwh": null,
           "forecast_error_share": null,
@@ -1334,7 +1342,7 @@
               ],
               [
                 "Coverage",
-                "0 days · 0 hours",
+                "0 days · 0 of 11 hours",
                 null,
                 null,
                 null,
@@ -1351,6 +1359,22 @@
               [
                 "Pyracast hourly error, average (MWh)",
                 null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Error",
+                "Absolute difference from production in every hour",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Not counted",
+                "Full outages, curtailed hours and hours with a missing value",
                 null,
                 null,
                 null,
@@ -2100,7 +2124,6 @@
               "scheduled_for": "2026-11-09T07:00:00Z",
               "sent_at": "2026-11-09T07:00:00Z",
               "source_age_seconds": null,
-              "stale": null,
               "status": "sent"
             }
           ],
@@ -2300,6 +2323,7 @@
                   "production_start": "2025-10-23"
                 },
                 "parameters_revision": 1,
+                "readings_unavailable": false,
                 "regime": null,
                 "region_id": 1
               },
@@ -2449,6 +2473,7 @@
                   "production_start": "2026-11-09"
                 },
                 "parameters_revision": 1,
+                "readings_unavailable": false,
                 "regime": null,
                 "region_id": 2
               },
@@ -2976,6 +3001,7 @@
                 "production_start": "2025-10-23"
               },
               "parameters_revision": 1,
+              "readings_unavailable": false,
               "regime": null,
               "region_id": 1
             }
@@ -3624,6 +3650,7 @@
           "plant_name": "Plant",
           "production_by_upload": false,
           "provisional_record_days": null,
+          "readings_unavailable": false,
           "region_id": 1,
           "result": null,
           "retrospective": null,
@@ -3685,8 +3712,10 @@
               "kind": "inverter",
               "notes": "Reported by the operator",
               "open_loss_answer_id": null,
+              "open_loss_confirmed_on": null,
               "open_loss_next_ask_on": null,
               "open_loss_question": null,
+              "open_loss_recorded_by": null,
               "pending_request_id": null,
               "pending_return_request_id": null,
               "planned": false,
@@ -3708,8 +3737,10 @@
           "compared_intervals": 0,
           "comparison_interval_minutes": 60,
           "configuration_id": 1,
+          "daylight_intervals": 11,
           "days": [
             {
+              "assumed_state": null,
               "compared_intervals": 0,
               "date": "2026-11-08",
               "forecast_calculated_afterwards": false,
@@ -3717,6 +3748,7 @@
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
               "forecast_slot_at": null,
+              "forecast_updated_at": null,
               "hours": [],
               "lower_error": null,
               "plan_error_average_mwh": null,
@@ -3742,6 +3774,7 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "first_daily_forecast_date": null,
           "first_forecast_date": null,
           "forecast_error_average_mwh": null,
           "forecast_error_share": null,
@@ -3801,7 +3834,7 @@
               ],
               [
                 "Coverage",
-                "0 days · 0 hours",
+                "0 days · 0 of 11 hours",
                 null,
                 null,
                 null,
@@ -3818,6 +3851,22 @@
               [
                 "Pyracast hourly error, average (MWh)",
                 null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Error",
+                "Absolute difference from production in every hour",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Not counted",
+                "Full outages, curtailed hours and hours with a missing value",
                 null,
                 null,
                 null,
@@ -4369,7 +4418,6 @@
               "scheduled_for": "2026-11-09T07:00:00Z",
               "sent_at": "2026-11-09T07:00:00Z",
               "source_age_seconds": null,
-              "stale": null,
               "status": "sent"
             }
           ],
@@ -4541,6 +4589,7 @@
                   "production_start": "2025-10-23"
                 },
                 "parameters_revision": 1,
+                "readings_unavailable": false,
                 "regime": null,
                 "region_id": 1
               },
@@ -4690,6 +4739,7 @@
                   "production_start": "2026-11-09"
                 },
                 "parameters_revision": 1,
+                "readings_unavailable": false,
                 "regime": null,
                 "region_id": 2
               },

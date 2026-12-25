@@ -74,7 +74,6 @@ def test_declared_plant_without_verified_code_needs_evidence_then_approves_with_
         approve_region(
             system.admin,
             system.region.pk,
-            None,
             NOW,
             seen=seen,
             verified_market_code=False,
@@ -206,22 +205,20 @@ def test_undeclared_and_already_approved_plants_approve_without_evidence() -> No
     first = approve_region(
         system.admin,
         system.region.pk,
-        None,
         NOW,
         verified_market_code=False,
     )
-    assert first.changed is True
+    assert first is True
 
     # Idempotent re-approval returns early before the evidence blocker even after a later regime.
     _declare_regime_via_api(system.member, system.tenant.pk, system.region.pk, plant.pk)
     second = approve_region(
         system.admin,
         system.region.pk,
-        None,
         NOW,
         verified_market_code=False,
     )
-    assert second.changed is False
+    assert second is False
     assert Plant.objects.get(pk=plant.pk).current_configuration_id is not None
 
 
@@ -232,12 +229,11 @@ def test_approve_region_rejects_bare_true_and_validates_market_code_audit() -> N
     submitted_plant(system)
     call: Callable[..., object] = approve_region
     with pytest.raises(TypeError):
-        call(system.admin, system.region.pk, None, NOW, verified_market_code=True)
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=None)
+        call(system.admin, system.region.pk, NOW, verified_market_code=True)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=None)
     assert AuditEvent.objects.get(
         region=system.region, action=AuditAction.REGION_APPROVED
     ).details == {
-        "binding_id": None,
         "market_code": None,
     }
 
@@ -268,6 +264,5 @@ def test_documentary_approval_without_a_code_records_no_market_exemption() -> No
     assert AuditEvent.objects.get(
         region=system.region, action=AuditAction.REGION_APPROVED
     ).details == {
-        "binding_id": None,
         "market_code": None,
     }

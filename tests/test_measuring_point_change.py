@@ -266,7 +266,7 @@ def test_a_moved_plant_without_a_forecast_alarms_from_the_next_morning(
         longitude=35.0,
         reason="Wrong pin",
     )
-    approve_region(admin, region.pk, None, timezone.now(), verified_market_code=False)
+    approve_region(admin, region.pk, timezone.now(), verified_market_code=False)
     assert served.health() == (0, 0)
 
     _, body = served.daily_email(TOMORROW)

@@ -5,7 +5,6 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
 from email.message import Message
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,6 @@ from django.contrib.auth.models import User
 from django.contrib.sessions.exceptions import SessionInterrupted
 from django.db import OperationalError
 from django.test import Client, override_settings
-from django.utils import timezone
 from django.utils.translation import gettext
 from psycopg.errors import DeadlockDetected, LockNotAvailable, QueryCanceled
 from rest_framework.exceptions import APIException, Throttled
@@ -24,8 +22,6 @@ from pyracast import maintenance
 from pyracast.accounts import session_lock
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.session import SessionView
-from pyracast.connections.contracts import ProviderError
-from pyracast.forecasts.quota import QuotaExceededError, RequestDeferredError
 from tests.support.auth_lifecycle import PASSWORD
 from tests.support.plant_operations import make_plant
 from tests.support.step_up import with_proof
@@ -270,10 +266,6 @@ def status_only(status: int) -> Callable[[], BaseException]:
     return factory
 
 
-def deferred_provider() -> BaseException:
-    return RequestDeferredError(timezone.now() + timedelta(seconds=30, milliseconds=500))
-
-
 CASES: dict[str, Case] = {
     "invalid_request": Case(
         400,
@@ -419,31 +411,12 @@ CASES: dict[str, Case] = {
         domain("DomainError", "invitation_rate_limited", status=429, retry_after=60),
         retry_after=60,
     ),
-    "provider_throttled": Case(
-        429,
-        "Forecast update delayed. Pyracast will try again.",
-        "Tahmin güncellemesi gecikti. Pyracast yeniden deneyecek.",
-        raising(deferred_provider),
-        retry_after=31,
-    ),
-    "quota_exhausted": Case(
-        429,
-        "Forecast update delayed. Pyracast will try again.",
-        "Tahmin güncellemesi gecikti. Pyracast yeniden deneyecek.",
-        raising(QuotaExceededError),
-    ),
     "server_error": Case(
         500,
         "Something went wrong. Try again.",
         "Bir sorun oluştu. Tekrar deneyin.",
         raising(lambda: RuntimeError("private failure detail")),
         request_id=True,
-    ),
-    "provider_unavailable": Case(
-        503,
-        "Forecast update delayed. Pyracast will try again.",
-        "Tahmin güncellemesi gecikti. Pyracast yeniden deneyecek.",
-        raising(lambda: ProviderError("timeout")),
     ),
     "busy": Case(
         503,
@@ -466,12 +439,6 @@ CASES: dict[str, Case] = {
         database(QueryCanceled),
         request_id=True,
     ),
-    "provider_authentication_failed": Case(
-        503,
-        "No new forecast data is arriving for this plant.",
-        "Bu santral için yeni tahmin verisi gelmiyor.",
-        raising(lambda: RequestDeferredError(None)),
-    ),
     "maintenance": Case(
         503,
         "Pyracast is being updated. Try again in a minute; your data is safe.",
@@ -484,13 +451,6 @@ CASES: dict[str, Case] = {
         "Something went wrong. Try again.",
         "Bir sorun oluştu. Tekrar deneyin.",
         oversized_body_refusal,
-    ),
-    "forecast_sources_changed": Case(
-        503,
-        "The forecast data changed while loading. Try again.",
-        "Tahmin verisi yüklenirken değişti. Tekrar deneyin.",
-        domain("BusyError", "forecast_sources_changed"),
-        retry_after=1,
     ),
     "configuration_unavailable": Case(
         400,
@@ -509,12 +469,6 @@ CASES: dict[str, Case] = {
         "Complete the plant's technical details before sending it for approval.",
         "Santrali onaya göndermeden önce teknik bilgilerini tamamlay\u0131n.",
         domain("DomainError", "plant_submission_required"),
-    ),
-    "estimated_actuals_unavailable": Case(
-        400,
-        "Production cannot be entered for this time range yet.",
-        "Bu zaman aral\u0131ğ\u0131 için üretim henüz girilemiyor.",
-        domain("DomainError", "estimated_actuals_unavailable"),
     ),
     "location_unchanged": Case(
         400,
