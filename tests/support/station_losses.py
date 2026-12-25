@@ -101,7 +101,7 @@ def mail_text(read: SeriesReads, at: datetime) -> str:
         language="tr",
     )
     context = compose(delivery, at).context
-    return render_message(delivery, context, prepared_at=at, stale=False).body
+    return str(render_message(delivery, context, prepared_at=at, stale=False).body)
 
 
 def mail_line(read: SeriesReads, at: datetime) -> str:
