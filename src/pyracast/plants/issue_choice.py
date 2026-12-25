@@ -341,6 +341,7 @@ def chosen_days(
     extra_pending_calls: Collection[tuple[datetime, datetime, str]]
     | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
     has_incidents_out: list[bool] | None = None,
+    include_retrospective: bool = False,
 ) -> dict[date, Chosen]:
     days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
     today = plant_today(plant, now)
@@ -350,6 +351,7 @@ def chosen_days(
         days,
         known_by=now,
         today=today,
+        include_retrospective=include_retrospective,
         include_quarter_intervals=plant_forecast_interval(plant) == 15,
         plan_deadline=plans.deadline if forecast_id is None else None,
         extra_pending_calls=extra_pending_calls,

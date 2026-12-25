@@ -1,6 +1,7 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 import { useState, type ReactNode } from "react";
+import { ProductionAbovePower } from "@/features/plant/production-above-power";
 import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { AppLink } from "@/ui/app-link";
@@ -255,6 +256,10 @@ export function ForecastSummary({
                     />
                 )
             )}
+            <ProductionAbovePower
+                reasons={forecast.forecast_reasons}
+                surface="forecast"
+            />
             <ProvisionalForecastNotice
                 recordDays={forecast.provisional_record_days}
                 comingDay={

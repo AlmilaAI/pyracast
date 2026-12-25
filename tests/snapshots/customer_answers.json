@@ -532,6 +532,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-02",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -550,6 +551,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-03",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -568,6 +570,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-04",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -586,6 +589,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-05",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -604,6 +608,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-06",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -622,6 +627,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-07",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -640,6 +646,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-08",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -658,6 +665,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-09",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -676,6 +684,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-10",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -694,6 +703,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-11",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3051,6 +3061,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-02",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3069,6 +3080,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-03",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3087,6 +3099,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-04",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3105,6 +3118,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-05",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3123,6 +3137,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-06",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3141,6 +3156,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-07",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3159,6 +3175,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-08",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3177,6 +3194,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-09",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3195,6 +3213,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-10",
               "daylight_windows": null,
               "forecast_basis": null,
@@ -3213,6 +3232,7 @@
             {
               "affected": null,
               "assumed_state": null,
+              "calculated_afterwards": false,
               "date": "2026-11-11",
               "daylight_windows": null,
               "forecast_basis": null,

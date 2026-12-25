@@ -38,9 +38,10 @@
         <p class="retrospective-results-toggle"><a class="btn btn--quiet" href="{{ all_results_url }}">{% blocktranslate with count=progress.total %}All results ({{ count }}){% endblocktranslate %}</a></p>
       {% endif %}
     {% endif %}
+    {% if renewal and not open_request_id %}{% include "admin/workspace/forecast_renewal.html" with one_plant=True %}{% endif %}
     {% if form %}
-      <section class="panel panel--narrow"{% if progress %} aria-labelledby="new-calculation"{% endif %}>
-        {% if progress %}<h2 id="new-calculation">{% translate "New calculation" %}</h2>{% endif %}
+      <details class="disclosure"{% if form_open %} open{% endif %}>
+        <summary>{% translate "Only certain days" %}</summary>
         <form class="form" method="post" data-retrospective-form data-preview-url="{% url 'admin:workspace_retrospective_preview' region.pk %}" data-max-units="{{ max_units|unlocalize }}">
           {% csrf_token %}
           {% if form.errors %}
@@ -58,7 +59,7 @@
           {% include "admin/workspace/retrospective_size.html" %}
           <div class="form-actions"><button class="btn btn--primary" type="submit" aria-describedby="calculation-size">{% translate "Start calculation" %}</button></div>
         </form>
-      </section>
+      </details>
     {% elif not open_request_id %}
       {% if period %}
         <p class="empty">{% translate "No days left to calculate." %}</p>

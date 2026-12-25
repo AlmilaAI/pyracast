@@ -27,8 +27,9 @@ from pyracast.method_forecasts.production_record import (
     RecordSource,
     production_record,
 )
+from pyracast.method_forecasts.readiness import shown_forecast_reasons
 from pyracast.notifications.delivery_ends import last_told_of_today, outages_unchecked
-from pyracast.notifications.event_messages import missing_forecast_step
+from pyracast.notifications.event_messages import Step, firm_step, missing_forecast_step
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
     safe_forecast_update_waiting,
@@ -521,11 +522,24 @@ def _missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str
     plant = report_plant(delivery)
     with translation.override(delivery.language):
         step = missing_forecast_step(plant, slot_days(delivery)[1], now) if plant else None
-        return (
-            {"text": str(step.text), "link_label": str(step.link_label), "link": step.link}
-            if step
-            else {}
-        )
+        return _written_step(step)
+
+
+def _written_step(step: Step | None) -> dict[str, str]:
+    if step is None:
+        return {}
+    return {"text": str(step.text), "link_label": str(step.link_label), "link": step.link}
+
+
+def _details_to_check(
+    delivery: NotificationDelivery, issue: MethodIssue, version: MethodIssueVersion | None
+) -> dict[str, str]:
+    def written() -> dict[str, str]:
+        with translation.override(delivery.language):
+            reasons = shown_forecast_reasons(issue, version)
+            return _written_step(firm_step(delivery.schedule.region, reasons))
+
+    return isolate_optional_part(delivery.pk, written, {}, event="details_warning_failed")
 
 
 def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
@@ -736,6 +750,8 @@ def compose(
         )
         if missing:
             context["missing_forecast"] = missing
+    elif to_check := _details_to_check(delivery, issue, issue_version):
+        context["details_to_check"] = to_check
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     tomorrow_payload = cast(dict[str, object] | None, tomorrow_row["normal"])
     tomorrow_figures = report_summary(tomorrow_payload)

@@ -35,7 +35,7 @@ from pyracast.method_forecasts.readiness import (
     MissingPowerField,
     ProductionDataRemedy,
     ProgressBasis,
-    plant_forecast_reasons,
+    plants_notices,
     registration_forecast_reasons,
 )
 from pyracast.plants.capacity import (
@@ -704,7 +704,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "mounting_type": simple_assumed_mounting(rows),
             "forecast_reasons": reasons[plant.pk]
             if reasons is not None
-            else plant_forecast_reasons(plant),
+            else plants_notices([plant], now=timezone.now())[plant.pk],
             "production_start": record.production_start,
         }
         return dict(PlantParametersOutput(payload).data)
@@ -1341,6 +1341,7 @@ class ForecastDayOutput(ForecastEnvelope):
     forecast_basis = ForecastDayBasisOutput(allow_null=True)
     provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
     updated_at = serializers.DateTimeField(allow_null=True)
+    calculated_afterwards = serializers.BooleanField()
     daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
     unavailable_reason = serializers.ChoiceField(
         choices=DayUnavailableReason.choices, allow_null=True

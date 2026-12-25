@@ -6,12 +6,23 @@ from datetime import date, datetime, timedelta
 from itertools import groupby
 from math import isfinite
 from operator import attrgetter
-from statistics import fmean
 from typing import TYPE_CHECKING, TypedDict, TypeGuard
 
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, TextChoices
+from django.db.models import (
+    BigIntegerField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    TextChoices,
+    Value,
+)
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from pyracast.db import JsonPathExists
 from pyracast.forecast_method import blend, levels
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.local_time import local_day_bounds
@@ -40,6 +51,7 @@ from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
+    MethodIssueVersion,
     MountKind,
     Plant,
     ProductionImportJob,
@@ -54,6 +66,7 @@ from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .inputs import valid_site_facts_queryset
+from .power_level import WARNED_LEVEL, mean_level, warned_level
 from .weather_feeds import active_feeds
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
@@ -177,6 +190,7 @@ class PlantReadinessInput:
     has_open_weather_history: bool = False
     stored_progress: StoredHistoryProgress | None = None
     refused_level: float | None = None
+    warned_level: float | None = None
 
     @property
     def has_live_forecast(self) -> bool:
@@ -392,6 +406,22 @@ def _gathering_history(state: PlantReadinessInput) -> ForecastReason:
     return reason
 
 
+def _above_power(level: float) -> ForecastReason:
+    return ForecastReason(
+        ForecastWaitCode.PRODUCTION_ABOVE_POWER,
+        ForecastReasonActor.WORKSPACE_ADMIN,
+        mean_level=level,
+    )
+
+
+def shown_forecast_reasons(
+    issue: MethodIssue, version: MethodIssueVersion | None
+) -> tuple[ForecastReason, ...]:
+    """What to check about a forecast that is shown or mailed."""
+    level = warned_level((version or issue).diagnostics)
+    return () if level is None else (_above_power(level),)
+
+
 def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
     approved = state.region_status == RegionStatus.APPROVED
     if state.measurement_basis is None or (approved and not state.has_configuration):
@@ -403,13 +433,8 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
     if state.region_status in (RegionStatus.SUSPENDED, RegionStatus.REJECTED):
         return tuple(sorted(reasons, key=_action_order))
     if approved and state.refused_level is not None:
-        above_power = ForecastReason(
-            ForecastWaitCode.PRODUCTION_ABOVE_POWER,
-            ForecastReasonActor.WORKSPACE_ADMIN,
-            mean_level=state.refused_level,
-        )
         # A layout row that begins on a later day leaves the earlier day's refusal standing.
-        return tuple(sorted([*reasons, above_power], key=_action_order))
+        return tuple(sorted([*reasons, _above_power(state.refused_level)], key=_action_order))
     if approved and refusal is None and state.has_ever_issued and state.stored_progress:
         return (_gathering_history(state),)
     if approved and not _approved_waiting(
@@ -433,6 +458,17 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
         elif state.has_meter_evidence:
             reasons.append(_gathering_history(state))
     return tuple(sorted(reasons, key=_action_order))
+
+
+def _notices_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
+    reasons = forecast_reasons_for_state(state)
+    if (
+        state.warned_level is None
+        or state.region_status != RegionStatus.APPROVED
+        or any(reason.code == ForecastWaitCode.PRODUCTION_ABOVE_POWER for reason in reasons)
+    ):
+        return reasons
+    return tuple(sorted([*reasons, _above_power(state.warned_level)], key=_action_order))
 
 
 def registration_forecast_reasons(
@@ -497,22 +533,30 @@ def _stored_progress(issue: MethodIssue, zone: str) -> StoredHistoryProgress | N
     )
 
 
-def _level_above_power(issue: MethodIssue) -> float | None:
+class _ShownFields(TypedDict):
+    """Of the last version that a corrected record gave an issued day, else of the day itself."""
+
+    shown_capacity: int
+    shown_diagnostics: object
+
+
+type _Check = WithAnnotations[MethodIssue, _ShownFields]
+
+
+def _refused_level(check: _Check) -> float | None:
     """The mean level that kept a computed day from being issued."""
-    if issue.status != MethodIssueStatus.FACTS_INCOMPLETE or not isinstance(
-        issue.diagnostics, dict
-    ):
+    if check.status != MethodIssueStatus.FACTS_INCOMPLETE:
         return None
-    method = issue.diagnostics.get("method")
-    fitted = method.get("levels") if isinstance(method, dict) else None
-    if not isinstance(fitted, dict) or not fitted:
-        return None
-    return fmean(fitted.values())
+    return mean_level(check.diagnostics)
 
 
-def _asked_checks(
-    checks: Sequence[MethodIssue], today: date, target_date: date | None
-) -> list[MethodIssue]:
+def _warned_level(check: _Check) -> float | None:
+    if check.status != MethodIssueStatus.ISSUED:
+        return None
+    return warned_level(check.shown_diagnostics)
+
+
+def _asked_checks(checks: Sequence[_Check], today: date, target_date: date | None) -> list[_Check]:
     """That of the asked day; where it was not checked or none is asked, those of the days to
     come."""
     return [check for check in checks if check.target_date == target_date] or [
@@ -520,7 +564,13 @@ def _asked_checks(
     ]
 
 
-def _latest_checks(now: datetime, ids: Sequence[int]) -> dict[int, list[MethodIssue]]:
+def _last_versions(now: datetime) -> QuerySet[MethodIssueVersion]:
+    return MethodIssueVersion.objects.filter(
+        issue_id=OuterRef("pk"), committed_at__lte=now
+    ).order_by("-version_number")
+
+
+def _latest_checks(now: datetime, ids: Sequence[int]) -> dict[int, list[_Check]]:
     """By plant, the newest check of each of its last days."""
     last_day = (
         _live_paid(now)
@@ -548,6 +598,16 @@ def _latest_checks(now: datetime, ids: Sequence[int]) -> dict[int, list[MethodIs
             "facts_id",
             "issued_at",
             "diagnostics",
+        )
+        .annotate(
+            shown_capacity=Coalesce(
+                Subquery(_last_versions(now).values("capacity_id")[:1]),
+                F("capacity_id"),
+                output_field=BigIntegerField(),
+            ),
+            shown_diagnostics=Coalesce(
+                Subquery(_last_versions(now).values("diagnostics")[:1]), F("diagnostics")
+            ),
         )
     )
     return {pk: list(rows) for pk, rows in groupby(checks, key=attrgetter("plant_id"))}
@@ -712,7 +772,7 @@ def _readiness_states(
         matching = [
             check
             for check in checks
-            if (check.configuration_id, check.capacity_id, check.facts_id)
+            if (check.configuration_id, check.shown_capacity, check.facts_id)
             == (info.current_configuration_id, info.capacity_pk, info.facts_pk)
         ]
         newest = max(
@@ -725,7 +785,8 @@ def _readiness_states(
         states[pk] = replace(
             states[pk],
             stored_progress=_first_known(_stored_progress(check, zone) for check in short),
-            refused_level=_first_known(map(_level_above_power, asked)),
+            refused_level=_first_known(map(_refused_level, asked)),
+            warned_level=_first_known(map(_warned_level, asked)),
         )
     return states
 
@@ -736,6 +797,17 @@ def plants_forecast_reasons(
     states = _readiness_states(plants, now=now, target_date=target_date)
     return {
         plant.pk: forecast_reasons_for_state(states[plant.pk]) if plant.pk in states else ()
+        for plant in plants
+    }
+
+
+def plants_notices(
+    plants: Sequence[Plant], *, now: datetime
+) -> dict[int, tuple[ForecastReason, ...]]:
+    """Why a plant has no forecast, or what to check although it has one."""
+    states = _readiness_states(plants, now=now, target_date=None)
+    return {
+        plant.pk: _notices_for_state(states[plant.pk]) if plant.pk in states else ()
         for plant in plants
     }
 
@@ -782,3 +854,32 @@ def forecast_wait_reasons(
     if plant.region.status not in (RegionStatus.APPROVED, RegionStatus.PENDING):
         return ()
     return plant_forecast_reasons(plant, now=now, target_date=target_date)
+
+
+# Of a mean above the limit at least one level is above it too.
+_A_LEVEL_IS_HIGH = JsonPathExists(
+    F("diagnostics"), Value(f"$.method.levels.* ? (@ > {WARNED_LEVEL})")
+)
+
+
+def above_power_by_region(now: datetime) -> dict[int, ForecastReason]:
+    """The approved plants whose production is higher than their details allow, with a forecast or
+    without."""
+    # No check of a day still ahead is older.
+    since = now - _CHECKED_AHEAD - timedelta(days=1)
+    checks = _live_paid(now).filter(
+        plant_id=OuterRef("pk"), reference_at__gte=since, target_date__gte=now.date()
+    )
+    corrected = MethodIssueVersion.objects.filter(_A_LEVEL_IS_HIGH, issue_id=OuterRef("pk"))
+    suspected = Plant.objects.active().filter(
+        Exists(checks.filter(Q(_A_LEVEL_IS_HIGH) | Q(Exists(corrected)))),
+        region__status=RegionStatus.APPROVED,
+    )
+    plants = list(with_readiness(suspected, now))
+    notices = plants_notices(plants, now=now)
+    return {
+        plant.region_id: reason
+        for plant in plants
+        for reason in notices[plant.pk]
+        if reason.code == ForecastWaitCode.PRODUCTION_ABOVE_POWER
+    }

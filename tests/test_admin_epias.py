@@ -70,8 +70,8 @@ from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import check_proposal, publish
 from tests.support.meter_periods import attach, release
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
-from tests.support.method_email import issue
-from tests.support.method_issues import enroll
+from tests.support.method_email import METHOD, issue
+from tests.support.method_issues import enroll, present_version
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import import_file
 from tests.support.sites import submit_site
@@ -902,6 +902,7 @@ def test_a_registration_in_review_names_the_silent_workspace_that_runs_its_code(
     assert reverse("admin:workspace_tenant", args=(silent_system.tenant.pk,)) in page
     controls = _production_controls(page)
 
+    present_version(monkeypatch, METHOD)
     facts = enroll(silent_system, silent, monkeypatch, with_feed=False)
     first = NOW.date() + timedelta(days=1)
     issue(facts, first, NOW, 5)

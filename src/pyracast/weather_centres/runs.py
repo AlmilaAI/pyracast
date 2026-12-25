@@ -9,6 +9,8 @@ DAY = timedelta(days=1)
 # A run is in time for a day when it lay at the source at the last look of the morning before.
 LAST_LOOK_UTC = time(5, 50)
 LAST_LOOK_BEFORE_DAY = DAY - timedelta(hours=LAST_LOOK_UTC.hour, minutes=LAST_LOOK_UTC.minute)
+# Later a run no longer helps the plan of the day ahead, which is handed in until 15:30 in Istanbul.
+LAST_USE_FOR_THE_BID_UTC = time(11, 40)
 
 
 class Source(IntEnum):
@@ -34,7 +36,7 @@ ROADS = {
     Source.MET_OFFICE: (Road.AWS, Road.AZURE),
     Source.CLOUD_LAYERS: (Road.AWS,),
     Source.ICON: (Road.DWD,),
-    Source.WEATHERNEXT: (Road.PAID,),
+    Source.WEATHERNEXT: (Road.PAID, Road.GOOGLE),
 }
 
 
@@ -103,3 +105,15 @@ def icon_run(day: date) -> Run:
 def weathernext_runs(day: date) -> tuple[Run, Run]:
     """The run that comes at dawn, and the one of the evening before."""
     return _run(Source.WEATHERNEXT, day, 30), _run(Source.WEATHERNEXT, day, 36)
+
+
+def bid_run(day: date) -> Run:
+    """WeatherNext's run that comes after the morning's forecast and before the day-ahead bid."""
+    return _run(Source.WEATHERNEXT, day, 24)
+
+
+def last_use(run: Run) -> datetime:
+    """Until when a run is asked for that its source does not keep."""
+    if run == bid_run(run.day):
+        return datetime.combine(run.day - DAY, LAST_USE_FOR_THE_BID_UTC, UTC)
+    return last_look(run.day)

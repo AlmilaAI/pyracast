@@ -39,11 +39,13 @@ from pyracast.plants.models import (
     METHOD_SERIES,
     ForecastSeries,
     MethodIssue,
+    MethodIssueOrigin,
     MethodIssueVersion,
     Plant,
     PlantConfiguration,
 )
 from pyracast.plants.numerics import PowerInterval
+from pyracast.regions.customer_order import told_a_forecast
 from pyracast.solar import daylight_window
 from pyracast.stored_data import DamagedStoredDataError, decoding, finite_numbers, log_fault
 
@@ -133,7 +135,8 @@ def provisional_record_days(
 
 
 def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
-    """Whether a live forecast, as last updated, rests on enough of the plant's own production."""
+    """Whether a live forecast, as last updated, rests on enough of the plant's own production,
+    or one was already emailed: a past day's forecast can be renewed, its email cannot."""
     updated = (
         MethodIssueVersion.objects.filter(
             plant_id=plant_id, issue_id=OuterRef("pk"), committed_at__lte=known_by
@@ -150,6 +153,7 @@ def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
             shown_diagnostics__method__record_days__lt=SETTLED_RECORD_DAYS,
         )
         .exists()
+        or told_a_forecast(known_by).filter(plant=plant_id).exists()
     )
 
 
@@ -344,8 +348,10 @@ def method_outlook(
         extra_flags.append("archived_forecast")
     if issue.configuration_id != plant.current_configuration_id:
         extra_flags.append("previous_configuration")
-    if as_issued:
-        stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
+    if as_issued or issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+        stored, public_issue, scenario = past_method_issue(
+            issue, resolution_minutes, include_frozen_scenario=as_issued
+        )
         result = deepcopy(stored)
         result["quality_flags"].extend(extra_flags)
     else:

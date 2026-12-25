@@ -70,8 +70,15 @@ class ComparedPlant:
 
         return self.read.retrospective(_offset(day), time(8), edit_hourly_result=edit)
 
-    def issue(self, day: date, energy: Mapping[int, int], *, clock: time = time(8)) -> None:
-        start, _ = local_day_bounds(day - timedelta(days=1), "Europe/Istanbul")
+    def issue(
+        self,
+        day: date,
+        energy: Mapping[int, int],
+        *,
+        clock: time = time(8),
+        days_before: int = 1,
+    ) -> None:
+        start, _ = local_day_bounds(day - timedelta(days=days_before), "Europe/Istanbul")
         at = start + timedelta(hours=clock.hour, minutes=clock.minute)
         self.read.issue(
             _offset(day),

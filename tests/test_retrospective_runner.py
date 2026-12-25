@@ -38,6 +38,7 @@ from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import due_units, start_retrospective
+from pyracast.method_forecasts.retrospective_freshness import SlotAssessment
 from pyracast.method_forecasts.retrospective_throttle import live_priority, live_work_open
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.orchestration import dispatcher
@@ -420,12 +421,11 @@ def test_only_a_held_past_day_lease_prevents_another_unit_from_being_sent(
     [
         ("08:29:59", True),
         ("08:30:00", False),
-        ("09:10:00", False),
-        ("09:10:01", True),
-        ("09:25:00", True),
+        ("09:59:59", False),
+        ("10:00:00", True),
     ],
 )
-def test_the_phase_skips_the_inclusive_morning_window(
+def test_past_days_rest_from_half_past_eight_until_ten(
     monkeypatch: pytest.MonkeyPatch,
     site: tuple[System, Plant, PlantMethodFacts],
     clock: str,
@@ -477,15 +477,15 @@ def test_a_past_day_claim_yields_when_the_morning_starts_during_its_identity_che
     assert publish_background(MagicMock()) == 1
     check_at = local_clock("2026-12-02T08:29:59")
     monkeypatch.setattr(timezone, "now", lambda: check_at)
-    check_key = retrospective_runtime._key_held
+    read_day = retrospective_runtime._present
 
-    def slow_key_check(unit: RetrospectiveUnit) -> bool:
+    def slow_reading(unit: RetrospectiveUnit) -> SlotAssessment:
         nonlocal check_at
-        result = check_key(unit)
+        result = read_day(unit)
         check_at += timedelta(seconds=1)
         return result
 
-    monkeypatch.setattr(retrospective_runtime, "_key_held", slow_key_check)
+    monkeypatch.setattr(retrospective_runtime, "_present", slow_reading)
     assert retrospective_runtime._claim(unit_scope(system, unit, plant)) is None
     unit.refresh_from_db()
     assert (unit.status, unit.attempts, unit.dispatched_at, unit.lease_token) == (
