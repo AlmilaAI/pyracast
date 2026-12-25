@@ -79,6 +79,8 @@ function Shown({
                       energy: format.summaryQuantity(total.energy, units),
                       strong: (chunks: ReactNode) => <strong>{chunks}</strong>,
                   })}
+            {forecast.provisional_record_days != null &&
+                ` · ${t("tomorrowProvisional")}`}
             <MadeAt forecast={forecast} retrying={retrying} />
         </>
     );

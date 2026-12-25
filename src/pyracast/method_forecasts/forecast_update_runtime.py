@@ -1,6 +1,6 @@
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -522,46 +522,56 @@ def _record_transient_failure(
     log_failure(logger, "forecast_update_failed", error, plant_id=plant.pk, state_id=state_id)
 
 
-def _days_by_version(call_issues: list[MethodIssue]) -> dict[str, tuple[date, ...]]:
+def _days_by_version(
+    call_issues: list[MethodIssue], versions: Mapping[int, str]
+) -> dict[str, tuple[date, ...]]:
     days: dict[str, set[date]] = {}
     for row in call_issues:
-        days.setdefault(row.version, set()).add(row.target_date)
+        days.setdefault(versions[row.pk], set()).add(row.target_date)
     return {version: tuple(sorted(days[version])) for version in sorted(days)}
 
 
-@dataclass(frozen=True, slots=True)
-class _ByVersion:
-    version: str
-    days: dict[date, ComputedDay]
+type _Answers = dict[date, tuple[str, ComputedDay]]
 
 
-def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> _ByVersion:
-    """Where the changed record leaves what the version learnt, or only a later release knows the
-    version, the one of a long record answers: a stale day would hide the outage."""
+def _answers(version: str, days: tuple[date, ...], prepared: Prepared) -> _Answers:
+    return {day.day: (version, day) for day in issue.compute_version(version, prepared, days)}
+
+
+def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> _Answers:
+    """Where the changed record leaves what the version learnt, its runs of the weather centres
+    can no longer be read, or only a later release knows the version, the one of the day's record
+    answers: a stale day would hide the outage."""
     asked = tuple(day for day in days if day in prepared.inputs.target_days)
     try:
-        computed = issue.compute_version(version, prepared, asked)
-    except (WithheldError, issue.UnknownVersionError) as reason:
+        return _answers(version, asked, prepared)
+    except (WithheldError, issue.UnknownVersionError, DamagedStoredDataError) as reason:
         logger.warning("forecast_update_withheld version=%s reason=%s", version, reason)
-        version = issue.LONG_RECORD_VERSION
-        computed = issue.compute_version(version, prepared, asked)
-    return _ByVersion(version, {day.day: day for day in computed})
+    by_record = issue.versions_by_record(prepared)
+    answers: _Answers = {}
+    for day in asked:
+        answers |= _answers(by_record[day], (day,), prepared)
+    return answers
 
 
 def _computed_days(
     call_issues: list[MethodIssue], prepared: Prepared
 ) -> dict[int, tuple[str, DayForecast]]:
     """The day of each issue, by the version it was issued with where that answers."""
+    versions = {
+        row.pk: issue.version_on_record(row.version, row.target_date, prepared)
+        for row in call_issues
+    }
     by_version = {
         version: _by_version(version, days, prepared)
-        for version, days in _days_by_version(call_issues).items()
+        for version, days in _days_by_version(call_issues, versions).items()
     }
     computed = {}
     for row in call_issues:
-        answer = by_version[row.version]
-        day = answer.days.get(row.target_date)
-        if day is None:
+        answer = by_version[versions[row.pk]].get(row.target_date)
+        if answer is None:
             raise _PermanentRefusalError(ForecastUpdateRefusalReason.METHOD_ERROR, "missing_day")
+        version, day = answer
         if day.status != "issued":
             raise _PermanentRefusalError(
                 ForecastUpdateRefusalReason.INSUFFICIENT_HISTORY
@@ -569,7 +579,7 @@ def _computed_days(
                 else ForecastUpdateRefusalReason.METHOD_ERROR,
                 day.status,
             )
-        computed[row.pk] = answer.version, day
+        computed[row.pk] = version, day
     return computed
 
 
@@ -606,19 +616,22 @@ class _Recalculated:
     values: dict[str, object]
 
 
-def _weather_inputs_match(row: MethodIssue, prepared: Prepared) -> bool:
-    # How a version unknown here records the centres' runs is unknown too, and the version that
-    # answers for it reads none.
-    return recorded_weather_inputs_match(row, prepared) and (
-        row.version not in issue.VERSIONS or recorded_centre_runs_match(row, prepared)
-    )
+def _centre_runs_match(row: MethodIssue, prepared: Prepared) -> bool:
+    """How a version unknown here records the runs is unknown too. The version that answers for
+    it, or where the runs cannot be read, reads none."""
+    if row.version not in issue.VERSIONS:
+        return True
+    try:
+        return recorded_centre_runs_match(row, prepared)
+    except DamagedStoredDataError:
+        return True
 
 
 def _still_valid(
     row: MethodIssue, due: DueCall, zone: str
 ) -> MethodIssue | MethodIssueVersion | None:
-    """The stored figures of a day that only a later release can compute, while the plant has the
-    power they were made for: another version's figures would differ without any cause."""
+    """The stored figures that only a later release can compute, while the plant has the power they
+    were made for: another version's figures would differ without any cause."""
     if row.version in issue.VERSIONS:
         return None
     basis = cast(PlantConfiguration, row.configuration).measurement_basis
@@ -629,7 +642,11 @@ def _still_valid(
 
     now = power(due.capacity, list(due.incident_revision_ids))
     updated = row.versions.order_by("-version_number").first()
-    if updated is not None and power(updated.capacity, updated.incident_revision_ids) == now:
+    if (
+        updated is not None
+        and updated.payloads["60"]["model_version"] not in issue.VERSIONS
+        and power(updated.capacity, updated.incident_revision_ids) == now
+    ):
         return updated
     if power(row.capacity, row.inputs["incident_revision_ids"]) == now:
         return row
@@ -664,7 +681,7 @@ def _recalculate(
         ) from exc
 
     for row in group:
-        if not _weather_inputs_match(row, prepared):
+        if not (recorded_weather_inputs_match(row, prepared) and _centre_runs_match(row, prepared)):
             raise _PermanentRefusalError(
                 ForecastUpdateRefusalReason.INPUTS_MISMATCHED, "weather_inputs_changed"
             )
