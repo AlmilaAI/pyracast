@@ -1558,6 +1558,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
     await expect(page.getByText("450")).toHaveCount(0);
 
     // Release with fresh 800 kW precision
+    await expect.poll(() => perfCall).toBe(2);
     releaseRefresh();
     await expect(page.getByText("456").first()).toBeVisible();
     await expect(page.getByText("452").first()).toBeVisible();
@@ -1573,6 +1574,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
     };
     await pollSites();
     await expect(page.getByText("Loading…")).toBeVisible();
+    await expect.poll(() => perfCall).toBe(3);
     releaseRefresh();
     await expect(page.getByText("Comparison failed.")).toBeVisible();
     await expect(page.getByText("456")).toHaveCount(0);
