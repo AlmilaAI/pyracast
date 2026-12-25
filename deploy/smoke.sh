@@ -275,6 +275,24 @@ too_large() {
 [[ $(too_large 2621441 /admin/login/) == 413 ]]
 [[ $(too_large 1048577 /health/ready/) == 413 ]]
 [[ $(too_large 1048577 /) == 413 ]]
+# Concurrent bodies spill to /tmp under the memory target, leaving the gateway running.
+gateway_id=$("${compose[@]}" ps --quiet gateway)
+head -c 2621440 /dev/zero > "$temporary/body"
+burst_pids=()
+for ((i = 0; i < 32; i++)); do
+  "${tls_curl[@]}" --max-time 30 --data-binary "@$temporary/body" --output /dev/null \
+    https://localhost:18443/api/session/ &
+  burst_pids+=($!)
+  "${tls_curl[@]}" --max-time 30 --data-binary "@$temporary/body" --output /dev/null \
+    https://localhost:18443/admin/login/ &
+  burst_pids+=($!)
+done
+for pid in "${burst_pids[@]}"; do wait "$pid" || true; done
+rm -f "$temporary/body"
+[[ $("${compose[@]}" ps --quiet gateway) == "$gateway_id" ]]
+[[ $(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}' "$gateway_id") == 'true false 0' ]]
+"${secure_curl[@]}" https://localhost:18443/app/ >/dev/null
+ready
 [[ $("${secure_curl[@]}" -H 'X-Real-IP: invalid' -H 'X-Forwarded-Proto: http' \
   -H 'X-Forwarded-For: invalid' -H 'Forwarded: for=invalid' https://localhost:18443/health/ready/) == ok ]]
 [[ $("${secure_curl[@]}" -H 'X_Real_IP: invalid' -H 'X_Forwarded_Proto: http' \

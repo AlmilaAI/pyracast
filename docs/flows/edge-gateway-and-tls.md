@@ -6,6 +6,8 @@ and `/health/` to Django, the rest to Next.js (`deploy/routes.yml`, `src/pyracas
 - A new top-level Django prefix needs a gateway router; a test fails until it has one.
 - The applications never answer 502 or 413, so the gateway turns them into the maintenance notice and the
   coded too-large answer.
+- Request bodies above 64 KiB are buffered on `/tmp` (a 32 MiB `tmpfs`) rather than in memory, and the Go
+  runtime targets `GOMEMLIMIT=64MiB` within the gateway's 128 MiB limit.
 - Django takes scheme and client address only from the gateway address in `PYRACAST_TRUSTED_PROXY_CIDRS`,
   strips forwarding headers from any other peer and refuses unverifiable ones; the Compose address pool leaves
   that address out.
