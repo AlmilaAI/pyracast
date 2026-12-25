@@ -315,6 +315,27 @@ def test_fewer_panels_than_the_version_learnt_update_tomorrow_with_the_one_befor
         assert 0 < sum(step["power_mw"] for step in steps) < sum(_powers(row))
 
 
+def test_fewer_panels_update_a_day_of_a_later_release_with_the_version_of_a_long_record(
+    owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    run_morning_schedule(plant, monkeypatch)
+    row = _tomorrow(plant)
+    row.version = "open-blend-v99"
+    row.inputs["centre_runs"] = {"kept": "as only the later release reads it"}
+    (held,) = capacity_rows(row.capacity)
+    fewer = enrol_capacity(plant, owner, REFERENCE + HOUR, (replace(held, dc_capacity_mw=80.0),))
+
+    again = _updated([row], fewer)[row.pk]
+
+    assert "version=open-blend-v99 reason=unknown_version:open-blend-v99" in caplog.text
+    payloads, steps = again.values["payloads"], again.values["steps"]
+    assert isinstance(payloads, dict)
+    assert payloads["60"]["model_version"] == SHARED
+    assert isinstance(steps, list)
+    assert 0 < sum(step["power_mw"] for step in steps) < sum(_powers(row))
+
+
 @pytest.mark.parametrize(
     ("held", "sources"),
     [

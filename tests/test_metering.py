@@ -17,7 +17,6 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.background.clock import Clock
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasError, EpiasPlant, EpiasReading
-from pyracast.forecasts.models import RequestAttempt
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import LEASE_DURATION, pending_epias_ids
 from pyracast.metering.market_admission import finish_permit
@@ -154,7 +153,6 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
     }
     initial = EpiasCollectionJob.objects.order_by("-target_date").first()
     assert initial is not None
-    requests = RequestAttempt.objects.count()
     assert run_admitted_epias_job(initial.pk, fetch=day_data, now=NOW)
     assert not run_admitted_epias_job(initial.pk, fetch=day_data, now=NOW)
     next_day = NEXT_NIGHT
@@ -188,7 +186,6 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
     }
     archived = EpiasSnapshot.objects.filter(connection__plant=plant)
     assert archived.values("target_date").distinct().count() == 2
-    assert RequestAttempt.objects.count() == requests
     disconnect(plant, system.admin)
     assert not EpiasConnection.objects.get(plant=plant).enabled
     event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")

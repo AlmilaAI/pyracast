@@ -15,12 +15,12 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceRole,
 )
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
     NotificationSettings,
 )
+from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import MeasurementBasis, PlantEventAction
 from pyracast.plants.parameters import PlantParameters
@@ -521,7 +521,6 @@ def test_the_workspace_administrator_invitation_says_who_is_invited(
                 MeasurementBasis.NET_EXPORT.label: "Energy delivered to the grid",
                 MeasurementBasis.AC_GENERATION.label: "Inverter output",
                 AuditAction.REGION_TRASHED.label: "Plant moved to recycle bin",
-                AuditAction.COLLECTION_SCHEDULE_UPDATED.label: "Forecast update times changed",
                 AuditAction.REMINDER_SCHEDULE_UPDATED.label: "Forecast email updated",
                 NotificationDeliveryStatus.PENDING.label: "Preparing",
                 NotificationDeliveryStatus.FAILED.label: "Not sent",
@@ -547,7 +546,6 @@ def test_the_workspace_administrator_invitation_says_who_is_invited(
                 MeasurementBasis.NET_EXPORT.label: "Şebekeye verilen enerji",
                 MeasurementBasis.AC_GENERATION.label: "İnverter ç\u0131k\u0131ş\u0131ndaki üretim",
                 AuditAction.REGION_TRASHED.label: "Santral geri dönüşüm kutusuna taş\u0131nd\u0131",
-                AuditAction.COLLECTION_SCHEDULE_UPDATED.label: "Tahmin güncelleme saatleri değişti",
                 AuditAction.REMINDER_SCHEDULE_UPDATED.label: "Tahmin e-postas\u0131 güncellendi",
                 NotificationDeliveryStatus.PENDING.label: "Haz\u0131rlan\u0131yor",
                 NotificationDeliveryStatus.FAILED.label: "Gönderilmedi",

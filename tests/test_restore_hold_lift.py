@@ -17,7 +17,6 @@ from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind, WorkspaceRole
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.erasure import erase_account
-from pyracast.forecasts.models import DispatcherStatus, RestoreHold
 from pyracast.notifications import runtime
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -27,6 +26,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import configure_reminders
 from pyracast.orchestration import dispatcher, restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.models import DispatcherStatus, RestoreHold
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.concurrency import behind_open_transaction

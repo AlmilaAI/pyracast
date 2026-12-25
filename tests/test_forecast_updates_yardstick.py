@@ -21,7 +21,6 @@ from pyracast.forecast_method.contract import (
     MethodOutput,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS
-from pyracast.forecasts.models import RequestAttempt
 from pyracast.hosted_weather.models import (
     HostedRun,
     MorningOpportunity,
@@ -37,7 +36,6 @@ from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
-from pyracast.regions.models import Region
 from tests.support.forecast_replay import (
     FIRST,
     HOUR,
@@ -176,12 +174,11 @@ def _spend_ledger_snapshot() -> dict[str, object]:
         ),
         "hosted_runs": HostedRun.objects.count(),
         "opportunities": MorningOpportunity.objects.count(),
-        "request_attempts": RequestAttempt.objects.count(),
     }
 
 
 def _settle_steady_state_feeds(until: datetime) -> None:
-    """Mark enrolled feeds as caught up to `until` while keeping the provider account enabled."""
+    """Mark enrolled feeds as caught up to `until`."""
     WeatherFeed.objects.update(
         recent_entry_complete_at=LIVE_SLOT,
         entry_complete_at=LIVE_SLOT,
@@ -291,7 +288,6 @@ def _setup_plant(
     seed_weather: bool = False,
 ) -> tuple[ReplayPlant, list[httpx.Request]]:
     system, plant = neutral_plant(monkeypatch, label=label)
-    Region.objects.filter(pk=plant.region_id).update(approved_binding=None)
     plant.region.refresh_from_db()
     facts = enroll(system, plant, monkeypatch, rows=FACTS)
     configuration = plant.current_configuration

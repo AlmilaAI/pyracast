@@ -5,7 +5,6 @@ from django.conf import LazySettings
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.regions.models import Region
@@ -45,9 +44,6 @@ def seed_replay_mail_plant(
         )
     rp.issue_with(hourly_method(VERSION, rp.issued_calls))
     rp.morning(LIVE_SLOT)
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
     schedule = configure_reminders(
         WorkspaceMember(rp.system.member),
         rp.system.tenant.pk,

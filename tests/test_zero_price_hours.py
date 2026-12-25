@@ -18,7 +18,6 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident, withdraw_request
 from pyracast.change_requests.zero_price_hours import ZeroPriceHours, zero_price_hours
 from pyracast.errors import DomainError
-from pyracast.forecasts.models import RestoreHold
 from pyracast.mail.errors import NotSentError
 from pyracast.metering.models import MarketPrice
 from pyracast.notifications import jobs, outbox, zero_price_schedule
@@ -30,6 +29,7 @@ from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import asked_plants
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration.kinds import OUTBOUND_MAIL, REMINDER
+from pyracast.orchestration.models import RestoreHold
 from pyracast.plants.models import (
     LicenceKind,
     MethodIssue,

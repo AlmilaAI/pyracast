@@ -12,7 +12,6 @@ from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
-from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, RequestAttempt
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_unavailable_message
 from pyracast.notifications.models import NotificationDelivery
@@ -148,8 +147,6 @@ def test_report_uses_the_pinned_issue_and_outage_without_external_work(
     selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
     outage = incident(system, plant, SLOT - timedelta(hours=2), None)
-    sources = (RequestAttempt, CollectionJob, ForecastSnapshot)
-    counts = [model.objects.count() for model in sources]
 
     context = compose(delivery, SLOT).context
     tomorrow = cast(list[dict[str, Any]], context["days"])[1]
@@ -162,7 +159,6 @@ def test_report_uses_the_pinned_issue_and_outage_without_external_work(
     assert tomorrow["outage_status"] == "estimated"
     assert tomorrow["incident_revision_ids"] == [outage.revisions.get().pk]
     assert len(tomorrow["normal"]["intervals"]) == 24
-    assert [model.objects.count() for model in sources] == counts
 
 
 def test_report_holds_incidents_recorded_by_its_composition_moment(

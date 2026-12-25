@@ -9,7 +9,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueStatus, PublishedSeries
+from pyracast.plants.models import MethodIssue, MethodIssueStatus
 from pyracast.stored_data import DamagedStoredDataError
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
@@ -59,29 +59,10 @@ def assert_refused(read: SeriesReads, offset: int, forecast_id: int) -> None:
 
 
 @pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
-@pytest.mark.parametrize(
-    "series",
-    [None, ForecastSeries.OPEN_BLEND_V2, ForecastSeries.SOLCAST],
-    ids=["no-record", "method-record", "later-legacy-record"],
-)
 def test_forecast_choices_follow_issued_options_for_every_plant(
-    series_reads: SeriesReads, role: WorkspaceRole, series: ForecastSeries | None
+    series_reads: SeriesReads, role: WorkspaceRole
 ) -> None:
     read = series_reads
-    records = {
-        None: (),
-        ForecastSeries.OPEN_BLEND_V2: (ForecastSeries.OPEN_BLEND_V2,),
-        ForecastSeries.SOLCAST: (ForecastSeries.OPEN_BLEND_V2, ForecastSeries.SOLCAST),
-    }
-    for order, recorded in enumerate(records[series]):
-        PublishedSeries.objects.create(
-            plant=read.plant,
-            first_day=local_day(-1),
-            series=recorded,
-            actor=read.system.admin,
-            recorded_at=NOW - timedelta(seconds=2 - order),
-            reason="Record the forecast series",
-        )
     if role == WorkspaceRole.VIEWER:
         viewer = User.objects.create_user("viewer")
         Membership.objects.create(user=viewer, tenant=read.system.tenant, role=role)

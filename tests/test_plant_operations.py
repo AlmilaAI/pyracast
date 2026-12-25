@@ -196,7 +196,6 @@ def test_tenant_and_binding_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
             PlantParameters(production_start=plant_today(), name="X"),
             Values(1, 1),
         )
-    Region.objects.filter(pk=system.region.pk).update(approved_binding=None)
     with pytest.raises(ValidationError):
         create_plant(
             Member(system.member),

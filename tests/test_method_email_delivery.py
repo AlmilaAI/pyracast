@@ -4,7 +4,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.mail import EmailMessage, EmailMultiAlternatives
-from django.db import IntegrityError, connection, transaction
+from django.db import connection
 from django.db.models import ProtectedError
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
@@ -15,14 +15,13 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.overview import reminder_overview
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.models import ForecastSeries, Plant, PlantMethodFacts, PublishedSeries
+from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import System
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, prepare_without_wait
-from tests.support.provider_rows import saved_forecast, with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -30,23 +29,16 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_delivery_records_and_protects_its_tomorrow_issue(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, _, delivery, facts = method_email
+    _, _, delivery, facts = method_email
     issued = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 70, delay=timedelta(minutes=2))
     prepare_without_wait(delivery, SLOT)
     delivery.refresh_from_db()
     assert delivery.method_issue_id == issued.pk
-    assert delivery.snapshot_id is None
     assert delivery.prepared_message is not None
     assert (
         delivery.method_issue_id
         == delivery.prepared_message["report_context"]["days"][1]["issue_id"]
     )
-    snapshot = saved_forecast(with_provider_rows(system), SLOT - timedelta(hours=1))
-    with (
-        pytest.raises(IntegrityError, match="notificationdelivery_one_forecast_source_chk"),
-        transaction.atomic(),
-    ):
-        NotificationDelivery.objects.filter(pk=delivery.pk).update(snapshot=snapshot)
     with pytest.raises(ProtectedError):
         issued.delete()
 
@@ -66,10 +58,10 @@ def test_delivery_records_and_protects_its_tomorrow_issue(
     assert counts["unavailable_forecasts"] == counts["partial_forecasts"] == 0
 
 
-def test_retry_reuses_the_frozen_issue_after_a_series_change(
+def test_retry_reuses_the_frozen_issue(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, plant, delivery, facts = method_email
+    _, _, delivery, facts = method_email
     issued = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
 
     first: list[EmailMessage] = []
@@ -84,14 +76,6 @@ def test_retry_reuses_the_frozen_issue_after_a_series_change(
     assert delivery.status == "retry"
     assert delivery.method_issue_id == issued.pk
     frozen = delivery.prepared_message
-    PublishedSeries.objects.create(
-        plant=plant,
-        series=ForecastSeries.SOLCAST,
-        first_day=TOMORROW,
-        recorded_at=SLOT + timedelta(seconds=1),
-        actor=system.admin,
-        reason="Record the legacy series",
-    )
     with replying(lambda _message: None) as second:
         assert process_notification(delivery.pk, delivery.available_at)
     delivery.refresh_from_db()
@@ -120,7 +104,6 @@ def test_first_render_failure_sends_an_unavailable_notice_without_a_forecast_sou
     assert delivery.status == "sent"
     assert delivery.forecast_kind == "unavailable"
     assert delivery.method_issue_id is None
-    assert delivery.snapshot_id is None
     (notice,) = mail.outbox
     assert (
         "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "

@@ -36,7 +36,6 @@ def test_location_correction_requests_and_approves_in_one_step() -> None:
         system.region.revision + 1,
         RegionStatus.PENDING,
     )
-    assert region.approved_binding_id is None
     assert (correction.status, correction.requested_by, correction.reviewed_by) == (
         LocationChangeStatus.APPROVED,
         system.admin,

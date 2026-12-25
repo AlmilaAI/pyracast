@@ -29,7 +29,7 @@ from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.plants.measurements import select_measurements
-from pyracast.plants.models import CalibrationRun, PlantEvent, ProductionObservation
+from pyracast.plants.models import PlantEvent, ProductionObservation
 from tests.support.change_request_boundaries import (
     approve,
     incident_request,
@@ -82,7 +82,6 @@ def test_pending_rejected_and_withdrawn_changes_do_not_enter_calculation_inputs(
         assert not ProductionObservation.objects.exists()
         assert not PlantIncident.objects.exists()
         assert not IncidentRevision.objects.exists()
-        assert not CalibrationRun.objects.exists()
         assert PlantEvent.objects.count() == before_events
 
 

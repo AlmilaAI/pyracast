@@ -9,7 +9,6 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications import runtime
 from pyracast.notifications.jobs import process_notification
@@ -27,7 +26,6 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import enroll
 from tests.support.notification_report_data import report_delivery
 from tests.support.notifications import SLOT, configured, prepare_without_wait
-from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -225,25 +223,3 @@ def test_email_uses_the_saved_issue_when_the_morning_update_is_unavailable(
     assert selected.forecast_kind == "saved_complete"
     assert selected.prepared_message is not None
     assert "The forecast could not be updated." in selected.prepared_message["body"]
-
-
-@pytest.mark.parametrize("status", list(CollectionJobStatus))
-def test_provider_job_status_does_not_delay_the_email(
-    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    status: CollectionJobStatus,
-) -> None:
-    system, plant, selected, _ = method_email
-    finished_morning(plant)
-    send = selected.scheduled_for
-    CollectionJob.objects.create(
-        binding=with_provider_rows(system).binding,
-        scheduled_for=send,
-        available_at=send,
-        target_date=TOMORROW,
-        status=status,
-        lease_token=uuid4() if status == CollectionJobStatus.RUNNING else None,
-        lease_expires_at=send + timedelta(minutes=4)
-        if status == CollectionJobStatus.RUNNING
-        else None,
-    )
-    prepare_without_wait(selected, send + timedelta(minutes=1))

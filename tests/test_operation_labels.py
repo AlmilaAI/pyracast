@@ -6,13 +6,6 @@ from django.db.models import TextChoices
 from django.utils import timezone, translation
 
 from pyracast.accounts.models import UserLanguagePreference
-from pyracast.connections.models import BindingHealth
-from pyracast.forecasts.models import (
-    CollectionJobError,
-    CollectionJobStatus,
-    RequestOutcome,
-    RequestPurpose,
-)
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobError, EpiasJobStatus
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -31,15 +24,10 @@ from tests.support.metering import connected
 from tests.support.notifications import freeze
 
 VOCABULARIES: tuple[type[TextChoices], ...] = (
-    CollectionJobStatus,
-    CollectionJobError,
     EpiasJobStatus,
     EpiasJobError,
     NotificationDeliveryStatus,
     NotificationDeliveryError,
-    BindingHealth,
-    RequestPurpose,
-    RequestOutcome,
     MeasurementBasis,
     MountingType,
 )

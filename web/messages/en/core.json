@@ -465,7 +465,6 @@
         "PreparedMessageKind": {
             "current": "Forecast",
             "saved_complete": "Newer forecast data was not available.",
-            "saved_partial": "Data is missing for some hours.",
             "unavailable": "No forecast data."
         },
         "WorkspaceRole": {

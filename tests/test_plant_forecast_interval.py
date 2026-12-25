@@ -68,8 +68,8 @@ def test_migration_defaults_existing_plants_and_enforces_check_constraint(
     with connection.cursor() as cursor:
         cursor.execute(
             "INSERT INTO plants_plant "
-            "(region_id, name, parameters_revision, created_at, automatic_calibration_enabled) "
-            "VALUES (%s, %s, 1, NOW(), FALSE) RETURNING id, forecast_interval_minutes",
+            "(region_id, name, parameters_revision, created_at) "
+            "VALUES (%s, %s, 1, NOW()) RETURNING id, forecast_interval_minutes",
             [raw_system.region.pk, "Raw default plant"],
         )
         raw_row = cursor.fetchone()

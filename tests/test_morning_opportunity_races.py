@@ -10,7 +10,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -65,7 +64,6 @@ def test_forward_and_morning_share_the_claim_and_keep_the_original_charge(
         scenario = request.getfixturevalue("morning")
         plant_at_the_same_point(scenario)
         morning_version(scenario)
-        CollectionJob.objects.update(status="succeeded")
     recorded_access(monkeypatch, settings)
     WeatherHistorySettings.objects.get_or_create(pk=1)
     with transaction.atomic():
@@ -172,7 +170,6 @@ def test_forward_and_morning_share_the_claim_and_keep_the_original_charge(
 def test_a_purge_during_collection_and_the_last_purge_preserve_point_work(morning: Morning) -> None:
     neighbor = plant_at_the_same_point(morning)
     morning_version(morning)
-    CollectionJob.objects.update(status="succeeded")
     morning.now = REFERENCE + TICK
     schedule_morning_opportunities(morning.now)
     row = MorningOpportunity.objects.get()
