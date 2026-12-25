@@ -20,7 +20,7 @@ found is in [full-stops.md](full-stops.md).
   stations stood, so such a job is not `planned`.
 - On the morning after such a job, or after a full outage that was reported once it had begun, the mail and
   Outages ask whether it ran over: “Still out” or “Still stopped” reopens the record and lowers the forecast,
-  silence leaves it ended.
+  silence leaves it ended. Stations another record holds, or a plant that stood since, are not asked about.
 - Daily capacity in service loses the panels behind each distinct station out, by its recorded share of the
   inverter power (else equal shares), capped by the lowest panel total; every station out is
   refused. Capacity edits keep records within the row's stations and panels. Training per effect:
