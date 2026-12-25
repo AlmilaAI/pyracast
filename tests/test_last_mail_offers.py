@@ -423,8 +423,9 @@ def test_overview_and_our_own_mail_lead_to_the_plant(
     assert "Plants whose forecasts are off" in page
 
     EmailAddress.objects.create(user=operator, email=operator.email, primary=True, verified=True)
-    tell_what_waits(NOON)
-    deliver_mail(NOON)
+    morning = local("2026-12-24 10:00")
+    tell_what_waits(morning)
+    deliver_mail(morning)
     text = str(mail.outbox[-1].body)
     assert "Today is the last forecast email: stop, or give more time" in text
     assert "Örnek GES" in text
