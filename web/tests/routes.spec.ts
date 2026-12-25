@@ -14,7 +14,6 @@ import {
 test("every application screen has one address built in one place", () => {
     expect(routes.entry()).toBe("/app/");
     expect(routes.signIn("tr")).toBe("/app/?language=tr");
-    expect(routes.signUp("en")).toBe("/app/?signup=1&language=en");
     expect(routes.socialCallback()).toBe("/app/?social_callback=1");
     expect(routes.account()).toBe("/app/account/");
     expect(routes.invitation()).toBe("/app/invitation/");

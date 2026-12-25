@@ -28,7 +28,7 @@ const descriptions = {
         home: {
             title: "Solar generation forecasts",
             description:
-                "Plan your solar plants with generation forecasts, actual production, outages and forecast emails in one workspace.",
+                "Tomorrow's hourly production forecast for your solar plant, in your inbox at 09:00 every morning, with an Excel file.",
         },
         privacy: {
             title: "Privacy policy",
@@ -45,7 +45,7 @@ const descriptions = {
         home: {
             title: "Güneş enerjisi üretim tahmini",
             description:
-                "Güneş santrallerinizin üretim tahminlerini, gerçekleşen üretimini, kesintilerini ve tahmin e-postalarını tek çalışma alanında takip edin.",
+                "Güneş santralinizin yarınki saatlik üretim tahmini her sabah 09:00'da Excel dosyasıyla e-postanızda.",
         },
         privacy: {
             title: "Gizlilik politikası",
