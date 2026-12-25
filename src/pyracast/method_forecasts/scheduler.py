@@ -279,7 +279,11 @@ def regions_with_broken_version(now: datetime) -> tuple[int, ...]:
     fault is then the version's own and meets the next plant too."""
     forecasts = list(
         _newest_forecasts_ahead(now)
-        .filter(active_plant("plant__"))
+        .filter(
+            active_plant("plant__"),
+            plant__region__status=RegionStatus.APPROVED,
+            plant__region__tenant__is_internal=False,
+        )
         .values_list("plant__region_id", "version", "issued_at", f"diagnostics__{FAILED_VERSIONS}")
     )
     broken: set[int] = set()

@@ -7,6 +7,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.utils import timezone
 
+from pyracast.accounts.models import Tenant
 from pyracast.metering.models import (
     EpiasCollectionJob,
     LookupOutcome,
@@ -255,6 +256,32 @@ def test_a_version_that_fails_at_every_silent_plant_rings_before_the_mailed_one_
 
     _forecast(third, 3, failed=False)
     assert _version_alarms() == (0, 2, 0)
+
+
+def made_internal(plant: Plant) -> None:
+    Tenant.objects.filter(pk=plant.region.tenant_id).update(is_internal=True)
+
+
+def suspended(plant: Plant) -> None:
+    Region.objects.filter(pk=plant.region_id).update(status=RegionStatus.SUSPENDED)
+
+
+@pytest.mark.parametrize("set_apart", [made_internal, suspended])
+def test_a_plant_set_apart_neither_raises_nor_clears_the_alarm_of_a_broken_version(
+    monkeypatch: pytest.MonkeyPatch, set_apart: Callable[[Plant], None]
+) -> None:
+    first, second, failing, working = (
+        _forecast_plant(monkeypatch, f"silent-{n}") for n in range(4)
+    )
+    set_apart(failing.plant)
+    set_apart(working.plant)
+    _forecast(first, 0, failed=True)
+    _forecast(failing, 1, failed=True)
+    assert _version_alarms() == (0, 1, 0)
+
+    _forecast(second, 2, failed=True)
+    _forecast(working, 3, failed=False)
+    assert _version_alarms() == (0, 2, 2)
 
 
 def test_a_version_that_never_worked_rings_for_all_plants(

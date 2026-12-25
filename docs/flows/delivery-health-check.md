@@ -44,9 +44,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   day's end or the plant's removal.
 - `forecast_version_failed` stands while a plant's newest forecast of a day ahead names a version that failed
   before its own (`pyracast.plants.models.FAILED_VERSIONS`); a newer forecast without one or the day's end
-  clears it. A withheld day raises nothing. At a plant nobody outside sees it is counted under `silent`.
-  Once a version has failed at two plants, seen or not, since it last worked anywhere, the fault is its own and
-  meets the mailed plants next: `forecast_version_broken` alarms.
+  clears it. A withheld day raises nothing. `forecast_version_broken` alarms once a version has failed at two
+  ordinary plants, seen or not, since it last worked at one: the mailed plants are next.
 - Only a recorded resolution clears `meter_identity_contradictions`.
 - A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
   console link to `STEP_ACTIONS` in `src/pyracast/platform_admin/read_models.py`.
