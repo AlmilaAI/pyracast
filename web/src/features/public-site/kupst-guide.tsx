@@ -22,7 +22,10 @@ function Sources({ references }: { references: Reference[] }) {
         <p className={styles.sources}>
             {copy.sources}:{" "}
             {references.map((reference) => (
-                <RuleSource key={reference.article} rule={reference} />
+                <RuleSource
+                    key={`${reference.source.url}#${reference.article}`}
+                    rule={reference}
+                />
             ))}
         </p>
     );
@@ -69,6 +72,7 @@ export function KupstGuide({ day }: { day: string }) {
     const paragraphs = (values: string[]) =>
         values.map((value) => <p key={value}>{text(value)}</p>);
     const planUpdate = ruleOnOrAfter("plan.updateAfterIntradayGate", day);
+    const quarterHour = ruleOnOrAfter("balancing.quarterHour", day);
     const decision = (article: string): Reference => ({
         source: deviationDecision,
         article,
@@ -117,7 +121,7 @@ export function KupstGuide({ day }: { day: string }) {
                     ],
                 ),
                 section("oranlar", sections.rates, <RateTable day={day} />, [
-                    decision("madde 1/3 ve 2-5"),
+                    decision("madde 1/3 ve 2-5, LÜY 5/1 (ç), (d), (e)"),
                 ]),
                 section("hangi-plan", sections.plan, null, [
                     planUpdate,
@@ -125,7 +129,8 @@ export function KupstGuide({ day }: { day: string }) {
                 ]),
                 section("ne-degisiyor", sections.change, null, [
                     decision("geçici madde 1"),
-                    ruleOnOrAfter("balancing.quarterHour", day),
+                    ...(quarterHour.also ?? []),
+                    quarterHour,
                 ]),
             ]}
             closing={

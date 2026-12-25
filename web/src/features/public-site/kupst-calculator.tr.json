@@ -1,6 +1,6 @@
 {
     "intro": "Planınızı, üretiminizi ve piyasa fiyatlarını girin. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
-    "notAdvice": "Kesin tutar EPİAŞ'ın nihai uzlaştırma bildiriminde belli olur. Sözleşme hazırlarken ya da bir anlaşmazlık çıktığında doğrudan 14907 sayılı EPDK Kurul Kararına bakın.",
+    "notAdvice": "Kesin tutar EPİAŞ'ın nihai uzlaştırma bildiriminde belli olur. Sözleşme hazırlarken ya da bir anlaşmazlık çıktığında doğrudan Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararına bakın.",
     "form": "KÜPST hesaplama bilgileri",
     "kind": "Santral türü",
     "kinds": {
@@ -14,35 +14,35 @@
         },
         "unlicensedTransmission": {
             "name": "Lisanssız GES, iletimden bağlı",
-            "note": "Ürettiği elektriğin tamamını şebekeye vermeden tüketen tesisler kapsam dışındadır."
+            "note": "Üretim ve tüketimi aynı ölçüm noktasında, şebekeye hiç elektrik vermeyecek şekilde kurulan GES'ler (Lisanssız Elektrik Üretim Yönetmeliği madde 5/1 (ç)) ile aynı maddenin (d) ve (e) bentlerindeki tesisler muaftır."
         },
         "unlicensedDistribution": {
             "name": "Lisanssız GES, dağıtımdan bağlı",
             "note": "Tek santral için hesaplanmaz. Görevli tedarik şirketinin ya da toplayıcının portföyündeki dağıtımdan bağlı lisanssızların toplam plan ve üretimini girin."
         }
     },
-    "manyFaults": "O ay en az {rule:kupst.manyFaults} arıza kaydı var",
+    "manyFaults": "Piyasa sistemine birim bazında o ay en az {rule:kupst.manyFaults} arıza kaydı girildi",
     "day": "Tarih",
     "span": "Dönem",
     "oneHour": "Tek saat",
     "wholeDay": "Tüm gün",
     "fields": {
-        "planMwh": "Son plan (MWh)",
+        "planMwh": "Beklenen plan (MWh)",
         "netMwh": "Net üretim (MWh)",
         "producedMwh": "Üretim (MWh)",
         "dayAheadPrice": "PTF (TL/MWh)",
         "systemMarginalPrice": "SMF (TL/MWh)"
     },
-    "planHint": "Son plan, gün içi piyasası kapandıktan sonra güncellenen son KGÜP'tür. Yük alma talimatı (YAL) varsa ekleyin, yük atma talimatı (YAT) varsa çıkarın.",
+    "planHint": "Beklenen plan, güncel KGÜP'e yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Santraliniz katılıyorsa sekonder frekans (SRDM) ve sınırlı frekans hassasiyet modu (SFHM) miktarlarını da ekleyin.",
     "paste": "Saatlik veriler",
-    "pasteHint": "Excel'den dört sütun yapıştırın: son plan, üretim (lisanslıda net), PTF, SMF. Her satır bir saattir.",
+    "pasteHint": "Excel'den dört sütun yapıştırın: beklenen plan, üretim (lisanslı ve depolamalıda net), PTF, SMF. Her satır bir saattir.",
     "problems": {
         "missing": "Değer girin.",
         "notANumber": "Sayı girin.",
         "dotUnclear": "Nokta binlik mi ondalık mı belli değil. Binlik ayırıcı koymadan, ondalığı virgülle yazın.",
-        "negativePlan": "Plan sıfırdan küçük olamaz.",
+        "negativePlan": "Net çekiş planlanan (sıfırdan küçük) saatleri bu hesaplayıcı kapsamaz.",
         "negativeProduction": "Üretim sıfırdan küçük olamaz.",
-        "fourColumns": "Her satırda dört sütun olmalı: son plan, üretim, PTF, SMF.",
+        "fourColumns": "Her satırda dört sütun olmalı: beklenen plan, üretim (lisanslı ve depolamalıda net), PTF, SMF.",
         "tooManyRows": "Tek bir günün saatlik verilerini yapıştırın, en fazla yirmi dört satır girilebilir."
     },
     "noRule": "Hesaplayıcı {from:kupst.tolerance.licensed} – {before:balancing.quarterHour} arasındaki günleri kapsar. Seçtiğiniz tarih bu aralığın dışında.",
