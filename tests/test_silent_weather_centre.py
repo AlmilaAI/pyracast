@@ -8,9 +8,11 @@ from django.utils import timezone
 
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.reads import source_states
 from pyracast.weather_centres.runs import (
     Run,
     Source,
+    bid_run,
     cloud_run,
     ensemble_run,
     evening_run,
@@ -80,6 +82,16 @@ def test_runs_that_come_after_the_last_look_do_not_end_the_silence() -> None:
     late.update(published_at=F("read_at") + DAY)
 
     assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+
+
+def test_the_run_before_the_bid_ends_no_silence_and_is_no_late_run_of_the_morning() -> None:
+    keep(SITE, *(weathernext_runs(TOMORROW - back * DAY)[0] for back in range(4, 6)))
+    before = {state.source: state for state in source_states()}
+
+    keep(SITE, *(bid_run(TOMORROW - back * DAY) for back in range(6)))
+
+    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+    assert {state.source: state for state in source_states()} == before
 
 
 def test_a_source_that_never_brought_a_run_and_the_clouds_ring_nothing() -> None:

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { languages, type Language } from "@/i18n/language";
 
 export const siteOrigin = "https://pyracast.app";
+export const siteName = "Pyracast";
 export const contactEmail = "info@pyracast.app";
 export const publicPages = ["home", "privacy", "terms"] as const;
 export type PublicPage = (typeof publicPages)[number];
@@ -84,7 +85,7 @@ export function publicMetadata(language: Language, page: PublicPage): Metadata {
         openGraph: {
             title: `${title} | Pyracast`,
             description,
-            siteName: "Pyracast",
+            siteName,
             url: canonical,
             type: "website",
             locale: language === "tr" ? "tr_TR" : "en_US",

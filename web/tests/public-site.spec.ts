@@ -115,11 +115,28 @@ for (const entry of pages) {
                 const schema = await page
                     .locator('script[type="application/ld+json"]')
                     .textContent();
-                expect(JSON.parse(schema!)).toMatchObject({
-                    "@type": "WebSite",
-                    name: "Pyracast",
-                    url: "https://pyracast.app/",
-                    inLanguage: ["en", "tr"],
+                expect(JSON.parse(schema!)).toEqual({
+                    "@context": "https://schema.org",
+                    "@graph": [
+                        {
+                            "@type": "WebSite",
+                            "@id": "https://pyracast.app/#website",
+                            name: "Pyracast",
+                            url: "https://pyracast.app/",
+                            inLanguage: ["en", "tr"],
+                            publisher: {
+                                "@id": "https://pyracast.app/#organization",
+                            },
+                        },
+                        {
+                            "@type": "Organization",
+                            "@id": "https://pyracast.app/#organization",
+                            name: "Pyracast",
+                            url: "https://pyracast.app/",
+                            logo: "https://pyracast.app/app/icons/any-512.png",
+                            email: "info@pyracast.app",
+                        },
+                    ],
                 });
             }
             await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
@@ -314,9 +331,32 @@ test("search discovery contains only public canonical pages", async ({
     const sitemap = await request.get("/sitemap.xml");
     expect(sitemap.status()).toBe(200);
     const xml = await sitemap.text();
-    expect(
-        [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]).sort(),
-    ).toEqual(pages.map(({ path }) => `https://pyracast.app${path}`).sort());
+    const entries = [...xml.matchAll(/<url>([\s\S]*?)<\/url>/g)].map(
+        ([, block]) => ({
+            loc: /<loc>(.*?)<\/loc>/.exec(block!)?.[1],
+            lastmod: /<lastmod>(.*?)<\/lastmod>/.exec(block!)?.[1],
+        }),
+    );
+    expect(entries).toEqual([
+        { loc: "https://pyracast.app/", lastmod: undefined },
+        { loc: "https://pyracast.app/tr/", lastmod: undefined },
+        {
+            loc: "https://pyracast.app/privacy/",
+            lastmod: legalCopy("en", "privacy").updated,
+        },
+        {
+            loc: "https://pyracast.app/tr/privacy/",
+            lastmod: legalCopy("tr", "privacy").updated,
+        },
+        {
+            loc: "https://pyracast.app/terms/",
+            lastmod: legalCopy("en", "terms").updated,
+        },
+        {
+            loc: "https://pyracast.app/tr/terms/",
+            lastmod: legalCopy("tr", "terms").updated,
+        },
+    ]);
     expect(xml).toContain('hreflang="tr"');
     expect(xml).toContain('hreflang="en"');
     const robots = await request.get("/robots.txt");
