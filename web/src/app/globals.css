@@ -601,6 +601,11 @@ details + .toolbar {
     grid-column: 3;
     grid-row: 1;
 }
+.plant-row-tomorrow {
+    grid-column: 1 / 3;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
 .plant-row-problem {
     grid-column: 1 / 3;
     color: var(--amber-755);
@@ -2359,6 +2364,9 @@ details details {
 }
 .portfolio-toolbar .field:first-child {
     flex-grow: 2;
+}
+.portfolio-file {
+    margin-bottom: var(--space-3);
 }
 .portfolio-footer {
     display: flex;

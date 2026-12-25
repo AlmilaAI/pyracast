@@ -16,3 +16,8 @@ How screens read and write: `web/src/lib/api`, `web/src/lib/idempotency.ts`, `we
   guard. Every date, time and number a person reads comes from `web/src/lib/format`.
 - The forecast and the outages never wait for the plant's readings: what a screen tells from them is read
   apart, within a time limit, and `readings_unavailable` in the answer means not known, never absent.
+- The plant list reads tomorrow of each plant under the key of that plant's own page, one plant after the other:
+  the server has few threads and the rate limit counts per person. The list's own poll repeats only what failed,
+  is being updated or is minutes old (`web/src/lib/api/reads-in-turn.ts`).
+- The file of all plants leaves the sum empty in an hour where one plant has no figure: a sum without it would be
+  filed as the whole.
