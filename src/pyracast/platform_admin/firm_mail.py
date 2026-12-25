@@ -40,6 +40,7 @@ from pyracast.notifications.regular_plan import next_slot
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.failures import RETRY_MESSAGES, reading_after_a_save
+from pyracast.platform_admin.last_mail_day import trial_form
 from pyracast.regions.customer_order import mailed_regions
 from pyracast.regions.models import (
     AuditAction,
@@ -117,6 +118,12 @@ class PlantMail:
         if self.schedule.enabled:
             return self._on()
         return _("Off, saved by the company") if self.saved_by_firm else _("Off, saved by us")
+
+    @property
+    def summary(self) -> str:
+        if self.state == ReminderState.FORECASTS_OFF:
+            return self.obstacle
+        return f"{self.situation}. {self.obstacle}" if self.obstacle else self.situation
 
     def _on(self) -> str:
         if self.state in HELD_BACK:
@@ -326,7 +333,7 @@ def _report(
             answer = _next_email(row, press.people, now), _recipients(row, members)
             on.setdefault(answer, []).append(name)
         elif row is not None and region_id not in refused:
-            messages.warning(request, f"{name}: {row.situation}. {row.obstacle}".rstrip())
+            messages.warning(request, f"{name}: {row.summary.removesuffix('.')}.")
         else:
             reason = refused.get(region_id) or _("The plant is in the trash.")
             messages.error(
@@ -421,6 +428,7 @@ def forecast_emails(
             "plants": [(row, row.shown_at in ticked, _recipients(row, members)) for row in rows],
             "people": [(person, person.address in chosen) for person in people],
             "member_set": member_set,
+            "trial_day": trial_form(timezone.localdate())["day"],
             "mailed_today": today,
             "mailed_with_proposed": with_proposed,
             "errors": errors,

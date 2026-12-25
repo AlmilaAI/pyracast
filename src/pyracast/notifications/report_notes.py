@@ -1,20 +1,23 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext, pgettext
 
+from pyracast.errors import CONTACT_EMAIL
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.notifications.formats import (
     assumed_day,
     day_text,
     moment_text,
+    nearby_day,
     panel_power_number,
     recorded_day,
     update_moment_text,
 )
 from pyracast.notifications.models import ForecastMailUpdateStatus
 from pyracast.notifications.presentation import ForecastReport, ReportDay, figure
+from pyracast.outreach.last_mail import LastMailLine, LastMailState
 from pyracast.plants.display_units import DisplayUnits
 
 NBSP = "\u00a0"
@@ -31,6 +34,26 @@ def panels_text(panels_mwp: float, units: DisplayUnits) -> str:
 
 def since_day_text(day: date) -> str:
     return assumed_day(day).replace(" ", NBSP)
+
+
+def last_mail_text(line: LastMailLine, *, in_last_mail: bool) -> str:
+    if line.state == LastMailState.GOES_ON:
+        return _("The forecast emails will keep coming after %(day)s.") % {
+            "day": nearby_day(line.day)
+        }
+    if in_last_mail:
+        return _(
+            "This is the last forecast email; it covers %(next_day)s. From then on you need a "
+            "forecast of your own. Questions: %(contact)s"
+        ) % {"next_day": nearby_day(line.day + timedelta(days=1)), "contact": CONTACT_EMAIL}
+    return _(
+        "The last forecast email comes on %(day)s and covers %(next_day)s. From then on you need a "
+        "forecast of your own. Questions: %(contact)s"
+    ) % {
+        "day": nearby_day(line.day),
+        "next_day": nearby_day(line.day + timedelta(days=1)),
+        "contact": CONTACT_EMAIL,
+    }
 
 
 def assumed_state_line(state: AssumedState, report: ForecastReport) -> str:

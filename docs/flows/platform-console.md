@@ -23,25 +23,22 @@ review plants and workspaces, change settings and read records.
 ## Records and pages
 - Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (forecast
   issues show metadata and weather runs, never forecast or meter values); accounts, addresses, second
-  factors, sessions and the former weather provider's rows stay excluded.
-- Plant-location lists need trash filters to hide trashed rows.
+  factors and sessions stay excluded.
 - Times are Türkiye time; weather grid, runs and account stay in labelled UTC.
 - Overview, plant list and Operations open without provider or mail calls, counting from the
   [health report](delivery-health-check.md): action first, then delays, waiting work and reviews.
-  Operations lists production imports without file names or contents.
 - Plant lists lead with mailed plants, then those a customer can open, then the rest
   (`src/pyracast/regions/customer_order.py`).
-- Overview names a mailed plant's old production file, without alarm.
-- Overview begins with [what waits for us](company-offers.md) and the plants we send a forecast without
-  an accepted offer.
+- Overview begins with [what waits for us](company-offers.md), the plants we send a forecast without
+  an accepted offer and those whose forecasts are off.
 - A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight and on at once; an
-  accepted offer covering later days refuses the end. A plant that reaches only ourselves offers no button.
+  accepted offer covering later days refuses the end. It leads to the page of its last forecast email
+  (`src/pyracast/platform_admin/last_mail_day.py`); the workspace's page gives several plants a trial.
 - Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their plant's comparison, sent only after each was opened,
   or one text naming no customer.
-- "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first, then the
-  others with the reason.
+- "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
@@ -55,7 +52,6 @@ review plants and workspaces, change settings and read records.
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
 - Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
   (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
-- Forms carry build-time values and refuse saves on concurrent change.
 - Approval and location review show initial calls and extra earlier weather at the requested point.
   Settings shows shared stops and retries [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings

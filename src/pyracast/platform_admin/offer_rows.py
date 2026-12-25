@@ -33,6 +33,8 @@ class State:
 def offer_state(offer: Offer, now: datetime) -> State:
     if offer.state in UNSETTLED and offer.last_day < istanbul_day(now):
         return State("not-configured", pgettext("offer", "Expired"))
+    if offer.ended_on is not None and offer.ended_on < istanbul_day(now):
+        return State("not-configured", pgettext("offer", "Ended"))
     return {
         OfferState.DRAFT: State("pending", _("Draft")),
         OfferState.OPEN: State("waiting", _("No answer recorded")),

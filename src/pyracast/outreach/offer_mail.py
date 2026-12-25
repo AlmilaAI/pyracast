@@ -50,7 +50,9 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
         valid_until=offer.valid_until,
         terms_version=terms_version,
         reads_plan=reads_plan(offer.plant, offer.starts_on),
+        # Not where the forecasts are off: the offer says that they end without a yes.
         mails_the_firm=offer.plant is not None
+        and offer.plant.region.delivery_ends_at is None
         and offer.plant.region_id in regions_mailing_their_firm([offer.plant.region_id]),
         replaces=replaced.number if replaced else "",
     )

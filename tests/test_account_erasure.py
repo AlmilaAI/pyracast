@@ -170,6 +170,8 @@ KEPT = {
     "incidents.OutageCandidate.reviewed_by": HISTORY,
     "notifications.ReminderSchedule.configured_by": HISTORY,
     "outreach.Contact.created_by": HISTORY,
+    "outreach.LastMailDay.set_by": HISTORY,
+    "outreach.LastMailDay.told_by": HISTORY,
     "outreach.OutreachMail.author": HISTORY,
     "outreach.OutreachMail.member": "a sent mail stays as the record its reader may ask for",
     "outreach.MailRefusal.recorded_by": HISTORY,

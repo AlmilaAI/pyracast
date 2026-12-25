@@ -30,6 +30,7 @@ from pyracast.platform_admin import (
     access,
     firm_mail,
     grid_review,
+    last_mail_day,
     layout_views,
     market_collection,
     outreach,
@@ -238,6 +239,11 @@ class PlatformAdminSite(admin.AdminSite):
             ("passkeys/", partial(passkeys.index, site=self), "workspace_passkeys"),
             (PLANT, partial(plant_review.plant, site=self), "workspace_plant"),
             (f"{PLANT}decision/", plant_review.decision, "workspace_decision"),
+            (
+                f"{PLANT}last-email/",
+                partial(last_mail_day.last_mail_day, site=self),
+                "workspace_plant_last_mail",
+            ),
             (f"{PLANT}details/", partial(plant_details_page, site=self), "workspace_plant_details"),
             (
                 f"{PLANT}capacity/<int:entry>/layout/",
@@ -290,6 +296,11 @@ class PlatformAdminSite(admin.AdminSite):
                 f"{WORKSPACE}forecast-emails/",
                 partial(firm_mail.forecast_emails, site=self),
                 "workspace_tenant_mail",
+            ),
+            (
+                f"{WORKSPACE}forecast-emails/trial/",
+                last_mail_day.trial_for_several,
+                "workspace_tenant_trial",
             ),
             (
                 f"{WORKSPACE}invitations/new/",

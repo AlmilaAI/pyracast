@@ -32,6 +32,14 @@ def forecasts_off_since(region: Region, moment: datetime) -> date | None:
     return region.delivery_ends_at.astimezone(ZoneInfo(region.timezone)).date()
 
 
+def last_delivered_day(region: Region) -> date | None:
+    """The last day with an email once a stop is pressed."""
+    if region.delivery_ends_at is None:
+        return None
+    ends_at = region.delivery_ends_at.astimezone(ZoneInfo(region.timezone))
+    return ends_at.date() - timedelta(days=1)
+
+
 def last_shown_day(region: Region, moment: datetime) -> date | None:
     """The last day whose forecast the firm may see; `None` for no limit. The first day without an
     email was in the last one, and every later day opens once it is over."""

@@ -1262,6 +1262,14 @@ class ForecastUpdateOutput(serializers.Serializer[dict[str, Any]]):
     showing_as_issued = serializers.BooleanField()
 
 
+class LastMailOutput(serializers.Serializer[dict[str, Any]]):
+    state = serializers.ChoiceField(
+        choices=("trial", "ends", "goes_on"),
+        help_text="`ends` once the firm was told, `goes_on` when the day it was told fell away.",
+    )
+    day = serializers.DateField()
+
+
 class PlantForecastOutput(SelectedForecastEnvelope):
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
@@ -1280,6 +1288,11 @@ class PlantForecastOutput(SelectedForecastEnvelope):
         allow_null=True,
         default=None,
         help_text="Set on a coming day that is not shown because the plant's forecasts are off.",
+    )
+    last_mail = LastMailOutput(
+        allow_null=True,
+        default=None,
+        help_text="The plant's last forecast email, where one is named.",
     )
     readings_unavailable = serializers.BooleanField(
         default=False,
