@@ -5,12 +5,13 @@ from datetime import datetime, timedelta
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import connection, transaction
-from django.db.models import Case, Expression, F, Q, QuerySet, Value, When
+from django.db.models import Case, Count, Expression, F, Q, QuerySet, Value, When
 from django.db.models.functions import Coalesce
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast import provider_retry
 from pyracast.accounts.account_mail import compose_account_mail
+from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.event_mail import role_change_to_tell
 from pyracast.accounts.fairness import advance_turn, band, select_fair_ids
 from pyracast.accounts.invitations import compose_invitation
@@ -22,6 +23,7 @@ from pyracast.accounts.models import (
     PLANT_NOTICE_MAIL,
     REQUESTED_MAIL,
     ROLE_MAIL,
+    WAITING_ACCOUNT_MAIL,
     InvitationDeliveryStatus,
     OutboundMail,
     OutboundMailError,
@@ -34,7 +36,7 @@ from pyracast.accounts.processes import lock_account
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, PUBLISH_BATCH
-from pyracast.background.lease import carries, claimable, expired, release, take
+from pyracast.background.lease import carries, expired, release, take
 from pyracast.background.retry_policy import MAIL
 from pyracast.encryption import secret_cipher
 from pyracast.mail.errors import (
@@ -47,7 +49,17 @@ from pyracast.mail.errors import (
 from pyracast.mail.send import send
 from pyracast.notifications.event_messages import compose_event_mail
 from pyracast.notifications.first_email import record_step_mail
-from pyracast.notifications.mail_queue import WORKSPACE_KINDS, ScopedMail, reminders, scoped_mail
+from pyracast.notifications.mail_queue import (
+    WAITING_OUTBOUND,
+    WORKSPACE_KINDS,
+    MailTier,
+    ScopedMail,
+    due_outbound,
+    mail_tier,
+    preceding_work_due,
+    protected_mail_due,
+    scoped_mail,
+)
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.outreach.waiting_mail import compose_waiting_tasks, last_told
 from pyracast.plants.approval import locked_plant_id
@@ -58,10 +70,14 @@ logger = logging.getLogger(__name__)
 LEASE_DURATION = ACTORS["send_outbound_mail"].lease
 REPUBLISH_AFTER = timedelta(minutes=1)
 ANONYMOUS_MAIL_PER_HOUR = 20
-# Two-key advisory lock ("PYOB", 1) that serializes the anonymous budget across workers.
+SIGNUP_CODE_PER_HOUR = 60
+SIGNUP_CODE_PER_DAY = 300
+# Two-key advisory locks ("PYOB", key) that serialize shared outbox budgets across workers.
 ANONYMOUS_BUDGET_LOCK = (0x50594F42, 1)
-WAITING = (OutboundMailStatus.PENDING, OutboundMailStatus.RETRY)
+SIGNUP_CODE_BUDGET_LOCK = (0x50594F42, 2)
+WAITING = WAITING_OUTBOUND
 UNDELIVERED = (OutboundMailStatus.FAILED, OutboundMailStatus.UNCERTAIN)
+_due = due_outbound
 
 
 @sensitive_variables()
@@ -69,29 +85,38 @@ def unseal_code(sealed: str) -> str:
     return secret_cipher(CODE_CONTEXT).decrypt(sealed.encode("ascii")).decode()
 
 
-def _due(now: datetime) -> Q:
-    return Q(status__in=WAITING, available_at__lte=now) | claimable(OutboundMailStatus.SENDING, now)
-
-
 def requested_mail(after: int) -> Q:
     """Mail a person asked for after a restore: written after the archive's last mail."""
     return Q(pk__gt=after, kind__in=REQUESTED_MAIL)
 
 
-def protected_mail_due(now: datetime) -> bool:
-    return scoped_mail().filter(_due(now), internal_mail=False).exists()
-
-
 def _prioritized(
-    rows: QuerySet[ScopedMail], limit: int, now: datetime, *, urgent_only: bool = False
+    rows: QuerySet[ScopedMail],
+    limit: int,
+    now: datetime,
+    *,
+    urgent_only: bool = False,
+    respect_forecasts: bool = True,
 ) -> list[int]:
-    personal = rows.exclude(kind__in=WORKSPACE_KINDS)
-    ids = list(personal.order_by("available_at", "pk").values_list("pk", flat=True)[:limit])
+    waiting = rows.filter(kind__in=WAITING_ACCOUNT_MAIL)
+    ids = list(waiting.order_by("available_at", "pk").values_list("pk", flat=True)[:limit])
+    if len(ids) >= limit or urgent_only:
+        return ids
+    if respect_forecasts and preceding_work_due(MailTier.PERSONAL_MAIL, now):
+        return ids
+    other_personal = rows.exclude(kind__in=WAITING_ACCOUNT_MAIL).exclude(kind__in=WORKSPACE_KINDS)
+    ids.extend(
+        other_personal.order_by("available_at", "pk").values_list("pk", flat=True)[
+            : limit - len(ids)
+        ]
+    )
     if len(ids) < limit:
         notices = rows.filter(kind__in=WORKSPACE_KINDS)
         internal = not notices.filter(internal_mail=False).exists()
         if internal and (
-            ids or urgent_only or protected_mail_due(now) or reminders(now, internal=False).exists()
+            ids
+            or (respect_forecasts and preceding_work_due(MailTier.INTERNAL_NOTICE, now))
+            or protected_mail_due(now)
         ):
             return ids
         ids.extend(
@@ -107,10 +132,17 @@ def _prioritized(
 
 
 def claim_and_send_one_urgent_mail(now: datetime, eligible: Q | None = None) -> bool:
-    rows = scoped_mail().filter(_due(now), eligible or Q())
-    if ids := _prioritized(rows, 1, now, urgent_only=True):
+    rows = scoped_mail().filter(_due(now), eligible or Q(kind__in=WAITING_ACCOUNT_MAIL))
+    ids = _prioritized(
+        rows,
+        1,
+        now,
+        urgent_only=eligible is None,
+        respect_forecasts=eligible is None,
+    )
+    if ids:
         # A failed or uncertain exchange also consumes this actor's whole transport budget.
-        return _attempt_send(ids[0], now) is not None
+        return _attempt_send(ids[0], now, respect_forecasts=eligible is None) is not None
     return False
 
 
@@ -141,7 +173,7 @@ def publish_due_mail(
             .filter(_due(now), eligible or Q())
             .filter(Q(published_at__isnull=True) | Q(published_at__lte=now - REPUBLISH_AFTER))
         )
-        ids = _prioritized(rows, limit, now)
+        ids = _prioritized(rows, limit, now, respect_forecasts=eligible is None)
         available = set(
             OutboundMail.objects.select_for_update(skip_locked=True)
             .filter(pk__in=ids)
@@ -244,7 +276,9 @@ def _recover(mail: OutboundMail, now: datetime) -> None:
         _retry_or_fail(mail, now, OutboundMailError.INTERRUPTED_CONNECTION, delay)
 
 
-def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None:
+def _claim(
+    mail_id: int, now: datetime, *, respect_forecasts: bool = False
+) -> tuple[OutboundMail, uuid.UUID] | None:
     with transaction.atomic():
         tenant = _lock_workspace(mail_id)
         mail = OutboundMail.objects.select_for_update(nowait=True).filter(pk=mail_id).first()
@@ -263,10 +297,9 @@ def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None
         if mail.kind in ROLE_MAIL and role_change_to_tell(mail) is None:
             _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.SUBJECT_UNAVAILABLE, now)
             return None
-        if (
-            tenant
-            and tenant.is_internal
-            and (protected_mail_due(now) or reminders(now, internal=False).exists())
+        tier = mail_tier(mail.kind, internal=bool(tenant and tenant.is_internal))
+        if (respect_forecasts or tier == MailTier.INTERNAL_NOTICE) and preceding_work_due(
+            tier, now
         ):
             return None
         token = take(mail, OutboundMailStatus.SENDING, now, LEASE_DURATION)
@@ -290,6 +323,23 @@ def _anonymous_budget_left(now: datetime) -> bool:
         kind__in=ANONYMOUS_MAIL, transmit_started_at__gt=now - timedelta(hours=1)
     ).count()
     return sent < ANONYMOUS_MAIL_PER_HOUR
+
+
+def _signup_code_budget_exhausted(now: datetime) -> str | None:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", SIGNUP_CODE_BUDGET_LOCK)
+    counts = OutboundMail.objects.filter(
+        kind=OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+        transmit_started_at__gt=now - timedelta(days=1),
+    ).aggregate(
+        hour=Count("pk", filter=Q(transmit_started_at__gt=now - timedelta(hours=1))),
+        day=Count("pk"),
+    )
+    if counts["day"] >= SIGNUP_CODE_PER_DAY:
+        return "daily"
+    if counts["hour"] >= SIGNUP_CODE_PER_HOUR:
+        return "hourly"
+    return None
 
 
 @sensitive_variables()
@@ -363,6 +413,17 @@ def _authorize(
         if mail.kind in ANONYMOUS_MAIL and not _anonymous_budget_left(now):
             _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.BUDGET_EXHAUSTED, now)
             return False
+        if (
+            mail.kind == OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP
+            and (budget_reason := _signup_code_budget_exhausted(now)) is not None
+        ):
+            record_security_event(
+                SecurityEvent.MAIL_BUDGET_REACHED,
+                scope="signup_code",
+                reason=budget_reason,
+            )
+            _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.BUDGET_EXHAUSTED, now)
+            return False
         composed = _compose(mail, now)
         if isinstance(composed, OutboundMailError):
             _finish(mail, OutboundMailStatus.SKIPPED, composed, now)
@@ -406,14 +467,18 @@ def _record(
         return outcome == OutboundMailStatus.SENT
 
 
-def send_outbound_mail(mail_id: int, now: datetime) -> bool:
-    return _attempt_send(mail_id, now) is True
+def send_outbound_mail(mail_id: int, now: datetime, *, respect_forecasts: bool = False) -> bool:
+    return _attempt_send(mail_id, now, respect_forecasts=respect_forecasts) is True
 
 
-def _attempt_send(mail_id: int, now: datetime) -> bool | None:
+def _attempt_send(mail_id: int, now: datetime, *, respect_forecasts: bool = False) -> bool | None:
     """None if unclaimed, otherwise whether delivery succeeded."""
     clock = Clock(now).now
-    claimed = claim_unless_contended("send_outbound_mail", mail_id, lambda: _claim(mail_id, now))
+    claimed = claim_unless_contended(
+        "send_outbound_mail",
+        mail_id,
+        lambda: _claim(mail_id, now, respect_forecasts=respect_forecasts),
+    )
     if claimed is None:
         return None
     mail, token = claimed

@@ -77,6 +77,7 @@ class SecurityEvent(StrEnum):
     CSRF_REFUSED = "csrf_refused"
     INVITATION_SENT = "invitation_sent"
     INVITATION_LIMITED = "invitation_limited"
+    MAIL_BUDGET_REACHED = "mail_budget_reached"
     INVITATION_REVOKED = "invitation_revoked"
     INVITATION_ACCEPTED = "invitation_accepted"
     INVITATION_DENIED = "invitation_denied"
@@ -199,6 +200,7 @@ SECURITY_EVENT_DETAILS: Mapping[SecurityEvent, frozenset[str]] = {
     SecurityEvent.CSRF_REFUSED: REFUSAL_DETAILS,
     SecurityEvent.INVITATION_SENT: WORKSPACE_DETAILS | {"subject"},
     SecurityEvent.INVITATION_LIMITED: frozenset({"tenant_id", "subject", "reason"}),
+    SecurityEvent.MAIL_BUDGET_REACHED: frozenset({"scope", "reason", "tenant_id"}),
     SecurityEvent.INVITATION_REVOKED: WORKSPACE_DETAILS,
     SecurityEvent.INVITATION_ACCEPTED: WORKSPACE_DETAILS,
     SecurityEvent.INVITATION_DENIED: WORKSPACE_DETAILS | {"reason"},

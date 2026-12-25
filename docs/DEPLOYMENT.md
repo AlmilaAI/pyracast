@@ -187,7 +187,7 @@ initialize a new data directory.
 
 ### Other alerts
 
-Every other alert's text says what to check. **Project access changed**: expected during a reviewed Terraform
+Every other alert's text says what to check. **Mail budgets** (`mail_budget_reached`): a shared hourly or daily ceiling for sign-up codes or unapproved-workspace invitations was reached; inspect `pyracast.security` for `scope`, `reason` and `tenant_id` (existing customers' forecasts and account codes keep leaving). **Project access changed**: expected during a reviewed Terraform
 apply; otherwise read the Admin Activity audit entry, undo the change and revoke the permission used.
 
 ## Restore a backup
