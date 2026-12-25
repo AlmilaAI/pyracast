@@ -266,12 +266,14 @@ def _layout_reasons(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
         limit = row.export_limit_mw
         inverter = row.inverter_capacity_mw
         if not net and (inverter is None or not isfinite(inverter) or inverter <= 0):
-            field = (
-                MissingPowerField.AGREEMENT_POWER
-                if state.preview and own_site
-                else MissingPowerField.INVERTER_CAPACITY
+            add(
+                ForecastReason(
+                    code.MISSING_INVERTER_CAPACITY,
+                    writer,
+                    day,
+                    MissingPowerField.INVERTER_CAPACITY,
+                )
             )
-            add(ForecastReason(code.MISSING_INVERTER_CAPACITY, writer, day, field))
         if net and limit is None:
             field = {
                 LicenceKind.LICENSED.value: MissingPowerField.LICENCE_POWER,

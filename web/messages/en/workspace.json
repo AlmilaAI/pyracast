@@ -145,6 +145,7 @@
             "market_code": "EIC code: production data comes with it"
         },
         "otherMountForecastNotice": "No forecast for this mounting yet. Pyracast will read your description.",
+        "unknownInverterNotice": "No forecasts until we know the inverter capacity; you can enter it before sending.",
         "zeroExportLimitForecastNotice": "No forecast yet when a device stops energy going to the grid.",
         "reviewFooter": "The first forecast needs at least 7 days of market meter readings; past days count too.",
         "inverterCapacityHint": "The forecast never exceeds it and falls with it in an outage. The AC total of all inverters, on the single-line diagram.",

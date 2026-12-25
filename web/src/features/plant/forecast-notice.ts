@@ -39,10 +39,9 @@ function gatheringText(
 
 export function unknownPowerText(
     onboarding: Translator,
-    reason: Pick<ForecastReason, "code" | "missing_field">,
+    { missing_field: field }: Pick<ForecastReason, "missing_field">,
     { locale, surface, canWrite }: Options,
 ) {
-    const field = reason.missing_field;
     const pending = surface === "pending" && canWrite;
     const lower = (s: string) => s.toLocaleLowerCase(locale);
     const limit = onboarding("exportLimitLabel");
@@ -54,10 +53,8 @@ export function unknownPowerText(
                       ? "licensedPowerQuestion"
                       : "unlicensedPowerQuestion",
               );
-    const namesLimit =
-        reason.code === "export_limit_not_known" && field !== "export_limit";
     return onboarding("unknownPowerNotice", {
-        field: `${locale === "tr" ? head : lower(head)}${namesLimit ? ` (${lower(limit)})` : ""}`,
+        field: `${locale === "tr" ? head : lower(head)}${field !== "export_limit" ? ` (${lower(limit)})` : ""}`,
         pending: pending ? "yes" : "no",
     });
 }
@@ -114,8 +111,8 @@ function reasonText(
             }
         }
         case "missing_inverter_capacity":
-            return registration && reason.missing_field !== "inverter_capacity"
-                ? unknownPowerText(onboarding, reason, options)
+            return surface === "registration"
+                ? onboarding("unknownInverterNotice")
                 : config(
                       canWrite
                           ? "forecastNotice.missing_inverter_capacity"

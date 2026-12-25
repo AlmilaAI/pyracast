@@ -223,7 +223,7 @@ function buildMockPreview(body: PreviewPayload) {
         forecast_reasons.push(
             reasonFor("missing_inverter_capacity", start, {
                 actor: "workspace_admin",
-                missing_field: "agreement_power",
+                missing_field: "inverter_capacity",
             }),
         );
     if (!isOwnSite && export_limit_mw === null)
@@ -329,12 +329,7 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
                     ...preview.forecast_reasons.map((reason) =>
                         reason.remedy === "production_file"
                             ? { ...reason, after_approval: false }
-                            : reason.code === "missing_inverter_capacity"
-                              ? {
-                                    ...reason,
-                                    missing_field: "inverter_capacity" as const,
-                                }
-                              : reason,
+                            : reason,
                     ),
                     reasonFor("in_review", null, { actor: "platform_admin" }),
                 ],
@@ -2011,7 +2006,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
         .check();
     await expect(
         page.getByText(
-            "No forecasts until we know the power in the connection agreement.",
+            "No forecasts until we know the inverter capacity; you can enter it before sending.",
         ),
     ).toBeVisible();
     await page.getByLabel(/^A battery$/).check();
@@ -2029,7 +2024,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(
         page.getByText(
-            "No forecasts until we know the power in the connection agreement.",
+            "No forecasts until we know the inverter capacity; you can enter it before sending.",
         ),
     ).toBeVisible();
 
@@ -2532,7 +2527,7 @@ test("starting over resets power fields so choosing roof preselects kW again", a
 for (const lang of ["en", "tr"] as const) {
     const tr = lang === "tr";
 
-    test(`own-site plant with unknown agreement power names the connection agreement once (${lang})`, async ({
+    test(`own-site plant with unknown agreement power is asked for its inverter capacity (${lang})`, async ({
         page,
     }) => {
         await setupRegistrationMock(page, { language: lang });
@@ -2588,8 +2583,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bağlantı anlaşmasındaki güç bilinmeden tahmin yapılamaz."
-                    : "No forecasts until we know the power in the connection agreement.",
+                    ? "İnverter gücü bilinmeden tahmin yapılamaz; onaya göndermeden önce girebilirsiniz."
+                    : "No forecasts until we know the inverter capacity; you can enter it before sending.",
             ),
         ).toBeVisible();
         await expect(
@@ -2608,23 +2603,16 @@ for (const lang of ["en", "tr"] as const) {
                     : "No production data yet. You upload the production file right after sending this for approval.",
             ),
         ).toBeVisible();
-        // Notice Change opens Size step at the connection agreement power question.
+        // The notice opens the inverter capacity on the same step.
         await page
             .locator(".notice")
             .getByRole("button", {
-                name: tr
-                    ? "Değiştir: Bağlantı anlaşmasındaki güç"
-                    : "Change: Power in the connection agreement",
+                name: tr ? "Ekle: İnverter gücü" : "Add: Inverter capacity",
             })
             .click();
         await expect(
-            page.locator(
-                'input[name="permitted_power_mode"][value="not_sure"]',
-            ),
+            page.locator('input[name="inverter_capacity"]'),
         ).toBeFocused();
-        await page
-            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-            .click();
 
         await page
             .getByRole("button", {
@@ -4382,9 +4370,14 @@ test("an inverter power answers for an unknown agreement power and survives a re
 }) => {
     const calls = await setupRegistrationMock(page);
     await openOwnSiteReview(page, null);
-    const waits = page.getByText(/^No forecasts until we know the power/);
+    const waits = page.getByText(
+        /^No forecasts until we know the inverter capacity/,
+    );
     await expect(waits).toBeVisible();
-    await page.getByRole("button", { name: "Add: Inverter capacity" }).click();
+    await page
+        .locator(".review-row")
+        .getByRole("button", { name: "Add: Inverter capacity" })
+        .click();
     await page.locator('input[name="inverter_capacity"]').fill("1200");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(waits).toHaveCount(0);

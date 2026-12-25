@@ -160,8 +160,7 @@ def test_registration_and_approved_forecast_share_dated_layout_facts(
             assert reason["actor"] == "workspace_admin"
             reason["actor"] = "platform_admin"
         if reason["code"] == "missing_inverter_capacity":
-            assert reason["missing_field"] == "agreement_power"
-            reason["missing_field"] = "inverter_capacity"
+            assert reason["missing_field"] == "inverter_capacity"
     sent = client.post(url, payload, content_type="application/json")
     assert sent.status_code == 201, sent.content
     plant = Plant.objects.get(region_id=sent.json()["id"])

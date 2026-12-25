@@ -409,6 +409,19 @@ export function ReviewSummary({
         return true;
     }
 
+    const openInverterEditor = (mw: number | null) =>
+        openEditor({
+            kind: "inverter",
+            text:
+                mw === null
+                    ? ""
+                    : decimalPowerText(
+                          powerInUnit(mw, powerUnit),
+                          powerUnit,
+                          locale,
+                      ),
+        });
+
     const openDirectionFromNotice = (array: PreviewArray) => {
         const pendingAz = pendingOverrideFor(array.position)?.azimuth;
         const opened = openEditor({
@@ -677,9 +690,19 @@ export function ReviewSummary({
                             </p>
                         );
                     }
-                    const power =
-                        reason === "export_limit_not_known" ||
-                        reason === "missing_inverter_capacity";
+                    if (reason === "missing_inverter_capacity")
+                        return (
+                            <p key={reason} className="review-notice-row">
+                                <span>{noticeText(item)}</span>
+                                {renderChangeButton(
+                                    rowLabels.inverter_capacity,
+                                    () => openInverterEditor(null),
+                                    undefined,
+                                    "add",
+                                )}
+                            </p>
+                        );
+                    const power = reason === "export_limit_not_known";
                     if (power || item.remedy === "market_code") {
                         return (
                             <p key={reason} className="review-notice-row">
@@ -968,18 +991,7 @@ export function ReviewSummary({
                     ? layout("notKnown")
                     : formatPower(shownMw, " AC"),
             action: shownMw === null ? "add" : "change",
-            open: () =>
-                openEditor({
-                    kind: "inverter",
-                    text:
-                        shownMw === null
-                            ? ""
-                            : decimalPowerText(
-                                  powerInUnit(shownMw, powerUnit),
-                                  powerUnit,
-                                  locale,
-                              ),
-                }),
+            open: () => openInverterEditor(shownMw),
             editing: editing && (
                 <InlineNumberEditor
                     ref={inverterInputRef}

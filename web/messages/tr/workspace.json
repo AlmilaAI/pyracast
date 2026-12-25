@@ -145,6 +145,7 @@
             "market_code": "EIC kodu: üretim verileri bununla gelir"
         },
         "otherMountForecastNotice": "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır.",
+        "unknownInverterNotice": "İnverter gücü bilinmeden tahmin yapılamaz; onaya göndermeden önce girebilirsiniz.",
         "zeroExportLimitForecastNotice": "Şebekeye enerji verilmesini bir cihaz engellediğinde henüz tahmin yapılmıyor.",
         "reviewFooter": "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır.",
         "inverterCapacityHint": "Tahmin bu gücü aşmaz, arızada buna göre düşer. Tüm inverterlerin AC toplamı; tek hat şemasında yazar.",

@@ -1306,26 +1306,24 @@ export function PlantOnboarding({
                                 />
                                 {powerWaits && (
                                     <Notice>
-                                        {unknownPowerText(
-                                            t,
-                                            {
-                                                code:
-                                                    answers.licence_choice ===
-                                                    "unlicensed_own_site"
-                                                        ? "missing_inverter_capacity"
-                                                        : "export_limit_not_known",
-                                                missing_field:
-                                                    answers.licence_choice ===
-                                                    "licensed"
-                                                        ? "licence_power"
-                                                        : "agreement_power",
-                                            },
-                                            {
-                                                locale,
-                                                surface: "registration",
-                                                canWrite: true,
-                                            },
-                                        )}
+                                        {answers.licence_choice ===
+                                        "unlicensed_own_site"
+                                            ? t("unknownInverterNotice")
+                                            : unknownPowerText(
+                                                  t,
+                                                  {
+                                                      missing_field:
+                                                          answers.licence_choice ===
+                                                          "licensed"
+                                                              ? "licence_power"
+                                                              : "agreement_power",
+                                                  },
+                                                  {
+                                                      locale,
+                                                      surface: "registration",
+                                                      canWrite: true,
+                                                  },
+                                              )}
                                     </Notice>
                                 )}
                                 {answers.licence_choice ===
