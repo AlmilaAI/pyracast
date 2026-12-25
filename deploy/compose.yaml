@@ -85,7 +85,7 @@ services:
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_HTTPCHALLENGE_ENTRYPOINT: web
       ORIGIN_PULL: ${ORIGIN_PULL:-off}
     volumes:
-      - ./routes.yml:/etc/traefik/dynamic/routes.yml:ro
+      - ${GATEWAY_ROUTES:-./routes.yml}:/etc/traefik/dynamic/routes.yml:ro
       - ${ORIGIN_PULL_CA:-./origin-pull-off.pem}:/etc/traefik/origin-pull-ca.pem:ro
       - ${DATA_ROOT:-/var/lib/pyracast}/gateway:/data
     tmpfs: ["/tmp:uid=10001,gid=10001,mode=0700,size=32m"]
