@@ -286,17 +286,15 @@ export function ruleOnOrAfter(id: MarketRuleId, day: string): MarketRule {
     return ruleOn(id, day) ?? marketRules[id].at(-1)!;
 }
 
-// Earliest primary-text comparison date across active or upcoming versions of a page's rules.
+// Earliest primary-text comparison date across active or upcoming versions of the register.
 export function checkedOnDay(
-    ids: readonly [MarketRuleId, ...MarketRuleId[]],
     day: string,
     rules: Record<
         MarketRuleId,
         readonly [MarketRule, ...MarketRule[]]
     > = marketRules,
 ): string {
-    const dates = ids.flatMap((id) => {
-        const versions = rules[id];
+    const dates = Object.values(rules).flatMap((versions) => {
         const current = versions.filter(
             ({ validUntil }) => !validUntil || validUntil >= day,
         );

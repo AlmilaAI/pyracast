@@ -1,14 +1,8 @@
-import { checkedOnDay, type MarketRuleId } from "@/lib/market-rules";
+import { checkedOnDay } from "@/lib/market-rules";
 import { formatDay } from "@/lib/format/time";
 
-export function CheckedOn({
-    rules,
-    day,
-}: {
-    rules: readonly [MarketRuleId, ...MarketRuleId[]];
-    day: string;
-}) {
-    const readOn = checkedOnDay(rules, day);
+export function CheckedOn({ day }: { day: string }) {
+    const readOn = checkedOnDay(day);
     return (
         <>
             Metinlerle son karşılaştırma:{" "}
