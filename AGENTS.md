@@ -42,10 +42,10 @@ Size the work by risk, not by the size of the diff. Before the first line: close
 documentation, how the best do it, open source), ask whether a ready tool does it, weigh each point of the order, then
 plan; a better way replaces the order, a bad point is refused with its reason. Gemini Neon writes at `high` from a
 short order. Codex Astra reads what touches money, email, migrations, tenancy, sign-in, concurrency, the release
-pipeline or the forecast method; Gemini Carbon reads screens, data access, texts and legal facts; a simple change needs
-no reader. The coordinator reads the diff last and decides. Where a design is open, ask Astra first. Claude Opus writes
-where two rounds have failed or a wrong step cannot be undone. A migration or a mail change is rehearsed on a production
-copy. Nobody reads their own change and none reads a change twice. A finding is a lead: fix it, solve it a better way
-or refuse it with evidence. Start from who at the plant uses the result and which decision it serves; judge every
-roadmap item before building it. Leave what later sessions need as one short current page. A spent limit or a missing
-family never pauses work. Never the `max` effort.
+pipeline, the forecast method or a statement of law; a fresh Gemini Neon that did not write the change reads screens,
+data access and texts; a simple change needs no reader. The coordinator reads the diff last and decides. Where a
+design is open, ask Astra first. Claude Opus writes where two rounds have failed or a wrong step cannot be undone. A
+migration or a mail change is rehearsed on a production copy. Nobody reads their own change and none reads a change
+twice. A finding is a lead: fix it, solve it a better way or refuse it with evidence. Start from who at the plant uses
+the result and which decision it serves; judge every roadmap item before building it. Leave what later sessions need
+as one short current page. A spent limit or a missing family never pauses work. Never the `max` effort.
