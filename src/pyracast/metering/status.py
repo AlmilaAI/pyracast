@@ -6,6 +6,7 @@ from django.db.models import (
     Exists,
     F,
     OuterRef,
+    Q,
     QuerySet,
 )
 from django.db.models.functions import Coalesce
@@ -15,6 +16,7 @@ from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import RESPONSE_FAULTS, MeterRequirement, MeterSubscription
 from pyracast.metering.market_calendar import (
+    GIVEN_DAY_HOURS,
     SILENT_METER_DAYS,
     newest_due_meter_day,
     prior_day,
@@ -29,6 +31,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
     OfficialScheduleJob,
+    carries_hours,
 )
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
@@ -160,24 +163,24 @@ def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasColl
 
 
 def regions_with_silent_meters(now: datetime) -> QuerySet[EpiasConnection, int]:
-    """Connected plants without one complete day among the last days that are due."""
+    """Connected plants for which none of the last days that are due came."""
     first_day = prior_day(newest_due_meter_day(now), SILENT_METER_DAYS - 1)
     connected_before = EpiasConnectionRevision.objects.filter(
         connection_id=OuterRef("pk"),
         revision=OuterRef("revision"),
         connected_at__lt=datetime.combine(first_day, time.min, TIMEZONE),
     )
-    complete = EpiasSnapshot.objects.filter(
+    given = EpiasSnapshot.objects.filter(
+        Q(complete=True) | carries_hours(GIVEN_DAY_HOURS),
         connection_id=OuterRef("pk"),
         source_kind=EpiasSourceKind.REALTIME_GENERATION,
-        complete=True,
         target_date__gte=first_day,
     )
     return (
         connected_plants()
         .filter(
             Exists(connected_before),
-            ~Exists(complete),
+            ~Exists(given),
             plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
             plant__current_configuration__production_start__lte=first_day,
         )

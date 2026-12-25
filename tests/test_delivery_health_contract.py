@@ -28,6 +28,7 @@ COUNTERS = (
     "tomorrow_missing",
     "forecasts_stopped",
     "forecast_version_failed",
+    "forecast_version_broken",
     "regular_mail_not_planned",
     "full_stops_not_checked",
     "meter_days_missing",

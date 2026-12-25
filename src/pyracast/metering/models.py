@@ -7,10 +7,11 @@ from django.conf import settings
 from django.db import models
 from django.db.models import F, Q, Value
 from django.db.models.functions import Concat
+from django.db.models.lookups import GreaterThanOrEqual
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
-from pyracast.db import JsonPathExists, choices_check, json_shape_check, lease_check
+from pyracast.db import JsonPathCount, JsonPathExists, choices_check, json_shape_check, lease_check
 from pyracast.eic import EIC_PATTERN
 from pyracast.metering.collection_models import (
     EpiasSourceKind as EpiasSourceKind,
@@ -164,6 +165,7 @@ __all__ = [
     "ScheduleReceiptCompleteness",
     "ScheduleState",
     "SettlementEvidenceOutcome",
+    "carries_hours",
     "carries_reading",
     "refusal_constraints",
 ]
@@ -959,11 +961,16 @@ class EpiasSnapshot(models.Model):
         )
 
 
+# Must agree with decode_provider_reading on which stored row is a reading.
+READING_ROWS = "$[*] ? (@.total_mwh != null && !(@.reported == false))"
+
+
 def carries_reading() -> Q:
-    # Must agree with decode_provider_reading on which stored row is a reading.
-    return Q(
-        JsonPathExists("readings", Value("$[*] ? (@.total_mwh != null && !(@.reported == false))"))
-    )
+    return Q(JsonPathExists("readings", Value(READING_ROWS)))
+
+
+def carries_hours(least: int) -> Q:
+    return Q(GreaterThanOrEqual(JsonPathCount("readings", Value(READING_ROWS)), least))
 
 
 class OfficialScheduleJob(models.Model):
