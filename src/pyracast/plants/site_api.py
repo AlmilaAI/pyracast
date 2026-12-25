@@ -20,7 +20,7 @@ from pyracast.accounts.authorization import (
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.background.failures import limited_read
-from pyracast.incidents.open_losses import plants_with_open_question, with_open_question_flags
+from pyracast.incidents.open_losses import plants_with_open_question
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
@@ -146,10 +146,7 @@ type SitesWithReasons = tuple[list[Site], dict[int, tuple[ForecastReason, ...]],
 
 
 def _with_forecast_reasons(regions: Sequence[Region], now: datetime) -> SitesWithReasons:
-    records = sites(
-        regions,
-        with_open_question_flags(with_readiness(Plant.objects.all(), now), regions, now),
-    )
+    records = sites(regions, with_readiness(Plant.objects.all(), now))
     loaded = [s.plant for s in records if s.plant]
     return (
         records,

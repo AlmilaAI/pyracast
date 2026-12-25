@@ -325,9 +325,9 @@ def test_one_open_station_loss_dates_the_forecast_and_both_mails(
         ),
         (
             "tr",
-            "3 Ocak 2027 tarihinden beri 4 numaral\u0131 inverter istasyonu "
-            "devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 "
-            "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?",
+            "4 numaral\u0131 inverter istasyonu 3 Ocak 2027 tarihinden beri "
+            "devre d\u0131\u015f\u0131; yar\u0131n da devre d\u0131\u015f\u0131 "
+            "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?",
         ),
     ):
         delivery.language = language
@@ -663,9 +663,9 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
         ),
         (
             "tr",
-            "3 Ocak 2027 tarihinden beri 4, 5, 6, 7 numaral\u0131 inverter istasyonlar\u0131 "
-            "devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 "
-            "say\u0131l\u0131yor; beklenen d\u00f6n\u00fc\u015f 5 Ocak 2027. "
+            "4, 5, 6, 7 numaral\u0131 inverter istasyonlar\u0131 3 Ocak 2027 tarihinden beri "
+            "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 5 Ocak 2027); "
+            "yar\u0131n da devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
             "Normale d\u00f6nd\u00fc m\u00fc?",
             ("Devrede:", "Private crew note"),
         ),
@@ -694,6 +694,23 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     )
     for body in (msg_in.body, unescape(str(msg_in.alternatives[0][0])).replace("\xa0", " ")):
         assert body.count(expected_in) == 1
+
+    # A mail frozen before the release (without stations_out) still refreshes cleanly and leaves.
+    from pyracast.notifications.preparation import _drop_questions_just_answered
+
+    delivery = NotificationDelivery.objects.get(pk=delivery.pk)
+    assert delivery.prepared_message is not None
+    pre_release = dict(delivery.prepared_message)
+    ctx = dict(pre_release["report_context"])
+    ctx["open_losses"] = [
+        {k: v for k, v in item.items() if k != "stations_out"} for item in ctx["open_losses"]
+    ]
+    pre_release["report_context"] = ctx
+    delivery.prepared_message = pre_release
+    delivery.save(update_fields=("prepared_message",))
+    assert _drop_questions_just_answered(delivery, at) is True
+    in_flight = build_message(delivery)
+    assert "Tomorrow" in in_flight.body
 
     # Invalid stored stations_out fails decoding; legacy RAN_OVER without stations_out falls back.
     from pyracast.incidents.models import OutageEffect
@@ -750,6 +767,10 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     read.client.force_login(system.member)
     url = f"/api/tenants/{system.tenant.pk}/sites/"
+
+    from pyracast.incidents.open_losses import plants_with_open_question
+
+    assert plants_with_open_question([], NOW) == frozenset()
 
     # Healthy plant has no open question.
     initial = read.client.get(url)

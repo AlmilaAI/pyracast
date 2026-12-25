@@ -284,9 +284,9 @@ def test_no_line_says_what_is_in_service_on_a_day_no_hour_runs(
             False,
             "Inverter stations 4, 17 out since 9 Nov 2026, counted as out for tomorrow; "
             "expected return 10 Nov 2026. Back to normal?",
-            "9 Kas\u0131m 2026 tarihinden beri 4, 17 numaral\u0131 inverter istasyonlar\u0131 "
-            "devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 "
-            "say\u0131l\u0131yor; beklenen d\u00f6n\u00fc\u015f 10 Kas\u0131m 2026. "
+            "4, 17 numaral\u0131 inverter istasyonlar\u0131 9 Kas\u0131m 2026 tarihinden beri "
+            "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 10 Kas\u0131m 2026); "
+            "yar\u0131n da devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
             "Normale d\u00f6nd\u00fc m\u00fc?",
             26,
             id="open-with-its-expected-day",

@@ -1169,15 +1169,15 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
         "tr": (
             [
                 (
-                    "1 Aral\u0131k 2026 tarihinden beri 23 numaral\u0131 inverter istasyonu "
-                    "devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 "
-                    "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
+                    "23 numaral\u0131 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri "
+                    "devre d\u0131\u015f\u0131; yar\u0131n da devre d\u0131\u015f\u0131 "
+                    "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
                 ),
                 (
-                    "5 Aral\u0131k 2026 tarihinden beri 24, 27 numaral\u0131 inverter "
-                    "istasyonlar\u0131 devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de "
+                    "24, 27 numaral\u0131 inverter istasyonlar\u0131 5 Aral\u0131k 2026 "
+                    "tarihinden beri devre d\u0131\u015f\u0131; yar\u0131n da "
                     "devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
-                    "H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
+                    "H\u00e2l\u00e2 b\u00f6yle mi?"
                 ),
                 (
                     "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel "
@@ -1285,9 +1285,9 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
         ),
         "tr": (
             (
-                "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131\u015f\u0131,"
-                " yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 say\u0131l\u0131yor."
-                " H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
+                "1 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri devre d\u0131\u015f\u0131;"
+                " yar\u0131n da devre d\u0131\u015f\u0131 say\u0131l\u0131yor."
+                " H\u00e2l\u00e2 b\u00f6yle mi?"
             ),
             (
                 "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131\u015f\u0131."

@@ -852,7 +852,7 @@ def defer_for_morning_forecast(
     return True
 
 
-def _prompt_key(item: Mapping[str, Any], *, with_stations: bool = True) -> tuple[object, ...]:
+def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
     panels = item["panels_mwp"]
     return (
         item["effect"],
@@ -861,7 +861,7 @@ def _prompt_key(item: Mapping[str, Any], *, with_stations: bool = True) -> tuple
         item["question"],
         None if panels is None else float(panels),
         item["stations_out_count"],
-        tuple(item["stations_out"]) if with_stations and "stations_out" in item else None,
+        tuple(item.get("stations_out") or ()),
         item.get("expected_return_on"),
     )
 
@@ -877,19 +877,12 @@ def _remaining_open_losses(
         for prompt in open_loss_prompts_known_at(plant_id, now, cast(str, context["timezone"]))
     ]
     available = Counter(_prompt_key(item) for item in fresh)
-    legacy = Counter(_prompt_key(item, with_stations=False) for item in fresh)
     kept: list[dict[str, Any]] = []
     for item in frozen_losses:
-        if "stations_out" in item:
-            key = _prompt_key(item)
-            if available[key] > 0:
-                available[key] -= 1
-                kept.append(item)
-        else:
-            key = _prompt_key(item, with_stations=False)
-            if legacy[key] > 0:
-                legacy[key] -= 1
-                kept.append(item)
+        key = _prompt_key(item)
+        if available[key] > 0:
+            available[key] -= 1
+            kept.append(item)
     return kept
 
 

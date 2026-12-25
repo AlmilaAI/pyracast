@@ -1031,9 +1031,9 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         ),
         "tr": (
             (
-                "1 Aral\u0131k 2026 tarihinden beri 4 numaral\u0131 inverter istasyonu "
-                "devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 "
-                "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
+                "4 numaral\u0131 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri "
+                "devre d\u0131\u015f\u0131; yar\u0131n da devre d\u0131\u015f\u0131 "
+                "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
             ),
             (
                 "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel g\u00fcc\u00fc "
@@ -1079,9 +1079,9 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
             "expected return 16 Dec 2026. Back to normal?"
         ),
         "tr": (
-            "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu "
-            "devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 "
-            "say\u0131l\u0131yor; beklenen d\u00f6n\u00fc\u015f 16 Aral\u0131k 2026. "
+            "1 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri "
+            "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 16 Aral\u0131k 2026); "
+            "yar\u0131n da devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
             "Normale d\u00f6nd\u00fc m\u00fc?"
         ),
     }[language]
