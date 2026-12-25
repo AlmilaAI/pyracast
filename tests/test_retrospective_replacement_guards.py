@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from django.conf import LazySettings
-from django.db import OperationalError, connection
+from django.db import IntegrityError, OperationalError, connection
 from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -176,25 +176,22 @@ def test_damage_after_planning_only_suppresses_the_damaged_evidence(
     assert RetrospectiveUnit.objects.get(status="pending").replacement_key == original_key
 
 
-def test_a_live_slot_protects_itself_and_a_day_ahead_issue_protects_its_day(
+def test_a_live_forecast_from_the_morning_before_holds_its_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, plant, facts = retrospective_plant(monkeypatch)
     held_issue(facts, origin=MethodIssueOrigin.LIVE, issued_at=SLOT)
+    same_day = SLOT + 2 * STEP
     held_issue(
         facts,
         origin=MethodIssueOrigin.LIVE,
         day=DAY + STEP,
-        slot=SLOT + 2 * STEP,
-        cutoff_at=SLOT + 2 * STEP,
+        slot=same_day,
+        issued_at=same_day,
+        cutoff_at=same_day,
     )
-    slots = (
-        Slot(DAY, SLOT + HOUR),
-        Slot(DAY + STEP, SLOT + 2 * STEP),
-        Slot(DAY + STEP, SLOT + STEP),
-    )
+    slots = (Slot(DAY, SLOT + HOUR), Slot(DAY + STEP, SLOT + STEP))
     assert [a.state for a in classify_slots(plant, facts, capacity_of(plant), slots, NOW)] == [
-        SlotState.HELD_LIVE,
         SlotState.HELD_LIVE,
         SlotState.ABSENT,
     ]
@@ -428,7 +425,7 @@ def test_bad_replacement_provenance_or_unexpected_deletion_never_loses_the_sourc
         held_run(SLOT.replace(hour=0, minute=0), member=member, fetched_at=NOW)
     if failure == "delete":
         pending.monkeypatch.setattr(QuerySet, "delete", lambda self: (0, {}))
-        with pytest.raises(RuntimeError, match="exactly one"):
+        with pytest.raises(IntegrityError, match="methodissue_slot_day_uniq"):
             deliver_retrospective_unit(unit.pk)
     else:
         compute = retrospective_runtime.compute_retrospective

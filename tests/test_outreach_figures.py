@@ -318,7 +318,7 @@ def test_the_words_and_figures_come_from_the_period() -> None:
     assert first["coverage"] == "30 günden 28 gün, 300 saatten 280 saat"
     assert "3 Kasım" in first["later_outages"]  # noqa: RUF001 -- Turkish copy.
     assert second["title"].startswith("Mayıs – Kasım 2026: ")  # noqa: RUF001 -- Turkish copy.
-    assert "gönderilmedi" in statement["origin"]
+    assert "sonradan hesapland" in statement["origin"]
     assert "EPİAŞ" in statement["source"]
 
 
@@ -328,7 +328,7 @@ def test_an_issued_month_says_so_beside_recalculated_ones() -> None:
     assert statement["origin"] == ""
     ours, recalculated = statement["blocks"]
     assert "saat 12.00’den önce" in ours["origin"]  # noqa: RUF001 -- Turkish copy.
-    assert "gönderilmedi" in recalculated["origin"]
+    assert "sonradan hesapland" in recalculated["origin"]
     assert "uzlaştırma" in statement["source"]  # noqa: RUF001 -- Turkish copy.
 
 
