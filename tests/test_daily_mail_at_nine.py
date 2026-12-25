@@ -666,6 +666,29 @@ def test_the_release_before_shows_and_mails_the_stored_forecast_and_lowers_it_fo
 
 
 @pytest.mark.usefixtures("later_schema")
+def test_figures_that_replaced_a_later_release_follow_the_record(morning: Morning) -> None:
+    held_before(morning)
+    _by_panels(morning)
+    with _later_release(morning):
+        assert dispatch(morning, "08:40", "08:55") == []
+    newest = morning.rows().get(target_date=TOMORROW, slot_at=REFERENCE)
+    morning.now = at("10:31")
+    morning.outage(at("00:00"), None, panels_mw=30.0)
+    dispatch(morning, "10:32", "10:45")
+    lowered = newest.versions.get()
+    assert lowered.payloads["60"]["model_version"] == VERSION
+
+    morning.monkeypatch.setitem(SHARE, VERSION, 0.4)  # what the shorter record now gives
+    morning.now = at("10:46")
+    morning.outage(at("00:00", TODAY - DAY), at("00:00"))
+    dispatch(morning, "10:47", "11:15")
+
+    followed = newest.versions.latest("version_number")
+    assert followed.payloads["60"]["model_version"] == VERSION
+    assert _energy(followed) < _energy(lowered)
+
+
+@pytest.mark.usefixtures("later_schema")
 def test_only_a_change_of_the_day_itself_takes_the_figures_of_a_later_release_away(
     morning: Morning,
 ) -> None:

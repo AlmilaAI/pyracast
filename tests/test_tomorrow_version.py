@@ -13,7 +13,9 @@ from django.test import Client
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Site
+from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import inputs, issue
 from pyracast.method_forecasts.centre_weather import read_centre
@@ -55,7 +57,12 @@ from tests.support.refused_tables import locked
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NEW, SHARED, USUAL = "open-blend-v6", "open-blend-v5-shared", "open-blend-v4"
+NEW, SHARED, BASE, USUAL = (
+    "open-blend-v6",
+    "open-blend-v5-shared",
+    "open-blend-v5",
+    "open-blend-v4",
+)
 RECORD_DAYS = 181
 MINUTE = timedelta(minutes=1)
 
@@ -218,6 +225,37 @@ def test_fewer_panels_than_the_version_learnt_update_tomorrow_with_the_one_befor
         steps = again[row.pk].values["steps"]
         assert isinstance(steps, list)
         assert 0 < sum(step["power_mw"] for step in steps) < sum(_powers(row))
+
+
+def test_an_outage_that_makes_the_record_short_takes_its_correction_away(
+    owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    rows = list(MethodIssue.objects.filter(target_date__gt=TODAY))
+    assert {row.version for row in rows} == {SHARED}
+    stop = save_incident(
+        WorkspaceMember(owner),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        kind="grid",
+        title="Grid stopped",
+        notes="",
+        starts_at=REFERENCE - 9 * DAY,
+        ends_at=REFERENCE - 5 * DAY,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
+    again = updated(rows, rows[0].capacity, (stop.revisions.get().pk,))
+
+    for row in rows:
+        payloads, method = again[row.pk].values["payloads"], again[row.pk].diagnostics["method"]
+        assert isinstance(payloads, dict)
+        assert payloads["60"]["model_version"] == BASE
+        assert isinstance(method, dict)
+        assert method["record_days"] < issue.LONG_RECORD_DAYS
 
 
 def test_fewer_panels_update_a_day_of_a_later_release_with_the_version_of_a_long_record(

@@ -60,8 +60,10 @@ def clouded_plant(
     return member, plant
 
 
-def updated(rows: list[MethodIssue], capacity: PlantCapacity) -> dict[int, updates._Recalculated]:
-    """The issues of the days ahead, computed again with another capacity."""
+def updated(
+    rows: list[MethodIssue], capacity: PlantCapacity, incident_revision_ids: tuple[int, ...] = ()
+) -> dict[int, updates._Recalculated]:
+    """The issues of the days ahead, computed again with another capacity or with outages."""
     (group,) = updates._prepared_together(rows)
     due = DueCall(
         call_key=(rows[0].plant_id, REFERENCE, REFERENCE),  # type: ignore[arg-type]
@@ -75,7 +77,7 @@ def updated(rows: list[MethodIssue], capacity: PlantCapacity) -> dict[int, updat
         target_days=(TOMORROW, AFTER),
         issue_ids=tuple(row.pk for row in rows),
         day_fingerprints=MappingProxyType({}),
-        incident_revision_ids=(),
+        incident_revision_ids=incident_revision_ids,
         capacity=capacity,
     )
     return updates._recalculate(

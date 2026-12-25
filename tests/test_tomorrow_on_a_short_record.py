@@ -227,6 +227,34 @@ def test_an_outage_lowers_tomorrow_and_never_takes_the_correction_of_long_record
     assert 0 < sum(step["power_mw"] for step in steps) < issued_mw
 
 
+@pytest.mark.parametrize("damage", ["lost", "unreadable"])
+def test_an_outage_lowers_tomorrow_also_without_the_recorded_runs_of_the_centres(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    member, plant = seeded(20)
+    run_morning_schedule(plant, monkeypatch)
+    row = _tomorrow(plant)
+    assert row.version == NEW
+    runs = CentreRun.objects.filter(day=TODAY)
+    if damage == "lost":
+        runs.delete()
+    else:
+        runs.update(content=b"damaged")
+    (held,) = capacity_rows(row.capacity)
+    fewer = enrol_capacity(plant, member, REFERENCE + HOUR, (replace(held, dc_capacity_mw=80.0),))
+
+    again = updated([row], fewer)[row.pk]
+
+    payloads, steps = again.values["payloads"], again.values["steps"]
+    assert isinstance(payloads, dict)
+    assert payloads["60"]["model_version"] == BASE
+    assert "centre_runs" not in again.inputs
+    assert isinstance(steps, list)
+    assert row.steps is not None
+    issued_mw = sum(step["power_mw"] for step in row.steps)
+    assert 0 < sum(step["power_mw"] for step in steps) < issued_mw
+
+
 def test_a_forecast_of_the_way_back_is_the_base_and_is_computed_again_as_it_was(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
