@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import numpy as np
+from django.db.models import QuerySet
 
 from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.points import rounded_point
@@ -19,7 +20,7 @@ from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueSt
 from pyracast.plants.present_version import of_the_morning
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError, decoding
-from pyracast.update_clock import in_bid_closing_quiet, in_morning_protection
+from pyracast.update_clock import bid_recovery_end, in_bid_closing_quiet, in_morning_protection
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import values_at_point
 from pyracast.weather_centres.runs import Source, bid_run
@@ -31,13 +32,25 @@ def bid_round_paused(now: datetime) -> bool:
     return in_morning_protection(now, LEASE) or in_bid_closing_quiet(now, LEASE)
 
 
-def kept_bid_run(tomorrow: date, now: datetime) -> CentreRun | None:
+def morning_tomorrow_issues(morning: datetime, tomorrow: date) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.customer_visible().filter(
+        of_the_morning(),
+        reference_at=morning,
+        target_date=tomorrow,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    )
+
+
+def kept_bid_run(tomorrow: date, morning: datetime, now: datetime) -> CentreRun | None:
     return (
         CentreRun.objects.filter(
             source=Source.WEATHERNEXT,
             starts_at=bid_run(tomorrow).starts_at,
             gap="",
             published_at__lte=now,
+            read_at__lte=min(now, bid_recovery_end(morning)),
         )
         .defer("content")
         .first()
@@ -48,26 +61,21 @@ def bid_context(
     plant_id: int, morning: datetime, tomorrow: date, region: Region, now: datetime
 ) -> tuple[MethodIssue, CentreRun] | str:
     morning_row = (
-        MethodIssue.objects.customer_visible()
-        .filter(
-            of_the_morning(),
-            plant_id=plant_id,
-            reference_at=morning,
-            target_date=tomorrow,
-            origin=MethodIssueOrigin.LIVE,
-            status=MethodIssueStatus.ISSUED,
-            mode="paid",
-        )
+        morning_tomorrow_issues(morning, tomorrow)
+        .filter(plant_id=plant_id)
         .only("id", "target_date", "slot_at", "reference_at", "inputs")
         .order_by("-slot_at", "-issued_at", "-pk")
         .first()
     )
     if morning_row is None:
         return "no_morning_forecast"
-    if (kept := kept_bid_run(tomorrow, now)) is None:
+    if (kept := kept_bid_run(tomorrow, morning, now)) is None:
         return "run_missing"
+    points = kept.layout.get("points") if isinstance(kept.layout, dict) else None
+    if not isinstance(points, list):
+        raise ValueError("corrupt_layout")
     point = rounded_point(region.latitude, region.longitude)
-    if [point.latitude, point.longitude] not in kept.layout.get("points", ()):
+    if [point.latitude, point.longitude] not in points:
         return "point_missing"
     return morning_row, kept
 

@@ -40,7 +40,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.plants.morning_work import morning_phase
+from pyracast.plants.morning_work import issuable_plant, morning_phase
 from pyracast.plants.present_version import at_the_morning, of_the_morning
 from pyracast.regions.customer_order import (
     plant_rank,
@@ -53,15 +53,13 @@ from pyracast.update_clock import (
     QUALIFIED_ZONES,
     ROUND_PROTECT_AFTER,
     bid_finish_end,
-    bid_recovery_end,
     bid_slot_at,
     morning_of,
-    morning_reference,
     window_checks,
 )
 
 from .assemble import slot_day
-from .bid_round import bid_round_paused, kept_bid_run
+from .bid_round import bid_round_paused, kept_bid_run, morning_tomorrow_issues
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
 from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
@@ -123,36 +121,23 @@ def _schedule_bid_round(now: datetime) -> None:
     )
     if (
         now < morning + ROUND_PROTECT_AFTER
-        or now > bid_recovery_end(morning)
+        or now >= bid_finish_end(morning)
         or bid_round_paused(now)
     ):
         return
     tomorrow = morning.date() + timedelta(days=1)
-    if (kept := kept_bid_run(tomorrow, now)) is None:
+    if (kept := kept_bid_run(tomorrow, morning, now)) is None:
         return
-    slot = bid_slot_at(morning, kept.read_at or kept.published_at or now)
-    if now >= bid_finish_end(morning_reference(slot)):
-        return
-    had_morning = MethodIssue.objects.customer_visible().filter(
-        of_the_morning(),
-        plant_id=OuterRef("pk"),
-        reference_at=morning,
-        target_date=tomorrow,
-        origin=MethodIssueOrigin.LIVE,
-        status=MethodIssueStatus.ISSUED,
-        mode="paid",
-    )
+    slot = bid_slot_at(morning, kept.read_at)
+    had_morning = morning_tomorrow_issues(morning, tomorrow).filter(plant_id=OuterRef("pk"))
     opened = MethodSlotJob.objects.filter(
-        plant_id=OuterRef("pk"), slot_at__gt=morning, slot_at__lt=morning + timedelta(days=1)
+        morning_phase(),
+        plant_id=OuterRef("pk"),
+        slot_at__gt=morning,
+        slot_at__lt=morning + timedelta(days=1),
     )
     eligible = list(
-        Plant.objects.active()
-        .filter(
-            approved_at_current_revision("region__"),
-            Exists(had_morning),
-            ~Exists(opened),
-            region__timezone__in=QUALIFIED_ZONES,
-        )
+        Plant.objects.filter(issuable_plant(), Exists(had_morning), ~Exists(opened))
         .exclude(pk__in=DEFERRED.active(now))
         .values_list("pk", flat=True)
     )
@@ -484,9 +469,7 @@ class _Announcements:
 
 
 def dispatch_method_issues(
-    weather: Actor[[int], None],
-    actor: Actor[[int], None],
-    now: datetime,
+    weather: Actor[[int], None], actor: Actor[[int], None], now: datetime
 ) -> PhaseOutcome:
     published = 0
     failures = []

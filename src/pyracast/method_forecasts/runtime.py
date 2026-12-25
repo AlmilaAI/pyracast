@@ -34,6 +34,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import begun_by, capacity_rows, latest_capacity
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
+    FAILED_VERSIONS,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -570,14 +571,6 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
                 return None
             facts.plant = job.plant
             tomorrow = slot_day(job.slot_at, region.timezone) + DAY
-            if isinstance(
-                ctx := bid_context(
-                    job.plant_id, morning_reference(job.slot_at), tomorrow, region, now
-                ),
-                str,
-            ):
-                _end(job, SlotStatus.NO_NEW_RUN, now, ctx)
-                return None
             if (reason := refusal(configuration, capacity, facts, region, tomorrow)) is not None:
                 _end(job, SlotStatus.FAILED, now, reason)
                 return None
@@ -1220,6 +1213,8 @@ def _compute_bid(
     row = next((item for item in rows if item.target_date == tomorrow), None)
     if row is None:
         return None, weather_ids, "run_unused"
+    if row.diagnostics.get(FAILED_VERSIONS):
+        raise ComputationError
     ok, reason = accepts_bid_row(row, morning_row, bid_starts_at)
     return (row if ok else None), weather_ids, reason
 
@@ -1228,28 +1223,26 @@ def _deliver_bid(lease: Lease, elapsed: Callable[[], float]) -> None:
     morning = morning_reference(lease.job.slot_at)
     tomorrow = slot_day(lease.job.slot_at, lease.job.plant.region.timezone) + DAY
     site = _site(lease.job, lease.facts, lease.capacity, Mode.PAID, lease.configuration)
-    ctx = bid_context(
-        lease.job.plant_id, morning, tomorrow, lease.job.plant.region, lease.started_at
-    )
     row: MethodIssue | None = None
     weather_ids: tuple[int, ...] = ()
-    if isinstance(ctx, str):
-        reason = ctx
-    else:
-        morning_row, kept = ctx
-        try:
+    try:
+        ctx = bid_context(
+            lease.job.plant_id, morning, tomorrow, lease.job.plant.region, lease.started_at
+        )
+        if isinstance(ctx, str):
+            reason = ctx
+        else:
+            morning_row, kept = ctx
             row, weather_ids, reason = _compute_bid(
                 lease, site, tomorrow, morning_row, kept.pk, kept.starts_at, elapsed
             )
-        except (ComputeBudgetError, ComputationError, OperationalError, ValueError) as error:
-            if isinstance(error, ValueError):
-                log_failure(
-                    logger, "bid_method_inputs_failed", error, plant_id=lease.facts.plant_id
-                )
-            _retry_bid(
-                lease, "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error"
-            )
-            return
+    except (ComputeBudgetError, ComputationError, OperationalError, ValueError) as error:
+        if isinstance(error, ValueError):
+            log_failure(logger, "bid_method_inputs_failed", error, plant_id=lease.facts.plant_id)
+        _retry_bid(
+            lease, "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error"
+        )
+        return
     try:
         with transaction.atomic():
             if not (current := lease.current(weather_ids)):

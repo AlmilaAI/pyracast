@@ -7,6 +7,7 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
+from django.db import OperationalError
 from django.db.models import F
 from django.test import Client
 from django.utils import timezone
@@ -14,6 +15,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.background.deadlines import LEASE
+from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import Site
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -22,15 +24,16 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts import runtime as method_runtime
 from pyracast.method_forecasts.centre_weather import read_source
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
-from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
-from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.inputs import Prepared, recorded_call, recorded_inputs_match
+from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.method_forecasts.morning_turns import deliver_in_turn
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.models import ForecastUpdates, NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
@@ -463,3 +466,216 @@ def test_bid_job_expires_stale_at_plan_closing_cutoff(
     bid_job.refresh_from_db()
     assert bid_job.status == SlotStatus.STALE
     assert len(_tomorrow_issues(plant)) == 1
+
+
+def test_transient_centre_read_timeout_retries_and_persistent_timeout_ends_failed(
+    owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, plant = owner_and_plant
+    _keep_bid(at=BID_TIME, share=0.15)
+    _dispatch_method(BID_TIME, monkeypatch)
+    (bid_job,) = _bid_jobs(plant)
+
+    # One PostgreSQL read timeout must retry, not close as no_new_run / older_weather.
+    real_centre = Prepared.centre
+    calls = 0
+
+    def flaky_centre(self: Prepared, day: object, version: str) -> object:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OperationalError("canceling statement due to statement timeout")
+        return real_centre(self, day, version)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
+    with patch.object(Prepared, "centre", flaky_centre):
+        assert deliver_method_issue(bid_job.pk)
+    bid_job.refresh_from_db()
+    assert bid_job.status == SlotStatus.RETRY
+    assert bid_job.last_error == "method_error"
+    assert len(_tomorrow_issues(plant)) == 1
+
+    # Once the read succeeds on retry, the bid forecast is issued.
+    monkeypatch.setattr(timezone, "now", lambda: bid_job.available_at)
+    with patch.object(Prepared, "centre", flaky_centre):
+        assert deliver_method_issue(bid_job.pk)
+    bid_job.refresh_from_db()
+    assert bid_job.status == SlotStatus.SUCCEEDED
+    assert len(_tomorrow_issues(plant)) == 2
+
+    # Persistent timeouts exhaust the retry budget and end visibly as FAILED.
+    MethodSlotJob.objects.filter(pk=bid_job.pk).delete()
+    MethodIssue.objects.filter(plant=plant, reference_at=BID_TIME).delete()
+    _dispatch_method(BID_TIME, monkeypatch)
+    (stuck_job,) = _bid_jobs(plant)
+    at = BID_TIME
+    with patch.object(Prepared, "centre", side_effect=OperationalError("statement timeout")):
+        for _ in range(METHOD_ISSUE.max_attempts):
+            monkeypatch.setattr(timezone, "now", lambda now=at: now)
+            assert deliver_method_issue(stuck_job.pk)
+            stuck_job.refresh_from_db()
+            at = stuck_job.available_at
+    assert stuck_job.status == SlotStatus.FAILED
+    assert stuck_job.last_error == "method_error"
+
+
+def test_run_kept_before_1440_still_opens_at_1440_02_while_run_kept_after_1440_does_not(
+    owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, plant = owner_and_plant
+    # Run kept at 14:40:05 Istanbul (11:40:05 UTC): past 14:40 limit, never opens.
+    too_late = datetime.combine(TODAY, time(11, 40, 5), UTC)
+    late_row = _keep_bid(at=too_late, share=0.15)
+    _dispatch_method(too_late + timedelta(seconds=5), monkeypatch)
+    assert _bid_jobs(plant) == []
+
+    # Run kept at 14:39:30 Istanbul (11:39:30 UTC), dispatcher ticks at 14:40:02: opens and issues.
+    CentreRun.objects.filter(pk=late_row.pk).delete()
+    in_time = datetime.combine(TODAY, time(11, 39, 30), UTC)
+    _keep_bid(at=in_time, share=0.15)
+    tick_after = datetime.combine(TODAY, time(11, 40, 2), UTC)
+    assert _dispatch_method(tick_after, monkeypatch) >= 1
+    (bid_job,) = _bid_jobs(plant)
+    assert bid_job.slot_at == in_time
+    monkeypatch.setattr(timezone, "now", lambda: tick_after)
+    assert deliver_method_issue(bid_job.pk)
+    bid_job.refresh_from_db()
+    assert bid_job.status == SlotStatus.SUCCEEDED
+    assert len(_tomorrow_issues(plant)) == 2
+
+
+def test_same_day_shadow_job_does_not_block_bid_round(
+    owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, plant = owner_and_plant
+    shadow_at = datetime.combine(TODAY, time(10, 15), UTC)
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=shadow_at,
+        phase=SlotPhase.SHADOW,
+        status=SlotStatus.SUCCEEDED,
+        available_at=shadow_at,
+    )
+    _keep_bid(at=BID_TIME, share=0.15)
+    assert _dispatch_method(BID_TIME, monkeypatch) >= 1
+    live_bid = MethodSlotJob.objects.get(plant=plant, slot_at=BID_TIME, phase=SlotPhase.WINDOW)
+    monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
+    assert deliver_method_issue(live_bid.pk)
+    live_bid.refresh_from_db()
+    assert live_bid.status == SlotStatus.SUCCEEDED
+    assert len(_tomorrow_issues(plant)) == 2
+
+
+def test_corrupt_bid_layout_counts_against_attempts_and_ends_failed(
+    owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, plant = owner_and_plant
+    kept = _keep_bid(at=BID_TIME, share=0.15)
+    CentreRun.objects.filter(pk=kept.pk).update(layout={"points": None})
+    _dispatch_method(BID_TIME, monkeypatch)
+    (bid_job,) = _bid_jobs(plant)
+
+    at = BID_TIME
+    for expected_attempt in range(1, METHOD_ISSUE.max_attempts + 1):
+        monkeypatch.setattr(timezone, "now", lambda now=at: now)
+        assert deliver_method_issue(bid_job.pk)
+        bid_job.refresh_from_db()
+        assert bid_job.attempts == expected_attempt
+        at = bid_job.available_at
+    assert bid_job.status == SlotStatus.FAILED
+    assert bid_job.last_error == "method_error"
+    assert len(_tomorrow_issues(plant)) == 1
+
+
+def test_outage_saved_between_claim_and_commit_updates_bid_row_and_holds_change_mail(
+    owner_and_plant: tuple[User, Plant],
+    local_mail: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner, plant = owner_and_plant
+    # Send the 09:00 regular mail with change mails enabled until plan.
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    schedule = confirmed_save(
+        owner,
+        plant.region.tenant_id,
+        plant.region_id,
+        enabled=True,
+        recipients=["trader@example.com"],
+        hide_recipients=True,
+        send_time=time(9, 0),
+        language="en",
+        updates=ForecastUpdates.PLAN,
+        now=REFERENCE,
+    )
+    nine_am = datetime.combine(TODAY, time(6, 0), UTC)
+    monkeypatch.setattr(timezone, "now", lambda: nine_am)
+    enqueue_due(nine_am)
+    regular = NotificationDelivery.objects.get(schedule=schedule, gate="")
+    assert process_notification(regular.pk, nine_am)
+    assert len(mail.outbox) == 1
+    mail.outbox.clear()
+
+    # Keep a distinct bid run so the weather move alone is material for a change mail.
+    _keep_bid(at=BID_TIME, share=0.15)
+    _dispatch_method(BID_TIME, monkeypatch)
+    (bid_job,) = _bid_jobs(plant)
+
+    today_start, _ = local_day_bounds(TODAY, plant.region.timezone)
+    real_compute = method_runtime._compute_bid
+    mid_flight = BID_TIME + timedelta(seconds=20)
+    commit_at = BID_TIME + timedelta(seconds=40)
+    clock = [BID_TIME]
+
+    def compute_while_outage_lands(*args: object, **kwargs: object) -> object:
+        result = real_compute(*args, **kwargs)  # type: ignore[arg-type]
+        clock[0] = mid_flight
+        save_incident(
+            WorkspaceMember(owner),
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            kind="inverter",
+            title="Mid-round panel loss",
+            notes="",
+            starts_at=today_start,
+            ends_at=None,
+            effect="reduced_capacity",
+            stations_out=[],
+            available_dc_mw=92.0,
+        )
+        # Even if reconciliation clears dirty_since before commit, commit must re-stamp it.
+        reconcile_forecast_updates(mid_flight)
+        clock[0] = commit_at
+        return result
+
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    with patch.object(method_runtime, "_compute_bid", side_effect=compute_while_outage_lands):
+        assert deliver_method_issue(bid_job.pk)
+    _, bid_row = _tomorrow_issues(plant)
+    plant.refresh_from_db()
+    assert plant.forecast_updates_dirty_since is not None
+
+    # Even after the 15-minute quiet period, no change mail leaves while the outage update is open.
+    before_update = commit_at + timedelta(minutes=16)
+    monkeypatch.setattr(timezone, "now", lambda: before_update)
+    for delivery_id in enqueue_due(before_update):
+        process_notification(delivery_id, before_update)
+    assert mail.outbox == []
+
+    # Reconciling and delivering the update builds a MethodIssueVersion on bid_row itself.
+    update_at = before_update + MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: update_at)
+    reconcile_forecast_updates(update_at)
+    for state in ForecastUpdateState.objects.filter(plant=plant, lane=ForecastUpdateLane.FORWARD):
+        deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+    version = MethodIssueVersion.objects.get(issue=bid_row)
+
+    # Once updated and quiet period passes, the change mail sends with bid_row's updated version.
+    send_at = update_at + timedelta(minutes=16)
+    monkeypatch.setattr(timezone, "now", lambda: send_at)
+    for delivery_id in enqueue_due(send_at):
+        process_notification(delivery_id, send_at)
+    update_mail = NotificationDelivery.objects.filter(schedule=schedule).exclude(gate="").get()
+    assert len(mail.outbox) == 1
+    assert update_mail.method_issue_id == bid_row.pk
+    assert update_mail.method_issue_version_id == version.pk
