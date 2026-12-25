@@ -13,11 +13,11 @@ on:
 permissions:
   contents: read
 
-# Each landing keeps its own run: the next one would otherwise cancel the full run that a pipeline
-# change needs before later landings can skip theirs.
+# A landing waits for the run of main in progress and replaces the one already waiting: once a
+# pipeline change has passed, the merge queue run of the newest commit proves everything behind it.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   merge_proof:
@@ -492,6 +492,14 @@ jobs:
           [[ "$RABBITMQ_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "POSTGRES_IMAGE=$POSTGRES_IMAGE" >> "$GITHUB_ENV"
           echo "RABBITMQ_IMAGE=$RABBITMQ_IMAGE" >> "$GITHUB_ENV"
+      # An older Compose leaves env files out of `config --hash`, by which a release tells a changed container.
+      - name: Take the Compose of the production host
+        run: |
+          mkdir -p ~/.docker/cli-plugins
+          container=$(docker create docker/compose-bin:v5.7.1@sha256:6a6704a7ccbc45eb4cc7e5b71dba685e9bc23705c580430f15034b2b5e46ec2b version)
+          docker cp "$container:/docker-compose" ~/.docker/cli-plugins/docker-compose
+          docker rm "$container"
+          docker compose version
       - name: Scan every image; block every high or critical vulnerability
         if: matrix.check == 'scan'
         run: bash deploy/scan-images.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"

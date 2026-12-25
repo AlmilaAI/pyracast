@@ -30,6 +30,7 @@ from pyracast.notifications.presentation import (
     ReportDay,
     figure,
     interval_value,
+    listed_intervals,
     present_report,
 )
 from pyracast.notifications.report_notes import (
@@ -270,11 +271,7 @@ def _hourly_rows(
 ) -> list[tuple[str, str]]:
     zone = ZoneInfo(timezone)
     entries: list[tuple[datetime, str]] = []
-    hours = day.intervals
-    positive = [i for i, item in enumerate(hours) if item.energy and item.energy > 0]
-    if positive:
-        hours = hours[positive[0] : positive[-1] + 1]
-    for item in hours:
+    for item in listed_intervals(day.intervals, units):
         value = interval_value(item, shown)
         entries.append(
             (
@@ -415,10 +412,17 @@ def _production_warning(report: ForecastReport, mail: ForecastMail) -> dict[str,
 
 
 def _unasked_state_line(report: ForecastReport) -> str:
-    state = report.assumed_state
+    state = report.state_in_service
     if state is None or state.asked_about_in_full(report.open_losses):
         return ""
-    return assumed_state_line(state, report.display_units, today=report.days[0].day)
+    return assumed_state_line(state, report)
+
+
+def _unchecked_outages_note(report: ForecastReport) -> str:
+    line = unchecked_outages_line(report)
+    if not line or report.later_mail_by is None or figure(report.days[-1]).gap:
+        return line
+    return f"{line} {_('If the forecast changes, a new email follows.')}"
 
 
 def _render_report_bodies(
@@ -456,7 +460,7 @@ def _render_report_bodies(
             previous_total=report.previous_total,
             include_hours=True,
             assumed_state=_unasked_state_line(report),
-            unchecked_outages=unchecked_outages_line(report),
+            unchecked_outages=_unchecked_outages_note(report),
         )
     ]
     if today in report.mailed_days:

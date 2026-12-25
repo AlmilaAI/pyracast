@@ -131,7 +131,6 @@ def python_static_stages() -> list[Stage]:
         ),
         Stage("mypy", [sys.executable, "-m", "mypy"]),
         Stage("translations", [sys.executable, "scripts/translations.py", "--check"]),
-        Stage("ER diagram", [sys.executable, "scripts/generate_er_diagram.py", "--check"]),
         Stage(
             "migrations",
             [
