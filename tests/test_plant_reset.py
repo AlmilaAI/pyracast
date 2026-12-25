@@ -20,7 +20,8 @@ from django.utils import timezone, translation
 
 from pyracast import trash
 from pyracast.accounts.authorization import Member, Platform
-from pyracast.accounts.models import Tenant
+from pyracast.accounts.mail_intents import enqueue_mail
+from pyracast.accounts.models import OutboundMail, OutboundMailKind, Tenant
 from pyracast.errors import ConflictError, ForbiddenError
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
 from pyracast.method_forecasts.runtime import Scope, deliver_method_issue
@@ -375,6 +376,18 @@ def _mailed_outside(m: Morning) -> None:
     make_internal(m.facts.plant)
 
 
+def _asked_outside(m: Morning) -> None:
+    enqueue_mail(
+        OutboundMailKind.ZERO_PRICE_HOURS,
+        "plan@santral.example",
+        language="tr",
+        context={"subject_id": str(m.facts.plant_id)},
+        now=NOW,
+        expires_at=NOW + HOUR,
+    )
+    OutboundMail.objects.update(status="sent", transmit_started_at=NOW, finished_at=NOW)
+
+
 @pytest.mark.parametrize(
     ("prepare", "reason"),
     [
@@ -383,6 +396,7 @@ def _mailed_outside(m: Morning) -> None:
         (_offered, "an offer"),
         (_compared, "A comparison"),
         (_mailed_outside, "outside the workspace"),
+        (_asked_outside, "outside the workspace"),
     ],
 )
 def test_a_plant_that_a_company_saw_is_not_emptied(
