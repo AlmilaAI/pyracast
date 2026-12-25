@@ -1,7 +1,8 @@
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from django.db import OperationalError, connection
 from django.utils import timezone
@@ -19,9 +20,10 @@ from pyracast.forecast_method.levels import (
 )
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, covering
-from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
+    CORRECTION,
     FAILED_VERSIONS,
+    RESERVE_FOR,
     WHOLE_CAP_SERIES,
     MethodIssue,
     MethodIssueOrigin,
@@ -29,9 +31,10 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from pyracast.shared_correction.centre_version import (
-    CENTRE_FITS,
+    CENTRE_VERSIONS,
     OPEN_BLEND_V6,
     OPEN_BLEND_V7,
+    NotLearntError,
     WithheldError,
     centre_forecast,
 )
@@ -39,6 +42,7 @@ from pyracast.shared_correction.version import (
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
     NewBaseDiagnostics,
+    base_forecast,
     open_blend_v5,
     open_blend_v5_shared,
     record_days,
@@ -46,6 +50,7 @@ from pyracast.shared_correction.version import (
 from pyracast.solar import daylight_window, forecast_cutoff
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
+from .calculation import Calculation, recorded_calculation
 from .computed_day import ComputedDay, RefusedDay
 from .inputs import Prepared, WeatherSite
 from .payloads import day_diagnostics, figures
@@ -53,8 +58,7 @@ from .payloads import day_diagnostics, figures
 logger = logging.getLogger(__name__)
 
 
-VERSIONS = (*method.VERSIONS, OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, *CENTRE_FITS)
-choose_version = method.choose_version
+VERSIONS = (*method.VERSIONS, OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, *CENTRE_VERSIONS)
 HISTORY_THRESHOLDS = HistoryThresholds(
     METER_LAG_DAYS,
     MIN_DAY_HOURS,
@@ -62,12 +66,15 @@ HISTORY_THRESHOLDS = HistoryThresholds(
     MIN_METER_HOURS,
     MIN_MEMBERS,
 )
+# The correction of `open-blend-v5-shared` was measured on longer records alone.
 LONG_RECORD_DAYS = 180
-# Set to the usual version, new forecasts go back to it; stored ones keep their own.
-LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
-# For the day after the forecast's own, from the first days that allow a forecast: the first that
-# answers. Without any, each record's own version answers again.
-TOMORROW_VERSIONS: tuple[str, ...] = (OPEN_BLEND_V7, OPEN_BLEND_V6)
+# For every live day the first that answers, from the first days that allow a forecast; the last
+# gives a day its status whatever that is. A past day takes the first and the last alone.
+SERVED: tuple[Calculation, ...] = (
+    Calculation(OPEN_BLEND_V7),
+    Calculation(OPEN_BLEND_V6),
+    Calculation(OPEN_BLEND_V7, corrected=False),
+)
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
@@ -82,17 +89,20 @@ class UnknownVersionError(ValueError):
         super().__init__(f"unknown_version:{version}")
 
 
-def versions_by_record(prepared: Prepared) -> dict[date, str]:
-    """The version of each target day's record. The correction of `open-blend-v5-shared` was
-    measured on long records alone."""
-    return {
-        day: LONG_RECORD_VERSION if counted >= LONG_RECORD_DAYS else OPEN_BLEND_V5
-        for day, counted in record_days(prepared.record).items()
-    }
+def can_compute(version: str, inputs: Mapping[str, Any]) -> bool:
+    """False where only a later release holds the version or the recorded fit."""
+    return version in VERSIONS and recorded_calculation(version, inputs).is_known
+
+
+def served_after(calculation: Calculation) -> tuple[Calculation, ...]:
+    """All for a version that is not served."""
+    served = replace(calculation, fit=None)
+    return SERVED[SERVED.index(served) + 1 :] if served in SERVED else SERVED
 
 
 def version_on_record(version: str, day: date, prepared: Prepared) -> str:
-    """The version itself, unless the day's record is too short for its correction."""
+    """Of a stored day: the version itself, unless the record is now too short for its
+    correction."""
     if version != OPEN_BLEND_V5_SHARED:
         return version
     counted = record_days(prepared.record).get(day, 0)
@@ -119,21 +129,34 @@ def refused_by_level(output: MethodOutput) -> tuple[ComputedDay, ...]:
     return tuple(map(_refused_above_level, output.days))
 
 
-def compute_version(
-    version: str, prepared: Prepared, days: tuple[date, ...]
+def _of_the_centres(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
+    if not calculation.corrected:
+        return base_forecast(prepared.record, day)
+    version = calculation.version
+    # No run reaches the day after tomorrow, for which the newest version was measured without.
+    after_tomorrow = horizons(prepared.inputs.slot_at, prepared.inputs.plant.timezone)[1]
+    return centre_forecast(
+        version,
+        prepared.record,
+        prepared.centre(day, version),
+        day,
+        fit=calculation.fit_on(day),
+        needs_a_run=version != OPEN_BLEND_V7 or day != after_tomorrow,
+    )
+
+
+def compute(
+    calculation: Calculation, prepared: Prepared, days: tuple[date, ...]
 ) -> tuple[ComputedDay, ...]:
     """`days` are some of the target days of `prepared`."""
+    version = calculation.version
     if version == OPEN_BLEND_V5:
         output = open_blend_v5(prepared.record, days)
     elif version == OPEN_BLEND_V5_SHARED:
         output = open_blend_v5_shared(prepared.record, days)
-    elif version in CENTRE_FITS:
+    elif version in CENTRE_VERSIONS:
         output = MethodOutput(
-            version,
-            tuple(
-                centre_forecast(version, prepared.record, prepared.centre(day, version), day)
-                for day in days
-            ),
+            version, tuple(_of_the_centres(calculation, prepared, day) for day in days)
         )
     elif version not in VERSIONS:
         raise UnknownVersionError(version)
@@ -193,7 +216,6 @@ def failure_rows(
     status: MethodIssueStatus,
     errors: dict[str, str],
     *,
-    versions: tuple[str, ...] | None = None,
     prepared: Prepared | None = None,
     days: tuple[date, ...] | None = None,
     label: datetime | None = None,
@@ -212,19 +234,14 @@ def failure_rows(
         _row(
             site,
             configuration,
-            version,
+            SERVED[0].version,
             day,
             now,
             status,
-            {"provider_outcomes": errors}
-            if prepared is None
-            else recorded_inputs(prepared, day, version),
+            {"provider_outcomes": errors} if prepared is None else recorded_inputs(prepared, day),
             {} if prepared is None else recorded_diagnostics(site, prepared, day),
             label,
             origin=origin,
-        )
-        for version in (
-            (plant_version(capacity_rows(site.capacity)),) if versions is None else versions
         )
         for day in days
     ]
@@ -245,7 +262,7 @@ def history_refusal_rows(
         _row(
             site,
             configuration,
-            OPEN_BLEND_V5,
+            SERVED[0].version,
             day,
             now,
             MethodIssueStatus.SHORT_METER_HISTORY,
@@ -271,11 +288,16 @@ def _inputs_of(inputs: MethodInput, days: tuple[date, ...]) -> MethodInput:
     )
 
 
-def recorded_inputs(prepared: Prepared, day: date, version: str) -> dict[str, object]:
+def recorded_inputs(
+    prepared: Prepared, day: date, calculation: Calculation | None = None
+) -> dict[str, object]:
+    """Without a calculation, of a day that none could make."""
     recorded = {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
-    if version in CENTRE_FITS:
-        recorded["centre_runs"] = prepared.centre_pins(day, version)
-    return recorded
+    if calculation is None or calculation.version not in CENTRE_VERSIONS:
+        return recorded
+    if calculation.corrected:
+        recorded["centre_runs"] = prepared.centre_pins(day, calculation.version)
+    return recorded | {"calculation": calculation.record(day)}
 
 
 def recorded_diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, object]:
@@ -287,6 +309,11 @@ def recorded_diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> di
             abs(value - site.plant.site.altitude_m) > 100 for value in elevations.values()
         ),
     }
+
+
+def uncorrected(reason: object) -> dict[str, object]:
+    """In the diagnostics of a day that a version of the weather centres gave its base alone."""
+    return {CORRECTION: "none", "correction_withheld": str(reason)}
 
 
 def checked_output(
@@ -335,6 +362,14 @@ def _connection_is_sound() -> bool:
 
 
 @dataclass(frozen=True)
+class _Unanswered:
+    """Why the correction of the present version gave no forecast for a day."""
+
+    reason: str
+    may_answer_later: bool
+
+
+@dataclass(frozen=True)
 class _Issuance:
     site: WeatherSite
     configuration: PlantConfiguration
@@ -343,10 +378,15 @@ class _Issuance:
     label: datetime
     origin: MethodIssueOrigin
     failed: dict[date, dict[str, str]] = field(default_factory=dict)
+    unanswered: dict[date, _Unanswered] = field(default_factory=dict)
 
-    def rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
-        site, prepared = self.site, self.prepared
-        computed = compute_version(version, prepared, days)
+    @property
+    def of_a_past_day(self) -> bool:
+        return self.origin == MethodIssueOrigin.RETROSPECTIVE
+
+    def rows(self, calculation: Calculation, days: tuple[date, ...]) -> list[MethodIssue]:
+        site, prepared, version = self.site, self.prepared, calculation.version
+        computed = compute(calculation, prepared, days)
         issued_at = max(timezone.now(), self.label)
         capacity = capacity_rows(site.capacity)
         rows = []
@@ -362,7 +402,7 @@ class _Issuance:
                     day.day,
                     issued_at,
                     day.status,
-                    recorded_inputs(prepared, day.day, version),
+                    recorded_inputs(prepared, day.day, calculation),
                     recorded_diagnostics(site, prepared, day.day) | day_diagnostics(day),
                     self.label,
                     origin=self.origin,
@@ -383,128 +423,125 @@ class _Issuance:
             version=version,
         )
 
-    def log_withheld(self, version: str, reasons: str) -> None:
-        logger.warning(
-            "method_version_withheld plant_id=%s version=%s statuses=%s",
-            self.site.facts.plant_id,
-            version,
-            reasons,
-        )
-
-    def failed_rows(
-        self, version: str, days: tuple[date, ...], error: Exception
-    ) -> list[MethodIssue]:
-        self.log_failure(version, error)
+    def failed_rows(self, days: tuple[date, ...], error: Exception) -> list[MethodIssue]:
+        self.log_failure(SERVED[0].version, error)
         return failure_rows(
             self.site,
             self.configuration,
             MethodIssueStatus.METHOD_ERROR,
             {},
-            versions=(version,),
             prepared=self.prepared,
             days=days,
             label=self.label,
             origin=self.origin,
         )
 
-    def note_failure(self, version: str, days: tuple[date, ...], error: Exception) -> None:
-        self.log_failure(version, error)
+    def note_failure(
+        self, calculation: Calculation, days: Iterable[date], error: Exception
+    ) -> None:
+        self.log_failure(calculation.version, error)
+        name = type(error).__name__
         for day in days:
-            self.failed.setdefault(day, {})[version] = type(error).__name__
+            self.failed.setdefault(day, {})[calculation.version] = name
+            self.unanswered.setdefault(day, _Unanswered(name, may_answer_later=True))
 
-    def _or_none[T](
-        self, version: str, days: tuple[date, ...], compute: Callable[[], T]
-    ) -> T | None:
-        """None where the version fails, so that another one answers."""
+    def note_withheld(self, calculation: Calculation, day: date, why: _Unanswered) -> None:
+        logger.warning(
+            "method_version_withheld plant_id=%s version=%s statuses=%s",
+            self.site.facts.plant_id,
+            calculation.version,
+            why.reason,
+        )
+        self.unanswered.setdefault(day, why)
+
+    def counted_days(self, first: Calculation) -> dict[date, int]:
+        """Of the record behind each target day; empty where the count fails."""
         try:
-            return compute()
+            return record_days(self.prepared.record)
+        except OperationalError:
+            raise
+        except Exception as error:
+            self.note_failure(first, self.prepared.inputs.target_days, error)
+            return {}
+
+    def rows_in_turn(self) -> list[MethodIssue]:
+        """One for each target day, by the first calculation that answers."""
+        days = self.prepared.inputs.target_days
+        *corrections, last = (
+            calculation
+            for calculation in SERVED
+            if not self.of_a_past_day or calculation in (SERVED[0], SERVED[-1])
+        )
+        counted = self.counted_days(corrections[0]) if corrections else {}
+        rows: dict[date, MethodIssue] = {}
+        for calculation in corrections:
+            for day in days:
+                if counted.get(day, 0) < MIN_METER_DAYS:
+                    self.unanswered.setdefault(day, _Unanswered("short_record", False))
+                elif day not in rows and (row := self.answer(calculation, day)):
+                    rows[day] = row
+        left = tuple(day for day in days if day not in rows)
+        return [*rows.values(), *self.last_rows(last, left)]
+
+    def answer(self, calculation: Calculation, day: date) -> MethodIssue | None:
+        """None where the next calculation is to answer. A past day waits for no mail: a fault
+        fails it, so that it is computed again instead of kept with less."""
+        if not self.of_a_past_day and not self.centres_read(calculation, day):
+            return None
+        try:
+            (row,) = self.rows(calculation, (day,))
         except OperationalError:
             raise
         except WithheldError as reason:
-            self.log_withheld(version, str(reason))
+            later = not isinstance(reason, NotLearntError)
+            self.note_withheld(calculation, day, _Unanswered(str(reason), later))
             return None
         except Exception as error:
-            self.note_failure(version, days, error)
+            if self.of_a_past_day:
+                return self.failed_rows((day,), error)[0]
+            self.note_failure(calculation, (day,), error)
             return None
+        if row.status != MethodIssueStatus.ISSUED:
+            self.note_withheld(calculation, day, _Unanswered(row.status, may_answer_later=True))
+            return None
+        return row
 
-    def counted_days(self) -> dict[date, int]:
-        """Of the record behind each target day; empty where the count fails."""
-        days = self.prepared.inputs.target_days
-        count = self._or_none(OPEN_BLEND_V5, days, lambda: record_days(self.prepared.record))
-        return count or {}
-
-    def may_have_long_record(self) -> bool:
-        """The readings of a long record span at least its counted days."""
-        inputs = self.prepared.inputs
-        if not inputs.meter:
-            return False
-        first = slot_day(min(hour.start for hour in inputs.meter), inputs.plant.timezone)
-        return (max(inputs.target_days) - first).days >= LONG_RECORD_DAYS
-
-    def short_record_rows(self, days: tuple[date, ...]) -> list[MethodIssue]:
-        if not days:
-            return []
-        return self._or_none(OPEN_BLEND_V5, days, lambda: self.rows(OPEN_BLEND_V5, days)) or []
-
-    def issued_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
-        rows = self.rows(version, days)
-        if withheld := {row.status for row in rows if row.status != MethodIssueStatus.ISSUED}:
-            self.log_withheld(version, ",".join(sorted(withheld)))
-        return [row for row in rows if row.status == MethodIssueStatus.ISSUED]
-
-    def rows_by_record(self, usual: str) -> list[MethodIssue]:
-        """None for a day the usual version answers for."""
-        past = self.origin == MethodIssueOrigin.RETROSPECTIVE
-        corrected = usual != LONG_RECORD_VERSION
-        if past and not (corrected and self.may_have_long_record()):
-            return []
-        counted = self.counted_days()
-        rows = self.tomorrow_rows(counted) if corrected and not past else []
-        answered = {row.target_date for row in rows}
-        left = [day for day in counted if day not in answered]
-        if not past:
-            short = tuple(day for day in left if counted[day] < LONG_RECORD_DAYS)
-            rows += self.short_record_rows(short)
-        if corrected:
-            long = tuple(day for day in left if counted[day] >= LONG_RECORD_DAYS)
-            rows += self._issued_or_none(LONG_RECORD_VERSION, long)
-        return rows
-
-    def tomorrow_rows(self, counted_days: Mapping[date, int]) -> list[MethodIssue]:
-        """None where the version of the day's record answers."""
-        tomorrow = horizons(self.site.slot, self.prepared.inputs.plant.timezone)[0]
-        if counted_days.get(tomorrow, 0) < MIN_METER_DAYS:
-            return []
-        for version in TOMORROW_VERSIONS:
-            if self.centres_read(version, tomorrow) and (
-                rows := self._issued_or_none(version, (tomorrow,))
-            ):
-                return rows
-        return []
-
-    def centres_read(self, version: str, day: date) -> bool:
+    def centres_read(self, calculation: Calculation, day: date) -> bool:
         try:
             with limited_savepoint(CENTRE_READ_LIMIT):
-                self.prepared.centre(day, version)
+                self.prepared.centre(day, calculation.version)
         except Exception as error:
             if not isinstance(error, OperationalError) and not _connection_is_sound():
                 raise
-            self.note_failure(version, (day,), error)
+            self.note_failure(calculation, (day,), error)
             return False
         return True
 
-    def _issued_or_none(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
+    def last_rows(self, calculation: Calculation, days: tuple[date, ...]) -> list[MethodIssue]:
         if not days:
             return []
-        return self._or_none(version, days, lambda: self.issued_rows(version, days)) or []
-
-    def usual_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         try:
-            return self.rows(version, days)
+            return self.rows(calculation, days)
         except OperationalError:
             raise
         except Exception as error:
-            return self.failed_rows(version, days, error)
+            return self.failed_rows(days, error)
+
+    def notes(self, row: MethodIssue) -> dict[str, object]:
+        """Which versions failed for the row's day and what it has instead of the correction."""
+        day, present = row.target_date, SERVED[0].version
+        notes: dict[str, object] = {}
+        if failed := self.failed.get(day):
+            notes[FAILED_VERSIONS] = failed
+        if row.status != MethodIssueStatus.ISSUED:
+            return notes
+        why = self.unanswered.get(day)
+        corrected = recorded_calculation(row.version, row.inputs).corrected
+        if not corrected:
+            notes |= uncorrected(why.reason if why else "no_correction_served")
+        if why and not self.of_a_past_day and (corrected or why.may_answer_later):
+            notes[RESERVE_FOR] = present
+        return notes
 
 
 def compute_rows(
@@ -517,25 +554,17 @@ def compute_rows(
     label: datetime | None = None,
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
-    """The version is chosen for each target day by the record behind it; an estimate of a past
-    day with a short record takes the usual version. A database error fails every day of the call,
-    whichever version met it, so that the whole call is tried again; only the runs of the weather
-    centres may stay unread. A row names the versions that failed before its own."""
+    """A database error fails every day of the call, whichever version met it, so that the whole
+    call is tried again; only the runs of the weather centres may stay unread before a mail."""
     issuance = _Issuance(
         site, configuration, prepared, elapsed, site.slot if label is None else label, origin
     )
-    usual = choose_version(prepared.inputs.plant.layouts_by_date)
-    target_days = prepared.inputs.target_days
     try:
-        rows = issuance.rows_by_record(usual)
-        done = {row.target_date for row in rows}
-        if days := tuple(day for day in target_days if day not in done):
-            rows += issuance.usual_rows(usual, days)
+        rows = issuance.rows_in_turn()
     except OperationalError as error:
         if retry_database_errors:
             raise
-        return issuance.failed_rows(usual, target_days, error)
+        return issuance.failed_rows(prepared.inputs.target_days, error)
     for row in rows:
-        if failed := issuance.failed.get(row.target_date):
-            row.diagnostics[FAILED_VERSIONS] = failed
+        row.diagnostics |= issuance.notes(row)
     return sorted(rows, key=lambda row: row.target_date)

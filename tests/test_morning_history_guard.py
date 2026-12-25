@@ -142,7 +142,7 @@ def test_short_meter_history_adds_no_weather_requests_across_schedule_reclaim_an
     rows = list(MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE).order_by("target_date"))
     assert [row.target_date for row in rows] == [TODAY, TOMORROW, AFTER]
     assert all(row.status == MethodIssueStatus.SHORT_METER_HISTORY for row in rows)
-    assert all(row.version == "open-blend-v5" for row in rows)
+    assert all(row.version == "open-blend-v7" for row in rows)
     coverage = rows[-1].diagnostics.get("history_coverage")
     assert coverage is not None
     assert coverage["stage"] == MethodIssueStatus.SHORT_METER_HISTORY
@@ -260,7 +260,7 @@ def test_catch_up_issues_from_held_gates_when_remaining_weather_history_arrives_
     assert all(
         {"history_coverage", "history_progress"}.isdisjoint(row.diagnostics) for row in issued
     )
-    assert all(row.version == "open-blend-v5" for row in issued)
+    assert all(row.version == "open-blend-v7" for row in issued)
 
 
 @pytest.mark.parametrize(
@@ -439,7 +439,7 @@ def test_system_enrolled_plant_matches_person_enrolled_twin_and_shares_cell_runs
             MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE).order_by("target_date")
         )
         assert [row.status for row in rows] == [MethodIssueStatus.ISSUED] * 3
-        assert all(row.version == "open-blend-v5" for row in rows)
+        assert all(row.version == "open-blend-v7" for row in rows)
 
 
 def _seed_live_shaped_tracker(label: str, *, latitude: float, longitude: float) -> Plant:
@@ -574,9 +574,9 @@ def test_live_shaped_tracker_requests_and_issues_stay_identical(
     assert job.status == SlotStatus.SUCCEEDED
     rows = list(MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE).order_by("target_date"))
     assert [(row.target_date, row.version, row.status) for row in rows] == [
-        (TODAY, "open-blend-v5", MethodIssueStatus.ISSUED),
-        (TOMORROW, "open-blend-v5", MethodIssueStatus.ISSUED),
-        (AFTER, "open-blend-v5", MethodIssueStatus.ISSUED),
+        (TODAY, "open-blend-v7", MethodIssueStatus.ISSUED),
+        (TOMORROW, "open-blend-v7", MethodIssueStatus.ISSUED),
+        (AFTER, "open-blend-v7", MethodIssueStatus.ISSUED),
     ]
     for row in rows:
         prepared = prepare_recorded_issue(row)

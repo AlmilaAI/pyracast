@@ -11,6 +11,7 @@ from django.utils import timezone
 from pyracast.forecast_method.contract import Site
 from pyracast.method_forecasts import forecast_update_runtime as updates
 from pyracast.method_forecasts.forecast_update_scope import DueCall
+from pyracast.method_forecasts.inputs import prepared_together
 from pyracast.plants.models import MethodIssue, Plant, PlantCapacity
 from tests.support import morning_history
 from tests.support.centre_weather import cloud_of, keep_history, weather_hour
@@ -64,7 +65,6 @@ def updated(
     rows: list[MethodIssue], capacity: PlantCapacity, incident_revision_ids: tuple[int, ...] = ()
 ) -> dict[int, updates._Recalculated]:
     """The issues of the days ahead, computed again with another capacity or with outages."""
-    (group,) = updates._prepared_together(rows)
     due = DueCall(
         call_key=(rows[0].plant_id, REFERENCE, REFERENCE),  # type: ignore[arg-type]
         lane="",
@@ -80,6 +80,9 @@ def updated(
         incident_revision_ids=incident_revision_ids,
         capacity=capacity,
     )
-    return updates._recalculate(
-        group, due, "Europe/Istanbul", known_at=REFERENCE + HOUR, started=0.0
-    )
+    again: dict[int, updates._Recalculated] = {}
+    for group in prepared_together(rows):
+        again |= updates._recalculate(
+            group, due, "Europe/Istanbul", known_at=REFERENCE + HOUR, started=0.0
+        )
+    return again

@@ -3,7 +3,7 @@ from types import MappingProxyType
 
 from pyracast.forecast_method import candidates
 from pyracast.forecast_method.contract import DayForecast
-from pyracast.shared_correction.centre_version import CENTRE_FITS, WithheldError
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, WithheldError
 from pyracast.shared_correction.version import (
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
@@ -12,10 +12,10 @@ from pyracast.shared_correction.version import (
     open_blend_v5_shared,
 )
 
-from .assemble import horizons
+from .calculation import Calculation
 from .computed_day import ComputedDay
 from .inputs import Prepared
-from .issue import checked_output, compute_version, refused_by_level
+from .issue import checked_output, compute, refused_by_level
 
 # These lower the cap in a recorded partial outage; the others take the method input alone.
 _NEW_BASE = MappingProxyType(
@@ -25,16 +25,18 @@ _NEW_BASE = MappingProxyType(
 
 def replayable_versions() -> frozenset[str]:
     others = candidates.replayable_versions().keys()
-    own = {*_NEW_BASE, *CENTRE_FITS}
+    own = {*_NEW_BASE, *CENTRE_VERSIONS}
     if twice := sorted(others & own):
         raise ValueError(f"A version is listed twice: {', '.join(twice)}")
     return frozenset(others | own)
 
 
-def replay_forecast(version: str, prepared: Prepared) -> tuple[ComputedDay, ...]:
+def replay_forecast(version: str, prepared: Prepared, day: date) -> tuple[ComputedDay, ...]:
+    """The versions with the weather centres' runs answer for `day` alone: each day has its own
+    calculation."""
     inputs = prepared.inputs
-    if version in CENTRE_FITS:
-        return compute_version(version, prepared, (_tomorrow(prepared),))
+    if version in CENTRE_VERSIONS:
+        return _of_the_centres(version, prepared, day)
     if version in _NEW_BASE:
         output = _NEW_BASE[version](prepared.record)
         return refused_by_level(checked_output(output, version, inputs.target_days))
@@ -42,13 +44,15 @@ def replay_forecast(version: str, prepared: Prepared) -> tuple[ComputedDay, ...]
     return checked_output(output, version, inputs.target_days).days
 
 
-def _tomorrow(prepared: Prepared) -> date:
-    """The only day that the versions with the weather centres' runs are issued for."""
-    inputs = prepared.inputs
-    tomorrow = horizons(inputs.slot_at, inputs.plant.timezone)[0]
-    if tomorrow not in inputs.target_days:
-        raise WithheldError("not_for_tomorrow")
-    return tomorrow
+def _of_the_centres(version: str, prepared: Prepared, day: date) -> tuple[ComputedDay, ...]:
+    """As the issue recorded it; beside another version's issue, as a past day is computed."""
+    recorded = prepared.recorded
+    if recorded is not None and recorded.version == version:
+        return compute(recorded, prepared, (day,))
+    try:
+        return compute(Calculation(version), prepared, (day,))
+    except WithheldError:
+        return compute(Calculation(version, corrected=False), prepared, (day,))
 
 
 def uncorrected_hours(day: DayForecast) -> int | None:

@@ -26,7 +26,6 @@ from pyracast.forecast_method.contract import (
     PanelArray,
     SingleAxisMount,
 )
-from pyracast.forecast_method.method import choose_version
 from pyracast.plants.capacity import (
     CapacityArray,
     Row,
@@ -55,7 +54,6 @@ __all__ = [
     "assumed_array_for_mounting",
     "canonical_layout_rows",
     "dated_layouts",
-    "dated_layouts_if_computable",
     "forecast_rows",
     "last_forecast_day",
     "layout_filters",
@@ -64,7 +62,6 @@ __all__ = [
     "method_serves_plant",
     "method_serves_rows",
     "panel_mount",
-    "plant_version",
     "served_plant_ids",
     "simple_assumed_mounting",
     "with_latest_capacity_id",
@@ -137,19 +134,6 @@ def dated_layouts(rows: Sequence[Row]) -> tuple[DatedLayout, ...]:
         for row in rows
     ]
     return tuple(next(run) for _, run in groupby(built, key=lambda layout: layout.arrays))
-
-
-def dated_layouts_if_computable(rows: Sequence[Row]) -> tuple[DatedLayout, ...]:
-    if not rows:
-        return ()
-    try:
-        return dated_layouts(rows)
-    except ValueError:
-        return ()
-
-
-def plant_version(rows: Sequence[Row]) -> str:
-    return choose_version(dated_layouts_if_computable(rows))
 
 
 def _positive_finite(value: float | None) -> bool:

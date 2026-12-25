@@ -49,6 +49,7 @@ from tests.support.method_issues import (
     FACTS,
     LIVE_SLOT,
     VERSION,
+    issue_only_by,
 )
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -307,6 +308,7 @@ def test_an_outage_that_leaves_too_few_record_days_keeps_the_stored_figures(
     plant, state = mixed_call
     method = short_record_method([], 6, status_on={FIRST: "short_meter_history"})
     monkeypatch.setattr(issue_module, "open_blend_v5", method)
+    issue_only_by(monkeypatch, SHORT_RECORD_VERSION)
 
     assert _refused_with_the_stored_figures(plant, state) == (
         "insufficient_history",
@@ -319,6 +321,7 @@ def test_a_level_above_the_declared_power_keeps_the_stored_figures(
 ) -> None:
     plant, state = mixed_call
     monkeypatch.setattr(issue_module, "open_blend_v5", short_record_method([], 9, level=1.06))
+    issue_only_by(monkeypatch, SHORT_RECORD_VERSION)
 
     assert _refused_with_the_stored_figures(plant, state) == ("method_error", "facts_incomplete")
 
@@ -348,7 +351,6 @@ def test_a_late_outage_keeps_a_day_of_the_shared_correction_on_it_after_the_way_
     plant, state = mixed_call
     shared = "open-blend-v5-shared"
     rewrite(plant.issue_on(FIRST), version=shared, diagnostics={"method": {"record_days": 400}})
-    assert issue_module.LONG_RECORD_VERSION == VERSION
     told: list[Sequence[InverterAcInService]] = []
     method = short_record_method([], 400)
 

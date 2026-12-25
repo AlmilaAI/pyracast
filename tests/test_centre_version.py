@@ -19,7 +19,7 @@ from pyracast.forecast_method.contract import (
     Member,
     MethodInput,
 )
-from pyracast.shared_correction import centre_version, day_net
+from pyracast.shared_correction import day_net
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_base import CentreBase
 from pyracast.shared_correction.centre_light import (
@@ -31,7 +31,7 @@ from pyracast.shared_correction.centre_light import (
     met_office_light,
 )
 from pyracast.shared_correction.centre_version import (
-    CENTRE_FITS,
+    CENTRE_VERSIONS,
     OPEN_BLEND_V6,
     OPEN_BLEND_V7,
     WithheldError,
@@ -58,6 +58,7 @@ from tests.support.shared_correction import (
 TOMORROW = TARGETS[0]
 HISTORY = 75
 REFERENCE = LABORATORY.with_name("day_net.npz")
+(V6_FIT,) = CENTRE_VERSIONS[OPEN_BLEND_V6].fits
 SHIPPED = files("pyracast.shared_correction")
 type Change = Callable[[CentreWeather], CentreWeather]
 
@@ -258,7 +259,7 @@ def test_the_american_model_stays_on_days_without_the_other_run(
     base = CentreBase(
         record,
         replace(centre, met_office=held),
-        centre_net(OPEN_BLEND_V6).direct_share,
+        centre_net(V6_FIT).direct_share,
         days.index(TOMORROW),
     ).base
 
@@ -330,7 +331,7 @@ def test_days_that_only_one_source_holds_keep_their_own_sky(
     shared = CentreBase(
         record,
         uneven,
-        centre_net(OPEN_BLEND_V6).direct_share,
+        centre_net(V6_FIT).direct_share,
         record.world.days.index(TOMORROW),
     )._sky_on(days)
 
@@ -379,7 +380,7 @@ def test_a_block_of_the_ensemble_keeps_its_share_and_dark_ones_take_the_next() -
 
 def test_the_learnt_share_of_direct_light_grows_with_a_clear_sky() -> None:
     _, sky = sky_of(date(2026, 6, 21))
-    table = centre_net(OPEN_BLEND_V6).direct_share
+    table = centre_net(V6_FIT).direct_share
 
     clear, dull = (light_of_share(np.full(24, k), sky, table) for k in (1.0, 0.3))
 
@@ -392,7 +393,7 @@ def test_the_learnt_share_of_direct_light_grows_with_a_clear_sky() -> None:
 
 @pytest.mark.parametrize("day", ["winter", "summer"])
 def test_the_shipped_net_gives_what_the_laboratory_gives(day: str) -> None:
-    net = centre_net(OPEN_BLEND_V6)
+    net = centre_net(V6_FIT)
     with np.load(REFERENCE, allow_pickle=False) as fixture:
         rows, hours, asked, expected = (
             fixture[f"{day}_{name}"] for name in ("rows", "hours", "asked", "share")
@@ -423,7 +424,7 @@ def test_the_shipped_net_gives_what_the_laboratory_gives(day: str) -> None:
 def test_the_net_names_an_input_that_leaves_what_it_learnt(
     name: str, value: float, *, asked: bool, left: bool
 ) -> None:
-    net = centre_net(OPEN_BLEND_V6)
+    net = centre_net(V6_FIT)
     inputs = {rule.name: np.full(3, (rule.low + rule.high) / 2) for rule in net.inputs}
     inputs[name] = np.array([inputs[name][0], value, inputs[name][0]])
 
@@ -431,9 +432,7 @@ def test_the_net_names_an_input_that_leaves_what_it_learnt(
 
 
 def _changed(change: Callable[[dict[str, Any]], None]) -> bytes:
-    with np.load(
-        io.BytesIO(SHIPPED.joinpath(CENTRE_FITS[OPEN_BLEND_V6].net).read_bytes())
-    ) as stored:
+    with np.load(io.BytesIO(SHIPPED.joinpath(V6_FIT.net).read_bytes())) as stored:
         arrays = {name: stored[name] for name in stored.files}
     change(arrays)
     out = io.BytesIO()
@@ -473,7 +472,7 @@ def test_a_net_that_does_not_fit_together_is_refused(
     with pytest.raises(DamagedCorrectionFileError):
         day_net.read_net(content, sha256(content).hexdigest())
     with pytest.raises(DamagedCorrectionFileError, match="fingerprint"):
-        day_net.read_net(content, CENTRE_FITS[OPEN_BLEND_V6].net_sha256)
+        day_net.read_net(content, V6_FIT.net_sha256)
 
 
 @pytest.mark.parametrize(
@@ -487,20 +486,53 @@ def test_trees_and_net_are_asked_the_same_of_a_plant(
     version: str, trees_alone: int, models: list[str]
 ) -> None:
     """But for the last days, which only trees read and whose limits hold for every plant."""
-    trees, net = centre_trees(version), centre_net(version)
-    limits = {rule.name: rule for rule in net.inputs}
+    for fit in CENTRE_VERSIONS[version].fits:
+        trees, net = centre_trees(fit), centre_net(fit)
+        limits = {rule.name: rule for rule in net.inputs}
 
-    assert list(trees.models) == models
-    alone = [rule for rule in trees.inputs if rule.name not in limits]
-    assert len(alone) == trees_alone
-    assert all(rule.may_be_missing for rule in alone)
-    assert all(limits[rule.name] == rule for rule in trees.inputs if rule not in alone)
+        assert list(trees.models) == models
+        alone = [rule for rule in trees.inputs if rule.name not in limits]
+        assert len(alone) == trees_alone
+        assert all(rule.may_be_missing for rule in alone)
+        assert all(limits[rule.name] == rule for rule in trees.inputs if rule not in alone)
 
 
-def test_a_file_that_is_not_the_versions_own_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    fit = replace(CENTRE_FITS[OPEN_BLEND_V7], trees_sha256="0" * 64, net_sha256="0" * 64)
-    monkeypatch.setattr(centre_version, "CENTRE_FITS", {"another-fit": fit})
+def test_a_file_that_is_not_the_fits_own_is_refused() -> None:
+    fit = replace(V6_FIT, trees_sha256="0" * 64, net_sha256="0" * 64)
 
     for read in (centre_trees, centre_net):
         with pytest.raises(DamagedCorrectionFileError, match="fingerprint"):
-            read("another-fit")
+            read(fit)
+        with pytest.raises(DamagedCorrectionFileError, match="unreadable"):
+            read(replace(fit, trees="gone.npz", net="gone.npz"))
+
+
+def test_a_fit_answers_for_the_same_days_for_good() -> None:
+    """A new fit may only add a line: another one here changes days that were issued."""
+    listed = [
+        (version, fit.first_day, fit.trees_sha256[:8], fit.net_sha256[:8])
+        for version, known in CENTRE_VERSIONS.items()
+        for fit in known.fits
+    ]
+
+    assert listed == [
+        (OPEN_BLEND_V6, date.min, "5f5e08a6", "f2593e35"),
+        (OPEN_BLEND_V7, date.min, "894ae33b", "d564121a"),
+        (OPEN_BLEND_V7, date(2026, 12, 22), "28a01ed9", "140a634a"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("day", "position"),
+    [
+        (date(2026, 4, 4), 0),
+        (date(2026, 12, 21), 0),
+        (date(2026, 12, 22), 1),
+        (date(2027, 6, 1), 1),
+    ],
+)
+def test_the_forecast_day_chooses_a_fit_that_never_saw_it(day: date, position: int) -> None:
+    known = CENTRE_VERSIONS[OPEN_BLEND_V7]
+
+    assert known.fit_on(day) == known.fits[position]
+    assert known.fit_with(known.fits[position].digests) == known.fits[position]

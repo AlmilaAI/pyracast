@@ -531,6 +531,37 @@ def test_a_database_failure_during_the_method_remains_retryable(
     assert not MethodIssue.objects.filter(plant=plant).exists()
 
 
+@pytest.mark.parametrize("passes", [True, False])
+def test_a_fault_of_the_method_is_tried_again_before_it_is_final(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, *, passes: bool
+) -> None:
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+
+    system, plant, facts = retrospective_plant(monkeypatch)
+    recorded_access(monkeypatch, settings)
+    unit = start(system, facts).units.get()
+
+    def fail() -> None:
+        raise ArithmeticError("no figures")
+
+    fake_version(monkeypatch, before_return=fail)
+    for attempt in (1, 2):
+        deliver_retrospective_unit(unit.pk)
+        unit.refresh_from_db()
+        assert (unit.status, unit.attempts) == ("retry", attempt)
+        monkeypatch.setattr(timezone, "now", lambda at=unit.available_at: at)
+    if passes:
+        fake_version(monkeypatch)
+
+    deliver_retrospective_unit(unit.pk)
+
+    unit.refresh_from_db()
+    assert (unit.status, unit.outcome, unit.reason) == (
+        ("done", "computed", "") if passes else ("done", "not_computed", "method_error")
+    )
+    assert MethodIssue.objects.filter(plant=plant).exists() is passes
+
+
 def test_the_first_live_slot_writes_after_the_whole_retrospective_period_is_held(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:

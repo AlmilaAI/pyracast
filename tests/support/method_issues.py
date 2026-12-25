@@ -247,22 +247,22 @@ def _sample_day(
 
 
 def issue_only_by(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
-    """Any day not on a short record is issued by this version."""
+    """Any day, a past one too, is computed by this version."""
     from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.calculation import Calculation
 
-    monkeypatch.setattr(issue, "choose_version", lambda _layouts: version)
-    monkeypatch.setattr(issue, "LONG_RECORD_VERSION", version)
+    monkeypatch.setattr(issue, "SERVED", (Calculation(version),))
     present_version(monkeypatch, version)
 
 
 def accept_any_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Lets a plant with few or no readings be computed, by the usual version."""
+    """Lets a plant with few or no readings be computed, by a version that asks for none."""
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 
     monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
     monkeypatch.setattr(issue, "record_days", lambda inputs: dict.fromkeys(inputs.target_days, 365))
-    monkeypatch.setattr(issue, "LONG_RECORD_VERSION", VERSION)
+    issue_only_by(monkeypatch, VERSION)
 
 
 def fake_version(

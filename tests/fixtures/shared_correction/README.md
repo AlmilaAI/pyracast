@@ -17,3 +17,6 @@ invented rows. No number comes from a real plant.
 `last_days.npz` holds, for each case of `tests.support.last_days.CENTRE_CASES`, what the code that fitted
 `open-blend-v7` gives for tomorrow: `<case>_mw`, its power hour by hour, and `<case>_last_days`, the inputs named in
 `last_days_names` at the daylight hours.
+
+`december_fit.npz` holds the same for `DECEMBER_CASES`, invented days of March by the fit of `open-blend-v7` that
+ends in December 2025.

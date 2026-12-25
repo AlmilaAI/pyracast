@@ -1214,7 +1214,7 @@ def _issued_manifest(plant: Plant, slot: datetime) -> dict[str, Any]:
     call = recorded_call(issue)
     prepared = call.prepare()
     assert recorded_inputs_match(issue, prepared)
-    output = run_arm(issue.version, prepared, call.site)
+    output = run_arm(issue.version, prepared, call.site, issue.target_date)
     assert output_reproduced(
         issue.steps, issued_hourly_forecast(issue, context="replay"), output.days[issue.target_date]
     )

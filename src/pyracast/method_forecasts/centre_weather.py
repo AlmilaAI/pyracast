@@ -12,7 +12,7 @@ import numpy as np
 from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.shared_correction.centre_light import DAY_HOURS, CentreWeather, MetOfficeLight
-from pyracast.shared_correction.centre_version import CENTRE_FITS
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import light_at, runs_by_day, values_at_point
@@ -26,10 +26,10 @@ _SOURCES = (Source.ENSEMBLE, Source.MET_OFFICE, Source.CLOUD_LAYERS)
 
 def sources_of(version: str) -> tuple[Source, ...]:
     """What a version reads; none where only a later release knows it."""
-    fit = CENTRE_FITS.get(version)
-    if fit is None:
+    known = CENTRE_VERSIONS.get(version)
+    if known is None:
         return ()
-    return (*_SOURCES, Source.WEATHERNEXT) if fit.reads_last_days else _SOURCES
+    return (*_SOURCES, Source.WEATHERNEXT) if known.reads_last_days else _SOURCES
 
 
 @dataclass(frozen=True)

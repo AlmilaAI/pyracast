@@ -419,7 +419,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
     )
     as_issued = as_issued_report(read.plant, day_past, day_past, NOW)
     assert as_issued.missed_days == (day_past,)
-    assert arm_a_versions(read.plant, day_past, day_past, NOW) == {"open-blend-v4"}
+    assert arm_a_versions(read.plant, day_past, day_past) == {"open-blend-v4"}
 
     # retrospective_runtime._finish_replacement locks only customer-visible issues when a SHADOW
     # row shares the exact same (plant, slot_at, target_date) with a smaller primary key.

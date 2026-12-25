@@ -504,14 +504,12 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
     from pyracast.openmeteo.access import Mode
     from pyracast.plants.layout import (
         dated_layouts,
-        dated_layouts_if_computable,
         layout_refusal,
         method_serves_plant,
     )
 
     with pytest.raises(ValueError, match="at least one capacity row"):
         dated_layouts(())
-    assert dated_layouts_if_computable(()) == ()
 
     incomplete_arrays = (
         CapacityArray(
