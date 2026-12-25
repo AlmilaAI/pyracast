@@ -3,10 +3,11 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
 import django.core.management.commands.migrate as django_migrate
+import psycopg
 from django.apps import apps
 from django.core.management.base import CommandError, CommandParser
 from django.core.management.commands.migrate import Command as DjangoMigrateCommand
-from django.db import connections
+from django.db import DatabaseError, connections
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.postgresql.base import DatabaseWrapper
 from django.db.migrations.executor import MigrationExecutor
@@ -183,6 +184,43 @@ def ledgered_executor() -> Iterator[None]:
         names["MigrationExecutor"] = django_executor
 
 
+def _psycopg_error(error: BaseException) -> psycopg.Error | None:
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, psycopg.Error):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _format_database_error(error: DatabaseError | psycopg.Error) -> str:
+    pg_error = _psycopg_error(error)
+    parts = [type(pg_error or error).__name__]
+    if pg_error is not None:
+        diag = pg_error.diag
+        fields = (
+            ("SQLSTATE", pg_error.sqlstate or diag.sqlstate),
+            ("schema", diag.schema_name),
+            ("table", diag.table_name),
+            ("column", diag.column_name),
+            ("constraint", diag.constraint_name),
+        )
+        parts += [f"{label}={value}" for label, value in fields if value]
+    return (
+        f"Database error during migration ({', '.join(parts)}). "
+        "Row values are omitted; inspect the PostgreSQL container log on the host for details."
+    )
+
+
+@contextmanager
+def row_values_omitted() -> Iterator[None]:
+    """PostgreSQL names the values of the refused row; they must not reach the release log."""
+    try:
+        yield
+    except (DatabaseError, psycopg.Error) as error:
+        raise CommandError(_format_database_error(error)) from None
+
+
 class Command(DjangoMigrateCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         super().add_arguments(parser)
@@ -192,11 +230,14 @@ class Command(DjangoMigrateCommand):
 
     def handle(self, *args: Any, **options: Any) -> str | None:
         connection = connections[options["database"]]
-        with migration_session(
-            connection,
-            lock_timeout=options["lock_timeout_seconds"],
-            statement_timeout=options["statement_timeout_seconds"],
-            idle_in_transaction_timeout=options["idle_in_transaction_timeout_seconds"],
+        with (
+            row_values_omitted(),
+            migration_session(
+                connection,
+                lock_timeout=options["lock_timeout_seconds"],
+                statement_timeout=options["statement_timeout_seconds"],
+                idle_in_transaction_timeout=options["idle_in_transaction_timeout_seconds"],
+            ),
         ):
             if holds_replaced_history(connection):
                 if options["check_unapplied"]:

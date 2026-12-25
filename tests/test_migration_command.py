@@ -1,7 +1,11 @@
 import itertools
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from io import StringIO
+from pathlib import Path
 from typing import Any, ClassVar, cast
 
 import psycopg
@@ -10,6 +14,7 @@ from django.apps import apps
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.core.management.commands.migrate import Command as DjangoMigrateCommand
 from django.db import DatabaseError, connection, transaction
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations import Migration
@@ -360,3 +365,147 @@ def test_migrate_command_accepts_leaf_and_delegates_invalid_targets_to_django() 
         call_command("migrate", "plants", "9999", plan=True, verbosity=0)
     with pytest.raises(CommandError):
         call_command("migrate", "auth", "00", plan=True, verbosity=0)
+
+
+MIGRATION_DIAG_VALUE = "contact@plant.example"
+
+
+@pytest.mark.parametrize(
+    ("statement", "expected_parts"),
+    [
+        pytest.param(
+            "CREATE UNIQUE INDEX migration_diag_unique ON migration_diag_probe_rows (email)",
+            (
+                "SQLSTATE=23505",
+                "schema=public",
+                "table=migration_diag_probe_rows",
+                "constraint=migration_diag_unique",
+            ),
+            id="unique-index",
+        ),
+        pytest.param(
+            "ALTER TABLE migration_diag_probe_rows "
+            "ADD CONSTRAINT migration_diag_price_chk CHECK (price IS NOT NULL) NOT VALID; "
+            "UPDATE migration_diag_probe_rows SET id = id + 10",
+            (
+                "SQLSTATE=23514",
+                "schema=public",
+                "table=migration_diag_probe_rows",
+                "constraint=migration_diag_price_chk",
+            ),
+            id="check-on-update",
+        ),
+        pytest.param(
+            "ALTER TABLE migration_diag_probe_rows ALTER COLUMN price SET NOT NULL",
+            (
+                "SQLSTATE=23502",
+                "schema=public",
+                "table=migration_diag_probe_rows",
+                "column=price",
+            ),
+            id="not-null-column",
+        ),
+        pytest.param(
+            "SELECT 'contact@plant.example'::integer",
+            ("SQLSTATE=22P02",),
+            id="invalid-input-syntax",
+        ),
+    ],
+)
+def test_migrate_omits_row_values_and_names_diagnostics_on_database_error(
+    statement: str, expected_parts: tuple[str, ...], tmp_path: Path
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    migrations = tmp_path / "migration_diag_probe" / "migrations"
+    migrations.mkdir(parents=True)
+    (tmp_path / "migration_diag_probe" / "__init__.py").touch()
+    (migrations / "__init__.py").touch()
+    fill = (
+        "CREATE TABLE migration_diag_probe_rows (id integer, email text, price numeric); "
+        "INSERT INTO migration_diag_probe_rows VALUES "
+        "(1, 'contact@plant.example', 1234.56), (2, 'contact@plant.example', NULL)"
+    )
+    for name, dependency, sql in (
+        ("0001_rows", None, fill),
+        ("0002_rule", "0001_rows", statement),
+    ):
+        needs = [] if dependency is None else [("migration_diag_probe", dependency)]
+        (migrations / f"{name}.py").write_text(
+            "from django.db import migrations\n\n\n"
+            "class Migration(migrations.Migration):\n"
+            f"    dependencies = {needs!r}\n"
+            f"    operations = [migrations.RunSQL({sql!r})]\n",
+            encoding="utf-8",
+        )
+    (tmp_path / "migration_diag_settings.py").write_text(
+        "from tests.settings import *\n\n"
+        "INSTALLED_APPS = [*INSTALLED_APPS, 'migration_diag_probe']\n"
+        f"DATABASES['default']['NAME'] = {str(connection.settings_dict['NAME'])!r}\n",
+        encoding="utf-8",
+    )
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import pyracast.cli as cli; cli.main()",
+                "migrate",
+                "--noinput",
+            ],
+            cwd=root,
+            env={
+                **os.environ,
+                "DJANGO_SETTINGS_MODULE": "migration_diag_settings",
+                "PYTHONPATH": os.pathsep.join([str(tmp_path), str(root)]),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+        )
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS migration_diag_probe_rows")
+            cursor.execute("DELETE FROM django_migrations WHERE app = 'migration_diag_probe'")
+
+    printed = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "Applying migration_diag_probe.0002_rule..." in result.stdout
+    for part in expected_parts:
+        assert part in result.stderr
+    assert "PostgreSQL container log" in result.stderr
+    assert MIGRATION_DIAG_VALUE not in printed
+    assert "1234.56" not in printed
+
+
+@pytest.mark.parametrize("mode", ["django", "psycopg", "plain"])
+def test_migrate_formats_database_and_psycopg_errors_without_values(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    before = session_settings()
+
+    def fail_handle(_self: object, *_args: object, **_options: object) -> None:
+        if mode == "plain":
+            raise DatabaseError(f"row value {MIGRATION_DIAG_VALUE}")
+        if mode == "psycopg":
+            raw = connection.connection
+            assert raw is not None
+            raw.execute("SELECT 'contact@plant.example'::integer")
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 'contact@plant.example'::integer")
+
+    monkeypatch.setattr(DjangoMigrateCommand, "handle", fail_handle)
+    with pytest.raises(CommandError) as failure:
+        call_command("migrate", interactive=False, verbosity=0)
+
+    message = str(failure.value)
+    assert failure.value.__cause__ is None
+    assert failure.value.__suppress_context__ is True
+    assert MIGRATION_DIAG_VALUE not in message
+    assert "PostgreSQL container log" in message
+    if mode == "plain":
+        assert "SQLSTATE=" not in message
+    else:
+        assert "SQLSTATE=22P02" in message
+    assert session_settings() == before
+    assert_migration_lock_released_after_close()

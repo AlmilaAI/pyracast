@@ -45,6 +45,7 @@ EVENTS: Mapping[str, Event] = {
             "memory_available_percent": 35.0,
         },
     ),
+    "pyracast_reboot_required": Event("WARNING", "match", {"days": 7.5}),
     "pyracast_runtime_unhealthy": Event(
         "ERROR", "match", {"services": {"worker": "unhealthy"}, "heal": "cap_reached"}
     ),
