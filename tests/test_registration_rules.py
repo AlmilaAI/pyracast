@@ -350,7 +350,7 @@ def test_pure_registration_rules_and_edge_validations() -> None:
             licence_choice=RegistrationLicenceChoice.UNLICENSED_OWN_SITE,
             dc_capacity_mw=1.2,
             permitted_power_mw=None,
-            surplus_to_grid="yes",
+            zero_export_device="no",
             production_start=date(2025, 10, 1),
             site_equipment=SiteEquipmentChoice.STORAGE,
         ),
@@ -403,7 +403,7 @@ def test_pure_registration_rules_and_edge_validations() -> None:
             licence_choice=RegistrationLicenceChoice.UNLICENSED_OWN_SITE,
             dc_capacity_mw=1.2,
             permitted_power_mw=None,
-            surplus_to_grid="no",
+            zero_export_device="yes",
             production_start=date(2025, 10, 1),
             site_equipment=SiteEquipmentChoice.NONE,
         ),
@@ -449,7 +449,7 @@ def test_pure_registration_rules_and_edge_validations() -> None:
             mount_other="x",
             array_overrides=(ArrayOverride(position=1, tilt=10.0),),
         ),
-        dict(surplus_to_grid="yes"),
+        dict(zero_export_device="no"),
         dict(seller="self", seller_other="unexpected"),
         dict(
             licence_choice=RegistrationLicenceChoice.UNLICENSED_ALL_GRID,
@@ -459,12 +459,12 @@ def test_pure_registration_rules_and_edge_validations() -> None:
         dict(
             licence_choice=RegistrationLicenceChoice.UNLICENSED_ALL_GRID,
             seller=None,
-            surplus_to_grid="yes",
+            zero_export_device="no",
         ),
         dict(
             licence_choice=RegistrationLicenceChoice.UNLICENSED_OWN_SITE,
             seller=None,
-            surplus_to_grid=None,
+            zero_export_device=None,
         ),
     ]
     for changes in invalid_variants:

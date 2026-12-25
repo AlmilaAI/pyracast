@@ -72,10 +72,10 @@
         "unlicensedPowerQuestion": "Bağlantı anlaşmasındaki güç",
         "enterPowerInUnit": "Güç girin ({unit})",
         "notSure": "Bilmiyorum",
-        "surplusQuestion": "Fazla enerji şebekeye veriliyor mu?",
-        "surplusOption": {
-            "yes": "Evet",
-            "no": "Hayır",
+        "zeroExportQuestion": "Şebekeye enerji verilmesini engelleyen bir cihaz var mı?",
+        "zeroExportOption": {
+            "no": "Yok",
+            "yes": "Var, şebekeye hiç verilmiyor",
             "not_sure": "Bilmiyorum"
         },
         "productionStartLabel": "Santral ne zaman üretime başladı?",
@@ -145,19 +145,18 @@
             "market_code": "EIC kodu: üretim verileri bununla gelir"
         },
         "otherMountForecastNotice": "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır.",
-        "zeroExportLimitForecastNotice": "Şebekeye fazla enerji verilmediğinde henüz tahmin yapılmıyor.",
+        "unknownInverterNotice": "İnverter gücü bilinmeden tahmin yapılamaz; onaya göndermeden önce girebilirsiniz.",
+        "zeroExportLimitForecastNotice": "Şebekeye enerji verilmesini bir cihaz engellediğinde henüz tahmin yapılmıyor.",
         "reviewFooter": "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır.",
         "inverterCapacityHint": "Tahmin bu gücü aşmaz, arızada buna göre düşer. Tüm inverterlerin AC toplamı; tek hat şemasında yazar.",
-        "inverterBelowPermitted": "{kind, select, licensed {Lisanstaki} other {Bağlantı anlaşmasındaki}} güçten küçük: tüm inverterlerin toplamı mı?",
-        "changeSurplusAnswer": "Fazla enerji yanıtını değiştir"
+        "inverterBelowPermitted": "{kind, select, licensed {Lisanstaki} other {Bağlantı anlaşmasındaki}} güçten küçük: tüm inverterlerin toplamı mı?"
     },
     "PendingPlant": {
         "submittedRecord": "Gönderilen kayıt",
         "inReview": "Pyracast bilgilerinizi inceliyor; sonucu e-postayla bildireceğiz.",
         "inReviewReadonly": "Pyracast bilgilerinizi inceliyor.",
         "forecastEmailAfterApproval": "Santral onaylanınca tahmin e-postası santrali ekleyen kişiye açılır.",
-        "directionSupportAction": "Panellerinizin baktığı yönü Pyracast'e yazın: {contact}",
-        "missingExportLimit": "Şebekeye veriş sınırı bilinmiyor"
+        "directionSupportAction": "Panellerinizin baktığı yönü Pyracast'e yazın: {contact}"
     },
     "PlantConfiguration": {
         "plantName": "Santral adı",
@@ -181,6 +180,7 @@
             "unsupported_site_equipment": "Bu ölçüm noktasında depolama veya başka üretim bulunurken henüz tahmin yapılmıyor.",
             "datedStepPrefix": "{date} tarihinden itibaren: {message}",
             "export_limit_below_inverter_capacity": "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor.",
+            "clear_export_limit": "Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin.",
             "export_limit_zero": "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor.",
             "in_review": "Pyracast bu santrali incelerken tahminler bekler.",
             "no_production_data": "Henüz üretim verisi yok.",
@@ -203,7 +203,7 @@
             "no_production_data_production_file_received": "Üretim dosyanız alındı; kaydediliyor.",
             "no_production_data_production_file_received_pending": "Üretim dosyanız alındı; santral onaylanınca kaydedilecek.",
             "no_production_data_file_readonly": "Henüz üretim verisi yok. Çalışma alanı yöneticisinin Üretim ekranından üretim dosyası yüklemesi gerekiyor.",
-            "production_file_length": "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir.",
+            "production_file_length": "Dosyada en az son üç haftanın saatlik üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir.",
             "add_code": "EIC kodunu ekle",
             "confirm_code": "EIC kodunu onayla",
             "check_code": "EIC kodunu kontrol et",
@@ -214,10 +214,14 @@
             "downloading_weather_history": "Santralin konumu için geçmiş hava verileri indiriliyor.",
             "gathering_history": "İlk tahmin için geçmiş veriler toplanıyor.",
             "gathering_history_progress": "İlk tahmin için geçmiş veriler toplanıyor: {days, number}/{requiredDays, number} gün.",
+            "gathering_history_file": "Tahmin için {requiredDays, number} günlük üretim gerekiyor, şu an {days, number} gün var.",
+            "gathering_history_file_hours": "Üretim kaydında tahmin için yeterli gündüz saati yok.",
+            "longer_file": "En az son üç haftanın üretim dosyasını yükleyin.",
             "production_above_power": "Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin."
         },
         "exportLimitSetByPyracast": "Pyracast belirledi. Değişmesi gerekiyorsa Pyracast'e yazın: {contact}",
         "exportLimitUnknownHint": "Bilinmiyor — boş bırakın ya da 0'dan büyük bir değer girin.",
+        "exportLimitDeviceHint": "Yalnız şebekeye verişi sınırlayan bir cihaz varsa girin. İnverter gücü değiştiyse Teknik bilgiler'den düzeltin.",
         "stationAcClearedHint": "Bu değeri değiştirirseniz istasyonların AC değerleri silinir.",
         "productionStart": "Üretime başlama tarihi",
         "eicCode": "EIC kodu",

@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from statistics import fmean
@@ -18,10 +18,10 @@ from pyracast.forecast_method.contract import (
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.open_blend import issue_day
 
-from .base_record import PAST_DAYS, BaseRecord
+from .base_record import BaseRecord
 from .correction_file import SharedCorrection, shared_correction
 from .hourly_inputs import mostly_tracking, part_of_day, usual_miss, weather_inputs
-from .repaired_base import BaseDay
+from .repaired_base import PAST_DAYS, BaseDay, RepairedBase
 
 OPEN_BLEND_V5 = "open-blend-v5"
 OPEN_BLEND_V5_SHARED = "open-blend-v5-shared"
@@ -64,13 +64,16 @@ def _hours(record: BaseRecord, target: BoolArray, base: BaseDay) -> tuple[HourFo
     return tuple(hours)
 
 
-def _base_forecast(record: BaseRecord, day: date) -> DayForecast:
-    world = record.world
+def base_forecast(
+    record: BaseRecord, day: date, other_base: RepairedBase | None = None
+) -> DayForecast:
+    """`other_base` holds further weather models beside those of the record."""
+    world, repaired = record.world, other_base or record.base
     index = world.days.index(day)
     target = world.day_index == index
     record_days = record.base.counted_days(index)
     lowest_cap_mw = float(world.cap_mw[target].min())
-    base = record.base.on(index)
+    base = repaired.on(index)
     if base is None:
         refused = issue_day(world, record.chains, day)
         diagnostics = NewBaseDiagnostics(
@@ -83,7 +86,7 @@ def _base_forecast(record: BaseRecord, day: date) -> DayForecast:
     read = np.isfinite(world.meter_mwh) & (world.day_index <= index - METER_LAG_DAYS)
     diagnostics = NewBaseDiagnostics(
         levels=base.levels,
-        runs={member: world.runs[member, day] for member in base.levels},
+        runs={member: world.runs.get((member, day)) for member in base.levels},
         blend_mwh=float(blend.sum()) if len(blend) else None,
         analog_history_hours=base.similar_hours,
         meter_days=len(np.unique(world.day_index[read])),
@@ -103,12 +106,14 @@ def _base_forecast(record: BaseRecord, day: date) -> DayForecast:
 
 
 def _own_misses(
-    record: BaseRecord, day: int, from_noon: FloatArray
+    record: BaseRecord, day: int, from_noon: FloatArray, past_mw: FloatArray | None = None
 ) -> tuple[FloatArray, FloatArray]:
-    """Meter less the base as a share of AC over the last 14 and 60 days, per hour of the day."""
+    """Meter less the base as a share of AC over the last 14 and 60 days, per hour of the day.
+    `past_mw` is what another base than the record's own gave for those days."""
     world = record.world
+    past_mw = record.past_mw if past_mw is None else past_mw
     miss = np.minimum(world.meter_mwh / world.cap_mw, _MOST_METER_SHARE)
-    miss = np.where(world.daylight, miss - record.past_mw / world.cap_mw, np.nan)
+    miss = np.where(world.daylight, miss - past_mw / world.cap_mw, np.nan)
     part = part_of_day(from_noon)
     last = day - METER_LAG_DAYS
 
@@ -119,13 +124,18 @@ def _own_misses(
     return over(_RECENT_MISS_DAYS), over(PAST_DAYS)
 
 
-def _hourly_inputs(
-    record: BaseRecord, weather: Mapping[str, FloatArray], day: int, base_mw: FloatArray
+def plant_inputs(
+    record: BaseRecord,
+    weather: Mapping[str, FloatArray],
+    day: int,
+    base_mw: FloatArray,
+    past_mw: FloatArray | None = None,
 ) -> dict[str, FloatArray]:
+    """Of the hours of the day, with its base from the record or, with `past_mw`, another one."""
     world = record.world
     target = world.day_index == day
     cap_mw = world.cap_mw[target]
-    recent, long = _own_misses(record, day, weather["noon"])
+    recent, long = _own_misses(record, day, weather["noon"], past_mw)
     tracking = mostly_tracking(record.layout_on(day).arrays)
     return {
         **{name: values[target] for name, values in weather.items()},
@@ -136,6 +146,24 @@ def _hourly_inputs(
         "m1": recent,
         "m2": long,
     }
+
+
+def with_misses(day: DayForecast, miss_mw: FloatArray, record: BaseRecord) -> DayForecast:
+    """The day with the expected miss added, inside the cap; an hour without one stays."""
+    world = record.world
+    target = world.day_index == world.days.index(day.day)
+    base_mw = np.array([hour.power_mw for hour in day.hours], np.float64)
+    corrected_mw = np.clip(base_mw + miss_mw, 0.0, world.cap_mw[target])
+    corrected = np.isfinite(miss_mw)
+    diagnostics = replace(
+        cast(NewBaseDiagnostics, day.diagnostics),
+        uncorrected_hours=int(np.count_nonzero(world.daylight[target] & ~corrected)),
+    )
+    hours = tuple(
+        replace(hour, power_mw=float(power)) if changed else hour
+        for hour, power, changed in zip(day.hours, corrected_mw, corrected, strict=True)
+    )
+    return replace(day, hours=hours, diagnostics=diagnostics)
 
 
 def _corrected_day(
@@ -150,22 +178,11 @@ def _corrected_day(
     if base.status != "issued" or known.record_days < correction.models[LONG_RECORD].record_days:
         return base
 
-    target = world.day_index == day
     base_mw = np.array([hour.power_mw for hour in base.hours], np.float64)
-    cap_mw = world.cap_mw[target]
-    share = correction.share(LONG_RECORD, _hourly_inputs(record, weather, day, base_mw))
-    corrected_mw = np.clip(base_mw + share * cap_mw, 0.0, cap_mw)
-    corrected = np.isfinite(share)
-    diagnostics = replace(
-        known,
-        model=LONG_RECORD,
-        uncorrected_hours=int(np.count_nonzero(world.daylight[target] & ~corrected)),
-    )
-    hours = tuple(
-        replace(hour, power_mw=float(power)) if changed else hour
-        for hour, power, changed in zip(base.hours, corrected_mw, corrected, strict=True)
-    )
-    return replace(base, hours=hours, diagnostics=diagnostics)
+    inputs = plant_inputs(record, weather, day, base_mw)
+    share = correction.share(LONG_RECORD, inputs)
+    named = replace(base, diagnostics=replace(known, model=LONG_RECORD))
+    return with_misses(named, share * world.cap_mw[world.day_index == day], record)
 
 
 def record_days(record: BaseRecord) -> dict[date, int]:
@@ -175,15 +192,15 @@ def record_days(record: BaseRecord) -> dict[date, int]:
     }
 
 
-def open_blend_v5(record: BaseRecord) -> MethodOutput:
+def open_blend_v5(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
     """Similar hours of the whole record and of its last 30 counted days, weighed alike. A
-    recorded partial outage lowers the power cap to the inverter AC left in service."""
-    return MethodOutput(
-        OPEN_BLEND_V5, tuple(_base_forecast(record, day) for day in record.target_days)
-    )
+    recorded partial outage lowers the power cap to the inverter AC left in service. `days` are
+    some of the record's target days, all by default."""
+    asked = record.target_days if days is None else days
+    return MethodOutput(OPEN_BLEND_V5, tuple(base_forecast(record, day) for day in asked))
 
 
-def open_blend_v5_shared(record: BaseRecord) -> MethodOutput:
+def open_blend_v5_shared(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
     """`open-blend-v5`, corrected by what other solar plants show where the plant's own record
     is long enough."""
     correction = shared_correction()
@@ -191,7 +208,7 @@ def open_blend_v5_shared(record: BaseRecord) -> MethodOutput:
     return MethodOutput(
         OPEN_BLEND_V5_SHARED,
         tuple(
-            _corrected_day(correction, record, weather, _base_forecast(record, day))
-            for day in record.target_days
+            _corrected_day(correction, record, weather, base_forecast(record, day))
+            for day in (record.target_days if days is None else days)
         ),
     )

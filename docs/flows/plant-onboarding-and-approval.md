@@ -12,19 +12,19 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and unlicensed distribution grid level; `POST /api/tenants/<id>/sites/preview/` previews those derived values
   and forecast eligibility before submission (`array_overrides` apply only to roof and fixed-ground arrays;
   tracker assumptions stay read-only and are corrected through support).
-- The review step takes the inverter AC optionally. Where the plant feeds its own site first, the agreement
-  power is assumed until one is given; elsewhere it stays unknown, since the export limit is no substitute.
-- The review and pending summary read ordered reasons from `src/pyracast/method_forecasts/readiness.py`.
-  Missing production data appears alongside dated layout problems. Administrators can correct inputs;
-  viewers see who can act.
+- The review step takes the inverter AC optionally. Where the plant feeds its own site first, it is assumed
+  from the agreement power, which never limits the forecast; elsewhere it stays unknown. A plant with a
+  device that stops all export is refused.
+- The review and pending summary read ordered reasons from `src/pyracast/method_forecasts/readiness.py`:
+  missing or too little production (a longer file is asked for where no meter fills it), layout problems.
 - The location, its plant, its technical details, its initial capacity/layout/equipment rows and its initial
   licence-and-sales row are created in one atomic transaction (`register_plant` → `create_plant`); an optional
   licensed EIC code is proposed in the same transaction without connecting until accepted
   ([epias-collection](epias-collection.md)). Points outside `src/pyracast/regions/zone_outlines/` are refused,
   and the server derives the time zone.
 - Registration and Settings find that code by the plant's registered name
-  (`src/pyracast/metering/directory_search.py`). A search reads only the held real-time list, where a proposal is
-  matched; it asks the market nothing and stores nothing.
+  (`src/pyracast/metering/directory_search.py`). A search reads only the held real-time list
+  and stores nothing.
 - Until a plant is first approved, also after a refusal, the Forecast tab shows the submitted record in the
   plant's `display_units` with what a forecast still needs. Production only says when it opens; in the first
   review of a plant that needs a file it takes the file, which is saved after approval
@@ -44,8 +44,7 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - One snapshot supplies the review page, declarations and market identity.
   Approval rechecks them under lock. A change refuses the submission and presents
   the current evidence for review. The approval event records that market identity or its absence.
-- A live connection takes precedence. A separate pending replacement remains outside that approval.
-  Approval leaves open EIC proposals untouched.
+- A live connection takes precedence. Approval leaves open EIC proposals untouched.
 - A licence-and-sales declaration requires documentary evidence or a live market connection. For first
   approval an unrestricted local match also qualifies, even before confirmation. Pending reconnection
   alone is insufficient. Use of the same code by other plants has no effect on approval.

@@ -4,7 +4,7 @@ export const REGISTRATION_ANSWER_ROW_ORDER = [
     "licence",
     "dc_power",
     "permitted_power",
-    "surplus",
+    "zero_export",
     "production_start",
     "equipment",
 ] as const;
@@ -47,7 +47,7 @@ export function registrationRowLabels(
                     licenceKind === "unlicensed_own_site"
                   ? onboarding("unlicensedPowerQuestion")
                   : onboarding("exportLimitLabel"),
-        surplus: onboarding("surplusQuestion"),
+        zero_export: onboarding("zeroExportQuestion"),
         production_start: config("productionStart"),
         equipment: onboarding("equipmentLabel"),
         measurement_point: config("measurementPoint"),

@@ -27,7 +27,7 @@ function stepFields(existing: boolean): Record<OnboardingStep, string[]> {
         size: [
             "dc_capacity_mw",
             "permitted_power_mw",
-            "surplus_to_grid",
+            "zero_export_device",
             "production_start",
             "site_equipment",
         ],
