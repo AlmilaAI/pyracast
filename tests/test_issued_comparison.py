@@ -10,12 +10,14 @@ from django.utils import timezone
 
 from pyracast.local_time import local_day_bounds
 from pyracast.plants import performance
+from pyracast.plants.issued_forecasts import recalculated_issues
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueStatus,
     ProductionObservation,
 )
 from pyracast.plants.performance import ComparisonResult, production_comparison
+from pyracast.regions.zones import ISTANBUL_ZONE
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
@@ -716,6 +718,15 @@ def test_a_past_day_keeps_one_estimate_even_when_another_is_closer_to_production
     assert "issue" not in day
     assert "rule" not in day
     assert datetime.fromisoformat(day["forecast_slot_at"]) == chosen.slot_at
+    with timezone.override(ISTANBUL_ZONE):
+        estimates = recalculated_issues(
+            read.plant.pk,
+            chosen.target_date,
+            chosen.target_date,
+            local_day(0),
+            known_by=timezone.now(),
+        )
+    assert estimates[chosen.target_date].pk == chosen.pk
     assert sum(hour["forecast_energy_mwh"] for hour in day["hours"]) == 55
     forecast = read.forecast(-2)
     assert (

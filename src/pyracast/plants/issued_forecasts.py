@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import cache, reduce
 from operator import or_
@@ -21,7 +21,8 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, TruncTime
+from django.db.models.lookups import Exact
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.json_transforms import KeyTransform
@@ -108,11 +109,15 @@ def issue_at_current_basis() -> Q:
     )
 
 
+def _at_the_morning(moment: str) -> Q:
+    # A `__time` lookup would read the clock of the active zone, which is Istanbul in the console.
+    return Q(Exact(TruncTime(moment, tzinfo=UTC), MORNING_UTC.replace(tzinfo=None)))
+
+
 def of_the_morning() -> Q:
     """The morning's forecast, which scores its day and holds its alarms, whatever later rounds of
     that day made."""
-    at_the_morning = Q(reference_at__time=MORNING_UTC.replace(tzinfo=None))
-    return at_the_morning | Q(reference_at__lt=ONE_REFERENCE_FROM)
+    return _at_the_morning("reference_at") | Q(reference_at__lt=ONE_REFERENCE_FROM)
 
 
 def _eligible_issues(
@@ -459,6 +464,19 @@ def _resolve_past_day_versions(
     return [(row, None) for row in day_issues]
 
 
+def _resolve_past_day_rounds(day_issues: list[Any], *evidence: Any) -> list[tuple[Any, Any | None]]:
+    """The morning's forecasts agree among themselves: an unfinished update of a later round never
+    takes theirs away."""
+    resolved = [
+        pair
+        for morning in (True, False)
+        for pair in _resolve_past_day_versions(
+            [row for row in day_issues if row.of_the_morning is morning], *evidence
+        )
+    ]
+    return sorted(resolved, key=lambda pair: day_issues.index(pair[0]))
+
+
 def _of_past_days(value: KeyTransform, today: date) -> Case:
     return Case(
         When(Q(target_date__lt=today), then=value), default=Value(None), output_field=JSONField()
@@ -632,7 +650,7 @@ def issue_options(
                     tuple(replace(found, day_ahead=True) for found in built(resolved))
                     for resolved in (ready, earlier)
                 )
-            current = _resolve_past_day_versions(
+            current = _resolve_past_day_rounds(
                 day_issues, versions_by_issue, refusals_by_issue, pending_calls, excluded
             )
         if options := built(current):
@@ -902,7 +920,7 @@ def counted_outage_ids(estimates: Collection[MethodIssue]) -> dict[date, list[in
 def _one_estimate_per_day(estimates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     # Never the one closest to the production: that would improve the past by hindsight.
     return (
-        estimates.alias(at_present_morning=Q(slot_at__time=MORNING_UTC.replace(tzinfo=None)))
+        estimates.alias(at_present_morning=_at_the_morning("slot_at"))
         .order_by("target_date", "-at_present_morning", "-issued_at", "-slot_at", "-pk")
         .distinct("target_date")
     )
