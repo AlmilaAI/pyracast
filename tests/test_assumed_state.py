@@ -657,13 +657,13 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     for language, expected, forbidden in (
         (
             "en",
-            "Inverter stations 4, 5, 6, 7 out since 3 Jan 2027, counted as out for tomorrow; "
+            "Inverter stations 4\u20137 out since 3 Jan 2027, counted as out for tomorrow; "
             "expected return 5 Jan 2027. Back to normal?",
             ("In service:", "Private crew note"),
         ),
         (
             "tr",
-            "4, 5, 6, 7 numaral\u0131 inverter istasyonlar\u0131 3 Ocak 2027 tarihinden beri "
+            "4\u20137 numaral\u0131 inverter istasyonlar\u0131 3 Ocak 2027 tarihinden beri "
             "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 5 Ocak 2027); "
             "yar\u0131n\u0131n tahmininde de devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
             "Normale d\u00f6nd\u00fc m\u00fc?",
@@ -689,7 +689,7 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     prepare_delivery(delivery, at)
     msg_in = build_message(delivery)
     expected_in = (
-        "Inverter stations 4, 5, 6, 7 out since 3 Jan 2027, not counted as out for tomorrow; "
+        "Inverter stations 4\u20137 out since 3 Jan 2027, not counted as out for tomorrow; "
         "expected return 5 Jan 2027. Back to normal?"
     )
     for body in (msg_in.body, unescape(str(msg_in.alternatives[0][0])).replace("\xa0", " ")):

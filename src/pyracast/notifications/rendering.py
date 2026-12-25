@@ -180,7 +180,16 @@ def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
 
 
 def _station_numbers(stations: tuple[int, ...]) -> str:
-    return ", ".join(str(number) for number in stations)
+    runs: list[list[int]] = []
+    for number in stations:
+        if runs and number == runs[-1][-1] + 1:
+            runs[-1].append(number)
+        else:
+            runs.append([number])
+    return ", ".join(
+        f"{run[0]}–{run[-1]}" if len(run) > 2 else ", ".join(map(str, run))  # noqa: RUF001 -- a range.
+        for run in runs
+    )
 
 
 def _station_subject(prompt: OpenLossPrompt) -> str:
