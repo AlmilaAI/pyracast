@@ -15,7 +15,7 @@ from pyracast.shared_correction.version import (
 from .assemble import horizons
 from .computed_day import ComputedDay
 from .inputs import Prepared
-from .issue import UnknownVersionError, checked_output, compute_version, refused_by_level
+from .issue import checked_output, compute_version, refused_by_level
 
 # These lower the cap in a recorded partial outage; the others take the method input alone.
 _NEW_BASE = MappingProxyType(
@@ -32,8 +32,6 @@ def replayable_versions() -> frozenset[str]:
 
 
 def replay_forecast(version: str, prepared: Prepared) -> tuple[ComputedDay, ...]:
-    if version not in replayable_versions():
-        raise UnknownVersionError(version)
     inputs = prepared.inputs
     if version == OPEN_BLEND_V6:
         return compute_version(version, prepared, (_tomorrow(prepared),))

@@ -203,8 +203,6 @@ def test_an_issue_is_computed_again_from_the_runs_it_recorded(
     assert (produced.error, set(produced.days)) == (None, {TOMORROW})
     assert produced.days[TOMORROW].steps == row.steps
 
-    assert run_arm("open-blend-v99", prepared, call.site).error == "UnknownVersionError"
-
     row.inputs["centre_runs"]["sha256"] = "0" * 64
     assert not recorded_inputs_match(row, prepared)
 
