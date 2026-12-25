@@ -678,3 +678,30 @@ for (const [language, section, question, still] of [
             },
         ]);
     });
+
+test("a plan for some stations asks for the station count of a plant without one", async ({
+    page,
+}) => {
+    await signIn(page);
+    const server = await serveOutageWrites(page, answers());
+    await openPlant(page, "Outages");
+    const form = page.getByRole("region", { name: "Plan an outage" });
+    await page
+        .getByRole("button", { name: "Plan an outage", exact: true })
+        .click();
+    await form.getByRole("radio", { name: "Some stations" }).check();
+    await expect(
+        form.getByRole("link", {
+            name: "Enter the number of inverter stations under Capacity first.",
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(form.getByRole("checkbox")).toHaveCount(0);
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(form.getByRole("alert")).toContainText(
+        "Choose the stations that are out.",
+    );
+    expect(server.writes).toEqual([]);
+    await form.getByRole("radio", { name: "The whole plant" }).check();
+    await expect(times(page, "Start")).toBeVisible();
+});
