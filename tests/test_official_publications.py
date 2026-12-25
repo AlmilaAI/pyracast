@@ -69,11 +69,13 @@ from pyracast.metering.official_subscriptions import subscribe
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
+from pyracast.platform_admin.read_models import operations_context
 from tests.support.concurrency import (
     behind_open_transaction,
     row_locked_elsewhere,
     short_lock_timeout,
 )
+from tests.support.customer_ranks import only_pyracast_looks
 from tests.support.domain import NOW, System
 from tests.support.job_states import supersede_official_schedule_job
 from tests.support.metering import connect
@@ -542,6 +544,36 @@ def test_a_contradictory_revision_is_quarantined_until_new_evidence(
     assert incident.resolved_by_edition
     assert incident.resolved_by_edition.provider_revision_token == revision
     assert OfficialScheduleSnapshot.objects.count() == 1
+
+
+def test_only_the_shared_catalogue_alarms_while_nobody_sees_the_plant_of_a_faulty_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = "official_schedule_incidents"
+    system, _, provider, job = _job(monkeypatch, 1)
+    provider.failure = "schema"
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    assert delivery_health(NOW).alarms[key] == 1
+
+    only_pyracast_looks(system)
+    report = delivery_health(NOW)
+    assert key not in report.alarms
+    assert report.silent_counts[key] == 1
+
+    unit = OfficialIncident.objects.get()
+    catalogue = OfficialIncident.objects.create(
+        product="plant_list",
+        target_date=TODAY,
+        scope_key="c" * 64,
+        kind=unit.kind,
+        opened_at=unit.last_seen_at - HOUR,
+        last_seen_at=unit.last_seen_at - HOUR,
+        first_attempt=unit.first_attempt,
+        last_attempt=unit.last_attempt,
+        last_error=unit.last_error,
+    )
+    assert delivery_health(NOW).alarms[key] == 1
+    assert list(operations_context(key)["official_incidents"]) == [catalogue, unit]
 
 
 def test_stop_partitions_only_the_affected_incident_and_a_return_reopens_collection(

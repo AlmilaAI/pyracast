@@ -238,7 +238,7 @@ def on(day: date, hour: int, minute: int = 0) -> datetime:
     return datetime.combine(day, time(hour, minute), TIMEZONE)
 
 
-def test_a_meter_without_a_complete_day_raises_an_alarm_once_three_days_are_due(
+def test_a_meter_that_gives_no_day_raises_an_alarm_once_three_days_are_due(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, plant, linked = connected(monkeypatch)
@@ -257,6 +257,29 @@ def test_a_meter_without_a_complete_day_raises_an_alarm_once_three_days_are_due(
     metered(linked, connected_on + 2 * DAY, at=NOW + HOUR)
     assert alarms(on(fourth + 2 * DAY, 8, 59)) == {}
     assert alarms(on(fourth + 2 * DAY, 9)) == {"meter_days_missing": 1}
+
+
+def test_a_plant_whose_last_evening_hours_never_come_raises_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    for offset in range(1, 22):
+        metered(linked, NOW.date() + offset * DAY, at=NOW, hours=19)
+
+    mornings = [on(NOW.date() + offset * DAY, 9) for offset in (4, 13, 22)]
+    assert [alarms(morning) for morning in mornings] == [{}, {}, {}]
+    assert alarms(mornings[-1] + 3 * DAY) == {"meter_days_missing": 1}
+
+
+@pytest.mark.parametrize(("hours", "raised"), [(11, {"meter_days_missing": 1}), (12, {})])
+def test_a_day_counts_as_given_from_half_of_its_hours_on(
+    monkeypatch: pytest.MonkeyPatch, hours: int, raised: dict[str, int]
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    for offset in range(1, 4):
+        metered(linked, NOW.date() + offset * DAY, at=NOW, hours=hours)
+
+    assert alarms(on(NOW.date() + 4 * DAY, 9)) == raised
 
 
 @pytest.mark.parametrize("case", ["disconnected", "measured elsewhere", "not producing yet"])
