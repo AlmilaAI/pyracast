@@ -1,0 +1,60 @@
+{
+    "intro": "Örnek değerlerin yerine kendi planınızı, üretiminizi ve fiyatları yazın; tutarı ve nasıl bulunduğunu görün. Yazdıklarınız bu cihazda kalır, bize gönderilmez.",
+    "notAdvice": "Bu hesap bilgi içindir, hukuki görüş değildir. Kesin tutar nihai uzlaştırma bildirimindedir.",
+    "form": "Hesap bilgileri",
+    "kind": "Santral türü",
+    "kinds": {
+        "licensed": {
+            "name": "Lisanslı güneş",
+            "note": "Bütünleşik depolama ünitesi olan santralde de güneşin toleransı geçerlidir."
+        },
+        "storage": {
+            "name": "Depolamalı güneş",
+            "note": "6446 sayılı Kanun madde 7/10 veya madde 7/11 ile kurulan santral. Madde 7/11 ile kurulanlarda bu tolerans yalnız o üniteler içindir."
+        },
+        "unlicensedTransmission": {
+            "name": "Lisanssız, iletimden bağlı",
+            "note": "Lisanssız Elektrik Üretim Yönetmeliği madde 5/1 (ç), (d) ve (e) kapsamındaki santrallere uygulanmaz."
+        },
+        "unlicensedDistribution": {
+            "name": "Lisanssız, dağıtımdan bağlı",
+            "note": "Tek santral için hesaplanmaz. Tedarik şirketinin veya toplayıcının dağıtımdan bağlı bütün lisanssız santrallerinin toplam planını ve toplam üretimini yazın."
+        }
+    },
+    "manyFaults": "O ay {rule:kupst.manyFaults} veya daha çok arıza kaydı girildi",
+    "day": "Gün",
+    "span": "Hesaplanacak süre",
+    "oneHour": "Bir saat",
+    "wholeDay": "Bir gün",
+    "fields": {
+        "planMwh": "Son plan (MWh)",
+        "netMwh": "Net üretim (MWh)",
+        "producedMwh": "Üretim (MWh)",
+        "dayAheadPrice": "PTF (TL/MWh)",
+        "systemMarginalPrice": "SMF (TL/MWh)"
+    },
+    "planHint": "Son plan, gün içi piyasasından sonra güncellenen KGÜP'tür. Yük alma talimatını ekleyin, yük atma talimatını düşün.",
+    "paste": "Günün saatleri",
+    "pasteHint": "Excel'den dört sütunu kopyalayıp yapıştırın: son plan, üretim, PTF, SMF. Her satır bir saattir.",
+    "problems": {
+        "missing": "Değer yazın.",
+        "notANumber": "Sayı yazın; ondalığı virgülle ayırın.",
+        "dotUnclear": "Nokta binlik mi, ondalık mı anlaşılmıyor. Binliği ayırmadan, ondalığı virgülle yazın.",
+        "negativePlan": "Plan sıfırdan küçük olamaz.",
+        "negativeProduction": "Lisanssız santralde yalnız üretim sayılır; sıfırdan küçük olamaz.",
+        "fourColumns": "Dört sütun olmalı: son plan, üretim, PTF, SMF.",
+        "tooManyRows": "Bir günden çok satır var. Tek günün saatlerini yapıştırın."
+    },
+    "noRule": "Bu tarih için hesap yapılamıyor. Hesaplayıcı {from:kupst.tolerance.licensed} gününden {from:balancing.quarterHour} gününe kadar olan saatleri kapsar.",
+    "result": "KÜPST",
+    "dayResult": "Günün KÜPST toplamı",
+    "steps": {
+        "deviation": "Sapma",
+        "tolerance": "Tolerans",
+        "beyond": "Toleransı aşan sapma",
+        "within": "sapma tolerans içinde",
+        "price": "Fiyat",
+        "highest": "taban, PTF ve SMF'nin en yükseği",
+        "amount": "KÜPST"
+    }
+}
