@@ -1221,6 +1221,8 @@ def test_a_hung_test_ends_its_worker_and_is_named_while_the_part_finishes(tmp_pa
             "-p",
             "pytest_timeout",
             "-p",
+            "tests.support.hung_tests",
+            "-p",
             "scripts.pytest_shard",
             "-n",
             "2",
@@ -1247,6 +1249,8 @@ def test_a_hung_test_ends_its_worker_and_is_named_while_the_part_finishes(tmp_pa
     assert result.returncode == 1, log
     details = unescape(summary.read_text(encoding="utf-8")) if summary.is_file() else ""
     assert f"- test_part.py::test_hangs [worker ended]: {WORKER_ENDED}\n" in details, log
+    assert "test_part.py::test_hangs passed its time limit" in log
+    assert re.search(r'test_part\.py", line 5 in test_hangs', log), log
     assert {
         node: value["outcome"]
         for node, value in read_manifest(output / "results.json").items()
@@ -1477,11 +1481,13 @@ def pytest_collection_modifyitems(items):
 
 
 def test_migration_modules_get_their_own_time_limit(tmp_path: Path) -> None:
+    from tests.conftest import MIGRATION_TIMEOUT_SECONDS
+
     project = Path(__file__).resolve().parents[1]
     settings = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
     config = settings["tool"]["pytest"]
     assert config["timeout"] == "360"
-    assert config["faulthandler_timeout"] == 300
+    assert config["faulthandler_timeout"] > MIGRATION_TIMEOUT_SECONDS
     assert config["timeout_method"] == "thread"
 
     retired = "tests/test_retired_history_migrations.py"
