@@ -67,7 +67,6 @@ def year_file(size: int, excel: bool) -> bytes:
     return buffer.getvalue() if excel else output.getvalue().encode()
 
 
-@pytest.mark.subprocess
 @pytest.mark.parametrize(("size", "excel"), [(35040, False), (67200, True)])
 def test_full_history_is_one_import(
     monkeypatch: pytest.MonkeyPatch,

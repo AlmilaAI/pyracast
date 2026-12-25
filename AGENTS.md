@@ -1,7 +1,7 @@
 # Working agreement
 
 Pyracast forecasts solar plant output by the hour or quarter-hour, compares it with metered production, detects outages and mails a daily forecast.
-Start at `docs/README.md`: it indexes the stack reference, the area guides and the data model. Read `docs/IRRADIANCE.md` when changing provider data or reference-path calculations, and `docs/FORECAST_METHOD.md` when changing the forecast method.
+Start at `docs/README.md`: it indexes the stack reference and the area guides. Read `docs/IRRADIANCE.md` when changing provider data or reference-path calculations, and `docs/FORECAST_METHOD.md` when changing the forecast method.
 Write code, documents and commits in English; explain progress and decisions to the owner in Turkish.
 
 ## Engineering
