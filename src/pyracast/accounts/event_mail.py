@@ -40,6 +40,10 @@ def reachable_members(tenant_id: int | OuterRef) -> QuerySet[Membership]:
     )
 
 
+def reachable_administrators(tenant_id: int) -> QuerySet[Membership]:
+    return reachable_members(tenant_id).filter(role=WorkspaceRole.ADMIN)
+
+
 def recipient_language(user: User) -> str:
     return user_language(user) or settings.LANGUAGE_CODE
 
@@ -47,7 +51,7 @@ def recipient_language(user: User) -> str:
 def enqueue_review_mail(
     tenant_id: int, event_id: int, status: str, now: datetime, *, plant_id: int | None
 ) -> None:
-    for membership in reachable_members(tenant_id).filter(role=WorkspaceRole.ADMIN):
+    for membership in reachable_administrators(tenant_id):
         enqueue_mail(
             REVIEW_MAIL[status],
             membership.user.email,

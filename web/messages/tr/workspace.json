@@ -217,7 +217,10 @@
             "gathering_history_file": "Tahmin için {requiredDays, number} günlük üretim gerekiyor, şu an {days, number} gün var.",
             "gathering_history_file_hours": "Üretim kaydında tahmin için yeterli gündüz saati yok.",
             "longer_file": "En az son üç haftanın üretim dosyasını yükleyin.",
-            "production_above_power": "Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin."
+            "longer_file_readonly": "Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor.",
+            "open_details": "Teknik bilgileri aç",
+            "production_above_power": "Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin.",
+            "production_above_power_readonly": "Üretim kayıtları girilen güçle uyuşmuyor. Çalışma alanı yöneticisinin santral gücünü kontrol etmesi gerekiyor."
         },
         "exportLimitSetByPyracast": "Pyracast belirledi. Değişmesi gerekiyorsa Pyracast'e yazın: {contact}",
         "exportLimitUnknownHint": "Bilinmiyor — boş bırakın ya da 0'dan büyük bir değer girin.",
@@ -363,6 +366,7 @@
         "recentDeliveries": "Tahmin e-postası geçmişi",
         "offSince": "Tahmin e-postaları {day} gününden beri kapalı. Yeniden açmak için {contact} adresine yazın.",
         "noDeliveriesYet": "Henüz tahmin e-postası yok.",
+        "startsOn": "Günlük e-posta en erken {day} günü başlar.",
         "sendTime": "Her gün saat {time}; tahmin değişirse yeniden.",
         "sendTimeOnly": "Her gün saat {time}",
         "sendTimeLabel": "Gönderim saati",

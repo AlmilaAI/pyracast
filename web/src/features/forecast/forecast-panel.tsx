@@ -1,5 +1,5 @@
 "use client";
-import { ForecastWait } from "./panel/forecast-wait";
+import { ForecastWait } from "@/features/plant/forecast-wait";
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import type { ReactNode } from "react";

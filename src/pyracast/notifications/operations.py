@@ -392,7 +392,7 @@ def configure_reminders(
             .select_for_update(of=("self",))
             .get(pk=region_id, tenant_id=tenant_id)
         )
-        schedule, created = ReminderSchedule.objects.get_or_create(
+        schedule, created = ReminderSchedule.objects.select_for_update().get_or_create(
             region=region, defaults={"effective_from": now}
         )
         schedule.region = region

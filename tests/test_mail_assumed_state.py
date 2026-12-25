@@ -327,6 +327,39 @@ def test_the_question_whether_a_job_ran_over_does_not_replace_the_line(morning: 
     assert "In service: 27/28 stations, 96.43 MWp" in body.splitlines()
 
 
+@pytest.mark.parametrize(
+    ("language", "asked", "from_tomorrow"),
+    [
+        (
+            "en",
+            "1 inverter station counts as in service again from today. Still out?",
+            "2 inverter stations count as in service again from tomorrow.",
+        ),
+        (
+            "tr",
+            "1 inverter istasyonu bugünden itibaren yeniden devrede say\u0131l\u0131yor. "
+            "Hâlâ devre d\u0131ş\u0131 m\u0131?",
+            "2 inverter istasyonu yar\u0131ndan itibaren yeniden devrede say\u0131l\u0131yor.",
+        ),
+    ],
+)
+def test_the_mail_counts_a_station_back_on_the_day_its_last_record_ends(
+    morning: Morning, language: str, asked: str, from_tomorrow: str
+) -> None:
+    morning.configure(SLOT - DAY, language=language)
+    yesterday, entered = TODAY - DAY, PUBLISHED - 2 * DAY
+    ended = _state_loss(morning, yesterday, stations=(3, 4, 9), at=entered, until=yesterday)
+    held = _state_loss(morning, yesterday, stations=(3, 4), at=entered, until=TODAY)
+    _publish(morning, ended, held)
+
+    morning.sent()
+
+    body, html = _bodies(mail.outbox[-1])
+    text = " ".join(body.split())
+    assert text.count(asked) == html.replace("\xa0", " ").count(asked) == 1
+    assert from_tomorrow in text
+
+
 def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning) -> None:
     loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
     _answer(morning, loss, PUBLISHED - 11 * HOUR)
