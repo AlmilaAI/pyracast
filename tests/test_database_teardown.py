@@ -273,6 +273,20 @@ def test_a_prepared_state_is_built_once_and_replaces_all_other_rows() -> None:
     assert Plant.objects.get().name == second.name == first.name
 
 
+def test_new_rows_follow_a_prepared_state_after_a_test_restarted_the_sequences() -> None:
+    def build() -> int:
+        return Tenant.objects.create(name="Prepared").pk
+
+    stored = prepared("probe of identifiers", build)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT setval(pg_get_serial_sequence(%s, 'id'), 1, false)", [Tenant._meta.db_table]
+        )
+
+    assert prepared("probe of identifiers", build) == stored
+    assert Tenant.objects.create(name="New").pk == stored + 1
+
+
 def test_the_tests_reach_the_database_server_at_its_own_address() -> None:
     with connection.cursor() as cursor:
         cursor.execute("SELECT host(inet_server_addr())")
