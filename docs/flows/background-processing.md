@@ -12,9 +12,7 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Work for full queues waits in PostgreSQL. Heartbeats renew after broker answers, so
   the watchdog restarts the dispatcher during outages.
 - `morning_opportunity_open` protects live work across background selection, market reservations and
-  claims. Outside live priority, reconciliation prunes old sealed or superseded checks. Subordinate
-  `shadow` jobs dispatch at most one per cycle on the forecasts' actor, yielding to morning windows,
-  `live_work_open` and running shadow leases, and expire at local midnight.
+  claims. Outside live priority, reconciliation prunes old sealed or superseded checks.
 - Market dispatch runs live work, then outside mornings directory updates, past readings and past
   plans; local checks continue during cooldowns and full queues. `refresh_market_directory` fetches one list
   per source, keeping its lease if requesters leave.

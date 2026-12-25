@@ -39,9 +39,16 @@ def publish_prices(
 
 
 def publish_forecast(
-    morning: Morning, moment: datetime, power: float = 50, *, hourly_rise: float = 0
+    morning: Morning,
+    moment: datetime,
+    power: float = 50,
+    *,
+    hourly_rise: float = 0,
+    reference: datetime | None = None,
 ) -> MethodIssue:
-    row = issue(morning.facts, TOMORROW, moment, power, continuous_daylight=True)
+    row = issue(
+        morning.facts, TOMORROW, moment, power, continuous_daylight=True, reference=reference
+    )
     assert row.payloads
     assert row.steps
     payload = row.payloads["60"]

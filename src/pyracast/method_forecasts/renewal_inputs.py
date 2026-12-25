@@ -4,8 +4,11 @@ from collections.abc import Collection, Mapping
 from datetime import date
 from decimal import Decimal
 
+from django.db.models import Q
+
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.plants.models import MethodIssue, MethodIssueStatus
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
+from pyracast.plants.present_version import of_the_morning
 from pyracast.regions.models import Region
 
 from .weather_history_state import active_feeds
@@ -33,6 +36,11 @@ def days_with_a_forecast(
 ) -> set[tuple[int, date]]:
     return set(
         MethodIssue.objects.customer_visible()
-        .filter(plant__in=plant_ids, target_date__in=days, status=MethodIssueStatus.ISSUED)
+        .filter(
+            Q(origin=MethodIssueOrigin.RETROSPECTIVE) | of_the_morning(),
+            plant__in=plant_ids,
+            target_date__in=days,
+            status=MethodIssueStatus.ISSUED,
+        )
         .values_list("plant_id", "target_date")
     )

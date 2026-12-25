@@ -431,13 +431,6 @@ msgstr "Hatırlatma bir kez, yanıtsız tekliften yedi gün sonra yazılır."
 msgid "A saved forecast email recipient is not a valid address."
 msgstr "Kayıtlı bir tahmin e-postası alıcısı geçerli bir adres değil."
 
-msgid ""
-"A scheduled shadow update is missing or unfinished 60 minutes after its "
-"time. Customers are not affected."
-msgstr ""
-"Zamanlanan bir gölge güncellemesi vaktinden 60 dakika sonra hâlâ eksik veya "
-"tamamlanmadı. Müşteriler etkilenmez."
-
 msgid "A sentence of your own"
 msgstr "Kendi cümleniz"
 
@@ -1527,9 +1520,6 @@ msgstr "Geciken üretim verisi toplama işleri"
 
 msgid "Delayed production imports"
 msgstr "Geciken üretim içe aktarmaları"
-
-msgid "Delayed shadow updates"
-msgstr "Geciken gölge güncellemeleri"
 
 msgid "Delayed shared meter collection"
 msgstr "Geciken paylaşılan sayaç toplama"

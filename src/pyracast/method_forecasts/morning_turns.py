@@ -97,11 +97,12 @@ def waiting_turns(now: datetime) -> list[tuple[int, Delivery, int]]:
     )
 
 
-def _serve_first(started: float) -> bool:
-    """Whether this message is used up; one plant's error never holds the plants after it."""
+def deliver_in_turn(_item_id: int) -> None:
+    """One plant's error never holds the plants after it."""
+    started = time.monotonic()
     failure: Exception | None = None
-    used = False
     for _, run, pk in waiting_turns(timezone.now()):
+        used = False
         try:
             used = run(pk, started)
         except Exception as error:
@@ -109,19 +110,6 @@ def _serve_first(started: float) -> bool:
             close_old_connections()
             failure = failure or error
         if used or time.monotonic() - started >= LAST_REQUEST_START:
-            used = True
             break
     if failure is not None:
         raise failure
-    return used
-
-
-def deliver_point_in_turn(_opportunity_id: int) -> None:
-    _serve_first(time.monotonic())
-
-
-def deliver_slot_in_turn(job_id: int) -> None:
-    started = time.monotonic()
-    # A shadow slot has no place in the morning and runs after it.
-    if not _serve_first(started):
-        deliver_method_issue(job_id, started=started)

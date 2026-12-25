@@ -45,12 +45,13 @@ from pyracast.plants.incident_forecasts import (
     has_incident_revisions,
 )
 from pyracast.plants.present_version import (
+    at_the_morning,
     holding,
     of_another_version,
     reserve,
 )
+from pyracast.plants.present_version import of_the_morning as of_the_morning
 from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
-from pyracast.update_clock import MORNING_UTC
 
 from .models import (
     ForecastUpdateCallScope,
@@ -204,7 +205,7 @@ def _forward_eligible_issues(
     last: date,
     *,
     known_by: datetime,
-    slot_until: datetime | None = None,
+    reference_until: datetime | None = None,
 ) -> QuerySet[MethodIssue]:
     issues = (
         _eligible_issues(plant_id, known_by)
@@ -214,8 +215,8 @@ def _forward_eligible_issues(
             target_date__range=(first, last),
         )
     )
-    if slot_until is not None:
-        issues = issues.filter(slot_at__lte=slot_until)
+    if reference_until is not None:
+        issues = issues.filter(reference_at__lte=reference_until)
     return issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
 
 
@@ -225,14 +226,14 @@ def issued_days(
     last: date,
     *,
     known_by: datetime,
-    slot_until: datetime | None = None,
+    reference_until: datetime | None = None,
 ) -> dict[date, Issued]:
     issues = _forward_eligible_issues(
         plant_id,
         first,
         last,
         known_by=known_by,
-        slot_until=slot_until,
+        reference_until=reference_until,
     )
     return {issue.target_date: Issued(issue) for issue in _with_capacity(issues)}
 
@@ -351,6 +352,7 @@ def _option_for_candidate(
         version_id=None if version is None else version.pk,
         committed_at=issue.issued_at if version is None else version.committed_at,
         quarter_intervals=quarter_intervals,
+        of_the_morning=issue.of_the_morning,
     )
 
 
@@ -455,6 +457,19 @@ def _resolve_past_day_versions(
     return [(row, None) for row in day_issues]
 
 
+def _resolve_past_day_rounds(day_issues: list[Any], *evidence: Any) -> list[tuple[Any, Any | None]]:
+    """The morning's forecasts agree among themselves: an unfinished update of a later round never
+    takes theirs away."""
+    resolved = [
+        pair
+        for morning in (True, False)
+        for pair in _resolve_past_day_versions(
+            [row for row in day_issues if row.of_the_morning is morning], *evidence
+        )
+    ]
+    return sorted(resolved, key=lambda pair: day_issues.index(pair[0]))
+
+
 def _of_past_days(value: KeyTransform, today: date) -> Case:
     return Case(
         When(Q(target_date__lt=today), then=value), default=Value(None), output_field=JSONField()
@@ -496,6 +511,7 @@ def issue_options(
         candidates.select_related("configuration")
         .filter(target_date__in=target_dates)
         .annotate(
+            of_the_morning=of_the_morning(),
             has_incidents=has_incident_revisions(plant_id, known_by),
             false_zeros=every_false_zeros_subquery(plant_id, known_by),
         )
@@ -627,7 +643,7 @@ def issue_options(
                     tuple(replace(found, day_ahead=True) for found in built(resolved))
                     for resolved in (ready, earlier)
                 )
-            current = _resolve_past_day_versions(
+            current = _resolve_past_day_rounds(
                 day_issues, versions_by_issue, refusals_by_issue, pending_calls, excluded
             )
         if options := built(current):
@@ -794,7 +810,7 @@ def day_ahead_issues(
     )
     issues = (
         _eligible_issues(plant_id, max(cutoffs.values()), current_basis_only=current_basis_only)
-        .filter(made_by_cutoff)
+        .filter(made_by_cutoff, of_the_morning())
         .only(*_COMPARISON_FIGURE_FIELDS)
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
         .distinct("target_date")
@@ -824,7 +840,7 @@ def _issued_before_past_daylight(today: date) -> Q:
 
 
 def _made_in_advance() -> Q:
-    return Q(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
+    return Q(of_the_morning(), origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -903,7 +919,7 @@ def counted_outage_ids(estimates: Collection[MethodIssue]) -> dict[date, list[in
 def _one_estimate_per_day(estimates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     # Never the one closest to the production: that would improve the past by hindsight.
     return (
-        estimates.alias(at_present_morning=Q(slot_at__time=MORNING_UTC.replace(tzinfo=None)))
+        estimates.alias(at_present_morning=at_the_morning("slot_at"))
         .order_by("target_date", "-at_present_morning", "-issued_at", "-slot_at", "-pk")
         .distinct("target_date")
     )

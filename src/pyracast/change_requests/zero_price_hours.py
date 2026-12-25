@@ -109,7 +109,7 @@ def zero_price_hours(
 def _forecast_in(
     zero_priced: frozenset[datetime], plant: Plant, day: date, now: datetime, *, by_mail: bool
 ) -> ZeroPriceHours | None:
-    chosen = current_forward_days(plant.pk, day, day, known_by=now, slot_until=now).get(day)
+    chosen = current_forward_days(plant.pk, day, day, known_by=now).get(day)
     installed = in_force(plant_capacity(plant)[1], day)
     if chosen is None or chosen.issue is None or installed is None:
         return None

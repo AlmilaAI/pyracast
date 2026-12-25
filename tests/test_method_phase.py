@@ -5,7 +5,6 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from django.conf import LazySettings
 from django.db import connections
 from django.utils import timezone
 from dramatiq import Message
@@ -16,17 +15,16 @@ from pyracast.background.failures import PhaseOutcome
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
 from pyracast.plants.capacity import Values
-from pyracast.plants.models import Plant
+from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
 from tests.support.budgets import assert_scale_invariant
-from tests.support.customer_ranks import mail_to
 from tests.support.domain import NOW, System
 from tests.support.method_issues import LIVE_SLOT as SLOT
-from tests.support.method_issues import accept_any_record, enroll, neutral_plant
+from tests.support.method_issues import enroll
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -161,46 +159,6 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_a_shadow_plant_scheduling_failure_still_schedules_later_plants(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.method_forecasts import slots
-    from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase
-    from pyracast.regions.review import update_start as original_update_start
-    from tests.support.method_issues import pending_slot
-
-    morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
-    shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
-    shadow_at = datetime(2026, 12, 20, 10, 20, tzinfo=UTC)
-
-    system, _ = make_plant(monkeypatch)
-    failing = enrolled_plant(system, monkeypatch)
-    following = enrolled_plant(system, monkeypatch)
-    for plant in (failing, following):
-        mail_to(plant)
-        pending_slot(plant, morning_ref)
-    monkeypatch.setattr(timezone, "now", lambda: shadow_at)
-
-    def unavailable_for_first(region: Region) -> datetime | None:
-        if region.pk == failing.region_id:
-            raise RuntimeError("Shadow scheduling was interrupted")
-        return original_update_start(region)
-
-    monkeypatch.setattr(slots, "update_start", unavailable_for_first)
-    monkeypatch.setitem(connections["default"].settings_dict, "CONN_MAX_AGE", 0)
-    connections["default"].close()
-    _, dispatch = method_phase()
-    first = dispatch()
-    assert first.error == "method_shadow_failed:1"
-    assert list(
-        MethodSlotJob.objects.filter(phase=SlotPhase.SHADOW, slot_at=shadow_slot).values_list(
-            "plant_id", flat=True
-        )
-    ) == [following.pk]
-    assert dispatch().error == ""
-
-
-@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 @pytest.mark.parametrize("hour", [7, 14])
 def test_the_method_phase_does_not_grow_with_plants_whose_morning_is_open(
     monkeypatch: pytest.MonkeyPatch, hour: int
@@ -228,209 +186,6 @@ def test_the_method_phase_does_not_grow_with_plants_whose_morning_is_open(
     monkeypatch.setattr(timezone, "now", lambda: now)
     dispatch()
     assert MethodSlotJob.objects.filter(plant=unscheduled, slot_at=SLOT).exists()
-
-
-@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_work(
-    monkeypatch: pytest.MonkeyPatch,
-    settings: LazySettings,
-) -> None:
-    from pyracast.hosted_weather.contracts import feed_contract_sha256
-    from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
-    from pyracast.hosted_weather.points import coordinate_decimal
-    from pyracast.method_forecasts import scheduler
-    from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
-    from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
-    from pyracast.method_forecasts.runtime import deliver_method_issue
-    from pyracast.method_forecasts.scheduler import pending_shadow_job_ids
-    from pyracast.openmeteo.access import Mode
-    from pyracast.orchestration.kinds import MORNING_WEATHER
-    from tests.support.method_issues import fake_version, recorded_access, weather_transport
-    from tests.support.morning import weather
-
-    morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
-    shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
-    shadow_at = datetime(2026, 12, 20, 10, 20, tzinfo=UTC)
-
-    ordinary_sys, _ = make_plant(monkeypatch)
-    ordinary_a = enrolled_plant(ordinary_sys, monkeypatch)
-    ordinary_b = enrolled_plant(ordinary_sys, monkeypatch)
-    internal_sys, internal_plant = neutral_plant(monkeypatch, label="internal")
-    internal_sys.tenant.is_internal = True
-    internal_sys.tenant.save(update_fields=("is_internal",))
-    enroll(internal_sys, internal_plant, monkeypatch)
-
-    for plant in (ordinary_a, ordinary_b, internal_plant):
-        mail_to(plant)
-        region = plant.region
-        MorningOpportunity.objects.update_or_create(
-            latitude=coordinate_decimal(region.latitude),
-            longitude=coordinate_decimal(region.longitude),
-            mode=Mode.PAID,
-            feed_contract_sha256=feed_contract_sha256(Mode.PAID),
-            reference_at=morning_ref,
-            check_at=morning_ref,
-            defaults={
-                "timezone": region.timezone,
-                "status": MorningOpportunityStatus.SEALED,
-                "available_at": morning_ref,
-                "started_at": morning_ref,
-                "snapshot_at": morning_ref,
-                "sealed_at": morning_ref + timedelta(minutes=2),
-                "weather_ids": [],
-                "runs": [],
-                "outcomes": {},
-                "all_gates_settled": True,
-            },
-        )
-        MethodSlotJob.objects.create(
-            plant=plant,
-            slot_at=morning_ref,
-            phase=SlotPhase.WINDOW,
-            available_at=morning_ref,
-            status=SlotStatus.SUCCEEDED,
-            finished_at=morning_ref + timedelta(minutes=5),
-        )
-
-    monkeypatch.setattr(timezone, "now", lambda: shadow_at)
-    broker, dispatch = method_phase()
-    outcome = dispatch()
-    assert not outcome.error
-
-    shadow_jobs = {
-        job.plant_id: job
-        for job in MethodSlotJob.objects.filter(phase=SlotPhase.SHADOW, slot_at=shadow_slot)
-    }
-    assert set(shadow_jobs) == {ordinary_a.pk, ordinary_b.pk, internal_plant.pk}
-
-    queue = broker.queues[METHOD_ISSUE.queue]
-    messages = [Message.decode(queue.get_nowait()) for _ in range(queue.qsize())]
-    dispatched_ids = [msg.args[0] for msg in messages if msg.actor_name == METHOD_ISSUE.actor]
-    assert len(dispatched_ids) == 1
-    assert dispatched_ids[0] in {shadow_jobs[ordinary_a.pk].pk, shadow_jobs[ordinary_b.pk].pk}
-
-    # Holding another shadow lease blocks any further shadow dispatch.
-    first_job = MethodSlotJob.objects.get(pk=dispatched_ids[0])
-    MethodSlotJob.objects.filter(pk=first_job.pk).update(
-        status=SlotStatus.RUNNING,
-        lease_token=uuid4(),
-        lease_expires_at=shadow_at + timedelta(minutes=10),
-    )
-    assert pending_shadow_job_ids(shadow_at) == []
-    MethodSlotJob.objects.filter(pk=first_job.pk).update(
-        status=SlotStatus.PENDING, lease_token=None, lease_expires_at=None
-    )
-
-    # Open foreground live work produced by the scheduler suppresses shadow dispatch until it ends.
-    late_morning_plant = enrolled_plant(ordinary_sys, monkeypatch)
-    mail_to(late_morning_plant)
-    recorded_access(monkeypatch, settings)
-    weather_transport(monkeypatch, weather)
-    accept_any_record(monkeypatch)
-    fake_version(monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: shadow_at)
-    live_broker, live_dispatch = method_phase()
-    live_outcome = live_dispatch()
-    assert not live_outcome.error
-    live_queue = live_broker.queues[METHOD_ISSUE.queue]
-    live_messages = [Message.decode(live_queue.get_nowait()) for _ in range(live_queue.qsize())]
-    live_broker.close()
-
-    open_morning = MethodSlotJob.objects.get(plant=late_morning_plant, slot_at=morning_ref)
-    assert (open_morning.phase, open_morning.status) == (SlotPhase.WINDOW, SlotStatus.PENDING)
-    assert pending_shadow_job_ids(shadow_at) == []
-    published_method_ids = [
-        msg.args[0] for msg in live_messages if msg.actor_name == METHOD_ISSUE.actor
-    ]
-    assert set(published_method_ids).isdisjoint(
-        MethodSlotJob.objects.filter(phase=SlotPhase.SHADOW).values_list("pk", flat=True)
-    )
-
-    for msg in live_messages:
-        if msg.actor_name == MORNING_WEATHER.actor:
-            deliver_morning_opportunity(msg.args[0])
-    deliver_method_issue(open_morning.pk)
-    open_morning.refresh_from_db()
-    assert open_morning.status == SlotStatus.SUCCEEDED
-
-    resumed_ids = pending_shadow_job_ids(shadow_at)
-    ordinary_shadow_ids = set(
-        MethodSlotJob.objects.filter(
-            plant_id__in=(ordinary_a.pk, ordinary_b.pk, late_morning_plant.pk),
-            phase=SlotPhase.SHADOW,
-            slot_at=shadow_slot,
-        ).values_list("pk", flat=True)
-    )
-    assert len(resumed_ids) == 1
-    assert resumed_ids[0] in ordinary_shadow_ids
-
-    # Morning update windows suppress shadow dispatch completely.
-    with monkeypatch.context() as ctx:
-        ctx.setattr(
-            scheduler,
-            "update_windows",
-            lambda now, horizon: ((now, now + horizon),),
-        )
-        assert pending_shadow_job_ids(shadow_at) == []
-
-    # Once ordinary shadow jobs are settled, internal workspace shadow job is dispatched.
-    MethodSlotJob.objects.filter(
-        plant_id__in=(ordinary_a.pk, ordinary_b.pk, late_morning_plant.pk), phase=SlotPhase.SHADOW
-    ).update(status=SlotStatus.SUCCEEDED, finished_at=shadow_at)
-    assert pending_shadow_job_ids(shadow_at) == [shadow_jobs[internal_plant.pk].pk]
-
-
-@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_the_method_phase_does_not_grow_with_plants_whose_shadow_is_settled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
-
-    morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
-    shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
-    shadow_at = datetime(2026, 12, 20, 10, 20, tzinfo=UTC)
-
-    system, _ = make_plant(monkeypatch)
-    _, dispatch = method_phase()
-
-    def seed(count: int) -> None:
-        for _ in range(count):
-            plant = enrolled_plant(system, monkeypatch)
-            mail_to(plant)
-            MethodSlotJob.objects.create(
-                plant=plant,
-                slot_at=morning_ref,
-                phase=SlotPhase.WINDOW,
-                available_at=morning_ref,
-                status=SlotStatus.SUCCEEDED,
-                finished_at=morning_ref + timedelta(minutes=5),
-            )
-            MethodSlotJob.objects.create(
-                plant=plant,
-                slot_at=shadow_slot,
-                phase=SlotPhase.SHADOW,
-                available_at=shadow_slot,
-                status=SlotStatus.SUCCEEDED,
-                finished_at=shadow_slot + timedelta(minutes=5),
-            )
-        monkeypatch.setattr(timezone, "now", lambda: shadow_at)
-
-    assert_scale_invariant(seed, dispatch, small=2, large=20)
-    unscheduled = enrolled_plant(system, monkeypatch)
-    mail_to(unscheduled)
-    MethodSlotJob.objects.create(
-        plant=unscheduled,
-        slot_at=morning_ref,
-        phase=SlotPhase.WINDOW,
-        available_at=morning_ref,
-        status=SlotStatus.SUCCEEDED,
-        finished_at=morning_ref + timedelta(minutes=5),
-    )
-    monkeypatch.setattr(timezone, "now", lambda: shadow_at)
-    dispatch()
-    assert MethodSlotJob.objects.filter(
-        plant=unscheduled, slot_at=shadow_slot, phase=SlotPhase.SHADOW
-    ).exists()
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -500,3 +255,26 @@ def test_method_work_due_and_history_allowed_isolate_shadow_jobs_in_both_directi
     )
     assert method_work_due(catch_up_at, catch_up_at) is True
     assert history_allowed(catch_up_at) is False
+
+
+def test_a_queued_message_of_the_hidden_forecast_does_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+
+    system, plant = make_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    hidden_at = SLOT.replace(hour=10, minute=15)
+    hidden = MethodSlotJob.objects.create(
+        plant=plant, slot_at=hidden_at, available_at=hidden_at, phase=SlotPhase.SHADOW
+    )
+    monkeypatch.setattr(timezone, "now", lambda: hidden_at)
+
+    METHOD_ISSUE.deliver(hidden.pk)
+    deliver_method_issue(hidden.pk)
+
+    before = (hidden.status, hidden.attempts, hidden.started_check_at)
+    hidden.refresh_from_db()
+    assert (hidden.status, hidden.attempts, hidden.started_check_at) == before
+    assert not MethodIssue.objects.exists()

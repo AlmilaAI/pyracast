@@ -18,13 +18,12 @@ class HourlyErrors:
     signed: Decimal = _ZERO
     beyond_tolerance: Decimal = _ZERO
 
-    def add(self, forecast: Decimal, meter: Decimal, tolerance_share: Decimal | None) -> None:
+    def add(self, forecast: Decimal, meter: Decimal, tolerance_share: Decimal) -> None:
         error = forecast - meter
         self.hours += 1
         self.absolute += abs(error)
         self.signed += error
-        if tolerance_share is not None:
-            self.beyond_tolerance += max(_ZERO, abs(error) - tolerance_share * forecast)
+        self.beyond_tolerance += max(_ZERO, abs(error) - tolerance_share * forecast)
 
     def include(self, other: HourlyErrors) -> None:
         self.hours += other.hours

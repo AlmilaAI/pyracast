@@ -87,7 +87,6 @@ from pyracast.method_forecasts.readiness import (
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
     morning_goes_on,
-    regions_missing_shadow_issue,
     regions_missing_tomorrow,
     regions_with_broken_version,
     regions_with_failed_version,
@@ -749,12 +748,6 @@ CHECKS: tuple[Check, ...] = (
             stop_reason=ProductionImportStopReason.ATTEMPTS_EXHAUSTED,
             finished_at__gte=window.recent,
         ),
-    ),
-    Check(
-        "delayed_shadow_updates",
-        "plants",
-        lambda window: _regions(regions_missing_shadow_issue(window.now)),
-        alarm=False,
     ),
     Check(
         "overdue_forecast_updates",

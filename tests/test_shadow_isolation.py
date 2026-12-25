@@ -10,7 +10,6 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.conf import LazySettings
 from django.core.management import call_command
-from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
 from django.test import Client
@@ -103,7 +102,6 @@ MARKET = ZoneInfo("Europe/Istanbul")
 SHADOW_DATE = date(2026, 12, 20)
 MORNING_REF = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
 SHADOW_SLOT = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
-RUN_00Z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
 
 
 def _make_read(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> SeriesReads:
@@ -157,6 +155,16 @@ def _create_shadow_issue(
         inputs={"target_runs": {}},
         diagnostics={},
     )
+
+
+def _store_shadow_copies(plant: Plant) -> None:
+    for hidden in MethodIssue.objects.filter(plant=plant):
+        hidden.pk = None
+        hidden._state.adding = True
+        hidden.origin = MethodIssueOrigin.SHADOW
+        hidden.slot_at = hidden.reference_at = hidden.issued_at = SHADOW_SLOT
+        hidden.save(force_insert=True)
+    assert MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).count() == 3
 
 
 def _xlsx_values(raw: bytes) -> list[object]:
@@ -608,52 +616,17 @@ def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
     delivery_before.refresh_from_db()
     mail_before = delivery_before.prepared_message
 
-    # Now store 00 UTC ECMWF runs and run the 10:15 UTC shadow slot.
-    hold_run(Member.AIFS025, RUN_00Z, SHADOW_SLOT - 5 * MINUTE)
-    hold_run(Member.IFS025, RUN_00Z, SHADOW_SLOT - 5 * MINUTE)
-    run_method(SHADOW_SLOT)
-    assert MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).count() == 3
+    _store_shadow_copies(plant)
 
-    # Morning export (default and explicit --origin live) is byte-equal with shadow present.
-    after_default = StringIO()
+    after = StringIO()
     call_command(
         "forecast_method_status",
         *flags,
         "--export-inputs",
         MORNING_REF.isoformat(),
-        stdout=after_default,
+        stdout=after,
     )
-    assert after_default.getvalue() == before_bytes
-
-    after_live = StringIO()
-    call_command(
-        "forecast_method_status",
-        *flags,
-        "--export-inputs",
-        MORNING_REF.isoformat(),
-        "--origin",
-        "live",
-        stdout=after_live,
-    )
-    assert after_live.getvalue() == before_bytes
-
-    # Shadow export replays with digests_equal = True.
-    shadow_out = StringIO()
-    call_command(
-        "forecast_method_status",
-        *flags,
-        "--export-inputs",
-        SHADOW_SLOT.isoformat(),
-        "--origin",
-        "shadow",
-        stdout=shadow_out,
-    )
-    assert json.loads(shadow_out.getvalue())["digests_equal"] is True
-
-    # --origin without --export-inputs is refused with exit code 2.
-    with pytest.raises(CommandError) as exc:
-        call_command("forecast_method_status", *flags, "--origin", "shadow", stdout=StringIO())
-    assert exc.value.returncode == 2
+    assert after.getvalue() == before_bytes
 
     # Morning mail prepared with shadow rows present is byte-identical.
     NotificationDelivery.objects.filter(pk=delivery_before.pk).delete()
@@ -758,9 +731,7 @@ def test_weather_withdrawal_preview_digest_is_unchanged_by_shadow_issues(
     access = Platform(system.admin)
     preview_before = preview_run_withdrawal(access, icon_run_id, now=now)
 
-    hold_run(Member.AIFS025, RUN_00Z, SHADOW_SLOT - 5 * MINUTE)
-    run_method(SHADOW_SLOT)
-    assert MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).count() == 3
+    _store_shadow_copies(plant)
 
     # Confirming the withdrawal with the pre-shadow token still succeeds (token digest unchanged).
     now = SHADOW_SLOT + MINUTE

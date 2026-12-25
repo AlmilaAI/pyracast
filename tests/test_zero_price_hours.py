@@ -40,6 +40,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.regime import plant_regime, record_regime
 from pyracast.regions.models import Region, RegionStatus
+from pyracast.update_clock import morning_of
 from tests.support.domain import NOW as REGISTERED
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW
@@ -202,14 +203,14 @@ def test_the_question_states_the_energy_of_the_forecast_in_force_when_it_leaves(
     assert asked_energy(str(mail.outbox[-1].body)) == sum(60 + hour for hour in LUNCH_PAID)
 
 
-def test_a_regular_email_after_the_question_lists_the_new_forecast_and_no_older_energy(
+def test_a_regular_email_after_the_question_lists_the_updated_morning_and_no_older_energy(
     plant: Morning,
 ) -> None:
     regular = plant.regular()
     publish_prices(LUNCH_PAID)
     assert ask(plant, "14:05") == 1
     assert asked_energy(str(mail.outbox[-1].body)) == 400
-    publish_forecast(plant, at("14:10"), 60, hourly_rise=1)
+    publish_forecast(plant, at("14:10"), 60, hourly_rise=1, reference=morning_of(at("14:10")))
     plant.at(at("14:12"))
     assert process_notification(regular.pk, at("14:12"))
     body = str(mail.outbox[-1].body)

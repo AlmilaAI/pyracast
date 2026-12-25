@@ -16,6 +16,7 @@ from pyracast.method_forecasts.retrospective import (
     computable_period,
     day_ahead_slot,
     first_live_issue_day,
+    read_selection,
     start_retrospective,
 )
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
@@ -36,7 +37,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.plants.present_version import PRESENT_VERSION
-from pyracast.platform_admin.forecast_renewal import all_plants
+from pyracast.platform_admin.forecast_renewal import all_plants, one_plant
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere
 from tests.support.incidents import incident
@@ -643,3 +644,300 @@ def test_a_held_day_offers_only_what_may_hold_it_however_close_another_came(
     closer.delete()
     MethodIssue.objects.create(**row | changes)
     assert shown(read, -3) == only
+
+
+DEC_DAY = date(2026, 12, 10)
+DEC_NOW = datetime(2026, 12, 12, 10, tzinfo=UTC)
+LATER_ROUND = time(10, 45)
+
+
+def _december_ready(site: Morning) -> Morning:
+    from pyracast.forecast_method.contract import Member
+    from tests.support.retrospective import held_run
+
+    site.now = DEC_NOW
+    for offset in range(1, 3):
+        day = DEC_DAY - offset * STEP
+        for member in (Member.ICON_GLOBAL, Member.GFS):
+            held_run(
+                datetime.combine(day, datetime.min.time(), UTC),
+                fetched_at=site.facts.recorded_at,
+                member=member,
+            )
+    day = LAST
+    while day <= DEC_DAY:
+        site.meter_day(day)
+        day += STEP
+    return site
+
+
+def _make_readable_live(
+    site: Morning,
+    day: date,
+    clock: time,
+    *,
+    version: str = VERSION,
+    power_mw: float = 10.0,
+) -> MethodIssue:
+    from pyracast.local_time import local_day_bounds
+    from pyracast.plants.capacity import capacity_rows, covering
+    from pyracast.plants.forecasting import configuration_payload
+    from pyracast.plants.numerics import PowerInterval, forecast
+    from pyracast.solar import daylight_window
+
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    capacity = capacity_of(site.plant)
+    zone = ZoneInfo(configuration.timezone)
+    day_start, day_end = local_day_bounds(day, configuration.timezone)
+    slot = datetime.combine(day - STEP, clock, zone).astimezone(UTC)
+    issued_at = slot + timedelta(minutes=5)
+    daylight = daylight_window(
+        day, configuration.timezone, configuration.latitude, configuration.longitude
+    )
+    intervals = tuple(
+        PowerInterval(day_start + h * HOUR, day_start + (h + 1) * HOUR, power_mw)
+        for h in range((day_end - day_start) // HOUR)
+    )
+    row = covering(capacity_rows(capacity), day)
+    hourly = forecast(
+        intervals,
+        start=day_start,
+        end=day_end,
+        resolution_minutes=60,
+        limit_mw=row.export_limit_mw or 76.0,
+        daylight=daylight,
+    ) | {
+        "configuration": configuration_payload(configuration, row),
+        "model_version": version,
+        "provenance": {
+            "series": version,
+            "slot_at": slot.isoformat(),
+            "issued_at": issued_at.isoformat(),
+            "members": ["icon_global", "gfs_global"],
+        },
+    }
+    steps = [
+        {
+            "start": row.start.astimezone(UTC).isoformat(),
+            "end": row.end.astimezone(UTC).isoformat(),
+            "power_mw": row.power_mw,
+        }
+        for row in intervals
+    ]
+    return MethodIssue.objects.create(
+        plant=site.plant,
+        capacity=capacity_of(site.plant),
+        configuration=configuration,
+        facts=site.facts,
+        version=version,
+        slot_at=slot,
+        reference_at=slot,
+        target_date=day,
+        cutoff_at=day_start + 6 * HOUR,
+        issued_at=issued_at,
+        mode="paid",
+        origin=MethodIssueOrigin.LIVE,
+        status="issued",
+        inputs={
+            "site": {
+                "latitude": float(configuration.latitude),
+                "longitude": float(configuration.longitude),
+                "timezone": configuration.timezone,
+            },
+            "as_of": issued_at.isoformat(),
+            "meter_known_by": issued_at.isoformat(),
+            "incident_revision_ids": [],
+            "facts_sha256": "0" * 64,
+        },
+        diagnostics={"members": ["icon_global", "gfs_global"], "method": {"record_days": 60}},
+        payloads={"60": hourly},
+        outage_scenarios={"60": None},
+        steps=steps,
+    )
+
+
+def _surfaces(site: Morning, day: date) -> dict[str, Any]:
+    """Read Page, Comparison, saved days, Comparison workbook, console old-day count and alarms."""
+    import io
+
+    from django.test import Client
+    from openpyxl import load_workbook
+
+    from pyracast.orchestration.delivery_health import delivery_health
+
+    client = Client()
+    client.force_login(site.system.member)
+    base = (
+        f"/api/tenants/{site.system.tenant.pk}"
+        f"/regions/{site.system.region.pk}/plants/{site.plant.pk}/"
+    )
+    iso = day.isoformat()
+    page = client.get(f"{base}forecast/?date={iso}").json()
+    perf = client.get(f"{base}performance/?start_date={iso}&end_date={iso}").json()
+    days = client.get(f"{base}days/").json()
+    [saved] = [row for row in days["forecast"] if row["date"] == iso]
+    export = client.get(f"{base}performance/export/?start_date={iso}&end_date={iso}")
+    assert export.status_code == 200
+    wb = load_workbook(io.BytesIO(export.content), data_only=True)
+    hour_rows = [
+        [cell.value for cell in row]
+        for row in wb.worksheets[1].iter_rows(min_row=2)
+        if row[0].value is not None
+    ]
+    health = delivery_health(site.now)
+    [compared] = perf["days"]
+    return {
+        "page": page,
+        "perf": perf,
+        "compared": compared,
+        "saved": saved,
+        "workbook_forecast_sum": sum(
+            (float(row[3]) for row in hour_rows if isinstance(row[3], int | float)),
+            0.0,
+        ),
+        "workbook_times": sorted({str(row[-1]) for row in hour_rows if row[-1] is not None}),
+        "old_days": other_version_days([site.plant.pk])[site.plant.pk],
+        "alarms": health.alarms,
+    }
+
+
+def test_morning_and_later_round_of_present_version_hold_the_day(ready: Morning) -> None:
+    site = _december_ready(ready)
+    morning = _make_readable_live(site, DEC_DAY, MORNING, version=VERSION, power_mw=10.0)
+    later = _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
+    # Today's tomorrow (13 Dec) has its morning forecast so no missing-tomorrow alarm fires.
+    _make_readable_live(site, DEC_NOW.date() + STEP, MORNING, version=VERSION, power_mw=10.0)
+
+    seen = _surfaces(site, DEC_DAY)
+    assert seen["page"]["selection"]["forecast_id"] == morning.pk
+    assert seen["page"]["retrospective"] is None
+    assert not seen["compared"]["forecast_calculated_afterwards"]
+    assert seen["compared"]["compared_intervals"] > 0
+    assert datetime.fromisoformat(seen["compared"]["forecast_slot_at"]) == morning.slot_at
+    assert not seen["saved"]["calculated_afterwards"]
+    assert seen["saved"]["total_mwh"] == pytest.approx(
+        seen["page"]["result"]["daylight"]["energy_mwh"]
+    )
+    assert seen["workbook_forecast_sum"] == pytest.approx(seen["saved"]["total_mwh"])
+    assert seen["workbook_times"] == ["2026-12-09 08:40:00"]
+    assert seen["perf"]["first_daily_forecast_date"] == DEC_DAY.isoformat()
+    assert first_live_issue_day(site.plant) == DEC_DAY
+    assert seen["old_days"] == frozenset()
+    assert DEC_DAY not in planned_days(site)
+    assert not any(alarm in seen["alarms"] for alarm in ("tomorrow_missing", "forecasts_stopped"))
+    assert later.pk in {opt["forecast_id"] for opt in seen["page"]["selection"]["options"]}
+
+    verified_admin()[0].post(reverse("admin:workspace_renew_all"))
+    assert not RetrospectiveRequest.objects.exclude(origin="automatic").exists()
+    assert not any(row.left for row in all_plants(site.now))
+    after = _surfaces(site, DEC_DAY)
+    assert after["page"]["selection"]["forecast_id"] == morning.pk
+    assert after["page"]["retrospective"] is None
+    assert not after["compared"]["forecast_calculated_afterwards"]
+    assert after["saved"]["total_mwh"] == pytest.approx(seen["saved"]["total_mwh"])
+    assert after["workbook_times"] == ["2026-12-09 08:40:00"]
+
+
+def test_a_later_round_alone_does_not_hold_a_day_and_renewal_fills_it(ready: Morning) -> None:
+    site = _december_ready(ready)
+    _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
+    _make_readable_live(site, DEC_NOW.date() + STEP, LATER_ROUND, version=VERSION, power_mw=20.0)
+
+    before = _surfaces(site, DEC_DAY)
+    assert before["page"]["result"] is None
+    assert before["page"]["retrospective"] is None
+    assert before["compared"]["reason"] == "forecast_not_available"
+    assert before["compared"]["compared_intervals"] == 0
+    assert before["saved"]["total_mwh"] is None
+    assert before["workbook_times"] == []
+    assert before["perf"]["first_forecast_date"] is None
+    assert before["perf"]["first_daily_forecast_date"] is None
+    assert first_live_issue_day(site.plant) is None
+    assert before["old_days"] == frozenset()
+    assert "tomorrow_missing" in before["alarms"]
+    assert DEC_DAY in planned_days(site)
+    assert all_plants(site.now) == []
+    listed = one_plant(site.plant, read_selection(site.plant, now=site.now))
+    assert listed.left == frozenset()
+    assert DEC_DAY in listed.missing
+    assert (DEC_DAY, "computed", "") in deliver(site)
+
+    after = _surfaces(site, DEC_DAY)
+    assert after["page"]["issue"] is None
+    assert after["page"]["retrospective"] is not None
+    assert after["compared"]["forecast_calculated_afterwards"] is True
+    assert after["compared"]["compared_intervals"] > 0
+    assert after["saved"]["calculated_afterwards"] is True
+    total = after["page"]["retrospective"]["daylight"]["energy_mwh"]
+    assert after["saved"]["total_mwh"] == pytest.approx(total)
+    assert after["workbook_forecast_sum"] == pytest.approx(total)
+    assert after["workbook_times"] == ["Calculated afterwards"]
+    assert after["old_days"] == frozenset()
+    plans_nothing(site)
+
+
+def test_old_morning_with_present_later_round_shows_morning_then_renews_to_estimate(
+    ready: Morning,
+) -> None:
+    site = _december_ready(ready)
+    old_morning = _make_readable_live(site, DEC_DAY, MORNING, version=OLDER, power_mw=10.0)
+    _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
+    _make_readable_live(site, DEC_NOW.date() + STEP, MORNING, version=VERSION, power_mw=10.0)
+
+    before = _surfaces(site, DEC_DAY)
+    assert before["page"]["selection"]["forecast_id"] == old_morning.pk
+    assert before["page"]["retrospective"] is None
+    assert not before["compared"]["forecast_calculated_afterwards"]
+    assert before["compared"]["compared_intervals"] > 0
+    assert datetime.fromisoformat(before["compared"]["forecast_slot_at"]) == old_morning.slot_at
+    assert not before["saved"]["calculated_afterwards"]
+    old_total = before["page"]["result"]["daylight"]["energy_mwh"]
+    assert before["saved"]["total_mwh"] == pytest.approx(old_total)
+    assert before["workbook_forecast_sum"] == pytest.approx(old_total)
+    assert before["workbook_times"] == ["2026-12-09 08:40:00"]
+    assert before["perf"]["first_daily_forecast_date"] is None
+    assert first_live_issue_day(site.plant) == DEC_NOW.date() + STEP
+    assert before["old_days"] == {DEC_DAY}
+    assert not any(alarm in before["alarms"] for alarm in ("tomorrow_missing", "forecasts_stopped"))
+    [listed] = all_plants(site.now)
+    assert listed.left == {DEC_DAY}
+
+    verified_admin()[0].post(reverse("admin:workspace_renew_all"))
+    request = RetrospectiveRequest.objects.get()
+    assert finish(request) == [("replaced", "")]
+
+    after = _surfaces(site, DEC_DAY)
+    assert after["page"]["issue"] is None
+    assert after["page"]["retrospective"] is not None
+    assert after["compared"]["forecast_calculated_afterwards"] is True
+    assert after["compared"]["compared_intervals"] > 0
+    assert after["saved"]["calculated_afterwards"] is True
+    renewed_total = after["page"]["retrospective"]["daylight"]["energy_mwh"]
+    assert after["saved"]["total_mwh"] == pytest.approx(renewed_total)
+    assert after["workbook_forecast_sum"] == pytest.approx(renewed_total)
+    assert after["workbook_times"] == ["Calculated afterwards"]
+    assert after["old_days"] == frozenset()
+    assert not any(row.left for row in all_plants(site.now))
+    assert not any(alarm in after["alarms"] for alarm in ("tomorrow_missing", "forecasts_stopped"))
+    assert DEC_DAY not in planned_days(site)
+
+
+def test_refused_old_morning_with_present_later_round_lists_day_as_empty(ready: Morning) -> None:
+    site = _december_ready(ready)
+    _make_readable_live(site, DEC_DAY, MORNING, version=OLDER, power_mw=10.0)
+    _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
+    fake_version(site.monkeypatch, status="missing_hours")
+
+    verified_admin()[0].post(reverse("admin:workspace_renew_all"))
+    request = RetrospectiveRequest.objects.get()
+    assert finish(request) == [("not_computed", "missing_hours")]
+
+    after = _surfaces(site, DEC_DAY)
+    assert after["old_days"] == frozenset()
+    assert after["page"]["result"] is None
+    assert after["page"]["retrospective"] is None
+    assert after["compared"]["reason"] == "forecast_not_available"
+    assert after["saved"]["total_mwh"] is None
+    [listed] = all_plants(site.now)
+    assert listed.empty == {DEC_DAY: "missing_hours"}

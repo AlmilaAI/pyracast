@@ -1,6 +1,5 @@
 import math
-from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -10,8 +9,6 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.test import Client
 from django.utils import timezone
-from dramatiq import Message
-from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
@@ -25,16 +22,12 @@ from pyracast.forecast_method.contract import (
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
-from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.orchestration.dispatcher import phases
-from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
 from pyracast.plants.capacity import CapacityArray, Row, record_capacity
-from pyracast.plants.issued_forecasts import issued_days
 from pyracast.plants.models import (
     ArrayPlacement,
     CapacityOrigin,
@@ -43,11 +36,9 @@ from pyracast.plants.models import (
     MountKind,
     ThermalClass,
 )
-from tests.support.customer_ranks import mail_to
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     HISTORY_FROM,
-    accept_any_record,
     capacity_of,
     enroll,
     fake_version,
@@ -65,7 +56,6 @@ from tests.support.morning import (
     TODAY,
     TOMORROW,
     Morning,
-    hold_run,
     weather,
 )
 from tests.support.morning import morning as morning
@@ -253,67 +243,6 @@ def test_method_issuance_writes_coherent_quarters_across_dated_layout_change_and
         client.get(url, {"date": TOMORROW.isoformat(), "resolution_minutes": "15"}).status_code
         == 403
     )
-
-
-def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shadow_isolated(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> None:
-    # 1. Shadow issuance writes coherent "15" alongside "60" while staying hidden from customers.
-    morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
-    shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
-    run_00z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
-    system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch, at=morning_ref - 4 * DAY)
-    mail_to(plant)
-    recorded_access(monkeypatch, settings)
-    now = morning_ref
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    accept_any_record(monkeypatch)
-    fake_version(monkeypatch, make_day=_subcap_day)
-    for member in Member:
-        for offset in (1, 2, 3):
-            slot = morning_ref - offset * DAY
-            hold_run(member, gate_run(member, slot), slot)
-    weather_transport(monkeypatch, weather)
-
-    def run_method(at: datetime) -> None:
-        nonlocal now
-        now = at
-        broker = StubBroker()
-        actors = register_actors(broker)
-        try:
-            outcome = dict(phases(actors, at))["method"]()
-            assert not outcome.error
-            deliveries: dict[str, Callable[[int], object]] = {
-                METHOD_ISSUE.actor: deliver_method_issue,
-                MORNING_WEATHER.actor: deliver_morning_opportunity,
-            }
-            queue = broker.queues[METHOD_ISSUE.queue]
-            for _ in range(queue.qsize()):
-                msg = Message.decode(queue.get_nowait())
-                deliveries[msg.actor_name](msg.args[0])
-        finally:
-            broker.close()
-
-    run_method(morning_ref)
-    hold_run(Member.AIFS025, run_00z, shadow_slot - 5 * MINUTE)
-    hold_run(Member.IFS025, run_00z, shadow_slot - 5 * MINUTE)
-    run_method(shadow_slot)
-
-    shadow_rows = list(
-        MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).order_by(
-            "target_date"
-        )
-    )
-    assert len(shadow_rows) == 3
-    for row in shadow_rows:
-        assert row.payloads is not None
-        assert row.outage_scenarios is not None
-        assert set(row.payloads) == {"15", "60"}
-        assert set(row.outage_scenarios) == {"15", "60"}
-        _assert_coherent_quarter_payload(row.payloads["60"], row.payloads["15"], cap_mw=76.0)
-    visible = issued_days(plant.pk, date(2026, 12, 20), date(2026, 12, 22), known_by=shadow_slot)
-    assert all(entry.issue.origin == MethodIssueOrigin.LIVE for entry in visible.values())
 
 
 def test_retrospective_issuance_writes_coherent_quarters(

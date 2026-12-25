@@ -1,6 +1,6 @@
 import json
 from collections.abc import Collection
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
 from typing import Any
@@ -23,7 +23,6 @@ from pyracast.plants.history import plant_outlook
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import (
     MeasurementBasis,
-    MethodIssueOrigin,
     Plant,
     ProductionObservation,
 )
@@ -370,40 +369,8 @@ def test_an_hour_that_no_figure_could_count_is_not_named_as_left_out(
     }
 
 
-def test_intraday_accuracy_names_the_hours_it_leaves_out(series_reads: SeriesReads) -> None:
-    read, day = series_reads, local_day(-1)
-    _metered(read)
-    morning = datetime.combine(day - timedelta(days=1), time(5, 40), UTC)
-    read.issue(-1, issued_at=morning, power_mw=70)
-    update = morning + 5 * HOUR
-    shadow = read.issue(-1, issued_at=update, power_mw=71)
-    shadow.delete()
-    shadow.origin = MethodIssueOrigin.SHADOW
-    shadow.save(force_insert=True)
-    _said_running(read, _at(read, -1, 10), _at(read, -1, 13))
-
-    report = json.loads(_report(read, "intraday_accuracy", day, "--json"))
-    left = report["variants"]["settlement_without_outages"]
-    assert left["pairs"] == report["variants"]["settlement_all_hours"]["pairs"] - 4
-    [bucket] = left["by_month_update"]
-    assert (bucket["morning_mae_mw"], bucket["shadow_mae_mw"]) == (0, 1)
-    assert report["hours_left_out"]["settlement_without_outages"] == {
-        "curtailed": 1,
-        "false_zero": 3,
-    }
-    text = _report(read, "intraday_accuracy", day)
-    assert text.count("Hours left out: 1 curtailed, 3 false zero") == 2
-
-    half_past_noon = (_at(read, -1, 12) + HOUR / 2 - update) // timedelta(minutes=1)
-    lead = ("--lead-minutes", str(half_past_noon))
-    late = json.loads(_report(read, "intraday_accuracy", day, "--json", *lead))
-    assert late["hours_left_out"]["settlement_without_outages"] == {"curtailed": 1}
-
-
-@pytest.mark.parametrize("command", ["day_ahead_accuracy", "intraday_accuracy"])
-def test_a_report_that_leaves_no_hour_out_says_nothing_of_it(
-    series_reads: SeriesReads, command: str
-) -> None:
+def test_a_report_that_leaves_no_hour_out_says_nothing_of_it(series_reads: SeriesReads) -> None:
     _issued(series_reads, -1, time(9, 50))
-    assert "left out" not in _report(series_reads, command, local_day(-1))
-    assert "hours_left_out" not in _report(series_reads, command, local_day(-1), "--json")
+    day = local_day(-1)
+    assert "left out" not in _report(series_reads, "day_ahead_accuracy", day)
+    assert "hours_left_out" not in _report(series_reads, "day_ahead_accuracy", day, "--json")

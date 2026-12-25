@@ -1,8 +1,12 @@
 """Which live forecast holds its day: a full one of the present version from the morning before."""
 
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 from django.db.models import DateTimeField, F, Func, Q, QuerySet
+from django.db.models.functions import TruncTime
+from django.db.models.lookups import Exact
+
+from pyracast.update_clock import MORNING_UTC, ONE_REFERENCE_FROM
 
 from .models import (
     METHOD_SERIES,
@@ -14,6 +18,17 @@ from .models import (
 )
 
 PRESENT_VERSION: str = ForecastSeries.OPEN_BLEND_V7
+
+
+def at_the_morning(moment: str) -> Q:
+    # A `__time` lookup would read the clock of the active zone, which is Istanbul in the console.
+    return Q(Exact(TruncTime(moment, tzinfo=UTC), MORNING_UTC.replace(tzinfo=None)))
+
+
+def of_the_morning() -> Q:
+    """The morning's forecast, which scores its day and holds its alarms, whatever later rounds of
+    that day made."""
+    return at_the_morning("reference_at") | Q(reference_at__lt=ONE_REFERENCE_FROM)
 
 
 def of_another_version() -> Q:
@@ -40,6 +55,7 @@ def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     return issues.alias(local_slot=local_slot).filter(
         ~of_another_version(),
         ~reserve(),
+        of_the_morning(),
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         issued_at__lt=F("cutoff_at"),

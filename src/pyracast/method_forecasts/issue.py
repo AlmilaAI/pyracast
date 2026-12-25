@@ -270,7 +270,6 @@ def history_refusal_rows(
     errors: dict[str, str],
     *,
     label: datetime | None = None,
-    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
     label = site.slot if label is None else label
     now = max(timezone.now(), label)
@@ -290,7 +289,6 @@ def history_refusal_rows(
                 }
             },
             label,
-            origin=origin,
         )
         for day, refusal in sorted(refusals.items())
     ]

@@ -60,7 +60,8 @@ from pyracast.notifications.presentation import (
 )
 from pyracast.notifications.reminder_notice import due_line, forecast_mail
 from pyracast.notifications.reminder_slot import (
-    days_on_page,
+    carries_until,
+    days_to_carry,
     later_mail_by,
     method_waiting,
     published_days,
@@ -319,7 +320,8 @@ def _message_kind(
 ) -> PreparedMessageKind:
     if tomorrow_issue is None:
         return PreparedMessageKind.UNAVAILABLE
-    if tomorrow_issue.reference_at != update_slot(delivery, now):
+    reference = update_slot(delivery, now)
+    if reference is None or tomorrow_issue.reference_at < reference:
         return PreparedMessageKind.SAVED_COMPLETE
     return PreparedMessageKind.CURRENT
 
@@ -488,7 +490,7 @@ def precompute_production(
     )
     if plant_id is None:
         return known
-    selected = forward_identity(plant_id, day, now)
+    selected = forward_identity(plant_id, day, now, reference_until=carries_until(delivery))
     if selected is None:
         if known.missing_forecast is not None:
             return known
@@ -702,7 +704,7 @@ def compose(
     today, tomorrow = slot_days(delivery)
     plant = plant if plant is not None else report_plant(delivery)
     requested = plant_forecast_interval(plant, resolution_minutes)
-    page_days = days_on_page(delivery, plant.pk, now) if plant is not None else {}
+    page_days = days_to_carry(delivery, plant.pk, now) if plant is not None else {}
     settled_days = without_provisional(page_days)
     days = _mailed_days(settled_days, today, outages_read=outages_read)
     update_statuses = safe_forecast_update_statuses(

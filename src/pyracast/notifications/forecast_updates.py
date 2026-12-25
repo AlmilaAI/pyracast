@@ -16,7 +16,7 @@ from pyracast.method_forecasts.forecast_update_scope import (
     call_key_for_issue,
 )
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
-from pyracast.notifications.reminder_slot import days_on_page
+from pyracast.notifications.reminder_slot import days_to_carry
 from pyracast.notifications.send_window import may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued
@@ -222,7 +222,7 @@ def safe_forecast_update_waiting(
                     if not preloaded:
                         return False
                 # A correction under way can end a day's provisional state.
-                resolved_days: Mapping[date, Chosen | Issued] = days_on_page(
+                resolved_days: Mapping[date, Chosen | Issued] = days_to_carry(
                     delivery, plant.pk, now
                 )
             else:

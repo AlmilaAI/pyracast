@@ -33,9 +33,13 @@ def _provisional(identity: ForwardIdentity) -> bool:
     return provisional_record_days(identity.issue, _version_record(identity.version_id)) is not None
 
 
-def _shown_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity | None:
+def _shown_identity(
+    plant_id: int, day: date, at: datetime, reference_until: datetime | None = None
+) -> ForwardIdentity | None:
     rows = (
-        forward_issues_with_version(plant_id, day, day, known_by=at, slot_until=at)
+        forward_issues_with_version(
+            plant_id, day, day, known_by=at, reference_until=reference_until
+        )
         .select_related(None)
         .only("pk", "plant_id", "version", "reference_at", "slot_at", "target_date")
     )
@@ -45,10 +49,12 @@ def _shown_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity |
     return ForwardIdentity(issue, getattr(issue, "latest_version_id", None))
 
 
-def forward_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity | None:
+def forward_identity(
+    plant_id: int, day: date, at: datetime, *, reference_until: datetime | None = None
+) -> ForwardIdentity | None:
     """The forecast an email may carry; none while it is provisional. Selects only the keys and
     call clock, without loading payloads under locks."""
-    identity = _shown_identity(plant_id, day, at)
+    identity = _shown_identity(plant_id, day, at, reference_until)
     return None if identity is None or _provisional(identity) else identity
 
 

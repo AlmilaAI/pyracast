@@ -25,7 +25,7 @@ from pyracast.method_forecasts.background_admission import (
 )
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
-from pyracast.method_forecasts.morning_turns import deliver_point_in_turn, deliver_slot_in_turn
+from pyracast.method_forecasts.morning_turns import deliver_in_turn
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
@@ -102,9 +102,9 @@ MARKET_KINDS = _market_kinds()
     OFFICIAL_SCHEDULE_DISCOVERY,
     MARKET_PRICE,
 ) = MARKET_KINDS
-MORNING_WEATHER = JobKind("collect_morning_weather", "method", deliver_point_in_turn, priority=10)
+MORNING_WEATHER = JobKind("collect_morning_weather", "method", deliver_in_turn, priority=10)
 WEATHER_ACCESS = JobKind("check_weather_access", "method", deliver_access_probe, priority=10)
-METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_slot_in_turn, priority=10)
+METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_in_turn, priority=10)
 FORECAST_UPDATE_FORWARD = JobKind(
     "update_forecast_forward",
     "method",

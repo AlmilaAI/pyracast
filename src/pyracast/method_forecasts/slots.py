@@ -19,8 +19,9 @@ def issuable() -> Q:
     return issuable_plant("plant__")
 
 
-def slot_to_open(facts: PlantMethodFacts, slot: datetime, now: datetime) -> datetime | None:
-    """Whether `slot` should open for these facts at `now`; reads only."""
+def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
+    """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
+    slot = morning_of(now)
     region = facts.plant.region
     start = update_start(region)
     enrolled = facts.recorded_at
@@ -39,11 +40,6 @@ def slot_to_open(facts: PlantMethodFacts, slot: datetime, now: datetime) -> date
     ):
         return None
     return slot
-
-
-def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
-    """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
-    return slot_to_open(facts, morning_of(now), now)
 
 
 def plant_morning_to_open(plant_id: int, now: datetime) -> datetime | None:
