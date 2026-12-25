@@ -9,7 +9,7 @@ weather points, and the mean of Google's WeatherNext 3 at the weather points.
 - The ICON run is there about three hours after its start, often before the hosted service has it. Its light,
   temperature and wind equal the hosted answer to the last digit, in the hours with sun. A forecast
   [asks for it](hosted-weather.md#access-and-requests) after the paid service; without it the other roads
-  are asked as before.
+  answer.
 - `CentreRun` holds one row a run: its road, times, size and digest, and the packed values with the meaning of
   their axes, or why there are none (`src/pyracast/weather_centres/models.py`). A first row is never replaced.
 - A run belongs to the day after its last look (`LAST_LOOK_UTC` in `src/pyracast/weather_centres/runs.py`). One
@@ -41,7 +41,7 @@ weather points, and the mean of Google's WeatherNext 3 at the weather points.
   never closes the paid road; while the account itself is refused or paused it is not asked.
 - To stop a source, stop asking for it and take it out of the light sources in
   `src/pyracast/weather_centres/reads.py`. Its number, migration and rows stay: code that does not know the source
-  of a stored row collects nothing. So never take the German ICON run back by reverting its code: take
+  of a stored row collects nothing. So never revert the code of the German ICON run: take
   `Road.DWD` out of `ROADS` (`src/pyracast/openmeteo/access.py`).
 - A failure leaves a warning in the log. The ensemble, the Met Office or WeatherNext, once it brought a run,
   raises `weather_centre_silent` when none came in time for the last three days; for the ICON run the other
