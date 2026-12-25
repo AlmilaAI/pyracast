@@ -5,7 +5,16 @@ from functools import partial
 
 from django.contrib.postgres.expressions import ArraySubquery
 from django.db import OperationalError, transaction
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import (
+    BooleanField,
+    Exists,
+    ExpressionWrapper,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+)
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
@@ -38,6 +47,7 @@ from pyracast.hosted_weather.plan import (
     FIXED_PURCHASE_KINDS,
     NAMED_RUN_LOOKBACK,
     SINGLE_RUNS_FROM,
+    HistoryItem,
     forward_boundary,
     forward_published_items,
 )
@@ -78,7 +88,7 @@ RECENT_RUNS = 3 * DAY
 def reconcile_weather_availability(*, clock: Callable[[], datetime] | None = None) -> int:
     published = reconcile_pending_availability(clock=clock)
     if published:
-        # These runs may be of any age, and `_unchanged_feeds` watches the recent ones.
+        # These runs may be of any age, and `_pending_bases` watches the recent ones.
         _reckoned.clear()
     return published
 
@@ -197,16 +207,16 @@ def _pending(now: datetime) -> QuerySet[WeatherFeed]:
     )
 
 
-type Basis = tuple[datetime, date, Mapping[str, object]]
+type Basis = tuple[tuple[tuple[datetime, HistoryItem], ...], date, Mapping[str, object]]
 # What the progress of each feed was last reckoned from, while its next work lies ahead.
 # Process-local: after a restart every feed is reckoned once more.
 _reckoned: dict[int, Basis] = {}
 
 
-def _bases(now: datetime) -> dict[int, Basis]:
+def _pending_bases(now: datetime) -> dict[int, Basis | None]:
     """All that can move the progress of a pending feed before its next work is due: its own row,
     the call limits, a named run published or a month begun, a recheck come due, and a run that a
-    morning bought at its point."""
+    morning bought at its point. None for a feed that has work now."""
     limits = WeatherHistorySettings.objects.filter(pk=1)
     bought = HostedRun.objects.filter(
         latitude=OuterRef("latitude"),
@@ -215,14 +225,15 @@ def _bases(now: datetime) -> dict[int, Basis]:
         first_hour__gte=now - RECENT_RUNS,
         availability__available_at__lte=now,
     )
+    can_rest = Q(
+        ~_earlier_days_wait(now),
+        Q(next_work_at__gt=now) | Q(next_work_at__isnull=True),
+        pending_attempt_token__isnull=True,
+    )
     rows = (
         _pending(now)
-        .filter(
-            ~_earlier_days_wait(now),
-            Q(next_work_at__gt=now) | Q(next_work_at__isnull=True),
-            pending_attempt_token__isnull=True,
-        )
         .annotate(
+            can_rest=ExpressionWrapper(can_rest, output_field=BooleanField()),
             entry_calls_limit=Subquery(limits.values("calls_per_point_entry")),
             repair_calls_limit=Subquery(limits.values("calls_per_point_repair_month")),
             due_rechecks=ArraySubquery(_due_rechecks(now).order_by("pk").values("pk")),
@@ -230,22 +241,25 @@ def _bases(now: datetime) -> dict[int, Basis]:
         )
         .values()
     )
-    published = forward_published_items(now - DAY, now)[-1][0]
-    return {row["id"]: (published, month_start(now), row) for row in rows}
+    newest = forward_published_items(now - DAY, now)[-1:]
+    return {row["id"]: (newest, month_start(now), row) if row["can_rest"] else None for row in rows}
 
 
 def _refresh_pending(now: datetime, is_quiet: QuietCheck) -> None:
-    bases = _bases(now)
-    for pk in _reckoned.keys() - bases.keys():
+    bases = _pending_bases(now)
+    resting = {pk: basis for pk, basis in bases.items() if basis is not None}
+    for pk in _reckoned.keys() - resting.keys():
         del _reckoned[pk]
-    unchanged = [pk for pk, basis in bases.items() if _reckoned.get(pk) == basis]
+    moved = [pk for pk, basis in bases.items() if basis is None or _reckoned.get(pk) != basis]
+    if not moved:
+        return
 
     def progress(pk: int, sampled: datetime) -> None:
         _progress(pk, sampled)
-        if pk in bases:
-            _reckoned[pk] = bases[pk]
+        if pk in resting:
+            _reckoned[pk] = resting[pk]
 
-    _progress_checks.visit(_pending(now).exclude(pk__in=unchanged), progress, now, is_quiet)
+    _progress_checks.visit(WeatherFeed.objects.filter(pk__in=moved), progress, now, is_quiet)
 
 
 @transaction.atomic
