@@ -28,6 +28,7 @@ from pyracast.outreach.people import Firm, team
 from pyracast.outreach.waiting import waiting
 from pyracast.outreach.waiting_mail import tell_what_waits
 from pyracast.plants.models import Plant
+from pyracast.platform_admin.offer_rows import offer_state
 from pyracast.platform_admin.outreach_offer_forms import OfferForm
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
@@ -373,6 +374,8 @@ def test_the_offer_page_records_the_early_end(console: Client, operator: User, f
     offer.refresh_from_db()
     assert (offer.acceptance, offer.end_asked_by) == (SENTENCE, ASKED)
     assert "Confirmation to send" not in shown(console.get(page))
+    assert offer_state(offer, local("2027-01-31 10:00")).label == "Accepted"
+    assert offer_state(offer, local("2027-02-01 10:00")).label == "Ended"
 
 
 def test_an_offer_says_that_emails_end_only_where_they_still_come(

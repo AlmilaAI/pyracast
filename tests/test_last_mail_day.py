@@ -27,6 +27,7 @@ from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import NotificationDeliveryStatus
 from pyracast.outreach.departure import last_day_from, may_be_last
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
+from pyracast.outreach.last_mail_letters import end_letter
 from pyracast.outreach.last_mail_operations import (
     LONGEST,
     first_told_day,
@@ -237,7 +238,9 @@ def test_a_yes_while_the_email_waits_turns_its_line(plant: Morning) -> None:
 
 def test_a_waiting_email_keeps_its_line_while_the_day_cannot_be_read(plant: Morning) -> None:
     named(plant)
-    prepared(plant)
+    waits = prepared(plant)
+    unread = preparation.LastMailRead(read=False)
+    assert preparation.limited_last_mail(waits, unread) is unread
     plant.patch.setattr(preparation, "LAST_MAIL_LIMIT", timedelta(milliseconds=200))
 
     with _locked():
@@ -278,9 +281,13 @@ def test_a_yes_in_the_afternoon_of_the_last_day_misses_nothing(plant: Morning) -
 def test_the_forecasts_end_the_night_after_the_mail_that_said_so(plant: Morning) -> None:
     row = named(plant)
     region = plant.system.region.pk
-    plant.at(at("08:50"))
-    with pytest.raises(DomainError, match="has not left with this day in it"):
-        stop_as_told(operator(plant), region)
+    # Yesterday's email is missing; then none was due yet.
+    for since in (SLOT - DAY, at("08:45")):
+        plant.schedule.effective_from = since
+        plant.schedule.save()
+        plant.at(at("08:50"))
+        with pytest.raises(DomainError, match="has not left with this day in it"):
+            stop_as_told(operator(plant), region)
 
     assert look(plant, SLOT) == ["09:00"]
     plant.at(at("14:00"))
@@ -541,6 +548,8 @@ def test_the_forecast_page_reads_the_day_and_stands_without_it(plant: Morning, f
             assert shown() is None
         return
     assert shown() == {"state": "trial", "day": TODAY.isoformat()}
+    LastMailDay.objects.update(trial=False)
+    assert shown() is None
     LastMailDay.objects.update(told_on=TODAY - WEEK, told_by=plant.system.admin)
     assert shown() == {"state": "ends", "day": TODAY.isoformat()}
     stop_day = at("00:00", TOMORROW)
@@ -659,6 +668,25 @@ def test_the_page_gives_more_time_and_takes_the_day_away(plant: Morning) -> None
     assert "changed after you opened this page" in unescape(late.content.decode())
     client.post(page, {"action": "withdraw", "seen": "2026-12-01"})
     assert not LastMailDay.objects.filter(closed_as="").exists()
+    gone = client.post(page, {"action": "stop", "inbox_checked": "on"})
+    assert "changed after you opened this page" in unescape(gone.content.decode())
+    assert client.post(page, {"action": "unknown"}).status_code == 400
+
+
+def test_a_trial_lasts_beyond_the_open_offer(plant: Morning) -> None:
+    offer = sent_offer(plant.facts.plant, plant.system.admin, SLOT)
+    first = last_day_from(offer.last_day + DAY)
+    client, _operator = verified_admin()
+    plant.at(at("10:00"))
+
+    asked = {"action": "give_trial", "day": last_day_from(TODAY + WEEK).isoformat()}
+    said = client.post(page_of(plant), asked, follow=True).content.decode()
+
+    assert "an offer may still be accepted. We took" in said
+    assert LastMailDay.objects.get().day == first
+    letter = end_letter(region_of(plant), "Site", first, at("10:00"))
+    assert f"accept offer {offer.number}" in letter
+    assert "telephone" not in letter
 
 
 def test_a_trial_for_the_ticked_plants_of_a_company(plant: Morning) -> None:
