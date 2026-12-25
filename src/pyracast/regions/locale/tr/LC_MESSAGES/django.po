@@ -2355,6 +2355,15 @@ msgstr "Çalışma alanı yöneticisi davet et"
 msgid "It did not reach the address"
 msgstr "Adrese ulaşmadı"
 
+msgid ""
+"It failed at plant after plant, so the fault is not one plant's and the next"
+" forecasts will meet it too. The earlier method makes them until it is "
+"repaired. Look for method_version_failed in the worker's log on the server."
+msgstr ""
+"Santral santral hata verdi; sorun tek bir santralin değil, sonraki "
+"tahminleri de etkileyecek. Onarılana kadar tahminleri önceki yöntem yapar. "
+"Sunucuda worker kayıtlarında method_version_failed satırına bakın."
+
 msgid "It is leaving now and can no longer be stopped."
 msgstr "Şu an gidiyor, artık durdurulamaz."
 
@@ -2859,6 +2868,9 @@ msgstr "%(member)s için yeni rol: Üye"
 
 msgid "New workspace"
 msgstr "Yeni çalışma alanı"
+
+msgid "Newest forecast method broken"
+msgstr "En yeni tahmin yöntemi bozuk"
 
 msgid "Next"
 msgstr "Sonraki"

@@ -22,8 +22,6 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   [its check](full-stops.md) last changed two days ago; an older day reopened during
   the morning forecasts raises it until they end) and `meter_days_missing` (a connected meter gave
   fewer than 12 hours for each of the last three due days).
-- Production file imports count exhausted attempts of the last 24 hours, expired leases and unstarted waits
-  past the quiet-and-lease window plus lag.
 - Weather points without a plant alarm too. Each stopped point, open paid incident and paused or
   mismatched credential adds one to `weather_history_stopped`, as do three refusals closed
   within a day by themselves. `weather_without_access`: the free road is refused too.
@@ -31,27 +29,24 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). A delivery skipped after a
   restore raises no alarm; one interrupted by it counts in `failed_notifications`.
-- `unchecked_outage_notifications` counts the day's emails that left with unreadable outages,
-  until those are read.
 - The printed report goes to Cloud Logging: counts and names, never tenant data.
-- Overdue checks compare due times with lag; designed waits move their due time without exemption. A forecast that nobody outside Pyracast sees waits
-  behind all others: `overdue_method_jobs` counts it once no morning weather look or forecast runs or ended
-  within five minutes. Morning method alarms exclude shadow slots, and `failed_method_jobs` excludes
-  `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
-  runtime faults alarming. `overdue_forecast_updates` leaves
-  internal workspaces out and alarms on active, approved, configured plants with forward work or dirty history
-  over 30 minutes, or a background update past 24 hours; no retry, suspension, restoration or requeue renews
-  a target's age. `delayed_shadow_updates` (`alarm=False`) surfaces a mailed plant's missing or unfinished shadow
-  slot after `SHADOW_DUE_AFTER`. `tomorrow_missing` alarms only for enrolled plants with a computable layout
+- Overdue checks compare due times with lag; designed waits move their due time without exemption. A forecast
+  that nobody outside Pyracast sees waits behind all others: `overdue_method_jobs` counts it once no morning
+  weather look or forecast runs or ended within five minutes. `failed_method_jobs` excludes
+  `pyracast.plants.layout.LAYOUT_REFUSALS`. In `overdue_forecast_updates` no retry, suspension, restoration or
+  requeue renews a target's age. `delayed_shadow_updates` (`alarm=False`) surfaces a mailed plant's missing or
+  unfinished shadow slot after `SHADOW_DUE_AFTER`. `tomorrow_missing` alarms only for enrolled plants with a computable layout
   and a live paid issue at their current location and meter point; `forecasts_stopped` for those with such
   issues only from an earlier one. Before the first there, `plants_not_forecast_yet` (`alarm=False`) lists
   approved plants refused by `LAYOUT_REFUSALS` or awaiting weather data, method facts or warm-up.
 - A forward forecast update that spent its attempts is retried hourly while its day is ahead and counts in
   `failed_forecast_updates` alone: a new try never clears it, only success, a changed target, a refusal, the
   day's end or the plant's removal.
-- `forecast_version_failed` alarms while a plant's newest forecast of a day ahead names a version that failed
+- `forecast_version_failed` stands while a plant's newest forecast of a day ahead names a version that failed
   before its own (`pyracast.plants.models.FAILED_VERSIONS`); a newer forecast without one or the day's end
-  clears it. A withheld day, such as one whose source came late, raises nothing.
+  clears it. A withheld day raises nothing. At a plant nobody outside sees it is counted under `silent`.
+  Once a version has failed at two plants, seen or not, since it last worked anywhere, the fault is its own and
+  meets the mailed plants next: `forecast_version_broken` alarms.
 - Only a recorded resolution clears `meter_identity_contradictions`.
 - A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
   console link to `STEP_ACTIONS` in `src/pyracast/platform_admin/read_models.py`.

@@ -15,7 +15,7 @@ from pyracast.metering.models import (
     PlantCodeProposal,
 )
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.models import Plant
+from pyracast.plants.models import FAILED_VERSIONS, Plant, PlantMethodFacts
 from pyracast.platform_admin.read_models import operations_context
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
@@ -23,6 +23,8 @@ from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.domain import NOW, System
 from tests.support.meter_periods import job_for
 from tests.support.metering import connect
+from tests.support.method_email import issue
+from tests.support.method_issues import enroll
 from tests.support.plant_operations import make_plant
 from tests.support.weather_loads import weather_feed
 
@@ -193,3 +195,72 @@ def test_a_weather_point_without_a_plant_still_raises_the_alarm(
 
     Region.objects.filter(pk=plant.region_id).update(deleted_at=NOW)
     assert delivery_health(NOW).alarms["weather_history_stopped"] == 1
+
+
+OLDER, NEWEST = "open-blend-v5-shared", "open-blend-v6"
+
+
+def _forecast_plant(
+    monkeypatch: pytest.MonkeyPatch, label: str, *, seen: bool = False
+) -> PlantMethodFacts:
+    system, plant = make_plant(monkeypatch, label=label)
+    if not seen:
+        only_pyracast_looks(system)
+    return enroll(system, plant, monkeypatch, at=NOW - 2 * DAY)
+
+
+def _forecast(facts: PlantMethodFacts, minute: int, *, failed: bool) -> None:
+    issue(
+        facts,
+        NOW.date() + DAY,
+        NOW - HOUR,
+        10,
+        delay=timedelta(minutes=minute),
+        version=OLDER if failed else NEWEST,
+        diagnostics={FAILED_VERSIONS: {NEWEST: "ValueError"}} if failed else {},
+    )
+
+
+def _version_alarms() -> tuple[int, int, int]:
+    report = delivery_health(NOW)
+    return (
+        report.alarms.get("forecast_version_failed", 0),
+        report.silent_counts["forecast_version_failed"],
+        report.alarms.get("forecast_version_broken", 0),
+    )
+
+
+def test_a_failed_version_rings_for_a_mailed_plant_and_not_for_one_silent_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    facts = _forecast_plant(monkeypatch, "alone")
+    _forecast(facts, 0, failed=True)
+    assert _version_alarms() == (0, 1, 0)
+
+    mail_to(facts.plant)
+    assert _version_alarms() == (1, 0, 0)
+
+
+def test_a_version_that_fails_at_every_silent_plant_rings_before_the_mailed_one_is_hit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailed = _forecast_plant(monkeypatch, "mailed", seen=True)
+    first, second, third = (_forecast_plant(monkeypatch, f"silent-{n}") for n in range(3))
+    _forecast(mailed, 0, failed=False)
+    _forecast(first, 1, failed=True)
+    assert _version_alarms() == (0, 1, 0)
+
+    _forecast(second, 2, failed=True)
+    assert _version_alarms() == (0, 2, 2)
+
+    _forecast(third, 3, failed=False)
+    assert _version_alarms() == (0, 2, 0)
+
+
+def test_a_version_that_never_worked_rings_for_all_plants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for minute, (label, seen) in enumerate((("mailed", True), ("silent", False))):
+        _forecast(_forecast_plant(monkeypatch, label, seen=seen), minute, failed=True)
+
+    assert _version_alarms() == (1, 1, 2)
