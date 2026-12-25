@@ -1065,10 +1065,16 @@ test("a request whose answer was lost stays the same one after the plant's recor
         edit(),
         "key-2",
     );
-    const written = { ...outage(4), ...values, revision: 3 };
-    expect(failed(resent, written, refused()).screen.workflow?.phase).toEqual({
-        status: "saved",
+    const { workflow } = resent.screen;
+    if (workflow?.phase.status !== "sending") throw new Error("Not sending.");
+    const refusal = run(resent, {
+        type: "sendFailed",
+        change: workflow.phase.sent.change,
+        current: outage(4, { ...values, revision: 3 }),
+        error: refused(),
+        direct: true,
     });
+    expect(refusal.screen.workflow?.phase).toEqual({ status: "saved" });
 });
 
 test("a direct edit refused as stale ends as saved only when an unanswered try of the same change left exactly that write", () => {
