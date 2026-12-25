@@ -281,6 +281,7 @@ def test_what_only_the_team_may_see_reaches_no_outsider(firms: ComparedFirms) ->
 
     both = reached(contact, f"member-{member.pk}")
     assert ([person.address for person in both.people], both.obstacle) == ([member.email], "")
+    assert reached(f"member-{member.pk}").without_a_mail == ()
     outside = reached(contact)
     assert not outside.sendable
     for found in (both, outside):
