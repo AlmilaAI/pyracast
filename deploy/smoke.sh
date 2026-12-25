@@ -39,6 +39,22 @@ if command -v cygpath >/dev/null; then
   MIGRATION_ENV_FILE=$(cygpath -m "$MIGRATION_ENV_FILE")
   DATABASE_ENV_FILE=$(cygpath -m "$DATABASE_ENV_FILE")
 fi
+# The gateway's files as release_environment.py stores them for the release directory given.
+gateway_files() {
+  uv run --no-project --python 3.15.2 python - "$root" "$1" "$temporary/gateway-files" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from deploy import release_environment
+files = release_environment.gateway_files(Path(sys.argv[2]), '')
+folder = release_environment.gateway_folder(Path(sys.argv[3]), files)
+release_environment.store_gateway_files(folder, files)
+print(folder.as_posix())
+PY
+}
+gateway_folder=$(gateway_files "$root/deploy")
+export GATEWAY_ROUTES="$gateway_folder/routes.yml" ORIGIN_PULL_CA="$gateway_folder/origin-pull-ca.pem"
+export SMOKE_TLS="$root/deploy/tls.smoke.yml"
 compose=(docker compose -p pyracast-smoke -f "$root/deploy/compose.yaml" -f "$root/deploy/compose.smoke.yaml")
 trap cleanup EXIT
 "${compose[@]}" --profile release config --quiet
@@ -168,6 +184,29 @@ secure_curl=("${tls_curl[@]}" --fail)
 ready() { [[ $("${secure_curl[@]}" https://localhost:18443/health/ready/) == ok ]]; }
 ready
 if [[ $part == service ]]; then
+# A light release leaves the support containers alone: from its own directory and staged secrets, their
+# services must hash to the label the running containers carry. Only new gateway files change it.
+next="$temporary/next"
+cp -R "$root/deploy" "$next"
+cp "$RUNTIME_ENV_FILE" "$BROKER_ENV_FILE" "$DATABASE_ENV_FILE" "$next/"
+next_hash() {
+  local folder
+  folder=$(gateway_files "$next")
+  RUNTIME_ENV_FILE="$next/runtime.env" BROKER_ENV_FILE="$next/broker.env" DATABASE_ENV_FILE="$next/database.env" \
+    GATEWAY_ROUTES="$folder/routes.yml" ORIGIN_PULL_CA="$folder/origin-pull-ca.pem" \
+    docker compose -p pyracast-smoke -f "$next/compose.yaml" -f "$next/compose.smoke.yaml" config --hash "$1"
+}
+running_hash() {
+  docker inspect --format '{{.State.Health.Status}} {{index .Config.Labels "com.docker.compose.config-hash"}}' \
+    "$("${compose[@]}" ps --quiet "$1")"
+}
+for service in postgres rabbitmq gateway; do
+  expected=$(next_hash "$service")
+  [[ $(running_hash "$service") == "healthy ${expected#* }" ]]
+done
+echo '# changed' >> "$next/routes.yml"
+expected=$(next_hash gateway)
+[[ -n $expected && $(running_hash gateway) != "healthy ${expected#* }" ]]
 "${secure_curl[@]}" https://localhost:18443/ >/dev/null
 untrusted_status=0
 curl --silent --ssl-revoke-best-effort --output /dev/null https://localhost:18443/ || untrusted_status=$?
