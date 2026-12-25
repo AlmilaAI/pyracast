@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 
-from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
+from django.db.models import BooleanField, Count, ExpressionWrapper, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 
 from pyracast.hosted_weather.capacity import (
@@ -33,6 +33,7 @@ from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
 from pyracast.regions.models import RegionLocationChangeRequest
 
+from .feed_ranks import silent_points
 from .weather_extension_discovery import admitted_spans
 from .weather_extension_estimate import PointExtensionEstimate, estimate_point_weather
 from .weather_extension_planning import archive_floors, extension_plan
@@ -135,6 +136,7 @@ def attention_points(now: datetime, issue: str) -> QuerySet[WeatherFeed]:
         current_point_feeds()
         .filter(conditions.get(issue, Q(*conditions.values(), _connector=Q.OR)))
         .annotate(
+            silent=ExpressionWrapper(silent_points(), output_field=BooleanField()),
             entry_calls=Subquery(WeatherPointSpend.objects.filter(**point).values("entry_calls")),
             repair_calls=Subquery(
                 WeatherPointRepairAllowance.objects.filter(**point, month=month_start(now)).values(
@@ -142,7 +144,7 @@ def attention_points(now: datetime, issue: str) -> QuerySet[WeatherFeed]:
                 )
             ),
         )
-        .order_by("latitude", "longitude")
+        .order_by("silent", "latitude", "longitude")
     )
 
 

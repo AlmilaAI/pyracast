@@ -17,6 +17,7 @@ from pyracast.metering.models import (
 )
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import FAILED_VERSIONS, Plant, PlantMethodFacts
+from pyracast.platform_admin.health import HealthCheck
 from pyracast.platform_admin.read_models import operations_context
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
@@ -184,6 +185,33 @@ def test_a_strangers_registration_rings_and_our_own_does_not(
     report = delivery_health(NOW)
     assert STEPS not in report.alarms
     assert report.silent_counts[STEPS] == 1
+
+
+def test_settings_lists_a_customers_weather_point_first_and_says_what_is_unseen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    live, seen = make_plant(monkeypatch, label="live")
+    silent, unseen = make_plant(monkeypatch, label="unseen")
+    only_pyracast_looks(silent)
+    # The point with the lower latitude leads the plain list.
+    Region.objects.filter(pk=unseen.region_id).update(latitude=39)
+    unseen.region.refresh_from_db()
+    customers, others = weather_feed(seen, "stopped"), weather_feed(unseen, "stopped")
+    console, _ = verified_admin()
+
+    def page() -> tuple[list[int], HealthCheck]:
+        context = console.get("/admin/settings/", {"issue": "weather_history_stopped"}).context
+        return [point.pk for point in context["weather_points"]], context["health_filter"]
+
+    points, shown = page()
+    assert points == [customers.pk, others.pk]
+    assert (shown.count, shown.category) == (2, "action")
+    assert shown.help.endswith("At plants that nobody outside Pyracast sees: 1.")
+
+    only_pyracast_looks(live)
+    _, shown = page()
+    assert (shown.count, shown.category) == (2, "review")
+    assert shown.help.startswith("Only at plants that nobody outside Pyracast sees")
 
 
 def test_a_weather_point_without_a_plant_still_raises_the_alarm(
