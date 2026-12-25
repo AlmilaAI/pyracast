@@ -65,9 +65,6 @@ msgstr "Her 15 dakikada üretimden farkın mutlak değeri"
 msgid "Absolute difference from production in every hour"
 msgstr "Her saatte üretimden farkın mutlak değeri"
 
-msgid "Acceptance date"
-msgstr "Kabul tarihi"
-
 msgid "Actual (%(unit)s)"
 msgstr "Gerçekleşen (%(unit)s)"
 
@@ -80,28 +77,12 @@ msgstr "15:30 sonrası"
 msgid "Aggregator"
 msgstr "Toplayıcı"
 
-msgid "Aggregator code"
-msgstr "Toplayıcı kodu"
-
-msgid "Aggregator name"
-msgstr "Toplayıcı adı"
-
-msgid "Agricultural"
-msgstr "Tarımsal faaliyetler"
-
 msgid ""
 "An unlicensed plant can join an aggregator's portfolio only after its ten-"
 "year purchase period ends."
 msgstr ""
 "Lisanssız bir santral, yalnızca 10 yıllık alım süresi bittikten sonra "
 "toplayıcı portföyüne girebilir."
-
-msgid ""
-"Another balance group period already covers part of these dates. Change the "
-"start or end date."
-msgstr ""
-"Başka bir dengeden sorumlu grup dönemi bu tarihlerin bir kısmını zaten "
-"kapsıyor. Başlangıç veya bitiş tarihini değiştirin."
 
 msgid "Array direction not declared"
 msgstr "Dizi yönü beyan edilmedi"
@@ -112,12 +93,6 @@ msgstr "Dizi paylarının toplamı 1 olmalıdır."
 msgid "Assumed"
 msgstr "Varsayılan"
 
-msgid "Balance group"
-msgstr "Dengeden sorumlu grup"
-
-msgid "Balance group updated"
-msgstr "Dengeden sorumlu grup güncellendi"
-
 msgid "Before 10-year purchase period (starts %(date)s)"
 msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
 
@@ -127,14 +102,8 @@ msgstr "İkisi de"
 msgid "Calculated afterwards"
 msgstr "Sonradan hesaplandı"
 
-msgid "Call letter date"
-msgstr "Çağrı mektubu tarihi"
-
 msgid "Call letter or connection agreement"
 msgstr "Çağrı mektubu veya bağlantı anlaşması"
-
-msgid "Call letter reference"
-msgstr "Çağrı mektubu referansı"
 
 msgid "Capacity changed"
 msgstr "Kurulu güç değişti"
@@ -159,12 +128,6 @@ msgstr ""
 
 msgid "Choose a purchase period start date in 9989 or earlier."
 msgstr "9989 veya daha önceki bir alım dönemi başlangıç tarihi seçin."
-
-msgid "Choose a support scheme before setting a scheme addition."
-msgstr "Ek destek belirtmeden önce bir destek mekanizması seçin."
-
-msgid "Choose a three-letter currency code when a fee per MWh is entered."
-msgstr "MWh başına ücret girildiğinde üç harfli bir para birimi kodu seçin."
 
 msgid ""
 "Choose an incumbent supplier, an aggregator, nobody or other for an "
@@ -191,39 +154,14 @@ msgstr "Santralin lisanslı mı lisanssız mı olduğunu seçin."
 msgid "Choose who sells the electricity."
 msgstr "Elektriği kimin sattığını seçin."
 
-msgid ""
-"Commercial terms apply only when an aggregator or another third party sells "
-"the electricity."
-msgstr ""
-"Ticari koşullar yalnızca elektriği bir toplayıcı veya başka bir üçüncü taraf"
-" sattığında geçerlidir."
-
-msgid "Company market registration"
-msgstr "Şirket piyasa kaydı"
-
-msgid "Company market registration and balance group"
-msgstr "Şirket piyasa kaydı ve dengeden sorumlu grup"
-
-msgid "Company market registration saved"
-msgstr "Şirket piyasa kaydı kaydedildi"
-
-msgid "Company name in EPİAŞ"
-msgstr "EPİAŞ'taki şirket adı"
-
 msgid "Compared hours"
 msgstr "Karşılaştırılan saat"
 
 msgid "Compared quarter hours"
 msgstr "Karşılaştırılan çeyrek saat"
 
-msgid "Connection agreement date"
-msgstr "Bağlantı anlaşması tarihi"
-
 msgid "Connection power (MW)"
 msgstr "Bağlantı gücü (MW)"
-
-msgid "Consumption sites"
-msgstr "Tüketim tesisleri"
 
 msgid "Correct grid level"
 msgstr "Şebeke seviyesini düzelt"
@@ -273,9 +211,6 @@ msgstr "Belge veya kayıt referansı"
 msgid "Does the plant hold a generation licence?"
 msgstr "Santralin üretim lisansı var mı?"
 
-msgid "Domestic parts or other addition"
-msgstr "Yerli katkı veya ek destek"
-
 msgid "Dual-axis tracker"
 msgstr "Çift eksenli takip"
 
@@ -321,20 +256,8 @@ msgstr "0 veya daha büyük bir değer girin."
 msgid "Enter a delivery date that exists in the plant's time zone."
 msgstr "Santralin saat diliminde geçerli bir teslimat tarihi girin."
 
-msgid "Enter a fee per MWh before setting a fee currency."
-msgstr "Para birimi seçmeden önce MWh başına ücret girin."
-
-msgid "Enter a name for the consumption site."
-msgstr "Tüketim tesisi için bir ad girin."
-
 msgid "Enter a past decision time at or before the start of the delivery day."
 msgstr "Teslimat gününün başlangıcını aşmayan, geçmiş bir karar zamanı girin."
-
-msgid "Enter a percentage from 0 to 100."
-msgstr "0 ile 100 arasında bir yüzde girin."
-
-msgid "Enter a positive market organization ID."
-msgstr "Pozitif bir piyasa organizasyon numarası girin."
 
 msgid "Enter a valid array override."
 msgstr "Geçerli bir dizi düzeltmesi girin."
@@ -393,9 +316,6 @@ msgstr "Şebekeye veriş sınırı beyan edilen inverter gücünün altında."
 msgid "Export limit not supported"
 msgstr "Şebekeye veriş sınırı desteklenmiyor"
 
-msgid "Fee per MWh"
-msgstr "MWh başına ücret"
-
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
 
@@ -418,9 +338,6 @@ msgstr "Tahmin saati"
 msgid "Freestanding"
 msgstr "Açık raf"
 
-msgid "From %(date)s (Ongoing)"
-msgstr "%(date)s tarihinden itibaren (Devam ediyor)"
-
 msgid "Grid level"
 msgstr "Şebeke seviyesi"
 
@@ -433,9 +350,6 @@ msgstr "Şebeke seviyesi güncellendi."
 
 msgid "Ground"
 msgstr "Arazi"
-
-msgid "High voltage"
-msgstr "Yüksek gerilim"
 
 msgid "Hours"
 msgstr "Saatler"
@@ -453,21 +367,8 @@ msgstr ""
 "İşletmedeki elektriksel kurulu gücü 100 MW'ın üzerindeyse lisanslı bir "
 "santral toplayıcı portföyüne giremez."
 
-msgid "Imbalance cost share"
-msgstr "Dengesizlik maliyet payı"
-
 msgid "Incumbent supplier"
 msgstr "Görevli tedarik şirketi"
-
-msgid ""
-"Indicate that the plant feeds a consumer at the same connection point before"
-" adding sites."
-msgstr ""
-"Tüketim tesisi eklemeden önce santralin aynı bağlantı noktasında bir "
-"tüketiciyi beslediğini belirtin."
-
-msgid "Industrial"
-msgstr "Sanayi"
 
 msgid "Insulated"
 msgstr "Yalıtımlı"
@@ -521,35 +422,17 @@ msgstr "Lisans ve satış bilgileri kaydedildi"
 msgid "Licence electrical power (MWe)"
 msgstr "Lisans elektriksel gücü (MWe)"
 
-msgid "Licence mechanical power (MWm)"
-msgstr "Lisans mekanik gücü (MWm)"
-
 msgid "Licence or connection evidence recorded"
 msgstr "Lisans veya bağlantı belgesi kaydedildi"
 
 msgid "Licensed"
 msgstr "Lisanslı"
 
-msgid "Lighting"
-msgstr "Aydınlatma"
-
-msgid "Low voltage"
-msgstr "Alçak gerilim"
-
-msgid "Mark that the plant has a scheme addition before describing it."
-msgstr "Ek destek açıklamadan önce ek desteğin bulunduğunu işaretleyin."
-
 msgid "Market"
 msgstr "Piyasa"
 
 msgid "Market (EIC) code"
 msgstr "Piyasa (EIC) kodu"
-
-msgid "Medium voltage"
-msgstr "Orta gerilim"
-
-msgid "Meter code"
-msgstr "Sayaç kodu"
 
 msgid "Mounting type not supported."
 msgstr "Montaj türü desteklenmiyor."
@@ -686,9 +569,6 @@ msgstr "Geçici"
 msgid "Provisional meter values"
 msgstr "Geçici sayaç değerleri"
 
-msgid "Public and private services"
-msgstr "Kamu ve özel hizmetler"
-
 msgid "Purchase start"
 msgstr "Alım başlangıcı"
 
@@ -711,17 +591,11 @@ msgstr ""
 "Onaylamadan önce incelediğiniz lisans veya bağlantı belgesini kaydedin ya da"
 " santralin piyasa kodunu doğrulayın."
 
-msgid "Residential"
-msgstr "Mesken"
-
 msgid "Roof"
 msgstr "Çatı"
 
 msgid "Same"
 msgstr "Aynı"
-
-msgid "Same metering point"
-msgstr "Aynı ölçüm noktası"
 
 msgid "Save evidence"
 msgstr "Belgeyi kaydet"
@@ -729,14 +603,8 @@ msgstr "Belgeyi kaydet"
 msgid "Save grid level"
 msgstr "Şebeke seviyesini kaydet"
 
-msgid "Scheme description"
-msgstr "Mekanizma açıklaması"
-
 msgid "Scheme ends on"
 msgstr "Destek bitiş tarihi"
-
-msgid "Scheme version"
-msgstr "Destek dönemi"
 
 msgid "Seller details"
 msgstr "Satıcı açıklaması"
@@ -747,9 +615,6 @@ msgstr "Lisanssız bir santral için satıcı otomatik olarak belirlenir."
 msgid "Semi-integrated"
 msgstr "Yarı bütünleşik"
 
-msgid "Separate metering point"
-msgstr "Ayrı ölçüm noktası"
-
 msgid "Settlement (UEVM)"
 msgstr "Uzlaştırmaya esas veriş miktarı (UEVM)"
 
@@ -758,9 +623,6 @@ msgstr "Birkaç yöne"
 
 msgid "Single-axis tracker"
 msgstr "Tek eksenli takip"
-
-msgid "Single-rate"
-msgstr "Tek zamanlı"
 
 msgid "Size"
 msgstr "Büyüklük"
@@ -787,9 +649,6 @@ msgstr ""
 "Her değeri uzunluğuna uygun saat başı, buçuk veya çeyrek saatte başlatıp "
 "bitirin."
 
-msgid "Starts %(date)s"
-msgstr "%(date)s tarihinde başlar"
-
 msgid "Station numbers must match the inverter station count."
 msgstr "İstasyon numaraları inverter istasyonu sayısıyla eşleşmelidir."
 
@@ -810,15 +669,6 @@ msgstr "Sistem kullanım anlaşması"
 
 msgid "Technical assumptions for this mounting are maintained by Pyracast."
 msgstr "Bu kurulum için teknik varsayımlar Pyracast tarafından yönetilir."
-
-msgid ""
-"The company market registration changed while you were editing. Check it and"
-" save again."
-msgstr ""
-"Şirket piyasa kaydı siz düzenlerken değişti. Kontrol edip yeniden kaydedin."
-
-msgid "The end date must be after the start date."
-msgstr "Bitiş tarihi başlangıç tarihinden sonra olmalıdır."
 
 msgid "The first version filed for the day"
 msgstr "Gün için girilen ilk sürüm"
@@ -866,24 +716,8 @@ msgstr "Bu alan yalnızca lisanslı bir santral için geçerlidir."
 msgid "This field applies only to an unlicensed plant."
 msgstr "Bu alan yalnızca lisanssız bir santral için geçerlidir."
 
-msgid "This field applies only when an aggregator sells the electricity."
-msgstr "Bu alan yalnızca elektriği bir toplayıcı sattığında geçerlidir."
-
-msgid "This field applies only when scheme is Other."
-msgstr "Bu alan yalnızca destek mekanizması Diğer seçildiğinde geçerlidir."
-
 msgid "This field applies only when seller is Other."
 msgstr "Bu alan yalnızca satıcı Diğer seçildiğinde geçerlidir."
-
-msgid "This field applies only when subscriber group is Other."
-msgstr "Bu alan yalnızca abone grubu Diğer seçildiğinde geçerlidir."
-
-msgid ""
-"This plant's imbalance is carried by the aggregator, not by your company's "
-"balance group."
-msgstr ""
-"Bu santralin dengesizliği şirketinizin dengeden sorumlu grubunda değil, "
-"toplayıcı tarafından taşınır."
 
 msgid ""
 "This plant's layout is managed on the platform record and cannot be replaced"
@@ -900,9 +734,6 @@ msgstr ""
 
 msgid "This value is too large."
 msgstr "Bu değer çok büyük."
-
-msgid "Three-time"
-msgstr "Üç zamanlı"
 
 msgid "Total panel power (DC, MWp)"
 msgstr "Panellerin toplam gücü (DC, MWp)"

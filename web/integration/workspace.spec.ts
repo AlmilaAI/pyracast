@@ -761,9 +761,7 @@ test("a customer manages one plant site through the real API", async ({
                 licence_kind: "licensed",
                 licence_power_mwe: 50,
                 seller: "aggregator",
-                aggregator_name: "Sun Aggregator",
                 scheme: "yekdem",
-                scheme_version: "CB7189",
                 grid_level: "transmission",
             }),
         });
@@ -791,9 +789,7 @@ test("a customer manages one plant site through the real API", async ({
     expect(readBack).toMatchObject({
         first_day: "2024-12-30",
         licence_power_mwe: 50,
-        aggregator_name: "Sun Aggregator",
         scheme: "yekdem",
-        scheme_version: "CB7189",
         grid_level: "transmission",
     });
     await page.getByRole("button", { name: "Production", exact: true }).click();

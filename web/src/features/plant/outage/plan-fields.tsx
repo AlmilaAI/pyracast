@@ -15,9 +15,11 @@ import { clockPeriods } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import { Field, Select, TextAreaField, formText } from "@/ui/form";
 import { RadioGroup } from "@/ui/radio-group";
+import type { DisplayUnits } from "@/ui/plant-units";
 import { useLabel } from "@/ui/vocabulary";
 import { capacityOn } from "../workspace/capacity-rows";
-import type { Outage, Period } from "./model";
+import type { Outage, OutageRow, Period } from "./model";
+import { openStationStarts } from "./open-records";
 import type { Ceilings } from "./outage-editor";
 import styles from "./outage-editor.module.css";
 import { StationChoice } from "./station-choice";
@@ -208,12 +210,16 @@ function PlanHours({
 
 function PlanDays({
     outage,
+    outages,
     timezone,
     ceilings,
+    inputUnits,
 }: {
     outage?: Outage;
+    outages: readonly OutageRow[];
     timezone: string;
     ceilings?: Ceilings;
+    inputUnits: DisplayUnits;
 }) {
     const t = useTranslations("Outages");
     const [{ first, last }, setDays] = useState(() =>
@@ -259,9 +265,12 @@ function PlanDays({
             {ceilings && capacity && (
                 <StationChoice
                     capacity={capacity}
+                    ceilings={ceilings}
+                    units={inputUnits}
+                    openSince={openStationStarts(outages, outage?.id)}
+                    timezone={timezone}
                     chosen={outage?.stations_out ?? []}
                     hint={t("planStationsHelp")}
-                    capacityHref={ceilings.capacityHref}
                 />
             )}
         </>
@@ -273,14 +282,18 @@ export function PlanFields({
     timezone,
     several,
     stopHours = [],
+    outages,
     ceilings,
+    inputUnits,
 }: {
     outage?: Outage;
     timezone: string;
     several: boolean;
     // The zero-price hours the form starts with; a price stop takes the whole plant.
     stopHours?: Period[];
+    outages: readonly OutageRow[];
     ceilings?: Ceilings;
+    inputUnits: DisplayUnits;
 }) {
     const t = useTranslations("Outages");
     const label = useLabel();
@@ -331,8 +344,10 @@ export function PlanFields({
             {scope === "stations_out" ? (
                 <PlanDays
                     outage={outage}
+                    outages={outages}
                     timezone={timezone}
                     ceilings={ceilings}
+                    inputUnits={inputUnits}
                 />
             ) : (
                 <PlanHours

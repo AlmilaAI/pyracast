@@ -19,6 +19,7 @@ from pyracast.accounts.management.commands._retired_history import (
     refuse_backward_retired_migrations,
     refuse_unapplied_retired_history,
 )
+from pyracast.db import Precondition
 
 if TYPE_CHECKING:
     from django.db.migrations.executor import _ProgressCallbackT as ProgressCallback
@@ -120,6 +121,23 @@ def refuse_replaced_history(connection: BaseDatabaseWrapper) -> None:
         )
 
 
+def ask_pending_preconditions(connection: BaseDatabaseWrapper) -> None:
+    executor = MigrationExecutor(connection)
+    loader = executor.loader
+    for migration, _backwards in executor.migration_plan(loader.graph.leaf_nodes()):
+        preconditions = [
+            operation for operation in migration.operations if isinstance(operation, Precondition)
+        ]
+        node = loader.graph.node_map[migration.app_label, migration.name]
+        parents = [parent.key for parent in node.parents]
+        # The rows have the shape a precondition reads only once every earlier migration ran.
+        if preconditions and loader.applied_migrations.keys() >= set(parents):
+            stored = loader.project_state(parents).apps
+            with connection.schema_editor() as editor:
+                for precondition in preconditions:
+                    precondition.code(stored, editor)
+
+
 class LedgeredMigrationExecutor(MigrationExecutor):
     """Records an atomic migration in its own transaction, before its deferred SQL runs."""
 
@@ -188,4 +206,7 @@ class Command(DjangoMigrateCommand):
                 migration_name=options["migration_name"],
             )
             with ledgered_executor():
-                return super().handle(*args, **options)
+                result = super().handle(*args, **options)
+            if options["plan"]:
+                ask_pending_preconditions(connection)
+            return result

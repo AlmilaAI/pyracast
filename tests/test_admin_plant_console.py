@@ -1,7 +1,7 @@
 import html
 import json
 import re
-from dataclasses import fields, replace
+from dataclasses import fields
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -1670,7 +1670,6 @@ def test_old_configuration_event_labels_survive_field_removal(
 
 
 def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> None:
-    from decimal import Decimal
 
     from pyracast.plants.capacity import CapacityArray, Row, StorageSpec, record_capacity
     from pyracast.plants.models import (
@@ -1814,19 +1813,6 @@ def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -
     day1 = (today - timedelta(days=30)).isoformat()
     day2 = (today - timedelta(days=10)).isoformat()
 
-    # Create a workspace balance group so aggregator_with_balance_group triggers.
-    bg = member_client.post(
-        f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/",
-        {
-            "operation": "add",
-            "expected_revision": 0,
-            "starts_on": (today - timedelta(days=60)).isoformat(),
-            "group_name": "Console DSG",
-        },
-        content_type="application/json",
-    )
-    assert bg.status_code == 200, bg.content
-
     # Plant 1: licensed > 100 MWe with aggregator, plus an earlier self row.
     plant1 = create_plant(
         Member(system.member),
@@ -1857,7 +1843,6 @@ def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -
             "licence_kind": "licensed",
             "licence_power_mwe": 120.0,
             "seller": "aggregator",
-            "aggregator_name": "Sun Agg",
         },
         content_type="application/json",
     )
@@ -1878,17 +1863,10 @@ def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -
         "If more than 100 MW of electrical installed power is in operation, "
         "a licensed plant cannot join an aggregator's portfolio."
     ) in en1
-    assert (
-        "This plant's imbalance is carried by the aggregator, not by your company's balance group."
-    ) in en1
     assert "The plant's own company" in en1
     assert (
         "İşletmedeki elektriksel kurulu gücü 100 MW'\u0131n üzerindeyse lisansl\u0131 bir santral "
         "toplay\u0131c\u0131 portföyüne giremez."
-    ) in tr1
-    assert (
-        "Bu santralin dengesizliği şirketinizin dengeden sorumlu grubunda değil, "
-        "toplay\u0131c\u0131 taraf\u0131ndan taş\u0131n\u0131r."
     ) in tr1
     assert "Santralin kendi şirketi" in tr1
     assert "Şirketimiz" not in tr1
@@ -1978,46 +1956,21 @@ def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -
 
 
 def test_a_saved_licence_and_sales_row_keeps_every_field_it_was_given() -> None:
-    from pyracast.plants.regime import ConsumptionSiteSpec, RegimeRow, _resolve_workspace_row
+    from pyracast.plants.regime import RegimeRow, _resolve_workspace_row
 
-    site = ConsumptionSiteSpec(
-        name="Factory",
-        contract_power_kw=500.0,
-        same_metering_point=True,
-        subscriber_group="other",
-        subscriber_group_other="Cold store",
-        voltage_level="mv",
-        tariff_time_structure="single",
-        meter_code="M-1",
-    )
     given: dict[str, Any] = {
         "entry": 0,
         "first_day": date(2026, 1, 1),
         "licence_kind": "licensed",
         "seller": "other",
         "licence_power_mwe": 10.0,
-        "licence_power_mwm": 12.0,
         "connection_power_mw": 9.0,
-        "aggregator_name": "Aggregator",
-        "aggregator_code": "AGG",
         "seller_other": "Sister company",
-        "imbalance_cost_share_pct": Decimal("12.5000"),
-        "seller_fee_per_mwh": Decimal("1.250000"),
-        "seller_fee_currency": "TRY",
         "scheme": "other",
-        "scheme_other": "Pilot",
-        "scheme_version": "2",
-        "has_scheme_addition": True,
-        "scheme_addition": "Local parts",
         "scheme_ends_on": date(2036, 1, 1),
-        "call_letter_reference": "CL-1",
-        "call_letter_date": date(2024, 1, 1),
-        "connection_agreement_date": date(2024, 6, 1),
-        "acceptance_date": date(2025, 6, 1),
         "purchase_start": date(2025, 7, 1),
         "grid_level": "transmission",
         "feeds_consumer_at_connection_point": True,
-        "consumption_sites": (site,),
         "field_sources": {"seller": "assumed"},
     }
     names = {item.name for item in fields(RegimeRow)}
@@ -2027,14 +1980,10 @@ def test_a_saved_licence_and_sales_row_keeps_every_field_it_was_given() -> None:
     saved = _resolve_workspace_row(row, (), entry=4)
 
     assert saved.entry == 4
-    for name in names - {"entry", "consumption_sites", "field_sources"}:
+    for name in names - {"entry", "field_sources"}:
         assert getattr(saved, name) == given[name], name
-    [saved_site] = saved.consumption_sites
-    assert replace(saved_site, field_sources={}) == site
-    declared = {item.name for item in fields(ConsumptionSiteSpec)} - {"field_sources"}
-    assert saved_site.field_sources == dict.fromkeys(declared, "declared")
     assert saved.field_sources == dict.fromkeys(
-        names - {"entry", "first_day", "consumption_sites", "field_sources"}, "declared"
+        names - {"entry", "first_day", "field_sources"}, "declared"
     )
     assert len(saved.values) == len(names) - 2
 
@@ -2298,178 +2247,52 @@ def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> No
     assert save(inverter_capacity_mw="1.1") == (2, {})
 
 
-def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
+@pytest.mark.parametrize(("answer", "shown"), [(None, "Not set"), (False, "No"), (True, "Yes")])
+def test_console_shows_the_seller_scheme_and_consumer_answer(
+    answer: bool | None, shown: str
+) -> None:
     system = make_system()
     member_client = Client()
     member_client.force_login(system.member)
-    day = (plant_today() - timedelta(days=5)).isoformat()
+    day = plant_today() - timedelta(days=5)
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(
-            name="Fingerprint Plant", production_start=plant_today() - timedelta(days=5)
-        ),
+        PlantParameters(name="Answer Plant", production_start=day),
         Values(2.0, 2.5),
     )
-    regime_url = (
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
-    )
-    review_url = f"/admin/plants/{system.region.pk}/"
-    admin_client, _ = verified_admin()
-
-    def get_pages() -> tuple[str, str]:
-        en = html.unescape(
-            admin_client.get(review_url, headers={"Accept-Language": "en"}).content.decode()
-        )
-        tr = html.unescape(
-            admin_client.get(review_url, headers={"Accept-Language": "tr"}).content.decode()
-        )
-        return en, tr
-
-    # 1. Code-only aggregator, scheme=other with version, has_scheme_addition=None vs False vs True.
-    res = member_client.post(
-        regime_url,
+    saved = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/",
         {
             "operation": "add",
             "revision": None,
-            "first_day": day,
-            "licence_kind": "licensed",
-            "seller": "aggregator",
-            "aggregator_name": None,
-            "aggregator_code": "AGG-404",
-            "scheme": "other",
-            "scheme_other": "Private tariff",
-            "scheme_version": "2026-v1",
-            "has_scheme_addition": None,
-        },
-        content_type="application/json",
-    )
-    assert res.status_code == 200, res.content
-    en_none, tr_none = get_pages()
-    assert "AGG-404" in en_none
-    assert "AGG-404" in tr_none
-    assert "Aggregator code" in en_none
-    assert "Toplay\u0131c\u0131 kodu" in tr_none
-    assert "Private tariff" in en_none
-    assert "2026-v1" in en_none
-    assert "<dt>Domestic parts or other addition</dt>" not in en_none
-    assert "<dt>Yerli katk\u0131 veya ek destek</dt>" not in tr_none
-
-    res = member_client.post(
-        regime_url,
-        {
-            "operation": "correct",
-            "revision": 1,
-            "entry": 1,
-            "first_day": day,
-            "licence_kind": "licensed",
-            "seller": "aggregator",
-            "aggregator_name": None,
-            "aggregator_code": "AGG-404",
-            "scheme": "other",
-            "scheme_other": "Private tariff",
-            "scheme_version": "2026-v1",
-            "has_scheme_addition": False,
-        },
-        content_type="application/json",
-    )
-    assert res.status_code == 200, res.content
-    en_false, tr_false = get_pages()
-    assert en_false != en_none
-    assert tr_false != tr_none
-    assert "<dt>Domestic parts or other addition</dt><dd>No</dd>" in en_false
-    assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Hay\u0131r</dd>" in tr_false
-
-    res = member_client.post(
-        regime_url,
-        {
-            "operation": "correct",
-            "revision": 2,
-            "entry": 1,
-            "first_day": day,
-            "licence_kind": "licensed",
-            "seller": "aggregator",
-            "aggregator_name": None,
-            "aggregator_code": "AGG-404",
-            "scheme": "other",
-            "scheme_other": "Private tariff",
-            "scheme_version": "2026-v1",
-            "has_scheme_addition": True,
-            "scheme_addition": "Domestic inverter",
-        },
-        content_type="application/json",
-    )
-    assert res.status_code == 200, res.content
-    en_true, tr_true = get_pages()
-    assert "<dt>Domestic parts or other addition</dt><dd>Yes · Domestic inverter</dd>" in en_true
-    assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Evet · Domestic inverter</dd>" in tr_true
-
-    # 2. Unlicensed consumption sites: distinct meter_code and subscriber_group_other show up.
-    res = member_client.post(
-        regime_url,
-        {
-            "operation": "correct",
-            "revision": 3,
-            "entry": 1,
-            "first_day": day,
+            "first_day": day.isoformat(),
             "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-            "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [
-                {
-                    "name": "Factory",
-                    "subscriber_group": "other",
-                    "subscriber_group_other": "Cold storage",
-                    "meter_code": "MTR-100",
-                }
-            ],
+            "seller": "other",
+            "seller_other": "Industrial buyer",
+            "scheme": "other",
+            "scheme_ends_on": "2034-12-31",
+            "feeds_consumer_at_connection_point": answer,
         },
         content_type="application/json",
     )
-    assert res.status_code == 200, res.content
-    en_m1, tr_m1 = get_pages()
-    assert "Cold storage" in en_m1
-    assert "MTR-100" in en_m1
-    assert "Cold storage" in tr_m1
-    assert "MTR-100" in tr_m1
+    assert saved.status_code == 200, saved.content
 
-    res = member_client.post(
-        regime_url,
-        {
-            "operation": "correct",
-            "revision": 4,
-            "entry": 1,
-            "first_day": day,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-            "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [
-                {
-                    "name": "Factory",
-                    "subscriber_group": "other",
-                    "subscriber_group_other": "Irrigation pump",
-                    "meter_code": "MTR-200",
-                }
-            ],
-        },
-        content_type="application/json",
-    )
-    assert res.status_code == 200, res.content
-    en_m2, tr_m2 = get_pages()
-    assert en_m2 != en_m1
-    assert tr_m2 != tr_m1
-    assert "Irrigation pump" in en_m2
-    assert "MTR-200" in en_m2
-    assert "Cold storage" not in en_m2
-    assert "MTR-100" not in en_m2
-    assert "Irrigation pump" in tr_m2
-    assert "MTR-200" in tr_m2
-    assert "Cold storage" not in tr_m2
-    assert "MTR-100" not in tr_m2
+    admin_client, _ = verified_admin()
+    page = admin_client.get(
+        f"/admin/plants/{system.region.pk}/", headers={"Accept-Language": "en"}
+    ).content.decode()
+
+    for title, value in (
+        ("Seller details", "Industrial buyer"),
+        ("Scheme ends on", "31 December 2034"),
+        ("Feeds a consumer at the same connection point?", shown),
+    ):
+        assert f"<dt>{title}</dt><dd>{value}</dd>" in page
 
 
-def test_console_purchase_phase_and_balance_group_periods_en_and_tr() -> None:
+def test_console_shows_the_purchase_phase_in_both_languages() -> None:
     system = make_system()
     member_client = Client()
     member_client.force_login(system.member)
@@ -2485,48 +2308,8 @@ def test_console_purchase_phase_and_balance_group_periods_en_and_tr() -> None:
     regime_url = (
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
     )
-    bg_url = f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/"
     review_url = f"/admin/plants/{system.region.pk}/"
     admin_client, _ = verified_admin()
-
-    # Balance groups: closed [Jan 1, Feb 1), single-day [Mar 1, Mar 2), and future open-ended.
-    r_bg1 = member_client.post(
-        bg_url,
-        {
-            "operation": "add",
-            "expected_revision": 0,
-            "starts_on": "2026-01-01",
-            "ends_before": "2026-02-01",
-            "group_name": "Jan DSG",
-        },
-        content_type="application/json",
-    )
-    assert r_bg1.status_code == 200, r_bg1.content
-    r_bg2 = member_client.post(
-        bg_url,
-        {
-            "operation": "add",
-            "expected_revision": 1,
-            "starts_on": "2026-03-01",
-            "ends_before": "2026-03-02",
-            "group_name": "OneDay DSG",
-        },
-        content_type="application/json",
-    )
-    assert r_bg2.status_code == 200, r_bg2.content
-    future_start = today + timedelta(days=30)
-    r_bg3 = member_client.post(
-        bg_url,
-        {
-            "operation": "add",
-            "expected_revision": 2,
-            "starts_on": future_start.isoformat(),
-            "ends_before": None,
-            "group_name": "Future DSG",
-        },
-        content_type="application/json",
-    )
-    assert r_bg3.status_code == 200, r_bg3.content
 
     # Purchase start tomorrow (today is the day before start): upcoming, NOT within.
     tomorrow = today + timedelta(days=1)
@@ -2554,18 +2337,6 @@ def test_console_purchase_phase_and_balance_group_periods_en_and_tr() -> None:
     assert "Within 10-year purchase period" not in en_before
     assert "10 y\u0131ll\u0131k al\u0131m dönemi öncesi" in tr_before
     assert "10 y\u0131ll\u0131k al\u0131m dönemi içinde" not in tr_before
-    # Inclusive end dates and future open-ended balance group label.
-    assert "1 January 2026 \u2013 31 January 2026" in en_before
-    assert "1 January 2026 \u2013 1 February 2026" not in en_before
-    assert "OneDay DSG · 1 March 2026" in en_before
-    assert "Future DSG · Starts " in en_before
-    assert "Ongoing" not in en_before
-    assert "1 Ocak 2026 \u2013 31 Ocak 2026" in tr_before
-    assert "1 Ocak 2026 \u2013 1 Şubat 2026" not in tr_before
-    assert "OneDay DSG · 1 Mart 2026" in tr_before
-    assert "tarihinde başlar" in tr_before
-    assert "Devam ediyor" not in tr_before
-
     # Purchase start today (start date itself -> within) and 10 years ago (anniversary -> after).
     res2 = member_client.post(
         regime_url,
@@ -2607,34 +2378,13 @@ def test_console_purchase_phase_and_balance_group_periods_en_and_tr() -> None:
         content_type="application/json",
     )
     assert res3.status_code == 200, res3.content
-    # Replace future open-ended group with an active ongoing group to verify ongoing label too.
-    future_bg_id = r_bg3.json()["balance_groups"][-1]["id"]
-    r_bg4 = member_client.post(
-        bg_url,
-        {
-            "operation": "correct",
-            "expected_revision": 3,
-            "membership_id": future_bg_id,
-            "starts_on": day,
-            "ends_before": None,
-            "group_name": "Active DSG",
-        },
-        content_type="application/json",
-    )
-    assert r_bg4.status_code == 200, r_bg4.content
     en_anniv = html.unescape(
         admin_client.get(review_url, headers={"Accept-Language": "en"}).content.decode()
     )
-    tr_anniv = html.unescape(
-        admin_client.get(review_url, headers={"Accept-Language": "tr"}).content.decode()
-    )
     assert "After 10-year purchase period" in en_anniv
-    assert "Active DSG · From " in en_anniv
-    assert "(Ongoing)" in en_anniv
-    assert "(Devam ediyor)" in tr_anniv
 
 
-def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> None:
+def test_console_regime_renders_localized_badges() -> None:
     system = make_system()
     member_client = Client()
     member_client.force_login(system.member)
@@ -2652,21 +2402,6 @@ def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> 
     )
     regime_url = (
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
-    )
-    bg_url = f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/"
-    assert (
-        member_client.post(
-            bg_url,
-            {
-                "operation": "add",
-                "expected_revision": 0,
-                "starts_on": past_day,
-                "group_name": "Localized DSG",
-                "damping_pct": "3.5",
-            },
-            content_type="application/json",
-        ).status_code
-        == 200
     )
     assert (
         member_client.post(
@@ -2691,14 +2426,7 @@ def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> 
                 "first_day": current_day,
                 "licence_kind": "licensed",
                 "seller": "aggregator",
-                "aggregator_name": "Anatolia Agg",
-                "imbalance_cost_share_pct": "12.5",
-                "seller_fee_per_mwh": "150",
-                "seller_fee_currency": "TRY",
                 "scheme": "yekdem",
-                "scheme_version": "2026-v1",
-                "has_scheme_addition": True,
-                "scheme_addition": "Domestic panel",
             },
             content_type="application/json",
         ).status_code
@@ -2745,23 +2473,6 @@ def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> 
     for raw_state in ("current", "planned", "past"):
         assert f'<span class="badge">{raw_state}</span>' not in en_panel
         assert f'<span class="badge">{raw_state}</span>' not in tr_panel
-
-    # Commercial numbers localize without padded zeros.
-    assert "<dd>12.5%</dd>" in en
-    assert "<dd>150 TRY</dd>" in en
-    assert "3.5%" in en
-    assert "<dd>12,5%</dd>" in tr
-    assert "<dd>150 TRY</dd>" in tr
-    assert "3,5%" in tr
-    for padded in ("12.5000", "150.000000", "3.5000", "12,5000", "150,000000", "3,5000"):
-        assert padded not in en
-        assert padded not in tr
-
-    # Scheme labels match the approved table in EN and TR.
-    assert "<dt>Scheme version</dt><dd>2026-v1</dd>" in en
-    assert "<dt>Domestic parts or other addition</dt><dd>Yes · Domestic panel</dd>" in en
-    assert "<dt>Destek dönemi</dt><dd>2026-v1</dd>" in tr
-    assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Evet · Domestic panel</dd>" in tr
 
 
 def test_console_add_plant_device_refusal_direction_prompt_and_seller_other_limit() -> None:

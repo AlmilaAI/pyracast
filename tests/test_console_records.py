@@ -420,19 +420,6 @@ VISIT_ACTIVITY = (
     ("GET", "change-requests", "Change requests", "Değişiklik talepleri"),
     ("GET", "invitations", "Invitations", "Davetler"),
     ("GET", "members", "Members", "Üyeler"),
-    ("GET", "market-participant", "Company market registration", "Şirket piyasa kayd\u0131"),
-    (
-        "PUT",
-        "market-participant",
-        "Company market registration saved",
-        "Şirket piyasa kayd\u0131 kaydedildi",
-    ),
-    (
-        "POST",
-        "market-participant/balance-groups",
-        "Balance group updated",
-        "Dengeden sorumlu grup güncellendi",
-    ),
     ("GET", "registered-plants", "Plant name search", "Santral ad\u0131 aramas\u0131"),
     ("GET", "trash/regions", "Deleted plants", "Silinen santraller"),
     (

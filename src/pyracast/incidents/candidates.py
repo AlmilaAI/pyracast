@@ -1,5 +1,6 @@
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -49,6 +50,7 @@ def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
 class ConfirmCandidate:
     values: dict[str, Any]
     check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None
+    saved_within: AbstractContextManager[None] = field(default_factory=nullcontext)
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,9 @@ def review_candidate(
     if row.revision != expected_revision or row.review_status != OutageReviewStatus.PENDING:
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):
-        incident = create_incident(access, tenant_id, region_id, plant_id, **decision.values)
+        # A new inverter power hides the questions about stops, this one too, until judged again.
+        with decision.saved_within:
+            incident = create_incident(access, tenant_id, region_id, plant_id, **decision.values)
         _require_related(row, incident.starts_at, incident.ends_at, "starts_at")
         if decision.check_impact is not None:
             decision.check_impact(plant, [incident])

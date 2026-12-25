@@ -29,7 +29,6 @@ from tests.support.method_email import TODAY, TOMORROW
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT, member_set
 from tests.support.refused_tables import application_role as application_role
-from tests.support.refused_tables import revoked
 from tests.support.updated_forecast_mail import ALICE, MINUTE, Morning, on_record_days
 from tests.support.updated_forecast_mail import morning as morning
 
@@ -448,19 +447,6 @@ def test_the_settings_page_sends_the_time_and_the_answer(morning: Morning, kind:
     assert (kept.send_time, kept.updates) == (
         (time(14, 30), "none") if kind == "put" else (time(9), "plan")
     )
-
-
-def test_the_settings_are_saved_while_the_consumption_sites_cannot_be_read(
-    morning: Morning,
-) -> None:
-    m = morning
-    with revoked("plants_plantconsumptionsite"):
-        m.configure(at("08:00"), enabled=False)
-        shown = reminder_overview(
-            ReminderSchedule.objects.select_related("region").get(), at("08:00"), administrator=True
-        )
-
-    assert (shown.enabled, shown.files_plan) == (False, True)
 
 
 @pytest.mark.parametrize(

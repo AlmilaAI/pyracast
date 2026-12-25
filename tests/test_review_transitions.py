@@ -315,29 +315,19 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
         "seller": "incumbent_supplier",
         "connection_power_mw": None,
         "scheme": "unlicensed_purchase",
-        "has_scheme_addition": None,
         "feeds_consumer_at_connection_point": None,
-        "consumption_sites": [],
     }
     created = client.post(url, base_payload, content_type="application/json")
     assert created.status_code == 200, created.content
     baseline = declaration_fingerprint(system.region.pk)
     seen = review_snapshot(system.region.pk)
 
-    # Cover null -> 0.0, null -> False, first_day, feeds_consumer, and site same_metering_point.
+    # Zero and false are answers of their own, apart from an unknown value.
     mutations: list[dict[str, object]] = [
         {"connection_power_mw": 0.0},
-        {"has_scheme_addition": False},
         {"first_day": day2},
         {"feeds_consumer_at_connection_point": False},
-        {
-            "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [{"name": "Factory", "same_metering_point": None}],
-        },
-        {
-            "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [{"name": "Factory", "same_metering_point": False}],
-        },
+        {"feeds_consumer_at_connection_point": True},
     ]
     revision = 1
     previous_hash = baseline
@@ -404,7 +394,6 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
             "seller": "none",
             "scheme": None,
             "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [{"name": "Factory", "same_metering_point": False}],
         },
         content_type="application/json",
     )
@@ -420,7 +409,6 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
             "revision": revision,
             "entry": 1,
             "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [{"name": "Factory", "same_metering_point": False}],
         },
         content_type="application/json",
     )

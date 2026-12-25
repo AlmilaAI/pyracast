@@ -24,6 +24,20 @@ export function stationsHoldAc(row: CapacityRow | undefined): boolean {
     );
 }
 
+// The count of the period next to one that lacks it, the later one first.
+export function nearestStationCount(
+    rows: readonly CapacityRow[],
+    row: CapacityRow,
+): CapacityRow | undefined {
+    const counted = (other: CapacityRow) =>
+        other.inverter_station_count !== null;
+    const index = rows.indexOf(row);
+    return (
+        rows.slice(0, index).findLast(counted) ??
+        rows.slice(index + 1).find(counted)
+    );
+}
+
 const mostStations = 100;
 
 // Blank is not declared (null); undefined is text that is not a whole number from 1 to 100.
