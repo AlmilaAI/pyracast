@@ -573,10 +573,10 @@ def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> dic
                     refused[day.day] = day.status
         for target, why in refused.items():
             logger.warning(
-                "forecast_update_withheld day=%s version=%s reason=%s",
-                target,
+                "forecast_update_withheld version=%s reason=%s day=%s",
                 calculation.version,
                 why,
+                target,
             )
         withheld = refused | withheld
         left = tuple(refused)
