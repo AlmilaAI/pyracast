@@ -448,8 +448,9 @@ def test_migrate_omits_row_values_and_names_diagnostics_on_database_error(
             [
                 sys.executable,
                 "-c",
-                "import sys; from pyracast.cli import main; "
-                "sys.argv = ['pyracast', 'migrate', '--noinput']; main()",
+                "import pyracast.cli as cli; cli.main()",
+                "migrate",
+                "--noinput",
             ],
             cwd=root,
             env={
