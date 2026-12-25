@@ -207,7 +207,12 @@ export function Outages({
     async function submit(entered: OutageChange): Promise<Submitted> {
         const next = reduceOutages(screen, {
             type: "send",
-            payload: attemptPayload(entered, direct, configured),
+            payload: attemptPayload(
+                entered,
+                direct,
+                configured,
+                screen.attempt,
+            ),
             key: largeUpdate?.key ?? crypto.randomUUID(),
             change: entered,
         });
@@ -292,7 +297,7 @@ export function Outages({
     const attempt =
         lost &&
         ((change: OutageChange) =>
-            lost.payload === attemptPayload(change, direct, configured));
+            lost.payload === attemptPayload(change, direct, configured, lost));
     const ceilings: Ceilings | undefined = configuration
         ? {
               rows: capacity.rows,

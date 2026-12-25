@@ -1017,6 +1017,60 @@ test("a direct creation whose answer was lost keeps its key while the values sen
     expect(sentKey(edited)).toBe("key-3");
 });
 
+test("a request whose answer was lost stays the same one after the plant's record took its number of stations", () => {
+    const values = {
+        ...valuesOf(outage(4)),
+        effect: "stations_out" as const,
+        stations_out: [5],
+    };
+    const creation = (count?: number): OutageChange => ({
+        action: "create",
+        values,
+        stations: count
+            ? { inverter_station_count: count, inverter_capacity_mw: null }
+            : undefined,
+    });
+    const send = (step: Step, change: OutageChange, key: string) =>
+        run(step, {
+            type: "send",
+            payload: attemptPayload(change, true, 31, step.screen.attempt),
+            key,
+            change,
+        });
+    const lost = events.lost(
+        send(events.openCreate(directStart), creation(12), "key-1"),
+    );
+    expect(sentKey(send(lost, creation(), "key-2"))).toBe("key-1");
+    expect(sentKey(send(lost, creation(14), "key-3"))).toBe("key-3");
+    const renamed: OutageChange = {
+        action: "create",
+        values: { ...values, title: "Another" },
+    };
+    expect(sentKey(send(lost, renamed, "key-4"))).toBe("key-4");
+
+    const edit = (stations?: { inverter_station_count: number }) => ({
+        action: "update" as const,
+        outage: outage(4),
+        values,
+        stations,
+    });
+    const resent = send(
+        events.lost(
+            send(
+                events.openUpdate(directStart),
+                edit({ inverter_station_count: 12 }),
+                "key-1",
+            ),
+        ),
+        edit(),
+        "key-2",
+    );
+    const written = { ...outage(4), ...values, revision: 3 };
+    expect(failed(resent, written, refused()).screen.workflow?.phase).toEqual({
+        status: "saved",
+    });
+});
+
 test("a direct edit refused as stale ends as saved only when an unanswered try of the same change left exactly that write", () => {
     const sent: Values = {
         kind: "grid",
