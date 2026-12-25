@@ -251,12 +251,16 @@ def _load_suffix_answers(
     *,
     known_at: datetime | None = None,
 ) -> tuple[dict[int, tuple[IncidentRevision, ...]], dict[int, list[OpenLossAnswer]]]:
+    """An ended record has no answers, so that the email about it does not depend on them."""
     suffix_by_incident: dict[int, tuple[IncidentRevision, ...]] = {}
     suffix_revision_ids: list[int] = []
     for incident_id, revisions_desc in revisions_by_incident.items():
         suffix = unchanged_loss_state_revisions(revisions_desc)
         suffix_by_incident[incident_id] = suffix
-        suffix_revision_ids.extend(revision.pk for revision in suffix)
+        with decoding("incident_revision", suffix[0].pk):
+            ended = decode_moment(decode_recorded(suffix[0])["ends_at"]) is not None
+        if not ended:
+            suffix_revision_ids.extend(revision.pk for revision in suffix)
     answers_qs = OpenLossAnswer.objects.filter(revision_id__in=suffix_revision_ids)
     if known_at is not None:
         answers_qs = answers_qs.filter(answered_at__lte=known_at)
