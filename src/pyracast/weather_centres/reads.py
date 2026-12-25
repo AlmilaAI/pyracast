@@ -15,7 +15,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
 from .models import CentreRun
-from .runs import LAST_LOOK_BEFORE_DAY, Source, last_day_looked_for
+from .runs import DAY, LAST_LOOK_BEFORE_DAY, Source, last_day_looked_for
 from .values import Values, unpacked
 
 # The forecast can do without any one of them, so nothing else says that one fell silent. A source
@@ -26,6 +26,12 @@ _SILENT_AFTER = timedelta(days=3)
 _QUERY_LIMIT = timedelta(seconds=2)
 # By the last look for the run's day.
 CAME_IN_TIME = Q(published_at__lte=F("day") - LAST_LOOK_BEFORE_DAY)
+_FOR_THE_BID = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
+
+
+def _runs_of_the_morning() -> QuerySet[CentreRun]:
+    """Without WeatherNext's run for the bid, which is kept but which no forecast reads yet."""
+    return CentreRun.objects.exclude(_FOR_THE_BID)
 
 
 def runs_by_day(
@@ -34,7 +40,7 @@ def runs_by_day(
     """The newest run for each day that had come by then, without the days that have none and
     without the values. The days before the last keep the run of their own morning, as the
     corrections learnt them."""
-    held = CentreRun.objects.filter(
+    held = _runs_of_the_morning().filter(
         Q(day=last) | CAME_IN_TIME,
         source=source,
         day__range=(first, last),
@@ -46,7 +52,7 @@ def runs_by_day(
 
 def newest_light_runs() -> QuerySet[CentreRun]:
     """The last run of each source of light that came in time; none of a source without one."""
-    kept = CentreRun.objects.filter(CAME_IN_TIME, gap="")
+    kept = _runs_of_the_morning().filter(CAME_IN_TIME, gap="")
     later = kept.filter(source=OuterRef("source"), starts_at__gt=OuterRef("starts_at"))
     return kept.filter(~Exists(later), source__in=_LIGHT)
 
@@ -70,7 +76,8 @@ def source_states() -> list[SourceState]:
     last look and those without any run."""
     days = {
         source: (held, late, asked - held)
-        for source, held, late, asked in CentreRun.objects.values("source")
+        for source, held, late, asked in _runs_of_the_morning()
+        .values("source")
         .annotate(
             held=Count("day", distinct=True, filter=Q(gap="")),
             late=Count("day", distinct=True, filter=Q(gap="") & ~CAME_IN_TIME),
@@ -80,7 +87,8 @@ def source_states() -> list[SourceState]:
     }
     last = {
         run.source: run
-        for run in CentreRun.objects.filter(gap="")
+        for run in _runs_of_the_morning()
+        .filter(gap="")
         .defer("content", "layout")
         .order_by("source", "-starts_at")
         .distinct("source")

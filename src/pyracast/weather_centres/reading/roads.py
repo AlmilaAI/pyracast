@@ -26,6 +26,7 @@ from .content import LEAST_LIGHT, MOST_LIGHT, Content
 from .ensemble import read_ensemble
 from .icon import read_icon
 from .met_office import read_met_office
+from .weathernext_files import PART_BYTES, read_weathernext_files
 
 ADDRESSES = {
     (Source.ENSEMBLE, Road.GOOGLE): "https://storage.googleapis.com/ecmwf-open-data",
@@ -36,6 +37,9 @@ ADDRESSES = {
     (Source.MET_OFFICE, Road.AZURE): "https://ukmoeuwest.blob.core.windows.net/deterministic",
     (Source.CLOUD_LAYERS, Road.AWS): STORE_ADDRESS,
     (Source.ICON, Road.DWD): "https://opendata.dwd.de/weather/nwp/v1/m/icon/p",
+    (Source.WEATHERNEXT, Road.GOOGLE): (
+        "https://wn.dynamical.org/chunks/weathernext_3_0_0_statistics"
+    ),
 }
 MET_OFFICE_FOLDERS = {Road.AWS: "global-deterministic-10km", Road.AZURE: "global/near-surface"}
 # Azure gives everybody a read token for an hour, without an account.
@@ -60,6 +64,9 @@ def limits(seconds: float) -> Limits:
 
 
 def _limits_for(run: Run, seconds: float) -> Limits:
+    if run.source == Source.WEATHERNEXT:
+        # A run takes some 400 MB: every hour's globe is read from the South Pole to the points.
+        return replace(limits(seconds), bytes=700 * _MEGABYTE, part_bytes=PART_BYTES)
     if run.source != Source.ICON:
         return limits(seconds)
     return replace(
@@ -95,6 +102,8 @@ def read_run(
                     with store_client(ADDRESSES[Source.CLOUD_LAYERS, Road.AWS]) as store:
                         places = StoreObjects(store, _limits_for(run, seconds))
                         content = read_icon(objects, places, run, points)
+                case Source.WEATHERNEXT:
+                    content = read_weathernext_files(objects, run, points)
                 case _:
                     content = read_cloud_layers(objects, run, points)
         except ObjectMissingError:

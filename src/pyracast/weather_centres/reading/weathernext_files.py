@@ -1,0 +1,146 @@
+"""Light of Google's WeatherNext 3 at points, from an open copy of Google's own files.
+
+Each hour is one compressed array of the whole globe, row by row from the South Pole. It can only
+be read from its front, and says neither its hour nor its place.
+"""
+
+from collections.abc import Sequence
+from compression.zstd import ZstdDecompressor, ZstdError, get_frame_info
+from datetime import UTC, datetime, time
+
+import numpy as np
+import numpy.typing as npt
+
+from pyracast.forecast_method.contract import Site
+from pyracast.forecast_method.sun import hour_mid_elevation
+from pyracast.openmeteo.public_store.cells import WEST, nearest
+from pyracast.openmeteo.public_store.hours import rounded
+from pyracast.openmeteo.public_store.objects import StoreObjects, unreadable
+
+from ..runs import HOUR, Run
+from .content import Content
+
+HOURS = 24
+_LEADS, _ROWS, _COLUMNS = 360, 1801, 3600
+_SOUTH, _STEP = np.float32(-90), np.float32(0.1)
+_VALUE_BYTES = 4
+_FIELD = "surface_solar_radiation_downwards_1hr_mean"
+_ENCODED = [
+    {"name": "bytes", "configuration": {"endian": "little"}},
+    {"name": "zstd", "configuration": {"level": 0, "checksum": False}},
+]
+_NOTE = {
+    "shape": [_LEADS, _ROWS, _COLUMNS],
+    "data_type": "float32",
+    "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [1, _ROWS, _COLUMNS]}},
+    "fill_value": "NaN",
+    "codecs": _ENCODED,
+    "dimension_names": ["lead_time", "lat_0p1", "lon_0p1"],
+}
+_MEANING = {
+    "units": "J m**-2",
+    "grid_degrees": 0.1,
+    "step_type": "accumulated",
+    # No number, as a double.
+    "_FillValue": "AAAAAAAA+H8=",
+}
+# With one of these a stored number would no longer be the light itself.
+_RECODED = {"missing_value", "scale_factor", "add_offset"}
+_HEAD_BYTES = 64
+# What reaches the north of Turkey in nearly every hour: a request costs a second whatever it asks.
+PART_BYTES = 18 * 1024 * 1024
+# Of the sun in the middle of an hour: beyond it on either side there is surely light, or none.
+_CLEAR_OF_THE_HORIZON_DEGREES = 10
+# The model leaves one or two W/m² in the night.
+_MOST_NIGHT_LIGHT = 10
+
+
+def _check_note(objects: StoreObjects, folder: str) -> None:
+    note = objects.document(f"{folder}/{_FIELD}/zarr.json")
+    if not isinstance(note, dict) or not isinstance(note.get("attributes"), dict):
+        raise unreadable()
+    attributes = note["attributes"]
+    if (
+        any(note.get(name) != value for name, value in _NOTE.items())
+        or any(attributes.get(name) != value for name, value in _MEANING.items())
+        or _RECODED & attributes.keys()
+    ):
+        raise unreadable()
+    path, count = f"{folder}/lead_time/c/0", _LEADS * 8
+    leads = _front(objects, path, _packed_bytes(objects, path, count), count)
+    if not np.array_equal(np.frombuffer(leads, "<i8"), np.arange(1, _LEADS + 1)):
+        raise unreadable()
+
+
+def _packed_bytes(objects: StoreObjects, path: str, count: int) -> int:
+    """The size of an object that unpacks to so many bytes; it fixes the version that is read."""
+    size, head = objects.opened(path, _HEAD_BYTES)
+    try:
+        whole = get_frame_info(head).decompressed_size
+    except ZstdError as error:
+        raise unreadable() from error
+    if whole != count:
+        raise unreadable()
+    return size
+
+
+def _front(objects: StoreObjects, path: str, size: int, count: int) -> bytearray:
+    """The first bytes of an object once they are unpacked."""
+    front, reader, at = bytearray(), ZstdDecompressor(), 0
+    try:
+        while len(front) < count:
+            body = objects.part(path, at, min(PART_BYTES, size - at))
+            at += len(body)
+            front += reader.decompress(body, count - len(front))
+    except ZstdError as error:
+        raise unreadable() from error
+    return front
+
+
+def _cell(latitude: float, longitude: float) -> tuple[int, int]:
+    """As the paid service chooses it, also halfway between two cells."""
+    row = nearest(np.float32(latitude) - _SOUTH, _STEP)
+    # The service counts from 180° W, the files from Greenwich.
+    column = nearest(np.float32(longitude) - WEST, _STEP) - _COLUMNS // 2
+    return row, column % _COLUMNS
+
+
+def _follows_the_sun(
+    light: npt.NDArray[np.float32], run: Run, points: Sequence[tuple[float, float]]
+) -> bool:
+    """Whether the hours and places are the ones meant: a shifted grid is as finite as this one."""
+    midnight = np.datetime64(datetime.combine(run.day, time()), "s")
+    starts = midnight + np.arange(HOURS) * np.timedelta64(1, "h")
+    sun = np.stack([hour_mid_elevation(Site(*point, 0.0), starts) for point in points])
+    return bool(
+        (light[sun > _CLEAR_OF_THE_HORIZON_DEGREES] > 0).all()
+        and (light[sun < -_CLEAR_OF_THE_HORIZON_DEGREES] <= _MOST_NIGHT_LIGHT).all()
+    )
+
+
+def read_weathernext_files(
+    objects: StoreObjects, run: Run, points: Sequence[tuple[float, float]]
+) -> Content:
+    """The mean of each hour of the run's day in whole W/m², as the paid service gives it."""
+    folder = f"zarr/2026_to_present/{run.starts_at:%Y%m%d_%H}hr_01_preds/predictions.zarr"
+    # The first array ends an hour after the run's start.
+    ends = range(1, HOURS + 1)
+    paths = [f"{folder}/{_FIELD}/c/{run.hours_to(end) - 1}/0/0" for end in ends]
+    _check_note(objects, folder)
+    # The hours are written in no order, so each is asked for before the first is read.
+    sizes = [_packed_bytes(objects, path, _ROWS * _COLUMNS * _VALUE_BYTES) for path in paths]
+    rows, columns = np.array([_cell(*point) for point in points]).T
+    count = (int(rows.max()) + 1) * _COLUMNS * _VALUE_BYTES
+    light = np.empty((len(points), HOURS), np.float32)
+    for hour, (path, size) in enumerate(zip(paths, sizes, strict=True)):
+        globe = np.frombuffer(_front(objects, path, size, count), "<f4").reshape(-1, _COLUMNS)
+        light[:, hour] = globe[rows, columns] / np.float32(HOUR.total_seconds())
+    if not _follows_the_sun(light, run, points):
+        raise unreadable()
+    return Content(
+        rounded(light, 1),
+        {"points": [list(point) for point in points], "hours_end_utc": list(ends)},
+        # The store does not say when it wrote a file; by now the whole run was there.
+        datetime.now(UTC),
+        per_unit=1,
+    )

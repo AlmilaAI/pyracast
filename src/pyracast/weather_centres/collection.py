@@ -33,11 +33,13 @@ from .runs import (
     Road,
     Run,
     Source,
+    bid_run,
     cloud_run,
     ensemble_run,
     evening_run,
     icon_run,
     last_look,
+    last_use,
     morning_run,
     weathernext_runs,
 )
@@ -55,6 +57,16 @@ USUAL_DELAY = {
     Source.CLOUD_LAYERS: timedelta(hours=8, minutes=30),
     Source.ICON: timedelta(hours=3, minutes=5),
     Source.WEATHERNEXT: timedelta(hours=9, minutes=15),
+}
+# From a run's start until each road of WeatherNext is asked. Google's files have a run about two
+# hours before the paid service; for the forecast of the morning they only stand in for it.
+_WEATHERNEXT_ROADS = {
+    Road.PAID: USUAL_DELAY[Source.WEATHERNEXT],
+    Road.GOOGLE: timedelta(hours=10, minutes=45),
+}
+_BID_ROADS = {
+    Road.GOOGLE: timedelta(hours=7, minutes=10),
+    Road.PAID: timedelta(hours=8, minutes=40),
 }
 # From 05:46 until the last look, the only reading of the morning.
 MORNING_WAIT = timedelta(minutes=4)
@@ -87,6 +99,16 @@ def _waited_for(run: Run, now: datetime) -> bool:
     )
 
 
+def _weathernext_roads(run: Run) -> Mapping[Road, timedelta]:
+    return _BID_ROADS if run == bid_run(run.day) else _WEATHERNEXT_ROADS
+
+
+def _asked_from(run: Run) -> datetime:
+    if run.source == Source.WEATHERNEXT:
+        return run.starts_at + min(_weathernext_roads(run).values())
+    return run.starts_at + USUAL_DELAY[run.source]
+
+
 def _in_update_window(now: datetime, seconds: float) -> bool:
     return bool(update_windows(now, timedelta(seconds=seconds)))
 
@@ -97,7 +119,7 @@ def _seconds_for(run: Run, now: datetime) -> float:
     if _waited_for(run, now):
         left = min((last_look(run.day) - now).total_seconds(), most)
         return left if left >= LEAST_SECONDS else 0
-    if now < run.starts_at + USUAL_DELAY[run.source] or _in_update_window(now, most):
+    if now < _asked_from(run) or _in_update_window(now, most):
         return 0
     return most
 
@@ -126,6 +148,7 @@ def _wanted(now: datetime, in_time: Collection[Run]) -> Iterator[Run]:
         if back <= POINT_HISTORY_DAYS + 1:
             yield cloud_run(day)
             yield icon_run(day)
+            yield bid_run(day)
             yield from weathernext_runs(day)
 
 
@@ -205,7 +228,7 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter) -> None:
             return
         started = monotonic()
         if run.source == Source.WEATHERNEXT:
-            row = _read_weathernext(run, points, now, paid_meter)
+            row = _read_weathernext(run, points, now, seconds, paid_meter)
         else:
             row = _read(run, points, now, seconds)
         if row is None:
@@ -277,25 +300,42 @@ def _read(run: Run, points: Points, now: datetime, seconds: float) -> CentreRun 
 
 
 def _read_weathernext(
-    run: Run, points: Points, now: datetime, paid_meter: PaidMeter
+    run: Run, points: Points, now: datetime, seconds: float, paid_meter: PaidMeter
 ) -> CentreRun | None:
-    """The service keeps no earlier run, so one that was missed is a gap at once."""
-    if now >= last_look(run.day):
+    """The paid service keeps no earlier run and Google's files go after a week, so one that was
+    missed is a gap at once."""
+    if now >= last_use(run):
         return _gap(run, Gap.MISSING)
-    try:
-        access = configured_access()
-        answer = read_weathernext(run, points, access, paid_meter(access), timezone.now)
-        row = _row(run, Road.PAID, answer)
-        # A server that lags behind the note still answers with the run before, also when a point
-        # has come or fallen out since.
-        kept = CentreRun.objects.filter(source=run.source, day=run.day, gap="")
-        if any(_repeats(row, before) for before in kept):
-            raise OpenMeteoError(NOT_READY, retryable=True)
-    except RunReplacedError:
-        return _gap(run, Gap.MISSING)
-    except OpenMeteoError as error:
-        _log_not_read(run, Road.PAID, error.code)
-        return None
+    until = monotonic() + seconds
+    for road, after in _weathernext_roads(run).items():
+        # The road before may have taken minutes.
+        now = timezone.now()
+        if not run.starts_at + after <= now < last_use(run):
+            continue
+        try:
+            if road == Road.PAID:
+                return _from_the_paid_service(run, points, paid_meter)
+            left = min(until - monotonic(), (last_use(run) - now).total_seconds())
+            return _row(run, road, read_apart(run, road, points, seconds=left))
+        except RunReplacedError:
+            return _gap(run, Gap.MISSING)
+        except OpenMeteoError as error:
+            _log_not_read(run, road, error.code)
+    return None
+
+
+def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> CentreRun:
+    access = configured_access()
+    answer = read_weathernext(run, points, access, paid_meter(access), timezone.now)
+    row = _row(run, Road.PAID, answer)
+    if run == bid_run(run.day) and len(row.layout["points"]) < len(points):
+        # Google's files, which have every point, are asked again within minutes.
+        raise OpenMeteoError(NOT_READY, retryable=True)
+    # A server that lags behind the note still answers with the run before, also when a point
+    # has come or fallen out since.
+    kept = CentreRun.objects.filter(source=run.source, day=run.day, gap="")
+    if any(_repeats(row, before) for before in kept):
+        raise OpenMeteoError(NOT_READY, retryable=True)
     return row
 
 
