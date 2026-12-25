@@ -975,6 +975,7 @@ PY
       ;;
     light-killed|light-killed-promoted)
       [[ "$result" == 137 && -f /var/lib/pyracast/release-blocked && ! -e "$session" ]]
+      [[ ! -e "$RELEASE_SECRETS/migration.env" ]]
       grep -Fxq "$LIGHT" /result
       # A power loss empties /run; the host then recovers without an operator.
       rm -rf /run/pyracast

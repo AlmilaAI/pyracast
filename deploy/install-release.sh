@@ -287,6 +287,7 @@ promote() {
 # Schema, database, broker and gateway stay as they run, so the previous release can serve again
 # until this one is current, and the site closes only while api and web are replaced.
 release_lightly() {
+  rm -f "$secrets/migration.env"
   dump_database
   resumable=1
   begin_maintenance
