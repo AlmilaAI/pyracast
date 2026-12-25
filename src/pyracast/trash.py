@@ -1,4 +1,6 @@
 import logging
+import sys
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import takewhile
@@ -17,12 +19,13 @@ from django.db.models import (
 )
 from django.db.models.lookups import GreaterThan, LessThan, LessThanOrEqual
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
 from pyracast.accounts.event_mail import REVIEW_MAIL
 from pyracast.accounts.models import OutboundMail, OutboundMailKind, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
-from pyracast.errors import DomainError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import (
     IncidentRevision,
     OpenLossAnswer,
@@ -427,16 +430,8 @@ def _detach(queryset: QuerySet[Any], budget: _Budget, **values: object) -> None:
 
 
 def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
-    list(
-        EpiasConnection.objects.select_for_update()
-        .filter(plant=plant)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
     _delete(EicVerification.objects.filter(lookup__plant=plant), budget)
     _delete_leaves_first(PlantCodeProposal.objects.filter(plant=plant), "restored_from", budget)
-    _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
-    _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
     _delete(MeterSubscription.objects.filter(plant=plant), budget)
     _delete(OfficialInput.objects.filter(receipt__knowledge__plant=plant), budget)
     _delete(OfficialSubscription.objects.filter(mapping__plant=plant), budget)
@@ -459,7 +454,8 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
     _delete(EpiasConnection.objects.filter(plant=plant), budget)
 
 
-def _purge_plant(plant: Plant, budget: _Budget) -> None:
+def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
+    """What the plant produced, what stopped it and what was forecast for it."""
     from pyracast.change_requests.models import ChangeRequest, IncidentChange, ProductionChangeItem
 
     # What was mailed stays; the hourly production leaves with the plant.
@@ -473,7 +469,6 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(OpenLossAnswer.objects.filter(revision__incident__plant=plant), budget)
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)
-    _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
     _delete(ForecastUpdateState.objects.filter(plant=plant), budget)
     _delete(MethodIssueRefusal.objects.filter(plant=plant), budget)
     _delete(MethodIssueVersion.objects.filter(plant=plant), budget)
@@ -482,6 +477,25 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
     _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)
     _delete(RetrospectiveRequest.objects.filter(plant=plant), budget)
+    _delete_leaves_first(ProductionObservation.objects.filter(plant=plant), "supersedes", budget)
+    _delete(PlantSensorReading.objects.filter(plant=plant), budget)
+    _delete(ProductionImportJob.objects.filter(plant=plant), budget)
+    _delete(ProductionImport.objects.filter(plant=plant), budget)
+    _delete(PlantProductionPlanHour.objects.filter(plan__plant=plant), budget)
+    _delete(PlantProductionPlan.objects.filter(plant=plant), budget)
+    list(
+        EpiasConnection.objects.select_for_update()
+        .filter(plant=plant)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)
+    _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
+
+
+def _purge_plant(plant: Plant, budget: _Budget) -> None:
+    _delete_plant_records(plant, budget)
+    _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
     _delete(PlantFactsValidity.objects.filter(plant=plant), budget)
     _delete(PlantMethodFacts.objects.filter(plant=plant), budget)
     _delete(OfficialScheduleJob.objects.filter(mapping__plant=plant), budget)
@@ -492,12 +506,6 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantRegimeRow.objects.filter(plant=plant), budget)
     _delete(PlantRegime.objects.filter(plant=plant), budget)
     _delete(PlantRegimeEvidence.objects.filter(plant=plant), budget)
-    _delete_leaves_first(ProductionObservation.objects.filter(plant=plant), "supersedes", budget)
-    _delete(PlantSensorReading.objects.filter(plant=plant), budget)
-    _delete(ProductionImportJob.objects.filter(plant=plant), budget)
-    _delete(ProductionImport.objects.filter(plant=plant), budget)
-    _delete(PlantProductionPlanHour.objects.filter(plan__plant=plant), budget)
-    _delete(PlantProductionPlan.objects.filter(plant=plant), budget)
     _purge_epias_history(plant, budget)
     _delete(PlantEvent.objects.filter(plant=plant), budget)
     _detach(
@@ -532,13 +540,49 @@ def _settle_transmissions(region: Region, budget: _Budget) -> None:
         )
 
 
-def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
-    """Delete children before parents, so every committed prefix of the purge is consistent."""
+def _delete_forecast_mail(region: Region, budget: _Budget) -> None:
     _settle_transmissions(region, budget)
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
     _delete_leaves_first(
         NotificationDelivery.objects.filter(schedule__region=region), "predecessor", budget
     )
+
+
+@dataclass(frozen=True)
+class PlantRecords:
+    production_values: int
+    files: int
+    outages: int
+    forecast_days: int
+    forecast_emails: int
+
+
+def plant_records(plant: Plant) -> PlantRecords:
+    return PlantRecords(
+        ProductionObservation.objects.filter(plant=plant, is_current=True).count(),
+        ProductionImport.objects.filter(plant=plant).count(),
+        PlantIncident.objects.filter(plant=plant).count(),
+        MethodIssue.objects.filter(plant=plant).values("target_date").distinct().count(),
+        NotificationDelivery.objects.filter(schedule__region=plant.region_id).count(),
+    )
+
+
+def empty_plant(plant: Plant, now: datetime) -> None:
+    """Keeps the plant, its facts and its history. Call it under the locks of its workspace,
+    location and row."""
+    budget = _Budget(sys.maxsize, now)
+    try:
+        _delete_forecast_mail(plant.region, budget)
+    except _DeliveryBusyError as busy:
+        raise ConflictError(
+            ErrorCode.CONFLICT, _("An email of this plant is being sent. Try again in a minute.")
+        ) from busy
+    _delete_plant_records(plant, budget)
+
+
+def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
+    """Delete children before parents, so every committed prefix of the purge is consistent."""
+    _delete_forecast_mail(region, budget)
     _detach(
         OutboundMail.objects.filter(
             Q(plant_id__in=[plant.pk for plant in plants]) | Q(audit_event__region=region)
