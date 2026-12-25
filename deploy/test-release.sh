@@ -989,6 +989,7 @@ PY
         continue
       fi
       [[ "$(readlink /opt/pyracast/current)" == "$new_release" && ! -e /var/lib/pyracast/release-blocked ]]
+      grep -Fxq "Release recovery: release ${new_release##*/} serves again on its unchanged database; the marker is removed." /recovery-run
       # The second try keeps the same images, so it finds its own release and only checks it.
       PYRACAST_RELEASE_TRY=2 next_run 2
       [[ "$result" == 0 ]]
@@ -1366,7 +1367,7 @@ PY
       cmp /role "$PREVIOUS_SECRETS/runtime.env"
       grep -q "^docker compose --env-file /opt/pyracast/current/deploy/release.env -f /opt/pyracast/current/deploy/compose.yaml up --detach --wait --wait-timeout 180$" /calls
       grep -Fxq 'systemctl start pyracast.service' /calls
-      grep -Fq 'Release recovery: the previous release serves again on its unchanged database; the marker is removed.' /recovery-run
+      grep -Fxq "Release recovery: release ${old_release##*/} serves again on its unchanged database; the marker is removed." /recovery-run
       run_recovery
       [[ "$recovery_result" == 0 && ! -s /calls ]]
     fi

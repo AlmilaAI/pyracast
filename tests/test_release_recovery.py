@@ -232,7 +232,7 @@ def test_a_release_interrupted_before_its_recovery_point_serves_the_previous_rel
     assert commands.calls.index(secrets_call(host)) < commands.index(" stop ")
     assert commands.running & APPLICATION == APPLICATION
     assert (
-        "Release recovery: the previous release serves again on its unchanged database; "
+        f"Release recovery: release {host.release_name} serves again on its unchanged database; "
         "the marker is removed."
     ) in capsys.readouterr().err
     recovery.clear()
