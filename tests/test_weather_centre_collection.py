@@ -664,4 +664,3 @@ def test_settings_tell_the_state_of_each_source() -> None:
         ("Google WeatherNext 3 mean", "No run yet · days held: 0 · missing: 0"),
     ):
         assert f'<strong>{source}</strong> <p class="row-meta">{state}</p>' in text
-# Run once beside this change.

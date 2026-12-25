@@ -136,4 +136,3 @@ def test_a_damage_traceback_does_not_quote_the_stored_value() -> None:
     formatted = "".join(traceback.format_exception(damage.value))
     assert "incident_revision" in formatted
     assert "09.11.2026" not in formatted
-# Run once beside this change.

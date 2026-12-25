@@ -99,4 +99,3 @@ def test_a_blocked_technical_details_edit_says_why_it_is_blocked(
 ) -> None:
     with translation.override(language):
         assert str(EDIT_BLOCK_MESSAGES[PlantEditBlock.SUSPENDED]) == suspended
-# Run once beside this change.

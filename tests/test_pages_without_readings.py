@@ -160,4 +160,3 @@ def test_an_outage_is_entered_and_lowers_the_forecast_while_readings_cannot_be_r
 
     assert lowered["energy_mwh"] == 0
     assert [row["ends_at"] for row in screens.outages()] == [ended["ends_at"]]
-# Run once beside this change.

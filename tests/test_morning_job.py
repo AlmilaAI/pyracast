@@ -940,4 +940,3 @@ def test_a_reclaimed_check_pins_the_outages_its_interrupted_phase_read(morning: 
     rows = morning.rows()
     assert sorted(rows.values_list("target_date", flat=True)) == list(DAYS)
     assert [row.inputs["incident_revision_ids"] for row in rows] == [[read.pk]] * 3
-# Run once beside this change.

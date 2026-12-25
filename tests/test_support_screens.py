@@ -282,4 +282,3 @@ def test_a_visit_cannot_read_another_workspaces_objects(screens: WorkspaceScreen
     assert (response.status_code, response.json()["code"]) == (403, "support_ended")
     visit.refresh_from_db()
     assert visit.closed_at is None
-# Run once beside this change.

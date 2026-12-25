@@ -935,4 +935,3 @@ def test_a_plant_we_only_study_never_hears_of_an_end(
         assert found.stopped == []
     assert not LastMailDay.objects.exists()
     assert region_of(plant).delivery_ends_at is None
-# Run once beside this change.

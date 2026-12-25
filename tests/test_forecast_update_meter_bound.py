@@ -70,4 +70,3 @@ def test_same_day_counterfactual_replay_clamps_meter_window_before_reading_or_de
     assert all(f"'{today.isoformat()}'::date" not in sql for sql in epias_sql), (
         f"SQL queried target-day snapshot {today}: {epias_sql}"
     )
-# Run once beside this change.

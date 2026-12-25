@@ -388,4 +388,3 @@ def test_purged_plant_does_not_reset_point_entry_spend_for_new_plant_at_same_poi
     _entry_limit(verified_admin()[0], 40)
     weather.reconcile()
     assert [m.actor_name for m in weather.publish()] == [WEATHER_ACTOR]
-# Run once beside this change.

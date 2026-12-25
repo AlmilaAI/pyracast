@@ -610,4 +610,3 @@ def test_every_stored_rule_has_a_breach() -> None:
 
     assert len(set(STORED_RULES)) == len(STORED_RULES)
     assert covered == set(STORED_RULES)
-# Run once beside this change.

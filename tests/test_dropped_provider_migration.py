@@ -397,4 +397,3 @@ def test_the_providers_rows_go_and_every_other_stored_value_stays(
     assert ("plants", "calibrationrun") not in stored
     tables = connection.introspection.table_names()
     assert not [name for name in tables if name.startswith(("connections_", "forecasts_"))]
-# Run once beside this change.

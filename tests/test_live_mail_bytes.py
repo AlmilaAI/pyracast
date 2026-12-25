@@ -232,4 +232,3 @@ def test_plain_forecast_failure_names_the_workspace_and_plant(
                 f"{workspace}: {system.tenant.name}",
             ]
             assert body.endswith(f"{reminder_footer()}\n{reminders_url(delivery.schedule.region)}")
-# Run once beside this change.

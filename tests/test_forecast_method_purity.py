@@ -200,4 +200,3 @@ def test_the_forecast_method_loads_without_admin_and_http(tmp_path: Path) -> Non
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == ""
-# Run once beside this change.

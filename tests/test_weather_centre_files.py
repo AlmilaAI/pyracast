@@ -580,4 +580,3 @@ def test_values_come_back_as_they_were_packed() -> None:
     for spoilt, shape in ((content, (3, 2)), (content[:-6], (2, 2)), (b"no values", (1,))):
         with pytest.raises(ValuesError):
             unpacked(spoilt, shape, 16)
-# Run once beside this change.

@@ -127,4 +127,3 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
         latest.pk,
     )
     assert len(mail.outbox) == 1
-# Run once beside this change.

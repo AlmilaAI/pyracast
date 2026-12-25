@@ -1330,4 +1330,3 @@ def test_revert_during_fit_while_plant_is_dirty_refunds_claim_for_sweep_cleanup(
     assert not ForecastUpdateState.objects.filter(pk=state.pk).exists()
     rp.plant.refresh_from_db()
     assert type(rp.plant).objects.get(pk=rp.plant.pk).forecast_updates_dirty_since is None
-# Run once beside this change.

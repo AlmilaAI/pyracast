@@ -1765,4 +1765,3 @@ def test_meter_publications_change_only_at_complete_replacements(
             previous = edition
     for cutoff in (partial_at, empty_at):
         _assert_published_day(link, day, cutoff, first, 1.5)
-# Run once beside this change.

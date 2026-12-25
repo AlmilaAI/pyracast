@@ -1059,4 +1059,3 @@ def test_both_job_tables_accept_a_changed_market_response(
         with transaction.atomic():
             model.objects.filter(pk=pk).update(last_error="epias_response_changed")
         assert model.objects.filter(pk=pk, last_error="epias_response_changed").exists()
-# Run once beside this change.

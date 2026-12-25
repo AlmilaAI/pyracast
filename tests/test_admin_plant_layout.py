@@ -786,4 +786,3 @@ def test_draft_not_forecast_yet_covers_ac_generation_and_fixed_assumed_azimuth()
         )
         is True
     )
-# Run once beside this change.

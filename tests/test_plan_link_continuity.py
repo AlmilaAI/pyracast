@@ -1396,4 +1396,3 @@ def test_earlier_trigger_migrations_keep_identical_forward_and_reverse_sql(
     assert isinstance(operation, RunSQL)
     digest = sha256(json.dumps([(operation.sql, operation.reverse_sql)]).encode()).hexdigest()
     assert digest == expected_digest
-# Run once beside this change.

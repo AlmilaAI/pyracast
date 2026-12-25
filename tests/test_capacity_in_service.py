@@ -665,4 +665,3 @@ def test_concurrent_stations_records_never_leave_every_station_out(
         codes = sorted(executor.map(record, [list(range(1, 15)), list(range(15, 29))]))
     assert codes == [201, 400]
     assert PlantIncident.objects.filter(plant=site.plant).count() == 1
-# Run once beside this change.

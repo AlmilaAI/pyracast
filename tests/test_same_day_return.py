@@ -363,4 +363,3 @@ def test_a_members_return_from_tomorrow_is_approved_the_same_day_or_later(
     approve(RequestCase(plant_day.system, plant_day.plant, member), request)
     assert stations_out(plant_day, TODAY) == {4}
     assert stations_out(plant_day, TODAY + DAY) == set()
-# Run once beside this change.

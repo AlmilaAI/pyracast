@@ -183,4 +183,3 @@ def test_a_window_end_missed_past_the_grid_is_paid_once_at_the_final_check(
     assert delivery.method_issue == rows.get(target_date=TOMORROW)
     assert len(mail.outbox) == 1
     assert_labels_never_decrease(morning)
-# Run once beside this change.

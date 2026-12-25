@@ -396,4 +396,3 @@ def test_an_answer_for_yesterday_does_not_wait_for_the_reads_of_older_days(
     late = night.answers()[0]
     EpiasCollectionJob.objects.filter(pk=late.pk).update(target_date=date(2026, 11, 10))
     assert night.overdue_answers() == 1
-# Run once beside this change.

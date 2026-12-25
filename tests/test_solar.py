@@ -439,4 +439,3 @@ def test_daylight_window_matches_the_sun(
     day: date, zone: str, latitude: float, longitude: float
 ) -> None:
     assert_matches_the_sun(day, zone, latitude, longitude)
-# Run once beside this change.

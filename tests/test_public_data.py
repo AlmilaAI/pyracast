@@ -45,4 +45,3 @@ def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
                 content = archive.read(name).decode("utf-8").casefold()
                 assert "solcast" not in content
     assert attached_sheet(message)["C6"].value == "Forecast (MWh)"
-# Run once beside this change.

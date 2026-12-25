@@ -127,4 +127,3 @@ def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
     sheet = attached_sheet(message)
     assert sheet["C7"].value == 120
     assert (note in [cell.value for cell in sheet["A"]]) is not own_issue
-# Run once beside this change.

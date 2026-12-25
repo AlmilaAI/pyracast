@@ -538,4 +538,3 @@ def test_the_health_panel_names_the_steps_waiting_and_the_plant_list_links_each_
         "admin:workspace_plant", args=(system.region.pk,), fragment="production-data-title"
     )
     assert f'<a class="text-link" href="{target}">{step}</a>' in page.content.decode()
-# Run once beside this change.

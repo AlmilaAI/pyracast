@@ -114,4 +114,3 @@ def test_platform_administrator_needs_membership_for_comparison_and_export(
     for endpoint in ("performance", "performance/export"):
         response = client.get(priced_plan.path(endpoint))
         assert (response.status_code, response.json()["code"]) == (403, "membership_required")
-# Run once beside this change.

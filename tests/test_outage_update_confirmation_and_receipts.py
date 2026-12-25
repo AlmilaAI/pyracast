@@ -543,4 +543,3 @@ def test_several_periods_and_a_candidate_are_confirmed_by_their_whole_effect(
     assert (status, refused["changed_days"]) == (409, 40)
     status, confirmed = send(path, {**whole, "confirm_large_update": True})
     assert (status, confirmed["review_status"]) == (200, "confirmed")
-# Run once beside this change.

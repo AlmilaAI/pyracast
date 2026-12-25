@@ -5146,4 +5146,3 @@ def test_restoration_rejects_post_binning_altered_root_receipt(
     meter = EpiasConnection.objects.get(plant=a.plant)
     assert not meter.enabled
     assert meter.eic == CODE_A
-# Run once beside this change.

@@ -465,4 +465,3 @@ def test_the_whole_button_is_the_link_and_at_least_44_pixels_high() -> None:
     assert link.style["padding"] == "12px 22px"
     vertical = int(link.style["padding"].split()[0].removesuffix("px"))
     assert 2 * vertical + int(link.style["line-height"].removesuffix("px")) >= 44
-# Run once beside this change.

@@ -454,4 +454,3 @@ def test_a_dispatcher_that_cannot_read_the_hold_runs_and_publishes_nothing(
     assert waits == [INTERVAL] * 4
     assert not DispatcherStatus.objects.exists()
     assert list(NotificationDelivery.objects.values_list("status", flat=True)) == ["pending"]
-# Run once beside this change.

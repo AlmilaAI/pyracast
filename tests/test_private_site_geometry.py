@@ -135,4 +135,3 @@ def test_private_sunrise_gap_never_requests_a_shared_repair(weather: WeatherScen
     assert check.outcome == RunOutcome.HELD
     assert not check.requested
     assert weather.requests == []
-# Run once beside this change.

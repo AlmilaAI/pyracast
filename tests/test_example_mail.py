@@ -38,4 +38,3 @@ def test_a_template_without_its_card_is_refused(monkeypatch: pytest.MonkeyPatch)
     )
     with pytest.raises(ValueError, match="no card"):
         generate_example_mail.example_mail("en")
-# Run once beside this change.

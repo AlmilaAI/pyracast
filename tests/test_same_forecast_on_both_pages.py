@@ -223,4 +223,3 @@ def test_forecast_and_comparison_name_the_same_forecast_for_every_kind_of_past_d
         )
         for offset in range(first, 0)
     }
-# Run once beside this change.

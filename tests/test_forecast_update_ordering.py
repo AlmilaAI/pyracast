@@ -657,4 +657,3 @@ def test_real_claims_on_monotonic_clock_serve_all_three_bands_and_respect_admiss
     )
     deliver_forecast_update(released_id)
     assert not ForecastUpdateState.objects.filter(pk=released_id).exists()
-# Run once beside this change.

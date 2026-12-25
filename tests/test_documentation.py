@@ -743,4 +743,3 @@ def test_dotted_names_resolve_by_source_or_by_a_spelling_in_code(
     token: str, resolves: bool
 ) -> None:
     assert (_name_problem(token) is None) is resolves
-# Run once beside this change.

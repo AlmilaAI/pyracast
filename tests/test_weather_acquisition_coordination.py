@@ -553,4 +553,3 @@ def test_mature_equal_repair_settles_future_history(weather: WeatherScenario) ->
     assert _sent(weather) == [key]
     assert quote_weather_history(plant, weather.clock.now).planned == 0
     assert weather.feeds(plant).count() == 1
-# Run once beside this change.

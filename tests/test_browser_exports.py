@@ -109,4 +109,3 @@ def test_typed_outage_text_is_never_a_formula_and_a_missing_value_is_an_empty_ce
         "#,##0.00",
     )
     assert (forecast["C3"].value, forecast["D3"].value) == (None, None)
-# Run once beside this change.

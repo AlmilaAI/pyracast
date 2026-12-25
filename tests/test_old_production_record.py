@@ -524,4 +524,3 @@ def test_plants_with_a_live_meter_cost_the_overview_no_read_each(morning: Mornin
     with CaptureQueriesContext(connection) as queries:
         assert production_record.old_upload_days(Plant.objects.all(), SLOT) == {}
     assert len(queries) == 1
-# Run once beside this change.

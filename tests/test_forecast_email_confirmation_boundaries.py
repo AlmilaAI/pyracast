@@ -520,4 +520,3 @@ def test_overlapping_confirmations_update_a_paused_plant_in_the_trash(
     restored = administrator.get(location + "reminders/").json()
     assert restored["addresses"]["recipients"] == [NEW, second_new]
     assert restored["enabled"] is False
-# Run once beside this change.

@@ -297,4 +297,3 @@ def test_a_past_day_on_a_short_record_keeps_the_usual_version(
     )
 
     assert {day.version for day in past} == {USUAL}
-# Run once beside this change.

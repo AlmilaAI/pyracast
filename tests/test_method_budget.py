@@ -140,4 +140,3 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
         (slot_day,),
     ]
     assert all(inputs.meter == meter for inputs in captured)
-# Run once beside this change.

@@ -57,4 +57,3 @@ def test_a_free_issue_supplies_no_customer_forecast(series_reads: SeriesReads) -
     day = days_by_date(series_reads)[local_day(1).isoformat()]
     assert day["rows"] == []
     assert day["issue"] is None
-# Run once beside this change.

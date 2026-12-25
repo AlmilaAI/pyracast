@@ -422,4 +422,3 @@ def test_concurrent_interval_save_serializes_with_mail_preparation(
     assert saved_minutes == 15
     plant.refresh_from_db()
     assert plant.forecast_interval_minutes == 15
-# Run once beside this change.

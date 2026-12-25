@@ -95,4 +95,3 @@ def test_every_model_the_console_shows_has_its_own_label() -> None:
 )
 def test_console_labels_name_the_row(row: models.Model, label: str) -> None:
     assert str(row) == label
-# Run once beside this change.

@@ -239,4 +239,3 @@ def test_console_counts_only_local_days_since_production_began() -> None:
         readings=[*hourly_readings(["0"] * 4, first)],
     )
     assert connection_reading_days(link, cutoff) == {first}
-# Run once beside this change.

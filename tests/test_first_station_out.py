@@ -295,4 +295,3 @@ def test_a_second_stop_names_the_record_that_stands(
         "message": message,
         "fields": {"starts_at": message},
     }
-# Run once beside this change.

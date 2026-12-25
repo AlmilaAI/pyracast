@@ -95,4 +95,3 @@ def test_sun_calculations_return_typed_empty_arrays(
     result = getattr(sun, function)(Site(39, 35, 1000), np.empty(0, dtype="datetime64[s]"))
     assert result.shape == (0,)
     assert result.dtype == np.dtype(dtype)
-# Run once beside this change.

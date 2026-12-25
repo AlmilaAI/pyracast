@@ -303,4 +303,3 @@ def test_the_queue_depth_comes_from_the_broker_holding_the_queue(
     assert queue_depth(cast("Actor[[int], None]", unknown)) is None
     assert not queue_full(cast("Actor[[int], None]", unknown), logging.getLogger("pyracast.test"))
     assert "publication_skipped queue=epias depth=1000" in pyracast_logs.text
-# Run once beside this change.

@@ -489,4 +489,3 @@ def test_git_runs_the_merge_driver_on_its_own_temporary_files(tmp_path: Path) ->
     git(repository, "-c", f"merge.translations.driver={driver}", "merge", "--no-edit", "theirs")
 
     assert keys(catalog) == [(None, "A", "a"), (None, "B", "b"), (None, "C", "c")]
-# Run once beside this change.

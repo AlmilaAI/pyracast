@@ -288,4 +288,3 @@ def test_an_outage_saved_under_the_plant_lock_as_the_claim_starts_is_read_by_bot
     rows = morning.rows()
     assert rows.count() == 3
     assert [row.inputs["incident_revision_ids"] for row in rows] == [[read]] * 3
-# Run once beside this change.

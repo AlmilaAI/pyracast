@@ -1031,4 +1031,3 @@ def test_a_code_switch_straddling_the_cutoff_keeps_the_last_known_run_on_replay(
     assert replay.inputs.meter == (MeterHour(PAIR_START, 2.0),)
     assert prepared.inputs.meter == replay.inputs.meter
     assert recorded_inputs_match(issued, replay)
-# Run once beside this change.

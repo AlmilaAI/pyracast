@@ -234,4 +234,3 @@ def test_a_late_check_keeps_yesterdays_day_ahead_forecast_for_today(
         chosen = chosen_days(morning.plant, TODAY, TODAY, now=now)
         assert chosen[TODAY].issue == yesterday
     assert compose(reminder(), recovered_at).today_issue == yesterday
-# Run once beside this change.

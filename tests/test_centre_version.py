@@ -504,4 +504,3 @@ def test_a_file_that_is_not_the_versions_own_is_refused(monkeypatch: pytest.Monk
     for read in (centre_trees, centre_net):
         with pytest.raises(DamagedCorrectionFileError, match="fingerprint"):
             read("another-fit")
-# Run once beside this change.

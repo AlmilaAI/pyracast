@@ -110,4 +110,3 @@ def test_the_morning_email_and_customer_reads_agree_on_the_issued_day(
             for row in comparison["hours"]
         )
     )
-# Run once beside this change.

@@ -381,4 +381,3 @@ def test_malformed_recorded_evidence_is_isolated_at_call_boundary(
     after_malformed = client.get(base, {"date": malformed_day})
     assert after_malformed.status_code == 200, after_malformed.content
     assert after_malformed.json()["forecast_update"]["state"] == "failed"
-# Run once beside this change.

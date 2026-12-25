@@ -1780,4 +1780,3 @@ def test_the_page_names_who_recorded_an_open_loss_and_its_last_confirmation(
         content_type="application/json",
     )
     assert shown() == (None, None)
-# Run once beside this change.

@@ -376,4 +376,3 @@ def test_dispatch_repeats_after_poll_timeout_until_stop_requested(
 
     assert cycles == ["completed", "completed"]
     broker.close.assert_called_once()
-# Run once beside this change.

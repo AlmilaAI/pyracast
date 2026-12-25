@@ -756,4 +756,3 @@ def test_member_of_gives_the_member_and_refuses_a_visit() -> None:
 def test_what_a_person_does_for_themself_takes_a_member(operation: Callable[..., Any]) -> None:
     first, *_ = inspect.signature(operation, eval_str=True).parameters.values()
     assert (first.name, first.annotation) == ("member", authorization.Member)
-# Run once beside this change.

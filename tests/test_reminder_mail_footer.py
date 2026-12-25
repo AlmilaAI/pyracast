@@ -157,4 +157,3 @@ def test_every_reminder_mail_names_its_plant_workspace_and_who_manages_its_recip
     wire = message.message()
     assert [name for name in ABSENT_HEADERS if wire[name] is not None] == []
     assert RECIPIENT not in str(message.body)
-# Run once beside this change.

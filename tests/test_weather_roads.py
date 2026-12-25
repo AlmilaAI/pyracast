@@ -696,4 +696,3 @@ def test_the_key_never_reaches_the_free_road(
     assert request.url.host == "api.open-meteo.com"
     assert DEMO_KEY not in f"{request.url}{request.headers}{caplog.text}"
     assert "pyracast" not in str(request.headers).lower()
-# Run once beside this change.

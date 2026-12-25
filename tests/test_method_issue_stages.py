@@ -206,4 +206,3 @@ def test_an_unrecorded_day_keeps_its_forecast_and_email(
     assert f"plant_id={morning.plant.pk}" in failure
     assert f"day={TOMORROW}" in failure
     assert "error_type=ArithmeticError" in failure
-# Run once beside this change.

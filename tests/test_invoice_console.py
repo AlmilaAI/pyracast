@@ -228,4 +228,3 @@ def test_the_overview_lists_plants_that_get_our_forecast_without_an_offer(
     listed = text(console.get(reverse("admin:index"), headers=TURKISH))
     assert "Tahminimizi alan, geçerli teklifi olmayan santraller" in listed
     assert f'href="{reverse("admin:workspace_plant", args=(region.pk,))}">Örnek GES</a>' in listed
-# Run once beside this change.

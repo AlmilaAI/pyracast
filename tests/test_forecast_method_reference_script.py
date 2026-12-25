@@ -239,4 +239,3 @@ def test_reference_layouts_include_three_face_roof_and_check_layout_golden(
         forecast_method_reference._check_layout_golden(
             ModuleType("pvlib"), golden["chain"], drifted
         )
-# Run once beside this change.

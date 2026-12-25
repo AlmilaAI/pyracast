@@ -299,4 +299,3 @@ def test_the_file_of_a_plant_without_a_plan_names_only_the_causes_that_occur(
         plant=read.plant, starts_at=plan_day_start(read, -1) + 12 * HOUR
     ).delete()
     assert _file(read, _range(-1))[0]["Not counted"] == "1 hour (missing data 1)"
-# Run once beside this change.

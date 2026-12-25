@@ -46,4 +46,3 @@ def test_forecast_schema_declares_freshness_and_typed_payloads() -> None:
     assert schemas[stale]["enum"] == ["collection_overdue"]
     for field, typed in (("result", "PlantForecastResult"), ("outage_scenario", "OutageScenario")):
         assert f"#/components/schemas/{typed}" in json.dumps(properties[field]), field
-# Run once beside this change.

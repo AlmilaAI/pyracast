@@ -470,4 +470,3 @@ def test_failed_evening_run_leaves_the_run_of_the_day_before(morning: Morning) -
     runs = {row.target_date: row.inputs["target_runs"] for row in morning.rows()}
     assert runs[TOMORROW][ICON]["initialised_at"] == (GATE_ICON - DAY).isoformat()
     assert ICON not in runs[AFTER]
-# Run once beside this change.

@@ -340,4 +340,3 @@ def test_preview_rejects_a_series_option(
             stdout=StringIO(),
         )
     assert not getattr(mail, "outbox", [])
-# Run once beside this change.

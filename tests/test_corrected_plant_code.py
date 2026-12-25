@@ -96,4 +96,3 @@ def test_uploaded_hours_stay_while_the_plant_code_is_corrected_and_changed_back(
     assert_every_reader_sees(screen, UPLOADED)
     assert save_file(screen) == 0
     assert ProductionObservation.objects.count() == 5
-# Run once beside this change.

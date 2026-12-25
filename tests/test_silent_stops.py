@@ -332,4 +332,3 @@ def test_a_stop_at_one_plant_reads_unlike_a_stop_at_all(monkeypatch: pytest.Monk
     assert {row[1].split(".")[0] for row in together.values()} == {
         "No other plant has data for these days either"
     }
-# Run once beside this change.

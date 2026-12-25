@@ -84,4 +84,3 @@ def test_the_previous_cycle_cannot_replace_the_gate_in_the_check_record(
         SlotPhase.CATCH_UP,
         datetime(2026, 12, 3, 6, 25, tzinfo=UTC),
     )
-# Run once beside this change.

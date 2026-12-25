@@ -552,4 +552,3 @@ def test_tenant_api_treats_a_platform_administrator_without_membership_as_an_out
     assert Region.objects.count() == 1
     assert PlantCapacityRow.objects.get(capacity__plant=plant).dc_capacity_mw == 1
     assert not RegionLocationChangeRequest.objects.exists()
-# Run once beside this change.

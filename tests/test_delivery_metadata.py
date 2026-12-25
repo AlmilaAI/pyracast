@@ -102,4 +102,3 @@ def test_a_prepared_delivery_keeps_its_metadata_in_columns_and_only_the_mail_in_
     assert SLOT <= delivery.prepared_at < SLOT + timedelta(minutes=1)
     assert isinstance(delivery.prepared_message, dict)
     assert not {"kind", "tomorrow_complete", "prepared_at"} & delivery.prepared_message.keys()
-# Run once beside this change.

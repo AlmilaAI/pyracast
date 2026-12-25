@@ -881,4 +881,3 @@ def test_export_inputs_serializes_entered_decimal_observations_as_json_numbers(
     assert len(observations) == 1
     assert isinstance(observations[0]["energy_mwh"], float)
     assert observations[0]["energy_mwh"] == 0.031793
-# Run once beside this change.

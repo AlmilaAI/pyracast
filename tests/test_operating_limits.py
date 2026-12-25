@@ -37,4 +37,3 @@ def test_an_unknown_effect_is_missing_and_free_hours_are_capped() -> None:
     assert affected_power(source, (), normal_limit_mw=100)[0].power_mw == 100
     missing = (PowerInterval(START, END, None),)
     assert affected_power(missing, (), normal_limit_mw=None)[0].power_mw is None
-# Run once beside this change.

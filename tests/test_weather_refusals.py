@@ -271,4 +271,3 @@ def test_gate_w_satellite_backfill_minimizes_receipt_and_incident_across_erasure
     for marker in ("39.246813", "35.135791", *written_forms(scan_time), *written_forms(deadline)):
         assert marker not in retained
         assert marker not in caplog.text
-# Run once beside this change.

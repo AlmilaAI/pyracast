@@ -761,4 +761,3 @@ def test_fixed_forecast_time_before_and_after_1530_in_api_and_workbook(
         assert 24.0 not in hours_values
     finally:
         wb.close()
-# Run once beside this change.

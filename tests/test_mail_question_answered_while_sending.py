@@ -439,4 +439,3 @@ def test_a_limited_savepoint_gives_the_transaction_its_former_limit_back(fails: 
             assert limit() == "2s"
             cursor.execute("SELECT 1 / 0" if fails else "SELECT 1")
         assert limit() == former != "2s"
-# Run once beside this change.

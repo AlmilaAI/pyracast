@@ -998,4 +998,3 @@ def test_an_end_a_person_plans_while_the_readings_are_compared_stays(
     row.refresh_from_db()
     assert (row.planned, row.ends_at, row.revision) == (True, planned_end, 2)
     assert site.next_check() is None
-# Run once beside this change.

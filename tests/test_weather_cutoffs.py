@@ -258,4 +258,3 @@ def test_year_of_superseded_arrays_is_never_loaded(morning: Morning, guard: bool
         assert selected is not None
         assert set(map(int, selected[1].split(","))) == newer
         assert len(reads) == 2
-# Run once beside this change.

@@ -127,4 +127,3 @@ def test_today_uses_the_latest_successful_update_and_past_days_use_pre_cutoff_va
         )
         assert response.status_code == 400
         assert set(response.json()["fields"]) == {"forecast_id"}
-# Run once beside this change.

@@ -70,4 +70,3 @@ def test_a_resolved_refusal_gives_the_morning_its_newest_weather(
             morning.cycle(resolved_at)
         morning.cycle(check + TICK)
     assert _used_newest(morning)
-# Run once beside this change.

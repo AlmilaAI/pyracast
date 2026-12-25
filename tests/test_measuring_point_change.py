@@ -485,4 +485,3 @@ def test_inverter_output_is_not_saved_without_the_inverter_capacity(
 
     revise_plant_declaration(*served.scope(), served.parameters(), inverter_capacity_mw=None)
     assert served.forecast(TOMORROW)["result"] is not None
-# Run once beside this change.

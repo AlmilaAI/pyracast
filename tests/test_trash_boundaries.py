@@ -110,4 +110,3 @@ def test_reminder_candidate_purged_before_region_lock(monkeypatch: pytest.Monkey
         )
         == []
     )
-# Run once beside this change.

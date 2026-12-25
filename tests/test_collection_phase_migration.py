@@ -30,4 +30,3 @@ def test_only_the_state_of_the_removed_collection_phase_is_forgotten() -> None:
 
     kept = DispatcherStatus.objects.values_list("phase", "succeeded_at", "published")
     assert set(kept) == {(phase, NOW, 3) for phase in DispatcherPhase.values}
-# Run once beside this change.

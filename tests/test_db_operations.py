@@ -475,4 +475,3 @@ def test_rename_model_with_generated_names_emits_no_sql_when_routing_denies_it(
     with connection.schema_editor(collect_sql=True, atomic=False) as editor:
         rename.database_forwards("hosted_weather", editor, before, after)
     assert editor.collected_sql == []
-# Run once beside this change.

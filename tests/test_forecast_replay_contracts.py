@@ -108,4 +108,3 @@ def test_mixed_cutoff_batch_replay_respects_withdrawal_knowledge_time(
         else:
             assert run_id not in issue.inputs["weather_ids"]
     assert set(verified_plan_replays(replay.plant.pk, ids)) == ids
-# Run once beside this change.

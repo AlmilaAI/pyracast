@@ -150,4 +150,3 @@ def test_a_connection_lost_in_the_last_step_is_not_waited_for(
 
     assert _ran(steps) == list(STEPS)
     connect.assert_not_called()
-# Run once beside this change.

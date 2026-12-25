@@ -469,4 +469,3 @@ def test_a_release_looks_for_running_api_one_offs_of_its_project_but_rehearsal_p
 
     assert f"--filter label=com.docker.compose.project={project} " in installer
     assert f'{{{{.Label "{rehearsal.LABEL}"}}}}' in installer
-# Run once beside this change.

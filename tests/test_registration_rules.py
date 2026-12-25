@@ -496,4 +496,3 @@ def test_pure_registration_rules_and_edge_validations() -> None:
             location={"latitude": 38.0, "longitude": 32.0},
             region_id=1,
         )
-# Run once beside this change.

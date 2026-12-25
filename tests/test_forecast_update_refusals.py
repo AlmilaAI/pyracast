@@ -396,4 +396,3 @@ def test_incomplete_meter_pin_falls_back_to_exclusion_union_and_applies_partial_
     assert history_hours(replayed, stop_day) == set()
     target_fact = next(f for f in reversed(replayed.plant.facts_by_date) if f.first_day <= FIRST)
     assert target_fact.dc_mw == pytest.approx(60.0)
-# Run once beside this change.

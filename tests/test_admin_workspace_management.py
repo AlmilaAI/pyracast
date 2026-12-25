@@ -788,4 +788,3 @@ def test_workspace_tables_leave_keyboard_focus_to_their_interactive_controls() -
     assert f'href="/admin/plants/{region.pk}/"' in html
     assert ">Resend<" in html
     assert ">Withdraw<" in html
-# Run once beside this change.

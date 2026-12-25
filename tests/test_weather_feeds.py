@@ -1017,4 +1017,3 @@ def test_missing_approval_hook_and_incomplete_retry_cannot_change_state(
         weather.client.post("/admin/settings/", {"action": "retry_weather_feed"}).status_code == 400
     )
     assert weather.requests == []
-# Run once beside this change.

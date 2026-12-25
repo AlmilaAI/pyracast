@@ -2138,4 +2138,3 @@ def test_only_the_watchdog_runs_the_delivery_health_check_and_it_splits_the_wait
 
     assert runners == ["deploy/watchdog.py"]
     assert check(watchdog.STEPS_WAITING).key == watchdog.STEPS_WAITING
-# Run once beside this change.

@@ -54,4 +54,3 @@ def test_the_whole_report_over_plants_of_every_rank_and_trouble(
     # largest statement of the report slower to plan than to run.
     counting = max((query["sql"] for query in queries), key=len)
     assert "notifications_reminderrecipienttie" not in counting
-# Run once beside this change.

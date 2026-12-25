@@ -153,4 +153,3 @@ def test_out_of_range_and_non_finite_coordinates_are_refused(
 def test_windows_require_increasing_whole_utc_hours(start: datetime, end: datetime) -> None:
     with pytest.raises(ValueError, match="hour"):
         HourWindow(start, end)
-# Run once beside this change.

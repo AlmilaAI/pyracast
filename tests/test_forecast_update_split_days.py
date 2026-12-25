@@ -71,4 +71,3 @@ def test_a_partial_outage_updates_days_issued_at_different_checks(
 
     updated = set(MethodIssueVersion.objects.values_list("issue__target_date", flat=True))
     assert updated == {TODAY, TOMORROW, AFTER}
-# Run once beside this change.

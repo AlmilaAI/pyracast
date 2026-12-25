@@ -35,4 +35,3 @@ def test_equal_blend_uses_whole_rows_and_caps_each_member_before_averaging() -> 
     assert result.spread_mw[1] == pytest.approx(55)
     assert result.spread_mw[2] == pytest.approx(55)
     assert np.isnan(result.spread_mw[3])
-# Run once beside this change.

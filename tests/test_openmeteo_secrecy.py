@@ -379,4 +379,3 @@ def test_request_hook_can_veto_without_receiving_provider_credentials(
         assert DEMO_KEY not in repr(caught.value)
     assert events == ["veto", "armed", "sent"]
     assert_logs_are_safe(wire_logs)
-# Run once beside this change.

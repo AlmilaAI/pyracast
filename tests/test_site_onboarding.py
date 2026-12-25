@@ -531,4 +531,3 @@ def test_site_creation_requires_regime_answers_and_accepts_optional_feeds_consum
     assert row["field_sources"]["grid_level"] == "assumed"
     assert row["feeds_consumer_at_connection_point"] is True
     assert row["field_sources"]["feeds_consumer_at_connection_point"] == "declared"
-# Run once beside this change.

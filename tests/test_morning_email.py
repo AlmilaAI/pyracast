@@ -111,4 +111,3 @@ def test_service_outage_keeps_tomorrows_held_forecast_current(morning: Morning) 
         morning.cycle(check + TICK)
     morning.cycle(SEND)
     assert_current(send(morning, SEND), REFERENCE)
-# Run once beside this change.

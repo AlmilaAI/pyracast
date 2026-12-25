@@ -57,4 +57,3 @@ def test_morning_clock_keeps_the_gate_and_history_set() -> None:
         assert slot - midnight - PUBLICATION_LAG[Member.ICON_GLOBAL] == timedelta(minutes=40)
         assert slot - midnight - PUBLICATION_LAG[Member.GFS] == timedelta(minutes=10)
         assert midnight + PUBLICATION_LAG[Member.AIFS025] - slot == timedelta(minutes=50)
-# Run once beside this change.

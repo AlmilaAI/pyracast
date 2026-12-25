@@ -226,4 +226,3 @@ def test_the_approval_fetch_and_fetches_before_the_previous_sunrise_are_not_day_
     assert is_day_ahead(datetime(2026, 11, 7, 5, 0, tzinfo=zone), target, zone)
     assert is_day_ahead(datetime(2026, 11, 7, 17, 50, tzinfo=zone), target, zone)
     assert is_day_ahead(datetime(2026, 11, 8, 5, 0, tzinfo=zone), target, zone)
-# Run once beside this change.

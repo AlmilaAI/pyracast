@@ -437,4 +437,3 @@ def test_only_the_three_oldest_versions_keep_the_whole_cap(version: str, reads: 
     from pyracast.method_forecasts.forecast_update_scope import reads_inverter_ac
 
     assert reads_inverter_ac([MethodIssue(version=version)]) is reads
-# Run once beside this change.

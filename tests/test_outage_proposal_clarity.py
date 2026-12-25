@@ -432,4 +432,3 @@ def test_lists_and_conflicts_distinguish_returns_from_edits_and_cancellation(
     assert other.json()["current"]["pending_return_request_id"] is None
     reject_request(Member(case.system.member), case.system.tenant.pk, first, reason="Still out")
     markers(edit, None)
-# Run once beside this change.

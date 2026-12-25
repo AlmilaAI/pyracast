@@ -367,4 +367,3 @@ def test_hourly_forecast_and_daylight_preserve_running_piece_accumulation_order(
     assert result["partial_energy_mwh"] == running_day
     assert summary["energy_mwh"] == running_daylight
     assert summary["partial_energy_mwh"] == running_daylight
-# Run once beside this change.

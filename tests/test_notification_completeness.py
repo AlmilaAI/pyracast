@@ -39,4 +39,3 @@ def test_unavailable_delivery_has_no_complete_total() -> None:
     prepare_without_wait(delivery, SLOT)
     assert delivery.prepared_message is not None
     assert delivery.forecast_complete is False
-# Run once beside this change.

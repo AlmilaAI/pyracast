@@ -312,4 +312,3 @@ def test_designation_locks_the_operator_before_the_workspace(weather: WeatherSce
         designate(weather.admin, plant.region.tenant_id)
     assert order.late == []
     assert order.row_locks == [["auth_user", "accounts_tenant"]]
-# Run once beside this change.

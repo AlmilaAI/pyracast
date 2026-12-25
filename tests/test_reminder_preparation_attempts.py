@@ -672,4 +672,3 @@ def test_the_history_shows_a_new_attempt_without_the_previous_error(
         8,
     )
     assert history() == ("failed", "interrupted_connection")
-# Run once beside this change.

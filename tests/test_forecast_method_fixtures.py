@@ -44,4 +44,3 @@ def test_layout_golden_fixture_matches_its_manifest() -> None:
         hashlib.sha256((FIXTURES / "chain_golden.json").read_bytes()).hexdigest()
         == (chain_manifest["sha256"])
     )
-# Run once beside this change.

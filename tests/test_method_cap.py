@@ -300,4 +300,3 @@ def test_method_cap_and_dated_facts_reject_invalid_capacities() -> None:
         dated_facts_in_service(
             (row_with_stations,), all_out, "Europe/Istanbul", MeasurementBasis.NET_EXPORT
         )
-# Run once beside this change.

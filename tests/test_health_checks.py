@@ -397,4 +397,3 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
         rep = report_at(at_check)
         assert rep.counts["delayed_shadow_updates"] == 0, (clean_status, clean_error)
         assert listed(check("delayed_shadow_updates"), Window(at_check, LAG)).count() == 0
-# Run once beside this change.

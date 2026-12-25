@@ -656,4 +656,3 @@ def test_an_internal_update_skips_only_the_day_that_cannot_be_computed(
     assert {row.target_date: row.status for row in internal} == dict.fromkeys(
         (TODAY, TOMORROW), "issued"
     )
-# Run once beside this change.

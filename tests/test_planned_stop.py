@@ -883,4 +883,3 @@ def test_a_stored_plan_flag_that_is_not_a_boolean_is_refused(series_reads: Serie
     revision.snapshot["planned"] = "yes"
     with pytest.raises(DamagedStoredDataError):
         incident_evidence(revision)
-# Run once beside this change.

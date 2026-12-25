@@ -311,4 +311,3 @@ def test_signed_out_refusals_write_no_security_line(caplog: pytest.LogCaptureFix
         == 403
     )
     assert security_lines(caplog) == []
-# Run once beside this change.

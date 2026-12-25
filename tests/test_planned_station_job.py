@@ -486,4 +486,3 @@ def test_a_job_over_a_clock_change_covers_the_whole_day(
     monkeypatch.setattr(timezone, "now", lambda: end + 9 * HOUR)
     [listed] = plant_day.read("outages")["results"]
     assert (listed["id"], listed["open_loss_question"]) == (row.pk, "ran_over")
-# Run once beside this change.

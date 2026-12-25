@@ -637,4 +637,3 @@ def test_live_shaped_tracker_refuses_when_threshold_exceeds_history(
     rows = list(MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE).order_by("target_date"))
     assert len(rows) == 3
     assert all(row.status == MethodIssueStatus.SHORT_METER_HISTORY for row in rows)
-# Run once beside this change.

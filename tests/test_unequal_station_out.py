@@ -51,4 +51,3 @@ def test_a_station_out_takes_the_panels_behind_its_own_recorded_power(
     assert shown is not None
     assert (shown.stations_in_service, shown.station_count) == (1, 2)
     assert shown.panels_mwp == pytest.approx(left_mwp)
-# Run once beside this change.

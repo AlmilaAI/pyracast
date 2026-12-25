@@ -325,4 +325,3 @@ def test_an_uncertain_urgent_exchange_never_starts_a_second_send(
     assert OutboundMail.objects.get().status == "uncertain"
     assert (delivery.status, delivery.attempts) == ("pending", 0)
     assert not mail.outbox
-# Run once beside this change.

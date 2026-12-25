@@ -175,4 +175,3 @@ def test_forecasts_reference_facts_capacity_and_configuration_of_the_same_plant(
         (("facts_id", "plant_id"), "plants_plantmethodfacts", ("id", "plant_id")),
         (("capacity_id", "plant_id"), "plants_plantcapacity", ("id", "plant_id")),
     }
-# Run once beside this change.

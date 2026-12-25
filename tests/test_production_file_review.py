@@ -528,4 +528,3 @@ def test_download_reasons_match_the_review(language: str) -> None:
     messages = Path(__file__).parents[1] / "web" / "messages" / language / "forecast.json"
     with translation.override(language):
         assert refusal_reasons() == json.loads(messages.read_text())["ProductionImport"]["reasons"]
-# Run once beside this change.

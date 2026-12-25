@@ -203,4 +203,3 @@ def test_two_reconciles_at_once_record_one_corrected_start(
     with ThreadPoolExecutor(2) as pool:
         assert sum(pool.map(reconcile, range(2))) == 1
     assert starts(plant) == [TYPED, date(2025, 12, 8)]
-# Run once beside this change.
