@@ -16,8 +16,8 @@
 - Outages mark overlapping valid readings, a planned one only those without production; the production
   page leaves out partial losses.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
-  latest partial with readings (including zeros). Editions combine only on withdrawn hours (eligible
-  same-kind answers, then real-time or gap; identical rereads never restore them).
+  latest partial with readings (including zeros). Withdrawn hours take the plant's older
+  same-kind readings, then real-time or gap; identical rereads never restore them.
 - All readers share one policy; replays keep the recorded one.
 
 ## Entering and correcting values
