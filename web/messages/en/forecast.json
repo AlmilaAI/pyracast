@@ -45,7 +45,11 @@
         "inService": "In service: {state}",
         "stateSince": "{state} (since {day})",
         "inServiceWithStations": "{working}/{count} {count, plural, one {station} other {stations}}, {panels}",
-        "with_planned_outage": "With planned full outage"
+        "with_planned_outage": "With planned full outage",
+        "copyPlan": "Copy 24 hours (MWh)",
+        "planCopied": "Copied 24 hourly values for {day} (00:00–23:00, MWh).",
+        "copyPlanMissing": "Nothing was copied because some hours have no value.",
+        "copyPlanFailed": "Could not copy to clipboard. Try again."
     },
     "ForecastIntervals": {
         "data_unavailable": "No value.",

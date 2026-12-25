@@ -93,11 +93,13 @@ class Progress:
     def __init__(self, rows: Iterable[MethodIssue]) -> None:
         self.issued: dict[date, MethodIssue] = {}
         self.labels: set[tuple[date, datetime]] = set()
+        self.capacities: set[tuple[date, int]] = set()
         self.add(rows)
 
     def add(self, rows: Iterable[MethodIssue]) -> None:
         for row in rows:
             self.labels.add((row.target_date, row.slot_at))
+            self.capacities.add((row.target_date, row.capacity_id))
             if row.status == MethodIssueStatus.ISSUED:
                 self.issued[row.target_date] = row
 
@@ -130,6 +132,15 @@ class Progress:
             picked_gate(row, member, gate := gate_run(member, row.reference_at))
             and not picked_gate(previous, member, gate)
             for member in Member
+        )
+
+    def newly_refused(self, row: MethodIssue) -> bool:
+        """The first refusal of a day without a forecast under this capacity: readers show a
+        refusal only beside the capacity it was computed with."""
+        return (
+            row.status == MethodIssueStatus.FACTS_INCOMPLETE
+            and row.target_date not in self.issued
+            and (row.target_date, row.capacity_id) not in self.capacities
         )
 
 

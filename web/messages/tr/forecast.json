@@ -45,7 +45,11 @@
         "inService": "Devrede: {state}",
         "stateSince": "{state} ({day} tarihinden beri)",
         "inServiceWithStations": "{working}/{count} istasyon, {panels}",
-        "with_planned_outage": "Planlı tam kesinti dahil"
+        "with_planned_outage": "Planlı tam kesinti dahil",
+        "copyPlan": "24 saati kopyala (MWh)",
+        "planCopied": "{day} için 24 saatlik değer kopyalandı (00:00–23:00, MWh).",
+        "copyPlanMissing": "Bazı saatlerin değeri eksik olduğu için kopyalanmadı.",
+        "copyPlanFailed": "Panoya kopyalanamadı. Tekrar deneyin."
     },
     "ForecastIntervals": {
         "data_unavailable": "Değer yok.",

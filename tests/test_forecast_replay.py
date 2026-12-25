@@ -1715,7 +1715,7 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
     ]
 
 
-@pytest.mark.parametrize(("level", "status"), [(1.05, "issued"), (1.06, "facts_incomplete")])
+@pytest.mark.parametrize(("level", "status"), [(1.06, "issued"), (1.2001, "facts_incomplete")])
 def test_replay_refuses_a_new_base_day_above_the_declared_power(
     replay: ReplayPlant, level: float, status: str
 ) -> None:

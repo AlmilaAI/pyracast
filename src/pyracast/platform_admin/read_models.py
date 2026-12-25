@@ -367,8 +367,9 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
     if reason.mean_level is not None:
         return (
             _(
-                "Production is above what the declared power gives: level %(level)s. Check the "
-                "power, direction, unit and meter point."
+                "Production is higher than the plant's details allow: level %(level)s. Check the "
+                "panel power (DC), panel direction, meter point and the unit of the production "
+                "values."
             )
             % {"level": number_format(reason.mean_level, 2)},
         )

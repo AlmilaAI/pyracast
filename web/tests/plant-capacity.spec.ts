@@ -1989,6 +1989,40 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
+for (const { language, role, words } of [
+    {
+        language: "en",
+        role: "admin",
+        words: "Production is higher than the plant's details allow. Check the panel power (DC), panel direction, meter point and the unit of the production values.",
+    },
+    {
+        language: "tr",
+        role: "viewer",
+        words: "Üretim, santral bilgilerine göre fazla yüksek. Çalışma alanı yöneticisinin panel gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini kontrol etmesi gerekiyor.",
+    },
+] as const)
+    test(`technical details say what to check when production is too high (${role}, ${language})`, async ({
+        page,
+    }) => {
+        const site = snapshot();
+        let reasons = [reasonFor("production_above_power", null)];
+        await mockCapacity(page, {
+            role,
+            language,
+            read: () => ({
+                ...site,
+                parameters: { ...site.parameters, forecast_reasons: reasons },
+            }),
+        });
+        await page.goto(settings);
+        const notice = page.getByText(words, { exact: true });
+        await expect(notice).toBeVisible();
+        reasons = [];
+        await page.reload();
+        await expect(page.locator(".capacity-panel")).toBeVisible();
+        await expect(notice).toHaveCount(0);
+    });
+
 test("capacity warnings stay with their dated row", async ({ page }) => {
     const site = snapshot([current, { ...past, export_limit_mw: null }]);
     await mockCapacity(page, {
