@@ -180,7 +180,7 @@ LISTED_BECAUSE = {
 SEEN_BY: Mapping[CustomerRank, tuple[str, StrPromise]] = {
     CustomerRank.MAILED: ("mailed", gettext_lazy("Daily email goes out")),
     CustomerRank.VISIBLE: ("visible", gettext_lazy("Customer can open it")),
-    CustomerRank.SILENT: ("silent", gettext_lazy("Nobody outside Pyracast")),
+    CustomerRank.SILENT: ("silent", gettext_lazy("Only Pyracast")),
 }
 
 
@@ -431,16 +431,16 @@ def silent_meter_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     silence = meter_silence(window.now)
     if silence.giving:
         elsewhere = ngettext(
-            "Data still comes for %(count)s other plant, so look at this one: does EPİAŞ still "
-            "publish its production, and is its market code right?",
-            "Data still comes for %(count)s other plants, so look at this one: does EPİAŞ still "
-            "publish its production, and is its market code right?",
+            "Data still comes for %(count)s other plant. Check that EPİAŞ still publishes this "
+            "one and that its market code is right.",
+            "Data still comes for %(count)s other plants. Check that EPİAŞ still publishes this "
+            "one and that its market code is right.",
             silence.giving,
         ) % {"count": silence.giving}
     elif len(silence.last_days) > 1:
         elsewhere = _(
             "No other plant has data for these days either. Look first at EPİAŞ and at market "
-            "collection, not at this plant."
+            "collection."
         )
     else:
         elsewhere = str(PRESENTATION["meter_days_missing"].help)

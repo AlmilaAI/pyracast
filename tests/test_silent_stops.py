@@ -319,7 +319,7 @@ def test_a_stop_at_one_plant_reads_unlike_a_stop_at_all(monkeypatch: pytest.Monk
     assert alone.keys() == {plant.region_id}
     last_day, elsewhere = alone[plant.region_id]
     assert last_day == "Last day with data: 10 Nov 2026."
-    assert elsewhere.startswith("Data still comes for 1 other plant, so look at this one")
+    assert elsewhere.startswith("Data still comes for 1 other plant. Check that EPİAŞ")
 
     together = reasons(on(NOW.date() + 8 * DAY, 9))
     assert {row[0] for row in together.values()} == {
