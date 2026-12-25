@@ -1029,11 +1029,12 @@ METHOD_SERIES = (
     ForecastSeries.OPEN_BLEND_V5_SHARED,
     ForecastSeries.OPEN_BLEND_V6,
 )
-# These lower the cap in a recorded partial outage; the others take the method input alone.
-INVERTER_AC_SERIES = (
-    ForecastSeries.OPEN_BLEND_V5,
-    ForecastSeries.OPEN_BLEND_V5_SHARED,
-    ForecastSeries.OPEN_BLEND_V6,
+# These keep the whole cap in a recorded partial outage. Every other version lowers it, also one
+# that only a later release knows.
+WHOLE_CAP_SERIES = (
+    ForecastSeries.OPEN_BLEND_V2,
+    ForecastSeries.OPEN_BLEND_V3,
+    ForecastSeries.OPEN_BLEND_V4,
 )
 
 

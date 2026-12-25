@@ -29,7 +29,6 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import (
     CONFIRMED_IMPORT_STATUSES,
-    METHOD_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -204,7 +203,7 @@ def _requested_slots(
 
 
 def issue_keys(plant: Plant) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.customer_visible().filter(plant=plant, version__in=METHOD_SERIES)
+    return MethodIssue.objects.customer_visible().filter(plant=plant)
 
 
 def _new_unit(request: RetrospectiveRequest, assessment: SlotAssessment) -> RetrospectiveUnit:

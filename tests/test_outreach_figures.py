@@ -1,9 +1,12 @@
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
+from io import BytesIO
 
 import pytest
+from openpyxl import load_workbook
 
+from pyracast.outreach.comparison_table import comparison_table
 from pyracast.outreach.comparisons import reason_text
 from pyracast.outreach.evidence import closed_months, next_to_close
 from pyracast.outreach.figures import (
@@ -19,6 +22,7 @@ from pyracast.outreach.figures import (
 )
 from pyracast.outreach.moved_output import stands_an_hour_off
 from pyracast.outreach.statement import shown_periods, span_name, verdict_text, write_statement
+from tests.support.domain import NOW
 from tests.support.figures import Change, month
 
 PLANT = "Örnek GES"
@@ -417,3 +421,12 @@ def test_days_of_a_later_outage_are_written_as_spans() -> None:
     period = replace(compared.month, months=(replace(month(NOVEMBER), later_outages=days),))
     (block, *_) = write_statement(PLANT, period, period, public=True)["blocks"]
     assert block["later_outages"].endswith("3 Kasım – 4 Kasım, 8 Kasım.")  # noqa: RUF001 -- Turkish copy.
+
+
+def test_the_table_also_names_the_method_of_a_later_release() -> None:
+    chosen = replace(month(NOVEMBER), methods=frozenset({"open-blend-v6", "open-blend-v99"}))
+
+    table = comparison_table(PLANT, [alone(chosen).month], NOW, public=True)
+
+    summary = load_workbook(BytesIO(table))["Özet"].iter_rows(max_col=2, values_only=True)
+    assert ("Yöntem", "Open Blend v6, open-blend-v99") in list(summary)
