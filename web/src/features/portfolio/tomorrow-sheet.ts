@@ -49,6 +49,7 @@ export function tomorrowSheet(
                     name: marked ? `${name} · ${provisional}` : name,
                     displayUnits: site.plant.display_units,
                     hours,
+                    provisional: marked,
                 };
             }),
         file,

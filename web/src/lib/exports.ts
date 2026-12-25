@@ -360,6 +360,7 @@ export type PlantHours = {
     name: string;
     displayUnits: DisplayUnits;
     hours: readonly HourEnergy[] | "no_forecast" | "unreadable_forecast";
+    provisional?: boolean;
 };
 
 type EnergyCell = { kind: "number"; value: number; decimals: number };
@@ -455,7 +456,12 @@ export function plantsForecastExport(
                 { plant: name },
                 (row) => row.cells[index]!,
             ]),
-            ["all_plants_mwh", (row) => summedCell(row.cells)],
+            [
+                plants.some(({ provisional }) => provisional)
+                    ? "all_plants_provisional_mwh"
+                    : "all_plants_mwh",
+                (row) => summedCell(row.cells),
+            ],
         ],
         rows,
         units,
