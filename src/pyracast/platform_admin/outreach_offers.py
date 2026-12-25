@@ -226,7 +226,7 @@ def _answer_form(offer: Offer, data: QueryDict | None = None) -> OfferAnswerForm
         "open_until": offer.last_day,
         "note": offer.mail.note,
     }
-    return OfferAnswerForm(data, initial=initial)
+    return OfferAnswerForm(data, promised=offer.extended_until, initial=initial)
 
 
 def offer_response(

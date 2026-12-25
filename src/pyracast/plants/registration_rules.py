@@ -56,7 +56,7 @@ MOUNT_OTHER_NOT_APPLICABLE = _(
     "A mounting description applies only when mounting is Something else."
 )
 SELLER_UNLICENSED_FORBIDDEN = _("Seller is derived automatically for an unlicensed plant.")
-SURPLUS_OWN_SITE_ONLY = _(
+ZERO_EXPORT_OWN_SITE_ONLY = _(
     "This question applies only when the plant's own site uses the energy first."
 )
 OVERRIDES_NOT_ALLOWED = _("Technical assumptions for this mounting are maintained by Pyracast.")
@@ -96,9 +96,9 @@ class RegistrationLicenceChoice(models.TextChoices):
     )
 
 
-class SurplusToGrid(models.TextChoices):
-    YES = "yes", _("Yes")
+class ZeroExportDevice(models.TextChoices):
     NO = "no", _("No")
+    YES = "yes", _("Yes, nothing goes to the grid")
     NOT_SURE = "not_sure", _("Not sure")
 
 
@@ -173,7 +173,7 @@ class RegistrationAnswers:
     eic: str = ""
     permitted_power_mw: float | None = None
     inverter_capacity_mw: float | None = None
-    surplus_to_grid: str | None = None
+    zero_export_device: str | None = None
     array_overrides: tuple[ArrayOverride, ...] = ()
 
 
@@ -187,7 +187,6 @@ class BuiltRegistration:
     inverter_capacity_mw: float | None
     inverter_capacity_source: str | None
     export_limit_mw: float | None
-    export_limit_source: str | None
     row_provenance: Mapping[str, str] = field(default_factory=dict)
     storage_present: bool = False
     other_generation_present: bool = False
@@ -498,9 +497,9 @@ def build_registration(
     cleaned_seller_other = (answers.seller_other or "").strip() or None
 
     if answers.licence_choice == RegistrationLicenceChoice.LICENSED:
-        if answers.surplus_to_grid is not None:
+        if answers.zero_export_device is not None:
             raise DomainError(
-                ErrorCode.INVALID_REQUEST, SURPLUS_OWN_SITE_ONLY, field="surplus_to_grid"
+                ErrorCode.INVALID_REQUEST, ZERO_EXPORT_OWN_SITE_ONLY, field="zero_export_device"
             )
         if answers.seller not in LICENSED_SELLERS:
             raise DomainError(ErrorCode.INVALID_REQUEST, LICENSED_SELLER_ERROR, field="seller")
@@ -521,7 +520,6 @@ def build_registration(
         grid_level_source: str | None = None
         measurement_basis = MeasurementBasis.NET_EXPORT
         export_limit_mw: float | None = permitted_mw
-        export_limit_source: str | None = ValueSource.DECLARED if permitted_mw is not None else None
         row_provenance: dict[str, str] = {}
     else:
         if answers.seller is not None:
@@ -541,41 +539,29 @@ def build_registration(
         row_provenance = {}
 
         if answers.licence_choice == RegistrationLicenceChoice.UNLICENSED_ALL_GRID:
-            if answers.surplus_to_grid is not None:
+            if answers.zero_export_device is not None:
                 raise DomainError(
-                    ErrorCode.INVALID_REQUEST, SURPLUS_OWN_SITE_ONLY, field="surplus_to_grid"
+                    ErrorCode.INVALID_REQUEST, ZERO_EXPORT_OWN_SITE_ONLY, field="zero_export_device"
                 )
             consumer_at_point = False
             seller = SellerKind.INCUMBENT_SUPPLIER
             measurement_basis = MeasurementBasis.NET_EXPORT
             export_limit_mw = permitted_mw
-            export_limit_source = ValueSource.DECLARED if permitted_mw is not None else None
         else:
-            if answers.surplus_to_grid not in SurplusToGrid.values:
-                raise DomainError(ErrorCode.INVALID_REQUEST, CHOOSE_ONE, field="surplus_to_grid")
+            if answers.zero_export_device not in ZeroExportDevice.values:
+                raise DomainError(ErrorCode.INVALID_REQUEST, CHOOSE_ONE, field="zero_export_device")
             consumer_at_point = True
             measurement_basis = MeasurementBasis.AC_GENERATION
-            if inverter_capacity_mw is not None:
-                connection_power_mw = permitted_mw
-            elif permitted_mw is not None:
+            connection_power_mw = permitted_mw
+            if inverter_capacity_mw is None and permitted_mw is not None:
                 inverter_capacity_mw = permitted_mw
                 inverter_capacity_source = ValueSource.ASSUMED
                 row_provenance["inverter_capacity_mw"] = "assumed"
-            if answers.surplus_to_grid == SurplusToGrid.YES:
-                export_limit_mw = permitted_mw
-                if permitted_mw is not None:
-                    export_limit_source = ValueSource.ASSUMED
-                    row_provenance["export_limit_mw"] = "assumed"
-                else:
-                    export_limit_source = None
-                seller = SellerKind.INCUMBENT_SUPPLIER
-            elif answers.surplus_to_grid == SurplusToGrid.NO:
+            if answers.zero_export_device == ZeroExportDevice.YES:
                 export_limit_mw = 0.0
-                export_limit_source = ValueSource.DECLARED
                 seller = SellerKind.NONE
             else:
                 export_limit_mw = None
-                export_limit_source = None
                 seller = SellerKind.INCUMBENT_SUPPLIER
 
     candidate_row = Row(
@@ -590,12 +576,10 @@ def build_registration(
         provenance=row_provenance,
     )
     not_known: list[RegistrationNotKnown] = []
-    if (
-        answers.licence_choice == RegistrationLicenceChoice.UNLICENSED_OWN_SITE
-        and inverter_capacity_mw is None
-    ):
-        not_known.append(RegistrationNotKnown.INVERTER_CAPACITY)
-    if export_limit_mw is None:
+    if measurement_basis == MeasurementBasis.AC_GENERATION:
+        if inverter_capacity_mw is None:
+            not_known.append(RegistrationNotKnown.INVERTER_CAPACITY)
+    elif export_limit_mw is None:
         not_known.append(RegistrationNotKnown.EXPORT_LIMIT)
     if answers.licence_choice == RegistrationLicenceChoice.LICENSED and not cleaned_eic:
         not_known.append(RegistrationNotKnown.MARKET_CODE)
@@ -615,7 +599,6 @@ def build_registration(
         inverter_capacity_mw=inverter_capacity_mw,
         inverter_capacity_source=inverter_capacity_source,
         export_limit_mw=export_limit_mw,
-        export_limit_source=export_limit_source,
         row_provenance=row_provenance,
         storage_present=storage_present,
         other_generation_present=other_generation_present,

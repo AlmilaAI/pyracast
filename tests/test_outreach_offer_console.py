@@ -193,7 +193,9 @@ def test_an_offer_is_kept_open_to_a_later_day(console: Client, firm: Firm) -> No
     revision = offer.mail.revision
     talking = {"revision": revision, "answer": "talking", "open_until": "2027-01-31"}
     console.post(page, talking)
-    assert "Yeni günü firmaya yazın" not in text(console.get(page, headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
+    unpromised = text(console.get(page, headers=TURKISH))
+    assert "Yeni günü firmaya yazın" not in unpromised  # noqa: RUF001 -- Turkish copy.
+    assert "daha erken bir gün seçmeyin" not in unpromised
     refused = console.post(page, talking | {"revision": revision + 1, "open_until": "2027-01-30"})
     assert "Choose 31 January 2027 or a later day." in text(refused, 400)
     console.post(page, talking | {"revision": revision + 1, "open_until": "2027-02-28"})
@@ -204,6 +206,7 @@ def test_an_offer_is_kept_open_to_a_later_day(console: Client, firm: Firm) -> No
         "koşullar aynı." in after  # noqa: RUF001 -- Turkish copy.
     )
     assert "PDF’te 31 Ocak 2027 yazıyor" in after  # noqa: RUF001 -- Turkish copy.
+    assert "Firmaya 28 Şubat 2027 gününü yazdıysanız daha erken bir gün seçmeyin." in after  # noqa: RUF001 -- Turkish copy.
     assert "28 Şubat 2027 gününe kadar geçerli" in text(console.get(url("emails"), headers=TURKISH))
 
 

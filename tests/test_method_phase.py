@@ -24,6 +24,7 @@ from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
 from tests.support.budgets import assert_scale_invariant
+from tests.support.customer_ranks import mail_to
 from tests.support.domain import NOW, System
 from tests.support.method_issues import LIVE_SLOT as SLOT
 from tests.support.method_issues import accept_any_record, enroll, neutral_plant
@@ -180,6 +181,7 @@ def test_a_shadow_plant_scheduling_failure_still_schedules_later_plants(
     failing = enrolled_plant(system, monkeypatch)
     following = enrolled_plant(system, monkeypatch)
     for plant in (failing, following):
+        mail_to(plant)
         pending_slot(plant, morning_ref)
     monkeypatch.setattr(timezone, "now", lambda: shadow_at)
 
@@ -264,6 +266,7 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
     CollectionJob.objects.update(status="succeeded")
 
     for plant in (ordinary_a, ordinary_b, internal_plant):
+        mail_to(plant)
         region = plant.region
         MorningOpportunity.objects.update_or_create(
             latitude=coordinate_decimal(region.latitude),
@@ -325,6 +328,7 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
 
     # Open foreground live work produced by the scheduler suppresses shadow dispatch until it ends.
     late_morning_plant = enrolled_plant(ordinary_sys, monkeypatch)
+    mail_to(late_morning_plant)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch, weather)
     accept_any_record(monkeypatch)
@@ -397,6 +401,7 @@ def test_the_method_phase_does_not_grow_with_plants_whose_shadow_is_settled(
     def seed(count: int) -> None:
         for _ in range(count):
             plant = enrolled_plant(system, monkeypatch)
+            mail_to(plant)
             MethodSlotJob.objects.create(
                 plant=plant,
                 slot_at=morning_ref,
@@ -417,6 +422,7 @@ def test_the_method_phase_does_not_grow_with_plants_whose_shadow_is_settled(
 
     assert_scale_invariant(seed, dispatch, small=2, large=20)
     unscheduled = enrolled_plant(system, monkeypatch)
+    mail_to(unscheduled)
     MethodSlotJob.objects.create(
         plant=unscheduled,
         slot_at=morning_ref,

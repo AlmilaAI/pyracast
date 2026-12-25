@@ -22,7 +22,7 @@ def confirmation(offer: Offer) -> str:
         offer,
         greeting=greeting(offer.accepted_by, None),
         accepted=f"{offer.accepted_by}, {offer.accepted_role}, {day(offer.accepted_on)}",
-        open_until=day(offer.last_day) if late else "",
+        open_until=day(max(offer.last_day, offer.accepted_on)) if late else "",
     )
 
 

@@ -1,6 +1,7 @@
 """What holds for every offer: its number, the plant and period it takes, and when its mails may
 leave. The worker uses these rules too, so nothing here draws a PDF."""
 
+from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 
 from django.db.models import Q, QuerySet
@@ -19,6 +20,7 @@ from pyracast.outreach.models import (
     OfferState,
     OutreachKind,
     OutreachMail,
+    OutreachStatus,
 )
 from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
@@ -101,23 +103,40 @@ def concern_one_plant(one: Offer, other: Offer) -> bool:
     )
 
 
-def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Offer | None:
-    """The first of the others for the same plant and an overlapping period."""
+def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Iterator[Offer]:
+    """Those of the others for the same plant and an overlapping period."""
     overlapping = (
         others.filter(starts_on__lte=offer.ends_on, ends_on__gte=offer.starts_on)
         .exclude(pk=offer.pk)
         .select_related("mail")
         .defer(*MAIL_BODY)
     )
-    return next((other for other in overlapping if concern_one_plant(offer, other)), None)
+    return (other for other in overlapping if concern_one_plant(offer, other))
+
+
+def _went_to_the_same_company(offer: Offer, earlier: Offer) -> bool:
+    """Adviser and owner may share a workspace; the legal name tells them apart."""
+    mail, before = offer.mail, earlier.mail
+    if mail.address == before.address:
+        return True
+    one_firm = (
+        mail.tenant_id == before.tenant_id
+        if mail.tenant_id is not None
+        else offer.typed_firm_key != "" and offer.typed_firm_key == earlier.typed_firm_key
+    )
+    return one_firm and name_key(offer.legal_name) == name_key(earlier.legal_name)
 
 
 def offer_to_replace(offer: Offer) -> Offer | None:
-    """The newest offer the firm received and did not accept."""
-    received = Offer.objects.filter(mail__status__in=TRANSMITTED).exclude(
-        state__in=(OfferState.ACCEPTED, OfferState.UNDELIVERED)
+    """The newest offer the same company surely received and did not accept."""
+    received = (
+        Offer.objects.filter(mail__status__in=TRANSMITTED)
+        .exclude(state__in=(OfferState.ACCEPTED, OfferState.UNDELIVERED))
+        .exclude(mail__status=OutreachStatus.UNCERTAIN, state=OfferState.OPEN)
+        .order_by("-issued_on", "-pk")
     )
-    return _of_the_plant(offer, received.order_by("-issued_on", "-pk"))
+    earlier = _of_the_plant(offer, received)
+    return next((other for other in earlier if _went_to_the_same_company(offer, other)), None)
 
 
 def refuse_second_offer(offer: Offer) -> None:
@@ -131,7 +150,7 @@ def refuse_second_offer(offer: Offer) -> None:
     )
     if offer.state != OfferState.ACCEPTED:
         others = others.filter(issued_on__lte=offer.last_day)
-    if found := _of_the_plant(offer, others):
+    if found := next(_of_the_plant(offer, others), None):
         raise ConflictError(
             ErrorCode.CONFLICT,
             _("Offer %(number)s holds this plant for an overlapping period. Record its end first.")

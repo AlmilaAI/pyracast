@@ -20,6 +20,7 @@ COUNTERS = [
     ("invalid_reminder_recipients", "action", "plants"),
     ("tomorrow_missing", "action", "plants"),
     ("forecasts_stopped", "action", "plants"),
+    ("forecast_version_failed", "action", "plants"),
     ("regular_mail_not_planned", "action", "plants"),
     ("full_stops_not_checked", "action", "plants"),
     ("meter_days_missing", "action", "plants"),

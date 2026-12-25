@@ -346,6 +346,7 @@ class Offer(models.Model):
     ends_on = models.DateField()
     # What the paper says; `last_day` is the day that counts.
     valid_until = models.DateField()
+    # The later day we promised while we talk; a late acceptance leaves it alone.
     extended_until = models.DateField(null=True)
     terms_version = models.CharField(max_length=10)
     issued_on = models.DateField(null=True)
@@ -396,7 +397,7 @@ class Offer(models.Model):
             models.CheckConstraint(
                 condition=(
                     Q(state=OfferState.ACCEPTED, accepted_on__isnull=False)
-                    & Q(accepted_on__gte=F("issued_on"), accepted_on__lte=LAST_DAY)
+                    & Q(accepted_on__gte=F("issued_on"), accepted_on__lte=F("ends_on"))
                     & ~Q(accepted_by="")
                     & ~Q(accepted_role="")
                     & ~Q(acceptance="")

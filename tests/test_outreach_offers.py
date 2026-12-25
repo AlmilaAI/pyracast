@@ -39,7 +39,7 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.offer_letters import confirmation
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of
-from pyracast.outreach.people import Firm, regions_mailing_their_firm
+from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.outreach.refusals import refuse_by_link
 from pyracast.plants.models import LicenceKind, Plant
 from pyracast.plants.plan_source import PLAN_GATE_DEADLINE
@@ -60,6 +60,7 @@ from tests.support.outreach import (
     MAILBOX,
     NOON,
     Mailbox,
+    add_contact,
     firm_with_team,
     local,
     plan,
@@ -580,23 +581,50 @@ def test_an_acceptance_holds_the_plant_after_the_offer_would_have_ended(
         plan(operator, write_offer(operator, firm), later)
 
 
-@pytest.mark.parametrize(
-    ("on", "extended"), [(date(2026, 12, 29), None), (date(2026, 12, 30), date(2026, 12, 30))]
-)
-def test_an_acceptance_after_the_last_day_extends_the_offer_to_its_day(
-    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch, on: date, extended: date | None
+@pytest.mark.parametrize(("on", "late"), [(date(2026, 12, 29), False), (date(2026, 12, 30), True)])
+def test_an_acceptance_after_the_last_day_counts_and_says_so(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch, on: date, late: bool
 ) -> None:
     offer = sent_offer(operator, firm, valid_until=date(2026, 12, 29))
     at(monkeypatch, local("2026-12-30 11:00"))
     answer(operator, offer.mail, OfferAnswer.ACCEPTED, on)
     offer.refresh_from_db()
-    assert (offer.state, offer.accepted_on, offer.extended_until) == ("accepted", on, extended)
-    assert offer.valid_until == date(2026, 12, 29)
-    late = (
+    assert (offer.state, offer.accepted_on) == ("accepted", on)
+    extension = (
         "Kabulünüz 29 Aralık 2026 gününden sonra ulaştı; "  # noqa: RUF001 -- Turkish copy.
         "teklifi 30 Aralık 2026 gününe kadar uzattık."  # noqa: RUF001 -- Turkish copy.
     )
-    assert (late in confirmation(offer)) == (extended is not None)
+    assert (extension in confirmation(offer)) == late
+
+
+@pytest.mark.parametrize(
+    ("promised", "typed", "right", "open_until"),
+    [
+        (None, date(2027, 3, 15), date(2027, 2, 3), "3 Şubat 2027"),
+        (date(2027, 2, 10), date(2027, 2, 10), date(2027, 2, 3), "10 Şubat 2027"),
+        (date(2027, 2, 10), date(2027, 3, 15), date(2027, 2, 3), "10 Şubat 2027"),
+    ],
+)
+def test_a_mistyped_day_of_an_acceptance_leaves_with_its_correction(
+    operator: User,
+    firm: Firm,
+    monkeypatch: pytest.MonkeyPatch,
+    promised: date | None,
+    typed: date,
+    right: date,
+    open_until: str,
+) -> None:
+    offer = sent_offer(operator, firm)
+    if promised:
+        answer(operator, offer.mail, OfferAnswer.TALKING, open_until=promised)
+    at(monkeypatch, local("2027-03-20 11:00"))
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, typed)
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, right)
+    offer.refresh_from_db()
+    assert f"teklifi {open_until} gününe kadar uzattık." in confirmation(offer)  # noqa: RUF001 -- Turkish copy.
+    answer(operator, offer.mail, OfferAnswer.NONE)
+    offer.refresh_from_db()
+    assert offer.extended_until == promised
 
 
 def test_an_acceptance_after_the_period_needs_a_new_offer(
@@ -685,6 +713,19 @@ def test_the_last_day_moves_forward_and_not_past_the_period(
             answer(operator, offer.mail, OfferAnswer.TALKING, open_until=until)
     offer.refresh_from_db()
     assert offer.last_day == (until if refusal is None else date(2026, 12, 29))
+
+
+def test_a_mistyped_promise_is_corrected_down_to_the_day_on_the_paper(
+    operator: User, firm: Firm
+) -> None:
+    offer = sent_offer(operator, firm, valid_until=date(2026, 12, 29))
+    for until in (date(2027, 12, 10), date(2027, 1, 10), date(2026, 12, 29)):
+        answer(operator, offer.mail, OfferAnswer.TALKING, open_until=until)
+        offer.refresh_from_db()
+        assert offer.last_day == until
+    assert offer.extended_until is None
+    with pytest.raises(DomainError, match=r"Choose 29 December 2026 or a later day\."):
+        answer(operator, offer.mail, OfferAnswer.TALKING, open_until=date(2026, 12, 28))
 
 
 def test_talking_about_an_ended_offer_promises_no_day(
@@ -813,6 +854,56 @@ def test_an_offer_replaces_only_what_the_firm_read_for_the_same_days(
     offer = sent_offer(operator, firm)
     answer(operator, offer.mail, result)
     assert "yerini alır" not in paper_of(write_offer(operator, firm, **changes))  # noqa: RUF001 -- Turkish copy.
+
+
+def test_the_owner_does_not_read_of_the_offer_to_an_adviser(operator: User, firm: Firm) -> None:
+    adviser = sent_offer(operator, typed_firm(operator, "Örnek Danışmanlık"))  # noqa: RUF001 -- Turkish copy.
+    answer(operator, adviser.mail, OfferAnswer.DECLINED)
+    assert "yerini alır" not in paper_of(write_offer(operator, firm))  # noqa: RUF001 -- Turkish copy.
+    assert planned_offer(operator, firm, NOON).replaces is None
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize(
+    ("legal_name", "named"),
+    [("ÖRNEK ENERJİ ÜRETİM A.Ş.", True), ("Örnek Danışmanlık A.Ş.", False)],  # noqa: RUF001 -- Turkish copy.
+    ids=["same-company", "its-adviser"],
+)
+def test_an_offer_to_a_colleague_is_replaced_under_the_same_legal_name(
+    operator: User, firm: Firm, known: bool, legal_name: str, named: bool
+) -> None:
+    to = firm if known else typed_firm(operator)
+    earlier = sent_offer(operator, to, legal_name=legal_name)
+    answer(operator, earlier.mail, OfferAnswer.DECLINED)
+    OutreachMail.objects.filter(pk=earlier.mail_id).update(address="can@firma.example")
+    assert planned_offer(operator, to, NOON).replaces == (earlier if named else None)
+
+
+def test_a_person_reads_which_offer_is_replaced_after_the_firm_registers(
+    operator: User, firm: Firm
+) -> None:
+    before = Firm("Örnek")
+    add_contact(operator, before, team(firm)[0].address)
+    earlier = sent_offer(operator, before)
+    answer(operator, earlier.mail, OfferAnswer.DECLINED)
+    assert planned_offer(operator, firm, NOON).replaces == earlier
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_an_offer_that_may_not_have_left_is_named_only_after_an_answer(
+    operator: User, firm: Firm, mailbox: type[Mailbox], answered: bool
+) -> None:
+    earlier = planned_offer(operator, firm, NOON)
+
+    def lose_the_answer() -> None:
+        raise ConnectionResetError
+
+    mailbox.on_send = lose_the_answer
+    queue.send_outreach_mail(earlier.mail_id, LEAVES)
+    if answered:
+        answer(operator, earlier.mail, OfferAnswer.NEW_TERMS)
+    named = "2026-13 sayılı teklifin yerini alır" in paper_of(write_offer(operator, firm))  # noqa: RUF001 -- Turkish copy.
+    assert named == answered
 
 
 @pytest.mark.parametrize("on", [date(2026, 12, 23), date(2026, 12, 25)])

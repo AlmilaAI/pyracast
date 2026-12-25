@@ -500,25 +500,25 @@ def test_site_creation_requires_regime_answers_and_accepts_optional_feeds_consum
     assert mismatched.status_code == 400
     assert "seller" in mismatched.json()["fields"]
 
-    licensed_with_surplus = client.post(
+    licensed_with_device = client.post(
         base,
         {
             **payload,
             "licence_choice": "licensed",
             "seller": "self",
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
         },
         content_type="application/json",
     )
-    assert licensed_with_surplus.status_code == 400
-    assert "surplus_to_grid" in licensed_with_surplus.json()["fields"]
+    assert licensed_with_device.status_code == 400
+    assert "zero_export_device" in licensed_with_device.json()["fields"]
 
     created = client.post(
         base,
         {
             **payload,
             "licence_choice": "unlicensed_own_site",
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
         },
         content_type="application/json",
     )

@@ -1225,7 +1225,7 @@ erDiagram
 - `methodissue_slot_day_uniq`: `UNIQUE INDEX ("plant_id", "slot_at", "target_date") WHERE "origin" IN ('live', 'retrospective')`
 - `methodissue_stages_chk`: `CHECK (("stages" IS NULL OR ("status" = 'issued' AND jsonb_typeof("stages") = 'object')))`
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'undeclared_array_direction', 'unsupported_export_limit', 'missing_inverter_capacity', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
-- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3', 'open-blend-v4', 'open-blend-v5', 'open-blend-v5-shared'))`
+- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3', 'open-blend-v4', 'open-blend-v5', 'open-blend-v5-shared', 'open-blend-v6'))`
 
 #### `plants_methodissuerefusal`
 
@@ -1521,7 +1521,7 @@ erDiagram
 #### `plants_publishedseries`
 
 - `publishedseries_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_publishedseries_update()`
-- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2', 'open-blend-v3', 'open-blend-v4', 'open-blend-v5', 'open-blend-v5-shared'))`
+- `publishedseries_series_chk`: `CHECK ("series" IN ('solcast', 'open-blend-v2', 'open-blend-v3', 'open-blend-v4', 'open-blend-v5', 'open-blend-v5-shared', 'open-blend-v6'))`
 
 #### `plants_withdrawalissueimpact`
 
@@ -2154,7 +2154,7 @@ erDiagram
 
 #### `outreach_offer`
 
-- `offer_accepted_chk`: `CHECK ((("accepted_on" IS NOT NULL AND "state" = 'accepted' AND "accepted_on" >= ("issued_on") AND "accepted_on" <= (COALESCE("extended_until", "valid_until")) AND NOT ("accepted_by" = '') AND NOT ("accepted_role" = '') AND NOT ("acceptance" = '')) OR (NOT ("state" = 'accepted') AND "acceptance" = '' AND "accepted_on" IS NULL)))`
+- `offer_accepted_chk`: `CHECK ((("accepted_on" IS NOT NULL AND "state" = 'accepted' AND "accepted_on" >= ("issued_on") AND "accepted_on" <= ("ends_on") AND NOT ("accepted_by" = '') AND NOT ("accepted_role" = '') AND NOT ("acceptance" = '')) OR (NOT ("state" = 'accepted') AND "acceptance" = '' AND "accepted_on" IS NULL)))`
 - `offer_confirmed_chk`: `CHECK (("confirmed_on" IS NULL OR ("confirmed_on" >= ("accepted_on") AND "state" = 'accepted')))`
 - `offer_dates_chk`: `CHECK (("ends_on" > ("starts_on") AND "valid_until" <= ("ends_on")))`
 - `offer_extended_chk`: `CHECK (("extended_until" IS NULL OR ("extended_until" > ("valid_until") AND "extended_until" <= ("ends_on"))))`

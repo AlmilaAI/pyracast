@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django import forms
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.functional import lazy
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
@@ -226,6 +227,13 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
     )
 
     EVIDENCE = ("accepted_by", "accepted_role", "accepted_on", "acceptance")
+
+    def __init__(self, *args: Any, promised: date | None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if promised is not None:
+            self.fields["open_until"].help_text = _(
+                "If you told the company %(day)s, do not write an earlier day."
+            ) % {"day": date_format(promised, "j F Y")}
 
     def clean(self) -> dict[str, Any] | None:
         data = super().clean()
