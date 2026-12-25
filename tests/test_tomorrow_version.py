@@ -54,6 +54,7 @@ from pyracast.weather_centres.runs import (
     cloud_run,
     ensemble_run,
     evening_run,
+    last_look,
     morning_run,
     weathernext_runs,
 )
@@ -495,6 +496,31 @@ def test_tomorrow_goes_out_at_the_first_check_with_what_is_there(
     assert set(_target(row)) == sources
     if evening_run in held:
         assert _target(row)["met_office"]["starts_at"] == "2026-12-09T18:00:00+00:00"
+
+
+def test_a_run_that_came_late_changes_no_later_day_and_is_there_for_its_own(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = TODAY - 3 * DAY
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    CentreRun.objects.filter(source=Source.MET_OFFICE, day=before).delete()
+    evening, *late = keep(
+        SITE, evening_run(before), *(morning_run(day) for day in (before, TOMORROW))
+    )
+    for run in late:
+        run.published_at = last_look(run.day) + 5 * MINUTE
+        run.save()
+
+    run_morning_schedule(plant, monkeypatch, start=WINDOW[-1])
+
+    row = _tomorrow(plant)
+    read = set(row.inputs["centre_runs"]["ids"])
+    assert evening.pk in read
+    assert not read & {run.pk for run in late}
+    assert _target(row)["met_office"]["starts_at"] == "2026-12-09T18:00:00+00:00"
+
+    past = read_source(Source.MET_OFFICE, SITE, before, before, known_at=row.issued_at)
+    assert past.runs == late[:1]
 
 
 @pytest.mark.parametrize("minute", [49, 51])

@@ -16,7 +16,7 @@ from pyracast.openmeteo.public_store.objects import (
 )
 
 from ..runs import Run
-from .content import Content, LateRunError, axis
+from .content import Content, axis
 
 # What the files are called, and the field inside.
 FIELDS = {
@@ -113,7 +113,7 @@ def _field(
     return box, version
 
 
-def read_met_office(objects: StoreObjects, run: Run, folder: str, by: datetime) -> Content:
+def read_met_office(objects: StoreObjects, run: Run, folder: str) -> Content:
     wanted = [(hour, *names) for names in FIELDS.values() for hour in HOURS]
 
     def read(item: tuple[int, str, str]) -> tuple[npt.NDArray[np.float32], str]:
@@ -121,10 +121,8 @@ def read_met_office(objects: StoreObjects, run: Run, folder: str, by: datetime) 
         return _field(objects, run, _path(run, folder, hour, name), hour, field)
 
     last = wanted.pop()
-    # The last file first: it comes last, and a run that came too late is not worth the others.
+    # The last file first: it comes last, so a run that is not whole yet costs one question.
     ending = read(last)
-    if objects.newest_change and objects.newest_change > by:
-        raise LateRunError(objects.newest_change)
     with ThreadPoolExecutor(STREAMS) as pool:
         parts = [*pool.map(read, wanted), ending]
     light = np.stack([box for box, _version in parts])

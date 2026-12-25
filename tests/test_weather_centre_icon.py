@@ -1,6 +1,6 @@
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from threading import Event
 from time import monotonic
 from types import SimpleNamespace
@@ -17,8 +17,8 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import reads
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reading import icon, roads
-from pyracast.weather_centres.reading.child import ReadRun, most_seconds, read_apart
-from pyracast.weather_centres.reading.content import Content, LateRunError
+from pyracast.weather_centres.reading.child import most_seconds, read_apart
+from pyracast.weather_centres.reading.content import Content
 from pyracast.weather_centres.runs import Road, Run, Source
 from pyracast.weather_centres.values import packed, unpacked
 from tests.support import weather_centres as recorded
@@ -46,10 +46,9 @@ def _read(
     run: Run = MORNING_RUN,
     points: Sequence[tuple[float, float]] = ICON_POINTS,
     *,
-    by: datetime = BY,
     seconds: float = 20,
 ) -> Content:
-    return roads.read_run(run, Road.DWD, points, by=by, seconds=seconds)[0]
+    return roads.read_run(run, Road.DWD, points, seconds=seconds)[0]
 
 
 def _failure() -> str:
@@ -96,11 +95,8 @@ def test_hours_with_sun_equal_the_finished_run_of_the_hosted_service(
 def test_process_of_its_own_gives_the_same_values(stores: CentreStores) -> None:
     expected = _read()
 
-    answer = read_apart(
-        MORNING_RUN, Road.DWD, ICON_POINTS, by=BY, seconds=most_seconds(Source.ICON), wait=False
-    )
+    answer = read_apart(MORNING_RUN, Road.DWD, ICON_POINTS, seconds=most_seconds(Source.ICON))
 
-    assert isinstance(answer, ReadRun)
     held = unpacked(answer.content, answer.layout["shape"], answer.layout["per_unit"])
     assert held.tolist() == np.round(expected.values, 1).tolist()
     assert answer.layout["stamps"] == expected.layout["stamps"]
@@ -111,8 +107,6 @@ def test_run_is_published_with_its_newest_file(stores: CentreStores) -> None:
     stores.publish(published)
 
     assert _read().published_at == published
-    with pytest.raises(LateRunError):
-        _read(by=published - timedelta(minutes=1))
 
 
 def test_run_that_is_not_there_costs_one_request(stores: CentreStores) -> None:

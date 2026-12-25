@@ -31,35 +31,24 @@ class ReadRun:
     content: bytes
 
 
-@dataclass(frozen=True, slots=True)
-class LateRun:
-    """The run came to the source after the last look it was meant for."""
-
-    published_at: datetime
-
-
 def read_apart(
     run: Run,
     road: Road,
     points: Sequence[tuple[float, float]],
     *,
-    by: datetime,
     seconds: float,
     wait: bool = False,
-) -> ReadRun | LateRun:
+) -> ReadRun:
     """The run over one road, read at low priority by a process that ends with its time."""
     seconds = min(seconds, most_seconds(run.source))
     order = {
         "job": run.job,
         "road": road.value,
         "points": points,
-        "by": by.isoformat(),
         "seconds": seconds - _LOADING_SECONDS,
         "wait": wait,
     }
     answer: dict[str, Any] = answer_apart(PROGRAM, order, seconds)
-    if "late" in answer:
-        return LateRun(datetime.fromisoformat(answer["late"]))
     return ReadRun(
         datetime.fromisoformat(answer["published_at"]),
         datetime.fromisoformat(answer["first_seen_at"]),

@@ -9,7 +9,6 @@ from pyracast.openmeteo.client import OpenMeteoError
 
 from ..runs import Road, Run
 from ..values import packed
-from .content import LateRunError
 from .roads import read_run
 
 PAUSE_SECONDS = 3
@@ -21,8 +20,6 @@ def answered(order: dict[str, Any]) -> dict[str, object]:
     while True:
         try:
             return _read(order, until - monotonic())
-        except LateRunError as late:
-            return {"late": late.published_at.isoformat()}
         except OpenMeteoError as error:
             if not order["wait"] or until - monotonic() <= PAUSE_SECONDS:
                 return {"failure": error.code}
@@ -35,7 +32,6 @@ def _read(order: dict[str, Any], seconds: float) -> dict[str, object]:
         Run.of_job(order["job"]),
         Road(order["road"]),
         [(latitude, longitude) for latitude, longitude in order["points"]],
-        by=datetime.fromisoformat(order["by"]),
         seconds=seconds,
     )
     return {

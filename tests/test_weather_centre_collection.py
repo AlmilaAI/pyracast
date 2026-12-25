@@ -19,12 +19,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, reads
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reading import content
-from pyracast.weather_centres.reading.child import (
-    MOST_ICON_SECONDS,
-    MOST_SECONDS,
-    LateRun,
-    ReadRun,
-)
+from pyracast.weather_centres.reading.child import MOST_ICON_SECONDS, MOST_SECONDS, ReadRun
 from pyracast.weather_centres.runs import (
     Road,
     Run,
@@ -49,6 +44,7 @@ DAY = date(2026, 12, 25)
 MORNING = datetime(2026, 12, 24, 5, 46, tzinfo=UTC)
 EVENING = datetime(2026, 12, 23, 21, 0, tzinfo=UTC)
 NIGHT = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
+MINUTE = timedelta(minutes=1)
 LAYOUT = {"shape": [1, 1, 2], "per_unit": 16}
 
 
@@ -70,9 +66,11 @@ def at(monkeypatch: pytest.MonkeyPatch) -> Callable[[datetime], None]:
     return lambda moment: monkeypatch.setattr(timezone, "now", lambda: moment)
 
 
-def answer(run: Run, light: Sequence[float] = (100, 200)) -> ReadRun:
+def answer(
+    run: Run, light: Sequence[float] = (100, 200), *, before_look: timedelta = 5 * MINUTE
+) -> ReadRun:
     return ReadRun(
-        published_at=last_look(run.day) - timedelta(minutes=5),
+        published_at=last_look(run.day) - before_look,
         first_seen_at=last_look(run.day) - timedelta(minutes=4),
         downloaded_bytes=7_000_000,
         layout=LAYOUT,
@@ -80,7 +78,7 @@ def answer(run: Run, light: Sequence[float] = (100, 200)) -> ReadRun:
     )
 
 
-type Said = ReadRun | LateRun | str
+type Said = ReadRun | str
 
 
 class Roads:
@@ -97,11 +95,9 @@ class Roads:
         road: Road,
         points: list[tuple[float, float]],
         *,
-        by: datetime,
         seconds: float,
         wait: bool,
-    ) -> ReadRun | LateRun:
-        assert by == last_look(run.day)
+    ) -> ReadRun:
         self.asked.append((road, round(seconds), wait))
         self.points = points
         said = self.said[road]
@@ -120,8 +116,8 @@ def roads(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Roads]:
     return say
 
 
-def keep(run: Run, *, gap: str = "") -> None:
-    row = collection._row(run, Road.AWS, answer(run))
+def keep(run: Run, *, gap: str = "", before_look: timedelta = 5 * MINUTE) -> None:
+    row = collection._row(run, Road.AWS, answer(run, before_look=before_look))
     if gap:
         row = CentreRun(source=run.source, starts_at=run.starts_at, day=run.day, gap=gap)
     row.read_at = timezone.now()
@@ -154,17 +150,19 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
 
 
 @pytest.mark.usefixtures("feed")
-def test_evening_run_is_history_only_where_the_morning_run_is_not_kept() -> None:
-    late, kept, refused = (DAY - timedelta(days=back) for back in (1, 2, 3))
-    keep(morning_run(late), gap="late")
-    keep(morning_run(kept))
+def test_evening_run_is_history_only_where_the_morning_run_did_not_come_in_time() -> None:
+    late, missing, kept = (DAY - timedelta(days=back) for back in (1, 2, 3))
+    keep(morning_run(late), before_look=-MINUTE)
+    keep(morning_run(missing), gap="missing")
+    keep(morning_run(kept), before_look=timedelta(0))
 
     found = runs_from(NIGHT)
 
-    assert evening_run(late) in found
-    assert morning_run(late) not in found
-    assert evening_run(kept) not in found
-    assert found.index(morning_run(refused)) < found.index(evening_run(refused))
+    assert [run.day for run in found if run in map(evening_run, (late, missing, kept))] == [
+        late,
+        missing,
+    ]
+    assert not {morning_run(day) for day in (late, missing, kept)} & set(found)
 
 
 @pytest.mark.usefixtures("feed")
@@ -396,10 +394,6 @@ def test_second_road_serves_what_the_first_refuses(
         ("invalid_provider_schema", NOT_READY, 0, None),
         ("invalid_provider_schema", "invalid_provider_schema", 3, "unreadable"),
         ("provider_request_failed", NOT_READY, 3, None),
-        ("late", "late", 0, "late"),
-        ("late", NOT_READY, 0, None),
-        ("late", NOT_READY, 3, "late"),
-        ("late", "provider_request_failed", 3, None),
     ],
 )
 def test_gap_is_kept_only_when_no_road_will_have_the_run(
@@ -410,17 +404,29 @@ def test_gap_is_kept_only_when_no_road_will_have_the_run(
     days: int,
     gap: str | None,
 ) -> None:
-    run = morning_run(DAY)
-    published = last_look(DAY) + timedelta(minutes=10)
-    late = LateRun(published)
     at(MORNING.replace(hour=7) + timedelta(days=days))
-    roads(aws=late if aws == "late" else aws, azure=late if azure == "late" else azure)
+    roads(aws=aws, azure=azure)
+
+    deliver(morning_run(DAY))
+
+    assert [row.gap for row in CentreRun.objects.all()] == ([] if gap is None else [gap])
+
+
+@pytest.mark.parametrize("days", [0, 200])
+def test_run_that_came_after_the_last_look_is_kept_with_its_true_time(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], days: int
+) -> None:
+    run = morning_run(DAY)
+    late = answer(run, before_look=-5 * MINUTE)
+    at(MORNING.replace(hour=7) + timedelta(days=days))
+    asked = roads(aws=late)
 
     deliver(run)
 
-    assert [row.gap for row in CentreRun.objects.all()] == ([] if gap is None else [gap])
-    if gap == "late":
-        assert CentreRun.objects.get().published_at == published
+    row = CentreRun.objects.get()
+    assert (row.gap, row.day, row.content) == ("", DAY, late.content)
+    assert row.published_at == last_look(DAY) + 5 * MINUTE
+    assert [road for road, *_ in asked.asked] == [Road.AWS]
 
 
 @pytest.mark.parametrize(("minute", "seconds"), [(46, 160), (48, 120)])
@@ -602,7 +608,7 @@ def test_newest_run_of_each_day_is_read_and_gaps_are_left_out() -> None:
     before = DAY - timedelta(days=1)
     for run in (evening_run(DAY), morning_run(DAY), evening_run(before)):
         keep(run)
-    keep(morning_run(before), gap="late")
+    keep(morning_run(before), gap="missing")
 
     came = CentreRun.objects.get(starts_at=morning_run(DAY).starts_at).published_at
     assert came is not None
@@ -621,13 +627,32 @@ def test_newest_run_of_each_day_is_read_and_gaps_are_left_out() -> None:
     assert starts(came - timedelta(seconds=1))[DAY] == evening_run(DAY).starts_at
 
 
+def test_late_run_is_read_for_its_own_day_and_not_as_the_history_of_a_later_one() -> None:
+    before = DAY - timedelta(days=1)
+    for day in (before, DAY):
+        keep(evening_run(day))
+        keep(morning_run(day), before_look=-5 * MINUTE)
+
+    def starts(last: date, known_at: datetime) -> list[datetime]:
+        return [
+            run.starts_at
+            for run in reads.runs_by_day(Source.MET_OFFICE, before, last, known_at).values()
+        ]
+
+    came = last_look(DAY) + 5 * MINUTE
+    history = evening_run(before).starts_at
+    assert starts(DAY, last_look(DAY)) == [history, evening_run(DAY).starts_at]
+    assert starts(DAY, came) == [history, morning_run(DAY).starts_at]
+    assert starts(before, came) == [morning_run(before).starts_at]
+
+
 @pytest.mark.parametrize(
     "fields",
     [
         {"source": 9},
-        {"gap": "unknown"},
+        {"gap": "late", "content": None, "sha256": "", "road": ""},
+        {"gap": "missing"},
         {"road": "post"},
-        {"gap": "late"},
         {"road": ""},
         {"content": None},
         {"sha256": "short"},
@@ -645,7 +670,7 @@ def test_settings_tell_the_state_of_each_source() -> None:
     before, gone = DAY - timedelta(days=1), DAY - timedelta(days=2)
     keep(morning_run(DAY))
     keep(evening_run(before))
-    keep(morning_run(before), gap="late")
+    keep(morning_run(before), before_look=-MINUTE)
     for run in (ensemble_run(before), ensemble_run(DAY)):
         keep(run, gap="missing")
     for run in (morning_run(gone), evening_run(gone)):
@@ -655,12 +680,13 @@ def test_settings_tell_the_state_of_each_source() -> None:
 
     text = " ".join(page.content.decode().split())
     for source, state in (
-        ("ECMWF ensemble", "No run yet · days held: 0 · missing: 2"),
+        ("ECMWF ensemble", "No run yet · days held: 0 · late: 0 · missing: 2"),
         (
             "Met Office global model",
-            "Last run 24 Dec 00:00 UTC · arrived 24 Dec 05:45 UTC · days held: 2 · missing: 1",
+            "Last run 24 Dec 00:00 UTC · arrived 24 Dec 05:45 UTC"
+            " · days held: 2 · late: 1 · missing: 1",
         ),
-        ("ECMWF cloud layers", "No run yet · days held: 0 · missing: 0"),
-        ("Google WeatherNext 3 mean", "No run yet · days held: 0 · missing: 0"),
+        ("ECMWF cloud layers", "No run yet · days held: 0 · late: 0 · missing: 0"),
+        ("Google WeatherNext 3 mean", "No run yet · days held: 0 · late: 0 · missing: 0"),
     ):
         assert f'<strong>{source}</strong> <p class="row-meta">{state}</p>' in text

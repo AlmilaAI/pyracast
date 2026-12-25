@@ -13,8 +13,9 @@ weather points, and the mean of Google's WeatherNext 3 at the weather points.
 - `CentreRun` holds one row a run: its road, times, size and digest, and the packed values with the meaning of
   their axes, or why there are none (`src/pyracast/weather_centres/models.py`). A first row is never replaced.
 - A run belongs to the day after its last look (`LAST_LOOK_UTC` in `src/pyracast/weather_centres/runs.py`). One
-  that came to the source later is a gap named late and keeps its arrival. Only an answer of every road
-  makes a gap; a road that cannot be reached is asked again, for an old run after all others had their turn.
+  that came later is kept with its time: its own day reads it from then on, while later days learn from the
+  run that morning had, as the corrections did. Only an answer of every road makes a gap; a road
+  that cannot be reached is asked again, for an old run after all others had their turn.
 - The job has no row and no lease: the run that is not kept yet is the work, so a lost message is sent again.
   `collect_centre_run` reads one run at a time, the day ahead first, then `HISTORY_DAYS` back, which is what a
   forecast looks back for similar hours. Nothing starts that could still run in the update window. The one
@@ -43,6 +44,6 @@ weather points, and the mean of Google's WeatherNext 3 at the weather points.
   of a stored row collects nothing. So never take the German ICON run back by reverting its code: take
   `Road.DWD` out of `ROADS` (`src/pyracast/openmeteo/access.py`).
 - A failure leaves a warning in the log. The ensemble, the Met Office or WeatherNext, once it brought a run,
-  raises `weather_centre_silent` when none is kept for the last three days; for the ICON run the other roads
-  stand in. Console Settings, under Weather history, names the last run of each source, its arrival, and the
-  days held and missing.
+  raises `weather_centre_silent` when none came in time for the last three days; for the ICON run the other
+  roads stand in. Console Settings, under Weather history, names the last run of each source, its arrival, and
+  the days held, late and missing.
