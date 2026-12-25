@@ -108,6 +108,8 @@ def issue(
     cutoff_at: datetime | None = None,
     reference: datetime | None = None,
     stages: dict[str, object] | None = None,
+    version: str = METHOD.value,
+    diagnostics: dict[str, object] | None = None,
 ) -> MethodIssue:
     start, end = local_day_bounds(day, "Europe/Istanbul")
     rises, sets = daylight_hours
@@ -142,11 +144,11 @@ def issue(
             "sunrise": None if continuous_daylight or polar_night else window["start"],
             "sunset": None if continuous_daylight or polar_night else window["end"],
         },
-        "provenance": {"series": METHOD.value},
+        "provenance": {"series": version},
         "limit_mw": 100.0,
         "factor": 1.0,
         "configuration": {},
-        "model_version": METHOD.value,
+        "model_version": version,
         "quality_flags": [],
     }
     return MethodIssue.objects.create(
@@ -159,7 +161,7 @@ def issue(
         reference_at=slot if reference is None else reference,
         issued_at=slot + delay,
         cutoff_at=cutoff_at if cutoff_at is not None else start + 16 * HOUR,
-        version=METHOD,
+        version=version,
         mode=mode,
         status=status,
         origin=origin,
@@ -176,6 +178,7 @@ def issue(
             "weather_ids": [],
             "meter_snapshot_ids": [],
         },
+        diagnostics=diagnostics or {},
         **({"stages": stages} if stages is not None else {}),
     )
 
