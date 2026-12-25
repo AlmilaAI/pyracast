@@ -103,7 +103,7 @@ test("the solar figures stay the same on 1 January 2027, as the guide says", () 
 });
 
 test("a day outside the rules has no calculation", () => {
-    for (const day of ["2026-10-31", "2028-01-01", ""])
+    for (const day of ["2026-10-31", "2028-01-01", "20270-01-01", ""])
         expect(kupstRules("licensed", false, day), day).toBeUndefined();
     expect(kupstRules("licensed", false, "2026-11-01")).toBeDefined();
     expect(kupstRules("licensed", false, "2027-12-31")).toBeDefined();
@@ -195,6 +195,18 @@ test("an hour is read in the ways a Turkish spreadsheet writes numbers", () => {
             dayAheadPrice: "dotUnclear",
         },
     });
+});
+
+test("a number too large to calculate with is refused", () => {
+    const large = "9".repeat(309);
+    expect(readHour(typed(["1", "1", large, `-${large}`]), "licensed")).toEqual(
+        {
+            problems: {
+                dayAheadPrice: "notANumber",
+                systemMarginalPrice: "notANumber",
+            },
+        },
+    );
 });
 
 test("only a plant whose consumption is netted may have a negative hour", () => {

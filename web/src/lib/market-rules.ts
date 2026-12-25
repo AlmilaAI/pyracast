@@ -220,7 +220,11 @@ export const marketRules: Record<
     readonly [MarketRule, ...MarketRule[]]
 > = registered;
 
+// Days are compared as text, and a date field also accepts the year 20270.
+const isDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day);
+
 export function ruleOn(id: MarketRuleId, day: string): MarketRule | undefined {
+    if (!isDay(day)) return undefined;
     return marketRules[id].find(
         ({ validFrom, validUntil }) =>
             validFrom <= day && (!validUntil || day <= validUntil),

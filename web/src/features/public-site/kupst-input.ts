@@ -33,7 +33,11 @@ function readNumber(text: string): Read<number> {
     const grouped = groupedByDots.test(typed) || wholeGroupedByDots.test(typed);
     if (!grouped && !plain.test(typed)) return { problem: "notANumber" };
     const digits = grouped ? typed.replaceAll(".", "") : typed;
-    return { value: Number(digits.replace(",", ".").replace("−", "-")) };
+    const value = Number(digits.replace(",", ".").replace("−", "-"));
+    // Larger values lose digits, and their product can overflow to infinity.
+    return Math.abs(value) <= Number.MAX_SAFE_INTEGER
+        ? { value }
+        : { problem: "notANumber" };
 }
 
 // Decision 14907, article 1(3): an unlicensed plant is measured by its production alone.
