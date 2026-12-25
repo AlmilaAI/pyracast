@@ -282,7 +282,9 @@ for (const [path, language, plant] of [
         const draft = new URL(first!);
         expect(draft.pathname).toBe("info@pyracast.app");
         expect(draft.searchParams.get("subject")).toMatch(/plant|santral/i);
-        expect(draft.searchParams.get("body")).toMatch(/licensed|lisans/i);
+        expect(draft.searchParams.get("body")).toMatch(
+            /^[^\r\n]+: \r\n[^\r\n]*(licensed|lisans)[^\r\n]*: \r\n$/i,
+        );
         await expect(
             page.locator('main a[href]:not([href^="mailto:"])'),
         ).toHaveCount(0);

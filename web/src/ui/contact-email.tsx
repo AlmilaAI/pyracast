@@ -4,7 +4,9 @@ import { contactEmail } from "@/lib/public-metadata";
 type Draft = { subject: string; body: string };
 
 function draftQuery({ subject, body }: Draft) {
-    return `?subject=${encodeURIComponent(subject)}&amp;body=${encodeURIComponent(body)}`;
+    // RFC 6068 separates the lines of a body by %0D%0A.
+    const lines = body.replaceAll("\n", "\r\n");
+    return `?subject=${encodeURIComponent(subject)}&amp;body=${encodeURIComponent(lines)}`;
 }
 
 // Cloudflare rewrites e-mail addresses in served HTML, which breaks hydration; it leaves alone what
