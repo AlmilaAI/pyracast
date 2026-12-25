@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
 
@@ -14,7 +14,6 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext, pgettext_lazy
 from django.views.decorators.http import require_http_methods, require_safe
 
-from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.method_forecasts import retrospective as selections
@@ -31,8 +30,10 @@ from pyracast.method_forecasts.retrospective_progress import (
     rounded_minutes,
     run_snapshot,
 )
+from pyracast.platform_admin.forecast_renewal import plant_panel
 from pyracast.platform_admin.forms import add_refusal, form_data
 from pyracast.platform_admin.plant_names import first_plant_name
+from pyracast.platform_admin.retrospective_labels import DAY_TAKES, duration_label, reason_label
 from pyracast.regions.models import Region
 
 if TYPE_CHECKING:
@@ -40,23 +41,6 @@ if TYPE_CHECKING:
 
 DATE_FORMAT = "j M Y"
 
-REASONS = {
-    "too_few_members": gettext_lazy("Too little weather data"),
-    "missing_hours": gettext_lazy("Some hours could not be calculated"),
-    "short_meter_history": gettext_lazy("Production history too short"),
-    "short_analog_history": gettext_lazy("Too few similar past days"),
-    "facts_incomplete": gettext_lazy("Plant details missing"),
-    "no_configuration": gettext_lazy("No technical details"),
-    "unsupported_mounting": gettext_lazy("Mounting type not supported"),
-    "undeclared_array_direction": gettext_lazy("Array direction not declared"),
-    "unsupported_export_limit": gettext_lazy("Export limit not supported"),
-    "missing_inverter_capacity": gettext_lazy("Inverter capacity not known"),
-    "unsupported_site_equipment": gettext_lazy("Storage or other generation on site not supported"),
-    "delivery_protected": gettext_lazy("Used by a forecast email"),
-    "superseded_inputs": gettext_lazy("Plant records changed"),
-    "invalid_evidence": gettext_lazy("Stored outage records invalid"),
-    "method_error": gettext_lazy("Calculation error"),
-}
 ROW_STATES = {
     "replaced": pgettext_lazy("calculation row", "Replaced"),
     "computed": gettext_lazy("Calculated"),
@@ -163,26 +147,6 @@ def initial_choices(
     return {"first_day": first, "last_day": last}
 
 
-def _duration(minutes: int) -> str:
-    hours, rest = divmod(minutes, 60)
-    if not hours:
-        return ngettext("%(count)s minute", "%(count)s minutes", rest) % {"count": rest}
-    hours_label = ngettext("%(count)s hour", "%(count)s hours", hours) % {"count": hours}
-    if not rest:
-        return hours_label
-    rest_label = ngettext("%(count)s minute", "%(count)s minutes", rest) % {"count": rest}
-    return _("%(hours)s %(minutes)s") % {"hours": hours_label, "minutes": rest_label}
-
-
-def _reason(code: str) -> str:
-    if code == "attempts_exhausted":
-        count = RETROSPECTIVE_UNIT.max_attempts
-        return ngettext("Failed after %(count)s try", "Failed after %(count)s tries", count) % {
-            "count": count
-        }
-    return str(REASONS[code])
-
-
 def _run_line(snapshot: RunSnapshot) -> str:
     if (item := snapshot.activity) is None:
         return str(WAITING_LINES.get(snapshot.state, ""))
@@ -253,9 +217,9 @@ def _progress_context(
         "snapshot": result,
         "run_heading": RUN_HEADINGS[result.state],
         "activity": _run_line(result),
-        "time_left": _duration(result.minutes_left) if result.minutes_left is not None else "",
+        "time_left": duration_label(result.minutes_left) if result.minutes_left is not None else "",
         "elapsed": (
-            _duration(
+            duration_label(
                 max(1, int((progress.finished_at - progress.created_at).total_seconds() // 60))
             )
             if progress.finished_at is not None and progress.work_total
@@ -268,7 +232,7 @@ def _progress_context(
         "failures": [
             {
                 "group": group,
-                "label": _reason(group.reason),
+                "label": reason_label(group.reason),
                 "more_url": _run_url(url, progress.id, reason=group.reason, page=list_page),
             }
             for group in result.failures
@@ -278,7 +242,7 @@ def _progress_context(
                 "day": row.target_date,
                 "time": row.time,
                 "status": ROW_STATES[row.state],
-                "reason": _reason(row.reason) if row.reason else "",
+                "reason": reason_label(row.reason) if row.reason else "",
             }
             for row in result.results
         ],
@@ -329,7 +293,7 @@ def _preview_context(form: RetrospectiveForm, selection: Selection) -> dict[str,
     parts = [count]
     if size.refused_before:
         parts.append(_("%(count)s failed before") % {"count": size.refused_before})
-    duration = _duration(rounded_minutes(timedelta(seconds=30 * size.to_calculate)))
+    duration = duration_label(rounded_minutes(DAY_TAKES * size.to_calculate))
     parts.append(_("about %(duration)s; live work can extend this.") % {"duration": duration})
     return {"size_state": "work", "size_line": " · ".join(parts)}
 
@@ -396,6 +360,7 @@ def retrospective(request: HttpRequest, region_id: int, *, site: PlatformAdminSi
         shown = result.progress.id if result is not None else None
         overview = selections.retrospective_page(region_id, now, shown=shown)
         form, preview = _page_form(request, overview)
+        renewal = plant_panel(region_id, overview.selection if overview is not None else None, now)
 
     open_id = overview.open_request_id if overview is not None else None
     status = 200
@@ -427,6 +392,9 @@ def retrospective(request: HttpRequest, region_id: int, *, site: PlatformAdminSi
             "region": region,
             "period": overview.period if overview is not None else None,
             "form": form,
+            "form_open": form is not None
+            and (form.is_bound or bool({"first_day", "last_day"} & request.GET.keys())),
+            "renewal": renewal,
             "whole_period_url": whole_url,
             "show_whole_period": show_whole,
             "max_units": selections.MAX_UNITS,

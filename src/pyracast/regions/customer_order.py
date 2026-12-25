@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import datetime
 from enum import IntEnum
 from typing import Any
 
@@ -52,6 +53,19 @@ def customer_regions() -> QuerySet[Region]:
     """Locations that somebody outside Pyracast sees or gets mail about."""
     return Region.objects.active().filter(
         Q(pk__in=mailed_regions().values("pk")) | Q(pk__in=visible_regions().values("pk"))
+    )
+
+
+def told_a_forecast(known_by: datetime) -> QuerySet[Region]:
+    """Locations that a forecast was emailed to; the email outlives the forecast it carried. One
+    that left without a confirmation counts too: it may have arrived."""
+    sent = "reminderschedule__notificationdelivery__"
+    return Region.objects.filter(
+        **{
+            f"{sent}status__in": ("sent", "uncertain"),
+            f"{sent}transmit_started_at__lte": known_by,
+            f"{sent}forecast_kind__in": ("current", "saved_complete"),
+        }
     )
 
 

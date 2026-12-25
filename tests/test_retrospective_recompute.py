@@ -36,6 +36,7 @@ from pyracast.method_forecasts.retrospective_runtime import (
     compute_retrospective,
     deliver_retrospective_unit,
 )
+from pyracast.notifications.issue_mail_status import forget_forecasts
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.api import OFFICIAL_PLAN_READ
@@ -61,6 +62,7 @@ from tests.support.method_issues import (
     enrol_capacity,
     enroll,
     fake_version,
+    issue_only_by,
     neutral_plant,
     recorded_access,
 )
@@ -102,6 +104,7 @@ def site(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     scenario = Morning(system, plant, facts, monkeypatch, now=NOW + STEP)
     monkeypatch.setattr(timezone, "now", lambda: scenario.now)
     recorded_access(monkeypatch, settings)
+    issue_only_by(monkeypatch, VERSION)
     scenario.transport()
     return scenario
 
@@ -454,15 +457,15 @@ def delivery(site: Morning, old: MethodIssue, field: str, *, legacy: bool = Fals
 
 
 @pytest.mark.parametrize("field", ["method_issue", "today_issue"])
-def test_email_references_protect_the_estimate(site: Morning, field: str) -> None:
+def test_a_sent_email_lets_the_estimate_go(site: Morning, field: str) -> None:
     old = stale(site)
-    before = stored(MethodIssue.objects.all())
     unit = queue(site).units.get()
     delivery(site, old, field, legacy=True)
-    deliver_retrospective_unit(unit.pk)
+    deliver_retrospective_unit(unit.pk, forget_mails=forget_forecasts)
     unit.refresh_from_db()
-    assert (unit.outcome, unit.reason) == ("not_computed", "delivery_protected")
-    assert stored(MethodIssue.objects.all()) == before
+    assert (unit.outcome, unit.reason) == ("replaced", "")
+    assert MethodIssue.objects.get().pk != old.pk
+    assert getattr(NotificationDelivery.objects.get(), field) is None
     reconcile(site.now)
     assert RetrospectiveRequest.objects.count() == 1
 
@@ -649,23 +652,14 @@ def test_two_scans_and_a_manual_start_share_one_open_request(site: Morning) -> N
     assert RetrospectiveUnit.objects.filter(status="pending").count() == 1
 
 
-def test_a_failed_live_morning_still_ends_manual_and_automatic_history(site: Morning) -> None:
+def test_a_failed_live_morning_leaves_its_day_to_the_calculation(site: Morning) -> None:
     morning_rows(site, refused=True)
-    estimate(site, FIRST_MORNING.date())
-    live = stored(MethodIssue.objects.filter(origin="live"))
     site.now = EDIT
-    next_day = FIRST_MORNING.date() + STEP
     selection = read_selection(site.plant, site.now)
     assert selection is not None
     assert selection.period is not None
-    assert selection.period.last == FIRST_MORNING.date()
-    with pytest.raises(DomainError):
-        selection_preview(selection, next_day, next_day)
-    with pytest.raises(DomainError):
-        manual(site, next_day)
-    reconcile(site.now)
-    assert not RetrospectiveUnit.objects.filter(target_date=next_day).exists()
-    assert stored(MethodIssue.objects.filter(origin="live")) == live
+    assert selection.period.last == (EDIT - STEP).date()
+    assert manual(site, FIRST_MORNING.date() + STEP).units.get().status == "pending"
 
 
 def test_first_morning_keeps_its_live_issue_and_refreshes_the_estimate(site: Morning) -> None:

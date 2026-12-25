@@ -122,9 +122,15 @@ def region_point(plant: Plant) -> tuple[float, float]:
     return Region.objects.values_list("latitude", "longitude").get(pk=plant.region_id)
 
 
+def present_version(monkeypatch: pytest.MonkeyPatch, version: str = VERSION) -> None:
+    """Live forecasts of this version hold their day; a past day is calculated by it."""
+    monkeypatch.setattr("pyracast.plants.present_version.PRESENT_VERSION", version)
+
+
 def neutral_plant(
     monkeypatch: pytest.MonkeyPatch, *, eic: str = "", label: str = ""
 ) -> tuple[System, Plant]:
+    present_version(monkeypatch)
     system, plant = make_plant(
         monkeypatch, eic=eic, label=label, mounting_type=MountingType.TRACKING
     )
@@ -246,6 +252,7 @@ def issue_only_by(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     from pyracast.method_forecasts.calculation import Calculation
 
     monkeypatch.setattr(issue, "SERVED", (Calculation(version),))
+    present_version(monkeypatch, version)
 
 
 def accept_any_record(monkeypatch: pytest.MonkeyPatch) -> None:

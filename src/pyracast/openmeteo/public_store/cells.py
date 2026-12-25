@@ -48,8 +48,8 @@ class RegularGrid:
         return self.rows, self.columns
 
     def cell(self, objects: StoreObjects, heights: str, site: Site) -> Cell:
-        row = _nearest(site.latitude - self.south, self.latitude_step)
-        column = _nearest(site.longitude - WEST, self.longitude_step) % self.columns
+        row = nearest(site.latitude - self.south, self.latitude_step)
+        column = nearest(site.longitude - WEST, self.longitude_step) % self.columns
         rows = np.arange(max(row - 1, 0), min(row + 2, self.rows))
         columns = np.arange(max(column - 1, 0), min(column + 2, self.columns))
         around = StoredArray(objects, heights, self.shape).read(
@@ -185,7 +185,7 @@ def _terrain_columns(degree: int) -> int:
     return next((columns for limit, columns in limits if distance < limit), 120)
 
 
-def _nearest(distance: np.float32, step: np.float32) -> int:
+def nearest(distance: np.float32, step: np.float32) -> int:
     return int(np.floor(float(distance / step) + 0.5))
 
 

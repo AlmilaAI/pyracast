@@ -86,6 +86,7 @@ const TEXTS = {
             `${active} of ${count} inverter ${count === 1 ? "station" : "stations"} in service`,
         since: (detail, date) => `${detail} since ${date}`,
         forecastData: (time) => `Forecast data: ${time}`,
+        calculatedAfterwards: "Calculated afterwards",
         latestUsableProduction: (day) => `Latest usable production: ${day}`,
         latestUsableProductionStale:
             "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
@@ -224,6 +225,7 @@ const TEXTS = {
             `${count} inverter istasyonundan ${active} tanesi devrede`,
         since: (detail, date) => `${date} tarihinden beri ${detail}`,
         forecastData: (time) => `Tahmin verisi: ${time}`,
+        calculatedAfterwards: "Sonradan hesaplandı",
         latestUsableProduction: (day) => `Son kullanılabilir üretim: ${day}`,
         latestUsableProductionStale:
             "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
@@ -971,6 +973,7 @@ const FORECAST_DAY = {
         }),
     updated_at: (value) =>
         value === undefined || value === null || isInstant(value),
+    calculated_afterwards: (value) => value === undefined || isFlag(value),
     total_mwh: isFigure,
     partial: isFlag,
     affected: orNull((affected) =>
@@ -1546,7 +1549,10 @@ function forecastDay(text, plant, day, format, language) {
         language,
         plant.displayUnits,
     ).join(" · ");
-    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${updatedLine ? `<p>${escape(updatedLine)}</p>` : ""}${basis ? `<p>${escape(basis)}</p>` : ""}</div>
+    const made = day.calculated_afterwards
+        ? text.calculatedAfterwards
+        : text.forecastData(time);
+    const provenance = `<div class="meta"><p>${escape(made)}</p>${updatedLine ? `<p>${escape(updatedLine)}</p>` : ""}${basis ? `<p>${escape(basis)}</p>` : ""}</div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
     const scenario = affected

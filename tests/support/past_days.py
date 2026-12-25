@@ -1,7 +1,7 @@
 """A plant with three qualifying past days, and what a person corrects in its records."""
 
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -16,6 +16,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import day_ahead_slot
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import (
@@ -29,6 +30,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ProductionChange, change_production
+from pyracast.regions.models import Region
 from tests.support.method_issues import (
     capacity_of,
     count_stations,
@@ -205,4 +207,40 @@ def inverters_at_the_export_limit(site: Morning) -> None:
         site.system.admin,
         site.now,
         tuple(replace(row, inverter_capacity_mw=row.export_limit_mw) for row in rows),
+    )
+
+
+def sent_mail(
+    region: Region,
+    since: datetime,
+    day: date,
+    *,
+    today: MethodIssue | None = None,
+    tomorrow: MethodIssue | None = None,
+    status: str = "sent",
+) -> NotificationDelivery:
+    schedule, _ = ReminderSchedule.objects.get_or_create(
+        region=region, defaults={"effective_from": since}
+    )
+    at = datetime.combine(day, time(6), UTC)
+    return NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=at,
+        available_at=at,
+        region_revision=region.revision,
+        preparation_deadline=at + HOUR,
+        status=status,
+        sent_at=at if status == "sent" else None,
+        transmit_started_at=at,
+        prepared_at=at,
+        forecast_kind="current",
+        forecast_complete=True,
+        today_issue=today,
+        today_overlay_revision_ids=None if today is None else [],
+        today_served_minutes=None if today is None else 60,
+        today_update_status="" if today is None else "failed",
+        method_issue=tomorrow,
+        tomorrow_overlay_revision_ids=None if tomorrow is None else [],
+        tomorrow_served_minutes=None if tomorrow is None else 60,
+        tomorrow_update_status="" if tomorrow is None else "failed",
     )
