@@ -236,6 +236,19 @@ def test_a_damaged_run_of_the_evening_does_not_keep_that_of_dawn_out(
     assert "centre_run_not_compared" in pyracast_logs.text
 
 
+def test_numbers_of_the_evening_are_known_though_its_own_were_damaged(
+    service: WeatherNextService,
+) -> None:
+    service.notes = [note_of(EVENING_RUN)]
+    deliver(EVENING_RUN)
+    CentreRun.objects.update(content=b"damaged")
+    service.notes = [note_of(DAWN_RUN)]
+
+    deliver(DAWN_RUN)
+
+    assert [row.starts_at for row in CentreRun.objects.all()] == [EVENING_RUN.starts_at]
+
+
 def test_after_the_last_look_a_run_is_a_gap_and_nothing_is_asked(
     service: WeatherNextService,
     at: Callable[[datetime], None],

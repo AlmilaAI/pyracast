@@ -100,7 +100,10 @@ def light_at(run: CentreRun, latitude: float, longitude: float, *, ring: int = 0
 
 
 def same_at_every_shared_point(one: CentreRun, other: CentreRun) -> bool:
-    """Of two runs that are kept by weather point; no if they share none."""
+    """Of two runs that are kept by weather point; no if they share none. The digest also knows
+    the numbers of one whose content is damaged."""
+    if (one.sha256, one.layout["points"]) == (other.sha256, other.layout["points"]):
+        return True
     said, held = (
         dict(zip(map(tuple, run.layout["points"]), _values(run), strict=True))
         for run in (one, other)
