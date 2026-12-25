@@ -31,6 +31,7 @@ from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.step_request import ask_for_first_steps
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import Plant, PlantRegimeEvidence
+from pyracast.regions.delivery import next_midnight
 from pyracast.regions.models import RegionStatus
 from pyracast.regions.zones import ISTANBUL_ZONE
 from tests.support.admin_setup import form_fields
@@ -387,7 +388,12 @@ def internal(company: Company, _plant: Plant) -> None:
     Tenant.objects.filter(pk=company.tenant.pk).update(is_internal=True)
 
 
-@pytest.mark.parametrize("change", [only_ours, internal])
+def forecasts_end_tonight(_company: Company, plant: Plant) -> None:
+    plant.region.delivery_ends_at = next_midnight(plant.region, timezone.now())
+    plant.region.save(update_fields=["delivery_ends_at"])
+
+
+@pytest.mark.parametrize("change", [only_ours, internal, forecasts_end_tonight])
 def test_a_plant_that_no_longer_mails_a_customer_is_not_asked_about(
     company: Company, change: Callable[[Company, Plant], None]
 ) -> None:

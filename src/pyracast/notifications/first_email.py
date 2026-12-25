@@ -11,6 +11,7 @@ from django.db.models import Exists, OuterRef, QuerySet
 
 from pyracast.accounts.event_mail import reachable_administrators
 from pyracast.accounts.models import OutboundMail, OutboundMailError, OutboundMailStatus
+from pyracast.method_forecasts.issued_days import day_without_figures
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastReasonActor,
@@ -25,9 +26,9 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.reminder_slot import holds_first_email
 from pyracast.outreach.departure import local
 from pyracast.outreach.people import own_address, regions_mailing_their_firm
-from pyracast.plants.issue_choice import current_forward_days
 from pyracast.plants.method_outlook import SETTLED_RECORD_DAYS, provisional_record_days
 from pyracast.plants.models import Plant
+from pyracast.regions.delivery import delivery_is_on, next_midnight
 
 LONGER_FILE = ForecastReason(
     ForecastWaitCode.GATHERING_HISTORY,
@@ -99,12 +100,12 @@ def count_step_mail(schedule: ReminderSchedule, day: date) -> None:
 
 
 def first_email_wait(plant: Plant, now: datetime) -> FirstEmailWait | None:
-    """`None` once nothing but the send time holds the email."""
+    """`None` once nothing but the send time holds the email, and where none may follow today."""
+    if not delivery_is_on(plant.region, next_midnight(plant.region, now)):
+        return None
     today = now.astimezone(ZoneInfo(plant.region.timezone)).date()
     tomorrow = today + timedelta(days=1)
-    chosen = current_forward_days(plant.pk, tomorrow, tomorrow, known_by=now, slot_until=now).get(
-        tomorrow
-    )
+    chosen = day_without_figures(plant.pk, tomorrow, now)
     if not holds_first_email(chosen, plant.pk, now):
         return None
     state = plant_readiness(plant, now=now, target_date=tomorrow)
