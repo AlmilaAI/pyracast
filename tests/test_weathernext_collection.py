@@ -220,6 +220,22 @@ def test_numbers_of_the_evening_are_known_by_the_points_that_both_runs_hold(
     assert CentreRun.objects.get(starts_at=DAWN_RUN.starts_at).gap == ""
 
 
+@pytest.mark.parametrize("damage", [{"content": b"damaged"}, {"layout": {"points": None}}])
+def test_a_damaged_run_of_the_evening_does_not_keep_that_of_dawn_out(
+    service: WeatherNextService, damage: dict[str, Any], pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    service.notes = [note_of(EVENING_RUN)]
+    deliver(EVENING_RUN)
+    CentreRun.objects.update(**damage)
+    service.notes = [note_of(DAWN_RUN)]
+    service.light = {"39.05": OTHER_LIGHT}
+
+    deliver(DAWN_RUN)
+
+    assert values(CentreRun.objects.get(starts_at=DAWN_RUN.starts_at)) == [list(OTHER_LIGHT)]
+    assert "centre_run_not_compared" in pyracast_logs.text
+
+
 def test_after_the_last_look_a_run_is_a_gap_and_nothing_is_asked(
     service: WeatherNextService, at: Callable[[datetime], None]
 ) -> None:

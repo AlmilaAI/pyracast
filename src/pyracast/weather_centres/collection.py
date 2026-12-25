@@ -20,6 +20,7 @@ from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.openmeteo.access import Access, Mode, configured_access
 from pyracast.openmeteo.client import ExchangeMeter, OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import update_windows
 
 from .models import CentreRun, Gap
@@ -292,7 +293,7 @@ def _read_weathernext(
         # A server that lags behind the note still answers with the run before, also when a point
         # has come or fallen out since.
         kept = CentreRun.objects.filter(source=run.source, day=run.day, gap="")
-        if any(same_at_every_shared_point(row, before) for before in kept):
+        if any(_repeats(row, before) for before in kept):
             raise OpenMeteoError(NOT_READY, retryable=True)
     except RunReplacedError:
         return _gap(run, Gap.MISSING)
@@ -300,6 +301,16 @@ def _read_weathernext(
         _log_not_read(run, Road.PAID, error.code)
         return None
     return row
+
+
+def _repeats(row: CentreRun, before: CentreRun) -> bool:
+    """No for a damaged earlier run: else the new one is asked and paid for again and again."""
+    try:
+        with decoding("centre_run", before.pk):
+            return same_at_every_shared_point(row, before)
+    except DamagedStoredDataError as damage:
+        logger.warning("centre_run_not_compared run=%s error=%s", damage.identity, damage.fault)
+        return False
 
 
 def _log_not_read(run: Run, road: Road, code: str) -> None:
