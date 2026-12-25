@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
@@ -57,7 +57,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.measurements import select_production_measurements
-from pyracast.plants.models import Plant
+from pyracast.plants.models import LicenceKind, Plant, SchemeKind
 from pyracast.retention import RETENTION
 from tests.support.domain import make_system
 from tests.support.method_issues import enrol_capacity
@@ -154,39 +154,40 @@ def test_a_stop_until_dusk_goes_on_until_production_returns(site: StandingPlant)
     assert OutageCandidateEvidence.objects.filter(candidate=card).count() == 2
 
 
-def test_the_morning_mail_asks_only_while_the_plant_still_stands(site: StandingPlant) -> None:
-    def lines(language: str = "en") -> list[str]:
-        prompts = open_loss_prompts_known_at(site.plant.pk, timezone.now(), ISTANBUL)
-        stored = [cast(Mapping[str, Any], serialize_open_loss_prompt(row)) for row in prompts]
-        mail = cast(ForecastMail, SimpleNamespace(outages_url="https://app.test/outages/"))
-        with translation.override(language):
-            shown = format_open_loss_prompt(
-                open_loss_prompts(stored), DisplayUnits.from_payload(None), mail
-            )
-        return cast(list[str], shown["text_loss_lines"])
+def mail_lines(site: StandingPlant, language: str = "en") -> list[str]:
+    prompts = open_loss_prompts_known_at(site.plant.pk, timezone.now(), ISTANBUL)
+    stored = [cast(Mapping[str, Any], serialize_open_loss_prompt(row)) for row in prompts]
+    mail = cast(ForecastMail, SimpleNamespace(outages_url="https://app.test/outages/"))
+    with translation.override(language):
+        shown = format_open_loss_prompt(
+            open_loss_prompts(stored), DisplayUnits.from_payload(None), mail
+        )
+    return cast(list[str], shown["text_loss_lines"])
 
+
+def test_the_morning_mail_asks_only_while_the_plant_still_stands(site: StandingPlant) -> None:
     site.measure(MONDAY, range(10, 13))
     site.judge()
-    assert lines() == []
+    assert mail_lines(site) == []
 
     site.measure(MONDAY, range(14, 17))
     site.judge()
-    assert lines() == [
+    assert mail_lines(site) == [
         "The plant produced nothing yesterday from 14:00 until the evening. Is it producing again?"
     ]
-    assert lines("tr") == [
+    assert mail_lines(site, "tr") == [
         "Santral dün 14:00 sonras\u0131nda akşama kadar üretmedi. "
         "Üretim yeniden başlad\u0131 m\u0131?"
     ]
     site.clock(site.at(WEDNESDAY, 3))
-    assert lines() == []
+    assert mail_lines(site) == []
     site.measure(TUESDAY, LIT)
     site.judge()
-    assert lines() == [
+    assert mail_lines(site) == [
         "The plant has produced nothing since 2 Nov 2026 14:00. Is it producing again?"
     ]
     site.review(site.questions()[0], RejectCandidate("cleaning"))
-    assert lines() == []
+    assert mail_lines(site) == []
 
 
 def test_a_correction_moves_or_withdraws_an_open_question(site: StandingPlant) -> None:
@@ -311,6 +312,7 @@ def test_an_approved_report_of_a_member_closes_the_question(site: StandingPlant)
 
 @pytest.mark.parametrize(("free", "verdict"), [(range(10, 12), "price"), ([10], "asked")])
 def test_worthless_hours_explain_a_stop(site: StandingPlant, free: list[int], verdict: str) -> None:
+    site.pay(SchemeKind.MARKET)
     site.prices(MONDAY, free)
     site.measure(MONDAY, range(10, 13))
     site.judge()
@@ -318,6 +320,115 @@ def test_worthless_hours_explain_a_stop(site: StandingPlant, free: list[int], ve
     site.measure(MONDAY)
     site.judge()
     assert (site.questions(), site.verdicts()) == ([], [])
+
+
+def test_a_price_of_zero_in_half_of_the_hours_explains_nothing(site: StandingPlant) -> None:
+    site.pay(SchemeKind.MARKET)
+    site.prices(MONDAY, [10, 11])
+    site.measure(MONDAY, range(10, 14))
+    site.judge()
+    assert site.verdicts() == ["asked"]
+
+
+@pytest.mark.parametrize("scheme", [SchemeKind.YEKDEM, SchemeKind.YEKA])
+def test_a_plant_at_a_fixed_price_is_asked_about_worthless_hours(
+    site: StandingPlant, scheme: SchemeKind
+) -> None:
+    site.pay(scheme)
+    site.prices(MONDAY, range(24))
+    site.measure(MONDAY, range(14, 17))
+    site.judge()
+    [card] = site.questions()
+    assert (card.starts_at, card.observed_through) == (site.at(MONDAY, 14), site.at(MONDAY, 17))
+    assert [row.pk for row in available_candidates(site.plant)] == [card.pk]
+    assert mail_lines(site) == [
+        "The plant produced nothing yesterday from 14:00 until the evening. Is it producing again?"
+    ]
+
+
+def pay_not_recorded(_site: StandingPlant) -> None:
+    pass
+
+
+def scheme_not_recorded(site: StandingPlant) -> None:
+    site.pay(None)
+
+
+def other_scheme(site: StandingPlant) -> None:
+    site.pay(SchemeKind.OTHER)
+
+
+def unlicensed(site: StandingPlant) -> None:
+    site.pay(SchemeKind.UNLICENSED_PURCHASE, licence=LicenceKind.UNLICENSED)
+
+
+def fixed_price_through_the_day(site: StandingPlant) -> None:
+    site.pay(SchemeKind.YEKDEM, until=MONDAY)
+
+
+@pytest.mark.parametrize(
+    "paid",
+    [
+        pay_not_recorded,
+        scheme_not_recorded,
+        other_scheme,
+        unlicensed,
+        fixed_price_through_the_day,
+    ],
+)
+def test_the_price_explains_no_stop_of_a_plant_not_known_to_be_paid_it(
+    site: StandingPlant, paid: Callable[[StandingPlant], None]
+) -> None:
+    paid(site)
+    site.prices(MONDAY, range(24))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert site.verdicts() == ["asked"]
+
+
+def test_the_price_explains_a_stop_after_the_fixed_price_has_ended(site: StandingPlant) -> None:
+    site.pay(SchemeKind.YEKDEM, until=MONDAY - DAY)
+    site.prices(MONDAY, range(24))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert site.verdicts() == ["price"]
+
+
+@pytest.mark.parametrize(
+    ("monday", "tuesday", "verdict"),
+    [
+        (SchemeKind.MARKET, SchemeKind.MARKET, "price"),
+        (SchemeKind.MARKET, SchemeKind.YEKA, "asked"),
+        (SchemeKind.YEKDEM, SchemeKind.MARKET, "asked"),
+    ],
+)
+def test_the_price_explains_a_stop_only_if_every_day_is_paid_it(
+    site: StandingPlant, monday: SchemeKind, tuesday: SchemeKind, verdict: str
+) -> None:
+    site.pay(monday)
+    site.pay(tuesday, since=TUESDAY)
+    site.clock(site.at(WEDNESDAY, 3))
+    for day, standing in ((MONDAY, range(10, 17)), (TUESDAY, range(8, 10))):
+        site.prices(day, range(24))
+        site.measure(day, standing)
+    site.judge()
+    assert site.verdicts() == [verdict]
+    assert len(site.questions()) == (verdict == "asked")
+
+
+def test_yesterdays_stop_is_asked_about_once_its_fixed_price_is_recorded(
+    site: StandingPlant,
+) -> None:
+    site.pay(SchemeKind.MARKET)
+    site.prices(MONDAY, range(24))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert site.verdicts() == ["price"]
+    site.pay(SchemeKind.YEKA, since=MONDAY)
+    site.clock(site.at(WEDNESDAY, 3))
+    site.measure(TUESDAY)
+    site.judge()
+    assert (len(site.questions()), site.verdicts()) == (1, ["asked"])
 
 
 def test_a_question_waits_while_its_readings_are_judged_again(site: StandingPlant) -> None:

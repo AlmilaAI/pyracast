@@ -31,9 +31,10 @@ from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.weather_requests import fetch_outage_light
 from pyracast.openmeteo.satellite import GHI_VARIABLE
 from pyracast.plants.capacity import Correct, Row, Values, capacity_rows, current_capacity
-from pyracast.plants.models import Plant
+from pyracast.plants.models import LicenceKind, Plant, RegimeOrigin, SchemeKind, SellerKind
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.regime import RegimeRow, latest_regime, record_regime, regime_rows
 from tests.support.domain import System, make_system
 from tests.support.outage_records import record_outage
 from tests.support.production_changes import edit, write
@@ -198,6 +199,35 @@ class StandingPlant:
             self.plant.pk,
             current_capacity(self.plant.pk).revision,
             Correct(row),
+        )
+
+    def pay(
+        self,
+        scheme: SchemeKind | None,
+        *,
+        since: date = date(2026, 3, 1),
+        until: date | None = None,
+        licence: LicenceKind = LicenceKind.LICENSED,
+    ) -> None:
+        """Record how the plant is paid from a day on, beside what was recorded before."""
+        latest = latest_regime(self.plant.pk)
+        earlier = regime_rows(latest) if latest else ()
+        licensed = licence == LicenceKind.LICENSED
+        row = RegimeRow(
+            entry=len(earlier) + 1,
+            first_day=since,
+            licence_kind=licence,
+            seller=SellerKind.SELF if licensed else SellerKind.INCUMBENT_SUPPLIER,
+            scheme=scheme,
+            scheme_ends_on=until,
+        )
+        record_regime(
+            self.plant,
+            (*earlier, row),
+            actor=self.system.member,
+            origin=RegimeOrigin.WORKSPACE,
+            revision=latest.revision + 1 if latest else 1,
+            recorded_at=timezone.now(),
         )
 
     def prices(self, day: date, zero: Iterable[int]) -> None:
