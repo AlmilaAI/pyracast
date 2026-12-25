@@ -183,6 +183,8 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
 
     @extend_schema_field(serializers.DateField(allow_null=True))
     def get_expected_return_on(self, obj: PlantIncident) -> str | None:
+        if obj.ends_at is not None:
+            return None
         states: dict[int, OpenLossQuestionState] | None = self.context.get("open_loss_states")
         if states is not None:
             state = states.get(obj.pk)

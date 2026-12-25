@@ -18,6 +18,7 @@ from pyracast.incidents.evidence import (
 )
 from pyracast.incidents.models import (
     OPEN_LOSS_EFFECTS,
+    PARTIAL_EFFECTS,
     IncidentRevision,
     OpenLossAnswer,
     OutageEffect,
@@ -68,6 +69,20 @@ def decode_optional_day(value: object) -> date | None:
 
 def is_open_loss(row: PlantIncident) -> bool:
     return row.cancelled_at is None and row.ends_at is None and row.effect in OPEN_LOSS_EFFECTS
+
+
+def _is_asked_about(row: PlantIncident, today: date, zone: ZoneInfo) -> bool:
+    return is_open_loss(row) or (
+        row.cancelled_at is None
+        and row.effect in PARTIAL_EFFECTS
+        and row.ends_at == local_day_bounds(today, zone.key)[0]
+    )
+
+
+def _may_run_over(suffix: Sequence[IncidentRevision], ends_at: datetime, zone: ZoneInfo) -> bool:
+    """Stated before the last day began, an end is a plan and says nothing of how it went."""
+    stated_on = suffix[-1].created_at.astimezone(zone).date()
+    return ends_at > local_day_bounds(stated_on, zone.key)[1]
 
 
 def is_open_stop(row: PlantIncident) -> bool:
@@ -184,9 +199,15 @@ def _question_state(
     suffix_answers: Sequence[OpenLossAnswer],
     expected_return_on: date | None,
     *,
+    ends_at: datetime | None,
     today: date,
     zone: ZoneInfo,
-) -> OpenLossQuestionState:
+) -> OpenLossQuestionState | None:
+    """None for a loss whose end a person reported."""
+    if ends_at is not None:
+        if not _may_run_over(suffix, ends_at, zone):
+            return None
+        expected_return_on = ends_at.astimezone(zone).date()
     latest = effective_latest_answer(
         suffix_answers, current_revision_id=suffix[0].pk, expected_return_on=expected_return_on
     )
@@ -226,7 +247,10 @@ def _load_suffix_answers(
 
 def current_open_loss_state(
     plant: Plant, row: PlantIncident, now: datetime
-) -> tuple[IncidentRevision, OpenLossQuestionState]:
+) -> tuple[IncidentRevision, OpenLossQuestionState] | None:
+    today, zone = plant_today(plant, now), ZoneInfo(plant.region.timezone)
+    if not _is_asked_about(row, today, zone):
+        return None
     revisions_desc = list(
         IncidentRevision.objects.filter(incident=row, revision__lte=row.revision).order_by(
             "-revision"
@@ -234,13 +258,15 @@ def current_open_loss_state(
     )
     suffix_by_incident, answers_by_incident = _load_suffix_answers({row.pk: revisions_desc})
     suffix = suffix_by_incident[row.pk]
-    return suffix[0], _question_state(
+    state = _question_state(
         suffix,
         answers_by_incident[row.pk],
         row.expected_return_on,
-        today=plant_today(plant, now),
-        zone=ZoneInfo(plant.region.timezone),
+        ends_at=row.ends_at,
+        today=today,
+        zone=zone,
     )
+    return None if state is None else (suffix[0], state)
 
 
 def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
@@ -265,7 +291,11 @@ def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
 def open_loss_states_for_incidents(
     plant: Plant, rows: Sequence[PlantIncident], now: datetime
 ) -> dict[int, OpenLossQuestionState]:
-    row_by_incident = {row.pk: row for row in rows if is_open_loss(row) and row.starts_at <= now}
+    today = plant_today(plant, now)
+    zone = ZoneInfo(plant.region.timezone)
+    row_by_incident = {
+        row.pk: row for row in rows if row.starts_at <= now and _is_asked_about(row, today, zone)
+    }
     if not row_by_incident:
         return {}
     by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in row_by_incident}
@@ -275,18 +305,18 @@ def open_loss_states_for_incidents(
         if revision.revision <= row_by_incident[revision.incident_id].revision:
             by_incident[revision.incident_id].append(revision)
     suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident)
-    today = plant_today(plant, now)
-    zone = ZoneInfo(plant.region.timezone)
-    return {
+    states = {
         incident_id: _question_state(
             suffix_by_incident[incident_id],
             suffix_answers,
             row_by_incident[incident_id].expected_return_on,
+            ends_at=row_by_incident[incident_id].ends_at,
             today=today,
             zone=zone,
         )
         for incident_id, suffix_answers in answers_by_incident.items()
     }
+    return {incident_id: state for incident_id, state in states.items() if state is not None}
 
 
 @dataclass(frozen=True)
@@ -344,16 +374,22 @@ def _unrecorded_stop_prompts(
 def _recorded_loss_prompts(
     plant_id: int, known_at: datetime, zone: ZoneInfo
 ) -> tuple[OpenLossPrompt, ...]:
-    active: list[tuple[datetime, int, OutageEffect, int | None, float | None, date | None]] = []
+    today = known_at.astimezone(zone).date()
+    midnight = local_day_bounds(today, zone.key)[0]
+    active: list[
+        tuple[datetime, int, OutageEffect, int | None, float | None, date | None, datetime | None]
+    ] = []
     for revision in _newest_revisions(plant_id, known_at):
         with decoding("incident_revision", revision.pk):
             data = decode_recorded(revision)
-            if (
-                decode_moment(data["cancelled_at"]) is not None
-                or decode_moment(data["ends_at"]) is not None
-            ):
+            if decode_moment(data["cancelled_at"]) is not None:
+                continue
+            ends_at = decode_moment(data["ends_at"])
+            if ends_at is not None and ends_at != midnight:
                 continue
             effect = decode_effect(data["effect"])
+            if ends_at is not None and effect not in PARTIAL_EFFECTS:
+                continue
             starts_at = decode_instant(data["starts_at"])
             if effect not in OPEN_LOSS_EFFECTS or starts_at > known_at:
                 continue
@@ -380,6 +416,7 @@ def _recorded_loss_prompts(
                     stations_count,
                     panels_mwp,
                     expected_return_on,
+                    ends_at,
                 )
             )
     if not active:
@@ -392,16 +429,28 @@ def _recorded_loss_prompts(
     ).order_by("incident_id", "-revision"):
         by_incident[revision.incident_id].append(revision)
     suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident, known_at=known_at)
-    today = known_at.astimezone(zone).date()
     prompts: list[OpenLossPrompt] = []
-    for starts_at, incident_id, effect, stations_count, panels_mwp, expected_return_on in active:
+    for (
+        starts_at,
+        incident_id,
+        effect,
+        stations_count,
+        panels_mwp,
+        expected_return_on,
+        ends_at,
+    ) in active:
         suffix = suffix_by_incident[incident_id]
         if suffix[-1].created_at.astimezone(zone).date() == today:
             continue
         state = _question_state(
-            suffix, answers_by_incident[incident_id], expected_return_on, today=today, zone=zone
+            suffix,
+            answers_by_incident[incident_id],
+            expected_return_on,
+            ends_at=ends_at,
+            today=today,
+            zone=zone,
         )
-        if state.kind is not None:
+        if state is not None and state.kind is not None:
             prompts.append(
                 OpenLossPrompt(
                     effect=effect,
