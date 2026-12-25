@@ -192,7 +192,7 @@ def _initial_notice(
         )
     if isinstance(estimate, InternalWeatherEstimate):
         return ApprovalEstimate(
-            _("Internal workspace: approving does not open shared weather collection (0 calls).")
+            _("We hold no weather data for this location. Use the location of a registered plant.")
         )
     calls = estimate.calls
     if not calls:

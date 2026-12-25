@@ -16,7 +16,7 @@ review plants and workspaces, change settings and read records.
 ## Market collection
 - It shows official unit collections and shared meter feeds with their state and incidents; plant schedules show active capacity refusals.
 - Stop, Reopen and Check again are logged under the public identity and unavailable during support visits.
-  Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions and keeps history, incidents, other feeds, plans and email.
+  Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions and deletes nothing.
 - Rechecking a stopped unit keeps daily collection stopped; returning subscribers reopen it.
 
 ## Records and pages
@@ -26,8 +26,8 @@ review plants and workspaces, change settings and read records.
 - Times are Türkiye time; weather grid, runs and account stay in labelled UTC.
 - Overview, plant list and Operations open without provider or mail calls, counting from the
   [health report](delivery-health-check.md): action first, then delays, waiting work and reviews.
-- Operations names the past days with a forecast of an earlier method and [renews them](retrospective-values.md)
-  for every plant, a plant's page of past days for one (`src/pyracast/platform_admin/forecast_renewal.py`).
+- Operations, or a plant's own page, [renews](retrospective-values.md) past days that an earlier method
+  forecast (`src/pyracast/platform_admin/forecast_renewal.py`).
 - Plant lists lead with mailed plants, then those a customer can open
   (`src/pyracast/regions/customer_order.py`).
 - Overview begins with [what waits for us](company-offers.md), the plants we send a forecast without
@@ -35,6 +35,8 @@ review plants and workspaces, change settings and read records.
 - A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight and on at once; an
   accepted offer covering later days refuses the end. It leads to the page of its last forecast email
   (`src/pyracast/platform_admin/last_mail_day.py`); the workspace's page gives several plants a trial.
+- An approved plant of an internal workspace can be
+  [emptied](plant-trash-and-restore.md#emptying-a-test-plant).
 - Emails writes to chosen people: a text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their plant's comparison, sent only after each was opened,
@@ -53,8 +55,8 @@ review plants and workspaces, change settings and read records.
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
 - Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
   (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
-- Approval and location review show initial calls and extra earlier weather at the requested point.
-  Settings retries [earlier history](weather-extensions.md).
+- Approval and location review show initial calls and extra earlier weather at the requested point;
+  an internal plant buys none. Settings retries [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings
   takes verified terms, opening balances or exposure estimates and resolves incidents with dated
   evidence; stale forms never clear new refusals. Plant changes leave [audit events](audit-trail.md).

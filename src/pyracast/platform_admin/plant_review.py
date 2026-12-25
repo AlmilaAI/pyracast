@@ -67,6 +67,7 @@ from pyracast.outreach.forecast_delivery import (
     turn_on_again,
 )
 from pyracast.outreach.last_mail import open_day
+from pyracast.plant_reset import last_reset, reset_plant, reset_refusal
 from pyracast.plants.approval import (
     DECLARATION_CHANGED,
     REGIME_EVIDENCE_REQUIRED,
@@ -109,6 +110,7 @@ from pyracast.platform_admin.forms import (
     EpiasProposeForm,
     EpiasVersionForm,
     LocationCorrectionForm,
+    PlantResetForm,
     RegimeEvidenceForm,
     ReviewDecisionForm,
     UnlicensedGridLevelForm,
@@ -147,6 +149,7 @@ from pyracast.regions.operations import (
     reject_location_change,
 )
 from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
+from pyracast.trash import plant_records
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -191,6 +194,7 @@ class PlantPage:
     regime_evidence_form: RegimeEvidenceForm
     grid_level_form: UnlicensedGridLevelForm
     delivery_form: DeliveryEndForm
+    reset_form: PlantResetForm | None
 
     @property
     def forecast_details(self) -> ProposedFacts | None:
@@ -271,6 +275,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         "record_regime_evidence",
         "correct_unlicensed_grid_level",
         "turn_off_tonight",
+        "reset_test_data",
     ) and not (saves_facts and facts_form is not None)
     return PlantPage(
         region=region,
@@ -314,6 +319,14 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         ),
         delivery_form=DeliveryEndForm(
             data if action == "turn_off_tonight" else None, prefix="delivery"
+        ),
+        reset_form=None
+        if primary_plant is None
+        else PlantResetForm(
+            data if action == "reset_test_data" else None,
+            name=primary_plant.name,
+            prefix="reset",
+            initial={"seen_reset": last_reset(primary_plant)},
         ),
     )
 
@@ -632,6 +645,25 @@ def resume_delivery(request: HttpRequest, page: PlantPage) -> Notice:
     return messages.SUCCESS, _("The forecasts are on again.")
 
 
+def reset_test_data(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form, target = page.reset_form, page.plant
+    if form is None or target is None:
+        unknown(request, page)
+        return None
+
+    def run() -> Notice:
+        target.region = page.region
+        if not reset_plant(Platform(_actor(request)), target, form.cleaned_data["seen_reset"]):
+            return messages.INFO, _("This plant was already emptied. Nothing more was deleted.")
+        return messages.SUCCESS, _(
+            "The plant is empty. A connected meter brings production back by itself; "
+            "otherwise upload the file. The next morning's forecast and email then come as "
+            "usual. For past days, use “Generation estimates for past days”."
+        )
+
+    return _applied(form, run)
+
+
 ACTIONS: dict[str, Action] = {
     "approve": approve,
     "epias_propose": epias_propose,
@@ -647,6 +679,7 @@ ACTIONS: dict[str, Action] = {
     "correct_unlicensed_grid_level": save_unlicensed_grid_level,
     "turn_off_tonight": end_delivery,
     "turn_on_again": resume_delivery,
+    "reset_test_data": reset_test_data,
 }
 
 
@@ -728,6 +761,18 @@ def _delivery(page: PlantPage, now: datetime) -> dict[str, Any]:
         "letter": last_email_letter(region, name) if asked_by and not off_since else "",
         "first_email": first_email and departure_text(first_email, now),
     }
+
+
+def _reset(page: PlantPage) -> dict[str, Any] | None:
+    target, region = page.plant, page.region
+    offered = region.status == RegionStatus.APPROVED and region.tenant.is_internal
+    pressed = page.reset_form is not None and page.reset_form.is_bound
+    if target is None or not (offered or pressed):
+        return None
+    target.region = region
+    if refusal := reset_refusal(target):
+        return {"refusal": refusal}
+    return {"records": plant_records(target)}
 
 
 def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> TemplateResponse:
@@ -908,6 +953,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             if approved or page.region.delivery_ends_at is not None
             else None,
             "delivery_form": page.delivery_form,
+            "reset": _reset(page),
+            "reset_form": page.reset_form,
         },
         status=400
         if request.method == "POST"
@@ -992,6 +1039,7 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
                 regime_evidence_form=submitted.regime_evidence_form,
                 grid_level_form=submitted.grid_level_form,
                 delivery_form=submitted.delivery_form,
+                reset_form=submitted.reset_form,
             )
         return _render(request, site, page).render()
 

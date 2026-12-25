@@ -1,0 +1,28 @@
+{% load i18n %}
+<section class="panel" aria-labelledby="reset-title">
+  <div class="panel-head"><h2 id="reset-title">{% translate "Reset the test data" %}</h2></div>
+  {% if reset.refusal %}
+    <p>{% translate "Cannot be reset:" %} {{ reset.refusal }}</p>
+  {% else %}
+    <details class="disclosure"{% if reset_form.errors %} open{% endif %}>
+      <summary>{% translate "Empty this plant" %}</summary>
+      <h3>{% translate "Deleted" context "reset" %}</h3>
+      <dl class="facts facts--compact">
+        <div><dt>{% translate "Production values" %}</dt><dd>{{ reset.records.production_values|floatformat:"0g" }}</dd></div>
+        <div><dt>{% translate "Uploaded files" %}</dt><dd>{{ reset.records.files }}</dd></div>
+        <div><dt>{% translate "Outage records" %}</dt><dd>{{ reset.records.outages }}</dd></div>
+        <div><dt>{% translate "Days with a forecast" %}</dt><dd>{{ reset.records.forecast_days }}</dd></div>
+        <div><dt>{% translate "Forecast emails" %}</dt><dd>{{ reset.records.forecast_emails }}</dd></div>
+      </dl>
+      <h3>{% translate "Kept" context "reset" %}</h3>
+      <p>{% translate "Plant details, power and panels, meter connection, users, history and weather data." %}</p>
+      <form method="post" class="form">
+        {% csrf_token %}
+        {{ reset_form.seen_reset }}
+        <p class="callout callout--warn">{% translate "This cannot be undone." %}</p>
+        {% include "admin/workspace/field.html" with field=reset_form.plant_name %}
+        <div class="form-actions"><button type="submit" class="btn btn--danger" name="action" value="reset_test_data">{% translate "Reset the data" %}</button></div>
+      </form>
+    </details>
+  {% endif %}
+</section>

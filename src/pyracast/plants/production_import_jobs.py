@@ -88,8 +88,9 @@ def lock_job(job_id: int) -> ProductionImportJob | None:
     ):
         return None
     plant = Plant.objects.select_for_update().get(pk=plant_id)
-    job = summaries().select_for_update().get(pk=job_id, plant=plant)
-    job.plant = plant
+    job = summaries().select_for_update().filter(pk=job_id, plant=plant).first()
+    if job is not None:
+        job.plant = plant
     return job
 
 
