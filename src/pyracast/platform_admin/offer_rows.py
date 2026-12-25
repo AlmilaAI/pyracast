@@ -20,8 +20,7 @@ from pyracast.outreach.models import (
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import reminder_due
 from pyracast.outreach.offers import istanbul_day
-from pyracast.outreach.people import firm_of
-from pyracast.outreach.waiting import WaitingLine, late_line, valid_invoices
+from pyracast.outreach.waiting import WaitingLine, every_invoice, late_line
 from pyracast.platform_admin.outreach_invoice_forms import InvoiceForm, PaymentForm
 
 
@@ -101,16 +100,19 @@ class InvoicePanel:
 
 
 def invoice_panel(offer: Offer, form: InvoiceForm | PaymentForm | None) -> InvoicePanel | None:
-    """`form`, when given, is one that was sent and refused."""
+    """`form`, when given, is one that was sent and refused; another open page may have changed
+    which form the offer needs now."""
     if offer.state != OfferState.ACCEPTED:
         return None
-    of_firm = valid_invoices(firm_of(offer.mail))
-    invoice = next((invoice for invoice in of_firm if invoice.offer_id == offer.pk), None)
-    cancelled = list(offer.invoices.filter(cancelled_on__isnull=False).order_by("pk"))
+    invoices = every_invoice()
+    written = [invoice for invoice in invoices if invoice.offer_id == offer.pk]
+    invoice = next((invoice for invoice in written if invoice.cancelled_on is None), None)
+    cancelled = [invoice for invoice in written if invoice.cancelled_on is not None]
     revision = offer.mail.revision
     if invoice is None:
-        return InvoicePanel(None, None, cancelled, form or InvoiceForm(revision=revision))
+        form = form if isinstance(form, InvoiceForm) else InvoiceForm(revision=revision)
+        return InvoicePanel(None, None, cancelled, form)
     recorded = {field: getattr(invoice, field) for field in ("paid_on", "promised_on", "note")}
-    late = late_line(invoice, of_firm, istanbul_day(timezone.now()))
-    form = form or PaymentForm(revision=revision, **recorded)
+    late = late_line(invoice, invoices, istanbul_day(timezone.now()))
+    form = form if isinstance(form, PaymentForm) else PaymentForm(revision=revision, **recorded)
     return InvoicePanel(invoice, late, cancelled, form)

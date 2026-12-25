@@ -21,7 +21,7 @@ from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import invoice_operations, queue, waiting_mail
 from pyracast.outreach.invoice_operations import InvoiceFacts
-from pyracast.outreach.models import Invoice, Offer, RefusalSource
+from pyracast.outreach.models import Invoice, Offer, OutreachMail, RefusalSource
 from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.outreach.people import Firm
 from pyracast.outreach.refusals import record_mail_refusal
@@ -136,6 +136,19 @@ def test_a_yes_asks_for_its_confirmation_its_invoice_and_its_money(
     assert texts("2027-03-10") == []
 
 
+def test_an_acceptance_without_its_confirmation_does_not_hide_a_late_invoice(
+    operator: User, firm: Firm, at: At
+) -> None:
+    offer = accepted_offer(operator, firm)
+    write_invoice(operator, offer, "PYR-1", TODAY, date(2027, 1, 24))
+    assert texts("2026-12-25") == [ACCEPTED]
+    assert tell(at, "2026-12-25 10:00") == 1
+    late = "Invoice PYR-1 is 8 days late: look in the bank first"
+    assert texts("2027-02-01") == [ACCEPTED, late]
+    assert tell(at, "2027-02-01 10:00") == 1
+    assert late in str(mail.outbox[-1].body)
+
+
 def test_a_promised_day_moves_the_late_line(operator: User, firm: Firm) -> None:
     offer = accepted_offer(operator, firm)
     confirm(operator, offer)
@@ -163,6 +176,19 @@ def test_a_returned_invoice_is_cancelled_and_the_days_of_the_new_one_start_again
     assert texts("2027-03-10") == ["Invoice PYR-2 is 7 days late: look in the bank first"]
 
 
+def test_a_returned_invoice_is_asked_for_again_by_mail(operator: User, firm: Firm, at: At) -> None:
+    offer = accepted_offer(operator, firm)
+    confirm(operator, offer)
+    assert tell(at, "2026-12-25 10:00") == 1
+    write_invoice(operator, offer, "PYR-1", TODAY, date(2027, 1, 24))
+    at("2027-01-05 14:00")
+    cancel(operator, offer)
+    assert texts("2027-01-05") == []
+    (line,) = waiting(local("2027-01-06 10:00")).lines
+    assert (line.text, line.since) == ("Confirmed: write the invoice", date(2027, 1, 6))
+    assert tell(at, "2027-01-06 10:00") == 1
+
+
 def test_a_late_invoice_names_the_other_open_ones_of_its_firm(operator: User, firm: Firm) -> None:
     other_firm, _user = firm_with_team("Göl Örnek")
     offers = [
@@ -178,6 +204,32 @@ def test_a_late_invoice_names_the_other_open_ones_of_its_firm(operator: User, fi
     pay(operator, offers[2], TODAY)
     (line,) = waiting(local("2027-02-01 10:00")).lines
     assert line.also_open == "This company's other open invoices: PYR-2; together 100.800 TL"
+
+
+def test_a_payer_is_its_workspace_under_every_name_and_no_namesake(
+    operator: User, firm: Firm
+) -> None:
+    namesake = typed_firm(operator, firm.name)
+    renamed = Firm("Renamed", firm.tenant_id)
+    offers = [
+        accepted_offer(operator, firm),
+        accepted_offer(operator, renamed, plant=plant_of(firm, "Second", latitude=40)),
+        accepted_offer(operator, namesake, plant_name="Third", legal_name="Third"),
+    ]
+    for number, offer in enumerate(offers, 1):
+        write_invoice(operator, offer, f"PYR-{number}", TODAY, date(2027, 1, 24))
+
+    def named() -> list[str]:
+        lines = waiting(local("2027-02-01 10:00")).lines
+        return [line.also_open for line in lines if line.task == "late"]
+
+    beside = "This company's other open invoices: {}; together 100.800 TL"
+    assert named() == [beside.format("PYR-2"), beside.format("PYR-1"), ""]
+    Region.objects.update(deleted_at=NOON)
+    Offer.objects.update(plant=None)
+    Plant.objects.all().delete()
+    OutreachMail.objects.update(tenant=None)
+    assert named() == ["", "", ""]
 
 
 def test_an_offer_without_an_answer_asks_for_a_reminder_and_then_for_a_call(

@@ -2,7 +2,7 @@
 calendar, and is gone once the missing fact is typed; nothing here stores that somebody saw it."""
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -14,11 +14,18 @@ from django.utils.translation import gettext as _
 from pyracast.forecasts.models import RestoreHold
 from pyracast.outreach import departure
 from pyracast.outreach.invoices import DECIDE, TELEPHONE, WRITE, lateness
-from pyracast.outreach.models import TRANSMITTED, UNSETTLED, Invoice, Offer, OfferState
+from pyracast.outreach.models import (
+    TRANSMITTED,
+    UNSETTLED,
+    Invoice,
+    Offer,
+    OfferState,
+    OutreachMail,
+)
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import REMIND_AFTER, reminder_due
 from pyracast.outreach.offers import MAIL_BODY, concern_one_plant, istanbul_day
-from pyracast.outreach.people import Firm, firm_of, regions_mailing_their_firm
+from pyracast.outreach.people import regions_mailing_their_firm
 from pyracast.outreach.refusals import refused_among
 from pyracast.outreach.wording import name_key
 from pyracast.plants.models import Plant
@@ -60,13 +67,21 @@ def _day(value: date) -> str:
     return date_format(value, "j F Y")
 
 
+def _payer(mail: OutreachMail) -> object:
+    """A renamed workspace stays one payer; a deleted one is no typed firm of the same name."""
+    return mail.tenant_id or (mail.of_workspace, mail.firm_name)
+
+
 def also_open(invoice: Invoice, invoices: Sequence[Invoice]) -> str:
     """The firm's other unpaid invoices: one transfer may pay two of them."""
-    firm = firm_of(invoice.offer.mail)
+    payer = _payer(invoice.offer.mail)
     others = [
         other
         for other in invoices
-        if other.pk != invoice.pk and other.paid_on is None and firm_of(other.offer.mail) == firm
+        if other.pk != invoice.pk
+        and other.cancelled_on is None
+        and other.paid_on is None
+        and _payer(other.offer.mail) == payer
     ]
     if not others:
         return ""
@@ -76,14 +91,13 @@ def also_open(invoice: Invoice, invoices: Sequence[Invoice]) -> str:
     }
 
 
-def valid_invoices(firm: Firm | None = None) -> list[Invoice]:
-    invoices = (
-        Invoice.objects.filter(cancelled_on=None)
-        .select_related("offer__mail")
+def every_invoice() -> list[Invoice]:
+    """The cancelled ones too."""
+    return list(
+        Invoice.objects.select_related("offer__mail")
         .defer(*(f"offer__{field}" for field in MAIL_BODY))
         .order_by("due_on", "pk")
     )
-    return list(invoices.filter(offer__mail__in=firm.mails()) if firm else invoices)
 
 
 def late_line(invoice: Invoice, invoices: Sequence[Invoice], today: date) -> WaitingLine | None:
@@ -99,20 +113,23 @@ def late_line(invoice: Invoice, invoices: Sequence[Invoice], today: date) -> Wai
     )
 
 
-def _accepted_line(
-    offer: Offer, invoice: Invoice | None, invoices: Sequence[Invoice], today: date
-) -> WaitingLine | None:
+def _accepted_lines(
+    offer: Offer, invoices: Sequence[Invoice], today: date
+) -> Iterator[WaitingLine | None]:
     if offer.confirmed_on is None:
         assert offer.accepted_on is not None  # noqa: S101 -- a constraint of the table.
-        return WaitingLine(
+        yield WaitingLine(
             Task.CONFIRM, offer.accepted_on, _("Accepted: send the confirmation"), offer
         )
-    if invoice is not None:
-        return late_line(invoice, invoices, today)
-    if today <= offer.confirmed_on:
-        return None
-    since = offer.confirmed_on + timedelta(days=1)
-    return WaitingLine(Task.INVOICE, since, _("Confirmed: write the invoice"), offer)
+    written = [invoice for invoice in invoices if invoice.offer_id == offer.pk]
+    valid = next((invoice for invoice in written if invoice.cancelled_on is None), None)
+    if valid is not None:
+        yield late_line(valid, invoices, today)
+    elif offer.confirmed_on is not None:
+        returned = [invoice.cancelled_on for invoice in written if invoice.cancelled_on]
+        since = max([offer.confirmed_on, *returned]) + timedelta(days=1)
+        if since <= today:
+            yield WaitingLine(Task.INVOICE, since, _("Confirmed: write the invoice"), offer)
 
 
 def _unsettled_line(offer: Offer, now: datetime, refusing: set[str]) -> WaitingLine | None:
@@ -196,11 +213,10 @@ def _offer_lines(offers: Sequence[Offer], now: datetime) -> list[WaitingLine]:
     today = istanbul_day(now)
     unsettled = [offer for offer in offers if offer.state in UNSETTLED]
     accepted = [offer for offer in offers if offer.state == OfferState.ACCEPTED]
-    invoices = valid_invoices() if accepted else []
-    invoice_of = {invoice.offer_id: invoice for invoice in invoices}
+    invoices = every_invoice() if accepted else []
     refusing = refused_among({offer.mail.address for offer in unsettled}) if unsettled else set()
     found = [
-        *(_accepted_line(offer, invoice_of.get(offer.pk), invoices, today) for offer in accepted),
+        *(line for offer in accepted for line in _accepted_lines(offer, invoices, today)),
         *(_unsettled_line(offer, now, refusing) for offer in unsettled),
         *(_renewal_line(offer, offers, today) for offer in accepted),
     ]

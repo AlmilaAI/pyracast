@@ -12,13 +12,13 @@ from django.utils import timezone
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import departure, queue
-from pyracast.outreach.models import Invoice, Offer
+from pyracast.outreach.models import Invoice, Offer, OutreachMail
 from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.outreach.people import Firm
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
-from tests.support.invoices import confirm, revision_of, write_invoice
+from tests.support.invoices import cancel, confirm, revision_of, write_invoice
 from tests.support.offers import answer, planned_offer, plant_of
 from tests.support.outreach import CONNECTED, NOON, Mailbox, firm_with_team, local, sender
 from tests.support.passkeys import PasskeyDevice
@@ -136,6 +136,33 @@ def test_what_was_typed_wrong_is_told_on_the_same_page(console: Client, firm: Fi
     declined = {"revision": revision_of(offer), "answer": "declined"}
     response = console.post(url("offer_answer", offer), declined)
     assert "Cancel the invoice first." in str(response.context["form"].errors["answer"])
+
+
+def test_a_page_opened_before_the_invoice_changed_shows_the_form_that_is_due_now(
+    console: Client, firm: Firm
+) -> None:
+    offer = accepted(firm)
+    opened = typed(offer)
+    write_invoice(operator(), offer, "PYR-1", TODAY, date(2027, 1, 24))
+    refused = console.post(url("invoice", offer), opened)
+    assert "Open it again." in text(refused, 400)
+    assert 'name="payment-paid_on"' in text(refused, 400)
+    payment = {"payment-revision": revision_of(offer), "payment-paid_on": "2026-12-24"}
+    cancel(operator(), offer)
+    refused = console.post(url("invoice_payment", offer), payment)
+    assert "Open it again." in text(refused, 400)
+    assert 'name="invoice-number"' in text(refused, 400)
+
+
+def test_the_invoice_of_a_deleted_workspace_can_still_be_paid(console: Client, firm: Firm) -> None:
+    offer = accepted(firm)
+    write_invoice(operator(), offer, "PYR-1", TODAY, date(2027, 1, 24))
+    Offer.objects.update(plant=None)
+    OutreachMail.objects.update(tenant=None)
+    assert "Invoice PYR-1" in text(console.get(url("offer_answer", offer)))
+    paid = {"payment-revision": revision_of(offer), "payment-paid_on": "2026-12-24"}
+    assert console.post(url("invoice_payment", offer), paid).status_code == 302
+    assert Invoice.objects.get().paid_on == TODAY
 
 
 def test_an_offer_that_was_not_accepted_takes_no_invoice(console: Client, firm: Firm) -> None:
