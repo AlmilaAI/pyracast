@@ -763,7 +763,7 @@ def test_a_finished_calculation_stays_above_the_form_and_earlier_calculations(
     assert 'data-state="finished"' in html
     assert (
         html.index("Finished 1 Dec 2026 13:00 · took 1 minute")
-        < html.index(">New calculation</h2>")
+        < html.index("<summary>Only certain days</summary>")
         < html.index("Start calculation")
         < html.index("Other calculations")
     )
@@ -797,8 +797,8 @@ def test_finished_duration_reflects_the_work_done(
     expected = finished if saved else f"{finished} · {duration}"
     assert f'<p class="row-meta">{expected}</p>' in html
     page = client.get(page_url(system.region.pk), HTTP_ACCEPT_LANGUAGE=language).content.decode()
-    heading = "Yeni hesaplama" if language == "tr" else "New calculation"
-    assert f">{heading}</h2>" in page
+    heading = "Yaln\u0131z belirli günler" if language == "tr" else "Only certain days"
+    assert f"<summary>{heading}</summary>" in page
 
 
 @pytest.mark.parametrize("surface", ["page", "preview"])

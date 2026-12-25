@@ -1,0 +1,41 @@
+{% load i18n %}
+<section class="panel forecast-renewal" id="past-forecasts" aria-labelledby="renewal-title">
+  <div class="panel-head"><h2 id="renewal-title">{% if one_plant %}{% translate "Renew this plant's forecasts" %}{% else %}{% translate "Renew past forecasts" %}{% endif %}</h2></div>
+  {% if renewal.running %}
+    <p>{% blocktranslate with done=renewal.done total=renewal.total %}Renewing: {{ done }} of {{ total }} days done.{% endblocktranslate %}{% if renewal.time_left %} {% blocktranslate with duration=renewal.time_left %}About {{ duration }} left.{% endblocktranslate %}{% endif %}</p>
+    <p class="row-meta">{% translate "It runs in the background; you can close this page." %} {% translate "It pauses between 08:30 and 10:00 in the morning." %}</p>
+    <ul class="plain-list">
+      {% for plant in renewal.running %}<li><a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a> · {% if plant.done %}{{ plant.done }} / {{ plant.total }}{% else %}{% translate "Queued" %}{% endif %}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% if not renewal.left and not renewal.running and not renewal.missing %}
+    <p>{% if renewal.tried %}{% translate "No forecast of an earlier method is left." %}{% else %}{% translate "All forecasts were made by the present method. There is nothing to renew." %}{% endif %}</p>
+  {% endif %}
+  {% if renewal.renewed %}<p>{% blocktranslate count count=renewal.renewed %}{{ count }} day was calculated by the present method.{% plural %}{{ count }} days were calculated by the present method.{% endblocktranslate %}</p>{% endif %}
+  {% if renewal.kept %}<p>{% blocktranslate count count=renewal.kept.count with reasons=renewal.kept.reasons %}{{ count }} day could not be renewed and keeps its earlier forecast: {{ reasons }}.{% plural %}{{ count }} days could not be renewed and keep their earlier forecast: {{ reasons }}.{% endblocktranslate %}</p>{% endif %}
+  {% if renewal.fresh %}
+    <p>{% if one_plant %}{% blocktranslate count count=renewal.fresh %}{{ count }} day was forecast by an earlier method.{% plural %}{{ count }} days were forecast by an earlier method.{% endblocktranslate %}{% else %}{% blocktranslate count count=renewal.fresh with places=renewal.places %}{{ count }} day {{ places }} was forecast by an earlier method.{% plural %}{{ count }} days {{ places }} were forecast by an earlier method.{% endblocktranslate %}{% endif %}
+      {% blocktranslate with duration=renewal.duration %}They are calculated again by the present method and the old forecasts are deleted. This takes about {{ duration }}. The screens stay filled and no email is sent.{% endblocktranslate %}</p>
+  {% endif %}
+  {% if renewal.out_of_reach %}<p>{% blocktranslate count count=renewal.out_of_reach.count with reasons=renewal.out_of_reach.reasons %}{{ count }} day cannot be calculated and will be empty: {{ reasons }}.{% plural %}{{ count }} days cannot be calculated and will be empty: {{ reasons }}.{% endblocktranslate %}</p>{% endif %}
+  {% if renewal.blocked %}<p>{% blocktranslate count count=renewal.blocked.count with reasons=renewal.blocked.reasons %}{{ count }} day cannot be renewed yet: {{ reasons }}.{% plural %}{{ count }} days cannot be renewed yet: {{ reasons }}.{% endblocktranslate %}</p>{% endif %}
+  {% if renewal.empty %}<p>{% blocktranslate count count=renewal.empty.count with reasons=renewal.empty.reasons %}{{ count }} day is empty: {{ reasons }}.{% plural %}{{ count }} days are empty: {{ reasons }}.{% endblocktranslate %}</p>{% endif %}
+  {% if renewal.busy %}<p>{% blocktranslate with plants=renewal.busy|join:", " %}Another calculation is running for {{ plants }}. Renew those days when it has ended.{% endblocktranslate %}</p>{% endif %}
+  {% if renewal.missing %}<p>{% blocktranslate count count=renewal.missing %}{{ count }} day has no forecast.{% plural %}{{ count }} days have no forecast.{% endblocktranslate %}{% if renewal.missing_blocked %} {% blocktranslate with reason=renewal.missing_blocked %}Cannot be calculated yet: {{ reason }}.{% endblocktranslate %}{% endif %}</p>{% endif %}
+  {% if renewal.listed %}
+    <details class="disclosure"><summary>{% translate "Show days" %}</summary>
+      <ul class="rows rows--tight">
+        {% for row in renewal.listed %}
+          <li class="row row--block">{% if not one_plant %}<a class="text-link" href="{{ row.url }}">{{ row.name }}</a> · {% endif %}{{ row.reason }}
+            <p class="row-meta">{% for first, last in row.ranges %}{{ first|date:"j M Y" }}{% if first != last %} – {{ last|date:"j M Y" }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</p></li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endif %}
+  {% if renewal.days or renewal.missing and not renewal.missing_blocked %}
+    <form method="post" action="{{ renewal.action }}" class="form-actions">
+      {% csrf_token %}
+      <button class="btn btn--primary" type="submit">{% if renewal.missing %}{% translate "Calculate missing days" %}{% elif renewal.only_kept %}{% blocktranslate count count=renewal.days %}Try the remaining {{ count }} day again{% plural %}Try the remaining {{ count }} days again{% endblocktranslate %}{% elif one_plant %}{% translate "Renew this plant's forecasts" %}{% else %}{% translate "Renew the forecasts of all plants" %}{% endif %}</button>
+    </form>
+  {% endif %}
+</section>

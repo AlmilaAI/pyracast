@@ -36,7 +36,7 @@
       {% endif %}
       <p class="row-meta" data-progress-summary>{% include "admin/workspace/retrospective_counts.html" with progress=progress only %}</p>
       {% if progress.status == "open" %}
-        <p class="row-meta">{% translate "It runs in the background; you can close this page." %}</p>
+        <p class="row-meta">{% translate "It runs in the background; you can close this page." %} {% translate "It pauses between 08:30 and 10:00 in the morning." %}</p>
         <button class="text-link" type="button" hidden data-retrospective-pause data-pause-label="{{ pause_label }}" data-resume-label="{{ resume_label }}">{{ pause_label }}</button>
       {% elif elapsed %}
         <p class="row-meta">{% blocktranslate with time=progress.finished_at|date:"j M Y H:i" duration=elapsed %}Finished {{ time }} · took {{ duration }}{% endblocktranslate %}</p>

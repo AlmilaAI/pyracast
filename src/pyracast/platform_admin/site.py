@@ -46,6 +46,7 @@ from pyracast.platform_admin import (
     weather_withdrawal,
 )
 from pyracast.platform_admin.failures import contained
+from pyracast.platform_admin.forecast_renewal import renew_all, renew_plant
 from pyracast.platform_admin.forms import ConfirmationForm
 from pyracast.platform_admin.navigation import (
     ACCOUNT,
@@ -204,6 +205,7 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_weather_grid_change",
             ),
             ("operations/", partial(pages.operations, site=self), "workspace_operations"),
+            ("operations/past-forecasts/", renew_all, "workspace_renew_all"),
             (
                 "operations/units/<int:resource_id>/stop/",
                 partial(control_official_unit, stop=True),
@@ -260,6 +262,7 @@ class PlatformAdminSite(admin.AdminSite):
                 partial(retrospective, site=self),
                 "workspace_retrospective",
             ),
+            (f"{PLANT}retrospective/renewal/", renew_plant, "workspace_renew_plant"),
             (
                 f"{PLANT}retrospective/progress/",
                 retrospective_progress,
