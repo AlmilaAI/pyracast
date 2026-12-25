@@ -1,14 +1,22 @@
 from typing import ClassVar
 
 from django.db import migrations, models
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
+from django.db.migrations.state import StateApps
+
+from pyracast.db import stored_rows
+
+
+def forget_calibration_phase(apps: StateApps, editor: BaseDatabaseSchemaEditor) -> None:
+    stored_rows(apps, editor, "forecasts.DispatcherStatus").filter(phase="calibration").delete()
 
 
 class Migration(migrations.Migration):
-    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [("forecasts", "0013_restore_hold")]
 
     operations: ClassVar[list[Operation]] = [
+        migrations.RunPython(forget_calibration_phase, migrations.RunPython.noop),
         migrations.RemoveConstraint(
             model_name="dispatcherstatus",
             name="dispatcherstatus_phase_chk",
