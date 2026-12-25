@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { test, expect } from "./support/test";
+import { percent } from "../src/features/public-site/figures";
 import { languages } from "../src/i18n/language";
 import { marketRules } from "../src/lib/market-rules";
 import {
@@ -122,7 +123,7 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     const registered = Object.values(marketRules).flat();
     const ratios = registered
         .filter(({ unit }) => unit === "ratio")
-        .map(({ value }) => `%${Math.round(value * 100)}`);
+        .map(({ value }) => percent(value));
     const stated = text.match(/%[\d.,]*\d/g)!;
     expect(stated.length).toBeGreaterThan(10);
     for (const figure of stated) expect(ratios).toContain(figure);
@@ -143,6 +144,7 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
         headline: guide.title,
         inLanguage: "tr",
         url: `https://pyracast.app${guide.path}`,
+        image: "https://pyracast.app/tr/opengraph-image",
         dateModified: guide.updated,
     });
 });

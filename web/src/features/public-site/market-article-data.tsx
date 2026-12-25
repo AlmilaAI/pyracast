@@ -1,5 +1,6 @@
 import {
     marketPages,
+    previewImage,
     siteName,
     siteOrigin,
     type MarketPage,
@@ -22,7 +23,7 @@ export function MarketArticleData({ page }: { page: MarketPage }) {
                 description,
                 inLanguage: language,
                 url: `${siteOrigin}${path}`,
-                image: `${siteOrigin}/tr/opengraph-image`,
+                image: `${siteOrigin}${previewImage(language)}`,
                 dateModified: updated,
                 author: organization,
                 publisher: organization,

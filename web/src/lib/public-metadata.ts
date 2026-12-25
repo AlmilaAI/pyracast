@@ -109,14 +109,16 @@ const descriptions = {
     },
 };
 
+export const previewImage = (language: Language) =>
+    language === "tr" ? "/tr/opengraph-image" : "/opengraph-image";
+
 export function publicMetadata(language: Language, page: PublicPage): Metadata {
     const { title, description } = isMarketPage(page)
         ? marketPages[page]
         : descriptions[language][page];
     const canonical = publicPath(language, page);
     const twin = !isMarketPage(page);
-    const image =
-        language === "tr" ? "/tr/opengraph-image" : "/opengraph-image";
+    const image = previewImage(language);
     const imageAlt =
         language === "tr"
             ? "Pyracast — güneş enerjisi üretim tahmini"
