@@ -24,8 +24,8 @@ const waitsForHistory = (tr: boolean) =>
         : "The first forecast needs at least 7 days of market meter readings; past days count too.";
 const fileLength = (tr: boolean) =>
     tr
-        ? "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
-        : "The last 14 days of hourly production are enough for a forecast. A file of three months or longer also shows your past days in Comparison.";
+        ? "Dosyada en az son üç haftanın saatlik üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
+        : "The file should cover at least the last three weeks of hourly production. A file of three months or longer also shows your past days in Comparison.";
 
 type PreviewPayload = {
     name: string;
@@ -40,7 +40,8 @@ type PreviewPayload = {
     eic?: string;
     dc_capacity_mw: number;
     permitted_power_mw?: number | null;
-    surplus_to_grid?: "yes" | "no" | "not_sure" | null;
+    inverter_capacity_mw?: number | null;
+    zero_export_device?: "no" | "yes" | "not_sure" | null;
     production_start: string;
     site_equipment: "none" | "storage" | "other_generation" | "both";
     array_overrides?: Array<{
@@ -59,27 +60,20 @@ function buildMockPreview(body: PreviewPayload) {
     const isLicensed = body.licence_choice === "licensed";
     const measurement_basis = isOwnSite ? "ac_generation" : "net_export";
     const permitted = body.permitted_power_mw ?? null;
-    const inverter_capacity_mw = isOwnSite ? permitted : null;
+    const declaredInverter = body.inverter_capacity_mw ?? null;
+    const inverter_capacity_mw =
+        declaredInverter ?? (isOwnSite ? permitted : null);
     const inverter_capacity_source =
-        isOwnSite && permitted !== null ? "assumed" : null;
-    let export_limit_mw: number | null = permitted;
-    let export_limit_source: "declared" | "assumed" | null =
-        permitted !== null ? "declared" : null;
-    if (isOwnSite) {
-        if (body.surplus_to_grid === "yes") {
-            export_limit_mw = permitted;
-            export_limit_source = permitted !== null ? "assumed" : null;
-        } else if (body.surplus_to_grid === "no") {
-            export_limit_mw = 0;
-            export_limit_source = "declared";
-        } else {
-            export_limit_mw = null;
-            export_limit_source = null;
-        }
-    }
+        inverter_capacity_mw === null
+            ? null
+            : declaredInverter === null
+              ? "assumed"
+              : "declared";
+    const blocksExport = body.zero_export_device === "yes";
+    const export_limit_mw = isOwnSite ? (blocksExport ? 0 : null) : permitted;
     const seller = isLicensed
         ? (body.seller ?? "self")
-        : isOwnSite && body.surplus_to_grid === "no"
+        : isOwnSite && blocksExport
           ? "none"
           : "incumbent_supplier";
     const seller_source = isLicensed ? "declared" : "assumed";
@@ -229,10 +223,7 @@ function buildMockPreview(body: PreviewPayload) {
         forecast_reasons.push(
             reasonFor("missing_inverter_capacity", start, {
                 actor: "workspace_admin",
-                missing_field:
-                    export_limit_mw === null
-                        ? "agreement_and_export_limit"
-                        : "agreement_power",
+                missing_field: "inverter_capacity",
             }),
         );
     if (!isOwnSite && export_limit_mw === null)
@@ -277,7 +268,7 @@ function buildMockPreview(body: PreviewPayload) {
     const not_known: string[] = [];
     if (isOwnSite && inverter_capacity_mw === null)
         not_known.push("inverter_capacity");
-    if (export_limit_mw === null) not_known.push("export_limit");
+    if (!isOwnSite && export_limit_mw === null) not_known.push("export_limit");
     if (isLicensed && !body.eic) not_known.push("market_code");
 
     return {
@@ -288,7 +279,6 @@ function buildMockPreview(body: PreviewPayload) {
         inverter_capacity_mw,
         inverter_capacity_source,
         export_limit_mw,
-        export_limit_source,
         seller,
         seller_source,
         grid_level,
@@ -304,8 +294,6 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
     const rowFieldSources: Record<string, "assumed"> = {};
     if (preview.inverter_capacity_source === "assumed")
         rowFieldSources.inverter_capacity_mw = "assumed";
-    if (preview.export_limit_source === "assumed")
-        rowFieldSources.export_limit_mw = "assumed";
     const displayUnits =
         body.licence_choice === "licensed"
             ? body.dc_capacity_mw < 5
@@ -400,7 +388,10 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
                                 : "unlicensed",
                         licence_power_mwe: null,
                         licence_power_mwm: null,
-                        connection_power_mw: null,
+                        connection_power_mw:
+                            body.licence_choice === "unlicensed_own_site"
+                                ? (body.permitted_power_mw ?? null)
+                                : null,
                         seller: preview.seller,
                         aggregator_name: null,
                         aggregator_code: null,
@@ -763,7 +754,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
-        // Screen 4: kW default for roof, connection agreement power + surplus Yes
+        // Screen 4: kW default for roof, connection agreement power, no device against feeding in
         await expect(page.getByLabel("kW / kWp")).toBeChecked();
         await page
             .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
@@ -785,7 +776,14 @@ for (const language of ["en", "tr"] as const) {
                     : "Power in the connection agreement (kW)",
             )
             .fill("1000");
-        await page.getByLabel(tr ? /^Evet$/ : /^Yes$/).check();
+        await page
+            .getByRole("group", {
+                name: tr
+                    ? "Şebekeye enerji verilmesini engelleyen bir cihaz var mı?"
+                    : "Is there a device that stops energy going to the grid?",
+            })
+            .getByLabel(tr ? "Yok" : "No", { exact: true })
+            .check();
         await page
             .getByLabel(
                 tr
@@ -849,7 +847,7 @@ for (const language of ["en", "tr"] as const) {
         expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(1.2);
         expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(1);
 
-        // Pending plant page shows full read-only record (licence, seller row, surplus, share, locale coordinates), no refusal notice, and Complete the record with served-only line.
+        // Pending plant page shows full read-only record (licence, seller row, share, locale coordinates), no refusal notice, and Complete the record with served-only line.
         await expect(
             page.getByText(tr ? "40,9°; 29,1°" : "40.9°, 29.1°"),
         ).toBeVisible();
@@ -863,13 +861,6 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr ? "Görevli tedarik şirketi" : "Incumbent supplier",
-            ),
-        ).toBeVisible();
-        await expect(
-            page.getByText(
-                tr
-                    ? "Fazla enerji şebekeye veriliyor mu?"
-                    : "Does the surplus go to the grid?",
             ),
         ).toBeVisible();
         await expect(
@@ -902,7 +893,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.getByText(waitsForHistory(tr))).toHaveCount(0);
     });
 
-    test(`a power with two readings asks which one is meant, surplus No vs Not sure neutral copy, and Something else mount refusal (${language})`, async ({
+    test(`a power with two readings asks which one is meant, a device against feeding in or an unknown one, and Something else mount refusal (${language})`, async ({
         page,
     }) => {
         await setupRegistrationMock(page, { language });
@@ -952,7 +943,9 @@ for (const language of ["en", "tr"] as const) {
                     : "Power in the connection agreement (kW)",
             )
             .fill("1000");
-        await page.locator('input[name="surplus_to_grid"][value="no"]').check();
+        await page
+            .locator('input[name="zero_export_device"][value="yes"]')
+            .check();
         await page
             .getByLabel(
                 tr
@@ -1012,7 +1005,7 @@ for (const language of ["en", "tr"] as const) {
         await page.getByLabel("kW / kWp").check();
         await expect(dcInput).toHaveValue("1200");
 
-        // (b) Surplus = No records 0 MW and does NOT list export_limit under Not known yet.
+        // (b) A device that lets nothing out records 0 MW and does NOT list export_limit under Not known yet.
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
@@ -1025,25 +1018,21 @@ for (const language of ["en", "tr"] as const) {
                 : "Grid export limit — Settings → Technical details",
         );
 
-        // (c) Surplus = Not sure is served (no refusal notice) and lists export_limit neutrally without "needed for forecasts".
+        // (c) An unknown device is served: no refusal and nothing left to fill in.
         await page
             .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
             .click();
         await page
-            .locator('input[name="surplus_to_grid"][value="not_sure"]')
+            .locator('input[name="zero_export_device"][value="not_sure"]')
             .check();
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await expect(
-            page.getByText(
-                tr
-                    ? "Şebekeye veriş sınırı — Ayarlar → Teknik bilgiler"
-                    : "Grid export limit — Settings → Technical details",
-            ),
+            page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
         ).toBeVisible();
         await expect(page.locator("main")).not.toContainText(
-            tr ? "tahmin için gerekir" : "needed for forecasts",
+            tr ? "Şebekeye veriş sınırı" : "Grid export limit",
         );
 
         // (d) Something else mount shows plain refusal on Review and pending page, omitting "Forecasts do not wait for them."
@@ -1614,7 +1603,7 @@ test("pending page distinguishes the agreement from the assumed inverter and met
     await page
         .getByLabel("Power in the connection agreement (kW)")
         .fill("1000");
-    await page.getByLabel(/^Yes$/).check();
+    await page.locator('input[name="zero_export_device"][value="no"]').check();
     await page
         .getByLabel("When did the plant start producing?")
         .fill("2025-10-01");
@@ -2011,29 +2000,31 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
         .getByLabel(/Unlicensed, its own site uses the energy first/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    // Surplus missing validation on Size.
+    // The device question left open on Size.
     await page
         .locator('input[name="permitted_power_mode"][value="not_sure"]')
         .check();
     await expect(
         page.getByText(
-            "No forecasts until we know the power in the connection agreement.",
+            "No forecasts until we know the inverter capacity; you can enter it before sending.",
         ),
     ).toBeVisible();
     await page.getByLabel(/^A battery$/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("Choose one.")).toBeVisible();
-    await page.locator('input[name="surplus_to_grid"][value="no"]').check();
+    await page.locator('input[name="zero_export_device"][value="yes"]').check();
     await expect(
-        page.getByText("No forecast yet when no surplus goes to the grid."),
+        page.getByText(
+            "No forecast yet when a device stops energy going to the grid.",
+        ),
     ).toBeVisible();
     await page
-        .locator('input[name="surplus_to_grid"][value="not_sure"]')
+        .locator('input[name="zero_export_device"][value="not_sure"]')
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(
         page.getByText(
-            "No forecasts until we know the power in the connection agreement.",
+            "No forecasts until we know the inverter capacity; you can enter it before sending.",
         ),
     ).toBeVisible();
 
@@ -2041,13 +2032,13 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByText(
-            "No forecasts until you enter the power in the connection agreement (inverter capacity, grid export limit).",
+            "Enter the inverter capacity in Settings → Technical details to get forecasts.",
         ),
     ).toBeVisible();
     await expect(page.getByText("A battery")).toBeVisible();
     await page
         .getByRole("button", {
-            name: "Add: Power in the connection agreement",
+            name: "Add: Inverter capacity",
         })
         .click();
     await expect(page).toHaveURL(/\/settings\/\?view=configuration$/);
@@ -2100,7 +2091,9 @@ for (const lang of ["en", "tr"] as const) {
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
             .check();
         await page.locator('input[name="permitted_power_text"]').fill("400");
-        await page.getByLabel(tr ? /^Evet$/ : /^Yes$/).check();
+        await page
+            .locator('input[name="zero_export_device"][value="no"]')
+            .check();
         await page
             .getByLabel(
                 tr
@@ -2534,7 +2527,7 @@ test("starting over resets power fields so choosing roof preselects kW again", a
 for (const lang of ["en", "tr"] as const) {
     const tr = lang === "tr";
 
-    test(`own-site plant with unknown agreement power names the connection agreement once (${lang})`, async ({
+    test(`own-site plant with unknown agreement power is asked for its inverter capacity (${lang})`, async ({
         page,
     }) => {
         await setupRegistrationMock(page, { language: lang });
@@ -2574,7 +2567,7 @@ for (const lang of ["en", "tr"] as const) {
             .locator('input[name="permitted_power_mode"][value="not_sure"]')
             .check();
         await page
-            .locator('input[name="surplus_to_grid"][value="yes"]')
+            .locator('input[name="zero_export_device"][value="no"]')
             .check();
         await page
             .getByLabel(
@@ -2590,8 +2583,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bağlantı anlaşmasındaki güç bilinmeden tahmin yapılamaz."
-                    : "No forecasts until we know the power in the connection agreement.",
+                    ? "İnverter gücü bilinmeden tahmin yapılamaz; onaya göndermeden önce girebilirsiniz."
+                    : "No forecasts until we know the inverter capacity; you can enter it before sending.",
             ),
         ).toBeVisible();
         await expect(
@@ -2610,23 +2603,16 @@ for (const lang of ["en", "tr"] as const) {
                     : "No production data yet. You upload the production file right after sending this for approval.",
             ),
         ).toBeVisible();
-        // Notice Change opens Size step at the connection agreement power question.
+        // The notice opens the inverter capacity on the same step.
         await page
             .locator(".notice")
             .getByRole("button", {
-                name: tr
-                    ? "Değiştir: Bağlantı anlaşmasındaki güç"
-                    : "Change: Power in the connection agreement",
+                name: tr ? "Ekle: İnverter gücü" : "Add: Inverter capacity",
             })
             .click();
         await expect(
-            page.locator(
-                'input[name="permitted_power_mode"][value="not_sure"]',
-            ),
+            page.locator('input[name="inverter_capacity"]'),
         ).toBeFocused();
-        await page
-            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-            .click();
 
         await page
             .getByRole("button", {
@@ -2636,8 +2622,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bağlantı anlaşmasındaki güç (inverter gücü, şebekeye veriş sınırı) girilene kadar tahmin yapılamaz."
-                    : "No forecasts until you enter the power in the connection agreement (inverter capacity, grid export limit).",
+                    ? "Tahmin için Ayarlar → Teknik bilgiler bölümünden inverter gücünü girin."
+                    : "Enter the inverter capacity in Settings → Technical details to get forecasts.",
             ),
         ).toBeVisible();
         await expect(
@@ -3055,7 +3041,7 @@ test("refused stored-site submission clears its arrival marker", async ({
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
 
-    test(`pending page marks unknown export limit as not known yet with Add (${language})`, async ({
+    test(`neither the review nor the pending page asks a factory for a grid limit (${language})`, async ({
         page,
     }) => {
         await setupRegistrationMock(page, { language });
@@ -3099,7 +3085,7 @@ for (const language of ["en", "tr"] as const) {
             .check();
         await page.locator('input[name="permitted_power_text"]').fill("1000");
         await page
-            .locator('input[name="surplus_to_grid"][value="not_sure"]')
+            .locator('input[name="zero_export_device"][value="not_sure"]')
             .check();
         await page
             .getByLabel(
@@ -3113,13 +3099,11 @@ for (const language of ["en", "tr"] as const) {
             .click();
 
         await expect(
-            page.getByText(
-                tr
-                    ? "Şebekeye veriş sınırı — Ayarlar → Teknik bilgiler"
-                    : "Grid export limit — Settings → Technical details",
-                { exact: true },
-            ),
+            page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
         ).toBeVisible();
+        await expect(page.locator(".review-summary")).not.toContainText(
+            tr ? "Şebekeye veriş sınırı" : "Grid export limit",
+        );
 
         await page
             .getByRole("button", {
@@ -3135,25 +3119,11 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
 
         await expect(
-            page
-                .locator(".pending-plant-summary dd")
-                .getByText(tr ? "Henüz bilinmiyor" : "Not known yet", {
-                    exact: true,
-                }),
-        ).toHaveCount(0);
-        const pendingLine = tr
-            ? "Şebekeye veriş sınırı bilinmiyor"
-            : "Export limit not known";
-        await expect(
-            page.locator(".pending-plant-summary").getByText(pendingLine, {
-                exact: true,
-            }),
+            page.locator(".pending-plant-summary .review-grid"),
         ).toBeVisible();
-
-        const addButton = page.getByRole("button", {
-            name: tr ? "Ekle: Şebekeye veriş sınırı" : "Add: Grid export limit",
-        });
-        await expect(addButton).toHaveText(tr ? "Ekle" : "Add");
+        await expect(page.locator(".pending-plant-summary")).not.toContainText(
+            tr ? /Şebekeye veriş sınırı/ : /export limit/i,
+        );
     });
 
     test(`failed inline review refresh shows the server reason followed by kept sentence (${language})`, async ({
@@ -3405,7 +3375,9 @@ for (const language of ["en", "tr"] as const) {
             .check();
         await page.locator('input[name="permitted_power_text"]').fill("1000");
         await page
-            .locator('input[name="surplus_to_grid"][value="yes"]')
+            .locator(
+                `input[name="zero_export_device"][value="${tr ? "yes" : "no"}"]`,
+            )
             .check();
         await page
             .getByLabel(
@@ -3428,14 +3400,13 @@ for (const language of ["en", "tr"] as const) {
                   "Santralin üretim lisansı var mı?",
                   "Panel gücü (DC)",
                   "Bağlantı anlaşmasındaki güç",
-                  "Fazla enerji şebekeye veriliyor mu?",
+                  "Şebekeye enerji verilmesini engelleyen bir cihaz var mı?",
                   "Üretime başlama tarihi",
                   "Depolama veya başka üretim",
                   "Ölçüm noktası",
                   "Satıcı",
                   "Şebeke seviyesi",
                   "İnverter gücü",
-                  "Şebekeye veriş sınırı",
                   "Doğu tarafı · Eğim",
                   "Batı tarafı · Eğim",
                   "Doğu / batı payı",
@@ -3446,14 +3417,13 @@ for (const language of ["en", "tr"] as const) {
                   "Does the plant hold a generation licence?",
                   "Panel power (DC)",
                   "Power in the connection agreement",
-                  "Does the surplus go to the grid?",
+                  "Is there a device that stops energy going to the grid?",
                   "Production start date",
                   "Storage or other generation",
                   "Meter point",
                   "Seller",
                   "Grid level",
                   "Inverter capacity",
-                  "Grid export limit",
                   "East side · Tilt",
                   "West side · Tilt",
                   "East / west share",
@@ -3488,7 +3458,15 @@ for (const language of ["en", "tr"] as const) {
 
         await expect(
             page.locator(".pending-plant-summary .review-row > dt"),
-        ).toHaveText(expectedLabels);
+        ).toHaveText(
+            // Without such a device the record holds nothing to show.
+            expectedLabels.filter(
+                (name) =>
+                    tr ||
+                    name !==
+                        "Is there a device that stops energy going to the grid?",
+            ),
+        );
     });
 
     test(`inline review update shows Updating next to edited row outside aria-busy (${language})`, async ({
@@ -3549,7 +3527,7 @@ for (const language of ["en", "tr"] as const) {
             .check();
         await page.locator('input[name="permitted_power_text"]').fill("1000");
         await page
-            .locator('input[name="surplus_to_grid"][value="yes"]')
+            .locator('input[name="zero_export_device"][value="no"]')
             .check();
         await page
             .getByLabel(
@@ -3662,7 +3640,7 @@ for (const language of ["en", "tr"] as const) {
     });
 
     for (const width of [390, 1280])
-        test(`assumed inverter capacity and grid export limit offer Change opening step 4 at their question (${language}, ${width})`, async ({
+        test(`the review corrects an assumed inverter capacity in place and says when it is low (${language}, ${width})`, async ({
             page,
         }) => {
             await setupRegistrationMock(page, { language });
@@ -3710,7 +3688,7 @@ for (const language of ["en", "tr"] as const) {
                 .locator('input[name="permitted_power_text"]')
                 .fill("1000");
             await page
-                .locator('input[name="surplus_to_grid"][value="yes"]')
+                .locator('input[name="zero_export_device"][value="no"]')
                 .check();
             await page
                 .getByLabel(
@@ -3728,76 +3706,41 @@ for (const language of ["en", "tr"] as const) {
                     hasText: tr ? /^İnverter gücü$/ : /^Inverter capacity$/,
                 }),
             });
-            await expect(inverterRow).not.toContainText(
-                tr
-                    ? "Bağlantı anlaşmasındaki güçten alındı."
-                    : "From the power in the connection agreement.",
+            const change = tr ? "Değiştir" : "Change";
+            const inverterName = tr ? "İnverter gücü" : "Inverter capacity";
+            await expect(inverterRow).toContainText(
+                tr ? "1.000\u00a0kW AC" : "1,000\u00a0kW AC",
             );
-            await expect(
-                inverterRow.getByRole("button", {
-                    name: tr
-                        ? "Değiştir: İnverter gücü"
-                        : "Change: Inverter capacity",
-                }),
-            ).toHaveCount(0);
-            const changeInverter = inverterRow.getByRole("button", {
-                name: tr
-                    ? "Anlaşma gücünü değiştir"
-                    : "Change the agreement power",
-            });
-            await expect(changeInverter).toBeVisible();
+            await expect(inverterRow).toContainText(
+                tr ? "tek hat şemasında yazar" : "on the single-line diagram",
+            );
             expect(
                 await page.evaluate(
                     () => document.documentElement.scrollWidth <= innerWidth,
                 ),
             ).toBe(true);
+            await inverterRow
+                .getByRole("button", { name: `${change}: ${inverterName}` })
+                .click();
+            const inverterInput = page.getByLabel(inverterName, {
+                exact: true,
+            });
+            await expect(inverterInput).toBeFocused();
+            await expect(inverterInput).toHaveValue("1000");
             expect(await accessibilityViolations(page, "main")).toEqual([]);
-            await changeInverter.click();
-            await expect(
-                page.locator('input[name="permitted_power_text"]'),
-            ).toBeFocused();
-            await page
-                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-                .click();
-            await expect(
-                page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
-            ).toBeVisible();
-
-            const exportLimitRow = page.locator(".review-row").filter({
-                has: page.locator("dt", {
-                    hasText: tr
-                        ? /^Şebekeye veriş sınırı$/
-                        : /^Grid export limit$/,
-                }),
-            });
-            await expect(exportLimitRow).not.toContainText(
+            await inverterInput.fill("800");
+            await inverterInput.press("Enter");
+            await expect(inverterRow).toContainText("800\u00a0kW AC");
+            await expect(inverterRow).toContainText(
                 tr
-                    ? "Anlaşma gücünden ve fazla enerji yanıtınızdan alındı."
-                    : "From the agreement power and your surplus answer.",
+                    ? "Bağlantı anlaşmasındaki güçten küçük: tüm inverterlerin toplamı mı?"
+                    : "Below the power in the connection agreement: is this the total of all inverters?",
             );
-            await expect(
-                exportLimitRow.getByRole("button", {
-                    name: tr
-                        ? "Değiştir: Şebekeye veriş sınırı"
-                        : "Change: Grid export limit",
-                }),
-            ).toHaveCount(0);
-            const changeExportLimit = exportLimitRow.getByRole("button", {
-                name: tr
-                    ? "Fazla enerji yanıtını değiştir"
-                    : "Change the surplus answer",
-            });
-            await expect(changeExportLimit).toBeVisible();
-            await changeExportLimit.click();
-            await expect(
-                page.locator('input[name="surplus_to_grid"][value="yes"]'),
-            ).toBeFocused();
-            await page
-                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
-                .click();
-            await expect(
-                page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
-            ).toBeVisible();
+            expect(
+                await page.evaluate(
+                    () => document.documentElement.scrollWidth <= innerWidth,
+                ),
+            ).toBe(true);
         });
 
     test(`review and pending unify percent style, capitalised values and spaced assumed badges (${language})`, async ({
@@ -4049,7 +3992,7 @@ const typedAnswers = [
         typed: "18.5",
         invalid: "95",
         error: "Enter a tilt angle from 0 to 90.",
-        overrides: [{ position: 1, tilt: 18.5 }],
+        sent: { array_overrides: [{ position: 1, tilt: 18.5 }] },
     },
     {
         name: "east share",
@@ -4059,10 +4002,22 @@ const typedAnswers = [
         typed: "60",
         invalid: "0",
         error: "Enter a percentage between 1 and 99.",
-        overrides: [
-            { position: 1, dc_share: "0.600000" },
-            { position: 2, dc_share: "0.400000" },
-        ],
+        sent: {
+            array_overrides: [
+                { position: 1, dc_share: "0.600000" },
+                { position: 2, dc_share: "0.400000" },
+            ],
+        },
+    },
+    {
+        name: "inverter power",
+        direction: /^South$/,
+        change: /(Add|Change): Inverter capacity/,
+        field: "inverter_capacity",
+        typed: "450",
+        invalid: "0",
+        error: "Enter a value above 0.",
+        sent: { inverter_capacity_mw: 0.45 },
     },
 ];
 
@@ -4084,9 +4039,7 @@ for (const answer of typedAnswers) {
 
         await page.getByRole("button", { name: "Send for approval" }).click();
         await expect.poll(() => calls.createdPayloads).toHaveLength(1);
-        expect(calls.createdPayloads[0]!.array_overrides).toEqual(
-            answer.overrides,
-        );
+        expect(calls.createdPayloads[0]).toMatchObject(answer.sent);
     });
 
     test.describe("on a phone", () => {
@@ -4112,9 +4065,7 @@ for (const answer of typedAnswers) {
             await input.fill(answer.typed);
             await send.tap();
             await expect.poll(() => calls.createdPayloads).toHaveLength(1);
-            expect(calls.createdPayloads[0]!.array_overrides).toEqual(
-                answer.overrides,
-            );
+            expect(calls.createdPayloads[0]).toMatchObject(answer.sent);
         });
     });
 }
@@ -4136,9 +4087,7 @@ for (const answer of typedAnswers)
         await expect(input).toHaveValue(answer.typed);
         await page.getByRole("button", { name: "Send for approval" }).click();
         await expect.poll(() => calls.createdPayloads).toHaveLength(1);
-        expect(calls.createdPayloads[0]!.array_overrides).toEqual(
-            answer.overrides,
-        );
+        expect(calls.createdPayloads[0]).toMatchObject(answer.sent);
     });
 
 test("a tilt being typed goes with the panel direction it was typed for", async ({
@@ -4296,4 +4245,176 @@ test("discarding a draft another tab replaced keeps the newer one", async ({
     await expect(
         page.getByText("You started adding a plant: Plant B."),
     ).toBeVisible();
+});
+
+async function openOwnSiteReview(page: Page, agreementKw: string | null) {
+    await page.goto("/app/w/1/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("Factory roof");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/its own site uses the energy first/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Panel power (DC)").fill("1500");
+    if (agreementKw === null)
+        await page
+            .locator('input[name="permitted_power_mode"][value="not_sure"]')
+            .check();
+    else {
+        await page.getByLabel("Enter power (kW)").check();
+        await page
+            .locator('input[name="permitted_power_text"]')
+            .fill(agreementKw);
+    }
+    await page
+        .locator('input[name="zero_export_device"][value="not_sure"]')
+        .check();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeEnabled();
+}
+
+test("a looked at or emptied inverter power stays the assumption", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await openOwnSiteReview(page, "1000");
+    const review = page.locator(".review-summary");
+    const change = page.getByRole("button", {
+        name: "Change: Inverter capacity",
+    });
+    const input = page.locator('input[name="inverter_capacity"]');
+    await change.click();
+    await input.fill("1.200");
+    await input.press("Enter");
+    await expect(review.getByText(/Check the dot in 1\.200/)).toBeVisible();
+    await page.getByRole("button", { name: /1200\skW/ }).click();
+    await expect(input).toHaveValue("1200");
+    await input.press("Enter");
+    await expect(review.getByText("1,200\u00a0kW AC")).toBeVisible();
+
+    await change.click();
+    await input.fill("");
+    await input.press("Enter");
+    await expect(review.getByText("1,000\u00a0kW AC")).toBeVisible();
+
+    await change.click();
+    await expect(input).toHaveValue("1000");
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]).not.toHaveProperty("inverter_capacity_mw");
+});
+
+test("an emptied inverter power shows the assumption while the summary cannot refresh", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await openOwnSiteReview(page, "1000");
+    const review = page.locator(".review-summary");
+    const change = page.getByRole("button", {
+        name: "Change: Inverter capacity",
+    });
+    const input = page.locator('input[name="inverter_capacity"]');
+    await change.click();
+    await input.fill("1200");
+    await input.press("Enter");
+    await expect(review.getByText("1,200\u00a0kW AC")).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeEnabled();
+
+    await page.route("**/api/tenants/1/sites/preview/", (route) =>
+        route.fulfill({ status: 500, json: {} }),
+    );
+    await change.click();
+    await input.fill("");
+    await input.press("Enter");
+    await expect(review.getByText(/Your change is kept/)).toBeVisible();
+    await expect(review.getByText("1,000\u00a0kW AC")).toBeVisible();
+    await expect(review.getByText("1,200\u00a0kW AC")).toHaveCount(0);
+});
+
+test("an inverter power being typed goes with the unit it was typed in", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await openOwnSiteReview(page, "1000");
+    await page
+        .getByRole("button", { name: "Change: Inverter capacity" })
+        .click();
+    const input = page.locator('input[name="inverter_capacity"]');
+    await input.fill("1200");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("radio", { name: "MW / MWp" }).check();
+    await page.getByLabel("Panel power (DC)").fill("1.5");
+    await page.locator('input[name="permitted_power_text"]').fill("1");
+    await page.getByRole("button", { name: "Continue" }).click();
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeEnabled();
+    await expect(input).toHaveCount(0);
+    await send.click();
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]).not.toHaveProperty("inverter_capacity_mw");
+});
+
+test("an inverter power answers for an unknown agreement power and survives a reload", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await openOwnSiteReview(page, null);
+    const waits = page.getByText(
+        /^No forecasts until we know the inverter capacity/,
+    );
+    await expect(waits).toBeVisible();
+    await page
+        .locator(".review-row")
+        .getByRole("button", { name: "Add: Inverter capacity" })
+        .click();
+    await page.locator('input[name="inverter_capacity"]').fill("1200");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(waits).toHaveCount(0);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(waits).toHaveCount(0);
+    await page.reload();
+    const next = page.getByRole("button", { name: "Continue", exact: true });
+    await next.click();
+    await expect(page.getByText("Step 4 of 5")).toBeVisible();
+    await next.click();
+    await expect(
+        page.locator(".review-summary").getByText("1,200\u00a0kW AC"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]!.inverter_capacity_mw).toBe(1.2);
+});
+
+test("the pending page shows a corrected inverter power beside the agreement power", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await openOwnSiteReview(page, "1000");
+    await page
+        .getByRole("button", { name: "Change: Inverter capacity" })
+        .click();
+    await page.locator('input[name="inverter_capacity"]').fill("1200");
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    const row = (label: string) =>
+        page.locator(".pending-plant-summary .review-row").filter({
+            has: page.locator("dt", { hasText: label }),
+        });
+    await expect(row("Power in the connection agreement")).toContainText(
+        /1,000/,
+    );
+    await expect(row("Inverter capacity")).toContainText(/1,200/);
+    await expect(
+        row("Inverter capacity").locator(".assumed-badge"),
+    ).toHaveCount(0);
 });

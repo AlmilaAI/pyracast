@@ -6,7 +6,6 @@ from pyracast.local_time import local_slot
 HISTORY_CLOCK = "00:00"
 HISTORY_END_CLOCK = "09:00"
 NIGHT_RETRY_DELAY = timedelta(minutes=30)
-INTRADAY_HISTORY_WINDOW = timedelta(minutes=30)
 
 
 def next_attempt_start(

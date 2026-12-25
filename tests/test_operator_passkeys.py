@@ -18,6 +18,7 @@ from allauth.mfa.models import Authenticator
 from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from allauth.mfa.webauthn.internal.auth import STATE_SESSION_KEY
 from allauth.usersessions.models import UserSession
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.messages.middleware import MessageMiddleware
 from django.contrib.sessions.models import Session
@@ -82,6 +83,7 @@ VERIFY = NEW + "verify/"
 RECOVERY = "account/authenticators/recovery-codes"
 CONFIRMATION = "admin/workspace/confirm.html"
 UP = AuthenticatorData.FLAG.UP
+CONSOLE_WINDOW = settings.PYRACAST_CONSOLE_PROOF_SECONDS
 KEPT_KEY = b"Confirm with a passkey you"
 FAULTS: dict[str, dict[str, Any]] = {
     "no-user-verification": {"flags": UP},
@@ -106,11 +108,19 @@ def operator(name: str = "operator", *, superuser: bool = True) -> User:
     return user
 
 
-def session(user: User, factor: Authenticator, *, confirmed: bool = False) -> Client:
+def session(
+    user: User, factor: Authenticator, *, confirmed: bool = False, proof_age: float = 0
+) -> Client:
     client = browser()
     client.force_login(user)
     with_proof(
-        client, user, "mfa", age=0, reauthenticated=confirmed, type=factor.type, id=factor.pk
+        client,
+        user,
+        "mfa",
+        age=proof_age,
+        reauthenticated=confirmed,
+        type=factor.type,
+        id=factor.pk,
     )
     return client
 
@@ -126,11 +136,11 @@ def bridge(
     return session(user, factor, confirmed=confirmed), user, factor, secret
 
 
-def passkey_operator() -> tuple[Client, User, Authenticator, PasskeyDevice]:
+def passkey_operator(*, proof_age: float = 0) -> tuple[Client, User, Authenticator, PasskeyDevice]:
     user = operator()
     device = PasskeyDevice()
     factor = device.seed(user, "Computer")
-    return session(user, factor), user, factor, device
+    return session(user, factor, proof_age=proof_age), user, factor, device
 
 
 def factors(user: User) -> list[str]:
@@ -184,7 +194,7 @@ def failures(events: Callable[[], list[dict[str, Any]]], event: str) -> list[dic
 def test_a_refused_passkey_confirmation_records_one_failure(
     fault: str, events: Callable[[], list[dict[str, Any]]]
 ) -> None:
-    client, user, _, device = passkey_operator()
+    client, user, _, device = passkey_operator(proof_age=CONSOLE_WINDOW)
     options = requested(client, CONFIRM)
     before = len(events())
     refused = submit(client, CONFIRM, {"credential": device.assertion(options, **FAULTS[fault])})
@@ -415,8 +425,8 @@ def test_a_committed_passkey_answer_with_lost_headers_requires_a_fresh_sign_in(
     if pending.activation:
         assert b"Phone" in destination.content
     assert proofs(client) == []
-    assert confirmed_page(settings_change(client))
-    assert NotificationSettings.objects.get(pk=1).max_recipients == 5
+    assert settings_change(client).status_code == 302
+    assert NotificationSettings.objects.get(pk=1).max_recipients == 8
 
 
 def test_a_delivered_passkey_cookie_keeps_the_session_and_refuses_a_spent_answer(
@@ -566,18 +576,69 @@ def test_passkey_confirmation_and_console_access_expire_at_their_boundaries(
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
     assert device.verify(client, CONFIRM).status_code == 200
     clock.time = lambda: now + 299
-    assert settings_change(client).status_code == 302
+    assert client.get(NEW).status_code == 200
     clock.time = lambda: now + 300
+    assert confirmed_page(client.get(NEW))
+    clock.time = lambda: now + CONSOLE_WINDOW - 1
+    assert settings_change(client).status_code == 302
+    assert client.get("/admin/").status_code == 200
+    clock.time = lambda: now + CONSOLE_WINDOW
     refused = settings_change(client, 9, 8)
     assert confirmed_page(refused)
     assert b"Use passkey" in refused.content
     assert b'name="code"' not in refused.content
     assert NotificationSettings.objects.get().max_recipients == 8
-
-    clock.time = lambda: now + 3599
-    assert client.get("/admin/").status_code == 200
-    clock.time = lambda: now + 3600
     assert confirmed_page(client.get("/admin/"))
+
+
+def test_a_passkey_sign_in_changes_the_console_but_not_the_passkeys() -> None:
+    _, user, first, _ = passkey_operator()
+    phone = PasskeyDevice()
+    phone.seed(user, "Phone")
+    NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
+    client = browser()
+    assert phone.verify(client, LOGIN).status_code == 200
+
+    assert client.get("/admin/").status_code == 200
+    assert settings_change(client).status_code == 302
+    assert NotificationSettings.objects.get().max_recipients == 8
+
+    enrollment = client.get(NEW)
+    assert confirmed_page(enrollment)
+    assert enrollment.context["cancel"] == LIST
+    assert kept_key_asked(console_post(client, removal(first), {}))
+    assert Authenticator.objects.filter(pk=first.pk).exists()
+
+
+def test_an_old_session_is_asked_once_to_read_and_change_the_console() -> None:
+    client, _, _, device = passkey_operator(proof_age=24 * 60 * 60)
+    NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
+    assert confirmed_page(client.get("/admin/"))
+
+    assert device.verify(client, CONFIRM).status_code == 200
+
+    assert client.get("/admin/").status_code == 200
+    assert settings_change(client).status_code == 302
+    assert NotificationSettings.objects.get().max_recipients == 8
+
+
+def test_the_proof_of_a_removed_passkey_opens_and_changes_nothing() -> None:
+    client, user, first, _ = passkey_operator()
+    PasskeyDevice().seed(user, "Phone")
+    tenant = Tenant.objects.create(name="Customer workspace")
+    NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
+    first.delete()
+
+    for path in ("/admin/", reverse("admin:workspace_emails")):
+        assert client.get(path)["Location"].startswith("/admin/login/")
+    assert settings_change(client).status_code == 302
+    console_post(
+        client,
+        reverse("admin:workspace_support_open", args=[tenant.pk]),
+        {"reason": "Ticket 12"},
+    )
+    assert NotificationSettings.objects.get().max_recipients == 5
+    assert not SupportVisit.objects.exists()
 
 
 def test_console_confirmation_returns_to_the_requested_page_after_passkey_use() -> None:
@@ -663,7 +724,7 @@ def test_weather_retry_and_limit_changes_require_fresh_console_confirmation(
     else:
         secret = with_totp(user)
         credential = Authenticator.objects.get(user=user, type=Authenticator.Type.TOTP)
-    client = session(user, credential)
+    client = session(user, credential, proof_age=CONSOLE_WINDOW)
 
     assert confirmed_page(console_post(client, settings_path, limit))
     assert confirmed_page(console_post(client, plant_path, retry))
@@ -1213,7 +1274,15 @@ def test_removal_requires_confirmation_with_a_passkey_that_stays(
     assert session_user(other) == user.pk
     unproven = browser()
     unproven.force_login(user)
-    with_proof(unproven, user, "mfa", age=3600, reauthenticated=True, type=first.type, id=first.pk)
+    with_proof(
+        unproven,
+        user,
+        "mfa",
+        age=CONSOLE_WINDOW,
+        reauthenticated=True,
+        type=first.type,
+        id=first.pk,
+    )
     assert confirmed_page(unproven.get(removal(first)))
     assert confirmed_page(console_post(unproven, removal(first), {}))
     opened = client.get(removal(first))
@@ -1401,8 +1470,8 @@ def test_an_operator_can_sign_in_with_a_passkey(password_first: bool) -> None:
     assert proofs(client) == []
 
 
-def test_support_entry_requires_a_recent_passkey_confirmation() -> None:
-    client, user, _, device = passkey_operator()
+def test_support_entry_accepts_a_passkey_sign_in_of_the_last_two_hours() -> None:
+    client, user, key, _ = passkey_operator(proof_age=90 * 60)
     tenant = Tenant.objects.create(name="Customer workspace")
     workspace = reverse("admin:workspace_tenant", args=[tenant.pk])
     entry = reverse("admin:workspace_support_open", args=[tenant.pk])
@@ -1410,11 +1479,9 @@ def test_support_entry_requires_a_recent_passkey_confirmation() -> None:
     assert response.status_code == 200
     assert b'name="code"' not in response.content
     assert b'data-passkey-action="support"' in response.content
-    denied = console_post(client, entry, {"reason": "Ticket 12"})
-    assert denied.status_code == 400
-    assert b'value="Ticket 12"' in denied.content
+    expired = session(user, key, proof_age=CONSOLE_WINDOW)
+    assert confirmed_page(console_post(expired, entry, {"reason": "Ticket 12"}))
     assert not SupportVisit.objects.exists()
-    assert device.verify(client, CONFIRM).status_code == 200
     missing_reason = console_post(client, entry, {"reason": ""})
     assert missing_reason.status_code == 400
     assert b"This field is required." in missing_reason.content

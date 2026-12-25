@@ -1,6 +1,7 @@
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
@@ -13,7 +14,7 @@ from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.day_overlays import Overlays, past_day_overlays
 from pyracast.plants.forecast_selection import RequestedMode
-from pyracast.plants.forecasting import require_resolution, with_latest_known_configuration
+from pyracast.plants.forecasting import require_resolution
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days, chosen_retrospective_day
 from pyracast.plants.issued_forecasts import (
@@ -29,7 +30,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
-from pyracast.plants.regime import plant_regime, with_latest_regime
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError, log_fault, stored_data
 
@@ -44,6 +45,25 @@ class PendingCallsReader(Protocol):
         *,
         target_dates: Iterable[date] | None = None,
     ) -> Collection[tuple[datetime, datetime, str]]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class OutlookReadings:
+    """What a forecast day tells from the plant's readings; `unavailable` while they cannot be
+    read, which leaves the forecast itself as it is."""
+
+    unavailable: bool = False
+    latest_usable_day: date | None = None
+    production_by_upload: bool = False
+    has_confirmed_file: bool = False
+    old_production_day: date | None = None
+    forecast_reasons: Sequence[object] = ()
+
+
+class OutlookReadingsReader(Protocol):
+    def __call__(
+        self, plant: Plant, now: datetime, target_date: date, shown: Chosen | None, *, coming: bool
+    ) -> OutlookReadings: ...
 
 
 def _forecast_update_payload(
@@ -131,11 +151,9 @@ def plant_outlook(
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
     as_issued: bool = False,
-    prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,
-    forecast_basis: Callable[[Chosen], Mapping[str, object] | None] | None = None,
+    forecast_basis: Callable[[Chosen], dict[str, object] | None] | None = None,
     assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
-    production_record: Callable[[Plant, datetime], Mapping[str, object]] | None = None,
-    readiness: Callable[[Plant, datetime, date], Sequence[object]] | None = None,
+    readings: OutlookReadingsReader | None = None,
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
 ) -> dict[str, object]:
@@ -153,11 +171,6 @@ def plant_outlook(
             )
         plant = plants.get()
         plant.region = region
-        regime_rows = (
-            (() if (loaded := plant_regime(plant)) is None else loaded[1])
-            if target_date < today
-            else None
-        )
         if resolution_minutes is not None:
             require_resolution(resolution_minutes)
         requested = plant_forecast_interval(plant, resolution_minutes)
@@ -192,13 +205,10 @@ def plant_outlook(
                 mode=mode,
                 forecast_id=forecast_id,
                 official_plan_read=official_plan_read,
-                regime_rows=regime_rows,
                 extra_pending_calls=lazy_pending,
                 has_incidents_out=has_incidents,
             )
             chosen = selections[target_date]
-            if chosen.issue is None and target_date >= today and prepare is not None:
-                plant = with_latest_known_configuration(prepare(plants, now), now).get()
             overlays: Overlays | None = None
             if chosen.issue is None or (has_incidents and not has_incidents[0]):
                 overlays = ()
@@ -232,6 +242,7 @@ def plant_outlook(
             )
             outlook["assumed_state"] = assumed_state(effective_chosen) if assumed_state else None
             outlook["retrospective"] = None
+            shown = effective_chosen if chosen.issue is not None else None
             if (
                 mode == "auto"
                 and forecast_id is None
@@ -243,7 +254,6 @@ def plant_outlook(
                     target_date,
                     now=now,
                     official_plan_read=official_plan_read,
-                    regime_rows=regime_rows,
                 )
                 if issue is not None:
                     try:
@@ -258,17 +268,25 @@ def plant_outlook(
                         log_fault("plant", plant.pk, target_date, "retrospective", damage)
                     else:
                         outlook["unavailable_reason"] = "forecast_unavailable"
-            if readiness is not None:
-                outlook["forecast_reasons"] = (
-                    readiness(plant, now, target_date)
-                    if target_date >= today
-                    and outlook["result"] is None
-                    and outlook["retrospective"] is None
-                    else ()
-                )
-    if production_record and target_date >= today and chosen.issue is not None:
-        outlook.update(production_record(plant, now))
+                        shown = selected
+    if readings is not None:
+        _add_readings(
+            outlook, readings(plant, now, target_date, shown, coming=target_date >= today)
+        )
     return outlook
+
+
+def _add_readings(outlook: dict[str, Any], readings: OutlookReadings) -> None:
+    outlook.update(
+        readings_unavailable=readings.unavailable,
+        production_by_upload=readings.production_by_upload,
+        has_confirmed_file=readings.has_confirmed_file,
+        old_production_day=readings.old_production_day,
+        forecast_reasons=readings.forecast_reasons,
+    )
+    basis = (outlook["retrospective"] or outlook)["forecast_basis"]
+    if basis is not None:
+        basis["latest_usable_production_day"] = readings.latest_usable_day
 
 
 def day_outlook(

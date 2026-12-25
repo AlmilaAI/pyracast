@@ -223,6 +223,35 @@ test("a signed-in launch reaches the plants through one navigation behind the la
     await expect(page.getByText("Loading your workspaces…")).toHaveCount(0);
 });
 
+test("a link to a plant reads its plants beside the workspace list, once", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(instant);
+    await mockApi(page);
+    const events = recordRequests(page);
+    const plantsRead = page.waitForRequest("**/api/tenants/1/sites/");
+    await page.route("**/api/tenants/", async (route) => {
+        await plantsRead;
+        await route.fallback();
+    });
+    await page.goto("/app/w/1/plants/11/forecast/");
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
+    expect(
+        events.filter((event) => event === "sent GET /api/tenants/1/sites/"),
+    ).toHaveLength(1);
+});
+
+test("a link to the deleted plants reads no other plants", async ({ page }) => {
+    await mockApi(page);
+    const events = recordRequests(page);
+    await page.goto("/app/w/1/trash/");
+    await expect(
+        page.getByRole("heading", { name: "Deleted plants", exact: true }),
+    ).toBeVisible();
+    expect(events).toContain("sent GET /api/tenants/");
+    expect(events).not.toContain("sent GET /api/tenants/1/sites/");
+});
+
 test("a signed-out launch shows the launch card and then the sign-in form", async ({
     page,
 }) => {

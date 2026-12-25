@@ -381,10 +381,10 @@ def _freeze_unavailable(
 ) -> EmailMultiAlternatives:
     """Freezes the plain notice; a delivery prepared before keeps its day-ahead link and time."""
     message, payload = build_unavailable_message(delivery, now)
-    kept = (delivery.snapshot_id, delivery.method_issue_id) if frozen else (None, None)
+    kept_issue_id = delivery.method_issue_id if frozen else None
     prepared_at = (delivery.prepared_at or delivery.scheduled_for) if frozen else now
     fields = discard_freeze(delivery)
-    delivery.snapshot_id, delivery.method_issue_id = kept
+    delivery.method_issue_id = kept_issue_id
     delivery.prepared_at = prepared_at
     delivery.forecast_kind = PreparedMessageKind.UNAVAILABLE
     delivery.prepared_message = payload

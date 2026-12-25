@@ -22,9 +22,6 @@ from django.utils.formats import date_format
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.connections.models import SiteBinding
-from pyracast.connections.operations import create_account
-from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.capacity import Add, Row, Values
@@ -54,15 +51,7 @@ from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
-from tests.support.domain import (
-    NOW,
-    FakeAdapter,
-    System,
-    make_system,
-    plant_today,
-    seed_binding,
-    with_provider_site,
-)
+from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_api import layout_codes
@@ -363,12 +352,9 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
     )
 
 
-@pytest.mark.parametrize("with_site", [False, True])
-def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool) -> None:
+def test_fixed_panels_show_forecast_availability_before_approval() -> None:
     start = plant_today()
     system = make_system()
-    if with_site:
-        with_provider_site(system)
     create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -412,14 +398,11 @@ def assert_approval_describes(page: str, copy: str) -> None:
         if element and copy in " ".join(
             html.unescape(re.sub(r"<[^>]+>", "", element["text"])).split()
         ):
-            assert 'value="validate"' not in page or identifier not in described_by(
-                page, "validate"
-            )
             return
     pytest.fail(f"Approve plant must describe {copy!r}")
 
 
-def plant_for_history_review(weather: WeatherScenario, *, with_site: bool) -> Plant:
+def plant_for_history_review(weather: WeatherScenario) -> Plant:
     plant = weather.plant()
     weather.connect(plant)
     configuration = plant.current_configuration
@@ -440,29 +423,14 @@ def plant_for_history_review(weather: WeatherScenario, *, with_site: bool) -> Pl
         for offset in range(24)
     )
     decide_review(weather.admin, plant.region_id, ReviewDecision.SUSPEND, reason="Review again")
-    if with_site:
-        account = create_account(
-            weather.admin, provider="fixture", external_account_id="review-site", api_key=""
-        )
-        binding = seed_binding(
-            weather.admin,
-            plant.region_id,
-            provider_account_id=account.pk,
-            site_id="review-site",
-            capacity_kw=100_000,
-        )
-        validate_binding(weather.admin, binding.pk, FakeAdapter(), AS_OF)
     plant.region.refresh_from_db()
     return plant
 
 
-@pytest.mark.parametrize(
-    "with_site", [False, True], ids=["without-provider-site", "with-provider-site"]
-)
-def test_both_approval_forms_describe_the_paid_history_and_return_to_its_panel(
-    weather: WeatherScenario, with_site: bool
+def test_the_approval_form_describes_the_paid_history_and_returns_to_its_panel(
+    weather: WeatherScenario,
 ) -> None:
-    plant = plant_for_history_review(weather, with_site=with_site)
+    plant = plant_for_history_review(weather)
     url = f"/admin/plants/{plant.region_id}/"
     page = weather.client.get(url)
     assert page.status_code == 200
@@ -474,8 +442,6 @@ def test_both_approval_forms_describe_the_paid_history_and_return_to_its_panel(
     seen = form_fields(page.content, "approve")
     assert seen["declaration"]
     assert seen["expected_status"] == RegionStatus.SUSPENDED
-    if with_site:
-        assert form_fields(page.content, "validate")["declaration"] == seen["declaration"]
     weather.limits(1_000, 10_000)
 
     response = weather.client.post(url, seen | {"action": "approve"}, follow=True)
@@ -487,22 +453,6 @@ def test_both_approval_forms_describe_the_paid_history_and_return_to_its_panel(
     assert plant.region.status == RegionStatus.APPROVED
     assert weather.requests == []
     assert weather.feeds(plant).count() == 1
-
-
-def test_the_weather_estimate_keeps_the_existing_approval_blocker_description(
-    weather: WeatherScenario,
-) -> None:
-    plant = plant_for_history_review(weather, with_site=True)
-    binding = SiteBinding.objects.get(region=plant.region)
-    SiteBinding.objects.filter(pk=binding.pk).update(
-        validated_at=None, validated_credential_revision=None
-    )
-    page = weather.page(plant)
-    assert "approve-hint" in described_by(page, "approve")
-    assert_approval_describes(
-        page, "Weather collection is already active for this location (0 additional initial calls)."
-    )
-    assert weather.requests == []
 
 
 @pytest.mark.parametrize(
@@ -566,7 +516,7 @@ def test_approval_describes_the_applicable_limit_and_suppresses_it_for_held_weat
     other: str,
     date: str,
 ) -> None:
-    plant = plant_for_history_review(weather, with_site=False)
+    plant = plant_for_history_review(weather)
     weather.feeds(plant).delete()
     quote = {"en": "1,984 initial weather requests", "tr": "1.984 başlang\u0131ç isteği"}[language]
     assert_approval_describes(weather.page(plant, language), quote)
@@ -610,7 +560,7 @@ def test_a_database_failure_while_building_the_approval_page_returns_an_error(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     settings.DEBUG = False
-    plant = plant_for_history_review(weather, with_site=False)
+    plant = plant_for_history_review(weather)
     weather.feeds(plant).delete()
     url = f"/admin/plants/{plant.region_id}/"
     page = weather.client.get(url)
@@ -1177,7 +1127,7 @@ def test_a_location_correction_returns_the_plant_to_review_with_both_audit_event
 
 def test_a_waiting_location_request_blocks_a_correction_and_is_linked() -> None:
     system, _ = console_plant(approved=False)
-    with_provider_site(system)
+    Region.objects.filter(pk=system.region.pk).update(status=RegionStatus.REJECTED)
     request_location_change(
         Member(system.member),
         system.region.pk,
@@ -1197,7 +1147,7 @@ def test_a_waiting_location_request_blocks_a_correction_and_is_linked() -> None:
     assert "Approve or reject it before correcting the location." in refused.content.decode()
     assert link in refused.content.decode()
     region = Region.objects.get(pk=system.region.pk)
-    assert (region.latitude, region.status) == (40, RegionStatus.PENDING)
+    assert (region.latitude, region.status) == (40, RegionStatus.REJECTED)
     assert RegionLocationChangeRequest.objects.get().status == LocationChangeStatus.PENDING
 
 
@@ -1354,7 +1304,7 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
     )
     client, _ = verified_admin()
     opened = details(client, system.region, inverter_capacity_mw="140")
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
 
     refused = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
@@ -1377,7 +1327,7 @@ def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not
     )
     client, operator = verified_admin()
     form = PlantDetailsForm(details(client, system.region, inverter_capacity_mw="140"))
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
 
     with pytest.raises(Http404):
         save_plant_details(operator, system.region.pk, form)
@@ -2155,7 +2105,7 @@ def test_console_corrects_unlicensed_grid_level_before_and_after_approval() -> N
         },
     )
     assert rec.status_code == 302
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
 
     after_approval = admin_client.post(
         review_url,
@@ -2271,7 +2221,7 @@ def test_console_add_plant_records_layout_regime_and_equipment(
             "licence_choice": "unlicensed_own_site",
             "dc_capacity_mw": "1.5",
             "permitted_power_mw": "1.2",
-            "surplus_to_grid": "no",
+            "zero_export_device": "yes",
             "production_start": plant_today().isoformat(),
             "site_equipment": "storage",
         },
@@ -2325,7 +2275,7 @@ def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> No
             "licence_choice": "unlicensed_own_site",
             "dc_capacity_mw": "1.5",
             "permitted_power_mw": "1.2",
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
             "production_start": plant_today().isoformat(),
             "site_equipment": "none",
         },
@@ -2333,7 +2283,7 @@ def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> No
     assert created.status_code == 302, created.content
     region = Region.objects.get(tenant=tenant)
     plant = Plant.objects.get(region=region)
-    both_assumed = {"inverter_capacity_mw": "assumed", "export_limit_mw": "assumed"}
+    assumed = {"inverter_capacity_mw": "assumed"}
 
     def save(**changes: str) -> tuple[int, dict[str, str]]:
         saved = client.post(
@@ -2344,9 +2294,8 @@ def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> No
         [row] = capacity_rows(capacity)
         return capacity.revision, dict(row.provenance)
 
-    assert save(name="Renamed") == (1, both_assumed)
-    assert save(inverter_capacity_mw="1.1") == (2, {"export_limit_mw": "assumed"})
-    assert save(export_limit_mw="0.9") == (3, {})
+    assert save(name="Renamed") == (1, assumed)
+    assert save(inverter_capacity_mw="1.1") == (2, {})
 
 
 def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
@@ -2815,7 +2764,7 @@ def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> 
     assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Evet · Domestic panel</dd>" in tr
 
 
-def test_console_add_plant_surplus_refusal_direction_prompt_and_seller_other_limit() -> None:
+def test_console_add_plant_device_refusal_direction_prompt_and_seller_other_limit() -> None:
     admin_client, _ = verified_admin()
     system = make_system(approved=True)
     url = f"/admin/workspaces/{system.tenant.pk}/plants/new/"
@@ -2833,12 +2782,12 @@ def test_console_add_plant_surplus_refusal_direction_prompt_and_seller_other_lim
     assert ">Choose</option>" in _select_html(en_page, "direction")
     assert ">Not applicable</option>" not in _select_html(en_page, "direction")
     assert ">Not applicable</option>" in _select_html(en_page, "seller")
-    assert ">Not applicable</option>" in _select_html(en_page, "surplus_to_grid")
+    assert ">Not applicable</option>" in _select_html(en_page, "zero_export_device")
 
     assert ">Seçin</option>" in _select_html(tr_page, "direction")
     assert ">Geçerli değil</option>" not in _select_html(tr_page, "direction")
     assert ">Geçerli değil</option>" in _select_html(tr_page, "seller")
-    assert ">Geçerli değil</option>" in _select_html(tr_page, "surplus_to_grid")
+    assert ">Geçerli değil</option>" in _select_html(tr_page, "zero_export_device")
 
     assert 'name="seller_other"' in en_page
     assert 'maxlength="200"' in en_page.split('name="seller_other"', 1)[1].split(">", 1)[0]
@@ -2852,7 +2801,7 @@ def test_console_add_plant_surplus_refusal_direction_prompt_and_seller_other_lim
         "licence_choice": "unlicensed_all_grid",
         "dc_capacity_mw": "10",
         "permitted_power_mw": "8",
-        "surplus_to_grid": "yes",
+        "zero_export_device": "no",
         "production_start": today,
         "site_equipment": "none",
     }

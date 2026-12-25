@@ -14,7 +14,6 @@ from pyracast.plants.models import Plant
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import (
     assert_scale_invariant,
-    count_queries,
     query_budget,
 )
 from tests.support.domain import NOW, System
@@ -34,7 +33,7 @@ POLLED = {
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     f"{REGION}plants/": ("", 19),
     f"{PLANT}code/": ("", 19),
-    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 19),
+    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 23),
     f"{PLANT}outage-candidates/": ("", 22),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
     f"{PLANT}production/imports/": ("", 19),
@@ -137,21 +136,20 @@ def test_polled_reads_stay_within_their_statement_budget(workspace: Workspace, r
         assert not [sql for sql in captured if 'FROM "plants_publishedseries"' in sql]
 
 
-def test_an_empty_past_automatic_forecast_has_one_additional_statement(
+def test_an_empty_past_automatic_forecast_reads_no_reasons_for_a_wait(
     workspace: Workspace,
 ) -> None:
     route = f"{PLANT}forecast/"
     past = (NOW.date() - timedelta(days=4)).isoformat()
-    today_url = workspace.url(route, f"date={DAY}&resolution_minutes=60")
     past_url = workspace.url(route, f"date={past}&resolution_minutes=60")
-    workspace.client.get(today_url)
-    today_count = count_queries(lambda: workspace.client.get(today_url))
+    workspace.client.get(past_url)
 
-    with query_budget(today_count + 1) as statements:
+    with query_budget(20) as statements:
         response = workspace.client.get(past_url)
 
     assert response.status_code == 200, response.content
-    assert len(statements) == today_count + 1
+    assert response.json()["forecast_reasons"] == []
+    assert not [statement for statement in statements if "statement_timeout" in statement]
 
 
 def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspace) -> None:
@@ -241,7 +239,7 @@ def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budg
                         "permitted_power_mw": 4.0,
                         "production_start": day,
                         "licence_choice": "unlicensed_own_site",
-                        "surplus_to_grid": "yes",
+                        "zero_export_device": "no",
                         "site_equipment": "none",
                     },
                     content_type="application/json",

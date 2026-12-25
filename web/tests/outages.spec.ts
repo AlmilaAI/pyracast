@@ -176,6 +176,8 @@ async function workspace(
                                       : null,
                               open_loss_next_ask_on: null,
                               open_loss_answer_id: null,
+                              open_loss_recorded_by: null,
+                              open_loss_confirmed_on: null,
                           },
                       ]
                     : [];
@@ -218,6 +220,8 @@ async function workspace(
                                     : null,
                             open_loss_next_ask_on: null,
                             open_loss_answer_id: null,
+                            open_loss_recorded_by: null,
+                            open_loss_confirmed_on: null,
                         },
                     }),
                 });
@@ -1403,6 +1407,8 @@ function listedOutage(
         open_loss_question: null,
         open_loss_next_ask_on: null,
         open_loss_answer_id: null,
+        open_loss_recorded_by: null,
+        open_loss_confirmed_on: null,
     };
 }
 
@@ -1651,6 +1657,63 @@ test("a resolution form whose outage comes to wait for the member's own request 
     ).toBeVisible();
     await expect(resolvedAt).toHaveCount(0);
     expect(submissions).toHaveLength(0);
+});
+
+test("a confirmed resolution that was recorded although its answer was lost offers nothing more to send", async ({
+    page,
+}) => {
+    let recorded = false;
+    const confirmed: boolean[] = [];
+    await memberOutages(page, () => memberList(recorded ? 4 : null));
+    await page.route("**/change-requests/incidents/", (route) => {
+        const { confirm_large_update = false } = route
+            .request()
+            .postDataJSON() as { confirm_large_update?: boolean };
+        confirmed.push(confirm_large_update);
+        if (!confirm_large_update)
+            return route.fulfill({
+                status: 409,
+                json: {
+                    code: "outage_update_confirmation_required",
+                    message: "Confirmation required.",
+                    changed_days: 40,
+                    first_date: "2026-10-01",
+                    last_date: "2026-11-09",
+                },
+            });
+        recorded = true;
+        return route.abort("failed");
+    });
+    await openOutages(page);
+    const inverter = outageCard(page, "Inverter offline");
+    await inverter
+        .getByRole("button", { name: "End outage", exact: true })
+        .click();
+    const resolvedAt = inverter.getByLabel("End", { exact: true });
+    await resolvedAt.fill("2026-11-10T14:00");
+    const send = inverter.getByRole("button", {
+        name: "Send for approval",
+        exact: true,
+    });
+    await send.click();
+    const question = inverter
+        .locator(".notice")
+        .filter({ hasText: /forecasts of 40 days/ });
+    await question
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+
+    await expect(
+        inverter.getByRole("status").filter({ hasText: heldText }),
+    ).toBeVisible();
+    await expect(inverter.getByRole("alert")).toContainText("Outcome unknown");
+    await expect(question).toHaveCount(0);
+    await expect(send).toHaveCount(0);
+    await expect(resolvedAt).toHaveValue("2026-11-10T14:00");
+    await expect(
+        inverter.getByRole("button", { name: "Close", exact: true }),
+    ).toBeFocused();
+    expect(confirmed).toEqual([false, true]);
 });
 
 test("a conflict answer that already carries the member's own request holds the editor before the list reloads", async ({
@@ -2289,6 +2352,7 @@ const stationWords = {
         end: "Back in service",
         saveReturn: "Save",
         backDay: "Back in service on",
+        earlier: "An earlier day",
     },
     tr: {
         outages: "Kesintiler",
@@ -2304,6 +2368,7 @@ const stationWords = {
         end: "Yeniden devrede",
         saveReturn: "Kaydet",
         backDay: "Devreye girdiği gün",
+        earlier: "Daha önceki bir gün",
     },
 };
 
@@ -2397,6 +2462,9 @@ for (const language of ["en", "tr"] as const)
             await page
                 .getByRole("button", { name: words.end, exact: true })
                 .click();
+            await page
+                .getByRole("radio", { name: words.earlier, exact: true })
+                .check();
             const back = page.getByLabel(words.backDay, { exact: true });
             await expect(back).toHaveAttribute("type", "date");
             await expect(back).toHaveAttribute("min", "2026-11-04");

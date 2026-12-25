@@ -37,6 +37,7 @@ export function PendingPlantSummary({
     scope: PlantScope;
 }) {
     const t = useTranslations("PendingPlant");
+    const forecast = useTranslations("Forecast");
     const onboarding = useTranslations("PlantOnboarding");
     const config = useTranslations("PlantConfiguration");
     const plantCode = useTranslations("PlantCode");
@@ -57,9 +58,11 @@ export function PendingPlantSummary({
             (reason) => reason.code !== "in_review",
         ) ?? [];
     const fileRequest = sufficientFileRequest(reasons, canWrite);
-    const inReview = params?.forecast_reasons.some(
-        (reason) => reason.code === "in_review",
-    );
+    const inReview = plant.readings_unavailable
+        ? region.status === "pending"
+        : params?.forecast_reasons.some(
+              (reason) => reason.code === "in_review",
+          );
     const lk = currentRegime?.licence_kind;
     const isLicensed = lk === "licensed";
     const fmt = format.recorded;
@@ -168,12 +171,9 @@ export function PendingPlantSummary({
         layout,
         summaryLicenceKind,
     );
-    const exportLimitLabel = rowLabels.export_limit;
-    const powerQuestionSubject = rowLabels.permitted_power;
 
     const lim = currentRow?.export_limit_mw;
     const inv = currentRow?.inverter_capacity_mw;
-    const invLabel = rowLabels.inverter_capacity;
     const rowValues: Partial<Record<RegistrationSummaryRowKey, ReactNode>> = {
         location: onboarding("coordinatePair", {
             latitude: fmt(region.latitude),
@@ -195,29 +195,20 @@ export function PendingPlantSummary({
             other_generation: { present: og },
         } = currentRow;
         rowValues.dc_power = formatPower(dc, "p");
-        if (inv != null) {
-            const agreementMw =
-                currentRegime?.connection_power_mw ??
-                (isOwnSite && s.inverter_capacity_mw === "assumed"
-                    ? inv
-                    : null);
-            if (isOwnSite && agreementMw != null)
-                rowValues.permitted_power = formatPower(agreementMw);
+        const agreementMw = currentRegime?.connection_power_mw;
+        if (isOwnSite && agreementMw != null)
+            rowValues.permitted_power = formatPower(agreementMw);
+        if (inv != null)
             rowValues.inverter_capacity = withAssumed(
                 formatPower(inv, " AC"),
                 s.inverter_capacity_mw,
             );
-        }
-        if (lim != null) {
-            const limitNode = withAssumed(formatPower(lim), s.export_limit_mw);
-            if (s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid))
-                rowValues.permitted_power = limitNode;
-            else rowValues.export_limit = limitNode;
-        }
-        if (isOwnSite)
-            rowValues.surplus = onboarding(
-                `surplusOption.${lim === 0 ? "no" : lim === null ? "not_sure" : "yes"}`,
-            );
+        if (isOwnSite && lim === 0)
+            rowValues.zero_export = onboarding("zeroExportOption.yes");
+        else if (lim != null)
+            rowValues[
+                isLicensed || isAllGrid ? "permitted_power" : "export_limit"
+            ] = formatPower(lim);
         if (st != null && og != null)
             rowValues.equipment = onboarding(
                 !st && !og
@@ -303,14 +294,6 @@ export function PendingPlantSummary({
             : []),
     ];
 
-    const missingLimit =
-        lim === null &&
-        !reasons.some(
-            (r) =>
-                r.code === "export_limit_not_known" ||
-                r.missing_field === "agreement_and_export_limit",
-        );
-
     const settingsButton = (subject: string, action: string) => (
         <button
             type="button"
@@ -336,7 +319,10 @@ export function PendingPlantSummary({
                     {!region.reminder && ` ${t("forecastEmailAfterApproval")}`}
                 </p>
             )}
-            {reasons.length || (canManage && missingLimit) ? (
+            {plant.readings_unavailable && (
+                <Notice>{forecast("waitUnavailable")}</Notice>
+            )}
+            {reasons.length > 0 && (
                 <Notice>
                     {reasons.map((item) => {
                         const text = formatForecastReason(
@@ -347,12 +333,14 @@ export function PendingPlantSummary({
                                 surface: "pending",
                                 canWrite,
                                 locale,
-                                inverterLabel: invLabel,
                             },
                         );
                         const power =
-                            item.code === "missing_inverter_capacity" ||
-                            item.code === "export_limit_not_known";
+                            item.code === "missing_inverter_capacity"
+                                ? rowLabels.inverter_capacity
+                                : item.code === "export_limit_not_known"
+                                  ? rowLabels.permitted_power
+                                  : undefined;
                         const market =
                             item.remedy &&
                             [
@@ -365,9 +353,7 @@ export function PendingPlantSummary({
                             <p key={item.code} className="review-notice-row">
                                 <span>{text}</span>
                                 {settingsButton(
-                                    power
-                                        ? powerQuestionSubject
-                                        : onboarding("marketCodeLabel"),
+                                    power ?? onboarding("marketCodeLabel"),
                                     item.remedy === "market_code_connect"
                                         ? plantCode("connect")
                                         : onboarding(
@@ -404,15 +390,6 @@ export function PendingPlantSummary({
                             </Fragment>
                         );
                     })}
-                    {canManage && missingLimit && (
-                        <p className="review-notice-row">
-                            <span>{t("missingExportLimit")}</span>
-                            {settingsButton(
-                                exportLimitLabel,
-                                onboarding("add"),
-                            )}
-                        </p>
-                    )}
                     {canWrite && reasons.some(asksForFile) && (
                         <p>
                             <AppLink
@@ -426,8 +403,8 @@ export function PendingPlantSummary({
                         </p>
                     )}
                 </Notice>
-            ) : null}
-            {!reasons.length && inReview && (
+            )}
+            {!reasons.length && inReview && lk !== "unlicensed" && (
                 <p className="fine review-footer">
                     {onboarding("reviewFooter")}
                 </p>

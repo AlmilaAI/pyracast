@@ -26,9 +26,10 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   stations, inline storage, other generation and provenance (`assumed`/`derived`) form one dated list saved
   whole as an immutable revision. Forecasts and past-day requests pin their revision.
 - Workspace admins manage rows under Capacity, keeping `0` export limits read-only, letting
-  unknown (`null`) export limits become positive, and preserving declared arrays, storage, other generation and
-  stations (breaking a full station-AC sum clears per-station AC only). Editing `export_limit_mw` or
-  `inverter_capacity_mw` drops `assumed`; an assumed inverter AC follows a changed permitted power.
+  unknown (`null`) export limits become positive (and back only for a plant metered at its inverters that feeds
+  its own site first), and preserving declared arrays, storage, other generation and stations (breaking a full
+  station-AC sum clears per-station AC only). Editing `export_limit_mw` or `inverter_capacity_mw` drops
+  `assumed`; an assumed inverter AC is the agreement power, or a higher limit while one is recorded.
   All roles read the in-force layout under Capacity.
 - Platform admins declare any row's layout in the console (`DeclareLayout`), converting per-array DC powers
   via Hamilton largest-remainder (`dc_share` `derived`). `first_day` and `dc_capacity_mw` stay read-only there
@@ -67,6 +68,6 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Location
 - Service continues during a proposed move; approval moves the site and requires renewed review. Never-approved
-  plants without a Solcast site move immediately.
+  plants move immediately.
 - Known location errors warrant immediate suspension. Platform corrections supersede pending moves and return
   the plant to review; workers close obsolete jobs on claim or publication.

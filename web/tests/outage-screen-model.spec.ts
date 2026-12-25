@@ -2,7 +2,6 @@ import {
     classifyReturnChange,
     openLossPlacement,
 } from "../src/features/plant/outage/loss-placement";
-import { plantDay } from "../src/lib/format/time";
 import { returnOpen } from "../src/lib/outage-days";
 import { expect, test } from "@playwright/test";
 import { ApiError, UnconfirmedError } from "../src/lib/api/errors";
@@ -50,6 +49,8 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         open_loss_question: activePartial ? "still_so" : null,
         open_loss_next_ask_on: null,
         open_loss_answer_id: null,
+        open_loss_recorded_by: null,
+        open_loss_confirmed_on: null,
         ...fields,
     };
 }
@@ -1228,6 +1229,17 @@ test("a workflow whose outage closed meanwhile cannot send, and discarding its s
         send: false,
         editable: false,
     });
+    const returnStated = failed(
+        events.send(states["resolve4/idle"]),
+        outage(4, {
+            revision: 3,
+            effect: "reduced_capacity",
+            ends_at: "2999-01-05T00:00:00Z",
+        }),
+    );
+    expect(outageControls(returnStated.screen, returnStated.live).send).toBe(
+        false,
+    );
     expect(closedBy(states["update4/idle"], "resolved")).toMatchObject({
         send: true,
         editable: true,
@@ -1371,8 +1383,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         openLossPlacement(row, {
             propose,
             hasCard,
-            timezone: "Europe/Istanbul",
-            today: "2026-11-10",
         });
     expect(forRole(true)).toEqual({
         upper: {
@@ -1409,8 +1419,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         openLossPlacement(resting, {
             propose: false,
             hasCard: true,
-            timezone: "Europe/Istanbul",
-            today: "2026-11-10",
         }),
     ).toEqual({
         upper: null,
@@ -1423,8 +1431,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         openLossPlacement(resting, {
             propose: true,
             hasCard: true,
-            timezone: "Europe/Istanbul",
-            today: "2026-11-10",
         }),
     ).toEqual({
         upper: null,
@@ -1443,8 +1449,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         openLossPlacement(restingPendingReturn, {
             propose: true,
             hasCard: true,
-            timezone: "Europe/Istanbul",
-            today: "2026-11-10",
         }),
     ).toEqual({
         upper: {
@@ -1466,8 +1470,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         openLossPlacement(closed, {
             propose: true,
             hasCard: true,
-            timezone: "Europe/Istanbul",
-            today: "2026-11-10",
         }),
     ).toEqual({
         upper: null,
@@ -1478,60 +1480,36 @@ test("a newer edit keeps the pending return beside its loss", () => {
     });
 });
 
-test("the return and resting card placement pin both sides of plant-local midnight", () => {
-    const timezone = "Europe/Istanbul";
-    const startsAt = "2026-12-13T21:00:00Z";
-    const beforeMidnight = plantDay(
-        timezone,
-        0,
-        new Date("2026-12-14T20:59:59Z"),
-    );
-    const atMidnight = plantDay(timezone, 0, new Date("2026-12-14T21:00:00Z"));
-    expect(beforeMidnight).toBe("2026-12-14");
-    expect(atMidnight).toBe("2026-12-15");
-
-    const restingToday = outage(4, {
+test("a loss can be reported back until its return is recorded", () => {
+    const loss = outage(4, {
         effect: "reduced_capacity",
-        starts_at: startsAt,
         available_dc_mw: 110,
         open_loss_question: null,
         open_loss_next_ask_on: "2026-12-21",
         open_loss_answer_id: 77,
     });
-    expect(returnOpen(restingToday, timezone, beforeMidnight)).toBe(false);
-    expect(returnOpen(restingToday, timezone, atMidnight)).toBe(true);
-    expect(
-        openLossPlacement(restingToday, {
-            propose: false,
-            hasCard: true,
-            timezone,
-            today: beforeMidnight,
-        }).card,
-    ).toEqual({
-        showResolveAction: false,
-        link: null,
-    });
-    expect(
-        openLossPlacement(restingToday, {
-            propose: false,
-            hasCard: true,
-            timezone,
-            today: atMidnight,
-        }).card,
-    ).toEqual({
-        showResolveAction: true,
-        link: null,
-    });
+    const offersReturn = (row: OutageRow) =>
+        openLossPlacement(row, { propose: false, hasCard: true }).card
+            .showResolveAction;
+    expect(offersReturn(loss)).toBe(true);
+    expect(offersReturn({ ...loss, ends_at: "2999-01-05T00:00:00Z" })).toBe(
+        false,
+    );
 });
 
-test("a stop that has begun can end and a planned one cannot yet", () => {
+test("a stop that has begun can end, also before a planned end, and one still to come cannot", () => {
     const begun = {
         effect: "plant_stopped",
         starts_at: "2026-01-05T08:00:00Z",
+        ends_at: null,
     } as const;
-    const planned = { ...begun, starts_at: "2999-01-05T08:00:00Z" };
-    expect(returnOpen(begun, "UTC")).toBe(true);
-    expect(returnOpen(planned, "UTC")).toBe(false);
+    expect(returnOpen(begun)).toBe(true);
+    expect(returnOpen({ ...begun, ends_at: "2999-01-05T09:00:00Z" })).toBe(
+        true,
+    );
+    expect(returnOpen({ ...begun, starts_at: "2999-01-05T08:00:00Z" })).toBe(
+        false,
+    );
 });
 
 test("only a return for an active loss with a known effect gets a return receipt", () => {
@@ -1560,9 +1538,13 @@ test("only a return for an active loss with a known effect gets a return receipt
         forecastUpdate: null,
     });
     const receipt = {
-        changed_days: 3,
-        first_date: "2026-11-08",
-        last_date: "2026-11-10",
+        update: {
+            changed_days: 3,
+            first_date: "2026-11-08",
+            last_date: "2026-11-10",
+        },
+        followUp: null,
+        settingsHref: "/app/w/11/plants/21/settings/",
     };
     expect(classifyReturnChange(ended, null, receipt)).toEqual({
         kind: "direct",
@@ -1618,8 +1600,6 @@ test("expected return day changes appear in stale diffs and expected_return plac
         openLossPlacement(due, {
             propose: false,
             hasCard: true,
-            timezone: "Europe/Istanbul",
-            today: "2026-12-16",
         }),
     ).toEqual({
         upper: {
@@ -1636,8 +1616,6 @@ test("expected return day changes appear in stale diffs and expected_return plac
             {
                 propose: true,
                 hasCard: true,
-                timezone: "Europe/Istanbul",
-                today: "2026-12-16",
             },
         ),
     ).toEqual({

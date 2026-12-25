@@ -3,18 +3,8 @@ from typing import Any
 from django.db.models import Case, Exists, OuterRef, QuerySet
 
 from pyracast.hosted_weather.points import coordinate_decimal_sql
-from pyracast.metering.models import MeterSubscription
 from pyracast.regions.customer_order import rank_by
 from pyracast.regions.models import Region
-
-
-def meter_feed_rank(feed: str) -> Case:
-    return rank_by(
-        feed,
-        lambda regions: MeterSubscription.objects.filter(
-            active=True, plant__region__in=regions.values("pk")
-        ).values("collection_id"),
-    )
 
 
 def point_rank(points: QuerySet[Any]) -> Case:

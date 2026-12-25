@@ -14,7 +14,14 @@ from pyracast.accounts.models import Membership, Tenant, UserLanguagePreference,
 from pyracast.forecast_method import blend, levels
 from pyracast.forecast_method.contract import ChainMatrices, Member
 from pyracast.forecast_method.open_blend import build_world, issue_day, world_hours
+from pyracast.metering.code_state import MarketCodeReadiness
 from pyracast.method_forecasts.payloads import day_diagnostics
+from pyracast.method_forecasts.readiness import (
+    PlantReadinessInput,
+    ProgressBasis,
+    StoredHistoryProgress,
+    forecast_reasons_for_state,
+)
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import CapacityArray, Row
 from pyracast.plants.models import (
@@ -26,6 +33,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.production_import_runtime import deliver_production_import
+from pyracast.platform_admin.read_models import console_reason_texts
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.delivery_health import answering_broker
@@ -81,15 +89,15 @@ def _forecast(client: Client, plant: Plant, day: date | None = None) -> list[dic
                     "licence_choice": "unlicensed_own_site",
                     "seller": None,
                     "permitted_power_mw": None,
-                    "surplus_to_grid": answer,
+                    "zero_export_device": answer,
                 },
                 ["missing_inverter_capacity", "no_production_data"]
-                + (["export_limit_zero"] if answer == "no" else []),
+                + (["export_limit_zero"] if answer == "yes" else []),
             )
             for answer in ("yes", "no", "not_sure")
         ],
         (
-            {"licence_choice": "unlicensed_own_site", "seller": None, "surplus_to_grid": "no"},
+            {"licence_choice": "unlicensed_own_site", "seller": None, "zero_export_device": "yes"},
             ["no_production_data", "export_limit_zero"],
         ),
         *[
@@ -151,6 +159,8 @@ def test_registration_and_approved_forecast_share_dated_layout_facts(
         if reason["code"] == "undeclared_array_direction":
             assert reason["actor"] == "workspace_admin"
             reason["actor"] = "platform_admin"
+        if reason["code"] == "missing_inverter_capacity":
+            assert reason["missing_field"] == "inverter_capacity"
     sent = client.post(url, payload, content_type="application/json")
     assert sent.status_code == 201, sent.content
     plant = Plant.objects.get(region_id=sent.json()["id"])
@@ -161,7 +171,7 @@ def test_registration_and_approved_forecast_share_dated_layout_facts(
     PlantRegimeEvidence.objects.create(
         plant=plant, kind="epdk_licence", reference="DOC", checked_by=operator, checked_at=NOW
     )
-    approve_region(operator, plant.region_id, None, NOW, verified_market_code=False)
+    approve_region(operator, plant.region_id, NOW, verified_market_code=False)
     approved = _forecast(client, plant)
     assert approved == _parameters(client, plant)["forecast_reasons"]
     assert [r for r in approved if r["first_day"]] == layout
@@ -636,7 +646,7 @@ def test_open_market_jobs_do_not_add_queries_per_plant(
                 PlantParameters(production_start=first, name=f"Array {index}"),
                 Values(80, 100, first, mounting_type="tracking"),
             )
-            approve_region(operator, region.pk, None, NOW, verified_market_code=False)
+            approve_region(operator, region.pk, NOW, verified_market_code=False)
             plant.refresh_from_db()
             link = connect(plant, operator, directory, identity=identity)
             assert EpiasCollectionJob.objects.filter(connection=link).exists()
@@ -695,10 +705,6 @@ def test_open_market_jobs_do_not_add_queries_per_plant(
 
 def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> None:
     from dataclasses import replace
-
-    from pyracast.metering.code_state import MarketCodeReadiness
-    from pyracast.method_forecasts.readiness import PlantReadinessInput, forecast_reasons_for_state
-    from pyracast.platform_admin.read_models import console_reason_texts
 
     row = Row(1, HISTORY_FROM, 70, 90, arrays=TRACKING_ARRAYS)
     state = PlantReadinessInput(
@@ -759,6 +765,58 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
     downloading = reasons[0]
     assert downloading.code == "downloading_weather_history"
     assert console_reason_texts(downloading) == ("Downloading weather history.",)
+
+
+@pytest.mark.parametrize(
+    ("change", "asked"),
+    [
+        ({}, True),
+        ({"market_code": MarketCodeReadiness("connected")}, False),
+        ({"market_code": MarketCodeReadiness(proposal_state="accepted")}, False),
+        (
+            {
+                "market_code": MarketCodeReadiness("connected"),
+                "measurement_basis": "ac_generation",
+            },
+            True,
+        ),
+        ({"has_confirmed_file": True}, False),
+        ({"counts": (9, 30)}, True),
+        ({"counts": (9, 90)}, False),
+    ],
+    ids=["file", "meter", "accepted-code", "factory", "file-waiting", "few-hours", "enough"],
+)
+def test_a_short_record_asks_for_a_longer_file_where_no_meter_fills_it(
+    change: dict[str, Any], asked: bool
+) -> None:
+    counts = change.pop("counts", (3, 30))
+    row = Row(1, HISTORY_FROM, 80, 90, inverter_capacity_mw=80, arrays=TRACKING_ARRAYS)
+    reasons = forecast_reasons_for_state(
+        PlantReadinessInput(
+            **{
+                "timezone_name": "Europe/Istanbul",
+                "region_status": "approved",
+                "has_configuration": True,
+                "measurement_basis": "net_export",
+                "rows": (row,),
+                "has_facts_in_cell": True,
+                "has_meter_evidence": True,
+                "stored_progress": StoredHistoryProgress(
+                    ProgressBasis.MEASURED, (counts,) * 4, NOW.date()
+                ),
+                **change,
+            }
+        )
+    )
+    assert [reason.code for reason in reasons] == ["gathering_history"]
+    reason = reasons[0]
+    assert (reason.actor, reason.remedy) == (
+        ("workspace_admin", "production_file") if asked else ("none", None)
+    )
+    assert reason.progress is not None
+    assert console_reason_texts(reason)[0].startswith(
+        f"Gathering history: {min(counts[0], 7)} of 7 days"
+    )
 
 
 def test_joint_progress_needs_enough_members_and_respects_zero_gates() -> None:

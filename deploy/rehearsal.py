@@ -270,10 +270,10 @@ def probe(throwaway: Throwaway, directory: Path, *command: str) -> str:
 
 
 def decrypted(output: str) -> int:
-    count = sum(int(primary) + int(fallback) for primary, fallback in SECRETS.findall(output))
-    if not count:
-        raise RuntimeError("No stored secret decrypted with the release's keys.")
-    return count
+    counts = SECRETS.findall(output)
+    if not counts:
+        raise RuntimeError("The release did not report the stored secrets.")
+    return sum(int(primary) + int(fallback) for primary, fallback in counts)
 
 
 def remove(throwaway: Throwaway) -> None:

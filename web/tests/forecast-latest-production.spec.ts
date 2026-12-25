@@ -178,10 +178,12 @@ function forecastWithLatestProduction(
         provisionalRecordDays = null,
         oldProductionDay = null,
         productionByUpload = oldProductionDay !== null,
+        hasConfirmedFile = false,
     }: {
         date?: string;
         oldProductionDay?: string | null;
         productionByUpload?: boolean;
+        hasConfirmedFile?: boolean;
         provisionalRecordDays?: number | null;
         forecastUpdate?: {
             state: "none" | "updated" | "updating" | "failed";
@@ -203,6 +205,7 @@ function forecastWithLatestProduction(
         forecast_basis: basisPayload(latestUsableDay, { measurementBasis }),
         provisional_record_days: provisionalRecordDays,
         production_by_upload: productionByUpload,
+        has_confirmed_file: hasConfirmedFile,
         old_production_day: oldProductionDay,
         ...(forecastUpdate ? { forecast_update: forecastUpdate } : {}),
         result: {
@@ -816,12 +819,16 @@ test("saved offline forecast omits recent line and renders stale warning with ex
 });
 
 const provisionalText = {
-    en: "Provisional forecast, based on 9 days of the plant's production. The forecast email starts after 14 days.",
-    tr: "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı. Tahmin e-postası 14 günden sonra başlar.",
+    en: "Provisional forecast, based on 9 days of the plant's production.",
+    tr: "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı.",
+} as const;
+const emailLater = {
+    en: "The forecast email starts with 14 days of production.",
+    tr: "Tahmin e-postası 14 günlük üretimle başlar.",
 } as const;
 
 for (const language of ["en", "tr"] as const) {
-    test(`a forecast on a few days of production says so above its hours in ${language}`, async ({
+    test(`an earlier forecast on a few days says so and asks for nothing in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
@@ -839,6 +846,7 @@ for (const language of ["en", "tr"] as const) {
                         "ac_generation",
                         {
                             provisionalRecordDays: asIssued ? 9 : null,
+                            productionByUpload: true,
                             forecastUpdate: {
                                 state: "updated",
                                 updated_at: "2026-12-21T07:30:00Z",
@@ -876,9 +884,80 @@ for (const language of ["en", "tr"] as const) {
 
     test(`a saved day keeps its provisional line in ${language}`, async () => {
         const provisional = await savedForecastHtml(language, null, 9);
-        expect(provisional).toContain(provisionalText[language]);
+        expect(provisional).toContain(
+            `${provisionalText[language]} ${emailLater[language]}`,
+        );
 
         const settled = await savedForecastHtml(language, null);
         expect(settled).not.toMatch(/Provisional forecast|Geçici tahmin/);
+    });
+}
+
+for (const { days, byUpload, saving, asked, role, language } of [
+    { days: 9, byUpload: true, asked: true, role: "admin", language: "tr" },
+    { days: 13, byUpload: true, asked: true, role: "admin", language: "en" },
+    { days: 9, byUpload: false, asked: false, role: "admin", language: "tr" },
+    { days: 13, byUpload: false, asked: false, role: "admin", language: "en" },
+    { days: 9, byUpload: true, asked: false, role: "viewer", language: "en" },
+    {
+        days: 9,
+        byUpload: true,
+        saving: true,
+        asked: false,
+        role: "admin",
+        language: "tr",
+    },
+] satisfies {
+    days: number;
+    byUpload: boolean;
+    saving?: boolean;
+    asked: boolean;
+    role: "admin" | "viewer";
+    language: "en" | "tr";
+}[]) {
+    test(`a forecast on ${days} days ${asked ? "asks for a longer file" : "asks for nothing"} (${saving ? "file being saved" : byUpload ? "files" : "meter"}, ${role}, ${language})`, async ({
+        page,
+    }) => {
+        await setupApp(page, { language, role });
+        await page.route(
+            `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+            (route) =>
+                route.fulfill({
+                    json: forecastWithLatestProduction(
+                        "2026-12-19",
+                        "ac_generation",
+                        {
+                            provisionalRecordDays: days,
+                            productionByUpload: byUpload,
+                            hasConfirmedFile: saving,
+                        },
+                    ),
+                }),
+        );
+        await openForecast(page);
+        const notice = page.locator("[data-provisional-forecast] .notice");
+        await expect(notice).toContainText(
+            language === "tr" ? `${days} günlük` : `${days} days`,
+        );
+        const upload = notice.getByRole("link", {
+            name:
+                language === "tr"
+                    ? "Üretim dosyası yükle"
+                    : "Upload production file",
+        });
+        const longer =
+            language === "tr"
+                ? "En az son üç haftanın üretim dosyasını yükleyin."
+                : "Upload a production file of at least the last three weeks.";
+        if (asked) {
+            await expect(notice).toContainText(longer);
+            await expect(upload).toHaveAttribute(
+                "href",
+                /\/production\/#production-import$/,
+            );
+        } else {
+            await expect(notice).not.toContainText(longer);
+            await expect(upload).toHaveCount(0);
+        }
     });
 }

@@ -462,7 +462,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [scan, smoke, broker-rollback]
+        check: [scan, smoke-service, smoke-recovery, broker-rollback]
     env:
       IMAGES_ARTIFACT: ${{ needs.images.outputs.artifact }}
       IMAGES_ATTEMPT: ${{ needs.images.outputs.attempt }}
@@ -494,8 +494,11 @@ jobs:
         if: matrix.check == 'scan'
         run: bash deploy/scan-images.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"
       - name: Exercise the production images and Compose boundary
-        if: matrix.check == 'smoke'
-        run: bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"
+        if: matrix.check == 'smoke-service'
+        run: bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE" service
+      - name: Reset and restore the database of the production images
+        if: matrix.check == 'smoke-recovery'
+        run: bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE" recovery
       - name: Set up the pinned builder of the live release's broker
         if: matrix.check == 'broker-rollback'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -647,7 +650,7 @@ jobs:
     timeout-minutes: 15
     env: &test-database
       PGHOST: 127.0.0.1
-      PGPORT: 55432
+      PGPORT: 15432
       PGUSER: pyracast
       PGDATABASE: pyracast
       PYRACAST_SECRET_KEY: ci-only-key-not-for-deployment
@@ -1118,7 +1121,7 @@ jobs:
     name: Python coverage
     needs: python_part
     if: ${{ !cancelled() && (needs.python_part.result == 'success' || needs.python_part.result == 'failure') }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: *read-artifacts
     outputs:

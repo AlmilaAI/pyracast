@@ -39,7 +39,6 @@
               <th scope="col">{% translate "Plant" %}</th>
               {% if health_filter %}<th scope="col">{% translate "Why listed" %}</th>{% endif %}
               <th scope="col">{% translate "Review" context "review status" %}</th>
-              {% if shows_connection %}<th scope="col">{% translate "Connection" %}</th>{% endif %}
               <th scope="col">{% translate "Latest forecast" %}</th>
             </tr>
           </thead>
@@ -56,7 +55,7 @@
                   <td data-label="{% translate "Why listed" %}">
                     <span class="cell">
                       {% for reason in plant.issue_reasons %}
-                        <span>{{ reason }}{% if forloop.last and plant.issue_time %} <time datetime="{{ plant.issue_time|date:'c' }}">{{ plant.issue_time|date:"j M Y, H:i" }}</time>{% endif %}</span>
+                        <span>{{ reason }}</span>
                       {% endfor %}
                       {% for action in plant.issue_actions %}
                         <a class="text-link" href="{{ action.url }}">{{ action.label }}</a>
@@ -68,7 +67,6 @@
                 <td data-label="{% translate "Review" context "review status" %}">
                   <span class="badge badge--{{ plant.status|slugify }}">{{ plant.status_label }}</span>
                 </td>
-                {% if plant.connection %}<td data-label="{% translate "Connection" %}"><span class="badge badge--{{ plant.connection|slugify }}">{% translate plant.connection %}</span></td>{% elif shows_connection %}<td class="cell-empty"></td>{% endif %}
                 <td data-label="{% translate "Latest forecast" %}">
                   {% if plant.latest_issue_at %}
                     <time datetime="{{ plant.latest_issue_at|date:'c' }}">{{ plant.latest_issue_at|date:"j M Y, H:i" }}</time>

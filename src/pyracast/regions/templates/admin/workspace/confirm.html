@@ -3,7 +3,7 @@
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block lead %}
-  <p class="lead">{% if passkey %}{% if refused %}{% translate "Nothing was saved. Confirm with your passkey, then submit the change again." %}{% else %}{% translate "Changes in the console need a recent confirmation with your passkey." %}{% endif %}{% elif refused %}{% translate "Nothing was saved. Confirm with your authenticator, then submit the change again." %}{% else %}{% translate "Changes in the console need a recent confirmation with your authenticator." %}{% endif %}</p>
+  <p class="lead">{% if passkey %}{% if refused %}{% translate "Nothing was saved. Confirm with your passkey, then submit the change again." %}{% else %}{% translate "The console needs a recent confirmation with your passkey." %}{% endif %}{% elif refused %}{% translate "Nothing was saved. Confirm with your authenticator, then submit the change again." %}{% else %}{% translate "The console needs a recent confirmation with your authenticator." %}{% endif %}</p>
 {% endblock %}
 {% block content %}
   {% if passkey %}

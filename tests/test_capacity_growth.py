@@ -23,7 +23,7 @@ from pyracast.plants.registration_rules import (
     RegistrationAnswers,
     RegistrationLicenceChoice,
     SiteEquipmentChoice,
-    SurplusToGrid,
+    ZeroExportDevice,
     build_registration,
 )
 from tests.support.method_issues import HISTORY_FROM, capacity_of, enrol_capacity, fake_version
@@ -109,9 +109,8 @@ def test_the_production_file_of_an_extended_own_site_plant_is_read(morning: Morn
         (0.8, 0.8, ASSUMED, 1.6, (1.6, "assumed")),
         (0.8, 0.9, {}, 1.6, (0.9, None)),
         (None, 0.8, {"inverter_capacity_mw": "assumed"}, 0.3, (0.8, "assumed")),
-        (0.0, 0.8, {"inverter_capacity_mw": "assumed"}, 0.3, (0.8, "assumed")),
     ],
-    ids=["assumed", "declared", "first-known-surplus-limit", "first-surplus-limit"],
+    ids=["assumed", "declared", "first-known-surplus-limit"],
 )
 def test_only_an_assumed_inverter_power_follows_the_permitted_power(
     morning: Morning,
@@ -177,7 +176,7 @@ def test_a_raised_permitted_power_lifts_the_forecast_past_the_assumed_inverter_p
             permitted_power_mw=10.0,
             production_start=HISTORY_FROM,
             site_equipment=SiteEquipmentChoice.NONE,
-            surplus_to_grid=SurplusToGrid.YES,
+            zero_export_device=ZeroExportDevice.NO,
         ),
         latitude=39.0,
         today=TODAY,

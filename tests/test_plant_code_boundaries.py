@@ -419,7 +419,7 @@ def test_connect_and_remove_proposal_boundary_states() -> None:
         _connect_proposal(plant, None, prop, ActedBy.system(), accepted_version=pre_accept_version)
     assert activation.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
 
-    approve_region(op, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(op, system.region.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
 
     # Retired proposal with current state version raises StalePlantCodeError.

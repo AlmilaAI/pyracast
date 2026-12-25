@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import {
@@ -28,10 +28,10 @@ import {
     WriteFailure,
     fieldEntries,
     useErrorTitle,
-    useFieldError,
     useWriteErrorMessage,
     type FieldEntry,
 } from "@/ui/form";
+import { RadioGroup } from "@/ui/radio-group";
 import { Notice, Tag } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
@@ -531,52 +531,6 @@ function ChoiceSelect<T extends string>({
     );
 }
 
-function RadioGroup<T extends string>({
-    name,
-    legend,
-    value,
-    options,
-    required = false,
-    onChange,
-}: {
-    name: string;
-    legend: string;
-    value: T | "";
-    options: readonly (readonly [T, string])[];
-    required?: boolean;
-    onChange: (next: T) => void;
-}) {
-    const id = useId();
-    const error = useFieldError(name);
-    const errorId = error ? `${id}-error` : undefined;
-    return (
-        <fieldset className="mounting-field" aria-describedby={errorId}>
-            <legend>{legend}</legend>
-            <div className="mounting-options">
-                {options.map(([val, text]) => (
-                    <label key={val || "unset"} className="check-field">
-                        <input
-                            type="radio"
-                            name={name}
-                            value={val}
-                            checked={value === val}
-                            required={required}
-                            aria-describedby={errorId}
-                            onChange={() => onChange(val)}
-                        />
-                        {text}
-                    </label>
-                ))}
-            </div>
-            {error && (
-                <span className="field-error" id={errorId}>
-                    {error}
-                </span>
-            )}
-        </fieldset>
-    );
-}
-
 function RegimeRowCard({
     row,
     today,
@@ -756,9 +710,8 @@ function RegimeEditor({
     const alertRef = useRef<HTMLDivElement>(null);
 
     useSubmissionGuard(savingSub);
-    useLeaveGuard(
-        !saving && (dirty || alert?.error instanceof UnconfirmedError),
-    );
+    const unsaved = dirty || alert?.error instanceof UnconfirmedError;
+    useLeaveGuard(!saving && unsaved);
 
     useEffect(() => {
         if (alert) alertRef.current?.focus();
@@ -768,14 +721,14 @@ function RegimeEditor({
         const node = editorRef.current;
         if (!node) return;
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Escape" && !saving) {
+            if (event.key === "Escape" && !saving && !unsaved) {
                 event.preventDefault();
                 onCancel();
             }
         };
         node.addEventListener("keydown", onKeyDown);
         return () => node.removeEventListener("keydown", onKeyDown);
-    }, [saving, onCancel]);
+    }, [saving, unsaved, onCancel]);
 
     function updateFirstDay(first_day: string) {
         setDirty(true);

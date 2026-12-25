@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.models import SupportVisit
-from pyracast.accounts.security import CONFIRMATION
+from pyracast.accounts.security import CONSOLE_PROOF
 from pyracast.outreach import operations, queue
 from pyracast.outreach.models import (
     Contact,
@@ -30,6 +30,7 @@ from tests.support.outreach import (
     add_contact,
     draft,
     firm_with_team,
+    own_text,
     sender,
 )
 from tests.support.passkeys import PasskeyDevice
@@ -70,14 +71,11 @@ def text(response: Any, status: int = 200) -> str:
 
 
 def write(client: Client, firm: Firm, message: str = "Merhaba,\n\nDeneme için.") -> str:
-    submission = str(uuid4())
-    query = f"?firm={firm.tenant_id}&to={team(firm)[0].key}"
-    response = client.post(
-        url("email_text") + query,
-        {"submission": submission, "subject": "Örnek GES: deneme", "message": message},
-    )
+    page = f"{url('email_text')}?firm={firm.tenant_id}&to={team(firm)[0].key}"
+    form = own_text(client, page, subject="Örnek GES: deneme", message=message)
+    response = client.post(page, form)
     assert response.status_code == 302, response.content
-    return submission
+    return str(form["submission"])
 
 
 def press(client: Client, submission: str, **data: str) -> Any:
@@ -273,14 +271,10 @@ def test_a_refused_text_stays_on_the_page(
 
 def test_a_line_break_never_reaches_a_header(console: Client) -> None:
     firm, _user = firm_with_team()
-    console.post(
-        f"{url('email_text')}?firm={firm.tenant_id}&to=team",
-        {
-            "submission": str(uuid4()),
-            "subject": "Deneme\r\nBcc: baska@firma.example",
-            "message": "Merhaba,\n\nDeneme.",
-        },
-    )
+    page = f"{url('email_text')}?firm={firm.tenant_id}&to=team"
+    subject = "Deneme\r\nBcc: baska@firma.example"
+    form = own_text(console, page, subject=subject, message="Merhaba,\n\nDeneme.")
+    console.post(page, form)
     assert OutreachMail.objects.get().subject == "Deneme Bcc: baska@firma.example"
     console.post(
         url("email_sender"),
@@ -355,12 +349,11 @@ def test_a_member_cannot_open_the_emails(console: Client) -> None:
 def test_the_overview_lists_every_draft(console: Client) -> None:
     firm, _user = firm_with_team()
     add_contact(_operator(), firm, "mehmet@baska.example")
-    submission = str(uuid4())
     query = f"?firm={firm.tenant_id}&to=team&to={team(firm)[0].key}&to=contact-{Contact.objects.get().pk}"  # noqa: E501 Turkish copy.
-    console.post(
-        url("email_text") + query,
-        {"submission": submission, "subject": "Deneme", "message": "Merhaba,\n\nDeneme."},
-    )
+    page = url("email_text") + query
+    form = own_text(console, page, subject="Deneme", message="Merhaba,\n\nDeneme.")
+    console.post(page, form)
+    submission = form["submission"]
     assert OutreachMail.objects.filter(submission=submission).count() == 2
     assert text(console.get(url("emails"), headers=TURKISH)).count(" · Taslak") == 2
     console.post(
@@ -469,7 +462,7 @@ def test_an_authenticator_code_opens_no_emails() -> None:
 
 
 @override_settings(**CONNECTED)
-def test_a_press_needs_a_recent_passkey_confirmation(console: Client) -> None:
+def test_emails_need_a_current_passkey_proof(console: Client) -> None:
     firm, _user = firm_with_team()
     operator = _operator()
     sender(operator)
@@ -483,8 +476,8 @@ def test_a_press_needs_a_recent_passkey_confirmation(console: Client) -> None:
     page = text(client.get(url("email_look", submission)), 403)
     assert 'data-passkey-action="confirm"' in page
     assert f'href="{reverse("admin:index")}"' in page
-    prove(client, passkey, age=CONFIRMATION.seconds() + 1)
-    assert client.get(url("email_look", submission)).status_code == 200
+    prove(client, passkey, age=CONSOLE_PROOF.seconds())
+    assert client.get(url("email_look", submission)).status_code == 403
     for action in ("", "copy"):
         refused = client.post(url("email_look", submission), form | {"action": action})
         assert refused.status_code == 403
@@ -517,14 +510,14 @@ def test_a_support_visit_reads_no_emails(console: Client) -> None:
 def test_a_form_that_wrote_to_one_company_writes_to_no_other(console: Client) -> None:
     firm, _user = firm_with_team()
     submission = write(console, firm)
-    form = {"submission": submission, "subject": "Yeni konu", "message": "Merhaba,\n\nBaşka."}
+    page = f"{url('email_text')}?firm={firm.tenant_id}&to=team"
+    typed = {"submission": submission, "message": "Merhaba,\n\nBaşka."}
     # Back in the browser and forward again with another text.
-    again = console.post(f"{url('email_text')}?firm={firm.tenant_id}&to=team", form)
+    again = console.post(page, own_text(console, page, subject="Yeni konu", **typed))
     assert again.headers["Location"] == url("email_look", submission)
     other, _user = firm_with_team("Göl Enerji")
-    answer = console.post(
-        f"{url('email_text')}?firm={other.tenant_id}&to=team", form | {"subject": "Deneme"}
-    )
+    page = f"{url('email_text')}?firm={other.tenant_id}&to=team"
+    answer = console.post(page, own_text(console, page, subject="Deneme", **typed))
     assert "already wrote to other people" in text(answer, 400)
     row = OutreachMail.objects.get()
     assert (row.firm_name, row.subject) == ("Örnek Enerji", "Yeni konu")

@@ -22,18 +22,18 @@
 
 ## Entering and correcting values
 
-- Saves append actor-named revisions; removals append reversions revealing earlier runs' entries, meter
-  readings or gaps. Basis or run changes block writes and invalidate proposals
-  ([change-requests.md](change-requests.md)).
-- Changes name the current revision and removals name `expected_revert_token`; stale or mixed
+- Saves append actor-named revisions in the present code run, removals reversions in the run of
+  the entry shown, revealing earlier runs' entries, meter readings or gaps. Basis or run changes block
+  writes and invalidate proposals ([change-requests.md](change-requests.md)).
+- Changes name the revision shown and removals name `expected_revert_token`; stale or mixed
   batches fail while applied batches replay. Mean power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
   (half away from zero; `-0` → `0`). Editors never round values.
 - Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals.
 - Edits, removals, previews, proposals and imports never leave an earlier run's entry or
-  a provider reading partially masked (`production_partial_hour_coverage`). Where single removal would
-  break an hour's coverage, admins and viewers remove all its entries together after a preview.
+  a provider reading partially masked (`production_partial_hour_coverage`). Where one removal would
+  break an hour's coverage, all its entries go together after a preview.
 - Grid reads sum complete finer intervals and refuse finer grids.
 
 ## File imports
@@ -54,8 +54,9 @@
   shift that a one-sided roof could cause only warns.
 - Each day uses dated capacity (zero export ceiling stops export imports). For panels, night readings
   and daytime negatives within 0.5% of ceiling become zero.
-- Readings that `reading_checks.py` faults (for panels above 110% of the ceiling or lone spikes; frozen
-  daylight values) are refused, never masking a meter. A value held below 0.5% of AC capacity is a
+- Readings that `reading_checks.py` faults are refused, never masking a meter: frozen daylight values;
+  for panels alone power above 110% of the ceiling and lone spikes; with a battery or another source only
+  power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR`. A value held below 0.5% of AC capacity is a
   standing plant unless it spans a night.
   `check_stored_readings` counts earlier uploads; `--apply` marks them.
 - Confirmation names the review version. Each day group rechecks configuration, code run, capacity
@@ -76,4 +77,4 @@
   Production cells keep the storage scale and show `hourly_decimals`; files upload back unchanged.
   Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
-- Omit provenance, internal ids and Solcast data.
+- Omit provenance and internal ids.

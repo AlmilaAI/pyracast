@@ -65,10 +65,11 @@ def refuse_figures_and_verdicts(text: str) -> None:
 class Hints:
     promises: tuple[str, ...]
     words: int
+    most_words: int = LONG_TEXT_WORDS
 
     @property
     def long(self) -> bool:
-        return self.words > LONG_TEXT_WORDS
+        return self.words > self.most_words
 
 
 def hints(text: str) -> Hints:

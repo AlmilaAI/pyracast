@@ -7,8 +7,6 @@ from django.db.models.functions import Coalesce
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import holding
 from pyracast.epias import TIMEZONE
-from pyracast.forecasts.jobs.ready import ready_jobs
-from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.metering import period_store
 from pyracast.metering.jobs import (
@@ -131,15 +129,6 @@ def live_work_open(
     probes = (
         _probe(open_method_slots(now, lookahead)),
         _probe(open_morning_opportunities(now, lookahead)),
-        _probe(
-            CollectionJob.objects.filter(
-                holding(CollectionJobStatus.RUNNING, now)
-                | Q(pk__in=ready_jobs(now).values("pk"))
-                | Q(pk__in=ready_jobs(lookahead).values("pk")),
-                endpoint=CollectionEndpoint.FORECASTS,
-                binding__region__tenant__is_internal=False,
-            )
-        ),
         _probe(
             MeterRequirement.objects.filter(
                 meter_condition, period__collection__status="active", background=False

@@ -1,6 +1,6 @@
 import tracemalloc
-from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime, time, timedelta
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -47,9 +47,9 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     weather_transport(monkeypatch)
     captured: list[MethodInput] = []
 
-    def capture(record: BaseRecord) -> MethodOutput:
+    def capture(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
         captured.append(record.inputs)
-        return open_blend_v5_shared(record)
+        return open_blend_v5_shared(record, days)
 
     monkeypatch.setattr(issue, "open_blend_v5_shared", capture)
     history_days = 395

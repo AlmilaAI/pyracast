@@ -29,7 +29,6 @@ from pyracast.accounts.models import Membership, SupportVisit, WorkspaceInvitati
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import reject_request, submit_production
 from pyracast.connections.models import ProviderAccount, SiteBinding
-from pyracast.connections.secrets import encrypt_secret
 from pyracast.epias import EpiasPlant
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import (
@@ -67,7 +66,7 @@ from tests.support.change_request_boundaries import (
     production_request,
     review_fingerprint,
 )
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import hold_directory
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import TODAY, TOMORROW, issue
@@ -76,6 +75,7 @@ from tests.support.notifications import LOCAL_MAIL, SLOT, attached_workbook
 from tests.support.outage_cards import outage_card
 from tests.support.performance_history import ProviderReads, with_provider_archive
 from tests.support.production_changes import provider
+from tests.support.provider_rows import with_provider_rows
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.series_reads import (
     HOUR,
@@ -105,7 +105,9 @@ CUSTOMER_FIELDS = {
     "latest_usable_production_day",
     "provisional_record_days",
     "production_by_upload",
+    "has_confirmed_file",
     "old_production_day",
+    "readings_unavailable",
     "simulated",
     "configuration_assumed",
     "actor",
@@ -148,6 +150,7 @@ CUSTOMER_FIELDS = {
     "aggregated",
     "aggregator_code",
     "aggregator_name",
+    "all_day_reaches",
     "all_provisional",
     "applied_observation_id",
     "applied_revision_id",
@@ -183,6 +186,7 @@ CUSTOMER_FIELDS = {
     "can_withdraw",
     "candidate_id",
     "capacity",
+    "change_follow_up",
     "changed_days",
     "changes",
     "charges_from_grid",
@@ -216,6 +220,7 @@ CUSTOMER_FIELDS = {
     "damping_pct",
     "date",
     "daylight",
+    "daylight_intervals",
     "daylight_only",
     "daylight_windows",
     "days",
@@ -226,7 +231,6 @@ CUSTOMER_FIELDS = {
     "declared_configuration_id",
     "direction",
     "energy_mwh",
-    "export_limit_source",
     "field_sources",
     "gamma_pdc",
     "gcr",
@@ -240,6 +244,7 @@ CUSTOMER_FIELDS = {
     "inverter_capacity_source",
     "inverter_make",
     "kind",
+    "leaves_at",
     "licence_choice",
     "max_angle",
     "measurement_basis_source",
@@ -263,7 +268,7 @@ CUSTOMER_FIELDS = {
     "stations",
     "stations_in_service",
     "storage",
-    "surplus_to_grid",
+    "zero_export_device",
     "thermal_class",
     "tilt",
     "deleted_at",
@@ -306,6 +311,7 @@ CUSTOMER_FIELDS = {
     "fetched_at",
     "fields",
     "file_name",
+    "first_daily_forecast_date",
     "first_date",
     "first_day",
     "first_forecast_date",
@@ -323,6 +329,7 @@ CUSTOMER_FIELDS = {
     "forecast_time",
     "forecast_times",
     "forecast_update",
+    "forecast_updated_at",
     "forecast_update_impact",
     "former_member",
     "freshness",
@@ -392,8 +399,10 @@ CUSTOMER_FIELDS = {
     "observation",
     "observed_through",
     "open_loss_answer_id",
+    "open_loss_confirmed_on",
     "open_loss_next_ask_on",
     "open_loss_question",
+    "open_loss_recorded_by",
     "operation",
     "options",
     "organization_id",
@@ -502,13 +511,13 @@ CUSTOMER_FIELDS = {
     "source_age_seconds",
     "source_kind",
     "source_version",
-    "stale",
     "stale_reason",
     "start",
     "start_date",
     "starts_at",
     "starts_on",
     "state",
+    "stations_back",
     "stations_out",
     "status",
     "subscriber_group",
@@ -846,7 +855,7 @@ def _store_provider_records(read: ProviderReads) -> None:
         provider="solcast",
         external_account_id="private-account-k05",
         authorization_reference="private-authorization-k05",
-        encrypted_api_key=encrypt_secret("private-key-k05"),
+        encrypted_api_key="encrypted:v1:private-key-k05",
     )
     SiteBinding.objects.filter(pk=system.binding.pk).update(site_id="private-site-k05")
     job = CollectionJob.objects.filter(binding=system.binding).earliest("pk")
@@ -1185,7 +1194,7 @@ def test_production_history_returns_customer_source_text_unchanged(
 def test_reminder_settings_ignore_the_request_ledger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     client = Client()
     client.force_login(system.member)
     path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
@@ -1250,13 +1259,23 @@ def test_the_customer_schema_names_an_actor_only_by_the_name_shown_to_customers(
     call_command("spectacular", format="openapi-json", stdout=output)
     schema = json.loads(output.getvalue())
     shapes = dict(_actor_shapes(schema["components"]))
-    assert sorted(shapes) == ["inviter", "proposed_by", "reviewed_by"]
+    assert sorted(shapes) == [
+        "inviter",
+        "open_loss_recorded_by",
+        "proposed_by",
+        "reviewed_by",
+    ]
     assert schema["components"]["schemas"]["UserOutput"] == {
         "type": "object",
         "properties": {"name": {"type": "string"}},
         "required": ["name"],
     }
     assert shapes["inviter"] == {"type": "string", "nullable": True}
+    assert shapes["open_loss_recorded_by"] == {
+        "type": "string",
+        "nullable": True,
+        "readOnly": True,
+    }
 
 
 def _shown(answer: Any) -> str:

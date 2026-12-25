@@ -115,7 +115,7 @@ from pyracast.plants.registration_rules import (
     RegistrationNotKnown,
     RegistrationWarning,
     SiteEquipmentChoice,
-    SurplusToGrid,
+    ZeroExportDevice,
 )
 
 type Allowlist = Mapping[str, "Allowlist | None"]
@@ -239,7 +239,7 @@ class PlantInput(PlantParametersInput):
         )
 
 
-class PermittedPowerField(FiniteFloat):
+class OptionalPowerField(FiniteFloat):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(
             min_value=0,
@@ -296,9 +296,10 @@ class PlantRegistrationInput(InputSerializer):
     )
     eic = DeclaredEicField(required=False, allow_blank=True)
     dc_capacity_mw = CapacityValueField()
-    permitted_power_mw = PermittedPowerField(required=False, default=None)
-    surplus_to_grid = serializers.ChoiceField(
-        choices=SurplusToGrid.choices,
+    permitted_power_mw = OptionalPowerField(required=False, default=None)
+    inverter_capacity_mw = OptionalPowerField(required=False, default=None)
+    zero_export_device = serializers.ChoiceField(
+        choices=ZeroExportDevice.choices,
         required=False,
         allow_null=True,
         default=None,
@@ -349,7 +350,8 @@ class PlantRegistrationInput(InputSerializer):
             eic=data.get("eic") or "",
             dc_capacity_mw=data["dc_capacity_mw"],
             permitted_power_mw=data.get("permitted_power_mw"),
-            surplus_to_grid=data.get("surplus_to_grid"),
+            inverter_capacity_mw=data.get("inverter_capacity_mw"),
+            zero_export_device=data.get("zero_export_device"),
             production_start=data["production_start"],
             site_equipment=data["site_equipment"],
             array_overrides=overrides,
@@ -550,7 +552,6 @@ class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
     inverter_capacity_source = serializers.ChoiceField(choices=ValueSource.choices, allow_null=True)
     export_limit_mw = serializers.FloatField(allow_null=True)
-    export_limit_source = serializers.ChoiceField(choices=ValueSource.choices, allow_null=True)
     seller = serializers.ChoiceField(choices=SellerKind.choices)
     seller_source = serializers.ChoiceField(choices=ValueSource.choices)
     grid_level = serializers.ChoiceField(choices=GridLevel.choices, allow_null=True)
@@ -595,7 +596,6 @@ def serialize_registration_preview(
         "inverter_capacity_mw": without_negative_zero(built.inverter_capacity_mw),
         "inverter_capacity_source": built.inverter_capacity_source,
         "export_limit_mw": without_negative_zero(built.export_limit_mw),
-        "export_limit_source": built.export_limit_source,
         "seller": built.seller,
         "seller_source": built.seller_source,
         "grid_level": built.grid_level,
@@ -683,6 +683,11 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
     market_code = serializers.SerializerMethodField(
         help_text="The plant's live or held market code and registered name; null when none."
     )
+    readings_unavailable = serializers.BooleanField(
+        default=False,
+        help_text="True while the plant's readings cannot be read: its market code and forecast "
+        "reasons are unknown, not absent.",
+    )
 
     @extend_schema_field(PlantParametersOutput(allow_null=True))
     def get_parameters(self, plant: Plant) -> dict[str, Any] | None:
@@ -706,6 +711,8 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
 
     @extend_schema_field(MarketCodeOutput(allow_null=True))
     def get_market_code(self, plant: Plant) -> dict[str, str] | None:
+        if getattr(plant, "readings_unavailable", False):
+            return None
         try:
             connection = plant.epiasconnection
         except EpiasConnection.DoesNotExist:
@@ -723,6 +730,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "current_configuration",
             "parameters",
             "market_code",
+            "readings_unavailable",
             "parameters_revision",
             "forecast_interval_minutes",
             "capacity",
@@ -912,7 +920,9 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     date = serializers.DateField()
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
+    forecast_updated_at = serializers.DateTimeField(allow_null=True)
     forecast_calculated_afterwards = serializers.BooleanField()
+    assumed_state = AssumedStateOutput(allow_null=True)
     provisional_production = serializers.ChoiceField(choices=("none", "some", "all"))
     provisional_record_days = serializers.IntegerField(allow_null=True)
     plan_state = serializers.ChoiceField(choices=PLAN_COMPARISON_STATES)
@@ -937,12 +947,14 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     start_date = serializers.DateField()
     end_date = serializers.DateField()
     first_forecast_date = serializers.DateField(allow_null=True)
+    first_daily_forecast_date = serializers.DateField(allow_null=True)
     evaluated_at = serializers.DateTimeField()
     forecast_times = serializers.ListField(child=serializers.RegexField(FORECAST_TIME_PATTERN))
     forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
     comparison_interval_minutes = serializers.ChoiceField(choices=FORECAST_INTERVAL_MINUTES)
     requested_days = serializers.IntegerField()
     compared_days = serializers.IntegerField()
+    daylight_intervals = serializers.IntegerField()
     compared_intervals = serializers.IntegerField()
     plan_state = serializers.ChoiceField(choices=PLAN_COMPARISON_STATES)
     all_provisional = serializers.BooleanField()
@@ -1259,7 +1271,15 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     assumed_state = AssumedStateOutput(allow_null=True, default=None)
     provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
     production_by_upload = serializers.BooleanField(default=False)
+    has_confirmed_file = serializers.BooleanField(
+        default=False, help_text="True while a confirmed production file is still being saved."
+    )
     old_production_day = serializers.DateField(allow_null=True, default=None)
+    readings_unavailable = serializers.BooleanField(
+        default=False,
+        help_text="True while the plant's readings cannot be read: what the page tells from them "
+        "(old production, latest usable day, reasons for the wait) is unknown.",
+    )
     forecast_update = ForecastUpdateOutput()
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()

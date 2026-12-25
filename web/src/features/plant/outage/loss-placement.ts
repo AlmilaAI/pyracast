@@ -38,13 +38,9 @@ export function openLossPlacement(
     {
         propose,
         hasCard,
-        timezone,
-        today,
     }: {
         propose: boolean;
         hasCard: boolean;
-        timezone: string;
-        today?: string;
     },
 ): Placement {
     const general = propose ? row.pending_request_id : null;
@@ -81,7 +77,7 @@ export function openLossPlacement(
         return {
             upper: null,
             card: {
-                showResolveAction: returnOpen(row, timezone, today),
+                showResolveAction: returnOpen(row),
                 link,
             },
         };

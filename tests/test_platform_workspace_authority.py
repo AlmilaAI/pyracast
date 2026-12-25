@@ -25,7 +25,7 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.accounts.operations import remove_workspace_member
-from pyracast.accounts.security import CONFIRMATION
+from pyracast.accounts.security import CONSOLE_PROOF
 from pyracast.hosted_weather.models import WeatherService
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import DeclareLayout, Values, capacity_rows
@@ -461,7 +461,7 @@ def test_weather_history_writes_require_recent_authenticator_confirmation(
         client,
         weather.admin,
         "mfa",
-        age=CONFIRMATION.seconds(),
+        age=CONSOLE_PROOF.seconds(),
         reauthenticated=True,
         type=factor.type,
         id=factor.pk,

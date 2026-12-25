@@ -32,6 +32,7 @@ services:
       - smoke-gateway:/data
   header-probe:
     image: ${BACKEND_IMAGE}
+    init: true
     entrypoint: [python, -c]
     command:
       - |
@@ -66,20 +67,17 @@ services:
       retries: 20
   api:
     logging: *local-logs
-    environment:
-      PYRACAST_FIXTURE_PROVIDER: "1"
   web:
     logging: *local-logs
   maintenance:
     logging: *local-logs
   worker:
     logging: *local-logs
-    environment:
-      PYRACAST_FIXTURE_PROVIDER: "1"
   background:
     logging: *local-logs
-    environment:
-      PYRACAST_FIXTURE_PROVIDER: "1"
+    # Inner names resolve, outer ones fail at once: a real download of an open weather source would
+    # outlast the stop that smoke.sh allows.
+    dns: [127.0.0.1]
   notifications:
     logging: *local-logs
   dispatcher:

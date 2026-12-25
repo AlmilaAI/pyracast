@@ -20,7 +20,6 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.operations import submit_production
-from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts import runtime as method_runtime
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.scheduler import (
@@ -48,13 +47,11 @@ from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant, PlantM
 from pyracast.plants.production_changes import ProductionChange
 from pyracast.regions.operations import (
     approve_location_change,
-    configure_binding,
     correct_location,
     request_location_change,
 )
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import (
     HISTORY_FROM,
@@ -67,7 +64,7 @@ from tests.support.morning import weather
 from tests.support.notifications import LOCAL_MAIL, attached_sheet, freeze, member_set
 from tests.support.ob4 import APPROVED_AT, MORNING, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
-from tests.support.plant_operations import make_plant, make_provider_plant
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -77,7 +74,6 @@ HOUR = timedelta(hours=1)
 REMINDER_SLOT = MORNING.replace(hour=6, minute=0)
 MORNING_TICK = MORNING + timedelta(seconds=5)
 REMINDER_TICK = REMINDER_SLOT + timedelta(seconds=5)
-OUTAGE_TICK = MORNING.replace(hour=21, minute=5)
 
 
 def _approve_ob4_plant(site_free: SiteFree, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,7 +129,7 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
         reason="Correct the plant location.",
     )
     approve_region(
-        site_free.operator, site_free.region.pk, None, approval_time, verified_market_code=False
+        site_free.operator, site_free.region.pk, approval_time, verified_market_code=False
     )
     site_free.plant.refresh_from_db()
     site_free.region.refresh_from_db()
@@ -319,7 +315,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
     monkeypatch: pytest.MonkeyPatch,
     reader: Literal["day_selection", "email", "console", "missing_alert"],
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     facts = _forecast_facts(plant, system.admin)
     yesterday, tomorrow = FORECAST_DAY - DAY, FORECAST_DAY + DAY
     old_past = issue(facts, yesterday, MORNING - 2 * DAY, 10)
@@ -335,16 +331,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
         longitude=35.0,
     )
     approve_location_change(system.admin, move.pk, expected_revision=1)
-    binding = configure_binding(
-        system.admin,
-        system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="relocated",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    validate_binding(system.admin, binding.pk, FakeAdapter(), MORNING)
-    approve_region(system.admin, system.region.pk, binding.pk, MORNING, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, MORNING, verified_market_code=False)
     plant.refresh_from_db()
     system.region.refresh_from_db()
     facts = PlantMethodFacts.objects.create(

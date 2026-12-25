@@ -19,8 +19,6 @@ document.addEventListener(
   (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    const group = target.closest("[data-account-group]");
-    if (group instanceof HTMLElement) group.hidden = false;
     let disclosure = target.closest("details");
     while (disclosure) {
       disclosure.open = true;
@@ -30,8 +28,14 @@ document.addEventListener(
   true,
 );
 
+// The next page may read for up to a minute.
+const tellReading = (pressed) => {
+  const status = pressed.querySelector("[data-reading]");
+  if (status) status.textContent = status.dataset.reading;
+};
+
 // A form is sent once. The pressed button stays enabled: disabling it would drop its
-// name and value (for example action=validate) from the submitted data.
+// name and value (for example action=approve) from the submitted data.
 document.addEventListener("submit", (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
@@ -40,34 +44,20 @@ document.addEventListener("submit", (event) => {
     return;
   }
   form.dataset.submitting = "";
+  tellReading(form);
+});
+document.addEventListener("click", (event) => {
+  const link = event.target instanceof Element && event.target.closest("a.row-title");
+  if (link && !event.ctrlKey && !event.metaKey && !event.shiftKey) tellReading(link.parentElement);
 });
 window.addEventListener("pageshow", () => {
+  document.querySelectorAll("[data-reading]").forEach((status) => {
+    status.textContent = "";
+  });
   document.querySelectorAll("form[data-submitting]").forEach((form) => {
     delete form.dataset.submitting;
   });
 });
-const setupForm = document.querySelector("[data-setup-form]");
-if (setupForm instanceof HTMLFormElement) {
-  const control = setupForm.elements.namedItem(setupForm.dataset.accountModeName);
-  if (control instanceof HTMLSelectElement) {
-    const syncAccountGroups = () => {
-      const mode = control.value;
-      setupForm.querySelectorAll("[data-account-group]").forEach((group) => {
-        const relevant = !mode || group.dataset.accountGroup === mode;
-        const hasError = group.querySelector(".errorlist, [aria-invalid='true']");
-        group.hidden = !relevant && !hasError;
-        group.querySelectorAll("input, select, textarea").forEach((field) => {
-          field.disabled = group.hidden;
-        });
-      });
-      setupForm.querySelectorAll("[data-new-account-required] input").forEach((field) => {
-        field.required = mode === "new";
-      });
-    };
-    setupForm.addEventListener("change", syncAccountGroups);
-    syncAccountGroups();
-  }
-}
 
 // The workspace uses the same coordinate rule, pinned by the shared paste cases.
 const axisDegrees = [
@@ -247,14 +237,14 @@ document.querySelectorAll("[data-coordinate-fields]").forEach((group) => {
   });
 });
 
-// The figures belong to the plant they were read for: another choice hides them.
-const comparedPlant = document.querySelector("[data-compared-plant]");
-if (comparedPlant instanceof HTMLSelectElement) {
+// The figures belong to the choices they were read for: another choice hides them.
+const comparedChoices = [...document.querySelectorAll("select[data-compared-value]")];
+if (comparedChoices.length > 0) {
   const figures = document.querySelector("[data-compared-figures]");
   const syncFigures = () => {
-    figures.hidden = comparedPlant.value !== comparedPlant.dataset.comparedPlant;
+    figures.hidden = comparedChoices.some((choice) => choice.value !== choice.dataset.comparedValue);
   };
-  comparedPlant.addEventListener("change", syncFigures);
+  comparedChoices.forEach((choice) => choice.addEventListener("change", syncFigures));
   // The browser may keep the other choice when it returns to this page.
   window.addEventListener("pageshow", syncFigures);
 }

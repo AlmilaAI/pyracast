@@ -52,14 +52,14 @@ from tests.support.domain import (
     plant_today,
 )
 from tests.support.errors import raises_code
-from tests.support.plant_operations import make_plant, make_provider_plant
+from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_configuration_revision_history(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     first = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     revised = revise_plant(
@@ -710,7 +710,6 @@ def test_a_change_of_any_submitted_field_resubmits(field: str) -> None:
 
 
 COMPARED_CONFIGURATION_FIELDS = [
-    "binding",
     "latitude",
     "longitude",
     "timezone",
@@ -740,30 +739,22 @@ def test_each_configuration_event_names_the_fields_its_save_changed(
 ) -> None:
     from dataclasses import replace
 
-    from pyracast.connections.models import SiteBinding
-
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     parameters = PlantParameters(production_start=declared_start(plant), name="Plant")
     save_as_member(system, plant, parameters)
     changed_basis = replace(parameters, measurement_basis="ac_generation")
     revised = save_as_member(system, plant, changed_basis)
     assert revised.current_configuration_id is not None
-    replacement = SiteBinding.objects.get(pk=system.binding.pk)
-    replacement.pk = None
-    replacement.site_id = "replacement"
-    replacement.region_revision = system.region.revision + 1
-    replacement.save()
+    moved_revision = system.region.revision + 1
     Region.objects.filter(pk=system.region.pk).update(
-        revision=replacement.region_revision,
-        approved_revision=replacement.region_revision,
-        approved_binding=replacement,
+        latitude=41, revision=moved_revision, approved_revision=moved_revision
     )
     save_as_member(system, plant, changed_basis)
 
     assert configuration_events(plant) == [
         (COMPARED_CONFIGURATION_FIELDS, system.member.pk),
         (["measurement_basis"], system.member.pk),
-        (["binding"], system.member.pk),
+        (["latitude"], system.member.pk),
     ]
 
 
@@ -942,7 +933,7 @@ def test_approval_keeps_a_proposed_plant_code_without_checking_it(
     )
     proposal = PlantCodeProposal.objects.create(plant=plant, eic=STORED_MISTYPED, available_at=NOW)
 
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
 
     plant.refresh_from_db()
     assert plant.current_configuration is not None

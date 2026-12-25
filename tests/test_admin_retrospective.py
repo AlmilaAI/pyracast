@@ -20,6 +20,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.security import CONSOLE_PROOF
 from pyracast.forecasts.models import CollectionJob
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts import retrospective as retrospective_reads
@@ -34,9 +35,9 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
-from tests.support.domain import System, make_system, with_provider_site
+from tests.support.domain import System, make_system
 from tests.support.method_issues import (
     capacity_at,
     capacity_of,
@@ -204,12 +205,11 @@ def test_only_verified_platform_administrators_can_open_or_start_a_calculation(
     assert not RetrospectiveRequest.objects.exists()
 
 
-def test_start_requires_a_confirmation_within_five_minutes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_start_requires_a_current_console_proof(monkeypatch: pytest.MonkeyPatch) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     url = page_url(system.region.pk)
-    client, actor = verified_admin(confirmed=False)
+    client, actor = expired_admin()
     factor = Authenticator.objects.get(user=actor)
-    with_proof(client, actor, "mfa", age=301, reauthenticated=True, type="totp", id=factor.pk)
     selection = f"{url}?first_day={DAY}&last_day={DAY}"
     response = client.post(url, body(facts=facts), HTTP_REFERER=selection)
     assert response.status_code == 403
@@ -892,7 +892,6 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
         system = make_system()
     else:
         system, _, facts = retrospective_plant(monkeypatch)
-        with_provider_site(system)
         if availability == "history":
             finish(start(system, facts))
             Region.objects.filter(pk=system.region.pk).update(status="suspended")
@@ -900,10 +899,6 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     html = client.get(url).content.decode()
     assert ("Generation estimates for past days</a>" in html) == (availability != "neither")
-    if availability != "neither":
-        assert html.index("Generation estimates for past days</a>") < html.index(
-            "Historical Solcast data"
-        )
 
 
 def test_rows_use_turkish_results_and_reason_labels(
@@ -1083,7 +1078,7 @@ def test_preview_counts_the_work_that_start_records(monkeypatch: pytest.MonkeyPa
     assert list(RetrospectiveRequest.objects.values_list("pk", flat=True)) == [prior.pk]
     request = start(system, facts, previous, DAY)
     assert request.units.filter(outcome="").count() == 1
-    monkeypatch.setattr(time, "time", lambda: sign_in + 3601)
+    monkeypatch.setattr(time, "time", lambda: sign_in + CONSOLE_PROOF.seconds())
     assert client.get(url, selection).status_code == 403
 
 

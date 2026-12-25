@@ -7,6 +7,7 @@ from threading import Event
 import pytest
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
+from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.core.exceptions import ValidationError
 from django.core.mail import EmailMultiAlternatives
@@ -664,7 +665,9 @@ def test_firms_are_found_by_name_and_by_person(operator: User) -> None:
 def test_every_press_is_recorded(operator: User) -> None:
     row = planned(operator)
     operations.stop(Platform(operator), [row.pk])
-    recorded = LogEntry.objects.filter(object_id=str(row.pk)).order_by("pk")
+    recorded = LogEntry.objects.filter(
+        content_type=ContentType.objects.get_for_model(OutreachMail), object_id=str(row.pk)
+    ).order_by("pk")
     assert [entry.change_message.split()[0] for entry in recorded] == [
         "Wrote",
         "Planned",

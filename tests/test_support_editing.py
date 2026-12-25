@@ -4,16 +4,15 @@ from enum import Enum
 from typing import Any
 
 import pytest
-from allauth.account.internal.flows.login import get_authentication_records
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user
 from django.contrib.auth.models import User
-from django.db import transaction
 from django.test import Client, RequestFactory
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory
 
 from pyracast.accounts import security, support
+from pyracast.accounts.console_proof import has_console_passkey_proof
 from pyracast.accounts.models import Membership, OutboundMail, SupportClosing, Tenant
 from pyracast.api.session import SessionSupportEditingView
 from tests.support.account_sessions import capture_security_events, moment
@@ -81,7 +80,7 @@ def test_editing_is_off_after_entry_and_turning_it_on_needs_a_recent_passkey(
     assert states(visit.pk) == [True]
     assert editing(client) is True
 
-    monkeypatch.setattr(security, "time", moment(time.time() + security.CONFIRMATION.seconds() + 1))
+    monkeypatch.setattr(security, "time", moment(time.time() + security.CONSOLE_PROOF.seconds()))
     turned_off = switch_editing(client, visit, False)
     assert turned_off.status_code == 200
     assert turned_off.json()["support"]["editing"] is False
@@ -110,7 +109,7 @@ def test_a_switch_refused_for_stale_confirmation_records_the_denial(
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_a_credential_change_ends_support_confirmation_without_signing_out() -> None:
+def test_a_credential_change_ends_the_support_proof_without_signing_out() -> None:
     operator = User.objects.create_user(
         username="operator", email="operator@example.com", is_staff=True, is_superuser=True
     )
@@ -128,13 +127,8 @@ def test_a_credential_change_ends_support_confirmation_without_signing_out() -> 
     EmailAddress.objects.create(user=operator, email="secondary@example.com", verified=True)
     assert not holds_current_authority(client, operator.pk)
 
-    with transaction.atomic():
-        User.objects.select_for_update().get(pk=operator.pk)
-        assert security.has_passkey_evidence(request, within=security.CONFIRMATION)
-        assert not support.has_current_passkey_confirmation(request)
-
-    assert get_authentication_records(request, operator)[-1]["reauthenticated"] is False
-    assert request.session.modified
+    assert security.has_passkey_evidence(request, within=security.CONSOLE_PROOF)
+    assert not has_console_passkey_proof(request)
     assert get_user(request).pk == operator.pk
 
 

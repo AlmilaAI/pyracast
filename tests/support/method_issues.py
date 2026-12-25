@@ -27,7 +27,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from pyracast.regions.models import Region
-from tests.support.domain import System, provider_key
+from tests.support.domain import System
 from tests.support.hosted_weather import recorded_history, refuse_socket
 from tests.support.plant_operations import make_plant
 
@@ -184,7 +184,7 @@ def enroll(
 
 def recorded_access(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> None:
     monkeypatch.setattr(socket.socket, "connect", refuse_socket)
-    settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-only-WEATHER"
     settings.DEBUG = True
 
 

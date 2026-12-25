@@ -1,5 +1,6 @@
 import { outstandingAfter } from "@/lib/idempotency";
 import { contentOf, hasPendingChange } from "./change";
+import { returnOpen } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 
 export type Outage = components["schemas"]["IncidentOutput"];
@@ -14,7 +15,13 @@ export type OutageChange =
           further?: Period[];
       }
     | { action: "update"; outage: Outage; values: OutageInput }
-    | { action: "resolve"; outage: Outage; ends_at: string }
+    | {
+          action: "resolve";
+          outage: Outage;
+          ends_at: string;
+          // Left out when everything the record names is back.
+          stations_back?: number[];
+      }
     | { action: "cancel"; outage: Outage; reason: string };
 
 export type Stale = { before: Outage; current: Outage };
@@ -128,14 +135,16 @@ const targetOf = (workflow: Workflow | null) =>
 export const isEnding = (hold: Hold | null): hold is Ending =>
     hold === "cancelled" || hold === "resolved" || hold === "removed";
 
-// An outage that is gone or cancelled takes no change at all, and one no longer active takes no resolution.
+// An outage that is gone or cancelled takes no change at all, and one whose return is recorded takes no resolution.
 function endingOf(
     kind: OutageTarget["kind"],
     row: Outage | undefined,
 ): Ending | null {
     if (!row) return "removed";
     if (row.status === "cancelled") return "cancelled";
-    return kind === "resolve" && row.status !== "active" ? "resolved" : null;
+    return kind === "resolve" && (row.status !== "active" || !returnOpen(row))
+        ? "resolved"
+        : null;
 }
 
 // An ending holds anyone; only a member is held by their own request or the limit.

@@ -15,7 +15,6 @@ from pyracast.accounts.models import (
     UserLanguagePreference,
     WorkspaceRole,
 )
-from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastReasonActor,
@@ -30,7 +29,7 @@ from pyracast.platform_admin import plant_review
 from pyracast.regions.models import AuditAction, AuditEvent, RegionStatus
 from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import verified_admin
-from tests.support.domain import FakeAdapter, System, make_system, with_provider_site
+from tests.support.domain import System, make_system
 from tests.support.notification_groups import member
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -177,16 +176,17 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
             (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
             "tr",
             "Geçmiş üretim dosyan\u0131z\u0131 yükleyin. "
-            "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya "
-            "geçmiş günlerinizi Karş\u0131laşt\u0131rma'da da gösterir.",
+            "Dosyada en az son üç haftan\u0131n saatlik üretimi olsun. "
+            "Üç ay ve daha uzun bir dosya geçmiş "
+            "günlerinizi Karş\u0131laşt\u0131rma'da da gösterir.",
             "Üretim dosyas\u0131 yükle",
             "production/",
         ),
         (
             (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
             "en",
-            "Upload your past production file. The last 14 days of hourly production are enough "
-            "for a forecast. A file of three months or longer also shows your past days in "
+            "Upload your past production file. It should cover at least the last three weeks of "
+            "hourly production. A file of three months or longer also shows your past days in "
             "Comparison.",
             "Upload production file",
             "production/",
@@ -226,6 +226,21 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
             "Yapman\u0131z gereken bir şey yok.",
             "Santrali aç",
             "forecast/",
+        ),
+        (
+            (
+                ForecastReason(
+                    ForecastWaitCode.GATHERING_HISTORY,
+                    ASKED,
+                    remedy=ProductionDataRemedy.PRODUCTION_FILE,
+                ),
+            ),
+            "en",
+            "Upload your past production file. It should cover at least the last three weeks of "
+            "hourly production. A file of three months or longer also shows your past days in "
+            "Comparison.",
+            "Upload production file",
+            "production/",
         ),
         ((), "en", "There is nothing for you to do.", "Open plant", "forecast/"),
         (
@@ -303,18 +318,3 @@ def test_a_later_approval_mail_tells_the_state_of_the_forecast_email(
     assert "switched on" not in message.body
     assert ("Choose who receives the forecast email." in message.body) is creator_left
     assert ("There is nothing for you to do." in message.body) is not creator_left
-
-
-@override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
-def test_the_approval_mail_of_a_place_without_a_plant_only_opens_it() -> None:
-    system = with_provider_site(make_system())
-    with_address(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
-    assert approve(system) == 302
-
-    message = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))
-
-    assert isinstance(message, EmailMultiAlternatives)
-    link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/"
-    assert message.body.endswith(f"\n\nOpen plant: {link}")
-    assert not ReminderSchedule.objects.exists()

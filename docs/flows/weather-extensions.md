@@ -41,7 +41,8 @@ For ordinary and earlier work alike:
 
 - An unreadable answer is asked for again after 1, 6 and 24 hours, then set aside for 30 days.
   A span that keeps failing while the service answers others waits up to a day. Settings names
-  each span, its reason and the next attempt. The rest of the history goes on.
+  each span, its reason and the next attempt or what holds it back. The rest of
+  the history goes on.
 - Six failures in a row stop the work. After an outage or unreadable answers it starts again by
   itself: within minutes once another purchase succeeds, otherwise one point every four hours.
   The next failure stops it again. The alarm stays while a point is being tried again.

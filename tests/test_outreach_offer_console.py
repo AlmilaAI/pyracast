@@ -276,6 +276,7 @@ def test_a_draft_offer_is_changed_on_its_own_page(console: Client, firm: Firm) -
     submission = OutreachMail.objects.get().submission
     assert console.get(url("email_edit", submission)).status_code == 404
     page = console.get(url("email_offer_edit", submission))
+    assert "Step 2 of 3 · Ayşe Gök · Örnek Enerji" in text(page)
     assert 'value="84.000"' in text(page)
     plant = page.context["form"].initial["plant"]
     console.post(
@@ -283,6 +284,12 @@ def test_a_draft_offer_is_changed_on_its_own_page(console: Client, firm: Firm) -
         FORM | {"submission": submission, "plant": getattr(plant, "pk", plant), "price": "90.000"},
     )
     assert Offer.objects.get().total_price == Decimal(108000)
+
+
+def test_the_offer_page_names_the_person_and_the_company(console: Client, firm: Firm) -> None:
+    query = {"firm": str(firm.tenant_id), "to": team(firm)[0].key}
+    page = text(console.get(url("email_offer"), query))
+    assert "Step 2 of 3 · Ayşe Gök · Örnek Enerji" in page
 
 
 def test_an_offer_goes_to_one_person(console: Client, firm: Firm) -> None:

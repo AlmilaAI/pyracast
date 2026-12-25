@@ -1,7 +1,11 @@
 ﻿import { expect, test, type Page } from "@playwright/test";
 import type { BrowserContext, Locator, Request } from "@playwright/test";
 import { rename, writeFile } from "node:fs/promises";
-import { recordCspViolations, signInToConsole } from "./support/console";
+import {
+    confirmWithCode,
+    recordCspViolations,
+    signInToConsole,
+} from "./support/console";
 
 const name = "Phone".repeat(20);
 const passkeys = "/admin/passkeys/";
@@ -33,8 +37,8 @@ async function expireProof(page: Page) {
             .pages()
             .map((tab) =>
                 tab.evaluate((elapsed) => {
-                    const now = performance.now.bind(performance);
-                    Object.defineProperty(performance, "now", {
+                    const now = Date.now.bind(Date);
+                    Object.defineProperty(Date, "now", {
                         value: () => now() + elapsed,
                     });
                 }, proofWindow * 1000),
@@ -164,8 +168,9 @@ test.beforeEach(async () => {
     await setProofOffset(0);
 });
 
-async function addPasskey(page: Page, label: string) {
+async function addPasskey(page: Page, label: string, code?: string) {
     await page.getByRole("link", { name: "Add a passkey" }).first().click();
+    if (code) await confirmWithCode(page, code);
     await expect(page).toHaveURL(addPage);
     await page.waitForLoadState();
     await page.getByLabel(/^(?:Passkey name|Name) \(optional\)$/).fill(label);
@@ -254,7 +259,11 @@ test("the operator adds, confirms with and removes passkeys under the console po
     await expect(
         page.getByRole("link", { name: "Add a passkey" }),
     ).toBeVisible();
-    await addPasskey(page, name);
+    await addPasskey(
+        page,
+        name,
+        process.env.BROWSER_OPERATOR_CODES!.split(",")[1],
+    );
     await signInWithPasskey(page);
 
     const reason = "Check the forecast";
@@ -265,6 +274,7 @@ test("the operator adds, confirms with and removes passkeys under the console po
     });
     await page.goto(workspace);
     await page.getByLabel(/^Reason/).fill(reason);
+    await expireProof(page);
     await page.evaluate(() =>
         document.body.setAttribute("data-dismiss-passkey", ""),
     );
@@ -358,14 +368,14 @@ test("the operator adds, confirms with and removes passkeys under the console po
     expect(violations).toEqual([]);
 });
 
-test("the console spaces flash, confirmation and bridge notices together", async ({
+test("the console spaces flash and bridge notices together", async ({
     page,
 }) => {
     await signInToConsole(
         page,
         process.env.BROWSER_BRIDGE_EMAIL!,
         process.env.BROWSER_OPERATOR_PASSWORD!,
-        process.env.BROWSER_BRIDGE_CODES!.split(",").slice(0, 2).join(","),
+        process.env.BROWSER_BRIDGE_CODES!,
     );
     await page.goto(settings);
     const token = await limitInput(page)
@@ -383,13 +393,9 @@ test("the console spaces flash, confirmation and bridge notices together", async
         maxRedirects: 0,
     });
     expect(flash.status()).toBe(302);
-    await setProofOffset(proofWindow);
     await page.goto(settings);
     const notice = page.getByRole("status").filter({
         hasText: `The recipient limit is already ${saved}.`,
-    });
-    const confirmation = page.getByRole("status").filter({
-        hasText: "Changes need a recent confirmation with your authenticator.",
     });
     const bridge = page.getByRole("status").filter({
         hasText: "Protect the console with a passkey.",
@@ -400,18 +406,9 @@ test("the console spaces flash, confirmation and bridge notices together", async
     });
     for (const width of [320, 1280]) {
         await page.setViewportSize({ width, height: 812 });
-        expect(await verticalGap(notice, confirmation)).toBe(8);
-        expect(await verticalGap(confirmation, bridge)).toBe(8);
+        expect(await verticalGap(notice, bridge)).toBe(8);
         expect(await verticalGap(bridge, firstPanel)).toBe(24);
     }
-    const confirm = confirmation.getByRole("link", {
-        name: "Confirm with your authenticator",
-    });
-    await confirm.focus();
-    await page.keyboard.press("Tab");
-    await expect(
-        bridge.getByRole("link", { name: "Add a passkey" }),
-    ).toBeFocused();
 });
 
 test("support passkey feedback adds space above Reason only while visible", async ({
@@ -433,6 +430,7 @@ test("support passkey feedback adds space above Reason only while visible", asyn
         expect((await top(label)) - (await top(form))).toBe(0);
     }
     await reason.fill("Review the current forecast");
+    await expireProof(page);
     await page.locator("body").evaluate((body) => {
         body.dataset.testDismissPasskey = "true";
     });
@@ -488,9 +486,6 @@ test("an expired open Settings page confirms once and saves the typed draft once
 }) => {
     await useSeededPasskey(page, context);
     await openSettingsAtFive(page);
-    await expect(
-        page.getByRole("link", { name: "Confirm with your passkey" }),
-    ).toHaveCount(0);
     const saves = requestsAt(page, settings);
     const proofs = requestsAt(page, proof);
     const body = page.locator("body");
@@ -531,6 +526,22 @@ test("an expired open Settings page confirms once and saves the typed draft once
     ]);
     await page.reload();
     await expect(limitInput(page)).toHaveValue("6");
+});
+
+test("a passkey sign-in is enough to read the console and save a change", async ({
+    page,
+    context,
+}) => {
+    await useSeededPasskey(page, context);
+    await expect(page.getByRole("status")).toHaveCount(0);
+    const proofs = requestsAt(page, proof);
+    await page.goto(settings);
+    await limitInput(page).fill("9");
+    await saveLimit(page).click();
+    await expect(
+        page.getByText("9 recipients per plant", { exact: true }),
+    ).toBeVisible();
+    expect(proofMethods(proofs)).toEqual([]);
 });
 
 test("fresh proof saves Settings without an extra passkey prompt", async ({
@@ -595,7 +606,7 @@ test("a code-bridge operator confirms a refused save and returns to the saved li
         page,
         process.env.BROWSER_BRIDGE_EMAIL!,
         process.env.BROWSER_OPERATOR_PASSWORD!,
-        codes.slice(2, 4).join(","),
+        codes[1]!,
     );
     await page.goto(settings);
     const saved = await limitInput(page).inputValue();
@@ -614,7 +625,7 @@ test("a code-bridge operator confirms a refused save and returns to the saved li
             "Nothing was saved. Confirm with your authenticator, then submit the change again.",
         ),
     ).toBeVisible();
-    await page.getByLabel("Authenticator or recovery code").fill(codes[4]!);
+    await page.getByLabel("Authenticator or recovery code").fill(codes[2]!);
     await page.getByRole("button", { name: "Confirm", exact: true }).click();
     await expect(limitInput(page)).toHaveValue(saved);
     expect(proofMethods(saves)).toEqual(["POST", "GET"]);
@@ -655,38 +666,30 @@ const guardedForms = [
     {
         form: "plant review",
         path: plantReview,
-        button: "Validate connection",
-        otherAction: "Approve plant",
+        button: "Approve plant",
         draft: [],
-        fields: { action: "validate" },
+        fields: { action: "approve" },
         saved: (page: Page) =>
             page.getByRole("status").filter({
-                hasText:
-                    "The current provider connection is validated. The plant can now be approved.",
+                hasText: "Plant approved.",
             }),
     },
 ];
 
 for (const form of guardedForms) {
-    test(`an initially stale ${form.form} confirms and submits the selected action from the keyboard`, async ({
+    test(`an expired ${form.form} page confirms and submits the selected action from the keyboard`, async ({
         page,
         context,
     }) => {
         await useSeededPasskey(page, context);
         await page.goto(form.path);
-        await expect(
-            page.getByRole("link", { name: "Confirm with your passkey" }),
-        ).toBeVisible();
         const writes = requestsAt(page, form.path);
         const proofs = requestsAt(page, proof);
         const invitationLanguage = page.getByLabel("Invitation language");
         if (form.draft.length > 0) await invitationLanguage.selectOption("en");
         for (const field of form.draft)
             await page.getByLabel(field.label).fill(field.value);
-        if (form.otherAction)
-            await expect(
-                page.getByRole("button", { name: form.otherAction }),
-            ).toBeEnabled();
+        await expireProof(page);
         const body = page.locator("body");
         await body.evaluate((element) => {
             element.dataset.testHoldPasskey = "true";
@@ -708,79 +711,6 @@ for (const form of guardedForms) {
     });
 }
 
-test("historical Preview and Save each submit once with the original file after confirmation", async ({
-    page,
-    context,
-}) => {
-    await useSeededPasskey(page, context);
-    const path = referencePlant + "historical-import/";
-    await page.goto(path);
-    const writes = requestsAt(page, path);
-    const proofs = requestsAt(page, proof);
-    const waitForUpload = () =>
-        page.waitForResponse(
-            (response) =>
-                new URL(response.url()).pathname === path &&
-                response.request().method() === "POST",
-        );
-    const file = page.getByLabel("Drop a Solcast file here or choose a file");
-    const filename = "console-history.json";
-    await file.setInputFiles({
-        name: filename,
-        mimeType: "application/json",
-        buffer: Buffer.from(process.env.BROWSER_CONSOLE_HISTORY!),
-    });
-    const preview = page.getByRole("button", { name: "Preview file" });
-    const save = page.getByRole("button", { name: "Save historical data" });
-    const confirm = page.getByRole("checkbox", {
-        name: "This is historical model data for the selected reference configuration.",
-    });
-    const body = page.locator("body");
-    await body.evaluate((element) => {
-        element.dataset.testHoldPasskey = "true";
-    });
-    await preview.press("Enter");
-    await expect(body).toHaveAttribute("data-test-passkey-prompts", "1");
-    await expect(file).toHaveValue(new RegExp(filename + "$"));
-    await expect(preview).toBeEnabled();
-    expect(writes).toHaveLength(0);
-    const previewResponse = waitForUpload();
-    await body.evaluate((element) => {
-        delete element.dataset.testHoldPasskey;
-        window.dispatchEvent(new Event("testreleasepasskey"));
-    });
-    const previewed = await previewResponse;
-    expect(previewed.status()).toBe(200);
-    expect(await previewed.json()).toMatchObject({
-        can_save: true,
-        token: expect.any(String),
-    });
-    await expect(save).toBeVisible();
-    expect(writes.map((request) => request.method())).toEqual(["POST"]);
-    expect(proofMethods(proofs)).toEqual(["GET", "POST"]);
-
-    await confirm.check();
-    await expireProof(page);
-    const saveResponse = waitForUpload();
-    await save.click();
-    const saved = await saveResponse;
-    expect(saved.status()).toBe(200);
-    expect(await saved.json()).toMatchObject({
-        saved: true,
-        created: true,
-        interval_count: 1,
-    });
-    await expect(
-        page.getByRole("status").filter({
-            hasText: "Historical data saved.",
-        }),
-    ).toBeVisible();
-    await expect(body).toHaveAttribute("data-test-passkey-prompts", "2");
-    await expect(file).toHaveValue(new RegExp(filename + "$"));
-    expect(writes.map((request) => request.method())).toEqual(["POST", "POST"]);
-    expect(proofMethods(proofs)).toEqual(["GET", "POST", "GET", "POST"]);
-});
-
 test("retrospective Start confirms once and sends the selected dates once", async ({
     page,
     context,
@@ -799,6 +729,7 @@ test("retrospective Start confirms once and sends the selected dates once", asyn
     await firstDay.fill("2026-11-24");
     await lastDay.fill("2026-11-25");
     await expect(start).toBeEnabled();
+    await expireProof(page);
     const body = page.locator("body");
     await body.evaluate((element) => {
         element.dataset.testHoldPasskey = "true";

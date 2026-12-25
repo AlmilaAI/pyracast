@@ -1,8 +1,8 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -149,8 +149,8 @@ type StepText = tuple[StrPromise, StrPromise, Callable[[Region], str]]
 
 UPLOAD_PRODUCTION: StepText = (
     _(
-        "Upload your past production file. The last 14 days of hourly production are enough for a "
-        "forecast. A file of three months or longer also shows your past days in Comparison."
+        "Upload your past production file. It should cover at least the last three weeks of hourly "
+        "production. A file of three months or longer also shows your past days in Comparison."
     ),
     _("Upload production file"),
     production_url,
@@ -201,7 +201,7 @@ def _open_plant(region: Region, text: StrPromise | str = "") -> Step:
 def _asked(reason: ForecastReason) -> StepText | None:
     if reason.actor != ForecastReasonActor.WORKSPACE_ADMIN:
         return None
-    if reason.code == ForecastWaitCode.NO_PRODUCTION_DATA:
+    if reason.code in (ForecastWaitCode.NO_PRODUCTION_DATA, ForecastWaitCode.GATHERING_HISTORY):
         return PRODUCTION_STEPS.get(reason.remedy, UPLOAD_PRODUCTION)
     return CHECK_DETAILS
 
@@ -251,15 +251,14 @@ def missing_forecast_step(plant: Plant, day: date, now: datetime) -> Step | None
     """Why the plant has no forecast of `day`, in the reader's language, where more than the
     morning's work is missing."""
     reasons = plant_forecast_reasons(plant, now=now, target_date=day)
-    if steps := _forecast_steps(plant.region, reasons):
-        return steps[0]
     text = next(filter(None, map(_collecting, reasons)), "")
-    return Step(text, "", "") if text else None
+    if not (steps := _forecast_steps(plant.region, reasons)):
+        return Step(text, "", "") if text else None
+    only_short = all(reason.code == ForecastWaitCode.GATHERING_HISTORY for reason in reasons)
+    return replace(steps[0], text=text) if only_short else steps[0]
 
 
-def _approved(region: Region, plant: Plant | None) -> tuple[StrPromise | str, tuple[Step, ...]]:
-    if plant is None:
-        return "", (_open_plant(region),)
+def _approved(region: Region, plant: Plant) -> tuple[StrPromise | str, tuple[Step, ...]]:
     schedule = ReminderSchedule.objects.filter(region=region, enabled=True).first()
     steps = _forecast_steps(region, plant_forecast_reasons(plant))
     if schedule is None or not effective_recipients(schedule):
@@ -287,7 +286,7 @@ def _review(mail: OutboundMail) -> EventMessage | None:
         return None
     match status:
         case RegionStatus.APPROVED:
-            sentence, steps = _approved(region, mail.plant)
+            sentence, steps = _approved(region, cast(Plant, mail.plant))
         case RegionStatus.REJECTED:
             sentence, steps = "", (_step(region, CORRECT_DETAILS),)
         case _:

@@ -17,11 +17,13 @@ from pyracast.hosted_weather.capacity import Admission, admission, item_spec
 from pyracast.hosted_weather.coordination import ARMED_CLAIM_TTL, sweep_expired_weather_claims
 from pyracast.hosted_weather.grid_changes import classify_run_comparability
 from pyracast.hosted_weather.models import (
+    AttemptOutcome,
     HostedRun,
     MorningOpportunity,
     Usage,
     WeatherAcquisitionConflict,
     WeatherIncident,
+    WeatherPurchaseAttempt,
     WeatherService,
     WeatherUsage,
 )
@@ -257,7 +259,10 @@ def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
     assert "weather_without_access" not in alarms
     client, _ = verified_admin()
     page = reverse("admin:workspace_settings")
-    assert "Weather now comes from the free access." in client.get(page).content.decode()
+    text = client.get(page).content.decode()
+    assert "The last weather came from the free access on 3 Dec 2026, 08:40." in text
+    assert "Morning forecast of 3 Dec 2026 · with that morning's weather: 1 of 1" in text
+    assert "Check the payment or the key." in text
 
     morning.transport(lambda _: key_refusal(403))
     for at in WINDOW:
@@ -269,6 +274,9 @@ def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
     assert held == GATE_ICON.isoformat()
     text = client.get(f"{page}?issue=weather_without_access").content.decode()
     assert "Paid and free weather access refused" in text
+    assert "The last weather came from the free access on 3 Dec 2026, 08:40." in text
+    assert "Morning forecast of 4 Dec 2026 · with that morning's weather: 0 of 1" in text
+    assert "partly or wholly with older weather: 1" in text
 
     morning.transport(_by_road(lambda _: key_refusal(401)))
     morning.now += 2 * HOUR
@@ -276,6 +284,61 @@ def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
     _probe("free")
     assert (_open("paid"), _open("free")) == (["authentication_failed"], [])
     assert "weather_without_access" not in delivery_health(morning.now).alarms
+
+
+def test_the_console_does_not_promise_new_weather_while_every_road_asks_to_wait(
+    morning: Morning,
+) -> None:
+    morning.hold_previous()
+    morning_version(morning)
+    busy = httpx.Response(429, headers={"Retry-After": "7200"})
+    morning.transport(_by_road(lambda _: key_refusal(401), lambda _: busy))
+    client, _ = verified_admin()
+    page = reverse("admin:workspace_settings")
+    morning.cycle(REFERENCE + TICK)
+    assert "with that morning's weather: 0 of 1 plants · no forecast: 1" in (
+        client.get(page).content.decode()
+    )
+    for at in WINDOW[1:]:
+        morning.cycle(at + TICK)
+
+    alarms = delivery_health(morning.now).alarms
+    assert "weather_history_stopped" in alarms
+    assert "forecasts go on" not in client.get(reverse("admin:index")).content.decode()
+    text = client.get(page).content.decode()
+    assert "The last weather came" not in text
+    assert "with that morning's weather: 0 of 1 plants · partly or wholly with older" in text
+    assert "Check the payment or the key." in text
+
+
+def test_the_console_asks_for_nothing_on_a_good_morning(morning: Morning) -> None:
+    morning_version(morning)
+    morning.cycle(REFERENCE + TICK)
+    client, _ = verified_admin()
+    text = client.get(reverse("admin:workspace_settings")).content.decode()
+    assert "The last weather came from the paid access on" in text
+    assert "with that morning's weather: 1 of 1 plants</p>" in text
+    assert "Weather access: nothing to do." in text
+
+
+def test_the_console_names_no_source_for_weather_that_no_forecast_could_use(
+    morning: Morning,
+) -> None:
+    def without_direct_light(request: httpx.Request) -> httpx.Response:
+        data = weather(request).json()
+        hourly = data["hourly"]
+        hourly["direct_normal_irradiance"] = [None] * len(hourly["time"])
+        return httpx.Response(200, json=data)
+
+    morning_version(morning)
+    morning.transport(without_direct_light)
+    morning.cycle(REFERENCE + TICK)
+    stored = WeatherPurchaseAttempt.objects.filter(buyer="morning", stored_run__isnull=False)
+    assert set(stored.values_list("outcome", flat=True)) == {AttemptOutcome.STORED_UNUSABLE}
+    client, _ = verified_admin()
+    page = client.get(reverse("admin:workspace_settings"))
+    assert page.status_code == 200
+    assert "The last weather came" not in page.content.decode()
 
 
 def test_a_slow_morning_leaves_the_free_request_to_the_next_check(morning: Morning) -> None:

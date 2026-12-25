@@ -27,6 +27,8 @@ class Contact(models.Model):
     address = models.EmailField(max_length=254)
     reason = models.CharField(max_length=15, choices=ContactReason)
     request = models.CharField(max_length=200, blank=True, default="")
+    # Where the address came from; the first mail to it says so.
+    source = models.CharField(max_length=120, blank=True, default="", db_default="")
     # When the operator looked the general address up in İYS, the state's consent register.
     iys_checked_at = models.DateTimeField(null=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
@@ -192,6 +194,8 @@ class OutreachMail(models.Model):
     # Raised by each change of the text or of an offer's answer and by each return to a draft; a
     # form of an older revision sends and records nothing.
     revision = models.PositiveIntegerField(default=1)
+    # Names the text the operator last opened alone; another text counts as not opened.
+    opened_digest = models.CharField(max_length=64, blank=True, default="", db_default="")
     planned_at = models.DateTimeField(null=True)
     published_at = models.DateTimeField(null=True)
     attempts = models.PositiveSmallIntegerField(default=0)

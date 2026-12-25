@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, DisplayError } from "@/lib/api/errors";
 import {
     ambiguousThousandsDot,
@@ -25,7 +25,6 @@ import {
     Select,
     TextAreaField,
     formText,
-    useFieldError,
     type Submitted,
 } from "@/ui/form";
 import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
@@ -35,7 +34,7 @@ import {
 } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { dayAfter, plantMidnight } from "@/lib/outage-days";
+import { dayAfter, plantMidnight, returnOpen } from "@/lib/outage-days";
 import { revealElement } from "@/lib/on-demand";
 import { PlanFields, plannedValues } from "./plan-fields";
 import { isPartial, type Effect } from "@/lib/outages";
@@ -58,6 +57,7 @@ import {
     OutageWorkflowForm,
     type OutageFormState,
 } from "./outage-workflow-form";
+import { StationGrid } from "./station-grid";
 import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
 // `capacityHref` links an administrator to the capacity rows; a viewer, who cannot change them, gets none.
@@ -96,12 +96,13 @@ const EFFECT_LABELS = {
     unknown: "unknownImpact",
 } as const satisfies Record<Effect, string>;
 
-export function OutageDayField({
+function OutageDayField({
     label,
     name,
     timezone,
     filledFrom,
     min,
+    lastDay = 0,
     hint,
     required,
     onEdit,
@@ -111,6 +112,8 @@ export function OutageDayField({
     timezone: string;
     filledFrom: string | number | null | undefined;
     min?: string;
+    // Counted in days from today.
+    lastDay?: number;
     hint?: string;
     required?: boolean;
     onEdit?: (value: string) => void;
@@ -125,7 +128,7 @@ export function OutageDayField({
             type="date"
             defaultValue={day}
             min={min}
-            max={plantDay(timezone)}
+            max={plantDay(timezone, lastDay)}
             hint={hint}
             required={required}
             onChange={onEdit && ((event) => onEdit(event.currentTarget.value))}
@@ -202,15 +205,16 @@ export function outageValues(
 function StationChoice({
     capacity,
     chosen,
+    returnsApart,
     capacityHref,
 }: {
     capacity: CapacityRow;
     chosen: readonly number[];
+    // Whether some of these stations can be reported back on their own.
+    returnsApart: boolean;
     capacityHref: string | null;
 }) {
     const t = useTranslations("Outages");
-    const help = useId();
-    const error = useFieldError("stations_out");
     const count = capacity.inverter_station_count;
     if (!count)
         return (
@@ -226,37 +230,19 @@ function StationChoice({
         capacity.stations.filter((station) => station.ac_capacity_mw !== null)
             .length === count;
     return (
-        <fieldset
-            className={styles.stations}
-            aria-describedby={error ? `${help} ${help}-error` : help}
-        >
-            <legend>{t("stationsLegend")}</legend>
-            <p className="field-hint" id={help}>
-                {t("stationsHelp")}
-                {!sizesRecorded && ` ${t("stationsDifferHelp")}`}
-            </p>
-            {error && (
-                <p className="field-error" id={`${help}-error`}>
-                    {error}
-                </p>
-            )}
-            <div className={styles.grid}>
-                {Array.from({ length: count }, (_, index) => index + 1).map(
-                    (number) => (
-                        <label key={number} className={styles.station}>
-                            <input
-                                type="checkbox"
-                                name="stations_out"
-                                value={number}
-                                defaultChecked={chosen.includes(number)}
-                                aria-label={t("station", { number })}
-                            />
-                            <span aria-hidden="true">{number}</span>
-                        </label>
-                    ),
-                )}
-            </div>
-        </fieldset>
+        <StationGrid
+            name="stations_out"
+            legend={t("stationsLegend")}
+            hint={[
+                t("stationsHelp"),
+                !sizesRecorded && t("stationsDifferHelp"),
+                returnsApart && t("stationsReturnHelp"),
+            ]
+                .filter(Boolean)
+                .join(" ")}
+            numbers={Array.from({ length: count }, (_, index) => index + 1)}
+            chosen={chosen}
+        />
     );
 }
 
@@ -380,6 +366,7 @@ export function OutageFields({
                             name="ends_at"
                             timezone={timezone}
                             filledFrom={ends}
+                            lastDay={1}
                             onEdit={edit("ends_at")}
                         />
                     </div>
@@ -422,6 +409,12 @@ export function OutageFields({
                 <StationChoice
                     capacity={capacity}
                     chosen={outage?.stations_out ?? []}
+                    returnsApart={
+                        !!ceilings.capacityHref &&
+                        !!outage &&
+                        outage.stations_out.length > 1 &&
+                        returnOpen(outage)
+                    }
                     capacityHref={ceilings.capacityHref}
                 />
             )}

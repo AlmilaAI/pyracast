@@ -17,15 +17,13 @@ from pyracast.plants.models import (
     ProductionObservation,
     PublishedSeries,
 )
-from tests.support.domain import NOW, ProviderSystem, System, with_provider_site
+from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
-from tests.support.performance_history import (
-    ProviderReads,
+from tests.support.performance_history import ProviderReads, with_provider_archive
+from tests.support.provider_rows import (
+    ProviderSystem,
     estimated_actuals,
-    with_provider_archive,
-)
-from tests.support.plant_operations import (
-    make_plant,
+    make_plant_with_provider_rows,
     publish_snapshot,
     snapshot_for,
     stored_calibration,
@@ -44,7 +42,9 @@ FORECAST_KEYS = {
     "assumed_state",
     "provisional_record_days",
     "production_by_upload",
+    "has_confirmed_file",
     "old_production_day",
+    "readings_unavailable",
     "forecast_update",
     "forecast_reasons",
     "plant_id",
@@ -248,8 +248,8 @@ def test_customer_answers_do_not_change_when_legacy_forecasts_are_stored(
 def test_legacy_forecasts_alone_leave_customer_figures_empty(
     client: Client, monkeypatch: pytest.MonkeyPatch, role: WorkspaceRole
 ) -> None:
-    system, plant = make_plant(monkeypatch)
-    _store_legacy_forecasts(with_provider_site(system), plant)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
+    _store_legacy_forecasts(system, plant)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     for offset in range(-3, 0):

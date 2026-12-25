@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-[[ $# == 5 ]] || { echo 'Usage: smoke.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE' >&2; exit 2; }
+[[ $# == 6 && $6 =~ ^(service|recovery)$ ]] || {
+  echo 'Usage: smoke.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE service|recovery' >&2
+  exit 2
+}
 export BACKEND_IMAGE=$1 WEB_IMAGE=$2 GATEWAY_IMAGE=$3 POSTGRES_IMAGE=$4 RABBITMQ_IMAGE=$5
+# Each part starts the stack for itself; together they check everything the images must do.
+readonly part=$6
 root=$(cd "$(dirname "$0")/.." && pwd)
 temporary=$(mktemp -d)
 cleanup() {
@@ -110,6 +115,7 @@ runtime_connects() {
     'import django; django.setup(); from django.db import connection; connection.ensure_connection()'
 }
 runtime_connects
+if [[ $part == service ]]; then
 # Password changes log nothing even while the server logs, samples and parses every statement.
 superuser=("${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d pyracast)
 logging=(log_statement log_min_duration_statement log_transaction_sample_rate debug_print_parse)
@@ -138,8 +144,10 @@ database_log=$("${compose[@]}" logs --no-log-prefix postgres)
 [[ $database_log == *smoke-logged-probe* ]]
 [[ $database_log != *SCRAM-SHA-256* && $database_log != *smoke-rotated* ]]
 [[ $database_log != *smoke-owner-rotated* && $database_log != *'ALTER ROLE pyracast_'* ]]
+fi
 "${compose[@]}" run --rm --no-deps migrate
 "${bootstrap[@]}" converge "$temporary" "$temporary"
+if [[ $part == service ]]; then
 "${compose[@]}" run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING
 no_broker=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_RABBITMQ_URL=)
 refused=0
@@ -152,16 +160,19 @@ deploy_check=$("${no_weather_key[@]}" migrate pyracast check --deploy --fail-lev
 refused=0
 missing_broker=$("${no_broker[@]}" worker 2>&1) || refused=$?
 [[ $refused != 0 && $missing_broker == *PYRACAST_RABBITMQ_URL* ]]
+fi
 "${compose[@]}" up -d --wait --wait-timeout 180
 # The ephemeral CA has no revocation service; Schannel still verifies its chain and hostname.
 tls_curl=(curl --silent --show-error --ssl-revoke-best-effort --cacert "$temporary/ca.pem")
 secure_curl=("${tls_curl[@]}" --fail)
+ready() { [[ $("${secure_curl[@]}" https://localhost:18443/health/ready/) == ok ]]; }
+ready
+if [[ $part == service ]]; then
 "${secure_curl[@]}" https://localhost:18443/ >/dev/null
 untrusted_status=0
 curl --silent --ssl-revoke-best-effort --output /dev/null https://localhost:18443/ || untrusted_status=$?
 [[ $untrusted_status == 60 ]]
 "${secure_curl[@]}" https://localhost:18443/static/admin/css/base.css >/dev/null
-[[ $("${secure_curl[@]}" https://localhost:18443/health/ready/) == ok ]]
 [[ $("${secure_curl[@]}" https://localhost:18444/health/ready/) == ok ]]
 # The gateway owns the transport headers; each appears once with exactly this value.
 exact_headers() {
@@ -222,7 +233,7 @@ too_large() {
 [[ $(<"$temporary/too-large") == '{"code": "request_too_large", "message": "Something went wrong. Try again."}' ]]
 [[ $(too_large 2621441 /api/auth/browser/v1/config) == 413 ]]
 [[ $(<"$temporary/too-large") == '{"code": "request_too_large", "message": "Something went wrong. Try again."}' ]]
-[[ $(too_large 8388609 /admin/login/) == 413 ]]
+[[ $(too_large 2621441 /admin/login/) == 413 ]]
 [[ $(too_large 1048577 /health/ready/) == 413 ]]
 [[ $(too_large 1048577 /) == 413 ]]
 [[ $("${secure_curl[@]}" -H 'X-Real-IP: invalid' -H 'X-Forwarded-Proto: http' \
@@ -383,9 +394,11 @@ from django.utils import translation
 with translation.override("tr"):
     assert translation.gettext("Continue to sign in") == "Giri\u015fe devam et"
 '
+fi
 "${compose[@]}" exec -T api python - <<'PY'
 import os
 import time
+from datetime import timedelta
 import django
 import psycopg
 django.setup()
@@ -395,15 +408,17 @@ from django.db import connection, ProgrammingError
 from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
-from pyracast.connections.operations import create_account
-from pyracast.forecasts.validation import validate_binding
-from pyracast.forecasts.models import ForecastResult
-from pyracast.providers import FixtureProvider
+from pyracast.hosted_weather.models import SatelliteLightDay
+from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
+from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.plants.approval import approve_region
-from pyracast.connections.models import SiteBinding
+from pyracast.plants.capacity import Values, local_day
+from pyracast.plants.models import MountingType, Plant
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from pyracast.background.broker import make_broker
-from pyracast.orchestration.kinds import COLLECTION
+from pyracast.orchestration.kinds import STOP_JUDGEMENT
 assert os.getuid() != 0
 with connection.cursor() as cursor:
     cursor.execute("SELECT has_database_privilege('pyracast_owner', current_database(), 'CREATE')")
@@ -435,28 +450,49 @@ EmailAddress.objects.create(user=actor, email=actor.email, primary=True, verifie
 tenant = Tenant.objects.create(name='Container smoke')
 region = submit_region(Platform(actor), tenant.pk, name='Synthetic Ankara', latitude=39.9,
                        longitude=32.8)
-account = create_account(actor, provider='fixture', external_account_id='container-smoke')
-binding = SiteBinding.objects.create(
-    region=region, region_revision=region.revision, latitude=region.latitude,
-    longitude=region.longitude, timezone=region.timezone, provider_account=account,
-    site_id='synthetic', capacity_kw=1000, dc_capacity_kw=1000, capacity_semantics_verified=True,
-    settings_verification_reference='fixture-development-only')
-validate_binding(actor, binding.pk, FixtureProvider(), timezone.now())
-job = approve_region(actor, region.pk, binding.pk, timezone.now(), verified_market_code=False).job
+now = timezone.now()
+plant = create_plant(
+    Platform(actor), tenant.pk, region.pk,
+    PlantParameters(name='Synthetic plant',
+                    production_start=local_day(now, region.timezone) - timedelta(days=2)),
+    Values(1, 1, mounting_type=MountingType.TRACKING))
+assert approve_region(actor, region.pk, now, on_approved=open_feeds_for_approval,
+                      verified_market_code=False)
+point = rounded_point(region.latitude, region.longitude)
+# The satellite light is already stored, so the job asks no weather service.
+SatelliteLightDay.objects.bulk_create(
+    SatelliteLightDay(latitude=coordinate_decimal(point.latitude),
+                      longitude=coordinate_decimal(point.longitude),
+                      utc_date=now.date() - timedelta(days=age), ghi_wm2={},
+                      cell_latitude=point.latitude, cell_longitude=point.longitude, request={},
+                      fetched_at=now)
+    for age in range(4))
+# Due tomorrow, so the dispatcher leaves the judgement to the message sent here.
+Plant.objects.filter(pk=plant.pk).update(stops_unjudged_since=now - timedelta(days=1),
+                                         stop_judgement_due_at=now + timedelta(days=1))
 broker = make_broker()
 try:
-    COLLECTION.make_actor(broker).send(job.pk)
+    STOP_JUDGEMENT.make_actor(broker).send(plant.pk)
 finally:
     broker.close()
 deadline = time.monotonic() + 90
 while time.monotonic() < deadline:
-    job.refresh_from_db()
-    if job.status == 'succeeded':
+    plant.refresh_from_db()
+    if plant.stops_unjudged_since is None:
         break
     time.sleep(0.5)
-assert job.status == 'succeeded', f'Fixture worker job status: {job.status}'
-assert ForecastResult.objects.filter(snapshot__job=job).count() == 1
+assert plant.stops_unjudged_since is None, 'No worker finished the queued job.'
 PY
+"${compose[@]}" exec -T api python - <<'PY'
+import django
+django.setup()
+from allauth.mfa.models import Authenticator
+from django.contrib.auth.models import User
+from pyracast.accounts.mfa import MFAAdapter
+Authenticator.objects.create(user=User.objects.get(username='container-smoke'), type='totp',
+                             data={'secret': MFAAdapter().encrypt('smoke-totp-seed')})
+PY
+if [[ $part == service ]]; then
 cookies="$temporary/cookies"
 csrf_token=$("${secure_curl[@]}" --cookie-jar "$cookies" https://localhost:18443/api/session/ \
   | "${compose[@]}" exec -T api python -c '
@@ -484,14 +520,6 @@ errors = json.load(sys.stdin)["errors"]
 assert [error["code"] for error in errors] == ["email_password_mismatch"], errors
 ' < "$temporary/sign-in.json"
 [[ $("${secure_curl[@]}" https://localhost:18443/app/) == *'<title>Pyracast</title>'* ]]
-"${compose[@]}" exec -T api python - <<'PY'
-import django
-django.setup()
-from pyracast.connections.models import ProviderAccount
-from pyracast.connections.secrets import encrypt_secret
-assert ProviderAccount.objects.filter(external_account_id='container-smoke').update(
-    encrypted_api_key=encrypt_secret('smoke-provider-key')) == 1
-PY
 uv run --no-project --python 3.15.2 python - "$temporary" "$root" <<'PY'
 import importlib.util
 import json
@@ -543,7 +571,9 @@ PY
 for service in dispatcher worker background notifications; do
   [[ $(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")") == 0 ]]
 done
+fi
 
+if [[ $part == recovery ]]; then
 # The smoke substitutes bucket upload, runtime secrets, systemctl, public readiness and Windows locking.
 "${compose[@]}" exec -T api python - <<'PY'
 import django
@@ -594,7 +624,6 @@ reset_tool=(uv run --no-project --python 3.15.2 python "$temporary/reset_tool.py
 application_running() {
   "${compose[@]}" ps --services --status running api web dispatcher worker background notifications
 }
-ready() { [[ $("${secure_curl[@]}" https://localhost:18443/health/ready/) == ok ]]; }
 "${reset_tool[@]}" prepare
 [[ -f "$temporary/release-blocked" ]]
 [[ -z $(application_running) ]]
@@ -613,11 +642,6 @@ ready
 object=$(sed -n 's|^  Object:  gs://smoke-backups/||p' "$temporary/prepare.log")
 [[ $object == postgres/*-prereset-*.dump ]]
 cmp "$temporary/bucket/$object" "$temporary/reset/${object##*/}"
-solcast=${object%.dump}.solcast.jsonl.gz
-grep -qxF "  Solcast export: gs://smoke-backups/$solcast" "$temporary/prepare.log"
-grep -qxF '  Solcast snapshots: 0' "$temporary/prepare.log"
-cmp "$temporary/bucket/$solcast" "$temporary/reset/${solcast##*/}"
-[[ -z $(gzip -dc "$temporary/reset/${solcast##*/}") ]]
 "${reset_tool[@]}" reset --confirm "$object"
 [[ -f "$temporary/release-blocked" ]]
 refused=0
@@ -636,8 +660,8 @@ ready
 import django
 django.setup()
 from django.db import connection, ProgrammingError
-from pyracast.forecasts.models import ForecastResult
-assert not ForecastResult.objects.exists()
+from pyracast.plants.models import Plant
+assert not Plant.objects.exists()
 try:
     with connection.cursor() as cursor:
         cursor.execute('CREATE TABLE forbidden_runtime_ddl (id int)')
@@ -658,9 +682,9 @@ import django
 django.setup()
 from django.contrib.auth.models import User
 from django.db import connection, ProgrammingError
-from pyracast.forecasts.models import ForecastResult
+from pyracast.plants.models import Plant
 assert User.objects.get(username='reset-smoke').check_password('reset-smoke-sign-in-4c1e9a')
-assert ForecastResult.objects.exists()
+assert Plant.objects.exists()
 with connection.cursor() as cursor:
     cursor.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' "
                    "AND tableowner <> 'pyracast_owner'")
@@ -673,6 +697,9 @@ except ProgrammingError:
 else:
     raise SystemExit('Runtime role unexpectedly owns DDL permission after the restore')
 PY
+fi
+
+if [[ $part == service ]]; then
 # Authenticated Origin Pulls: once the host names the edge's authority, a handshake needs its certificate.
 "${compose[@]}" run --rm -T --no-deps --entrypoint python api - > "$temporary/edge.json" <<'PY'
 import datetime
@@ -712,8 +739,8 @@ _, stranger_certificate, stranger_key = issue('Pyracast smoke stranger')
 print(json.dumps({'authority': authority, 'certificate': certificate, 'key': key,
                   'stranger_certificate': stranger_certificate, 'stranger_key': stranger_key}))
 PY
-for part in authority certificate key stranger_certificate stranger_key; do
-  jq -er ".$part" "$temporary/edge.json" > "$temporary/edge-$part.pem"
+for field in authority certificate key stranger_certificate stranger_key; do
+  jq -er ".$field" "$temporary/edge.json" > "$temporary/edge-$field.pem"
 done
 chmod 644 "$temporary/edge-authority.pem"
 edge_authority="$temporary/edge-authority.pem"
@@ -754,4 +781,10 @@ observed=$("${probe_origin_pull[@]}" --attempts 3 --interval 1 2>&1) || refused=
 refused_handshake "${edge[@]}"
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 gateway
 ready
-echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, fixture queue publication, the broker URL refusal, graceful idle shutdown with a clean exit, the maintenance notice, database reset and restore, and Authenticated Origin Pulls with an accepted and a rejected authority passed.'
+fi
+case $part in
+  service)
+    echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, a restored backup, graceful idle shutdown with a clean exit, and Authenticated Origin Pulls with an accepted and a rejected authority passed.' ;;
+  recovery)
+    echo 'Database roles, a queued job taken by the worker, the maintenance notice, and database reset, first migration and restore passed.' ;;
+esac

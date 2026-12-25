@@ -11,7 +11,6 @@
     const previewSelector = "[data-retrospective-selection]";
     const sizeSelector = "[data-retrospective-size]";
     const wholeSelector = "[data-retrospective-whole-period]";
-    const confirmSelector = "[data-console-confirm]";
     const delays = [20_000, 40_000, 80_000];
     const notices = {
         reconnecting: "[data-retrospective-reconnecting]",
@@ -26,8 +25,6 @@
     const recordAddress = (url) => {
         window.history.replaceState(window.history.state, "", url);
         document.querySelector("[data-console-language-next]").value = path(url);
-        const confirm = document.querySelector(confirmSelector);
-        if (confirm) updateReturn(confirm, url);
     };
 
     function updateReturn(link, url) {
@@ -249,24 +246,7 @@
         announceSnapshot(next, restored);
     }
 
-    function syncConfirmation(page) {
-        const current = document.querySelector(confirmSelector);
-        const next = page.querySelector(confirmSelector);
-        const heldFocus = document.activeElement === current;
-        if (next) {
-            if (current) current.parentElement.replaceWith(next.parentElement);
-            else {
-                const notices = document.querySelector("[data-console-notices]");
-                notices.insertBefore(next.parentElement, notices.querySelector("[data-console-bridge]"));
-            }
-            updateReturn(next, currentAddress());
-        } else {
-            current?.parentElement.remove();
-        }
-        if (heldFocus) (next || content.querySelector("#calculation-heading"))?.focus({ preventScroll: true });
-    }
-
-    function finish(page, nextContent) {
+    function finish(nextContent) {
         const next = nextContent.querySelector(progressSelector);
         const completion = next.dataset.completionAnnouncement;
         const left = window.scrollX;
@@ -275,7 +255,6 @@
         const href = document.activeElement.closest("a")?.href;
         content.replaceChildren(...nextContent.children);
         fragment = next;
-        syncConfirmation(page);
         const nextForm = content.querySelector(formSelector);
         if (nextForm) updateStartVisibility(nextForm);
         if (heldFocus) {
@@ -343,7 +322,7 @@
             const page = await read(window.location.href, signal);
             if (!page || signal.aborted) return;
             const result = page.querySelector("[data-retrospective-content]");
-            if (result?.querySelector(progressSelector)?.dataset.state === "finished") finish(page, result);
+            if (result?.querySelector(progressSelector)?.dataset.state === "finished") finish(result);
             else failedRefresh();
         } catch {
             if (!signal.aborted) failedRefresh();

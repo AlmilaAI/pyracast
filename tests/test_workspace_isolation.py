@@ -99,7 +99,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, USERNAME
 from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
 from tests.support.metering import run_admitted_epias_job
@@ -111,6 +111,7 @@ from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapp
 from tests.support.openapi import components, document
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import provider
+from tests.support.provider_rows import with_provider_rows
 from tests.support.provisional_measurements import acquisition
 from tests.support.route_requests import concrete, walk_routes
 from tests.support.series_reads import HOUR, SeriesReads, company_plan, local_day, plan_day_start
@@ -1407,6 +1408,8 @@ def _run_history(
                     assert b.tenant.name == a.tenant.name
                     assert b.plant.name == a.plant.name
                 b.approve(operator)
+            if history == "connected":
+                b.schedule()
             if history == "south-first":
                 assert reconcile_production()
             a.approve(operator)
@@ -2738,7 +2741,7 @@ def test_workspace_comparison_detects_a_foreign_region_using_the_plants_binding(
     from tests.support.plant_operations import make_plant
 
     system, plant = make_plant(monkeypatch)
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     a = Applicant(system.member, system.tenant, Client(), plant)
     b = make_system(label="other")
 
@@ -3924,7 +3927,7 @@ def test_capacity_refusal_is_private_and_a_larger_neighbor_uses_the_same_edition
 
     from pyracast.metering.models import OfficialEdition
     from pyracast.orchestration.delivery_health import delivery_health
-    from tests.support.plant_operations import add_capacity_row
+    from tests.support.plant_operations import add_capacity_row, make_plant
 
     first, left = make_plant(monkeypatch, label="Smaller")
     second, right = make_plant(monkeypatch, label="Larger")

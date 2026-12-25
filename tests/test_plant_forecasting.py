@@ -13,10 +13,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from tests.support.domain import NOW
-from tests.support.plant_operations import (
-    make_plant,
-    make_provider_plant,
-)
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
@@ -85,7 +82,7 @@ def test_forecast_input_bounds(monkeypatch: pytest.MonkeyPatch, arguments: dict[
 
 
 def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, plant = make_provider_plant(monkeypatch)
+    _, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     configuration = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     capacity = Row(1, DAY, 100.0, 120.0, inverter_capacity_mw=110.0)
