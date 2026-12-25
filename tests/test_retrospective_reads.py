@@ -362,6 +362,7 @@ def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(
             row["sql"]
             for row in queries.captured_queries
             if 'FROM "plants_methodissue"' in row["sql"]
+            and 'FROM "plants_productionimportjob"' not in row["sql"]
         ]
         assert len(issue_queries) == count, (offset, query)
         if offset == -4 and not query:

@@ -119,6 +119,7 @@ from pyracast.platform_admin.outreach import departure_text
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
 from pyracast.platform_admin.production_review import production_review
 from pyracast.platform_admin.read_models import (
+    asked_step_notes,
     console_reason_texts,
     production_review_url,
     review_context,
@@ -772,6 +773,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if reason.first_day is None and reason.code != ForecastWaitCode.IN_REVIEW
         for text in console_reason_texts(reason)
     )
+    notices += tuple(asked_step_notes([page.region.pk], now).values())
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
     has_declaration = any(record is not None for _plant, record in shown)
     production = production_review(primary_plant, now)

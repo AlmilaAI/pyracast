@@ -1759,6 +1759,11 @@ export interface components {
             | "plant_edit_blocked"
             | "unapproved_workspace_limit"
             | "outage_update_confirmation_required";
+        FirstEmailWaitOutput: {
+            reasons: components["schemas"]["ForecastReasonOutput"][];
+            /** Format: date */
+            starts_on: string | null;
+        };
         ForecastDayBasisOutput: {
             /** Format: double */
             panel_capacity_mwp: number;
@@ -3094,7 +3099,7 @@ export interface components {
             /** @default false */
             production_by_upload?: boolean;
             /**
-             * @description True while a confirmed production file is still being saved.
+             * @description True until a forecast counts the plant's newest confirmed production file.
              * @default false
              */
             has_confirmed_file?: boolean;
@@ -3992,6 +3997,7 @@ export interface components {
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
             /** Format: date */
             forecasts_off_since: string | null;
+            first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
         };
         ReminderPreviewOutput: {
             enabled: boolean;
@@ -4014,6 +4020,7 @@ export interface components {
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
             /** Format: date */
             forecasts_off_since: string | null;
+            first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
             disclosure: string;
         };
         /**

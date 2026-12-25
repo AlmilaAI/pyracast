@@ -84,10 +84,23 @@ class ReminderSchedule(models.Model):
         default=ForecastUpdates.PLAN,
         db_default=ForecastUpdates.PLAN,
     )
+    # The days of the mails that asked the workspace administrators for the step the first email
+    # waits for, written once such a mail left or may have left. Nothing clears them: a plant gets
+    # two at most.
+    step_asked_on = models.DateField(null=True)
+    step_asked_again_on = models.DateField(null=True)
 
     class Meta:
         constraints = (
             models.UniqueConstraint(fields=("region",), name="%(class)s_region_uniq"),
+            models.CheckConstraint(
+                condition=models.Q(step_asked_again_on__isnull=True)
+                | models.Q(
+                    step_asked_on__isnull=False,
+                    step_asked_again_on__gt=models.F("step_asked_on"),
+                ),
+                name="%(class)s_step_asked_chk",
+            ),
             choices_check("language", Language),
             choices_check("updates", ForecastUpdates),
             models.CheckConstraint(

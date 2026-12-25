@@ -246,8 +246,8 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
         (
             (ForecastReason(ForecastWaitCode.EXPORT_LIMIT_NOT_KNOWN, ASKED, date(2026, 1, 1)),),
             "en",
-            "Check the technical details; the forecast is waiting for them.",
-            "Open technical details",
+            "Enter the grid export limit; the forecast is waiting for it.",
+            "Enter the grid export limit",
             CODE_PAGE,
         ),
         (

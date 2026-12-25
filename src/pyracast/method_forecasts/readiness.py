@@ -43,6 +43,7 @@ from pyracast.plants.models import (
     MountKind,
     Plant,
     ProductionImportJob,
+    ProductionImportJobStatus,
     ProductionObservation,
     StorageCoupling,
 )
@@ -585,6 +586,20 @@ def confirmed_open_imports() -> QuerySet[ProductionImportJob]:
     )
 
 
+def files_not_counted_yet(now: datetime) -> QuerySet[ProductionImportJob]:
+    """Confirmed files that no forecast counts yet: still being saved, or saved since the plant's
+    last calculation."""
+    calculated = _live_paid(now).filter(plant_id=OuterRef("plant_id")).order_by("-issued_at", "-pk")
+    saved_since = Q(
+        status=ProductionImportJobStatus.SUCCEEDED,
+        sensors_only=False,
+        finished_at__gt=Subquery(calculated.values("issued_at")[:1]),
+    )
+    return ProductionImportJob.objects.filter(
+        saved_since | Q(status__in=OPEN_IMPORT_STATUSES, confirmed_at__isnull=False)
+    )
+
+
 def with_readiness(
     plants: QuerySet[Plant], now: datetime
 ) -> QuerySet[WithAnnotations[Plant, _ReadinessFields]]:
@@ -611,15 +626,16 @@ def with_readiness(
             has_proposal=Exists(PlantCodeProposal.objects.open().filter(plant_id=OuterRef("pk"))),
             has_observations=Exists(ProductionObservation.objects.filter(plant_id=OuterRef("pk"))),
             has_confirmed_file=Exists(
-                confirmed_open_imports().filter(plant_id=OuterRef("pk")),
+                files_not_counted_yet(now).filter(plant_id=OuterRef("pk")),
             ),
         )
     )
 
 
-def plants_forecast_reasons(
-    plants: Sequence[Plant], *, now: datetime, target_date: date | None = None
-) -> dict[int, tuple[ForecastReason, ...]]:
+def _readiness_states(
+    plants: Sequence[Plant], *, now: datetime, target_date: date | None
+) -> dict[int, PlantReadinessInput]:
+    """None for a plant without a declaration or capacity."""
     if not plants:
         return {}
     annotated: Sequence[WithAnnotations[Plant, _ReadinessFields]] = (
@@ -711,10 +727,23 @@ def plants_forecast_reasons(
             stored_progress=_first_known(_stored_progress(check, zone) for check in short),
             refused_level=_first_known(map(_level_above_power, asked)),
         )
-    result: dict[int, tuple[ForecastReason, ...]] = {pk: () for pk in details}
-    for pk, state in states.items():
-        result[pk] = forecast_reasons_for_state(state)
-    return result
+    return states
+
+
+def plants_forecast_reasons(
+    plants: Sequence[Plant], *, now: datetime, target_date: date | None = None
+) -> dict[int, tuple[ForecastReason, ...]]:
+    states = _readiness_states(plants, now=now, target_date=target_date)
+    return {
+        plant.pk: forecast_reasons_for_state(states[plant.pk]) if plant.pk in states else ()
+        for plant in plants
+    }
+
+
+def plant_readiness(
+    plant: Plant, *, now: datetime, target_date: date
+) -> PlantReadinessInput | None:
+    return _readiness_states([plant], now=now, target_date=target_date).get(plant.pk)
 
 
 def plant_forecast_reasons(

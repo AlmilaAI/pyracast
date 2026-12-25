@@ -1,6 +1,10 @@
 import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
-import { comingVersion, dayTotal } from "@/features/forecast/day-forecast";
+import {
+    comingVersion,
+    dayTotal,
+    needsLongerFile,
+} from "@/features/forecast/day-forecast";
 import {
     formatForecastReason,
     reasonsToShow,
@@ -68,6 +72,8 @@ function Shown({
     retrying: boolean;
 }) {
     const t = useTranslations("Dashboard");
+    const config = useTranslations("PlantConfiguration");
+    const canWrite = useWorkspaceCapabilities().write;
     const format = useFormat();
     const total = dayTotal(forecast);
     if (total.kind === "none") return <NoForecast forecast={forecast} />;
@@ -82,6 +88,8 @@ function Shown({
             {forecast.provisional_record_days != null &&
                 ` · ${t("tomorrowProvisional")}`}
             <MadeAt forecast={forecast} retrying={retrying} />
+            {needsLongerFile(forecast) &&
+                ` · ${config(`forecastNotice.longer_file${canWrite ? "" : "_readonly"}`)}`}
         </>
     );
 }
