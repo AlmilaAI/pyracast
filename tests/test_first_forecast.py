@@ -397,6 +397,17 @@ def test_a_meter_without_a_counted_day_names_no_first_email_day(
     assert wait.starts_on is None
 
 
+def test_a_meter_before_its_first_forecast_names_no_first_email_day(seeded: Seed) -> None:
+    member, _, plant = seeded(9)
+    _weather_history_downloaded()
+    meter_source(plant, member)
+
+    wait = first_email_wait(plant, timezone.now())
+
+    assert wait is not None
+    assert wait.starts_on is None
+
+
 def test_a_confirmed_longer_file_is_known_until_a_forecast_counts_it(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
