@@ -29,11 +29,11 @@ from pyracast.method_forecasts.weather_history_spending import allowance_used
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, Point
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from pyracast.update_clock import window_checks
+from tests.support.delivery_health import alarm_count
 from tests.support.method_issues import fake_version, pending_slot
 from tests.support.openmeteo import payload
 from tests.support.weather_accounts import confirm_point_fix, deny_access, refused, seed_calls
@@ -50,6 +50,7 @@ from tests.support.weather_loads import (
     midnight,
     request_key,
     seed_held,
+    shorten_history,
     weather_answer,
     weather_feed,
 )
@@ -88,6 +89,7 @@ def _site(
     weather: WeatherScenario, *missing: WeatherKey, first: date = FIRST, at: datetime = AS_OF
 ) -> Plant:
     weather.clock.now = min(at, SLOT) - DAY
+    shorten_history(weather, first)
     plant = _plant(weather, first)
     opened = weather.feeds(plant).get()
     seed_held(
@@ -99,7 +101,7 @@ def _site(
             opened_at=at,
             forward_cursor=at,
             next_work_at=at,
-            entry_first_day=TODAY - 365 * DAY,
+            entry_first_day=first,
             entry_until_day=TODAY,
         )
     weather.clock.now = at
@@ -422,7 +424,7 @@ def test_unverified_refusal_stops_at_the_same_item_until_repair(
             "request_refused",
             0,
         )
-        assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 2
+        assert alarm_count("weather_history_stopped", weather.clock.now) == 2
         assert weather.feeds(plant).get().stop_reason == "request_refused"
         progress = weather_history_progress(plant, weather.clock.now)
         assert (progress.state, progress.stop_reason) == ("stopped", "request_refused")

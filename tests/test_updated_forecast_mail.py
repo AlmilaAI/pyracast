@@ -46,7 +46,6 @@ from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import regular_slot
 from pyracast.orchestration import restore_hold
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import Row
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import (
@@ -61,6 +60,7 @@ from pyracast.regions.models import Region
 from pyracast.update_clock import SHADOW_SCHEDULES, morning_of, shadow_slots_for
 from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System
 from tests.support.forecast_replay import (
     DAY,
@@ -445,7 +445,7 @@ def test_late_edit_skips_sale_and_reaches_plan(morning: Morning, state: str) -> 
         "",
     )
     assert not process_notification(row.pk, late)
-    assert delivery_health(SALE).counts["missed_notifications"] == 0
+    assert health_count("missed_notifications", SALE) == 0
     plan = m.update(SALE + 5 * MINUTE, "plan")
     assert plan.scheduled_for == late + 15 * MINUTE
     assert process_notification(plan.pk, plan.scheduled_for)
@@ -571,7 +571,7 @@ def test_restart_records_missed_gates_but_never_transfers_the_sale_row(morning: 
         "missed_schedule",
     )
     assert not process_notification(row.pk, SALE + 5 * MINUTE)
-    assert delivery_health(SALE + 5 * MINUTE).counts["missed_notifications"] == 1
+    assert health_count("missed_notifications", SALE + 5 * MINUTE) == 1
     assert process_notification(plan.pk, plan.scheduled_for)
 
 
@@ -783,7 +783,7 @@ def test_recovery_suppression_is_visible_only_to_operators_and_plan_can_still_se
     row = m.update(at)
     assert (row.status, row.update_decision_reason, row.last_error) == ("skipped", "restored", "")
     assert len(reminder_overview(m.schedule, at, administrator=True).deliveries) == 1
-    assert delivery_health(at).counts["missed_notifications"] == 0
+    assert health_count("missed_notifications", at) == 0
     client, _ = verified_admin()
     with translation.override("en"):
         page = client.get(reverse("admin:workspace_operations"), HTTP_ACCEPT_LANGUAGE="en")
@@ -1140,7 +1140,7 @@ def test_console_history_and_health_distinguish_reversions_from_missed_mail(
     m.publish(CHANGE + MINUTE, 50)
     parked = m.update(DUE)
     assert parked.available_at > SALE
-    assert delivery_health(NOON).counts["overdue_notifications"] == 0
+    assert health_count("overdue_notifications", NOON) == 0
     assert [
         d.scheduled_for for d in reminder_overview(m.schedule, DUE, administrator=False).deliveries
     ] == [SLOT]
@@ -1151,7 +1151,7 @@ def test_console_history_and_health_distinguish_reversions_from_missed_mail(
         "no_longer_material",
         "",
     )
-    assert delivery_health(SALE + SECOND).counts["missed_notifications"] == 0
+    assert health_count("missed_notifications", SALE + SECOND) == 0
     region = m.system.region
     summary = reminder_summaries(region.tenant_id, [region.pk], DUE)[region.pk]
     assert summary.last_delivery

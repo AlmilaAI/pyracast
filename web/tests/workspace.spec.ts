@@ -262,7 +262,7 @@ test("an invalid production file can be replaced before the upload", async ({
     const input = page.locator("#production-import input");
     for (const [name, error] of [
         ["old.xls", "Old .xls files"],
-        ["wrong.pdf", "Choose a CSV or Excel"],
+        ["wrong.pdf", "Choose a CSV, .txt or Excel"],
         ["large.csv", "larger than 7 MB"],
     ] as const) {
         await input.setInputFiles({

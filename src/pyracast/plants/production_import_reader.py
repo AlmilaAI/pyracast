@@ -2,6 +2,7 @@ import csv
 import re
 import unicodedata
 import zlib
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ MAX_CELL_CHARS = 512
 MAX_XLSX_MEMBERS = 100
 MAX_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_XLSX_COMPRESSION_RATIO = 100
+CSV_SEPARATORS = (",", ";", "\t")
 # How far a CSV is read under a separator to see whether it fits.
 SEPARATOR_PROBE_ROWS = 20
 # About what Excel itself allows; each one costs the reader a kilobyte of memory.
@@ -130,8 +132,8 @@ class Record:
 class Table:
     columns: tuple[str, ...]
     rows: list[Record]
-    # The decimal mark our own downloads have in a file of this kind.
-    download_decimal_comma: bool
+    # The decimal mark our own downloads have in a file of this kind; None if either is possible.
+    download_decimal_comma: bool | None
 
     def numbers(self, index: int) -> list[Decimal | str]:
         """The number in each cell of a column, or the reason it cannot be read."""
@@ -267,7 +269,7 @@ def _checked_rows(rows: Iterable[tuple[int, Iterable[Any]]], sheet: str) -> Iter
                 if abs(rounded - cell) <= timedelta(seconds=1):
                     cell = rounded
             value = "" if cell is None else str(cell)
-            if len(cells) >= MAX_IMPORT_COLUMNS or len(value) > MAX_CELL_CHARS or "\0" in value:
+            if len(cells) >= MAX_IMPORT_COLUMNS or len(value) > MAX_CELL_CHARS:
                 raise FileRefused("file_limits")
             cells.append(cell if isinstance(cell, int | float) else value)
         while cells and not str(cells[-1]).strip():
@@ -324,7 +326,7 @@ def _headings(sheet: Iterator[Record]) -> Record | None:
     return next((row for row in sheet if not row.is_title()), None)
 
 
-def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -> Table:
+def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool | None) -> Table:
     columns: tuple[str, ...] = ()
     records: list[Record] = []
     blank = True
@@ -363,12 +365,21 @@ def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -
     return Table(columns, records, download_decimal_comma)
 
 
-def _csv_text(data: bytes) -> str:
+def _decoded(data: bytes) -> str:
+    if data.startswith((BOM_UTF16_LE, BOM_UTF16_BE)):
+        return data.decode("utf-16")
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         # Excel saves "CSV" in the code page of its Windows, Turkish for our plants.
         return data.decode("cp1254")
+
+
+def _csv_text(data: bytes) -> str:
+    text = _decoded(data)
+    if "\0" in text:
+        raise FileRefused("unreadable_file")
+    return text
 
 
 def _fits(text: str, delimiter: str) -> bool:
@@ -383,10 +394,10 @@ def _fits(text: str, delimiter: str) -> bool:
 
 
 def _separator(text: str) -> str:
-    """The separator of the first line, unless only the other one fits: a title may have its own."""
+    """The separator of the first line, unless only another one fits: a title may have its own."""
     first = text.lstrip().partition("\n")[0]
-    likely, other = (";", ",") if first.count(";") > first.count(",") else (",", ";")
-    return other if _fits(text, other) and not _fits(text, likely) else likely
+    by_count = sorted(CSV_SEPARATORS, key=first.count, reverse=True)
+    return next((separator for separator in by_count if _fits(text, separator)), by_count[0])
 
 
 def read_file(data: bytes, file_format: str) -> Table:
@@ -396,7 +407,10 @@ def read_file(data: bytes, file_format: str) -> Table:
         if file_format == "csv":
             text = _csv_text(data)
             delimiter = _separator(text)
-            return _combine([_checked_rows(_csv_rows(text, delimiter), "CSV")], delimiter == ";")
+            return _combine(
+                [_checked_rows(_csv_rows(text, delimiter), "CSV")],
+                download_decimal_comma={",": False, ";": True}.get(delimiter),
+            )
         with closing(_workbook(data)) as sheets:
             return _combine(sheets, download_decimal_comma=True)
     except FileRefused:

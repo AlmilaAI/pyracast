@@ -37,10 +37,10 @@ from pyracast.openmeteo.access import ROADS, Mode, Road, configured_access
 from pyracast.openmeteo.client import ExchangeOutcome
 from pyracast.openmeteo.fetch import fetch_from_files
 from pyracast.openmeteo.series import HourWindow, Model
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import WEATHER_ACCESS
 from pyracast.weather_centres.reads import icon_answer
 from tests.support.api import verified_admin
+from tests.support.delivery_health import alarm_count
 from tests.support.hosted_weather import POINT
 from tests.support.late_morning import reminder
 from tests.support.morning import (
@@ -193,7 +193,7 @@ def test_a_lasting_refusal_leaves_the_mail_on_held_weather_and_the_alarm_standin
     assert len(morning.received) == 1 + len(_probes()) == 5
     assert HostedRun.objects.count() == held
     assert _icon_run_mailed(MAIL) < GATE_ICON.isoformat()
-    assert delivery_health(FIRST_LATE_CHECK + TICK).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", FIRST_LATE_CHECK + TICK) == 1
 
 
 @pytest.mark.parametrize("opened_by", ["morning", "satellite"])
