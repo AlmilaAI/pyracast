@@ -106,7 +106,7 @@ from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
 from tests.support.metering import run_admitted_epias_job
 from tests.support.metering_settlement import SettlementClient, month_data
 from tests.support.method_email import stable_workbook as stable_workbook
-from tests.support.method_issues import recorded_access
+from tests.support.method_issues import present_version, recorded_access
 from tests.support.notifications import LOCAL_MAIL
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.openapi import components, document
@@ -2276,6 +2276,8 @@ def test_a_new_history_at_a_covered_point_leaves_the_first_plant_unchanged(
     stable_workbook: None,
 ) -> None:
     recorded_access(monkeypatch, settings)
+    # Without weather centres each record's own version answers, for past days too.
+    present_version(monkeypatch)
     settings.MAILERS = LOCAL_MAIL
     alone, together = _histories("established")
     assert alone is not None
