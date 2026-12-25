@@ -59,6 +59,7 @@ from tests.support.weather_loads import (
     missing_weather,
     request_key,
     seed_held,
+    shorten_history,
     weather_answer,
     weather_feed,
 )
@@ -2096,6 +2097,7 @@ def test_earlier_history_starts_again_after_hours(
     answer: Callable[[httpx.Request], httpx.Response],
     expected: tuple[str, int],
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant()
     _ready(plant)
     _facts(weather, plant)

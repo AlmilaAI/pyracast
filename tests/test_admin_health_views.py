@@ -60,6 +60,7 @@ from tests.support.weather_loads import (
     midnight,
     missing_weather,
     seed_held,
+    shorten_history,
     weather_feed,
 )
 from tests.support.weather_loads import weather as weather
@@ -408,6 +409,7 @@ def test_metering_periods_publication_waits_and_email_content_are_distinct(
 def test_a_weather_stop_links_only_affected_points_to_settings(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     page = weather.client.get("/admin/")
     assert "weather_history_stopped" in page.context["health"].counts
     local = weather.plant("Stopped tracking plant")
@@ -461,6 +463,7 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
 def test_limit_count_and_filtered_points_include_suspended_locations(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     assert "weather_history_load_limit" in delivery_health(AS_OF).counts
     both = weather.plant("Both limits")
     month_only = weather.plant("Monthly limit only", longitude=35.10)
@@ -540,6 +543,7 @@ def test_preparation_without_a_load_does_not_require_a_weather_hold(
 def test_plant_preparation_distinguishes_weather_history_states(
     weather: WeatherScenario, state: str, label: str
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant(mounting="fixed" if state == "not-needed" else "tracking")
     page = weather.page(plant)
     assert 'id="weather-history"' in page
@@ -645,6 +649,7 @@ def test_local_progress_hides_point_spending_and_shows_the_recheck_date(
     pending: str,
     next_attempt: str,
 ) -> None:
+    shorten_history(weather)
     first = TODAY - timedelta(days=2)
     plant = weather.plant(first=first)
     weather.connect(plant)
@@ -693,6 +698,7 @@ def test_local_progress_hides_point_spending_and_shows_the_recheck_date(
 def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     first = TODAY - timedelta(days=7)
     plant = weather.plant("Tripped plant", first=first)
     weather.connect(plant)

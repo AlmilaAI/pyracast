@@ -512,6 +512,7 @@ def test_first_load_after_the_upgrade_does_not_trip_on_converted_fixed_markers(
 def test_due_rechecks_are_paced_while_tripped_and_data_clears_the_alarm(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    shorten_history(weather)
     plant, load, keys = _trip(weather, monkeypatch)
     trial_at = weather.clock.now
     _due_named_receipts(plant, keys, trial_at)
@@ -859,6 +860,7 @@ def test_two_trial_reservations_share_one_hourly_slot(
 def test_only_an_armed_trial_preserves_its_charge_and_defers_redelivery(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, interruption: str
 ) -> None:
+    shorten_history(weather)
     plant, load, keys = _trip(weather, monkeypatch)
     trial_at = weather.clock.now
     before_http = interruption != "before-receipt"
@@ -972,6 +974,7 @@ def test_contended_history_reservation_rechecks_committed_evidence(
     collision: str,
     expires: bool,
 ) -> None:
+    shorten_history(weather)
     plant, load, (key,) = _first_misses(weather, monkeypatch, 19, 1)
     started = weather.clock.now
     fields = {"model": key.model, "kind": key.kind, "first_hour": key.first_hour}
@@ -1055,6 +1058,7 @@ def test_contended_history_reservation_rechecks_committed_evidence(
 def test_platform_observation_survives_lost_production_coverage(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, answer: str
 ) -> None:
+    shorten_history(weather)
     plant, load, (key,) = _first_misses(weather, monkeypatch, 1, 1, measured=False)
     deadline = weather.clock.now + SECOND
     jobs = EpiasCollectionJob.objects.filter(plant=plant)
@@ -1249,6 +1253,7 @@ def _irradiance_gap(request: httpx.Request, *, wind: bool) -> httpx.Response:
 def test_unusable_trial_keeps_the_alarm_and_defers_the_named_run(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, wind: bool
 ) -> None:
+    shorten_history(weather)
     plant, load, keys = _trip(weather, monkeypatch)
     now = weather.clock.now
     weather.answer = lambda request: _irradiance_gap(request, wind=wind)

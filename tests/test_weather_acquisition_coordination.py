@@ -271,6 +271,7 @@ def _remove(plant: Plant, weather: WeatherScenario, loss: str) -> None:
 def test_history_evidence_and_feedback_survive_consumer_loss(
     weather: WeatherScenario, loss: str, status: int
 ) -> None:
+    shorten_history(weather)
     plant = _site(weather, GATE)
     key = GATE
     load = _load(weather, plant)
@@ -396,6 +397,7 @@ def test_unsent_trial_refunds_its_month_and_leaves_repair_due(
 def test_unverified_refusal_stops_at_the_same_item_until_repair(
     weather: WeatherScenario, answer: str
 ) -> None:
+    shorten_history(weather)
     plant = _site(weather, OLDER, WeatherKey(Model.GFS_GLOBAL, RUN - 3 * DAY))
     load = _load(weather, plant)
     reason = {

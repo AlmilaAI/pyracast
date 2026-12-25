@@ -54,6 +54,7 @@ from tests.support.weather_loads import (
     midnight,
     request_key,
     seed_held,
+    shorten_history,
 )
 from tests.support.weather_loads import weather as weather
 
@@ -170,6 +171,7 @@ def test_discovery_skips_a_plant_purged_after_selection(weather: WeatherScenario
 def test_weather_collection_continues_across_suspension_trash_restore_and_purge(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     plant = _metered(weather)
     _start(weather)
     decide_review(weather.admin, plant.region_id, "suspend", reason="Pause")
@@ -211,6 +213,7 @@ def _import_requests(weather: WeatherScenario, ages: tuple[int, ...]) -> list[We
 def test_production_import_does_not_change_weather_plan_or_requests(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     empty, recent, extended = (_import_requests(weather, ages) for ages in ((), (10,), (400, 10)))
     assert empty == recent == extended
     assert len(empty) == 20

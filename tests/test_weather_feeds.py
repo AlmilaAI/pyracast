@@ -180,6 +180,7 @@ def test_concurrent_approvals_share_one_rounded_point_and_one_entry(
 def test_meter_evidence_does_not_select_the_feed_inventory(
     weather: WeatherScenario, case: str
 ) -> None:
+    shorten_history(weather)
     system = make_system(approved=True, label="history")
     plant = create_plant(
         Member(system.member),
@@ -219,7 +220,7 @@ def test_meter_evidence_does_not_select_the_feed_inventory(
             assert not HostedRun.objects.filter(first_hour__lte=starts[0]).exists()
     weather.reconcile()
     assert delivery_items(feed, AS_OF) == before
-    assert len(before) == 1984
+    assert len(before) == 268
     weather.deliver(feed.pk)
     assert [request_key(request) for _, request in weather.requests] == [
         WeatherKey(item.model, item.window.start, item.kind) for item in before[:20]

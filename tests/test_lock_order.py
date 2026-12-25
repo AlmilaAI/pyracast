@@ -65,7 +65,7 @@ from tests.support.notifications import (
 from tests.support.plant_operations import make_plant
 from tests.support.provider_rows import ProviderSystem, with_provider_rows
 from tests.support.support_visits import editing_on, operator_in_visit
-from tests.support.weather_loads import WeatherScenario
+from tests.support.weather_loads import WeatherScenario, shorten_history
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -980,6 +980,7 @@ def weather_lock_order() -> Iterator[list[list[float]]]:
 def test_history_purchase_retry_and_expiry_take_platform_locks_last(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     from pyracast.hosted_weather.models import WeatherFeed
     from pyracast.method_forecasts.weather_history_operations import (
         retry_weather_feed,

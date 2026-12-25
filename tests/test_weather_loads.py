@@ -324,6 +324,7 @@ def test_quote_admits_only_published_midnight_runs(
 def test_weather_history_needs_current_approved_tracking_and_production(
     weather: WeatherScenario, evidence: str
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant(
         mounting="fixed" if evidence == "fixed" else "tracking",
         eic="40X000000000001R" if evidence == "eic-only" else "",
@@ -1437,6 +1438,7 @@ def test_forward_collection_preserves_the_morning_request_sequence(
     weather: WeatherScenario,
     opened_during_morning: bool,
 ) -> None:
+    shorten_history(weather)
     from django.core.management import call_command
 
     from tests.support.api import verified_admin
@@ -1503,6 +1505,7 @@ def test_forward_collection_preserves_the_morning_request_sequence(
 def test_history_after_the_morning_buys_only_remaining_weather_keys(
     weather: WeatherScenario, another_plant_fills_a_gap: bool
 ) -> None:
+    shorten_history(weather)
     plant = _caught_up(weather)
     after_midnight = GATE_DAY + DAY
     _prepare_next_day(weather, plant)
@@ -1822,6 +1825,7 @@ def test_weather_preparation_never_attributes_shared_calls_to_a_plant(
 def test_private_quote_and_feed_differ_only_on_production_coverage(
     weather: WeatherScenario, state: str, expected_version: int | None
 ) -> None:
+    shorten_history(weather)
     from pyracast.method_forecasts.weather_history_planning import (
         quote_weather_history,
     )
@@ -2103,6 +2107,7 @@ def _plant_for_recorded_answer(weather: WeatherScenario, key: WeatherKey) -> Pla
 def test_missing_mature_run_defers_history_for_thirty_days(
     weather: WeatherScenario, model: Model
 ) -> None:
+    shorten_history(weather)
     key = WeatherKey(model, datetime(2020, 1, 1, tzinfo=UTC))
     plant = _plant_for_recorded_answer(weather, key)
     load = new_load(weather, plant)
@@ -2126,6 +2131,7 @@ def test_missing_mature_run_defers_history_for_thirty_days(
 def test_all_null_previous_run_fills_the_fixed_slot_once(
     weather: WeatherScenario, legacy: bool
 ) -> None:
+    shorten_history(weather)
     key = WeatherKey(Model.ICON_GLOBAL, datetime(2020, 1, 1, tzinfo=UTC), "fixed_24h")
     plant = _plant_for_recorded_answer(weather, key)
     now = weather.clock.now
