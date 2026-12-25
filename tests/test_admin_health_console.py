@@ -15,15 +15,12 @@ from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.common import xq_name
 
 from pyracast.accounts.models import UserLanguagePreference
-from pyracast.forecasts.models import (
-    DispatcherPhase,
-    DispatcherStatus,
-)
 from pyracast.metering.models import EpiasCollectionJob, OfficialIncident, OfficialResource
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.orchestration.kinds import QUEUES
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import Plant, ProductionImportJob
 from pyracast.platform_admin import read_models
 from tests.support.api import verified_admin

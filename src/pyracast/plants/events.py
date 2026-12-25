@@ -52,14 +52,6 @@ PLAN_LINK: DetailShape = {
 }
 PLAN_LINK_REVERIFIED: DetailShape = {**PLAN_LINK, "previous_revision": INTEGER}
 PLAN_BASIS: DetailShape = {"mapping_id": INTEGER, "starts_on": TEXT, "measurement_basis": TEXT}
-ACTIVATION: DetailShape = {
-    "activation_id": INTEGER,
-    "calibration_id": OPTIONAL_INTEGER,
-    "configuration_id": INTEGER,
-    "origin": TEXT,
-    "enabled_by_id": OPTIONAL_INTEGER,
-}
-AUTOMATION: DetailShape = {"configuration_id": OPTIONAL_INTEGER, "cause": TEXT}
 SUBMISSION: DetailShape = {}
 OPTIONAL_ORIGIN = Kind("optional acting origin", lambda value: value == "" or value in ActingRole)
 PLANT_CODE_PROPOSED: DetailShape = {
@@ -161,30 +153,6 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
     },
     PlantEventAction.EPIAS_CONNECTED: EPIAS_CONNECTION_WITH_ORIGIN,
     PlantEventAction.EPIAS_DISCONNECTED: EPIAS_DISCONNECTION,
-    PlantEventAction.CALIBRATION_REQUESTED: {"calibration_id": INTEGER},
-    PlantEventAction.CALIBRATION_SCHEDULED: {
-        "calibration_id": INTEGER,
-        "observation_id_cutoff": INTEGER,
-        "origin": TEXT,
-    },
-    PlantEventAction.CALIBRATION_COMPLETED: {
-        "calibration_id": INTEGER,
-        "status": TEXT,
-        "reason": OPTIONAL_TEXT,
-        "dataset_sha256": TEXT,
-    },
-    PlantEventAction.CALIBRATION_ACTIVATED: ACTIVATION,
-    PlantEventAction.CALIBRATION_AUTOMATICALLY_ACTIVATED: ACTIVATION,
-    PlantEventAction.CALIBRATION_RESET: ACTIVATION,
-    PlantEventAction.CALIBRATION_AUTOMATION_ENABLED: AUTOMATION,
-    PlantEventAction.CALIBRATION_AUTOMATION_DISABLED: AUTOMATION,
-    PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED: {
-        "calibration_id": OPTIONAL_INTEGER,
-        "configuration_id": OPTIONAL_INTEGER,
-        "reason": TEXT,
-        "origin": TEXT,
-        "enabled_by_id": OPTIONAL_INTEGER,
-    },
     PlantEventAction.OUTAGE_HISTORY_RECHECKED: {"first_day": TEXT, "reason": TEXT},
     PlantEventAction.PLAN_LINK_STARTED: PLAN_LINK,
     PlantEventAction.PLAN_LINK_REVERIFIED: PLAN_LINK_REVERIFIED,
@@ -224,27 +192,6 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     ),
     PlantEventAction.EPIAS_CONNECTED: frozenset(EPIAS_CONNECTION_WITH_ORIGIN),
     PlantEventAction.EPIAS_DISCONNECTED: frozenset(EPIAS_DISCONNECTION),
-    PlantEventAction.CALIBRATION_REQUESTED: frozenset({"calibration_id"}),
-    PlantEventAction.CALIBRATION_SCHEDULED: frozenset(
-        {"calibration_id", "observation_id_cutoff", "origin"}
-    ),
-    PlantEventAction.CALIBRATION_COMPLETED: frozenset(
-        {"calibration_id", "status", "reason", "dataset_sha256"}
-    ),
-    PlantEventAction.CALIBRATION_ACTIVATED: frozenset(
-        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
-    ),
-    PlantEventAction.CALIBRATION_AUTOMATICALLY_ACTIVATED: frozenset(
-        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
-    ),
-    PlantEventAction.CALIBRATION_RESET: frozenset(
-        {"activation_id", "calibration_id", "configuration_id", "origin", "enabled_by_id"}
-    ),
-    PlantEventAction.CALIBRATION_AUTOMATION_ENABLED: frozenset({"configuration_id", "cause"}),
-    PlantEventAction.CALIBRATION_AUTOMATION_DISABLED: frozenset({"configuration_id", "cause"}),
-    PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED: frozenset(
-        {"calibration_id", "configuration_id", "reason", "origin", "enabled_by_id"}
-    ),
     PlantEventAction.OUTAGE_HISTORY_RECHECKED: frozenset({"first_day", "reason"}),
     PlantEventAction.PLAN_LINK_STARTED: frozenset(PLAN_LINK),
     PlantEventAction.PLAN_LINK_REVERIFIED: frozenset(PLAN_LINK_REVERIFIED),

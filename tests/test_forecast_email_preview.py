@@ -24,7 +24,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.send_window import REGULAR_WAIT
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import REMINDER
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, PublishedSeries
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.domain import System
 from tests.support.method_email import METHOD, MORNING, TODAY, TOMORROW, issue
@@ -76,9 +76,7 @@ def test_preview_refuses_invalid_inputs_before_sending(
     if reason == "trashed":
         Region.objects.filter(pk=plant.region_id).update(deleted_at=SLOT)
     if reason == "approval":
-        Region.objects.filter(pk=plant.region_id).update(
-            status=RegionStatus.PENDING, approved_binding=None
-        )
+        Region.objects.filter(pk=plant.region_id).update(status=RegionStatus.PENDING)
     at = {
         "future": (SLOT + timedelta(seconds=1)).isoformat(),
         "naive": SLOT.replace(tzinfo=None).isoformat(),
@@ -123,7 +121,7 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
     EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
     today = issue(facts, TODAY, SLOT - timedelta(days=1), 60)
     tomorrow = issue(facts, TOMORROW, SLOT, 75)
-    models = (NotificationDelivery, DeliveryRecipient, PublishedSeries, MethodIssue)
+    models = (NotificationDelivery, DeliveryRecipient, MethodIssue)
     before = [model.objects.count() for model in models]
     output = StringIO()
     arguments = ["--at", SLOT.isoformat(), "--language", "tr"] if given_at else []
@@ -141,7 +139,6 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
         )
     assert not any(q["sql"].split(maxsplit=1)[0] in {"INSERT", "UPDATE", "DELETE"} for q in queries)
     assert [model.objects.count() for model in models] == before
-    assert not PublishedSeries.objects.exists()
     (preview,) = mail.outbox
     assert isinstance(preview, EmailMultiAlternatives)
     assert preview.to == [ADDRESS.upper()]

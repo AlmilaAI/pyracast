@@ -1187,22 +1187,13 @@ export interface components {
          *     * `location_change_rejected` - Location change rejected
          *     * `location_change_withdrawn` - Location change withdrawn
          *     * `location_change_rebased` - Location change request moved to the new revision
-         *     * `binding_configured` - Provider connection configured
-         *     * `connection_validated` - Provider connection validated
-         *     * `connection_validation_failed` - Provider connection validation failed
          *     * `region_approved` - Plant approved
          *     * `region_rejected` - Plant not approved
          *     * `region_suspended` - Plant suspended
          *     * `region_resubmitted` - Plant sent for approval again
          *     * `region_trashed` - Plant moved to recycle bin
          *     * `region_restored` - Plant restored
-         *     * `collection_schedule_updated` - Forecast update times changed
          *     * `reminder_schedule_updated` - Forecast email updated
-         *     * `historical_reference_imported` - Historical reference imported
-         *     * `reference_capacity_normalized` - Reference capacity normalized
-         *     * `provider_account_created` - Provider account created
-         *     * `provider_secret_rotated` - Provider key rotated
-         *     * `provider_cooldown_cleared` - Provider request pause cleared
          * @enum {string}
          */
         AuditActionEnum:
@@ -1213,22 +1204,13 @@ export interface components {
             | "location_change_rejected"
             | "location_change_withdrawn"
             | "location_change_rebased"
-            | "binding_configured"
-            | "connection_validated"
-            | "connection_validation_failed"
             | "region_approved"
             | "region_rejected"
             | "region_suspended"
             | "region_resubmitted"
             | "region_trashed"
             | "region_restored"
-            | "collection_schedule_updated"
-            | "reminder_schedule_updated"
-            | "historical_reference_imported"
-            | "reference_capacity_normalized"
-            | "provider_account_created"
-            | "provider_secret_rotated"
-            | "provider_cooldown_cleared";
+            | "reminder_schedule_updated";
         /**
          * @description * `add` - add
          *     * `correct` - correct
@@ -1271,13 +1253,6 @@ export interface components {
          */
         BaselineSourceKindEnum:
             "manual" | "realtime_generation" | "settlement_injection";
-        /**
-         * @description * `unknown` - Unknown
-         *     * `healthy` - Healthy
-         *     * `error` - Error
-         * @enum {string}
-         */
-        BindingHealthEnum: "unknown" | "healthy" | "error";
         /** @enum {unknown} */
         BlankEnum: "";
         CancelInput: {
@@ -1514,89 +1489,6 @@ export interface components {
             id: number;
             code: string;
         };
-        /**
-         * @description * `forecasts` - Forecasts
-         *     * `estimated_actuals` - Estimated actuals
-         *     * `historical_import` - Historical import
-         *     * `scaled_forecasts` - Scaled forecasts
-         *     * `scaled_estimated_actuals` - Scaled estimated actuals
-         * @enum {string}
-         */
-        CollectionEndpointEnum:
-            | "forecasts"
-            | "estimated_actuals"
-            | "historical_import"
-            | "scaled_forecasts"
-            | "scaled_estimated_actuals";
-        /**
-         * @description * `history_window_closed` - History window closed
-         *     * `attempts_exhausted` - Attempts exhausted
-         *     * `forecast_superseded` - Forecast superseded
-         *     * `binding_not_current` - Binding not current
-         *     * `schedule_disabled` - Schedule disabled
-         *     * `slot_not_configured` - Slot not configured
-         *     * `schedule_changed` - Schedule changed
-         *     * `history_incomplete` - History incomplete
-         *     * `history_already_archived` - History already archived
-         *     * `provider_authentication_failed` - Provider authentication failed
-         *     * `provider_allowance_exhausted` - Provider allowance exhausted
-         *     * `provider_access_denied` - Provider access denied
-         *     * `provider_site_not_found` - Provider site not found
-         *     * `provider_throttled` - Provider throttled
-         *     * `provider_server_error` - Provider server error
-         *     * `provider_unreachable` - Provider unreachable
-         *     * `provider_invalid_response` - Provider invalid response
-         *     * `provider_configuration_invalid` - Provider configuration invalid
-         *     * `account_unavailable` - Account unavailable
-         *     * `history_budget_reserved` - History budget reserved
-         *     * `quota_exhausted` - Quota exhausted
-         *     * `provider_failure` - Provider failure
-         *     * `provider_unexpected_failure` - Provider unexpected failure
-         *     * `invalid_source_kind` - Invalid source kind
-         *     * `calculation_failure` - Calculation failure
-         *     * `lock_contention` - Lock contention
-         *     * `publication_failure` - Publication failure
-         * @enum {string}
-         */
-        CollectionJobErrorEnum:
-            | "history_window_closed"
-            | "attempts_exhausted"
-            | "forecast_superseded"
-            | "binding_not_current"
-            | "schedule_disabled"
-            | "slot_not_configured"
-            | "schedule_changed"
-            | "history_incomplete"
-            | "history_already_archived"
-            | "provider_authentication_failed"
-            | "provider_allowance_exhausted"
-            | "provider_access_denied"
-            | "provider_site_not_found"
-            | "provider_throttled"
-            | "provider_server_error"
-            | "provider_unreachable"
-            | "provider_invalid_response"
-            | "provider_configuration_invalid"
-            | "account_unavailable"
-            | "history_budget_reserved"
-            | "quota_exhausted"
-            | "provider_failure"
-            | "provider_unexpected_failure"
-            | "invalid_source_kind"
-            | "calculation_failure"
-            | "lock_contention"
-            | "publication_failure";
-        /**
-         * @description * `pending` - Pending
-         *     * `running` - Running
-         *     * `retry` - Retry
-         *     * `succeeded` - Succeeded
-         *     * `failed` - Failed
-         *     * `stale` - Stale
-         * @enum {string}
-         */
-        CollectionJobStatusEnum:
-            "pending" | "running" | "retry" | "succeeded" | "failed" | "stale";
         /**
          * @description * `15` - 15
          *     * `60` - 60
@@ -2825,13 +2717,11 @@ export interface components {
             last_date?: string;
         };
         /**
-         * @description * `short_stop` - Short stop
-         *     * `persistent_derating` - Persistent derating
+         * @description * `persistent_derating` - Persistent derating
          *     * `full_stop` - Full stop
          * @enum {string}
          */
-        OutageCandidateKindEnum:
-            "short_stop" | "persistent_derating" | "full_stop";
+        OutageCandidateKindEnum: "persistent_derating" | "full_stop";
         OutageCandidateLink: {
             expected_revision: number;
             incident_id: number;
@@ -3235,15 +3125,6 @@ export interface components {
          *     * `observations_imported` - Observations imported
          *     * `production_imported` - Production imported
          *     * `production_changed` - Production changed
-         *     * `calibration_requested` - Calibration requested
-         *     * `calibration_scheduled` - Calibration scheduled
-         *     * `calibration_completed` - Calibration completed
-         *     * `calibration_activated` - Calibration activated
-         *     * `calibration_automatically_activated` - Calibration automatically activated
-         *     * `calibration_reset` - Calibration reset
-         *     * `calibration_automation_enabled` - Automatic calibration enabled
-         *     * `calibration_automation_disabled` - Automatic calibration disabled
-         *     * `calibration_automatic_skipped` - Automatic calibration skipped
          *     * `outage_history_rechecked` - Outage history rechecked
          *     * `regime_changed` - Licence and sales changed
          *     * `forecast_interval_changed` - Forecast interval changed
@@ -3257,15 +3138,6 @@ export interface components {
             | "observations_imported"
             | "production_imported"
             | "production_changed"
-            | "calibration_requested"
-            | "calibration_scheduled"
-            | "calibration_completed"
-            | "calibration_activated"
-            | "calibration_automatically_activated"
-            | "calibration_reset"
-            | "calibration_automation_enabled"
-            | "calibration_automation_disabled"
-            | "calibration_automatic_skipped"
             | "outage_history_rechecked"
             | "regime_changed"
             | "forecast_interval_changed";
@@ -3452,12 +3324,6 @@ export interface components {
             /** @description The parameters_revision the change was made from. */
             expected_revision: number;
         };
-        /**
-         * @description * `ac` - AC
-         *     * `dc` - DC
-         * @enum {string}
-         */
-        PowerBasisEnum: "ac" | "dc";
         PowerIntervalOutput: {
             /** Format: date-time */
             start: string;
@@ -3489,12 +3355,10 @@ export interface components {
         /**
          * @description * `current` - Current forecast
          *     * `saved_complete` - Saved complete forecast
-         *     * `saved_partial` - Saved partial forecast
          *     * `unavailable` - Unavailable
          * @enum {string}
          */
-        PreparedMessageKindEnum:
-            "current" | "saved_complete" | "saved_partial" | "unavailable";
+        PreparedMessageKindEnum: "current" | "saved_complete" | "unavailable";
         /**
          * @description * `set` - Set
          *     * `revert` - Revert
@@ -4343,27 +4207,6 @@ export interface components {
                 components["schemas"]["ReminderOutcomeOutput"] | null;
         };
         /**
-         * @description * `uncertain` - Uncertain
-         *     * `succeeded` - Succeeded
-         *     * `failed` - Failed
-         * @enum {string}
-         */
-        RequestOutcomeEnum: "uncertain" | "succeeded" | "failed";
-        /**
-         * @description * `forecast` - Forecast
-         *     * `estimated_actuals` - Estimated actuals
-         *     * `validation` - Validation
-         *     * `inspect_settings` - Site settings check
-         *     * `inspect_forecast` - Forecast check
-         * @enum {string}
-         */
-        RequestPurposeEnum:
-            | "forecast"
-            | "estimated_actuals"
-            | "validation"
-            | "inspect_settings"
-            | "inspect_forecast";
-        /**
          * @description * `15` - 15
          *     * `30` - 30
          *     * `60` - 60
@@ -4714,12 +4557,6 @@ export interface components {
             site_equipment: components["schemas"]["SiteEquipmentChoiceEnum"];
             array_overrides?: components["schemas"]["ArrayOverrideInput"][];
         };
-        /**
-         * @description * `forecast` - Forecast
-         *     * `estimated_actuals` - Estimated actuals
-         * @enum {string}
-         */
-        SnapshotSourceKindEnum: "forecast" | "estimated_actuals";
         /**
          * @description * `earlier_entered` - earlier_entered
          *     * `meter` - meter

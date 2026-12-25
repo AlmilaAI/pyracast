@@ -8,8 +8,8 @@ from astral import Observer, refraction_at_zenith
 from astral.sun import sunrise, sunset, zenith
 from hypothesis import example, given, strategies
 
-from pyracast.connections.models import SiteBinding
 from pyracast.local_time import local_day_bounds
+from pyracast.regions.models import Region
 from pyracast.solar import (
     DAYLIGHT_POLICY,
     Daylight,
@@ -216,7 +216,7 @@ def test_polar_night_has_no_required_meter_intervals(latitude: float, longitude:
 
 @pytest.mark.parametrize("day", [date(2026, 6, 21), date(2026, 12, 21)])
 def test_polar_cutoff_is_local_day_start(day: date) -> None:
-    site = SiteBinding(timezone="Europe/Oslo", latitude=80.0, longitude=18)
+    site = Region(timezone="Europe/Oslo", latitude=80.0, longitude=18)
     midnight = datetime.combine(day, time(), ZoneInfo(site.timezone))
     assert forecast_cutoff(day, site) == midnight
 

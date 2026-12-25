@@ -32,7 +32,6 @@ from pyracast.accounts.models import (
     WorkspaceMemberRemoval,
     WorkspaceRole,
 )
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.incidents.models import StopDecision
 from pyracast.metering.models import (
     OfficialScheduleHour,
@@ -47,6 +46,7 @@ from pyracast.notifications.models import (
     NotificationSettings,
     ReminderSchedule,
 )
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.outreach.models import (
     Comparison,
     Offer,
@@ -694,15 +694,11 @@ def test_shadow_method_issues_stay_read_only_and_within_the_console_data_boundar
     assert not after_trash.context["cl"].queryset.filter(pk=shadow.pk).exists()
 
 
-@pytest.mark.parametrize("path", ["forecasts/forecastresult", "plants/productionobservation"])
-def test_meter_readings_and_forecast_results_have_no_console_records(
-    console_records: ConsoleRecords,
-    path: str,
-) -> None:
+def test_meter_readings_have_no_console_records(console_records: ConsoleRecords) -> None:
     client, _ = verified_admin()
-    row = console_records.result if path.startswith("forecasts/") else console_records.observation
+    row = console_records.observation
     assert [
-        client.get(f"/admin/{path}/{suffix}").status_code
+        client.get(f"/admin/plants/productionobservation/{suffix}").status_code
         for suffix in ("", f"{row.pk}/change/", f"{row.pk}/history/")
     ] == [404, 404, 404]
 
@@ -831,7 +827,7 @@ def test_plant_delivery_shows_one_zero_recipient_line(
 @pytest.mark.parametrize(
     ("kind", "complete", "note"),
     [
-        ("saved_partial", False, "Partial forecast"),
+        ("current", False, "Partial forecast"),
         ("unavailable", None, "Forecast unavailable"),
     ],
 )

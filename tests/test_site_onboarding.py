@@ -13,7 +13,6 @@ from rest_framework.serializers import ListSerializer
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
@@ -99,7 +98,7 @@ def test_combined_site_api_saves_technical_submission_before_provider_approval()
     assert site["plant"]["capacity"]["rows"][0]["dc_capacity_mw"] == 120
     assert site["plant"]["capacity"]["rows"][0]["inverter_capacity_mw"] is None
     assert site["plant"]["capacity"]["rows"][0]["export_limit_mw"] == 100
-    assert PlantConfiguration.objects.count() == CollectionJob.objects.count() == 0
+    assert PlantConfiguration.objects.count() == 0
     rows = client.get(base).json()["results"]
     assert rows[0]["plant"] is None
     assert rows[1] == site
@@ -298,7 +297,6 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     plant.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.measurement_basis == "ac_generation"
-    assert plant.current_configuration.binding_id is None
     assert PlantConfiguration.objects.count() == 1
     submission.refresh_from_db()
     assert submission.measurement_basis == "ac_generation"

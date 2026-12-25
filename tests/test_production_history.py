@@ -9,7 +9,6 @@ from django.test import Client
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
-from pyracast.connections.models import SiteBinding
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import revise_plant
@@ -18,35 +17,32 @@ from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.domain import System, declared_start
-from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
 from tests.support.production_history import upload
-from tests.support.provider_rows import make_plant_with_provider_rows, saved_actuals
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
 
 
-def test_the_last_seven_days_open_and_take_values_whatever_the_reference_covers(
+def test_the_last_seven_days_open_and_older_days_take_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     older = DAY - timedelta(days=9)
-    saved_actuals(system, older)
     result = production_history(plant)
     assert result["start_date"] == date(2026, 11, 2)
     assert result["end_date"] == DAY
     assert len(result["intervals"]) == 168
-    uncovered, _ = local_day_bounds(DAY, system.region.timezone)
-    covered, _ = local_day_bounds(older, system.region.timezone)
+    recent, _ = local_day_bounds(DAY, system.region.timezone)
+    earlier, _ = local_day_bounds(older, system.region.timezone)
     assert (
         upload(
             system,
             plant,
             [
                 ObservationInput(stamp, stamp + timedelta(hours=1), Decimal(1))
-                for stamp in [covered, uncovered]
+                for stamp in [earlier, recent]
             ],
         )["created"]
         == 2
@@ -60,14 +56,11 @@ ASTRAL_MISS_DAY = date(2026, 11, 4)
 
 
 def pacific_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     location = {"latitude": -20.0, "longitude": -87.5, "timezone": "America/Lima"}
-    SiteBinding.objects.filter(pk=system.binding.pk).update(**location)
     Region.objects.filter(pk=system.region.pk).update(**location)
     PlantConfiguration.objects.filter(plant=plant).update(**location)
-    system.binding.refresh_from_db()
     plant.refresh_from_db()
-    saved_actuals(system, ASTRAL_MISS_DAY)
     return system, plant
 
 
@@ -91,16 +84,13 @@ def test_history_saves_where_astral_misses_an_event(monkeypatch: pytest.MonkeyPa
     }
 
 
-def test_mixed_resolution_preserves_observations_after_revision_and_reference_loss(
+def test_mixed_resolution_preserves_observations_after_revision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
-    source = saved_actuals(system, DAY)
+    system, plant = make_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.region.timezone)
     row = ObservationInput(start, start + timedelta(minutes=30), Decimal(0))
     assert upload(system, plant, [row])["created"] == 1
-    source.source_kind = "forecast"
-    stored_again(source)
     assert upload(system, plant, [row])["existing"] == 1
     original_id = plant.current_configuration_id
     revise_plant(
@@ -130,7 +120,6 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
     assert first["other_basis_observations"] == []
     assert original_id is not None
     # Same-basis re-approval keeps original_id compatible and writes under current configuration.
-    saved_actuals(system, DAY)
     assert (
         enter_observations(
             Member(system.member),
@@ -189,12 +178,10 @@ def test_a_suspended_region_refuses_entry(monkeypatch: pytest.MonkeyPatch) -> No
 def test_history_preserves_dst_interval_bounds(
     monkeypatch: pytest.MonkeyPatch, day: date, count: int
 ) -> None:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
-    system.region.timezone = system.binding.timezone = "Europe/Berlin"
+    system, plant = make_plant(monkeypatch)
+    system.region.timezone = "Europe/Berlin"
     system.region.save(update_fields=("timezone",))
-    system.binding.save(update_fields=("timezone",))
     PlantConfiguration.objects.filter(plant=plant).update(timezone=system.region.timezone)
-    saved_actuals(system, day)
     result = production_history(plant, start_date=day, end_date=day, resolution_minutes=30)
     assert len(result["intervals"]) == count
     assert len({row["starts_at"] for row in result["intervals"]}) == count

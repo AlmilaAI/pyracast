@@ -31,29 +31,12 @@ from tests.support.concurrency import (
 )
 from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.plant_operations import set_plant_mounting
-from tests.support.provider_rows import with_provider_rows
 from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_issue, retrospective_plant
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 type SqlValue = int | str | date | datetime | UUID | None
-
-
-@pytest.mark.parametrize("fault", ["disabled", "quota-one"])
-def test_past_forecasts_keep_the_morning_time_during_provider_faults(
-    monkeypatch: pytest.MonkeyPatch, fault: str
-) -> None:
-    from pyracast.method_forecasts.retrospective import computable_period
-
-    system, plant, _ = retrospective_plant(monkeypatch)
-    system = with_provider_rows(system)
-    changes = {"enabled": False} if fault == "disabled" else {"daily_quota": 1}
-    type(system.account).objects.filter(pk=system.account.pk).update(**changes)
-
-    period = computable_period(plant, NOW)
-    assert period is not None
-    assert period.times == TIMES
 
 
 @pytest.mark.parametrize(

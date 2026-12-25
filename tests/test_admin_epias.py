@@ -20,7 +20,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, UserLanguagePreference
-from pyracast.connections.models import SiteBinding
 from pyracast.epias import (
     CREDENTIALS_MISSING,
     CREDENTIALS_REJECTED,
@@ -74,7 +73,6 @@ from tests.support.method_email import issue
 from tests.support.method_issues import enroll
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import import_file
-from tests.support.provider_rows import with_provider_rows
 from tests.support.sites import submit_site
 from tests.support.trash_operations import sibling_plant
 
@@ -496,7 +494,6 @@ def _lookup_for(plant: Plant) -> PlantCodeProposal:
     return PlantCodeProposal.objects.open().get(plant=plant)
 
 
-@pytest.mark.parametrize("site_bound", [False, True], ids=["site-free", "provider-site"])
 @pytest.mark.parametrize(
     ("outcome", "message"),
     [
@@ -509,17 +506,11 @@ def _lookup_for(plant: Plant) -> PlantCodeProposal:
     ],
 )
 def test_both_approval_forms_show_current_eic_without_controlling_approval(
-    monkeypatch: pytest.MonkeyPatch, site_bound: bool, outcome: str, message: str
+    monkeypatch: pytest.MonkeyPatch, outcome: str, message: str
 ) -> None:
     system, plant = _console_plant(
         monkeypatch, approved=False, eic="" if outcome == "blank" else CONSOLE_EIC
     )
-    if site_bound:
-        site = with_provider_rows(system)
-        SiteBinding.objects.filter(pk=site.binding.pk).update(
-            validated_at=NOW,
-            validated_credential_revision=site.account.credential_revision,
-        )
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
     provider = FixtureClient(lambda: pytest.fail("Review and approval must not read directories."))

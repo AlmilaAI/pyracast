@@ -20,13 +20,12 @@ from pyracast.regions.operations import (
 from pyracast.trash import purge_expired, trash_region
 from tests.support.domain import System, make_system
 from tests.support.errors import raises_code
-from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_location_request_api_tenant_boundary_validation_and_soft_deletion() -> None:
-    system = with_provider_rows(make_system(approved=True))
+    system = make_system(approved=True)
     client = Client()
     client.force_login(system.member)
     base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/"
@@ -58,11 +57,7 @@ def test_location_request_api_tenant_boundary_validation_and_soft_deletion() -> 
         == 409
     )
     system.region.refresh_from_db()
-    assert (system.region.latitude, system.region.status, system.region.approved_binding_id) == (
-        40,
-        "approved",
-        system.binding.pk,
-    )
+    assert (system.region.latitude, system.region.status) == (40, "approved")
     other = Tenant.objects.create(name="Other")
     other_member = User.objects.create(username="other")
     Membership.objects.create(user=other_member, tenant=other, role=WorkspaceRole.ADMIN)
@@ -82,7 +77,7 @@ def test_location_request_api_tenant_boundary_validation_and_soft_deletion() -> 
 
 
 def test_request_operation_validation_permissions_and_rejection_keep_active_region() -> None:
-    system = with_provider_rows(make_system(approved=True))
+    system = make_system(approved=True)
     with pytest.raises(ValidationError, match="1,000"):
         request_location_change(
             Member(system.member),
@@ -149,12 +144,11 @@ def test_request_operation_validation_permissions_and_rejection_keep_active_regi
     ]
     assert AuditEvent.objects.filter(action="location_change_rejected").count() == 1
     system.region.refresh_from_db()
-    assert (
-        system.region.latitude,
-        system.region.revision,
-        system.region.status,
-        system.region.approved_binding_id,
-    ) == (40, 1, "approved", system.binding.pk)
+    assert (system.region.latitude, system.region.revision, system.region.status) == (
+        40,
+        1,
+        "approved",
+    )
 
 
 @pytest.mark.parametrize("same_values", [True, False])

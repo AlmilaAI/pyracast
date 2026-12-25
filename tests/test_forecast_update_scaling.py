@@ -679,9 +679,9 @@ def test_stalled_assessment_yields_to_later_phases_and_next_morning(
 ) -> None:
     from dramatiq.brokers.stub import StubBroker
 
-    from pyracast.forecasts.models import DispatcherStatus
     from pyracast.orchestration.dispatcher import dispatch_cycle
     from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+    from pyracast.orchestration.models import DispatcherStatus
 
     rp = _seed_plant(monkeypatch, settings)
     rp.morning()

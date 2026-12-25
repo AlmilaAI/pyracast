@@ -23,7 +23,6 @@ from pyracast.accounts.models import (
 )
 from pyracast.change_requests.models import IncidentChange, ProductionChangeItem
 from pyracast.db import violated_constraint
-from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.languages import Language
 from pyracast.mail.errors import MailFailure
 from pyracast.notifications.models import (
@@ -33,11 +32,7 @@ from pyracast.notifications.models import (
     PreparedMessageFormat,
     ReminderSchedule,
 )
-from pyracast.plants.models import (
-    CalibrationRun,
-    PlantConfiguration,
-    PlantEvent,
-)
+from pyracast.plants.models import PlantEvent
 from pyracast.regions.models import AuditAction, AuditEvent
 from tests.support.change_request_boundaries import (
     incident_request,
@@ -49,7 +44,6 @@ from tests.support.epias_api import archive_source
 from tests.support.incidents import incident
 from tests.support.metering import connected
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import make_plant_with_provider_rows, with_provider_rows
 from tests.support.vocabularies import (
     COVERED_APPS,
     FAILURE_CODES,
@@ -192,14 +186,6 @@ def test_operator_vocabulary_stays_out_of_the_customer_schema(
     assert all(choices.choices != vocabulary.choices for choices in _exported().values())
 
 
-def test_collection_job_enumerations_are_published_for_stored_values() -> None:
-    from pyracast.forecasts.models import CollectionEndpoint, CollectionJobStatus
-
-    schemas = json.loads(OPENAPI.read_text(encoding="utf-8"))["components"]["schemas"]
-    assert schemas["CollectionEndpointEnum"]["enum"] == CollectionEndpoint.values
-    assert schemas["CollectionJobStatusEnum"]["enum"] == CollectionJobStatus.values
-
-
 @pytest.mark.parametrize(("vocabulary", "value"), _stored_values())
 def test_database_rejects_values_outside_the_vocabulary(
     vocabulary: StoredVocabulary, value: str, monkeypatch: pytest.MonkeyPatch
@@ -274,48 +260,12 @@ def test_the_database_stores_every_audit_action_mail_kind_and_mail_error_and_no_
     assert refused_by(mail, last_error="xx") == "outboundmail_last_error_chk"
 
 
-def _slot_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return CollectionJob.objects.create(
-        binding=with_provider_rows(make_system()).binding,
-        scheduled_for=SLOT,
-        target_date=SLOT.date(),
-        available_at=SLOT,
-    )
-
-
-def _validation_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system = with_provider_rows(make_system())
-    return RequestAttempt.objects.create(
-        provider_account=system.account,
-        binding=system.binding,
-        utc_day=NOW.date(),
-        created_at=NOW,
-        purpose="validation",
-    )
-
-
 def _epias_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return archive_source(connected(monkeypatch)[2], "realtime_generation", {0: "1"}).job
 
 
 def _first_plant_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantEvent.objects.filter(plant=make_plant(monkeypatch)[1]).earliest("pk")
-
-
-def _failed_calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
-    return CalibrationRun.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=NOW,
-        status="failed",
-        completed_at=NOW,
-        last_error="attempt_limit",
-    )
 
 
 def _production_item(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -366,12 +316,8 @@ def _refused(
 @pytest.mark.parametrize(
     ("row", "values", "constraint"),
     [
-        _refused(_slot_job, "collectionjob_endpoint_chk", endpoint="legacy_endpoint"),
-        _refused(_validation_attempt, "requestattempt_purpose_chk", purpose="operator"),
-        _refused(_slot_job, "collectionjob_last_error_chk", last_error="provider_timeout"),
         _refused(_epias_job, "epiascollectionjob_last_error_chk", last_error="upstream_error"),
         _refused(_first_plant_event, "plantevent_action_chk", action="legacy_action"),
-        _refused(_failed_calibration_run, "calibrationrun_last_error_chk", last_error="ValueError"),
         _refused(
             _production_item,
             "productionchangeitem_baseline_source_kind_chk",

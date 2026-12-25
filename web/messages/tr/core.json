@@ -465,7 +465,6 @@
         "PreparedMessageKind": {
             "current": "Tahmin",
             "saved_complete": "Daha yeni tahmin verisi alınamadı.",
-            "saved_partial": "Bazı saatlerin verisi eksik.",
             "unavailable": "Tahmin verisi yok."
         },
         "WorkspaceRole": {

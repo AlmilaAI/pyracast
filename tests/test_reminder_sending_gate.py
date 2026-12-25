@@ -5,13 +5,11 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core import mail
-from django.core.mail.backends.locmem import EmailBackend
 from django.db.models import F
 from django.test import Client
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.connections.models import ProviderAccount
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -29,11 +27,9 @@ from tests.support.notifications import (
     SLOT,
     attached_sheet,
     configured,
-    member_bound,
     member_set,
     store,
 )
-from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -48,22 +44,8 @@ def morning(monkeypatch: pytest.MonkeyPatch) -> tuple[System, ReminderSchedule]:
     return system, schedule
 
 
-@pytest.mark.parametrize("condition", ["one-request", "disabled", "unauthorized", "key-refused"])
-def test_the_forecast_email_is_sent_once_whatever_the_provider_account(
-    morning: tuple[System, ReminderSchedule], condition: str
-) -> None:
-    system, schedule = morning
-    system = with_provider_rows(system)
-    account = ProviderAccount.objects.filter(pk=system.account.pk)
-    if condition == "one-request":
-        account.update(daily_quota=1)
-    elif condition == "disabled":
-        account.update(enabled=False)
-    elif condition == "unauthorized":
-        account.update(authorized_at=None)
-    elif condition == "key-refused":
-        account.update(authentication_failed_revision=F("credential_revision"))
-
+def test_the_forecast_email_is_sent_once(morning: tuple[System, ReminderSchedule]) -> None:
+    _, schedule = morning
     now = SLOT + timedelta(seconds=5)
     (delivery_id,) = enqueue_due(now)
     assert process_notification(delivery_id, now)
@@ -71,37 +53,6 @@ def test_the_forecast_email_is_sent_once_whatever_the_provider_account(
 
     deliveries = NotificationDelivery.objects.filter(schedule=schedule)
     assert list(deliveries.values_list("scheduled_for", "status")) == [(SLOT, "sent")]
-    assert len(mail.outbox) == 1
-
-
-@pytest.mark.parametrize("after_claim", [False, True], ids=["before-claim", "before-transmit"])
-def test_disabling_the_account_after_scheduling_still_sends(
-    morning: tuple[System, ReminderSchedule], monkeypatch: pytest.MonkeyPatch, after_claim: bool
-) -> None:
-    system, _ = morning
-    system = with_provider_rows(system)
-    now = SLOT + timedelta(seconds=5)
-    (delivery_id,) = enqueue_due(now)
-
-    def disable() -> None:
-        ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
-
-    if after_claim:
-        open_mail = EmailBackend.open
-
-        def open_after_claim(backend: EmailBackend) -> bool | None:
-            assert NotificationDelivery.objects.get(pk=delivery_id).status == "sending"
-            disable()
-            return open_mail(backend)
-
-        monkeypatch.setattr(EmailBackend, "open", open_after_claim)
-    else:
-        disable()
-
-    process_notification(delivery_id, now)
-
-    delivery = NotificationDelivery.objects.get(pk=delivery_id)
-    assert (delivery.status, delivery.last_error) == ("sent", "")
     assert len(mail.outbox) == 1
 
 
@@ -179,25 +130,8 @@ def settings_for(**changes: Any) -> dict[str, Any]:
     } | changes
 
 
-def test_email_can_be_enabled_with_a_disabled_account() -> None:
+def test_every_member_reads_the_same_email_state_and_one_recipient_limit_warning() -> None:
     system = make_system(approved=True)
-    system = with_provider_rows(system)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
-
-    client = client_for(system.member)
-    url = reminders_url(system)
-    response = client.put(
-        url,
-        member_bound(client, url, settings_for(expected_revision=0)),
-        content_type="application/json",
-    )
-
-    assert response.status_code == 200, response.json()
-    assert response.json()["state"] == "sending"
-
-
-def test_a_disabled_account_does_not_change_email_state_or_recipient_limit_warning() -> None:
-    system = with_provider_rows(make_system(approved=True))
     viewer = User.objects.create(username="viewer", email="viewer@example.com")
     Membership.objects.create(tenant=system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -210,7 +144,6 @@ def test_a_disabled_account_does_not_change_email_state_or_recipient_limit_warni
         expected_member_set=member_set(system.tenant.pk),
         **settings_for(include_workspace_members=True),
     )
-    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
     site_url = f"/api/tenants/{system.tenant.pk}/sites/"
     states = []
@@ -228,15 +161,11 @@ def test_a_disabled_account_does_not_change_email_state_or_recipient_limit_warni
     )
 
 
-@pytest.mark.parametrize("approved", [True, False], ids=["account-off", "approval-outdated"])
+@pytest.mark.parametrize("approved", [True, False], ids=["approved", "approval-outdated"])
 def test_invalid_recipient_health_follows_current_plant_approval(approved: bool) -> None:
     system, schedule = configured()
     store(schedule, ["invalid-address"])
-    if approved:
-        ProviderAccount.objects.filter(pk=with_provider_rows(system).account.pk).update(
-            enabled=False
-        )
-    else:
+    if not approved:
         Region.objects.filter(pk=system.region.pk).update(revision=F("revision") + 1)
 
     ids = invalid_recipient_region_ids()

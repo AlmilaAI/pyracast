@@ -12,7 +12,6 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.models import ForecastSeries, PublishedSeries
 from tests.support.domain import NOW
 from tests.support.method_email import finished_morning, prepared_message
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -28,15 +27,11 @@ def hourly(rows: list[dict[str, Any]]) -> list[tuple[datetime, float]]:
 
 
 @pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
-@pytest.mark.parametrize(
-    "starts_tomorrow", [False, True], ids=["no-record", "record-from-tomorrow"]
-)
 def test_the_morning_email_and_customer_reads_agree_on_the_issued_day(
     series_reads: SeriesReads,
     monkeypatch: pytest.MonkeyPatch,
     stable_workbook: None,
     role: WorkspaceRole,
-    starts_tomorrow: bool,
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     day = date(2026, 12, 2)
@@ -63,15 +58,6 @@ def test_the_morning_email_and_customer_reads_agree_on_the_issued_day(
     send = clock(0, 9, 0)
     finished_morning(plant, send)
     enqueue_due(send)
-    if starts_tomorrow:
-        PublishedSeries.objects.create(
-            plant=plant,
-            first_day=day + timedelta(days=1),
-            series=ForecastSeries.OPEN_BLEND_V2,
-            recorded_at=clock(-1, 15),
-            actor=system.admin,
-            reason="Select the published series",
-        )
     actor = system.member
     if role == WorkspaceRole.VIEWER:
         actor = User.objects.create_user("viewer")

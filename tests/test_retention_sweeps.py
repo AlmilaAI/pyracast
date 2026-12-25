@@ -16,7 +16,6 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.retention import purge_closed_invitations
 from pyracast.background.failures import ItemsFailedError
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -27,6 +26,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.outbox import purge_finished_mail, send_outbound_mail
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.orchestration import dispatcher
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.retention import RETENTION, SWEEP_BATCH, Retention
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, make_system
@@ -233,7 +233,7 @@ def delivery_at(
         available_at=scheduled_for,
         status=status,
         prepared_message=RENDERED,
-        forecast_kind=PreparedMessageKind.SAVED_PARTIAL,
+        forecast_kind=PreparedMessageKind.CURRENT,
         forecast_complete=False,
         prepared_at=scheduled_for,
         **values,
@@ -273,7 +273,7 @@ def test_rendered_reminder_mail_of_ended_deliveries_is_trimmed_oldest_first_in_b
         trimmed.forecast_complete,
         trimmed.prepared_at,
         trimmed.prepared_message,
-    ) == ("sent", "saved_partial", False, sent.prepared_at, None)
+    ) == ("sent", "current", False, sent.prepared_at, None)
     assert DeliveryRecipient.objects.filter(delivery=trimmed).count() == 1
 
 
@@ -302,7 +302,7 @@ def test_trimming_a_sent_forecast_keeps_both_issues_and_the_forecast_kind(
     assert sent.prepared_message is None
     assert sent.today_issue_id == today.pk
     assert sent.method_issue_id == tomorrow.pk
-    assert sent.forecast_kind == "saved_partial"
+    assert sent.forecast_kind == "current"
 
 
 def test_finished_mail_leaves_oldest_first_in_bounded_runs() -> None:

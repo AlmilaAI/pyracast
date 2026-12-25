@@ -31,6 +31,19 @@ def stored_rows(
     return rows
 
 
+def forget_content_types(
+    apps: Apps, schema_editor: BaseDatabaseSchemaEditor, dropped: models.Q
+) -> None:
+    """Deletes the content types of models a migration drops, with their permissions. The
+    migration depends on the `admin` app, whose log entries then lose their type."""
+    stored_rows(apps, schema_editor, "contenttypes.ContentType").filter(dropped).delete()
+
+
+def check_deferred_constraints(schema_editor: BaseDatabaseSchemaEditor) -> None:
+    """PostgreSQL refuses ALTER TABLE while a changed row still waits for a deferred check."""
+    schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+
 class RenameInPlace(Operation):
     """Rename a model constraint or index with ALTER ... RENAME: nothing is dropped, rebuilt or
     validated again. `item` is the object as the model now declares it; it differs from the

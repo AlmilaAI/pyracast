@@ -103,7 +103,6 @@ exclude:
   - name: PyUnnecessaryCastInspection
     paths:
       - src/pyracast/platform_admin/forms.py
-      - src/pyracast/api/public.py
       - src/pyracast/plants/incident_forecasts.py
       - src/pyracast/accounts/language.py
       - src/pyracast/accounts/headless.py

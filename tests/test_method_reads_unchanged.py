@@ -6,11 +6,6 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
-SERIES_REFERENCE = re.compile(
-    r"\b(?:PublishedSeries(?:_set)?|plants_publishedseries|"
-    r"published_series(?:_by_day)?|publication_history)\b",
-    re.IGNORECASE,
-)
 RETIRED_SELECTORS = {
     "MethodDay",
     "method_day",
@@ -20,80 +15,23 @@ RETIRED_SELECTORS = {
     "plans_with_issue_ids",
     "official_plan_issue_ids",
 }
-CUSTOMER_READ_MODULES = {
-    "plants/history.py",
-    "plants/plant_days.py",
-    "plants/performance.py",
-    "plants/method_outlook.py",
-    "plants/issue_choice.py",
-    "plants/serializers.py",
-    "api/serializers.py",
-}
-LEGACY_READ_MODULES = {
-    "forecasts.actuals",
-    "forecasts.intraday",
-    "forecasts.projections",
-    "forecasts.history",
-    "forecasts.sources",
-    "plants.forecast_choice",
-    "plants.automatic_forecast",
-    "plants.current_forecast",
-    "plants.satellite_data",
-}
-LEGACY_READ_SYMBOLS = {
-    "ForecastSnapshot",
-    "ForecastResult",
-    "ForecastIssuance",
-    "CalibrationRun",
-    "CalibrationActivation",
-}
-
-
-def _publication_references(relative: Path, source: str) -> set[str]:
-    if "migrations" in relative.parts or relative.as_posix() in {
-        "plants/models.py",
-        "trash.py",
-        "schema_objects.py",
-    }:
-        return set()
-    return set(SERIES_REFERENCE.findall(source))
-
-
-def test_stored_publication_records_have_no_application_readers() -> None:
-    readers = {
-        relative.as_posix()
-        for source in PACKAGE.rglob("*.py")
-        if _publication_references(
-            relative := source.relative_to(PACKAGE), source.read_text(encoding="utf-8")
-        )
-    }
-    assert readers == set()
 
 
 def _retired_forecast_references(relative: Path, source: str) -> set[str]:
-    module = relative.as_posix()
-    customer_read = module in CUSTOMER_READ_MODULES
-    names = LEGACY_READ_SYMBOLS if customer_read else set()
-    retired = set() if "migrations" in relative.parts else RETIRED_SELECTORS
-    retired_calls = (
-        {"retrospective_days", "plans_with_issue_ids", "official_plan_issue_ids"}
-        if "migrations" not in relative.parts
-        else set()
-    )
-    names = names | retired_calls
+    if "migrations" in relative.parts:
+        return set()
+    calls = {"retrospective_days", "plans_with_issue_ids", "official_plan_issue_ids"}
     tree = ast.parse(source, filename=str(relative))
     forbidden = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            forbidden.update({node.name} & retired)
+            forbidden.update({node.name} & RETIRED_SELECTORS)
         elif isinstance(node, ast.alias):
-            forbidden.update({node.name.rsplit(".", 1)[-1]} & retired)
+            forbidden.update({node.name.rsplit(".", 1)[-1]} & RETIRED_SELECTORS)
         elif isinstance(node, ast.Name):
-            forbidden.update({node.id} & names)
+            forbidden.update({node.id} & calls)
         elif isinstance(node, ast.Attribute):
-            forbidden.update({node.attr} & names)
-        elif customer_read and isinstance(node, (ast.Import, ast.ImportFrom)):
-            forbidden.update(_legacy_imports(relative, node))
+            forbidden.update({node.attr} & calls)
     return forbidden
 
 
@@ -104,22 +42,6 @@ def test_customer_reads_do_not_reference_retired_forecast_readers() -> None:
         if forbidden := _retired_forecast_references(relative, source.read_text(encoding="utf-8")):
             violations[relative.as_posix()] = forbidden
     assert violations == {}
-
-
-def _legacy_imports(relative: Path, node: ast.Import | ast.ImportFrom) -> set[str]:
-    imports = {alias.name for alias in node.names}
-    imported_symbols = {name.rsplit(".", 1)[-1] for name in imports} & LEGACY_READ_SYMBOLS
-    if isinstance(node, ast.ImportFrom):
-        base = ("pyracast", *relative.parts[:-1]) if node.level else ()
-        if node.level > 1:
-            base = base[: 1 - node.level]
-        module = ".".join((*base, node.module or "")).strip(".")
-        imports = {module, *(f"{module}.{name}" for name in imports)}
-    return imported_symbols | {
-        name
-        for name in (imported.removeprefix("pyracast.") for imported in imports)
-        if any(name == module or name.startswith(f"{module}.") for module in LEGACY_READ_MODULES)
-    }
 
 
 def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
@@ -303,24 +225,6 @@ def test_the_console_reads_a_forecast_summary_through_the_shared_selector() -> N
     ("detector", "path", "source", "expected"),
     [
         (
-            _publication_references,
-            "method_forecasts/status.py",
-            "plant.publishedseries_set.exists()",
-            "publishedseries_set",
-        ),
-        (
-            _publication_references,
-            "plants/history.py",
-            "PublishedSeries.objects",
-            "PublishedSeries",
-        ),
-        (
-            _publication_references,
-            "plants/issued_forecasts.py",
-            '"plants_publishedseries"',
-            "plants_publishedseries",
-        ),
-        (
             _retired_forecast_references,
             "method_forecasts/status.py",
             "retrospective_days()",
@@ -372,52 +276,11 @@ FORECAST_EMAIL_COMPOSITION = {
 
 
 def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[str]:
-    is_composition = relative.as_posix() in FORECAST_EMAIL_COMPOSITION
-    models = {
-        "ForecastSnapshot",
-        "ForecastResult",
-        "ForecastIssuance",
-        "CalibrationRun",
-        "CalibrationActivation",
-        "CollectionJob",
-    }
-    modules = {
-        *(
-            f"forecasts.{name}"
-            for name in (
-                "actuals",
-                "intraday",
-                "projections",
-                "history",
-                "outlook",
-                "sources",
-            )
-        ),
-        *(
-            f"plants.{name}"
-            for name in (
-                "forecast_archive",
-                "forecast_selection",
-                "forecasting",
-                "satellite_data",
-                "automation",
-                "activation",
-            )
-        ),
-    }
     issued_module = "plants.issued_forecasts"
     allowed_selectors = {f"{issued_module}.Issued", f"{issued_module}.issued_days"}
     package = ("pyracast", "notifications", *relative.parts[:-1])
     violations = set()
     for node in ast.walk(tree):
-        if is_composition:
-            if isinstance(node, ast.Name) and node.id in models:
-                violations.add(node.id)
-            elif isinstance(node, ast.Attribute) and node.attr in models:
-                violations.add(node.attr)
-            elif isinstance(node, ast.alias) and (name := node.name.rsplit(".", 1)[-1]) in models:
-                violations.add(name)
-
         direct_selector_import = False
         if isinstance(node, ast.Import):
             imports = {alias.name.removeprefix("pyracast.") for alias in node.names}
@@ -434,12 +297,6 @@ def _forecast_email_import_violations(relative: Path, tree: ast.Module) -> set[s
         else:
             continue
 
-        if is_composition:
-            violations.update(
-                name
-                for name in imports
-                if any(name == module or name.startswith(f"{module}.") for module in modules)
-            )
         issued_imports = {
             name
             for name in imports
@@ -465,14 +322,9 @@ def test_forecast_email_composition_reads_only_issued_days() -> None:
 
 def test_forecast_email_composition_detects_forbidden_imports_and_model_references() -> None:
     for source in (
-        "from pyracast.forecasts import intraday",
-        "import pyracast.forecasts.intraday",
         "from pyracast.plants import issued_forecasts",
         "import pyracast.plants.issued_forecasts",
         "from pyracast.plants.issued_forecasts import method_days",
-        "from pyracast.forecasts import models\nmodels.ForecastSnapshot",
-        "from pyracast.forecasts.models import ForecastSnapshot as Snapshot",
-        "from ..forecasts import intraday",
     ):
         assert _forecast_email_import_violations(Path("preparation.py"), ast.parse(source)), source
 
