@@ -3,10 +3,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyracast.forecasts.models import (
-    DispatcherPhase,
-    DispatcherStatus,
-)
 from pyracast.method_forecasts.weather_history_progress import weather_counts
 from pyracast.orchestration.delivery_health import (
     DISPATCH_LAG,
@@ -16,6 +12,7 @@ from pyracast.orchestration.delivery_health import (
     check,
     listed,
 )
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.method_issues import capacity_of
 

@@ -16,7 +16,6 @@ from pyracast.notifications.scheduler import enqueue_due
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, configured, prepare_without_wait, ready
-from tests.support.provider_rows import saved_forecast, with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -59,7 +58,6 @@ def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
         assert delivery.status == "retry"
         assert delivery.forecast_kind == "unavailable"
         assert prepared["format"] == "plain"
-        assert delivery.snapshot_id is None
         delivered = jobs.process_notification(delivery.pk, delivery.available_at)
         assert delivered
     delivery.refresh_from_db()
@@ -163,15 +161,12 @@ def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    snapshot = saved_forecast(with_provider_rows(system))
+    issued = issue(enroll_reminder(system, monkeypatch), TOMORROW, SLOT - timedelta(hours=1), 75)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepare_without_wait(delivery, SLOT)
-    delivery.snapshot = snapshot
-    delivery.save(update_fields=("snapshot",))
-    prepared = delivery.prepared_message
-    assert isinstance(prepared, dict)
-    assert delivery.snapshot_id is not None
+    assert isinstance(delivery.prepared_message, dict)
+    assert delivery.method_issue_id == issued.pk
 
     def broken(*args: object, **kwargs: object) -> EmailMultiAlternatives:
         raise RuntimeError("Rendering became unavailable after the slot was prepared.")
@@ -181,7 +176,7 @@ def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
     assert delivered
     stored = NotificationDelivery.objects.get(pk=delivery.pk)
     assert stored.status == "sent"
-    assert stored.snapshot_id == delivery.snapshot_id
+    assert stored.method_issue_id == issued.pk
     assert isinstance(stored.prepared_message, dict)
     assert stored.prepared_message["format"] == "plain"
     assert (stored.forecast_kind, stored.forecast_complete, stored.prepared_at) == (

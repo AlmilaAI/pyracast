@@ -18,7 +18,6 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
-from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import finish_incident
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue, runtime
@@ -444,7 +443,6 @@ def test_an_outage_saved_around_nine_reaches_the_plant(
     icon_arrives(morning, NEVER)
 
     def outage(moment: datetime) -> None:
-        CollectionJob.objects.update(status="succeeded")
         if moment == at(saved):
             stop = morning.outage(at("00:00"), None)
             assert stop.revisions.get().created_at == at(saved)

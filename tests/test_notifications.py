@@ -18,11 +18,6 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.background.clock import Clock
-from pyracast.connections.models import ProviderAccount
-from pyracast.forecasts.models import (
-    CollectionJob,
-    RequestAttempt,
-)
 from pyracast.local_time import local_day_bounds, local_slot
 from pyracast.mail.errors import NotSentError, PermanentlyNotSentError
 from pyracast.mail.send import send
@@ -61,7 +56,6 @@ from tests.support.notifications import (
     store,
     ties,
 )
-from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -77,7 +71,6 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
         assert selected.payloads is not None
         selected.payloads["60"]["daylight"].update(energy_mwh=None, coverage_fraction=0.5)
         stored_again(selected)
-    requests, jobs = RequestAttempt.objects.count(), CollectionJob.objects.count()
     ids = enqueue_due(SLOT)
     repeated_ids = enqueue_due(SLOT)
     assert repeated_ids == ids
@@ -88,7 +81,6 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     assert not sent_again
     delivery = NotificationDelivery.objects.get(pk=ids[0])
     assert delivery.method_issue_id == tomorrow.pk != future.pk
-    assert delivery.snapshot_id is None
     assert candidates(delivery) == ["default@example.com"]
     assert len(mail.outbox) == 1
     message = mail.outbox[0]
@@ -117,8 +109,6 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
         == "Tue 10 Nov 2026: data is missing for part of the day; no daily total."
     )
     assert len(message.alternatives) == len(message.attachments) == 1
-    assert RequestAttempt.objects.count() == requests
-    assert CollectionJob.objects.count() == jobs
     payload = reminder_schedule_payload(schedule, SLOT)
     assert payload["send_time"] == "09:00"
     assert len(payload["deliveries"]) == 1
@@ -259,19 +249,17 @@ def test_calendar_dst_gaps_folds_and_midnight() -> None:
         "disabled",
         "schedule",
         "recipient",
-        "binding",
+        "pending",
         "wrong_region",
-        "quota",
     ],
 )
 def test_worker_checks_resource_policy_independently_of_configurer(change: str) -> None:
-    system, _ = configured()
+    configured()
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     schedule = delivery.schedule
     store(schedule, ["external@example.com"])
     freeze(delivery, ["external@example.com"])
-    assert delivery.snapshot_id is None
     configured_by_id = schedule.configured_by_id
     assert configured_by_id is not None
     if change == "inactive":
@@ -291,18 +279,15 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
     elif change == "recipient":
         freeze(delivery, [""])
         store(schedule, [""])
-    elif change == "binding":
-        Region.objects.filter(pk=schedule.region_id).update(status="pending", approved_binding=None)
-    elif change == "wrong_region":
+    elif change == "pending":
+        Region.objects.filter(pk=schedule.region_id).update(status="pending")
+    else:
         region = Region.objects.create(
             tenant=schedule.region.tenant, name="Other", latitude=0, longitude=0, timezone="UTC"
         )
         ReminderSchedule.objects.filter(pk=schedule.pk).update(region=region)
-    else:
-        account = with_provider_rows(system).account
-        assert ProviderAccount.objects.filter(pk=account.pk).update(daily_quota=1) == 1
     delivered = process_notification(delivery.pk, SLOT)
-    assert delivered is (change in {"inactive", "membership", "schedule", "quota"})
+    assert delivered is (change in {"inactive", "membership", "schedule"})
     delivery.refresh_from_db()
     assert delivery.status == ("sent" if delivered else "skipped")
     if change == "recipient":
@@ -464,7 +449,7 @@ def test_scheduler_checks_binding_independently_of_configurer(change: str) -> No
     if change == "inactive":
         User.objects.filter(pk=system.member.pk).update(is_active=False)
     elif change == "unbound":
-        Region.objects.filter(pk=system.region.pk).update(status="pending", approved_binding=None)
+        Region.objects.filter(pk=system.region.pk).update(status="pending")
     elif change == "suspended":
         Region.objects.filter(pk=system.region.pk).update(status="suspended")
     else:
@@ -500,9 +485,8 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
     assert ReminderSchedule.objects.count() == before
 
 
-def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
+def test_a_paused_schedule_stops_and_a_resumed_one_sends() -> None:
     system, _ = configured()
-    system = with_provider_rows(system)
     schedule = configure_reminders(
         Member(system.member),
         system.tenant.pk,
@@ -526,7 +510,6 @@ def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
         recipients=["default@example.com"],
         now=SLOT,
     )
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     (delivery_id,) = enqueue_due(SLOT)
     assert NotificationDelivery.objects.get(pk=delivery_id).scheduled_for == SLOT
 

@@ -5,7 +5,6 @@ from django.core import mail
 from django.core.mail import EmailMessage
 
 from pyracast.accounts.authorization import Member
-from pyracast.connections.models import ProviderAccount
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -27,9 +26,7 @@ from tests.support.notifications import (
     configured,
     member_set,
     reminder_schedule_payload,
-    schedule_addresses,
 )
-from tests.support.provider_rows import saved_forecast, with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -48,7 +45,6 @@ def test_missing_morning_job_waits_only_to_fixed_deadline_then_sends_honest_unav
     delivered = process_notification(delivery_id, deadline)
     assert delivered
     delivery.refresh_from_db()
-    assert delivery.snapshot_id is None
     assert delivery.region_revision == system.region.revision
     assert isinstance(delivery.prepared_message, dict)
     assert delivery.forecast_kind == "unavailable"
@@ -59,22 +55,6 @@ def test_missing_morning_job_waits_only_to_fixed_deadline_then_sends_honest_unav
     )
     assert "Forecast data" not in mail.outbox[0].body
     assert not mail.outbox[0].attachments
-
-
-def test_credentials_rotated_or_auth_failed_preserves_approved_archived_email(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, _ = configured()
-    system = with_provider_rows(system)
-    facts = enroll_reminder(system, monkeypatch)
-    selected = issue(facts, TOMORROW, NOW, 50)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(
-        credential_revision=2, authentication_failed_revision=2
-    )
-    delivery_id = enqueue_due(SLOT)[0]
-    delivered = process_notification(delivery_id, SLOT)
-    assert delivered
-    assert NotificationDelivery.objects.get(pk=delivery_id).method_issue_id == selected.pk
 
 
 def test_shared_recipients_and_retries_keep_the_same_prepared_content(
@@ -176,26 +156,6 @@ def test_morning_waits_without_an_explicit_provider_schedule(
     assert delivered
 
 
-def test_notification_settings_remain_editable_after_provider_credentials_rotate() -> None:
-    system, _ = configured()
-    system = with_provider_rows(system)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(
-        credential_revision=2, authentication_failed_revision=2
-    )
-    schedule = configure_reminders(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        expected_member_set=member_set(system.tenant.pk),
-        language="en",
-        enabled=True,
-        recipients=["updated@example.com"],
-        now=NOW,
-    )
-    assert schedule.enabled
-    assert schedule_addresses(schedule) == ["updated@example.com"]
-
-
 def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -219,13 +179,10 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
     )
 
 
-def test_history_without_a_method_issue_omits_snapshot_times() -> None:
-    system, schedule = configured()
-    snapshot = saved_forecast(with_provider_rows(system))
+def test_history_without_a_method_issue_has_no_source_age() -> None:
+    _, schedule = configured()
     delivery_id = enqueue_due(SLOT)[0]
-    NotificationDelivery.objects.filter(pk=delivery_id).update(
-        status="sent", sent_at=SLOT, snapshot=snapshot
-    )
+    NotificationDelivery.objects.filter(pk=delivery_id).update(status="sent", sent_at=SLOT)
     payload = reminder_schedule_payload(schedule, SLOT + timedelta(days=7))["deliveries"]
     assert isinstance(payload, list)
     assert payload[0]["source_age_seconds"] is None

@@ -361,9 +361,7 @@ def test_warning_checks_the_person_and_deletion_evidence_at_send(
     elif change == "new_address":
         User.objects.filter(pk=admin.pk).update(email="new@example.com")
     elif change == "started":
-        Region.objects.filter(pk=region.pk).update(
-            purge_started_at=NOW, purge_plant_ids=[], purge_bindings=[]
-        )
+        Region.objects.filter(pk=region.pk).update(purge_started_at=NOW, purge_plant_ids=[])
         reason = "subject_unavailable"
     else:
         Region.objects.filter(pk=region.pk).update(purge_warning_sent_at=NOW - timedelta(minutes=1))

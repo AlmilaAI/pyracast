@@ -10,7 +10,6 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.models import Language, Membership
 from pyracast.db import choices_check, json_shape, lease_check
-from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
 from pyracast.regions.models import Region
 
@@ -242,7 +241,6 @@ class PreparedMessageFormat(models.TextChoices):
 class PreparedMessageKind(models.TextChoices):
     CURRENT = "current", "Current forecast"
     SAVED_COMPLETE = "saved_complete", "Saved complete forecast"
-    SAVED_PARTIAL = "saved_partial", "Saved partial forecast"
     UNAVAILABLE = "unavailable", "Unavailable"
 
 
@@ -321,7 +319,6 @@ class NotificationDelivery(models.Model):
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)
-    snapshot = models.ForeignKey(ForecastSnapshot, on_delete=models.PROTECT, null=True)
     method_issue = models.ForeignKey(MethodIssue, on_delete=models.PROTECT, null=True)
     today_issue = models.ForeignKey(
         MethodIssue, on_delete=models.PROTECT, null=True, related_name="+"
@@ -399,7 +396,6 @@ class NotificationDelivery(models.Model):
                         cutoff_at__isnull=False,
                         predecessor__isnull=False,
                         source_changed_at__isnull=False,
-                        snapshot__isnull=True,
                         scheduled_for__lte=models.F("cutoff_at"),
                         preparation_deadline__lte=models.F("cutoff_at"),
                     )
@@ -458,10 +454,6 @@ class NotificationDelivery(models.Model):
                 condition=(models.Q(today_update_status="") | models.Q(today_issue__isnull=False))
                 & (models.Q(tomorrow_update_status="") | models.Q(method_issue__isnull=False)),
                 name="%(class)s_update_status_requires_issue_chk",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(snapshot__isnull=True) | models.Q(method_issue__isnull=True),
-                name="%(class)s_one_forecast_source_chk",
             ),
             models.CheckConstraint(
                 condition=models.Q(

@@ -5,7 +5,6 @@ from django.core.mail import EmailMultiAlternatives
 from django.test import override_settings
 
 from pyracast.accounts.authorization import Member
-from pyracast.connections.models import ProviderAccount
 from pyracast.notifications import jobs
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
@@ -14,7 +13,6 @@ from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System, make_system
 from tests.support.notification_transmission import replying
 from tests.support.notifications import ABSENT_HEADERS, SLOT, member_set
-from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -131,16 +129,6 @@ def test_a_mail_without_figures_names_the_day_and_no_clock(
     assert message.subject == subject
     assert not message.attachments
     assert "09:00" not in message.body
-
-
-def test_the_subject_is_the_same_at_a_quota_of_one() -> None:
-    system = with_provider_rows(make_system(approved=True))
-    reminder = delivery("en", system)
-    assert ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1) == 1
-
-    message = sent(reminder)
-
-    assert message.subject == "Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace"
 
 
 @pytest.mark.parametrize("kind", ["forecast", "unavailable"])

@@ -15,7 +15,6 @@ from pyracast.forecast_method.contract import (
     MethodInput,
     MethodOutput,
 )
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.background_admission import BackgroundKind
@@ -230,9 +229,6 @@ def test_three_bands_skip_superseded_forward_and_order_tomorrow_before_today_bef
     assert st_d2.focus_date == day3
 
     # Dispatch order MUST be: tomorrow (Band 0) -> today (Band 0) -> D+2 (Band 1).
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
     broker = StubBroker()
     actors = register_actors(broker)
     fwd_actor = actors[FORECAST_UPDATE_FORWARD.actor]
@@ -365,9 +361,6 @@ def test_past_band_orders_direct_before_training_newest_first_and_rotates_on_400
     assert by_day_a[today - timedelta(days=2)].directly_covered is False
 
     # Drive actual background dispatch + claim/delivery (outside update window at 12:00 UTC).
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
     WeatherFeed.objects.all().delete()
     broker = StubBroker()
     actors = register_actors(broker)
@@ -417,9 +410,6 @@ def test_forward_lane_rotates_fairly_across_plants_in_same_band_and_focus_date(
     # Delete Plant B's ahead row so Plant A runs tomorrow first (advancing cursor to A),
     # then both A and B compete at Band 0 focus_date=today -> rotation MUST serve B before A!
     ForecastUpdateState.objects.filter(plant=rp_b.plant, call_scope="ahead").delete()
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
 
     broker = StubBroker()
     actors = register_actors(broker)
@@ -578,9 +568,6 @@ def test_real_claims_on_monotonic_clock_serve_all_three_bands_and_respect_admiss
     )
 
     # Clear unrelated live jobs and weather feeds so real admission evaluates our forecast updates.
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
     WeatherFeed.objects.all().delete()
 
     sweep_at = advance(edit_at + timedelta(minutes=1))

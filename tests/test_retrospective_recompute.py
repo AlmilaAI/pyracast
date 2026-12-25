@@ -20,7 +20,6 @@ from pyracast.background.deadlines import LEASE
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident
 from pyracast.local_time import local_day_bounds
@@ -99,7 +98,6 @@ EDIT = datetime(2026, 12, 14, 12, tzinfo=UTC)
 @pytest.fixture
 def site(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system, plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     count_stations(plant, system.admin, NOW)
     scenario = Morning(system, plant, facts, monkeypatch, now=NOW + STEP)
     monkeypatch.setattr(timezone, "now", lambda: scenario.now)
@@ -755,7 +753,6 @@ def test_only_the_active_tenant_with_the_outage_is_recalculated(site: Morning) -
             Region.objects.filter(pk=plant.region_id).update(status="suspended")
         if state == "trashed":
             trash_region(Operator(system.member), system.tenant.pk, plant.region_id)
-    CollectionJob.objects.update(status="succeeded")
     site.now = EDIT
     site.monkeypatch.setattr(timezone, "now", lambda: site.now)
     others = MethodIssue.objects.exclude(plant=site.plant)

@@ -21,7 +21,6 @@ from pyracast.accounts.models import (
 )
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import PRODUCTION_IMPORT
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.background_admission import ready_production_imports
 from pyracast.orchestration.delivery_health import (
@@ -31,6 +30,7 @@ from pyracast.orchestration.delivery_health import (
     listed,
 )
 from pyracast.orchestration.dispatcher import record_dispatch_phase
+from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants import production_import_runtime as import_runtime
 from pyracast.plants.models import Plant, ProductionImportJob

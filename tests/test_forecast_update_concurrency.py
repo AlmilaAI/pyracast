@@ -680,11 +680,6 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
     assert st2.lane == ForecastUpdateLane.FORWARD
 
     # Ensure no live work blocks the forward lane at delivery time.
-    from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
-
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
 
     real_forecast = issue_mod.forecast
     in_fit = threading.Event()

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from dramatiq import Actor
 
 from pyracast.background.failures import queue_full
-from pyracast.forecasts.models import RestoreHold
+from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach.queue import publish_due_outreach, send_outreach_mail
 
 logger = logging.getLogger(__name__)

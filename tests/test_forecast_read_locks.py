@@ -14,7 +14,6 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
-from pyracast.connections.models import ProviderAccount
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.history import plant_outlook
@@ -24,7 +23,6 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System, declared_start
-from tests.support.provider_rows import with_provider_rows
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -37,14 +35,13 @@ def plant_path(system: System, plant: Plant) -> str:
     return f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/"
 
 
-@pytest.mark.parametrize("model", [Region, Plant, ProviderAccount])
+@pytest.mark.parametrize("model", [Region, Plant])
 def test_forecast_reads_do_not_wait_for_row_locks_held_elsewhere(
     series_reads: SeriesReads, model: type[Model]
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     series_reads.issue(1)
-    account = with_provider_rows(system).account
-    pk = {Region: system.region.pk, Plant: plant.pk, ProviderAccount: account.pk}[model]
+    pk = {Region: system.region.pk, Plant: plant.pk}[model]
     client = Client()
     client.force_login(system.member)
     with row_locked_elsewhere(model, pk), short_lock_timeout():
@@ -105,9 +102,6 @@ WRITERS: dict[str, Callable[[System, Plant], object]] = {
     "suspension": lambda system, _: Region.objects.filter(pk=system.region.pk).update(
         status="suspended"
     ),
-    "account": lambda system, _: ProviderAccount.objects.filter(
-        sitebinding__region=system.region
-    ).update(enabled=False),
     "membership": lambda system, _: Membership.objects.filter(
         user=system.member, tenant=system.tenant
     ).delete(),

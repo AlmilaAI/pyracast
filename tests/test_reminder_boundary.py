@@ -13,7 +13,6 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.connections.models import ProviderAccount
 from pyracast.notifications.models import NotificationSettings, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.overview import plants_at_recipient_limit
@@ -23,7 +22,6 @@ from pyracast.regions.operations import submit_region
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, System, make_system
 from tests.support.notifications import SLOT, member_bound, member_set, schedule_addresses, store
-from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -250,18 +248,6 @@ def test_turning_reminders_on_needs_an_approved_plant() -> None:
     assert (allowed.status_code, allowed.json()["state"]) == (200, "sending")
 
 
-def test_an_enabled_schedule_remains_sending_when_its_provider_is_disabled() -> None:
-    system = approved()
-    system = with_provider_rows(system)
-    save(system)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
-
-    response = put(system, recipients=["ops@example.com", "plant@example.com"])
-
-    assert response.status_code == 200
-    assert (response.json()["enabled"], response.json()["state"]) == (True, "sending")
-
-
 def test_a_trashed_plant_is_not_found_before_its_input_is_checked() -> None:
     system = approved()
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -321,7 +307,7 @@ def test_the_members_screen_warns_before_a_new_member_pushes_a_plant_over_its_li
 
 
 def test_the_members_warning_counts_only_plants_a_new_member_would_pause() -> None:
-    system = with_provider_rows(approved())
+    system = approved()
     viewer_of(system)
     save(system, recipients=["ops@example.com"], include_workspace_members=True)
     members = f"/api/tenants/{system.tenant.pk}/members/"
@@ -329,12 +315,11 @@ def test_the_members_warning_counts_only_plants_a_new_member_would_pause() -> No
 
     already_over = client_for(system.member).get(members).json()
     NotificationSettings.objects.filter(pk=1).update(max_recipients=3)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
-    account_disabled = client_for(system.member).get(members).json()
+    at_limit = client_for(system.member).get(members).json()
 
     assert (
         already_over["plants_at_recipient_limit"],
-        account_disabled["plants_at_recipient_limit"],
+        at_limit["plants_at_recipient_limit"],
     ) == (0, 1)
 
 

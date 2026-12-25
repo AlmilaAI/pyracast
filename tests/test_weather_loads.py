@@ -256,7 +256,6 @@ def test_weather_plan_intersects_production_and_pins_the_quote(
     weather.reconcile()
     weather.reconcile()
     load = weather.feeds(plant).get()
-    assert plant.region.approved_binding_id is None
     assert (
         load.entry_first_day,
         load.opened_at.replace(second=0),

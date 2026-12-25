@@ -22,18 +22,7 @@ from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_
 from pyracast.accounts.event_mail import REVIEW_MAIL
 from pyracast.accounts.models import OutboundMail, OutboundMailKind, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
-from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.forecasts.models import (
-    CollectionJob,
-    CollectionJobStatus,
-    ForecastResult,
-    ForecastSnapshot,
-    HistoricalReferenceImport,
-    ReferenceCapacityNormalization,
-    RequestAttempt,
-)
-from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceDecision
 from pyracast.incidents.models import (
     IncidentRevision,
     OpenLossAnswer,
@@ -99,9 +88,6 @@ from pyracast.notifications.transmitting import try_lock_delivery_sender
 from pyracast.outreach.models import Comparison, Offer
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
-    ForecastIssuance,
     ForecastUpdateState,
     MethodIssue,
     MethodIssueRefusal,
@@ -126,7 +112,6 @@ from pyracast.plants.models import (
     ProductionImport,
     ProductionImportJob,
     ProductionObservation,
-    PublishedSeries,
     WithdrawalIssueImpact,
     wake_forecast_updates,
 )
@@ -143,7 +128,6 @@ from pyracast.regions.models import (
     AuditEvent,
     Region,
     RegionLocationChangeRequest,
-    RegionStatus,
     location_coordinate,
 )
 from pyracast.regions.models import (
@@ -227,17 +211,6 @@ def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Reg
                 active=False, deactivated_at=now
             )
             interrupted, source = _disable_plant_meter(plants[0], ActedBy.of(access))
-        # Without its earlier refusal, a job ended here is never taken for a planned skip.
-        CollectionJob.objects.filter(
-            binding__region=region,
-            status__in=(
-                CollectionJobStatus.PENDING,
-                CollectionJobStatus.RETRY,
-                CollectionJobStatus.RUNNING,
-            ),
-        ).update(
-            status=CollectionJobStatus.STALE, last_error="", lease_token=None, lease_expires_at=None
-        )
         cancel_region_imports(region_id, now)
         cancel_plant_notices(
             OutboundMail.objects.filter(audit_event__region=region, kind__in=REVIEW_MAIL.values()),
@@ -498,12 +471,9 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(StopDecision.objects.filter(plant=plant), budget)
     _delete(OutageCandidateEvidence.objects.filter(candidate__plant=plant), budget)
     _delete(OutageCandidate.objects.filter(plant=plant), budget)
-    _delete(OutageDetectionScan.objects.filter(plant=plant), budget)
-    _delete(OutageReferenceDecision.objects.filter(configuration__plant=plant), budget)
     _delete(OpenLossAnswer.objects.filter(revision__incident__plant=plant), budget)
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)
-    _delete(ForecastIssuance.objects.filter(plant=plant), budget)
     _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
     _delete(ForecastUpdateState.objects.filter(plant=plant), budget)
     _delete(MethodIssueRefusal.objects.filter(plant=plant), budget)
@@ -513,16 +483,8 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
     _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)
     _delete(RetrospectiveRequest.objects.filter(plant=plant), budget)
-    _delete(PublishedSeries.objects.filter(plant=plant), budget)
     _delete(PlantFactsValidity.objects.filter(plant=plant), budget)
     _delete(PlantMethodFacts.objects.filter(plant=plant), budget)
-    _detach(
-        CalibrationRun.objects.filter(plant=plant, comparison_activation__isnull=False),
-        budget,
-        comparison_activation=None,
-    )
-    _delete(CalibrationActivation.objects.filter(plant=plant), budget)
-    _delete(CalibrationRun.objects.filter(plant=plant), budget)
     _delete(OfficialScheduleJob.objects.filter(mapping__plant=plant), budget)
     _delete(PlantCapacityArray.objects.filter(row__capacity__plant=plant), budget)
     _delete(PlantCapacityStation.objects.filter(row__capacity__plant=plant), budget)
@@ -575,13 +537,6 @@ def _settle_transmissions(region: Region, budget: _Budget) -> None:
 def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
     """Delete children before parents, so every committed prefix of the purge is consistent."""
     _settle_transmissions(region, budget)
-    accounts = ProviderAccount.objects.filter(sitebinding__region=region).order_by("pk").distinct()
-    list(
-        ProviderAccount.objects.select_for_update()
-        .filter(pk__in=accounts.values("pk"))
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
     _delete_leaves_first(
         NotificationDelivery.objects.filter(schedule__region=region), "predecessor", budget
@@ -607,26 +562,6 @@ def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
     _delete(ReminderRecipient.objects.filter(schedule__region=region), budget)
     _delete(ReminderMemberRole.objects.filter(schedule__region=region), budget)
     _delete(ReminderSchedule.objects.filter(region=region), budget)
-    _detach(
-        RequestAttempt.objects.filter(Q(binding__region=region) | Q(job__binding__region=region)),
-        budget,
-        job=None,
-        binding=None,
-    )
-    _delete(ReferenceCapacityNormalization.objects.filter(target_binding__region=region), budget)
-    _delete(ForecastResult.objects.filter(snapshot__job__binding__region=region), budget)
-    _delete(ForecastSnapshot.objects.filter(job__binding__region=region), budget)
-    _delete(CollectionJob.objects.filter(binding__region=region), budget)
-    _delete(HistoricalReferenceImport.objects.filter(binding__region=region), budget)
-    _detach(
-        Region.objects.filter(pk=region.pk, approved_binding__isnull=False),
-        budget,
-        status=RegionStatus.PENDING,
-        approved_binding=None,
-        approved_revision=None,
-        approved_at=None,
-    )
-    _delete(SiteBinding.objects.filter(region=region), budget)
     _delete(AuditEvent.objects.filter(region=region), budget)
     _delete(RegionLocationChangeRequest.objects.filter(region=region), budget)
     _delete(Region.objects.filter(pk=region.pk), budget)
@@ -677,8 +612,7 @@ def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> 
         if region.purge_started_at is None:
             region.purge_started_at = moment
             region.purge_plant_ids = [plant.pk for plant in plants]
-            region.purge_bindings = _bindings(region)
-            region.save(update_fields=("purge_started_at", "purge_plant_ids", "purge_bindings"))
+            region.save(update_fields=("purge_started_at", "purge_plant_ids"))
         record = _purge_record(region)
         try:
             _purge_region(region, plants, budget)
@@ -688,21 +622,10 @@ def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> 
         return len(cast(list[int], region.purge_plant_ids))
 
 
-def _bindings(region: Region) -> list[str]:
-    """Names what the purge removes for the operator's runbook, never a name, place or key."""
-    return [
-        f"{provider}:{account}:{site}"
-        for provider, account, site in SiteBinding.objects.filter(region=region)
-        .order_by("pk")
-        .values_list("provider_account__provider", "provider_account_id", "site_id")
-    ]
-
-
 def _purge_record(region: Region) -> str:
     deleted_at = cast(datetime, region.deleted_at).isoformat()
     plant_ids = ",".join(str(plant_id) for plant_id in cast(list[int], region.purge_plant_ids))
-    bindings = ",".join(cast(list[str], region.purge_bindings))
     return (
         f"trash_purged kind=region region_id={region.pk} tenant_id={region.tenant_id} "
-        f"deleted_at={deleted_at} plant_ids=[{plant_ids}] bindings=[{bindings}]"
+        f"deleted_at={deleted_at} plant_ids=[{plant_ids}]"
     )
