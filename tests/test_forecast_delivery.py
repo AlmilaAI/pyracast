@@ -25,6 +25,8 @@ from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.scheduler import enqueue_due, regions_missing_regular_mail
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
+from pyracast.orchestration.models import RestoreHold
+from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import forecast_delivery
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
 from pyracast.outreach.models import Offer, OfferState, OutreachMail
@@ -650,6 +652,26 @@ def test_overview_and_our_mail_name_the_plants_a_restore_turned_on(plant: Mornin
     stop(plant, now + MINUTE)
     assert not any(line.turned_on for line in waiting_lines(now + MINUTE))
     assert note not in client.get(reverse("admin:index")).content.decode()
+
+
+def test_a_restore_names_no_plant_that_an_earlier_one_turned_on(plant: Morning) -> None:
+    first = at("10:00", TOMORROW)
+    stop(plant)
+    plant.at(first)
+    lifted = {"lifted_at": first, "lifted_by": plant.system.admin, "suppress_through": first}
+    hold_after_restore("first", first)
+    RestoreHold.objects.update(**lifted)
+
+    def named(moment: datetime) -> list[Plant]:
+        plant.at(moment)
+        return [found for line in waiting_lines(moment) for found in line.turned_on]
+
+    hold_after_restore("two days later", first + 2 * DAY)
+    assert named(first + 2 * DAY) == [plant.facts.plant]
+    RestoreHold.objects.filter(lifted_at=None).update(**lifted)
+
+    hold_after_restore("a month later", first + 30 * DAY)
+    assert named(first + 30 * DAY) == []
 
 
 def test_a_stop_pressed_while_a_restored_database_is_held_counts_at_once(plant: Morning) -> None:

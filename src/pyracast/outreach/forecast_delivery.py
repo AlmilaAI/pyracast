@@ -121,12 +121,16 @@ def stopped_plants_to_choose_from(offer: Offer) -> list[Region]:
     return list(stopped.select_related("tenant").order_by("pk"))
 
 
-def turned_on_by_a_restore() -> list[Plant]:
-    """Only a restore undoes a recorded stop without recording it."""
+def turned_on_by_a_restore(after: datetime) -> list[Plant]:
+    """By a restore after this moment. Only a restore undoes a recorded stop without recording
+    it, so a stop from before an earlier restore is that one's."""
     latest = AuditEvent.objects.filter(
         region=OuterRef("region"),
         action__in=(AuditAction.DELIVERY_ENDED, AuditAction.DELIVERY_RESUMED),
     ).order_by("-pk")
+    earlier = RestoreHold.objects.filter(restored_at__lte=after).order_by("-restored_at").first()
+    if earlier is not None:
+        latest = latest.filter(created_at__gt=earlier.restored_at)
     plants = (
         Plant.objects.active()
         .alias(latest=Subquery(latest.values("action")[:1]))

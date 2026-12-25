@@ -188,11 +188,8 @@ def _renewal_line(offer: Offer, offers: Sequence[Offer], today: date) -> Waiting
 
 
 def _restore_line(now: datetime) -> WaitingLine | None:
-    hold = (
-        RestoreHold.objects.filter(restored_at__gt=now - AFTER_RESTORE)
-        .order_by("-restored_at")
-        .first()
-    )
+    told_after = now - AFTER_RESTORE
+    hold = RestoreHold.objects.filter(restored_at__gt=told_after).order_by("-restored_at").first()
     if hold is None:
         return None
     named = _DUMPED_AT.search(hold.archive)
@@ -206,7 +203,8 @@ def _restore_line(now: datetime) -> WaitingLine | None:
         "what came since."
     ) % {"time": date_format(departure.local(dumped_at), "j F Y H:i")}
     since = istanbul_day(hold.restored_at)
-    return WaitingLine(Task.AFTER_RESTORE, since, text, turned_on=turned_on_by_a_restore())
+    turned_on = turned_on_by_a_restore(told_after)
+    return WaitingLine(Task.AFTER_RESTORE, since, text, turned_on=turned_on)
 
 
 def _holiday_line(today: date) -> WaitingLine | None:
