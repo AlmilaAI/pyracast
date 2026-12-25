@@ -5,6 +5,7 @@ from django.contrib.postgres.constraints import ExclusionConstraint
 from django.contrib.postgres.fields import DateRangeField, RangeBoundary, RangeOperators
 from django.db import models
 from django.db.models import Case, F, Q, When
+from django.db.models.functions import Coalesce
 
 from pyracast.accounts.models import Tenant
 from pyracast.db import choices_check, lease_check
@@ -294,6 +295,8 @@ class OfferState(models.TextChoices):
 # An offer that expired keeps its state; its date says that it binds no longer.
 UNSETTLED = (OfferState.OPEN, OfferState.TALKING)
 HOLDING = (*UNSETTLED, OfferState.ACCEPTED)
+# `Offer.last_day` for a query or a constraint.
+LAST_DAY = Coalesce("extended_until", "valid_until")
 
 
 class DaysInclusive(models.Func):
@@ -306,8 +309,8 @@ class DaysInclusive(models.Func):
 
 def _one_offer(name: str, *plant: str, condition: Q) -> ExclusionConstraint:
     """No two offers for one plant hold overlapping service periods on the same day: an open one
-    until its last valid day, an accepted one without end."""
-    held_until = Case(When(state=OfferState.ACCEPTED, then=None), default=F("valid_until"))
+    until its last day, an accepted one without end."""
+    held_until = Case(When(state=OfferState.ACCEPTED, then=None), default=LAST_DAY)
     return ExclusionConstraint(
         name=name,
         expressions=[
@@ -320,8 +323,8 @@ def _one_offer(name: str, *plant: str, condition: Q) -> ExclusionConstraint:
 
 
 class Offer(models.Model):
-    """A numbered offer to one firm for one plant. From the operator's press on only its state and
-    its acceptance change; a mail that did not leave gives the draft a new number."""
+    """A numbered offer to one firm for one plant. From the operator's press on only its state, its
+    last day and its acceptance change; a mail that did not leave gives the draft a new number."""
 
     year = models.PositiveSmallIntegerField()
     counter = models.PositiveIntegerField()
@@ -341,9 +344,13 @@ class Offer(models.Model):
     total_price = models.DecimalField(max_digits=10, decimal_places=2)
     starts_on = models.DateField()
     ends_on = models.DateField()
+    # What the paper says; `last_day` is the day that counts.
     valid_until = models.DateField()
+    extended_until = models.DateField(null=True)
     terms_version = models.CharField(max_length=10)
     issued_on = models.DateField(null=True)
+    # The offer whose place this one takes, as its paper says.
+    replaces = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, related_name="+")
     seller_name = models.CharField(max_length=80, blank=True, default="")
     seller_phone = models.CharField(max_length=30, blank=True, default="")
     seller_registration = models.CharField(max_length=30, blank=True, default="")
@@ -353,6 +360,8 @@ class Offer(models.Model):
     accepted_role = models.CharField(max_length=120, blank=True, default="")
     accepted_on = models.DateField(null=True)
     acceptance = models.CharField(max_length=500, blank=True, default="")
+    # The day we confirmed the acceptance to the firm by hand.
+    confirmed_on = models.DateField(null=True)
 
     class Meta:
         constraints = (
@@ -370,6 +379,11 @@ class Offer(models.Model):
                 name="%(class)s_dates_chk",
             ),
             models.CheckConstraint(
+                condition=Q(extended_until__isnull=True)
+                | Q(extended_until__gt=F("valid_until"), extended_until__lte=F("ends_on")),
+                name="%(class)s_extended_chk",
+            ),
+            models.CheckConstraint(
                 condition=Q(state=OfferState.DRAFT, issued_on__isnull=True)
                 | (
                     ~Q(state=OfferState.DRAFT)
@@ -382,13 +396,18 @@ class Offer(models.Model):
             models.CheckConstraint(
                 condition=(
                     Q(state=OfferState.ACCEPTED, accepted_on__isnull=False)
-                    & Q(accepted_on__gte=F("issued_on"), accepted_on__lte=F("valid_until"))
+                    & Q(accepted_on__gte=F("issued_on"), accepted_on__lte=LAST_DAY)
                     & ~Q(accepted_by="")
                     & ~Q(accepted_role="")
                     & ~Q(acceptance="")
                 )
                 | (~Q(state=OfferState.ACCEPTED) & Q(accepted_on__isnull=True, acceptance="")),
                 name="%(class)s_accepted_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(confirmed_on__isnull=True)
+                | Q(state=OfferState.ACCEPTED, confirmed_on__gte=F("accepted_on")),
+                name="%(class)s_confirmed_chk",
             ),
             _one_offer("%(class)s_plant_excl", "plant", condition=Q(plant__isnull=False)),
             _one_offer(
@@ -406,11 +425,15 @@ class Offer(models.Model):
     def number(self) -> str:
         return f"{self.year}-{self.counter}"
 
+    @property
+    def last_day(self) -> date:
+        return self.extended_until or self.valid_until
+
     def binds(self, today: date) -> bool:
         """The firm may still accept it, or has."""
         if self.state == OfferState.ACCEPTED:
             return self.ends_on >= today
-        return self.state in UNSETTLED and self.valid_until >= today
+        return self.state in UNSETTLED and self.last_day >= today
 
 
 class OfferCounter(models.Model):
