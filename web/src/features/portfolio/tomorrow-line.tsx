@@ -41,17 +41,15 @@ function MadeAt({
     const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const { time, updating } = comingVersion(forecast, retrying);
-    const when =
-        time.kind === "none"
-            ? null
-            : format.updateTime(time.at, forecast.timezone);
-    const failed =
-        time.kind === "warning" &&
-        page(time.retrying ? "updateRetrying" : "updateFailed", {
-            when: when ?? "",
-        });
+    const madeAt = () => {
+        if (time.kind === "none") return null;
+        const when = format.updateTime(time.at, forecast.timezone);
+        return time.kind === "warning"
+            ? page(time.retrying ? "updateRetrying" : "updateFailed", { when })
+            : when;
+    };
     return [
-        failed || when,
+        madeAt(),
         updating && page("updating"),
         forecast.freshness === "stale" && freshness("stale"),
     ]

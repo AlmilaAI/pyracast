@@ -405,6 +405,41 @@ test("an old, a failed and an incomplete forecast say so in the words of the For
     ]);
 });
 
+test("a change on a plant's page has the figures of the other plants read again", async ({
+    page,
+}) => {
+    const replies = new Map<number, Reply>([
+        [11, forecast([1])],
+        [12, forecast([2])],
+    ]);
+    const { listed, reads } = await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        replies,
+    );
+    await page.route("**/api/tenants/1/regions/11/", (route) => {
+        listed.sites = listed.sites.filter(({ id }) => id !== 11);
+        replies.set(12, forecast([4]));
+        return route.fulfill({ status: 204 });
+    });
+    await page.goto("/app/w/1/");
+    await expect(line(page, "West")).toHaveText("Tomorrow 2.00 MWh · 09:15");
+    await page.locator(".plant-row", { hasText: "East" }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page
+        .getByRole("button", { name: "Delete plant", exact: true })
+        .click();
+    await page
+        .getByRole("region", { name: "Delete East?" })
+        .getByRole("button", { name: "Delete" })
+        .click();
+    await expect(line(page, "West")).toHaveText("Tomorrow 4.00 MWh · 09:15");
+    expect(reads.filter((id) => id === 12)).toHaveLength(2);
+});
+
 test("without any forecast there is no file to offer", async ({ page }) => {
     await serve(
         page,
