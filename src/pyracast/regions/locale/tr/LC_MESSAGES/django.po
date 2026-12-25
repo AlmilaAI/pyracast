@@ -3572,6 +3572,15 @@ msgstr "Gidince teklif %(day)s gününe kadar sizi bağlar."
 msgid "One bounded recheck has been scheduled for this incident."
 msgstr "Bu sorun için tek bir sınırlı yeniden kontrol planlandı."
 
+msgid ""
+"One of the additional weather sources has brought nothing for three days. "
+"Forecasts go on without it, a little less exact. Settings names the last run"
+" of each; look for centre_run_not_read in the worker's log on the server."
+msgstr ""
+"Ek hava durumu kaynaklarından biri üç gündür veri getirmedi. Tahminler "
+"onsuz, biraz daha az isabetli sürüyor. Her kaynağın son verisi Ayarlar'da; "
+"sunucuda worker kayıtlarında centre_run_not_read satırına bakın."
+
 msgid "One or more shared meter feeds have an unresolved provider failure."
 msgstr ""
 "Bir veya daha fazla paylaşılan sayaç akışında çözülmemiş sağlayıcı hatası "
@@ -4718,6 +4727,9 @@ msgstr "Göndereni incele"
 
 msgid "Review weather collection"
 msgstr "Hava verisi toplamayı incele"
+
+msgid "Review weather sources"
+msgstr "Hava durumu kaynaklarını incele"
 
 msgid "Reviewed"
 msgstr "İncelendi"
@@ -6685,6 +6697,9 @@ msgstr ""
 
 msgid "Weather runs"
 msgstr "Hava modeli çıktıları"
+
+msgid "Weather source silent"
+msgstr "Hava durumu kaynağı sustu"
 
 msgid "Weather sources"
 msgstr "Hava durumu kaynakları"

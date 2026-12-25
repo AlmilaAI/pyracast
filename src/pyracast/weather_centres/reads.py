@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+import numpy as np
 from django.db import DatabaseError
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 
 from pyracast.db import limited_transaction
 from pyracast.openmeteo.client import OpenMeteoError
@@ -14,9 +15,13 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
 from .models import CentreRun
-from .runs import Source
+from .runs import Source, last_day_looked_for
 from .values import Values, unpacked
 
+# The forecast can do without any one of them, so nothing else says that one fell silent. A source
+# that is no longer asked for has to leave the list.
+_LIGHT = (Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT)
+_SILENT_AFTER = timedelta(days=3)
 # A forecast waits for the stored run no longer than this; the other roads come next.
 _QUERY_LIMIT = timedelta(seconds=2)
 
@@ -30,6 +35,18 @@ def runs_by_day(
         source=source, day__range=(first, last), gap="", published_at__lte=known_at
     )
     return {run.day: run for run in held.defer("content").order_by("starts_at")}
+
+
+def newest_light_runs() -> QuerySet[CentreRun]:
+    """The last run kept of each source of light; none of a source that never brought one."""
+    kept = CentreRun.objects.filter(gap="")
+    later = kept.filter(source=OuterRef("source"), starts_at__gt=OuterRef("starts_at"))
+    return kept.filter(~Exists(later), source__in=_LIGHT)
+
+
+def silent_condition(now: datetime) -> Q:
+    """Of a source's last run: none is kept for the last three days."""
+    return Q(day__lte=last_day_looked_for(now) - _SILENT_AFTER)
 
 
 @dataclass(frozen=True)
@@ -82,14 +99,24 @@ def light_at(run: CentreRun, latitude: float, longitude: float, *, ring: int = 0
     return light
 
 
-def clouds_at(run: CentreRun, latitude: float, longitude: float) -> Values | None:
-    """Percent by layer and instant; none for a point that came after the reading."""
+def same_at_every_shared_point(one: CentreRun, other: CentreRun) -> bool:
+    """Of two runs that are kept by weather point; no if they share none."""
+    said, held = (
+        dict(zip(map(tuple, run.layout["points"]), _values(run), strict=True))
+        for run in (one, other)
+    )
+    shared = said.keys() & held.keys()
+    return bool(shared) and all(np.array_equal(said[point], held[point]) for point in shared)
+
+
+def values_at_point(run: CentreRun, latitude: float, longitude: float) -> Values | None:
+    """Of a run that is kept by weather point; none for one that came after the reading."""
     try:
         place = run.layout["points"].index([latitude, longitude])
     except ValueError:
         return None
-    clouds: Values = _values(run)[place]
-    return clouds
+    values: Values = _values(run)[place]
+    return values
 
 
 def icon_answer(model: Model, point: Point, run: datetime, hours: int) -> dict[str, object]:

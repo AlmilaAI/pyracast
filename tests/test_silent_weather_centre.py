@@ -1,0 +1,94 @@
+"""A source of light that the forecast can do without falls silent in no figure, so it alarms."""
+
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from django.utils import timezone
+
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.runs import (
+    Run,
+    Source,
+    cloud_run,
+    ensemble_run,
+    evening_run,
+    morning_run,
+    weathernext_runs,
+)
+from tests.support.api import verified_admin
+from tests.support.centre_weather import keep
+from tests.support.shared_correction import SITE
+
+pytestmark = pytest.mark.django_db
+
+DAY = timedelta(days=1)
+TOMORROW = date(2026, 12, 25)
+BEFORE_THE_LAST_LOOK = datetime(2026, 12, 24, 5, 49, tzinfo=UTC)
+AFTER_THE_LAST_LOOK = datetime(2026, 12, 24, 5, 50, tzinfo=UTC)
+KEY = "weather_centre_silent"
+
+
+def _run(source: Source, day: date) -> Run:
+    return {
+        Source.ENSEMBLE: ensemble_run(day),
+        Source.MET_OFFICE: morning_run(day),
+        Source.CLOUD_LAYERS: cloud_run(day),
+        Source.WEATHERNEXT: weathernext_runs(day)[0],
+    }[source]
+
+
+def _gap(run: Run) -> None:
+    """The run was looked for, and no road brought it."""
+    CentreRun.objects.create(
+        source=run.source,
+        starts_at=run.starts_at,
+        day=run.day,
+        road="",
+        gap="missing",
+        layout={},
+        read_at=run.starts_at + DAY,
+    )
+
+
+@pytest.mark.parametrize("source", [Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT])
+def test_a_source_of_light_rings_after_three_days_without_a_run(source: Source) -> None:
+    others = {Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT} - {source}
+    keep(SITE, *(_run(other, TOMORROW) for other in others))
+    keep(SITE, _run(source, TOMORROW - 4 * DAY), _run(source, TOMORROW - 3 * DAY))
+
+    assert KEY not in delivery_health(BEFORE_THE_LAST_LOOK).alarms
+    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+
+    keep(SITE, _run(source, TOMORROW - 2 * DAY))
+    assert KEY not in delivery_health(AFTER_THE_LAST_LOOK).alarms
+
+
+def test_only_a_kept_run_ends_the_silence() -> None:
+    keep(SITE, evening_run(TOMORROW - 5 * DAY), ensemble_run(TOMORROW - 5 * DAY))
+    _gap(morning_run(TOMORROW))
+    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 2
+
+    keep(SITE, evening_run(TOMORROW))
+    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+
+
+def test_a_source_that_never_brought_a_run_and_the_clouds_ring_nothing() -> None:
+    _gap(weathernext_runs(TOMORROW - 9 * DAY)[0])
+    keep(SITE, cloud_run(TOMORROW - 9 * DAY))
+
+    assert KEY not in delivery_health(AFTER_THE_LAST_LOOK).alarms
+
+
+def test_the_console_leads_from_a_silent_source_to_the_last_run_of_each(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keep(SITE, ensemble_run(TOMORROW - 3 * DAY))
+    monkeypatch.setattr(timezone, "now", lambda: AFTER_THE_LAST_LOOK)
+    console, _ = verified_admin()
+
+    checks = {c.key: c for c in console.get("/admin/").context["health_summary"].checks}
+    page, anchor = checks[KEY].action_url.split("#")
+
+    assert (checks[KEY].count, checks[KEY].category) == (1, "action")
+    assert f'id="{anchor}"' in console.get(page).content.decode()
