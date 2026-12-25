@@ -6,12 +6,14 @@ from django.db import models
 
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.forecast_update_impact import ChangeAhead
+from pyracast.method_forecasts.issued_days import day_without_figures
 from pyracast.notifications.delivery_ends import last_told_of_today
 from pyracast.notifications.models import ForecastUpdates, ReminderSchedule, ReminderState
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.overview import assess, region_files_plan
 from pyracast.notifications.recipients import workspace
 from pyracast.notifications.regular_plan import next_slot
+from pyracast.notifications.reminder_slot import holds_first_email
 from pyracast.notifications.send_window import (
     last_safe_dispatch_at,
     takes_changes,
@@ -61,6 +63,8 @@ def change_follow_up(
     zone = ZoneInfo(plant.region.timezone)
     slot = next_slot(schedule, now).astimezone(zone)
     if now < slot and slot.date() == now.astimezone(zone).date():
+        if _waits_for_the_first_forecast(plant, now):
+            return nothing
         return ChangeFollowUp(NextEmail.REGULAR, slot.time(), files_plan)
     if zone != MARKET_ZONE or change.figures_until is None:
         return nothing
@@ -76,6 +80,11 @@ def _is_sending(schedule: ReminderSchedule, now: datetime) -> bool:
     members = workspace(schedule.region.tenant_id)
     (assessment,) = assess([schedule], members, recipient_limit(), now)
     return assessment.state == ReminderState.SENDING
+
+
+def _waits_for_the_first_forecast(plant: Plant, now: datetime) -> bool:
+    tomorrow = now.astimezone(ZoneInfo(plant.region.timezone)).date() + DAY
+    return holds_first_email(day_without_figures(plant.pk, tomorrow, now), plant.pk, now)
 
 
 def _last_update_time(
