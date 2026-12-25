@@ -47,6 +47,15 @@ const pages = [
     },
 ] as const;
 
+test("a public page asks the server for no session", async ({ page }) => {
+    const requests: string[] = [];
+    page.on("request", (request) =>
+        requests.push(new URL(request.url()).pathname),
+    );
+    await page.goto("/");
+    expect(requests.filter((path) => path.startsWith("/api/"))).toEqual([]);
+});
+
 for (const entry of pages) {
     test(`public ${entry.path} is readable without JavaScript and has localized search metadata`, async ({
         browser,

@@ -17,9 +17,8 @@ import { reloadAfter, reloadPage } from "@/lib/on-demand";
 import { routes } from "@/lib/routes";
 import { browserErrors } from "@/i18n/browser";
 import {
-    clearDraftsWith,
-    clearInvitationWith,
     confirmIdleSession,
+    firstSession,
     forgetSupportDataWith,
     isCurrent,
     isHandoffFailure,
@@ -42,9 +41,7 @@ import {
 import { Brand } from "@/ui/brand";
 import { useErrorMessage } from "@/ui/form";
 import { LiveRegion } from "@/ui/live-region";
-import { clearWorkspaceInvitation } from "@/features/workspace/workspace-invitation";
 import { discardAbandonedPlantArrival } from "@/features/portfolio/power-unit-memory";
-import { clearAllPlantDrafts } from "@/features/portfolio/registration-draft-clear";
 import { openProviderLanding } from "@/features/auth/provider-return";
 import { useLanguageHandoff } from "./language-handoff";
 import { ReleaseNotice } from "./release-notice";
@@ -55,8 +52,6 @@ if (typeof window !== "undefined") {
     captureInstallPrompt();
     startSavedCopy();
 }
-clearInvitationWith(clearWorkspaceInvitation);
-clearDraftsWith(clearAllPlantDrafts);
 
 export function AppRoot({ children }: { children: ReactNode }) {
     const pathname = usePathname();
@@ -240,7 +235,7 @@ function useSessionBootstrap() {
     }, []);
     useEffect(() => {
         let active = true;
-        loadSession().catch((error: unknown) => {
+        firstSession().catch((error: unknown) => {
             if (active) fail(error);
         });
         return () => {

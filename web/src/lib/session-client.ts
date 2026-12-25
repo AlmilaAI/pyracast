@@ -69,11 +69,12 @@ const signOutRecordLimitMs = 10_000;
 export type SavedStore = typeof import("./saved/store");
 type Handoff = "handed" | "superseded" | "unhanded";
 
-let state: SessionState = {
+const unread: SessionState = {
     ended: false,
     changed: false,
     signOut: { status: "idle" },
 };
+let state = unread;
 let confirmation: Confirmation = { sentAt: 0, covered: false };
 let documentOwner: string | null | undefined;
 // What a session read's answer may have missed: this tab's session changes, another tab's
@@ -116,8 +117,9 @@ function notify() {
     for (const listener of listeners) listener();
 }
 
+// A read answered before hydration waits for it: the hydrating render shows what the server sent.
 export function useSessionState() {
-    return useSyncExternalStore(subscribeSession, sessionState, sessionState);
+    return useSyncExternalStore(subscribeSession, sessionState, () => unread);
 }
 
 // Every way a visit ends for the document, Leave included, passes here, whether or not its screens
@@ -826,6 +828,22 @@ export function loadSession(): Promise<Session> {
     )
         return flight.promise;
     return startRead().promise;
+}
+
+let opening: Promise<Session> | undefined;
+
+// The document's first read, sent before its first render. A browser that last held a signed-in
+// session needs the store's code for the hand-over, so that travels beside the read.
+export function openSession() {
+    if (SAVED_FIGURES && observedTag()) void storeCode();
+    opening = loadSession();
+    opening.catch(() => {});
+}
+
+export function firstSession(): Promise<Session> {
+    const read = opening ?? loadSession();
+    opening = undefined;
+    return read;
 }
 
 function setSignOut(signOut: SignOutState) {
