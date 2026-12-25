@@ -648,7 +648,7 @@ def test_undoing_one_quarter_judges_its_planned_hour_by_the_other_quarters(
     ]
 
     alone, beside = (
-        RevertPreviewIndex(1, rows, (), outages).overlapping_after_revert(2, start, start + quarter)
+        RevertPreviewIndex(rows, (), outages).overlapping_after_revert(2, start, start + quarter)
         for rows in (entered[:2], entered)
     )
 
