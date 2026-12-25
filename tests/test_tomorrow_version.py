@@ -37,6 +37,7 @@ from pyracast.weather_centres.runs import (
     ensemble_run,
     evening_run,
     morning_run,
+    weathernext_runs,
 )
 from tests.support.centre_weather import keep
 from tests.support.clouded_morning import CENTRE_DAYS, SITE, clouded_plant, updated
@@ -348,6 +349,28 @@ def test_two_workers_issue_tomorrow_once(plant: Plant, monkeypatch: pytest.Monke
     assert MethodCheck.objects.filter(job=job).count() == 1
     job.refresh_from_db()
     assert job.status != SlotStatus.RUNNING
+
+
+def test_runs_of_weathernext_change_no_forecast_and_no_record(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    with monkeypatch.context() as before:
+        before.setattr(issue, "TOMORROW_VERSION", SHARED)
+        run_morning_schedule(plant, monkeypatch)
+    row = _tomorrow(plant)
+    call = recorded_call(row)
+
+    def forecast() -> tuple[object, object]:
+        prepared = prepare_recorded_issue(row)
+        produced = run_arm(NEW, prepared, call.site)
+        assert produced.error is None
+        return produced.days[TOMORROW], prepared.centre(TOMORROW).pins
+
+    without = forecast()
+    keep(SITE, *weathernext_runs(TOMORROW), *weathernext_runs(TODAY))
+
+    assert forecast() == without
 
 
 def test_the_clouds_of_a_plant_are_read_at_its_weather_point() -> None:

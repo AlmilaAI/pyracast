@@ -2136,6 +2136,9 @@ msgstr "Üretim türü"
 msgid "Goes to one person; choose one in step 1"
 msgstr "Tek kişiye gider; 1. adımda bir kişi seçin"
 
+msgid "Google WeatherNext 3 mean"
+msgstr "Google WeatherNext 3 ortalaması"
+
 msgid ""
 "Google accepts no more emails from this mailbox today. Choose the next "
 "workday."
