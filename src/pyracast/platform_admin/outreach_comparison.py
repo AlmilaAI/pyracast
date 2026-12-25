@@ -9,6 +9,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone, translation
+from django.utils.formats import number_format
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -25,7 +26,7 @@ from pyracast.outreach.evidence import next_to_close
 from pyracast.outreach.figures import Origin, Period, Verdict
 from pyracast.outreach.models import TRANSMITTED, Comparison, OutreachKind, OutreachMail
 from pyracast.outreach.people import chosen, firm_of, greeting_of_all
-from pyracast.outreach.statement import month_name, span_name
+from pyracast.outreach.statement import month_name, shown_errors, span_name
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.platform_admin.forms import form_data, submitted
 from pyracast.platform_admin.outreach import (
@@ -36,10 +37,11 @@ from pyracast.platform_admin.outreach import (
     _first_step,
     _picked_people,
     _platform,
-    _same_people,
+    _same_choice,
     _written_to,
     kind_choices,
     leave_out,
+    plant_field,
 )
 from pyracast.platform_admin.outreach_comparison_forms import (
     CLOSING_SENTENCES,
@@ -72,11 +74,18 @@ class PeriodRow:
         return "" if self.sendable else _("Not suitable")
 
     @property
+    def mean_errors(self) -> str:
+        if not self.sendable:
+            return ""
+        plan, ours = map(number_format, shown_errors(self.period))
+        return _("KGÜP %(plan)s, we %(ours)s MWh") % {"plan": plan, "ours": ours}
+
+    @property
     def reason(self) -> str:
         return reason_text(self.period)
 
 
-def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow]:
+def period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow]:
     if compared is None:
         return []
     labels = (_("Last month"), _("Last 3 months"), _("Longest period"))
@@ -98,9 +107,13 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
     firm = everyone[0].firm
     plants = list(comparable_plants(firm))
     asked = request.GET.get("plant", "")
-    plant = next((plant for plant in plants if str(plant.pk) == asked), None)
-    if not plants or (asked and plant is None):
+    wanted = asked or request.GET.get(plant_field(firm), "")
+    plant = next((plant for plant in plants if str(plant.pk) == wanted), None)
+    if asked and plant is None:
         raise Http404
+    text_page = f"{reverse('admin:workspace_email_text')}?{_same_choice(request)}"
+    if not plants:
+        return redirect(text_page)
     if len(plants) == 1:
         plant = plants[0]
     now, to_a_user, compared = timezone.now(), uses_us(firm), None
@@ -111,7 +124,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             messages.error(request, " ".join(refusal.messages))
     addressees, outside = compared.readers(everyone) if compared else (everyone, [])
     left += outside
-    rows = _period_rows(compared, to_a_user=to_a_user)
+    rows = period_rows(compared, to_a_user=to_a_user)
     seen = compared.seen(compared.figures.offered) if compared else ""
     sendable = [index for index, row in enumerate(rows) if row.sendable and addressees]
     form = ComparisonForm(
@@ -155,7 +168,6 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
     if response := submitted(request, form, write):
         return response
     next_month, closes_on = next_to_close(departure.local(now).date())
-    text_page = f"{reverse('admin:workspace_email_text')}?{_same_people(request)}"
     return site.workspace_response(
         request,
         SECTION,
