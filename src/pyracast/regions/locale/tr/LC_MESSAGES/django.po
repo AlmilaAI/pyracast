@@ -572,6 +572,9 @@ msgstr "Tutar"
 msgid "An answer to this offer is recorded; no reminder is sent."
 msgstr "Bu teklifin yanıtı kaydedildi; hatırlatma gönderilmez."
 
+msgid "An early end does not need that."
+msgstr "Erken bitiş için gerekmez."
+
 msgid "An empty page"
 msgstr "Boş sayfa"
 
@@ -581,13 +584,6 @@ msgid ""
 msgstr ""
 "Etkin EPİAŞ üretim bağlantısı, eşleşen resmî program için otomatik olarak "
 "kontrol edilir."
-
-msgid ""
-"An invoice stands for this offer. Any answer but an early end needs it "
-"cancelled first."
-msgstr ""
-"Bu teklifin faturası var. Erken bitiş dışındaki yanıtlar için önce faturayı "
-"iptal edin."
 
 msgid "An invoice stands for this offer. Cancel the invoice first."
 msgstr ""

@@ -37,7 +37,7 @@
   {% if invoice %}{% include "admin/workspace/email_invoice.html" %}{% endif %}
   <form method="post" class="panel form" action="{% url 'admin:workspace_email_offer_answer' row.mail.pk %}">{% csrf_token %}{{ form.revision }}
     {% if answered %}<details class="disclosure"{% if form.errors %} open{% endif %}><summary>{% translate "Change the answer" %}</summary>{% endif %}
-    {% if invoice.invoice %}<p class="callout callout--warn">{% translate "An invoice stands for this offer. Any answer but an early end needs it cancelled first." %}</p>{% endif %}
+    {% if invoice.invoice %}<p class="callout callout--warn">{% translate "An invoice stands for this offer. Cancel the invoice first." %} {% translate "An early end does not need that." %}</p>{% endif %}
     {% include "admin/workspace/field.html" with field=form.answer %}
     <div class="offer-open-until">{% include "admin/workspace/field.html" with field=form.open_until %}</div>
     <fieldset class="group offer-early-end"><legend>{% translate "Early end" %}</legend>
