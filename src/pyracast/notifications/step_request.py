@@ -8,27 +8,34 @@ from functools import partial
 from itertools import groupby
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
-from pyracast.accounts.event_mail import (
-    EVENT_MAIL_LIFETIME,
-    reachable_administrators,
-    recipient_language,
-)
+from pyracast.accounts.event_mail import recipient_language
 from pyracast.accounts.mail_intents import enqueue_mail
-from pyracast.accounts.models import OutboundMailKind, Tenant
+from pyracast.accounts.models import (
+    OPEN_MAIL,
+    OutboundMail,
+    OutboundMailKind,
+    OutboundMailStatus,
+    Tenant,
+)
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.notifications.event_messages import awaited_step
-from pyracast.notifications.first_email import without_an_email_yet
+from pyracast.notifications.first_email import (
+    administrators_to_ask,
+    count_step_mail,
+    mailing_their_firm,
+    step_mail_context,
+    without_an_email_yet,
+)
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.regular_plan import sending_since
 from pyracast.notifications.scheduler import restored_cutoff
 from pyracast.outreach import departure
-from pyracast.outreach.people import own_address, regions_mailing_their_firm
-from pyracast.regions.models import Region, active_region, approved_at_current_revision
+from pyracast.regions.models import active_region, approved_at_current_revision
 
 LAST_ASKED = time(12)
-ASKED_AGAIN_AFTER = timedelta(days=7)
+BEFORE_THE_LAST = timedelta(days=7)
 
 logger = logging.getLogger(__name__)
 _deferrals = Deferrals(BACK_OFF)
@@ -41,24 +48,20 @@ def ask_for_first_steps(now: datetime) -> None:
         or not departure.MORNING_END <= clock.time() < LAST_ASKED
     ):
         return
-    cutoff = restored_cutoff()
-    if cutoff is not None and departure.same_day(cutoff, now):
-        # The database that served before the restore may already have asked.
+    due = [schedule.pk for schedule in _never_mailed(now) if _is_due(schedule, clock.date())]
+    if not due:
         return
-    today = clock.date()
-    due = [schedule for schedule in _never_mailed() if _is_due(schedule, today)]
-    reached = regions_mailing_their_firm([schedule.region_id for schedule in due]) if due else set()
     workspaces = [
         (tenant_id, [schedule.pk for schedule in schedules])
         for tenant_id, schedules in groupby(
-            (schedule for schedule in due if schedule.region_id in reached),
+            mailing_their_firm(ReminderSchedule.objects.filter(pk__in=due)),
             key=lambda schedule: schedule.region.tenant_id,
         )
     ]
     deferred = _deferrals.active(now)
     isolate(
         [workspace for workspace in workspaces if workspace[0] not in deferred],
-        partial(_ask, now=now, today=today),
+        partial(_ask, now=now, today=clock.date()),
         logger=logger,
         event="first_step_request_failed",
         name=lambda workspace: f"workspace:{workspace[0]}",
@@ -66,74 +69,95 @@ def ask_for_first_steps(now: datetime) -> None:
     )
 
 
-def _never_mailed() -> QuerySet[ReminderSchedule]:
+def _never_mailed(now: datetime) -> QuerySet[ReminderSchedule]:
+    """Not before the working day after the approval mail, however late that one left."""
+    approval_mail = OutboundMail.objects.filter(
+        Q(status__in=OPEN_MAIL) | Q(finished_at__gte=departure.day_start(now)),
+        kind=OutboundMailKind.PLANT_APPROVED,
+        audit_event__region=OuterRef("region_id"),
+    )
     return (
         without_an_email_yet()
         .filter(
+            ~Exists(approval_mail),
             active_region("region__"),
             approved_at_current_revision("region__"),
             enabled=True,
-            region__tenant__is_internal=False,
             step_asked_again_on__isnull=True,
         )
         .select_related("region")
-        .order_by("region__tenant_id", "pk")
+        .order_by("pk")
     )
+
+
+def _due_on(schedule: ReminderSchedule) -> date | None:
+    """The working day after the approval or after the email was switched on, then a week later."""
+    if schedule.step_asked_on is not None:
+        return departure.workday_after(schedule.step_asked_on + BEFORE_THE_LAST - timedelta(days=1))
+    since = sending_since(schedule)
+    return departure.workday_after(departure.local(since).date()) if since else None
 
 
 def _is_due(schedule: ReminderSchedule, today: date) -> bool:
-    """From the morning after the approval mail, or after the email was switched on."""
-    since = sending_since(schedule)
-    if since is None or departure.local(since).date() >= today:
-        return False
-    if schedule.step_asked_on is None:
-        return True
-    return (
-        schedule.step_asked_again_on is None and schedule.step_asked_on + ASKED_AGAIN_AFTER <= today
-    )
+    day = _due_on(schedule)
+    return day is not None and day <= today
+
+
+def _last_morning_before_a_restore() -> date | None:
+    """Until then an older database served, whose mails this one may not know."""
+    cutoff = restored_cutoff()
+    if cutoff is None:
+        return None
+    opened = departure.MORNING_END
+    return departure.local(cutoff - timedelta(hours=opened.hour, minutes=opened.minute)).date()
+
+
+def _mail_stands(tenant_id: int, now: datetime) -> bool:
+    """On its way, or failed this morning: a failed one is written anew the next working day."""
+    return OutboundMail.objects.filter(
+        Q(status__in=OPEN_MAIL)
+        | Q(status=OutboundMailStatus.FAILED, created_at__gte=departure.day_start(now)),
+        kind=OutboundMailKind.FIRST_EMAIL_STEP,
+        context__subject_id=str(tenant_id),
+    ).exists()
 
 
 def _ask(workspace: tuple[int, Sequence[int]], *, now: datetime, today: date) -> None:
     tenant_id, schedule_ids = workspace
     waiting = [
         schedule.pk
-        for schedule in _never_mailed().filter(pk__in=schedule_ids)
+        for schedule in _never_mailed(now).filter(pk__in=schedule_ids)
         if awaited_step(schedule, now)
     ]
     if not waiting:
         return
     with transaction.atomic():
         Tenant.objects.select_for_update().get(pk=tenant_id)
-        administrators = [
-            member.user
-            for member in reachable_administrators(tenant_id)
-            if not own_address(member.user.email)
-        ]
-        if not administrators:
+        administrators = administrators_to_ask(tenant_id)
+        if not administrators or _mail_stands(tenant_id, now):
             return
-        list(
-            Region.objects.select_for_update()
-            .filter(reminderschedule__in=waiting)
-            .order_by("pk")
-            .values_list("pk")
-        )
-        asked = [
+        due = [
             schedule
-            for schedule in _never_mailed().filter(pk__in=waiting)
+            for schedule in _never_mailed(now)
+            .filter(pk__in=waiting)
+            .select_for_update(of=("self",))
             if _is_due(schedule, today)
         ]
+        restored = _last_morning_before_a_restore()
+        asked = []
+        for schedule in due:
+            if restored and _is_due(schedule, restored):
+                count_step_mail(schedule, restored)
+            else:
+                asked.append(schedule)
         if not asked:
             return
-        for schedule in asked:
-            field = "step_asked_on" if schedule.step_asked_on is None else "step_asked_again_on"
-            setattr(schedule, field, today)
-            schedule.save(update_fields=[field])
         for user in administrators:
             enqueue_mail(
                 OutboundMailKind.FIRST_EMAIL_STEP,
                 user.email,
                 language=recipient_language(user),
-                context={"subject_id": str(tenant_id)},
+                context=step_mail_context(tenant_id, asked),
                 now=now,
-                expires_at=now + EVENT_MAIL_LIFETIME,
+                expires_at=datetime.combine(today, LAST_ASKED, departure.ZONE),
             )

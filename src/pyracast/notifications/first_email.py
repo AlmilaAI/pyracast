@@ -1,12 +1,16 @@
 """Until a plant's first settled forecast its daily email waits: for days of production, for us or
 for a step of its workspace administrator."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.contrib.auth.models import User
+from django.db.models import Exists, OuterRef, QuerySet
 
+from pyracast.accounts.event_mail import reachable_administrators
+from pyracast.accounts.models import OutboundMail, OutboundMailError, OutboundMailStatus
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastReasonActor,
@@ -19,10 +23,11 @@ from pyracast.method_forecasts.readiness import (
 from pyracast.notifications.delivery_ends import MAY_HAVE_ARRIVED
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.reminder_slot import holds_first_email
+from pyracast.outreach.departure import local
+from pyracast.outreach.people import own_address, regions_mailing_their_firm
 from pyracast.plants.issue_choice import current_forward_days
 from pyracast.plants.method_outlook import SETTLED_RECORD_DAYS, provisional_record_days
 from pyracast.plants.models import Plant
-from pyracast.regions.models import active_region
 
 LONGER_FILE = ForecastReason(
     ForecastWaitCode.GATHERING_HISTORY,
@@ -43,17 +48,54 @@ def without_an_email_yet() -> QuerySet[ReminderSchedule]:
     return ReminderSchedule.objects.filter(~Exists(left))
 
 
-def asked_on(tenant_id: int, day: date) -> QuerySet[ReminderSchedule]:
-    return (
-        ReminderSchedule.objects.filter(
-            Q(step_asked_on=day) | Q(step_asked_again_on=day),
-            active_region("region__"),
-            enabled=True,
-            region__tenant_id=tenant_id,
-        )
+def mailing_their_firm(schedules: QuerySet[ReminderSchedule]) -> list[ReminderSchedule]:
+    """Those of customers whose forecast email is on and reaches somebody other than ourselves."""
+    found = list(
+        schedules.filter(region__tenant__is_internal=False)
         .select_related("region")
-        .order_by("pk")
+        .order_by("region__tenant_id", "pk")
     )
+    reached = regions_mailing_their_firm([schedule.region_id for schedule in found])
+    return [schedule for schedule in found if schedule.region_id in reached]
+
+
+def administrators_to_ask(tenant_id: int) -> list[User]:
+    return [
+        member.user
+        for member in reachable_administrators(tenant_id)
+        if not own_address(member.user.email)
+    ]
+
+
+def step_mail_context(tenant_id: int, schedules: Iterable[ReminderSchedule]) -> dict[str, str]:
+    return {
+        "subject_id": str(tenant_id),
+        "told": ",".join(str(schedule.pk) for schedule in schedules),
+    }
+
+
+def told_schedules(mail: OutboundMail) -> QuerySet[ReminderSchedule]:
+    return ReminderSchedule.objects.filter(pk__in=map(int, mail.context["told"].split(",")))
+
+
+def record_step_mail(mail: OutboundMail) -> None:
+    """Counts a finished mail against the two a plant gets at most. One that surely did not leave
+    counts only when its text or address was refused: it would be refused every morning."""
+    if (
+        mail.status not in (OutboundMailStatus.SENT, OutboundMailStatus.UNCERTAIN)
+        and mail.last_error != OutboundMailError.MAIL_REJECTED
+    ):
+        return
+    for schedule in told_schedules(mail).select_for_update().order_by("pk"):
+        count_step_mail(schedule, local(mail.created_at).date())
+
+
+def count_step_mail(schedule: ReminderSchedule, day: date) -> None:
+    if schedule.step_asked_on is None:
+        schedule.step_asked_on = day
+    elif schedule.step_asked_on < day:
+        schedule.step_asked_again_on = day
+    schedule.save(update_fields=["step_asked_on", "step_asked_again_on"])
 
 
 def first_email_wait(plant: Plant, now: datetime) -> FirstEmailWait | None:

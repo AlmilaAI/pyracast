@@ -22,8 +22,10 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.hosted_weather.models import WeatherHistorySettings
+from pyracast.mail.errors import MailFailure, NotSentError, PermanentlyNotSentError
+from pyracast.mail.send import send as transport
 from pyracast.metering.plant_codes import propose_code, workspace_code_state
-from pyracast.notifications import runtime, step_request
+from pyracast.notifications import outbox, runtime, step_request
 from pyracast.notifications.event_messages import awaited_step
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.step_request import ask_for_first_steps
@@ -40,7 +42,7 @@ from tests.support.method_email import HOUR, TODAY
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, TRACKING_ARRAYS, enrol_capacity
 from tests.support.notifications import SLOT, confirmed_save
-from tests.support.outbox import deliver_mail
+from tests.support.outbox import after_the_lease, deliver_mail
 from tests.support.outreach import local
 from tests.support.restore_hold import hold, lift
 from tests.support.updated_forecast_mail import Morning, on_record_days
@@ -111,6 +113,7 @@ class Company:
         self.console.post(page, {**fields, "action": "approve"})
         plant.region.refresh_from_db()
         assert plant.region.status == RegionStatus.APPROVED
+        deliver_mail(timezone.now())
         return plant
 
     def file_plant(self, name: str = "Roof", *, latitude: float = 39) -> Plant:
@@ -141,15 +144,20 @@ class Company:
             recipients=[to],
         )
 
-    def three_weeks(self, on: dict[str, Act] | None = None) -> list[str]:
-        """The clock from the approval on; returns the days on which the step mail left."""
+    def three_weeks(
+        self, on: dict[str, Act] | None = None, before: dict[str, Act] | None = None
+    ) -> list[str]:
+        """The clock from the approval on, with an act at the end of a day or before a moment;
+        returns the days on which the step mail left."""
         for day in range(22):
             today = TODAY - timedelta(days=1) + timedelta(days=day)
-            for clock in ("09:00", "09:50", "11:55", "12:05", "18:00"):
+            for clock in ("08:00", "09:00", "10:00", "11:55", "12:05", "18:00"):
                 now = local(f"{today} {clock}")
                 if now < NOW:
                     continue
                 self.at(now)
+                if before and (act := before.get(f"{today} {clock}")):
+                    act()
                 ask_for_first_steps(now)
                 deliver_mail(now)
             if on and (act := on.get(str(today))):
@@ -185,7 +193,7 @@ def subject(message: mail.EmailMessage) -> str:
         ({}, "Add your EIC code; we fetch your production from the market meter.", "settings/"),
         (
             {"permitted_power_mw": None, "eic": CODE},
-            "Check the technical details; the forecast is waiting for them.",
+            "Enter the grid export limit; the forecast is waiting for it.",
             "settings/",
         ),
         (
@@ -278,10 +286,7 @@ def test_no_mail_while_the_email_is_off(company: Company) -> None:
 
 
 def test_no_mail_when_only_we_receive_the_forecast(company: Company) -> None:
-    plant = company.file_plant()
-    company.operator.email = "deniz@operator.example"
-    company.operator.save(update_fields=["email"])
-    company.email(plant, to=company.operator.email)
+    only_ours(company, company.file_plant())
     assert company.three_weeks() == []
 
 
@@ -298,7 +303,6 @@ def test_a_step_done_after_the_first_mail_ends_the_asking(company: Company) -> N
 
 def test_a_step_done_before_the_mail_leaves_sends_nothing(company: Company) -> None:
     plant = company.plant()
-    deliver_mail(NOW)
     now = company.at(local(f"{TUESDAY} 09:50"))
     ask_for_first_steps(now)
     company.add_code(plant)
@@ -321,6 +325,26 @@ def test_two_plants_of_one_company_share_one_mail(company: Company) -> None:
     assert "Field: Add your EIC code;" in first.body
 
 
+def test_a_plant_that_joins_later_that_morning_gets_a_mail_of_its_own(company: Company) -> None:
+    company.file_plant("Roof")
+    field = company.plant("Field", latitude=38)
+    only_ours(company, field)
+    now = company.at(local(f"{TUESDAY} 09:50"))
+    ask_for_first_steps(now)
+    company.email(field)
+    ask_for_first_steps(now)
+    assert OutboundMail.objects.filter(kind=STEP).count() == 1
+    deliver_mail(now)
+
+    ask_for_first_steps(now)
+    deliver_mail(now)
+
+    assert [subject(message) for message in step_mails()] == [
+        "Roof: one step is left before the forecast email",
+        "Field: one step is left before the forecast email",
+    ]
+
+
 def test_every_administrator_is_asked_and_no_other_member(company: Company) -> None:
     company.join("viewer@sun.example", WorkspaceRole.VIEWER)
     company.file_plant()
@@ -330,7 +354,6 @@ def test_every_administrator_is_asked_and_no_other_member(company: Company) -> N
 
 def test_an_administrator_who_left_before_sending_is_not_written_to(company: Company) -> None:
     company.file_plant()
-    deliver_mail(NOW)
     now = company.at(local(f"{TUESDAY} 09:50"))
     ask_for_first_steps(now)
     Membership.objects.filter(user=company.member).delete()
@@ -338,6 +361,123 @@ def test_an_administrator_who_left_before_sending_is_not_written_to(company: Com
     deliver_mail(now)
 
     assert step_mails() == []
+
+
+def test_a_new_administrator_is_asked_the_same_morning(company: Company) -> None:
+    company.email(company.file_plant(), to="mehmet@field.example")
+    now = company.at(local(f"{TUESDAY} 09:50"))
+    ask_for_first_steps(now)
+    Membership.objects.filter(user=company.member).delete()
+    company.join("fatma@sun.example", WorkspaceRole.ADMIN)
+    deliver_mail(now)
+
+    ask_for_first_steps(now)
+    deliver_mail(now)
+
+    assert [message.to for message in step_mails()] == [["fatma@sun.example"]]
+
+
+def only_ours(company: Company, plant: Plant) -> None:
+    company.operator.email = "deniz@operator.example"
+    company.operator.save(update_fields=["email"])
+    company.email(plant, to=company.operator.email)
+
+
+def internal(company: Company, _plant: Plant) -> None:
+    Tenant.objects.filter(pk=company.tenant.pk).update(is_internal=True)
+
+
+@pytest.mark.parametrize("change", [only_ours, internal])
+def test_a_plant_that_no_longer_mails_a_customer_is_not_asked_about(
+    company: Company, change: Callable[[Company, Plant], None]
+) -> None:
+    plant = company.file_plant()
+    now = company.at(local(f"{TUESDAY} 09:50"))
+    ask_for_first_steps(now)
+    change(company, plant)
+
+    deliver_mail(now)
+
+    assert step_mails() == []
+    assert ReminderSchedule.objects.get().step_asked_on is None
+
+
+@pytest.mark.parametrize(
+    ("error", "written"),
+    [
+        (NotSentError(), [TUESDAY, "2026-11-11", "2026-11-18"]),
+        (
+            PermanentlyNotSentError(code=MailFailure.SENDER_FORBIDDEN),
+            [TUESDAY, "2026-11-11", "2026-11-18"],
+        ),
+        (PermanentlyNotSentError(), [TUESDAY, A_WEEK_LATER]),
+    ],
+    ids=["server down", "our sender refused", "message refused"],
+)
+def test_only_a_mail_that_left_or_was_refused_counts(
+    company: Company, monkeypatch: pytest.MonkeyPatch, error: NotSentError, written: list[str]
+) -> None:
+    company.file_plant()
+
+    def send(message: mail.EmailMessage, *, before_send: Callable[[], bool]) -> None:
+        if str(local_day(timezone.now())) == TUESDAY:
+            before_send()
+            raise error
+        transport(message, before_send=before_send)
+
+    monkeypatch.setattr(outbox, "send", send)
+    company.three_weeks()
+
+    rows = OutboundMail.objects.filter(kind=STEP).order_by("pk")
+    assert [str(local_day(row.created_at)) for row in rows] == written
+
+
+def test_a_mail_first_uncertain_and_then_sent_counts_once(
+    company: Company, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company.file_plant()
+    now = company.at(local(f"{TUESDAY} 10:00"))
+    ask_for_first_steps(now)
+    row = OutboundMail.objects.get(kind=STEP)
+
+    def outlast_the_lease(_: mail.EmailMessage, *, before_send: Callable[[], bool]) -> None:
+        assert before_send()
+        outbox.send_outbound_mail(row.pk, after_the_lease(now))
+        row.refresh_from_db()
+        assert row.status == "uncertain"
+
+    monkeypatch.setattr(outbox, "send", outlast_the_lease)
+    deliver_mail(now)
+
+    row.refresh_from_db()
+    schedule = ReminderSchedule.objects.get()
+    assert row.status == "sent"
+    assert (schedule.step_asked_on, schedule.step_asked_again_on) == (TODAY, None)
+
+
+def test_a_mail_that_missed_the_morning_is_written_anew_the_next_day(company: Company) -> None:
+    company.file_plant()
+    ask_for_first_steps(company.at(local(f"{TUESDAY} 11:59")))
+    deliver_mail(company.at(local(f"{TUESDAY} 12:00")))
+    assert step_mails() == []
+
+    ask_for_first_steps(now := company.at(local("2026-11-11 10:00")))
+    deliver_mail(now)
+
+    assert len(step_mails()) == 1
+
+
+def test_the_step_mail_does_not_follow_a_late_approval_mail_the_same_day(
+    company: Company,
+) -> None:
+    company.file_plant()
+    OutboundMail.objects.update(finished_at=local(f"{TUESDAY} 09:30"))
+    ask_for_first_steps(company.at(local(f"{TUESDAY} 09:50")))
+    assert not OutboundMail.objects.filter(kind=STEP).exists()
+
+    ask_for_first_steps(company.at(local("2026-11-11 09:50")))
+
+    assert OutboundMail.objects.filter(kind=STEP).count() == 1
 
 
 def test_saving_the_settings_does_not_start_the_asking_anew(company: Company) -> None:
@@ -364,16 +504,26 @@ def test_a_plant_approved_on_friday_is_asked_about_on_monday(company: Company) -
     assert OutboundMail.objects.filter(kind=STEP).count() == 1
 
 
-def test_nothing_is_asked_on_the_day_of_a_restore(company: Company) -> None:
+@pytest.mark.parametrize(
+    ("restored_at", "asked"),
+    [
+        (f"{TUESDAY} 08:00", [TUESDAY, A_WEEK_LATER]),
+        (f"{TUESDAY} 10:00", [A_WEEK_LATER]),
+        (f"{A_WEEK_LATER} 10:00", [TUESDAY]),
+    ],
+    ids=["before the first", "after the first", "after the last"],
+)
+def test_a_mail_the_replaced_database_may_have_sent_is_not_sent_again(
+    company: Company, restored_at: str, asked: list[str]
+) -> None:
     company.file_plant()
-    restored_at = company.at(local(f"{TUESDAY} 08:00"))
-    lift(company.operator.username, hold(), restored_at)
-    ask_for_first_steps(company.at(local(f"{TUESDAY} 10:00")))
-    assert not OutboundMail.objects.filter(kind=STEP).exists()
+    moment = local(restored_at)
 
-    ask_for_first_steps(company.at(local("2026-11-11 10:00")))
+    days = company.three_weeks(
+        before={restored_at: lambda: lift(company.operator.username, hold(), moment)}
+    )
 
-    assert OutboundMail.objects.filter(kind=STEP).count() == 1
+    assert days == asked
 
 
 def test_two_dispatchers_at_once_write_one_mail(
@@ -406,11 +556,11 @@ def test_the_dispatcher_asks_and_a_failing_workspace_waits(
         broken.setattr(step_request, "enqueue_mail", fail)
         with pytest.raises(Exception, match="1"):
             runtime._ask_for_first_steps(now)
-    assert ReminderSchedule.objects.get().step_asked_on is None
+    assert not OutboundMail.objects.filter(kind=STEP).exists()
 
     runtime._ask_for_first_steps(company.at(now + HOUR))
 
-    assert ReminderSchedule.objects.get().step_asked_on == TODAY
+    assert OutboundMail.objects.filter(kind=STEP).count() == 1
 
 
 def test_the_console_says_when_the_company_was_asked(company: Company) -> None:
@@ -423,14 +573,14 @@ def test_the_console_says_when_the_company_was_asked(company: Company) -> None:
     def shown(text: str) -> list[bool]:
         return [text in company.console.get(page).content.decode() for page in pages]
 
-    assert shown("Asked the company by email") == [False, False]
+    waits = "Waits for the company: Upload production file. Step emails: 10 Nov 2026"
     ask_for_first_steps(company.at(local(f"{TUESDAY} 10:00")))
-    assert shown("Asked the company by email on 10 Nov 2026: Upload production file.") == [True] * 2
-    ask_for_first_steps(company.at(local(f"{A_WEEK_LATER} 10:00")))
-    assert (
-        shown("Asked the company by email on 10 Nov 2026 and 17 Nov 2026: Upload production file.")
-        == [True] * 2
-    )
+    assert shown("Waits for the company") == [False, False]
+    deliver_mail(local(f"{TUESDAY} 10:01"))
+    assert shown(f"{waits}.") == [True, True]
+    ask_for_first_steps(company.at(now := local(f"{A_WEEK_LATER} 10:00")))
+    deliver_mail(now)
+    assert shown(f"{waits}, 17 Nov 2026.") == [True, True]
 
 
 def test_a_second_request_needs_an_earlier_first(company: Company) -> None:

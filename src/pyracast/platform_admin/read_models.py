@@ -384,25 +384,25 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
 
 
 def asked_step_notes(region_ids: Collection[int], now: datetime) -> dict[int, str]:
-    """The step that a firm was asked for by email and has not done yet."""
+    """What a firm still has to do although we asked by email."""
     asked = ReminderSchedule.objects.filter(
         region__in=region_ids, enabled=True, step_asked_on__isnull=False
     ).select_related("region")
     return {
         schedule.region_id: _asked_step_note(
-            schedule.step_asked_on, schedule.step_asked_again_on, step
+            step, schedule.step_asked_on, schedule.step_asked_again_on
         )
         for schedule in asked
         if schedule.step_asked_on is not None and (step := awaited_step(schedule, now))
     }
 
 
-def _asked_step_note(asked_on: date, asked_again_on: date | None, step: Step) -> str:
-    values = {"day": date_format(asked_on, "j M Y"), "step": step.link_label}
-    if asked_again_on is None:
-        return _("Asked the company by email on %(day)s: %(step)s.") % values
-    values["again"] = date_format(asked_again_on, "j M Y")
-    return _("Asked the company by email on %(day)s and %(again)s: %(step)s.") % values
+def _asked_step_note(step: Step, *mailed_on: date | None) -> str:
+    days = ", ".join(date_format(day, "j M Y") for day in mailed_on if day)
+    return _("Waits for the company: %(step)s. Step emails: %(days)s.") % {
+        "step": step.link_label,
+        "days": days,
+    }
 
 
 def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:

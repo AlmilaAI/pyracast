@@ -170,6 +170,9 @@ msgstr "Son güvenli gönderim saatinden sonra değişti"
 msgid "Check EIC code"
 msgstr "EIC kodunu kontrol et"
 
+msgid "Check the plant's power"
+msgstr "Santral gücünü kontrol et"
+
 msgid "Check the technical details; the forecast is waiting for them."
 msgstr "Teknik bilgileri kontrol edin; tahmin bunları bekliyor."
 
@@ -228,6 +231,18 @@ msgstr "Tekrar gönderilmesin"
 
 msgid "Downloading weather history for the plant's location."
 msgstr "Santralin konumu için geçmiş hava verileri indiriliyor."
+
+msgid "Enter the grid export limit"
+msgstr "Şebekeye veriş sınırını gir"
+
+msgid "Enter the grid export limit; the forecast is waiting for it."
+msgstr "Şebekeye veriş sınırını girin; tahmin bunu bekliyor."
+
+msgid "Enter the inverter capacity"
+msgstr "İnverter gücünü gir"
+
+msgid "Enter the inverter capacity; the forecast is waiting for it."
+msgstr "İnverter gücünü girin; tahmin bunu bekliyor."
 
 msgctxt "workbook sheet"
 msgid "Forecast"
@@ -507,6 +522,12 @@ msgid ""
 msgstr ""
 "Yarın %(hours)s saatlerinde fiyat sıfır; %(energy)s bekleniyor. Santral "
 "duracaksa planlı kesinti ekleyin; eklemezseniz tahmin değişmez."
+
+msgid ""
+"The production records do not match the declared power. Check the plant's "
+"power."
+msgstr ""
+"Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin."
 
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."

@@ -690,14 +690,6 @@ msgid ""
 "Ask the workspace administrator to correct the saved recipient addresses."
 msgstr "Kayıtlı alıcı adreslerini çalışma alanı yöneticisi düzeltmeli."
 
-#, python-format
-msgid "Asked the company by email on %(day)s and %(again)s: %(step)s."
-msgstr "Firmadan e-postayla istendi (%(day)s ve %(again)s): %(step)s."
-
-#, python-format
-msgid "Asked the company by email on %(day)s: %(step)s."
-msgstr "Firmadan e-postayla istendi (%(day)s): %(step)s."
-
 msgid ""
 "At least 20 requests yielded no weather data. Check the point in Settings."
 msgstr ""
@@ -6563,6 +6555,10 @@ msgstr "Bekleme başlangıcı:"
 
 msgid "Waiting to retry."
 msgstr "Yeniden deneme bekleniyor."
+
+#, python-format
+msgid "Waits for the company: %(step)s. Step emails: %(days)s."
+msgstr "Firmadan bekleniyor: %(step)s. Adım e-postaları: %(days)s."
 
 msgid "Wants no emails"
 msgstr "Yazmamızı istemiyor"

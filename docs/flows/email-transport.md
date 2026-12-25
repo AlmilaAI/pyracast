@@ -27,7 +27,7 @@ mail a platform administrator writes to a company, `src/pyracast/outreach`.
   day, only with a line that their last such mail did not hold. That mail is the only memory, so retention keeps it.
 - In the same hours one mail asks workspace administrators for the steps their plants' first
   [forecast emails](forecast-email.md) wait for, from the day after approval and once more a week later
-  (`step_request.py`). No save or retry clears the two days.
+  (`step_request.py`). A mail counts once it left or may have; no save or retry clears that.
 - The worker caps the notices that keep answers from revealing accounts
   ([accounts-and-sign-in.md](accounts-and-sign-in.md)) per hour and skips the rest.
 - `PYRACAST_EMAIL_BACKEND` chooses SMTP, Gmail or, in debug only, the console; the deployment check refuses

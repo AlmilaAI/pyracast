@@ -84,8 +84,9 @@ class ReminderSchedule(models.Model):
         default=ForecastUpdates.PLAN,
         db_default=ForecastUpdates.PLAN,
     )
-    # The days on which the workspace administrators were asked for the step that the first email
-    # waits for. Nothing clears them: a plant is asked twice at most.
+    # The days of the mails that asked the workspace administrators for the step the first email
+    # waits for, written once such a mail left or may have left. Nothing clears them: a plant gets
+    # two at most.
     step_asked_on = models.DateField(null=True)
     step_asked_again_on = models.DateField(null=True)
 

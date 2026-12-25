@@ -12,11 +12,7 @@ from django.utils import timezone, translation
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.account_mail import mail_time
-from pyracast.accounts.event_mail import (
-    reachable_administrators,
-    reachable_members,
-    role_change_to_tell,
-)
+from pyracast.accounts.event_mail import reachable_members, role_change_to_tell
 from pyracast.accounts.models import (
     PLANT_NOTICE_MAIL,
     Membership,
@@ -33,7 +29,12 @@ from pyracast.method_forecasts.readiness import (
     ProductionDataRemedy,
     plant_forecast_reasons,
 )
-from pyracast.notifications.first_email import asked_on, first_email_wait
+from pyracast.notifications.first_email import (
+    administrators_to_ask,
+    first_email_wait,
+    mailing_their_firm,
+    told_schedules,
+)
 from pyracast.notifications.first_schedule import is_first_approval
 from pyracast.notifications.links import (
     outages_url,
@@ -55,7 +56,6 @@ from pyracast.notifications.zero_price_question import (
     question_headline,
     question_recipients,
 )
-from pyracast.outreach.departure import local
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.method_outlook import SETTLED_RECORD_DAYS
 from pyracast.plants.models import Plant
@@ -184,6 +184,23 @@ CHECK_DETAILS: StepText = (
     _("Open technical details"),
     technical_details_url,
 )
+DETAILS_STEPS: dict[ForecastWaitCode, StepText] = {
+    ForecastWaitCode.EXPORT_LIMIT_NOT_KNOWN: (
+        _("Enter the grid export limit; the forecast is waiting for it."),
+        _("Enter the grid export limit"),
+        technical_details_url,
+    ),
+    ForecastWaitCode.MISSING_INVERTER_CAPACITY: (
+        _("Enter the inverter capacity; the forecast is waiting for it."),
+        _("Enter the inverter capacity"),
+        technical_details_url,
+    ),
+    ForecastWaitCode.PRODUCTION_ABOVE_POWER: (
+        _("The production records do not match the declared power. Check the plant's power."),
+        _("Check the plant's power"),
+        technical_details_url,
+    ),
+}
 CHOOSE_RECIPIENTS: StepText = (
     _("Choose who receives the forecast email."),
     _("Set up the forecast email"),
@@ -210,7 +227,7 @@ def _asked(reason: ForecastReason) -> StepText | None:
         return None
     if reason.code in (ForecastWaitCode.NO_PRODUCTION_DATA, ForecastWaitCode.GATHERING_HISTORY):
         return PRODUCTION_STEPS.get(reason.remedy, UPLOAD_PRODUCTION)
-    return CHECK_DETAILS
+    return DETAILS_STEPS.get(reason.code, CHECK_DETAILS)
 
 
 def _beyond_the_reader(reason: ForecastReason) -> bool:
@@ -418,11 +435,11 @@ def awaited_step(schedule: ReminderSchedule, now: datetime) -> Step | None:
 
 
 def _first_email_step(mail: OutboundMail) -> EventMessage | None:
-    """Of the plants asked about on the mail's day, those that still wait."""
+    """Of the plants the mail was written for, those that still wait."""
     tenant_id, now = int(mail.context["subject_id"]), timezone.now()
     waiting = [
         (plant_name(schedule.region), step)
-        for schedule in asked_on(tenant_id, local(mail.created_at).date())
+        for schedule in mailing_their_firm(told_schedules(mail))
         if (step := awaited_step(schedule, now))
     ]
     if not waiting:
@@ -476,9 +493,7 @@ def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
     if mail.kind == OutboundMailKind.ZERO_PRICE_HOURS:
         return _receives_forecast(mail)
     if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
-        return (
-            reachable_administrators(tenant_id).filter(user__email__iexact=mail.recipient).exists()
-        )
+        return mail.recipient in {user.email for user in administrators_to_ask(tenant_id)}
     if mail.kind in PLANT_NOTICE_MAIL:
         if mail.recipient_user_id is None:
             return False

@@ -46,6 +46,7 @@ from pyracast.mail.errors import (
 )
 from pyracast.mail.send import send
 from pyracast.notifications.event_messages import compose_event_mail
+from pyracast.notifications.first_email import record_step_mail
 from pyracast.notifications.mail_queue import WORKSPACE_KINDS, ScopedMail, reminders, scoped_mail
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.outreach.waiting_mail import compose_waiting_tasks, last_told
@@ -191,6 +192,8 @@ def _finish(mail: OutboundMail, status: OutboundMailStatus, error: str, now: dat
     delivery = invitation_delivery(status, error)
     if mail.invitation_id is not None and delivery is not None:
         WorkspaceInvitation.objects.filter(pk=mail.invitation_id).update(delivery_status=delivery)
+    if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
+        record_step_mail(mail)
     _report(mail)
 
 
