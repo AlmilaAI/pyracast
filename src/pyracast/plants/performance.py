@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -53,10 +53,11 @@ from pyracast.plants.issue_choice import (
 )
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
-    first_forecast_day,
     issue_options,
+    record_start,
 )
-from pyracast.plants.models import MethodIssueVersion, Plant, PlantConfiguration
+from pyracast.plants.method_outlook import display_changed
+from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
 from pyracast.plants.plan_comparison import (
     SHARE_QUANTUM,
     ComparisonSide,
@@ -78,6 +79,7 @@ from pyracast.plants.plan_source import (
 )
 from pyracast.plants.production import (
     NativeProductionDay,
+    NativeSlot,
     ProvisionalProduction,
     native_production_days,
     plant_today,
@@ -88,6 +90,11 @@ from pyracast.stored_data import CALCULATION_FAULTS, log_fault, stored_data
 
 # Meter data usually arrives two days late.
 DEFAULT_WINDOW_DAYS = 7
+
+# Of a plant's forecasts (issue and version), those that counted on less than the whole plant.
+type ReducedStatesReader = Callable[
+    [int, Mapping[int, int | None]], Mapping[int, Mapping[str, object]]
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,10 +130,14 @@ class ComparedDay:
     date: date
     reason: DayReason | None
     forecast_slot_at: datetime | None
+    forecast_updated_at: datetime | None
     forecast_calculated_afterwards: bool
+    assumed_state: Mapping[str, object] | None
     provisional_production: ProvisionalProduction
+    production_sources: frozenset[str]
     provisional_record_days: int | None
     plan_state: PlanComparisonState
+    daylight_intervals: int
     compared_intervals: int
     forecast_error_total_mwh: Decimal | None
     forecast_error_average_mwh: Decimal | None
@@ -150,12 +161,14 @@ class ComparisonResult:
     start_date: date
     end_date: date
     first_forecast_date: date | None
+    first_daily_forecast_date: date | None
     evaluated_at: datetime
     forecast_times: tuple[str, ...]
     forecast_time: str | None
     comparison_interval_minutes: int
     requested_days: int
     compared_days: int
+    daylight_intervals: int
     compared_intervals: int
     plan_state: PlanComparisonState
     all_provisional: bool
@@ -183,12 +196,14 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
         "start_date": result.start_date,
         "end_date": result.end_date,
         "first_forecast_date": result.first_forecast_date,
+        "first_daily_forecast_date": result.first_daily_forecast_date,
         "evaluated_at": result.evaluated_at,
         "forecast_times": list(result.forecast_times),
         "forecast_time": result.forecast_time,
         "comparison_interval_minutes": result.comparison_interval_minutes,
         "requested_days": result.requested_days,
         "compared_days": result.compared_days,
+        "daylight_intervals": result.daylight_intervals,
         "compared_intervals": result.compared_intervals,
         "plan_state": result.plan_state,
         "all_provisional": result.all_provisional,
@@ -210,7 +225,9 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                 "date": day.date,
                 "reason": day.reason,
                 "forecast_slot_at": day.forecast_slot_at,
+                "forecast_updated_at": day.forecast_updated_at,
                 "forecast_calculated_afterwards": day.forecast_calculated_afterwards,
+                "assumed_state": day.assumed_state,
                 "provisional_production": day.provisional_production,
                 "provisional_record_days": day.provisional_record_days,
                 "plan_state": day.plan_state,
@@ -278,6 +295,7 @@ def plant_production_comparison(
     *,
     official_plan_read: OfficialPlanRead | None = None,
     pending_calls: PendingCallsReader | None = None,
+    reduced_states: ReducedStatesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
@@ -298,6 +316,7 @@ def plant_production_comparison(
             configuration=plant.current_configuration,
             official_plan_read=official_plan_read,
             pending_calls=pending_calls,
+            reduced_states=reduced_states,
             start_date=start_date,
             end_date=end_date,
             forecast_time=forecast_time,
@@ -314,6 +333,7 @@ def production_comparison(
     configuration: PlantConfiguration | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     pending_calls: PendingCallsReader | None = None,
+    reduced_states: ReducedStatesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
@@ -387,6 +407,7 @@ def production_comparison(
         has_incidents: list[bool] = []
         false_zeros: list[FalseZeros] = []
         pre_deadline: dict[date, tuple[ForecastOption, ...]] = {}
+        replaced: dict[date, tuple[ForecastOption, ...]] = {}
         quarter_intervals: dict[tuple[int, int | None], IntervalEnergies] = {}
         versions: dict[int, MethodIssueVersion] = {}
         available = issue_options(
@@ -398,6 +419,7 @@ def production_comparison(
             include_quarter_intervals=requested == 15,
             plan_day_limits={day: plan_submission_deadline(day) for day in plan_days},
             pre_deadline_out=pre_deadline,
+            replaced_out=replaced,
             quarter_intervals_out=quarter_intervals if requested == 15 else None,
             extra_pending_calls=lazy_pending,
             has_incidents_expr=has_incident_revisions(plant.pk, now),
@@ -473,7 +495,10 @@ def production_comparison(
             picked_option=selected_options.get(prod_day.date),
             all_opts=available.get(prod_day.date, ()),
             pool=pools_by_day[prod_day.date],
-            pre_deadline_opts=pre_deadline.get(prod_day.date, ()),
+            plan_day_forecasts=(
+                *pre_deadline.get(prod_day.date, ()),
+                *replaced.get(prod_day.date, ()),
+            ),
             day_overlays=overlays.get(prod_day.date, ()),
             plan_day=prod_day.date in plan_days,
             linked_day=prod_day.date in linked_days,
@@ -531,7 +556,10 @@ def production_comparison(
                         picked_option=selected_options.get(row.date),
                         all_opts=available.get(row.date, ()),
                         pool=pools_by_day[row.date],
-                        pre_deadline_opts=pre_deadline.get(row.date, ()),
+                        plan_day_forecasts=(
+                            *pre_deadline.get(row.date, ()),
+                            *replaced.get(row.date, ()),
+                        ),
                         day_overlays=overlays.get(row.date, ()),
                         plan_day=row.date in plan_days,
                         linked_day=row.date in linked_days,
@@ -549,6 +577,16 @@ def production_comparison(
             else:
                 built.append(native_days[row.date])
         final_days = tuple(built)
+
+    final_days = _with_forecast_notes(
+        plant,
+        final_days,
+        figures,
+        issues,
+        versions,
+        units=units,
+        reduced_states=reduced_states if has_incidents and has_incidents[0] else None,
+    )
 
     times = update_times(
         (
@@ -635,6 +673,7 @@ def production_comparison(
     all_provisional = bool(counted_days) and all(
         day.provisional_production == "all" for day in counted_days
     )
+    record = record_start(plant.pk, today, known_by=now)
     return ComparisonResult(
         tenant_id=plant.region.tenant_id if tenant_id is None else tenant_id,
         workspace_name=workspace_name,
@@ -645,7 +684,8 @@ def production_comparison(
         timezone=production.timezone,
         start_date=first,
         end_date=last,
-        first_forecast_date=first_forecast_day(plant.pk, today, known_by=now),
+        first_forecast_date=record.first_day,
+        first_daily_forecast_date=record.first_daily_day,
         evaluated_at=now,
         forecast_times=tuple(clock.isoformat(timespec="minutes") for clock in times),
         forecast_time=forecast_time.isoformat(timespec="minutes")
@@ -654,6 +694,7 @@ def production_comparison(
         comparison_interval_minutes=comparison_interval_minutes,
         requested_days=len(final_days),
         compared_days=compared_days,
+        daylight_intervals=sum(day.daylight_intervals for day in final_days),
         compared_intervals=compared_intervals,
         plan_state=range_plan_state,
         all_provisional=all_provisional,
@@ -665,6 +706,52 @@ def production_comparison(
         lower_error=range_lower,
         display_units=units,
         days=final_days,
+    )
+
+
+def _with_forecast_notes(
+    plant: Plant,
+    days: Sequence[ComparedDay],
+    figures: Mapping[date, Figure],
+    issues: Mapping[int, MethodIssue],
+    versions: Mapping[int, MethodIssueVersion],
+    *,
+    units: DisplayUnits,
+    reduced_states: ReducedStatesReader | None,
+) -> tuple[ComparedDay, ...]:
+    """The days with what else the reader needs to know about the forecast that is judged."""
+    judged = {
+        day.date: (figure.forecast_id, figure)
+        for day in days
+        if (figure := figures.get(day.date)) is not None and figure.forecast_id is not None
+    }
+    updates = {
+        day: figure.committed_at
+        for day, (issue_id, figure) in judged.items()
+        if (version_id := figure.forecast_version_id) is not None
+        and display_changed(
+            plant,
+            versions[version_id],
+            issues[issue_id],
+            resolution_minutes=figure.resolution_minutes,
+            units=units,
+        )
+    }
+    states = (
+        reduced_states(
+            plant.pk,
+            {issue_id: figure.forecast_version_id for issue_id, figure in judged.values()},
+        )
+        if reduced_states is not None
+        else {}
+    )
+    return tuple(
+        replace(
+            day,
+            forecast_updated_at=updates.get(day.date),
+            assumed_state=states.get(judged[day.date][0]) if day.date in judged else None,
+        )
+        for day in days
     )
 
 
@@ -788,7 +875,7 @@ def _build_compared_day(
     picked_option: ForecastOption | None,
     all_opts: tuple[ForecastOption, ...],
     pool: tuple[ForecastOption, ...],
-    pre_deadline_opts: tuple[ForecastOption, ...],
+    plan_day_forecasts: tuple[ForecastOption, ...],
     day_overlays: Overlays,
     plan_day: bool,
     linked_day: bool,
@@ -880,7 +967,7 @@ def _build_compared_day(
                 if key in scored_keys and forecast_map.get(key) is not None
             },
             forecast_map,
-            pre_deadline_opts,
+            plan_day_forecasts,
             zone,
         )
         if plan_state == "paired"
@@ -996,10 +1083,14 @@ def _build_compared_day(
         date=production.date,
         reason=reason,
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
+        forecast_updated_at=None,
         forecast_calculated_afterwards=figure is not None and figure.calculated_afterwards,
+        assumed_state=None,
         provisional_production=production.provisional_production,
+        production_sources=_production_sources(norm_slots, scored_hours),
         provisional_record_days=figure.provisional_record_days if figure is not None else None,
         plan_state=plan_state,
+        daylight_intervals=len(daylight_keys),
         compared_intervals=compared_intervals,
         forecast_error_total_mwh=fc_total,
         forecast_error_average_mwh=fc_avg,
@@ -1010,6 +1101,20 @@ def _build_compared_day(
         plan_matches_forecast=plan_match,
         hours=tuple(hours),
     )
+
+
+def _production_sources(
+    slots: Sequence[NativeSlot], scored: Sequence[ComparedInterval]
+) -> frozenset[str]:
+    sources: set[str] = set()
+    for slot in slots:
+        if (
+            slot.effective is not None
+            and slot.effective["source_kind"] not in sources
+            and any(slot.starts_at < hour.end and slot.ends_at > hour.start for hour in scored)
+        ):
+            sources.add(slot.effective["source_kind"])
+    return frozenset(sources)
 
 
 def _uncompared_reason(

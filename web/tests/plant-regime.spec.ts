@@ -930,6 +930,45 @@ test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard
     await expect(editBtn).toBeFocused();
 });
 
+for (const [language, text] of [
+    ["en", { edit: "Fix this entry", day: "Applies from", cancel: "Cancel" }],
+    [
+        "tr",
+        {
+            edit: "Bu kaydı düzelt",
+            day: "Geçerlilik başlangıcı",
+            cancel: "Vazgeç",
+        },
+    ],
+] as const)
+    test(`Escape closes only an unchanged licence editor in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await setupWorkspace(page, {
+            language,
+            role: "admin",
+            regime: { revision: 1, rows: [licensedRow] },
+        });
+        await page.goto(SALES_URL);
+        const edit = page.getByRole("button", { name: text.edit, exact: true });
+        const day = page.getByLabel(text.day);
+        await edit.click();
+        await day.focus();
+        await page.keyboard.press("Escape");
+        await expect(day).toHaveCount(0);
+        await expect(edit).toBeFocused();
+
+        await edit.click();
+        await day.fill("2026-02-03");
+        await page.keyboard.press("Escape");
+        await expect(day).toHaveValue("2026-02-03");
+        await page
+            .getByRole("button", { name: text.cancel, exact: true })
+            .click();
+        await expect(day).toHaveCount(0);
+    });
+
 test("editor enforces required seller_other, 409 conflict reload and leave guard", async ({
     page,
 }) => {

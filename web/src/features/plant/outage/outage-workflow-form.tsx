@@ -94,7 +94,7 @@ export function OutageWorkflowForm({
                 />
             )}
             {hold && <Notice>{hold}</Notice>}
-            {largeConfirm && (
+            {controls.editable && largeConfirm && (
                 <LargeUpdateConfirmNotice
                     impact={largeConfirm}
                     direct={direct}

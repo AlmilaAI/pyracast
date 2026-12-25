@@ -34,6 +34,7 @@ from pyracast.platform_admin import (
     outreach,
     outreach_comparison,
     outreach_offers,
+    outreach_several,
     pages,
     passkeys,
     plant_review,
@@ -296,7 +297,12 @@ class PlatformAdminSite(admin.AdminSite):
                 partial(tenant_views.member_removal, site=self),
                 "workspace_member_removal",
             ),
-            *outreach.routes(self, outreach_comparison.pages(self), outreach_offers.pages(self)),
+            *outreach.routes(
+                self,
+                outreach_comparison.pages(self),
+                outreach_offers.pages(self),
+                outreach_several.pages(self),
+            ),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
             ("password_change/", RedirectView.as_view(url=ACCOUNT), "password_change"),
         )

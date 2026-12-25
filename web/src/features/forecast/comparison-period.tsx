@@ -9,12 +9,23 @@ import {
 } from "react";
 import { ControlField, Select } from "@/ui/form";
 import { shiftDay, shiftYear } from "@/lib/format/time";
+import { useFormat } from "@/lib/format/use-format";
 
 type Period = { start: string; end: string };
-function periodOptions(latest: string, firstForecast?: string | null) {
+function periodOptions(
+    latest: string,
+    firstForecast?: string | null,
+    firstDailyForecast?: string | null,
+) {
     const today = shiftDay(latest, 1);
     const yearAgo = shiftYear(today, -1);
     const lastMonthEnd = shiftDay(`${today.slice(0, 7)}-01`, -1);
+    const recordStart =
+        firstForecast && firstForecast <= latest
+            ? firstForecast > yearAgo
+                ? firstForecast
+                : yearAgo
+            : undefined;
     return [
         { label: "last_week", start: shiftDay(latest, -6), end: latest },
         { label: "last_month", start: shiftDay(latest, -29), end: latest },
@@ -23,11 +34,24 @@ function periodOptions(latest: string, firstForecast?: string | null) {
             start: `${lastMonthEnd.slice(0, 7)}-01`,
             end: lastMonthEnd,
         },
-        ...(firstForecast && firstForecast <= latest
+        // Without earlier days calculated afterwards it is the whole record.
+        ...(recordStart &&
+        firstDailyForecast &&
+        firstDailyForecast > recordStart &&
+        firstDailyForecast <= latest
+            ? [
+                  {
+                      label: "daily_record",
+                      start: firstDailyForecast,
+                      end: latest,
+                  } as const,
+              ]
+            : []),
+        ...(recordStart
             ? [
                   {
                       label: "whole_record",
-                      start: firstForecast > yearAgo ? firstForecast : yearAgo,
+                      start: recordStart,
                       end: latest,
                   } as const,
               ]
@@ -63,6 +87,7 @@ export function ComparisonPeriod({
     defaultDay,
     latest,
     firstForecast,
+    firstDailyForecast,
     whole,
     onChoose,
     picker,
@@ -72,6 +97,7 @@ export function ComparisonPeriod({
     defaultDay: string;
     latest: string;
     firstForecast?: string | null;
+    firstDailyForecast?: string | null;
     whole?: boolean;
     onChoose: (period: Period | undefined, whole?: boolean) => void;
     picker: RefObject<HTMLSelectElement | null>;
@@ -79,10 +105,11 @@ export function ComparisonPeriod({
 }) {
     const t = useTranslations("ForecastPerformance");
     const locale = useLocale();
+    const format = useFormat();
     const fieldsId = useId();
     const startInput = useRef<HTMLInputElement>(null);
     const endInput = useRef<HTMLInputElement>(null);
-    const presets = periodOptions(latest, firstForecast);
+    const presets = periodOptions(latest, firstForecast, firstDailyForecast);
     const [chosen, setChosen] = useState<string>();
     const preferred = whole ? "whole_record" : chosen;
     const matches = presets.filter(
@@ -185,9 +212,18 @@ export function ComparisonPeriod({
                         <option value="latest_compared_day">
                             {t("latest_compared_day")}
                         </option>
-                        {presets.map(({ label }) => (
+                        {presets.map(({ label, start }) => (
                             <option key={label} value={label}>
-                                {t(label)}
+                                {label === "daily_record"
+                                    ? t(label, {
+                                          // Within one year the day needs no year.
+                                          date: format.shortDay(
+                                              start,
+                                              start,
+                                              "short",
+                                          ),
+                                      })
+                                    : t(label)}
                             </option>
                         ))}
                         {customLabel && (

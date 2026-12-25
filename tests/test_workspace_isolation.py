@@ -1408,6 +1408,8 @@ def _run_history(
                     assert b.tenant.name == a.tenant.name
                     assert b.plant.name == a.plant.name
                 b.approve(operator)
+            if history == "connected":
+                b.schedule()
             if history == "south-first":
                 assert reconcile_production()
             a.approve(operator)

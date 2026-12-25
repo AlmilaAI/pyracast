@@ -74,25 +74,32 @@ CLOSING_SENTENCES = {
 }
 
 
-class ComparisonForm(forms.Form):
+class ComparisonsForm(forms.Form):
     submission = forms.UUIDField(widget=forms.HiddenInput)
-    seen = forms.CharField(max_length=64, widget=forms.HiddenInput)
-    period = forms.TypedChoiceField(
-        coerce=int, error_messages={"required": gettext_lazy("Choose a period.")}
-    )
+    seen = forms.CharField(widget=forms.HiddenInput)
     closing = forms.ChoiceField(label=gettext_lazy("What does the last sentence offer?"))
 
-    def __init__(
-        self, *args: Any, sendable: Collection[int], to_a_user: bool, **kwargs: Any
-    ) -> None:
+    def __init__(self, *args: Any, to_users: Collection[bool], **kwargs: Any) -> None:
+        """`to_users`: whether each company uses us already; the sentence must suit them all."""
         super().__init__(*args, **kwargs)
-        kept_back = Closing.TRIAL if to_a_user else Closing.OUTAGE
-        self.fields["period"].choices = [(index, index) for index in sendable]  # type: ignore[attr-defined]
+        kept_back = {Closing.TRIAL if to_a_user else Closing.OUTAGE for to_a_user in to_users}
         self.fields["closing"].choices = [  # type: ignore[attr-defined]
             (closing.value, label)
             for closing, label in _CLOSING_LABELS.items()
-            if closing != kept_back
+            if closing not in kept_back
         ]
+
+
+class ComparisonForm(ComparisonsForm):
+    period = forms.TypedChoiceField(
+        coerce=int,
+        label=gettext_lazy("Period"),
+        error_messages={"required": gettext_lazy("Choose a period.")},
+    )
+
+    def __init__(self, *args: Any, sendable: Collection[int], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["period"].choices = [(index, index) for index in sendable]  # type: ignore[attr-defined]
 
 
 class OwnTextForm(TextForm):
