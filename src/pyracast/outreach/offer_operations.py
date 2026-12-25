@@ -100,10 +100,9 @@ def write_offer(access: Platform, submission: uuid.UUID, person: Person, terms: 
         created_at=timezone.now(),
     )
     year, counter = take_number()
-    offer = Offer(year=year, counter=counter)
+    offer = Offer(year=year, counter=counter, mail=draft)
     _fill(offer, draft, terms)
     draft.save()
-    offer.mail = draft
     offer.save()
     _log(operator, draft, ADDITION, f"Wrote offer {offer.number}.")
 
@@ -166,12 +165,36 @@ class Acceptance:
     sentence: str
 
 
-def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
-    if acceptance.on > offer.valid_until:
+def _keep_open(offer: Offer, until: date, today: date) -> None:
+    """An earlier day than the promised one corrects a typing error of ours; the paper's day is
+    never taken back."""
+    if until == offer.last_day:
+        return
+    if until == offer.valid_until:
+        offer.extended_until = None
+        return
+    if until > offer.ends_on:
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
-            _("The offer ended on %(day)s, before this answer. Send a new offer.")
-            % {"day": formats.date_format(offer.valid_until, "j F Y")},
+            _("The period ends on %(day)s; the offer cannot stay open longer.")
+            % {"day": formats.date_format(offer.ends_on, "j F Y")},
+            field="open_until",
+        )
+    if until < (first := max(offer.valid_until, today)):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Choose %(day)s or a later day.") % {"day": formats.date_format(first, "j F Y")},
+            field="open_until",
+        )
+    offer.extended_until = until
+
+
+def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
+    if acceptance.on > offer.ends_on:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("The period ended on %(day)s, before this answer. Send a new offer.")
+            % {"day": formats.date_format(offer.ends_on, "j F Y")},
             field="accepted_on",
         )
     if offer.issued_on is None or not offer.issued_on <= acceptance.on <= today:
@@ -184,6 +207,18 @@ def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
     offer.accepted_on, offer.acceptance = acceptance.on, acceptance.sentence
 
 
+def _refuse_old_page(mail: OutreachMail, revision: int) -> None:
+    if mail.revision != revision:
+        raise ConflictError(
+            ErrorCode.CONFLICT,
+            _("The answer changed after you opened this page. Open it again."),
+        )
+
+
+def _confirmed_facts(offer: Offer) -> tuple[object, ...]:
+    return offer.state, offer.accepted_by, offer.accepted_role, offer.accepted_on
+
+
 @transaction.atomic
 def record_answer(
     access: Platform,
@@ -192,6 +227,7 @@ def record_answer(
     answer: OfferAnswer,
     acceptance: Acceptance | None,
     note: str,
+    open_until: date | None = None,
 ) -> None:
     """Every answer ends a reminder that has not left."""
     operator = _operator(access)
@@ -204,13 +240,10 @@ def record_answer(
     }
     mail = pair.pop(mail_id)
     offer = Offer.objects.select_for_update().get(mail_id=mail_id, mail__status__in=TRANSMITTED)
-    if mail.revision != revision:
-        raise ConflictError(
-            ErrorCode.CONFLICT,
-            _("The answer changed after you opened this page. Open it again."),
-        )
+    _refuse_old_page(mail, revision)
     mail.revision += 1
     now = timezone.now()
+    last_day, confirmed = offer.last_day, _confirmed_facts(offer)
     state, mail.outcome = _RESULTS[answer]
     if state is not None:
         offer.state = state
@@ -218,11 +251,25 @@ def record_answer(
         offer.accepted_on = None
     if acceptance is not None and answer == OfferAnswer.ACCEPTED:
         _accept(offer, acceptance, istanbul_day(now))
+    if open_until is not None and answer == OfferAnswer.TALKING:
+        _keep_open(offer, open_until, istanbul_day(now))
+    if _confirmed_facts(offer) != confirmed:
+        offer.confirmed_on = None
     if offer.state in HOLDING:
         refuse_second_offer(offer)
     mail.note = note
     mail.save(update_fields=["revision", "outcome", "note"])
-    offer.save(update_fields=["state", "accepted_by", "accepted_role", "accepted_on", "acceptance"])
+    offer.save(
+        update_fields=[
+            "state",
+            "extended_until",
+            "accepted_by",
+            "accepted_role",
+            "accepted_on",
+            "acceptance",
+            "confirmed_on",
+        ]
+    )
     if answer == OfferAnswer.NO_MORE_MAIL:
         record_mail_refusal(mail, RefusalSource.TOLD, now, recorded_by=operator.pk)
     evidence = (
@@ -230,11 +277,26 @@ def record_answer(
         if answer == OfferAnswer.ACCEPTED
         else ""
     )
-    _log(operator, mail, CHANGE, f"Offer {offer.number}: {answer or 'no answer'}.{evidence}")
+    extended = f" Open until {offer.last_day}." if offer.last_day != last_day else ""
+    message = f"Offer {offer.number}: {answer or 'no answer'}.{extended}{evidence}"
+    _log(operator, mail, CHANGE, message)
     for reminder in pair.values():
         if answer != OfferAnswer.NONE and reminder.transmit_started_at is None:
             _log(operator, reminder, DELETION, "Deleted the reminder of an answered offer.")
             reminder.delete()
+
+
+@transaction.atomic
+def record_confirmation(access: Platform, mail_id: int, revision: int) -> None:
+    operator = _operator(access)
+    mail = OutreachMail.objects.select_for_update().get(pk=mail_id)
+    offer = Offer.objects.select_for_update().get(mail=mail)
+    _refuse_old_page(mail, revision)
+    if offer.confirmed_on is not None:
+        return
+    offer.confirmed_on = istanbul_day(timezone.now())
+    offer.save(update_fields=["confirmed_on"])
+    _log(operator, mail, CHANGE, f"Confirmed the acceptance of offer {offer.number}.")
 
 
 def reminder_due(offer: Offer, now: datetime) -> bool:
@@ -246,7 +308,7 @@ def reminder_due(offer: Offer, now: datetime) -> bool:
         and mail.outcome == ""
         and mail.finished_at is not None
         and mail.finished_at + REMIND_AFTER <= now
-        and offer.valid_until >= istanbul_day(now)
+        and offer.last_day >= istanbul_day(now)
     )
 
 

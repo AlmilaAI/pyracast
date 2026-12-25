@@ -32,14 +32,13 @@ class _Pages(FPDF):
         self.set_creation_date(datetime.combine(offer.issued_on, datetime.min.time(), UTC))
 
     def header(self) -> None:
+        offer = self.offer
         self.image(PACKED / "logo.svg", x=LEFT, y=17, w=41)
-        self.set_xy(110, 16)
-        self._write(
-            f"Hizmet teklifi\nNo {self.offer.number} · {day(self.offer.issued_on)}",
-            9.5,
-            color=MUTED,
-            align="R",
-        )
+        lines = ["Hizmet teklifi", f"No {offer.number} · {day(offer.issued_on)}"]
+        if offer.replaces:
+            lines.append(f"{offer.replaces} sayılı teklifin yerini alır")  # noqa: RUF001 -- Turkish copy.
+        self.set_xy(110, 14 if offer.replaces else 16)
+        self._write("\n".join(lines), 9.5, color=MUTED, align="R")
         self._rule(31)
 
     def _rule(self, y: float, color: tuple[int, int, int] = LINE) -> None:
