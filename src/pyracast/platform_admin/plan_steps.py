@@ -58,7 +58,7 @@ def _plan_steps_plants(steps: Mapping[int, ScheduleSteps]) -> QuerySet[Plant]:
     return (
         Plant.objects.filter(pk__in=open_steps, region__tenant__is_internal=False)
         .select_related("region__tenant")
-        .order_by(rank_by("region", region_ids), "name", "pk")
+        .order_by(rank_by("region", region_ids), "region__tenant__name", "name", "pk")
     )
 
 

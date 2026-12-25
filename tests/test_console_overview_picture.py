@@ -9,7 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.epias import EpiasError
 from pyracast.metering.models import (
     EpiasJobError,
@@ -385,6 +385,28 @@ def test_a_morning_without_plans_shows_customers_first_and_one_press_asks_for_ev
     assert "51 days will be tried again." in retried.content.decode()
     assert OfficialScheduleJob.objects.filter(status=EpiasJobStatus.PENDING).count() == 51
     assert "Plant schedule (KGÜP)" not in retried.content.decode()
+
+
+def test_the_overview_and_the_list_order_waiting_plans_by_company_then_plant(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plants = [setup[:2], make_plant(monkeypatch, label="other")]
+    for number, ((system, plant), company, name) in enumerate(
+        zip(plants, ("Beta", "Alpha"), ("Aar", "Zeta"), strict=True), start=900
+    ):
+        Tenant.objects.filter(pk=system.tenant.pk).update(name=company)
+        Plant.objects.filter(pk=plant.pk).update(name=name)
+        _linked_plan(system, plant, "final", number=number)
+    client, _ = verified_admin()
+
+    overview = client.get(reverse("admin:index")).context["plan_steps"].rows
+    listed = client.get(f"{reverse('admin:workspace_plants')}?issue={PLAN_STEPS}")
+
+    assert [row.name for row in overview] == ["Zeta", "Aar"]
+    assert [row.id for row in listed.context["plants"]] == [
+        plants[1][1].region_id,
+        plants[0][1].region_id,
+    ]
 
 
 def test_a_plant_that_left_does_not_keep_the_others_from_being_tried_again(
