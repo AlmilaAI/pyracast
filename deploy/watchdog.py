@@ -141,7 +141,7 @@ def supervised_service(container: dict[str, Any]) -> str | None:
     return service if service in SERVICES else None
 
 
-def inspect_containers(run: Run, compose: list[str]) -> dict[str, dict[str, Any]]:
+def look_at_containers(run: Run, compose: list[str]) -> dict[str, dict[str, Any]]:
     listed = run.command([*compose, "ps", "--all", "--quiet"], capture_output=True, check=True)
     identifiers = listed.stdout.split()
     if not identifiers:
@@ -152,6 +152,15 @@ def inspect_containers(run: Run, compose: list[str]) -> dict[str, dict[str, Any]
         for container in json.loads(inspected.stdout)
         if (service := supervised_service(container)) is not None
     }
+
+
+def inspect_containers(run: Run, compose: list[str]) -> dict[str, dict[str, Any]]:
+    try:
+        return look_at_containers(run, compose)
+    except subprocess.CalledProcessError:
+        # Both commands fail when a container they listed, such as a release's one-off, is gone
+        # before they read it. A new listing leaves it out; a lasting fault fails again.
+        return look_at_containers(run, compose)
 
 
 def service_state(container: dict[str, Any]) -> str:
