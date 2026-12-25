@@ -2003,14 +2003,14 @@ msgstr ""
 msgid "Forecasts are not yet available for plants at this location."
 msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 
+msgid "Forecasts stopped after a change"
+msgstr "Değişiklikten sonra duran tahminler"
+
 msgid "Forecasts calculated afterwards"
 msgstr "Tahminler sonradan hesaplandı"
 
 msgid "Forecasts issued in advance"
 msgstr "Tahminler önceden verildi"
-
-msgid "Forecasts stopped after a change"
-msgstr "Değişiklikten sonra duran tahminler"
 
 msgid "Formula cell"
 msgstr "Formül hücresi"
