@@ -673,6 +673,7 @@ def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cel
             _interval(10, 3.6470474999999998),
             _interval(11, 0.0004),
             _interval(12, 0.0004),
+            _interval(13, 0.001),
         ),
     )
     sheet_800 = _sheet(replace(_report(day_800), display_units=unlicensed_800))
@@ -682,6 +683,7 @@ def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cel
     assert sheet_800["C13"].number_format == "#,##0"
     assert sheet_800["C14"].value == 0.0
     assert sheet_800["C15"].value == 0.0
+    assert sheet_800["C16"].value == 1.0
 
     licensed_day = _day(
         TODAY,
