@@ -35,6 +35,12 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAY = timedelta(days=1)
 PUBLISHED = SLOT - HOUR
 LABEL = {"en": "In service: ", "tr": "Devrede: "}
+BESIDE_A_STOP = {
+    "en": "In service outside the full outage: 26/28 stations, 92.86 MWp (since 8 November)",
+    "tr": "Tam kesinti d\u0131ş\u0131nda devrede: 26/28 istasyon, 92,86 MWp "
+    "(8 Kas\u0131m tarihinden beri)",
+}
+OUTAGES_LINK = {"en": "Update outages", "tr": "Kesintileri güncelle"}
 
 
 def _state_loss(
@@ -44,6 +50,8 @@ def _state_loss(
     stations: tuple[int, ...] = (),
     panels: float | None = None,
     at: datetime = PUBLISHED - 12 * HOUR,
+    until: date | None = None,
+    expected: date | None = None,
 ) -> PlantIncident:
     morning.at(at)
     return save_incident(
@@ -52,10 +60,11 @@ def _state_loss(
         title="Private title",
         notes="Private notes",
         starts_at=local_day_bounds(since, "Europe/Istanbul")[0],
-        ends_at=None,
+        ends_at=until and local_day_bounds(until, "Europe/Istanbul")[1],
         effect="stations_out" if stations else "reduced_capacity",
         stations_out=list(stations),
         available_dc_mw=panels,
+        expected_return_on=expected,
     )
 
 
@@ -244,10 +253,76 @@ def test_no_line_says_what_is_in_service_on_a_day_no_hour_runs(
     total = "0.00 MWh" if stands_still else "50.00 MWh"
     body, html = _bodies(message)
     assert f" {total if language == 'en' else total.replace('.', ',')}" in body
-    for said in (body, html, "\n".join(_cells(message))):
-        assert (LABEL[language] in said) is not stands_still
+    for said in (body, html.replace("\xa0", " "), "\n".join(_cells(message))):
+        assert (BESIDE_A_STOP[language] in said) is not stands_still
+        assert LABEL[language] not in said
     asked = {"en": "recorded as stopped since 9 Nov 2026", "tr": "göre santral"}[language]
     assert (asked in body) is (until is None)
+
+
+@pytest.mark.parametrize(
+    ("ended", "english", "turkish", "in_service"),
+    [
+        pytest.param(
+            True,
+            "2 inverter stations count as in service again from today. Still out?",
+            "2 inverter istasyonu bugünden itibaren yeniden devrede say\u0131l\u0131yor. "
+            "Hâlâ devre d\u0131ş\u0131 m\u0131?",
+            28,
+            id="its-stated-end-has-come",
+        ),
+        pytest.param(
+            False,
+            "2 inverter stations out since 9 Nov 2026; expected return 10 Nov 2026. "
+            "Back to normal?",
+            "9 Kas\u0131m 2026 tarihinden beri 2 inverter istasyonu devre d\u0131ş\u0131; "
+            "beklenen dönüş 10 Kas\u0131m 2026. Normale döndü mü?",
+            26,
+            id="open-with-its-expected-day",
+        ),
+    ],
+)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_question_about_a_loss_says_what_the_forecast_counts(
+    morning: Morning, ended: bool, english: str, turkish: str, in_service: int, language: str
+) -> None:
+    morning.configure(SLOT - DAY, language=language)
+    yesterday = TODAY - DAY
+    loss = _state_loss(
+        morning,
+        yesterday,
+        stations=(4, 17),
+        at=PUBLISHED - (2 * DAY if ended else 12 * HOUR),
+        until=yesterday if ended else None,
+        expected=None if ended else TODAY,
+    )
+    issue = _publish(morning, loss)
+
+    morning.sent()
+
+    counted = assumed_state.assumed_state_for_issue(issue)
+    assert counted is not None
+    assert counted.stations_in_service == in_service
+    question = english if language == "en" else turkish
+    body, html = _bodies(mail.outbox[-1])
+    assert question in body.splitlines()
+    assert question in html.replace("\xa0", " ")
+    assert html.count(OUTAGES_LINK[language]) == body.count(OUTAGES_LINK[language]) == 1
+
+
+def test_the_question_whether_a_job_ran_over_does_not_replace_the_line(morning: Morning) -> None:
+    yesterday = TODAY - DAY
+    job = _state_loss(morning, yesterday, stations=(17,), at=PUBLISHED - 2 * DAY, until=yesterday)
+    resting = _state_loss(morning, yesterday, stations=(4,))
+    _answer(morning, resting, PUBLISHED - 11 * HOUR)
+    _publish(morning, resting, job)
+
+    morning.sent()
+
+    body, _ = _bodies(mail.outbox[-1])
+    asked = "1 inverter station counts as in service again from today. Still out?"
+    assert asked in body
+    assert "In service: 27/28 stations, 96.43 MWp" in body.splitlines()
 
 
 def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning) -> None:

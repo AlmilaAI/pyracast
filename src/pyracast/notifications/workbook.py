@@ -144,7 +144,7 @@ def _notes(
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
     today, tomorrow = report.days[0].day, report.days[-1].day
     if state := report.state_in_service:
-        line = assumed_state_line(state, report.display_units, today=today)
+        line = assumed_state_line(state, report)
         notes.append(f"{day_text(tomorrow)}: {line.replace(NBSP, ' ')}")
     if unchecked := unchecked_outages_line(report):
         notes.append(unchecked)

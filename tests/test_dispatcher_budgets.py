@@ -1325,12 +1325,13 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
 
     def assert_parity(at: datetime, lag: timedelta) -> None:
         window = Window(at, lag)
-        counts, internal_counts = health_module._counts(window)
+        counts, internal_counts, silent_counts = health_module._counts(window)
         assert set(counts) == {item.key for item in CHECKS}
         for item in CHECKS:
             if item.scope == "weather":
                 continue
-            assert counts[item.key] == listed(item, window).count(), (at, item.key)
+            counted = counts[item.key] + silent_counts.get(item.key, 0)
+            assert counted == listed(item, window).count(), (at, item.key)
             if item.scope not in platform_scopes:
                 internal_qs = TABLES[item.scope]().filter(
                     item.condition(window), health_module._internal(item.scope)

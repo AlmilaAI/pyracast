@@ -25,13 +25,14 @@ from pyracast.metering.models import (
     MeterSubscription,
     OfficialRequest,
     OfficialScheduleJob,
+    OfficialSubscription,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.requirements import checks_yesterday
 from pyracast.plants.models import active_plant
 from pyracast.plants.morning_work import method_work_due
 from pyracast.regions.customer_order import CustomerRank, plant_rank, rank_by
-from pyracast.regions.models import approved_at_current_revision
+from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.update_clock import update_windows
 
 FIRST_PLAN_TIME = time(0, 5)
@@ -154,14 +155,21 @@ def history_allowed(now: datetime, extra_live_due: ExtraLiveDue | None = None) -
     )
 
 
+def meters_of(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
+    return MeterSubscription.objects.filter(
+        active=True, plant__region__in=regions.values("pk")
+    ).values("collection_id")
+
+
 def meter_feed_rank(feed: str) -> Case:
     """The best rank among the plants that read this meter; `feed` is the lookup path to it."""
-    return rank_by(
-        feed,
-        lambda regions: MeterSubscription.objects.filter(
-            active=True, plant__region__in=regions.values("pk")
-        ).values("collection_id"),
-    )
+    return rank_by(feed, meters_of)
+
+
+def plan_units_of(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
+    return OfficialSubscription.objects.filter(
+        active=True, mapping__plant__region__in=regions.values("pk")
+    ).values("resource_id")
 
 
 def daily_meter() -> Q:

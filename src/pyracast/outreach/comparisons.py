@@ -18,15 +18,19 @@ from pyracast.outreach.statement import Statement, shown_periods, write_statemen
 from pyracast.plants.models import Plant
 
 
+def every_comparable_plant() -> QuerySet[Plant]:
+    return (
+        Plant.objects.active()
+        .filter(current_configuration__isnull=False)
+        .select_related("region__tenant", "current_configuration")
+    )
+
+
 def comparable_plants(firm: Firm) -> QuerySet[Plant]:
     if firm.tenant_id is None:
         return Plant.objects.none()
-    return (
-        Plant.objects.active()
-        .filter(region__tenant_id=firm.tenant_id, current_configuration__isnull=False)
-        .select_related("region", "current_configuration")
-        .order_by("name", "pk")
-    )
+    plants = every_comparable_plant().filter(region__tenant_id=firm.tenant_id)
+    return plants.order_by("name", "pk")
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,14 +50,19 @@ class Compared:
         ]
         return hashlib.sha256(repr((self.plant.pk, self.public, shown)).encode()).hexdigest()
 
+    @property
+    def restriction(self) -> str:
+        if self.public:
+            return ""
+        return _("This plant's production is not public. Only people of the team may get it.")
+
     def readers(self, people: Sequence[Person]) -> tuple[list[Person], list[NotWritten]]:
         """Of one firm: production nobody else can read stays in the team of its plant."""
         outside = [] if self.public else [person for person in people if person.member_id is None]
         if not outside:
             return list(people), []
-        reason = _("This plant's production is not public. Only people of the team may get it.")
         return [person for person in people if person not in outside], [
-            not_written(outside, reason)
+            not_written(outside, self.restriction)
         ]
 
     def _statement(self, period: Period) -> Statement:
