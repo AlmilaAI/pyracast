@@ -58,7 +58,7 @@ export function buildPlantBody(
             ? {}
             : { inverter_capacity_mw: inverterCapacityMw }),
         ...(answers.licence_choice === "unlicensed_own_site"
-            ? { surplus_to_grid: answers.surplus_to_grid || null }
+            ? { zero_export_device: answers.zero_export_device || null }
             : {}),
         production_start: answers.production_start,
         site_equipment: answers.site_equipment,

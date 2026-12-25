@@ -70,7 +70,7 @@ const samplePayload = {
         dc_capacity_text: "1200",
         permitted_power_mode: "enter" as const,
         permitted_power_text: "1000",
-        surplus_to_grid: "yes" as const,
+        zero_export_device: "no" as const,
         production_start: "2025-10-01",
         site_equipment: "none" as const,
     },

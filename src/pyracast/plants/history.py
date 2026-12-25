@@ -55,6 +55,7 @@ class OutlookReadings:
     unavailable: bool = False
     latest_usable_day: date | None = None
     production_by_upload: bool = False
+    has_confirmed_file: bool = False
     old_production_day: date | None = None
     forecast_reasons: Sequence[object] = ()
 
@@ -286,6 +287,7 @@ def _add_readings(outlook: dict[str, Any], readings: OutlookReadings) -> None:
     outlook.update(
         readings_unavailable=readings.unavailable,
         production_by_upload=readings.production_by_upload,
+        has_confirmed_file=readings.has_confirmed_file,
         old_production_day=readings.old_production_day,
         forecast_reasons=readings.forecast_reasons,
     )
