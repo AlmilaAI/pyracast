@@ -7,7 +7,7 @@ from django.db.migrations.operations.base import Operation
 class Migration(migrations.Migration):
     initial = True
 
-    dependencies: ClassVar[list[tuple[str, str]]] = []
+    dependencies: ClassVar = []
 
     operations: ClassVar[list[Operation]] = [
         migrations.CreateModel(
@@ -22,7 +22,13 @@ class Migration(migrations.Migration):
                 (
                     "source",
                     models.PositiveSmallIntegerField(
-                        choices=[(1, "ENSEMBLE"), (2, "MET_OFFICE"), (3, "CLOUD_LAYERS")]
+                        choices=[
+                            (1, "ENSEMBLE"),
+                            (2, "MET_OFFICE"),
+                            (3, "CLOUD_LAYERS"),
+                            (4, "ICON"),
+                            (5, "WEATHERNEXT"),
+                        ]
                     ),
                 ),
                 ("starts_at", models.DateTimeField()),
@@ -31,11 +37,7 @@ class Migration(migrations.Migration):
                     "gap",
                     models.CharField(
                         blank=True,
-                        choices=[
-                            ("late", "Late"),
-                            ("missing", "Missing"),
-                            ("unreadable", "Unreadable"),
-                        ],
+                        choices=[("missing", "Missing"), ("unreadable", "Unreadable")],
                         default="",
                         max_length=10,
                     ),
@@ -44,7 +46,13 @@ class Migration(migrations.Migration):
                     "road",
                     models.CharField(
                         blank=True,
-                        choices=[("google", "GOOGLE"), ("aws", "AWS"), ("azure", "AZURE")],
+                        choices=[
+                            ("google", "GOOGLE"),
+                            ("aws", "AWS"),
+                            ("azure", "AZURE"),
+                            ("paid", "PAID"),
+                            ("dwd", "DWD"),
+                        ],
                         default="",
                         max_length=6,
                     ),
@@ -67,14 +75,17 @@ class Migration(migrations.Migration):
                         fields=("source", "starts_at"), name="centrerun_run_uniq"
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(("source__in", [1, 2, 3])), name="centrerun_source_chk"
+                        condition=models.Q(("source__in", [1, 2, 3, 4, 5])),
+                        name="centrerun_source_chk",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(("gap__in", ["", "late", "missing", "unreadable"])),
+                        condition=models.Q(("gap__in", ["", "missing", "unreadable"])),
                         name="centrerun_gap_chk",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(("road__in", ["", "google", "aws", "azure"])),
+                        condition=models.Q(
+                            ("road__in", ["", "google", "aws", "azure", "paid", "dwd"])
+                        ),
                         name="centrerun_road_chk",
                     ),
                     models.CheckConstraint(

@@ -87,12 +87,10 @@ CHANGES = [
             "ALTER TABLE regions_region ADD COLUMN purge_warning_sent_at timestamp with time zone",
         ],
         [
-            "columns regions_region.approved_at: changed",
-            "columns regions_region.approved_revision: changed",
-            "columns regions_region.delivery_ends_at: changed",
             "columns regions_region.purge_not_before: changed",
             "columns regions_region.purge_plant_ids: changed",
             "columns regions_region.purge_warning_sent_at: changed",
+            "columns regions_region.tenant_id: changed",
         ],
     ),
     change(
