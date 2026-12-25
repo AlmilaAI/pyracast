@@ -132,7 +132,7 @@ def first_day_with_history(
     facts: PlantMethodFacts, capacity: PlantCapacity, *, renewing: bool = False
 ) -> date:
     """A day that already shows a forecast is renewed on the short record that forecast had."""
-    needed = MIN_METER_DAYS if renewing else PRODUCTION_DAYS_NEEDED
+    needed = MIN_METER_DAYS + METER_LAG_DAYS - 1 if renewing else PRODUCTION_DAYS_NEEDED
     return history_start(facts.history_from, capacity) + needed * DAY
 
 

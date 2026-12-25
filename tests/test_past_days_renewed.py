@@ -432,24 +432,30 @@ def test_older_production_that_came_during_a_calculation_reopens_its_day(site: M
     assert planned_days(site) == QUALIFYING
 
 
-def test_the_reserve_of_a_short_record_is_renewed_with_that_record(site: Morning) -> None:
+@pytest.mark.parametrize(
+    ("record_days", "outcome", "reason"),
+    [(8, "replaced", ""), (7, "not_computed", "short_meter_history")],
+)
+def test_the_reserve_of_a_short_record_is_renewed_with_that_record(
+    site: Morning, record_days: int, outcome: str, reason: str
+) -> None:
     weather_arrives(site)
     site.facts = PlantMethodFacts.objects.create(
         plant=site.plant,
         revision=2,
         latitude=site.facts.latitude,
         longitude=site.facts.longitude,
-        history_from=LAST - 30 * STEP,
+        history_from=LAST - record_days * STEP,
         altitude_m=site.facts.altitude_m,
         actor=site.system.admin,
         recorded_at=site.facts.recorded_at,
         reason="Metering started later",
     )
-    production_arrives(site, LAST - 30 * STEP)
+    production_arrives(site, LAST - record_days * STEP)
     live(site, LAST, diagnostics=RESERVE)
     assert planned_days(site) == [LAST]
-    assert deliver(site) == [(LAST, "replaced", "")]
-    assert forecasts(site, LAST) == [(VERSION, "retrospective")]
+    assert deliver(site) == [(LAST, outcome, reason)]
+    assert forecasts(site, LAST) == ([] if reason else [(VERSION, "retrospective")])
     plans_nothing(site)
 
 

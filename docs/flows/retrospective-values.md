@@ -6,7 +6,7 @@ A day holds its forecast when the live issue made the morning before, ahead of f
 present version and no reserve (`src/pyracast/plants/present_version.py`); nothing replaces that one.
 Estimates start at least two days into the named weather archive and 60 days after the plant's
 [history start](forecast-issuance.md#when-a-morning-runs), including any later capacity start; a day that shows
-a forecast is renewed from the seventh day on.
+a forecast is renewed from the ninth day on.
 A plant can have one open request.
 
 - Days whose forecast is of another version become the present one's. From the plant's first held day on
