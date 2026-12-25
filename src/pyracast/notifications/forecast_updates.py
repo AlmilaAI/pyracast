@@ -1,10 +1,10 @@
 import logging
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import cast
 
-from django.db import InterfaceError, connection, transaction
+from django.db import DatabaseError, InterfaceError, connection, transaction
 from django.db.models import Q
 
 from pyracast.background.failures import log_failure
@@ -199,8 +199,14 @@ def safe_forecast_update_waiting(
     plant: Plant,
     days: Mapping[date, Chosen | Issued] | None,
     now: datetime,
+    *,
+    outages_read: bool = True,
+    on_unread: Callable[[], None] = lambda: None,
 ) -> bool:
+    """A check that fails holds nothing back; `on_unread` learns that the database refused it."""
     if not may_wait(delivery, now) or not plant_is_update_eligible(plant):
+        return False
+    if not outages_read and plant.forecast_updates_dirty_since is not None:
         return False
     try:
         with transaction.atomic():
@@ -242,6 +248,8 @@ def safe_forecast_update_waiting(
             delivery_id=delivery.pk,
             plant_id=plant.pk,
         )
+        if isinstance(error, DatabaseError):
+            on_unread()
         return False
 
 
