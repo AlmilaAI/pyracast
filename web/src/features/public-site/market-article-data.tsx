@@ -23,7 +23,7 @@ export function MarketArticleData({ page }: { page: MarketPage }) {
                 description,
                 inLanguage: language,
                 url: `${siteOrigin}${path}`,
-                image: `${siteOrigin}${previewImage(language)}`,
+                image: `${siteOrigin}${previewImage(language, page).url}`,
                 dateModified: updated,
                 author: organization,
                 publisher: organization,

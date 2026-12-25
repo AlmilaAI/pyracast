@@ -60,11 +60,16 @@ export function example(day: string) {
         tolerance: ruleOnOrAfter("kupst.tolerance.licensed", day),
         coefficient: ruleOnOrAfter("kupst.coefficient.licensed", day),
     };
-    return { rules, charge: kupstOfHour(exampleHour, rules) };
+    const priceFloor = { ...rules.priceFloor, value: 0 };
+    return {
+        rules,
+        charge: kupstOfHour(exampleHour, rules),
+        withoutFloor: kupstOfHour(exampleHour, { ...rules, priceFloor }),
+    };
 }
 
 function exampleFigure(name: string, day: string): string {
-    const { rules, charge } = example(day);
+    const { charge, withoutFloor } = example(day);
     switch (name) {
         case "plan":
             return energy(charge.planMwh);
@@ -76,12 +81,8 @@ function exampleFigure(name: string, day: string): string {
             return energyPrice(charge.systemMarginalPrice);
         case "amount":
             return proseMoney(charge.amount);
-        case "amountWithoutFloor": {
-            const priceFloor = { ...rules.priceFloor, value: 0 };
-            return proseMoney(
-                kupstOfHour(exampleHour, { ...rules, priceFloor }).amount,
-            );
-        }
+        case "amountWithoutFloor":
+            return proseMoney(withoutFloor.amount);
         default:
             throw new Error(`No example figure ${name}.`);
     }

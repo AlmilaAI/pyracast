@@ -9,6 +9,7 @@ import { ArticlePage } from "./article-page";
 import { CheckedOn } from "./checked-on";
 import { example, percent, withFigures } from "./figures";
 import { plantKinds } from "./kupst";
+import { FloorFigure, HourFigure } from "./kupst-figures";
 import { KupstSteps } from "./kupst-steps";
 import calculator from "./kupst-calculator.tr.json";
 import copy from "./kupst-guide.tr.json";
@@ -65,6 +66,7 @@ function RateTable({ day }: { day: string }) {
 
 export function KupstGuide({ day }: { day: string }) {
     const { sections } = copy;
+    const hour = example(day);
     const text = (value: string) => withFigures(value, day);
     const paragraphs = (values: string[]) =>
         values.map((value) => <p key={value}>{text(value)}</p>);
@@ -98,6 +100,8 @@ export function KupstGuide({ day }: { day: string }) {
             intro={
                 <>
                     <p>{text(copy.intro)}</p>
+                    <HourFigure {...hour} />
+                    <p>{text(copy.definition)}</p>
                     <p className={styles.next}>
                         <a href={publicPath("tr", "kupstCalculator")}>
                             {copy.calculator}
@@ -110,7 +114,10 @@ export function KupstGuide({ day }: { day: string }) {
                 section(
                     "nasil-hesaplanir",
                     sections.calculate,
-                    <KupstSteps {...example(day)} />,
+                    <>
+                        <KupstSteps {...hour} />
+                        <FloorFigure {...hour} />
+                    </>,
                     [
                         decision("madde 1"),
                         ruleOnOrAfter("kupst.priceFloor", day),

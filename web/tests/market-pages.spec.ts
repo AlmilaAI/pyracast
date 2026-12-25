@@ -144,8 +144,51 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
         headline: guide.title,
         inLanguage: "tr",
         url: `https://pyracast.app${guide.path}`,
-        image: "https://pyracast.app/tr/opengraph-image",
+        image: "https://pyracast.app/identity/kupst.png",
         dateModified: guide.updated,
+    });
+});
+
+test("the guide shares its own illustrated cover", async ({
+    page,
+    request,
+}) => {
+    await page.goto(guide.path);
+    const path = "/identity/kupst.png";
+    for (const selector of ['property="og:image"', 'name="twitter:image"']) {
+        await expect(page.locator(`meta[${selector}]`)).toHaveAttribute(
+            "content",
+            `https://pyracast.app${path}`,
+        );
+    }
+    await expect(page.locator('meta[property="og:image:alt"]')).toHaveAttribute(
+        "content",
+        /KÜPST.*Plandan sapmanın bedeli/,
+    );
+    const cover = await request.get(path);
+    expect(cover.headers()["content-type"]).toContain("image/png");
+    const png = await cover.body();
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+});
+
+test.describe("guide without scripts", () => {
+    test.use({
+        javaScriptEnabled: false,
+        viewport: { width: 390, height: 844 },
+    });
+
+    test("the figures explain the billable energy and the missing floor", async ({
+        page,
+    }) => {
+        await page.goto(guide.path);
+        const energy = page.getByRole("img", {
+            name: /Son plan 10\sMWh.*9,2–10,8\sMWh.*1,2\sMWh/,
+        });
+        await expect(energy).toContainText(/1,2\sMWh/);
+        const floor = page.getByRole("img", {
+            name: /Taban fiyatı.*36,00\sTL.*45,00\sTL.*9,00\sTL/,
+        });
+        await expect(floor).toContainText(/\+9,00\sTL/);
     });
 });
 

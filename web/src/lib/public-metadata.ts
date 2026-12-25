@@ -109,8 +109,22 @@ const descriptions = {
     },
 };
 
-export const previewImage = (language: Language) =>
-    language === "tr" ? "/tr/opengraph-image" : "/opengraph-image";
+export function previewImage(language: Language, page: PublicPage) {
+    if (page === "kupstGuide")
+        return {
+            url: "/identity/kupst.png",
+            alt: "KÜPST — Plandan sapmanın bedeli ne kadar? Güneş panellerinin ardında yükselen güneş.",
+        };
+    return language === "tr"
+        ? {
+              url: "/tr/opengraph-image",
+              alt: "Pyracast — güneş enerjisi üretim tahmini",
+          }
+        : {
+              url: "/opengraph-image",
+              alt: "Pyracast — solar generation forecasts",
+          };
+}
 
 export function publicMetadata(language: Language, page: PublicPage): Metadata {
     const { title, description } = isMarketPage(page)
@@ -118,11 +132,7 @@ export function publicMetadata(language: Language, page: PublicPage): Metadata {
         : descriptions[language][page];
     const canonical = publicPath(language, page);
     const twin = !isMarketPage(page);
-    const image = previewImage(language);
-    const imageAlt =
-        language === "tr"
-            ? "Pyracast — güneş enerjisi üretim tahmini"
-            : "Pyracast — solar generation forecasts";
+    const image = previewImage(language, page);
     return {
         title: { absolute: `${title} | Pyracast` },
         description,
@@ -147,13 +157,13 @@ export function publicMetadata(language: Language, page: PublicPage): Metadata {
             ...(twin && {
                 alternateLocale: language === "tr" ? "en_US" : "tr_TR",
             }),
-            images: [{ url: image, width: 1200, height: 630, alt: imageAlt }],
+            images: [{ ...image, width: 1200, height: 630 }],
         },
         twitter: {
             card: "summary_large_image",
             title: `${title} | Pyracast`,
             description,
-            images: [{ url: image, alt: imageAlt }],
+            images: [image],
         },
     };
 }

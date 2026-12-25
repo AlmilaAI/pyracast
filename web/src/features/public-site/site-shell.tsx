@@ -27,7 +27,7 @@ export function SiteShell({
         (guide) => guide.language === language,
     );
     return (
-        <div className={styles.site}>
+        <div className={styles.site} data-page={page}>
             <a className={styles.skipLink} href="#main-content">
                 {copy.skip}
             </a>

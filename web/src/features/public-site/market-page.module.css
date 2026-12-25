@@ -6,7 +6,7 @@
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-    color: var(--teal-753);
+    color: var(--article-link);
     text-decoration: underline !important;
     text-underline-offset: 3px;
 }
@@ -22,7 +22,7 @@
     padding: var(--space-1) var(--space-2) var(--space-1) 0;
     font-size: 0.8rem;
     line-height: 1.5;
-    color: var(--teal-753);
+    color: var(--article-link);
     text-decoration: underline !important;
     text-underline-offset: 3px;
 }

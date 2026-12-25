@@ -1,5 +1,6 @@
 .site {
     --paper: var(--cream-39);
+    --article-link: var(--teal-753);
     --ink: var(--forest);
     --muted: var(--neutral-624);
     --accent: var(--teal-729);
@@ -302,7 +303,7 @@
 }
 .legalHeader .eyebrow {
     margin-bottom: var(--space-4);
-    color: var(--teal-753);
+    color: var(--article-link);
 }
 .site .legalHeader h1 {
     font-size: clamp(2.3rem, 5vw, 3.5rem);
@@ -376,7 +377,7 @@
 }
 .site .legalContact a,
 .site .legalSection p a {
-    color: var(--teal-753);
+    color: var(--article-link);
     text-decoration: underline;
     text-underline-offset: 3px;
 }
@@ -484,5 +485,27 @@
         scroll-behavior: auto;
         animation: none;
         transition: none;
+    }
+}
+@media (prefers-color-scheme: dark) {
+    .site[data-page="kupstGuide"] {
+        color-scheme: dark;
+        --paper: var(--forest);
+        --ink: var(--cream);
+        --muted: var(--green-163);
+        --rule: var(--teal-729);
+        --line: var(--rule);
+        --article-link: var(--amber);
+    }
+    .site[data-page="kupstGuide"] a:focus-visible {
+        outline-color: var(--amber);
+    }
+    .site[data-page="kupstGuide"]
+        :is(.brand, .footerBrand)
+        :is(g[fill], path:last-child[fill]) {
+        fill: var(--ink);
+    }
+    .site[data-page="kupstGuide"] :is(.skipLink, .login:hover, tbody tr:hover) {
+        background: var(--forest-822);
     }
 }
