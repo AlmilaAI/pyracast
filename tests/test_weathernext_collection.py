@@ -62,7 +62,10 @@ def key(settings: LazySettings) -> None:
 
 @pytest.fixture
 def at(monkeypatch: pytest.MonkeyPatch) -> Callable[[datetime], None]:
-    return lambda moment: monkeypatch.setattr(timezone, "now", lambda: moment)
+    """Moves one clock, so that a reading under way sees the time pass."""
+    clock = [DAWN]
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    return lambda moment: clock.__setitem__(0, moment)
 
 
 @pytest.fixture(autouse=True)
