@@ -121,7 +121,6 @@ class Month:
     began_inside: bool = False
     # Days whose recalculated forecast knew a partial outage that was recorded later.
     later_outages: tuple[date, ...] = ()
-    methods: frozenset[str] = frozenset()
 
     @property
     def usable(self) -> bool:
@@ -186,6 +185,11 @@ class Period:
     @property
     def origin(self) -> Origin:
         return self.months[-1].origin
+
+    @property
+    def begins_metered(self) -> bool:
+        """A record with no month of enough output spans more months than it covers."""
+        return _metered_days(self.months[0]) >= DAYS_A_MONTH
 
     @property
     def clock_doubted(self) -> bool:

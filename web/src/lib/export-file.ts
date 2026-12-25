@@ -45,6 +45,7 @@ const COLUMN_UNITS = {
     production_start: null,
     eic: null,
     all_plants_mwh: "energy",
+    all_plants_provisional_mwh: "energy",
 } as const satisfies Record<string, keyof ExportUnits | null>;
 
 export type ExportColumn = keyof typeof COLUMN_UNITS;

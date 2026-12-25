@@ -31,6 +31,7 @@ from pyracast.plants.models import (
 from pyracast.shared_correction.centre_version import (
     CENTRE_FITS,
     OPEN_BLEND_V6,
+    OPEN_BLEND_V7,
     WithheldError,
     centre_forecast,
 )
@@ -66,7 +67,7 @@ LONG_RECORD_DAYS = 180
 LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
 # For the day after the forecast's own, from the first days that allow a forecast: the first that
 # answers. Without any, each record's own version answers again.
-TOMORROW_VERSIONS: tuple[str, ...] = (OPEN_BLEND_V6,)
+TOMORROW_VERSIONS: tuple[str, ...] = (OPEN_BLEND_V7, OPEN_BLEND_V6)
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is

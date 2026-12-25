@@ -15,7 +15,7 @@ from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
 from tests.support.production_changes import edit, write
-from tests.support.updated_forecast_mail import MINUTE, Morning, mail_plant
+from tests.support.updated_forecast_mail import MINUTE, Morning, mail_plant, on_record_days
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -236,6 +236,18 @@ def test_before_the_daily_email_the_change_travels_with_it(morning: Morning) -> 
         "email": "regular",
         "leaves_at": "09:00",
     }
+
+
+def test_no_email_is_promised_before_the_first_settled_forecast(morning: Morning) -> None:
+    m = morning
+    m.configure(at("08:00"))
+    issue(m.facts, TODAY, SLOT - 20 * MINUTE, 50, daylight_hours=(8, 17))
+    on_record_days(m.publish(SLOT - 20 * MINUTE), 8)
+
+    receipt = enter(m, at("08:50"), TOMORROWS_STOP)
+
+    assert receipt["change_follow_up"] == NOBODY_WRITES
+    assert day_of(m) == []
 
 
 def test_without_an_email_that_left_today_no_update_is_promised(morning: Morning) -> None:

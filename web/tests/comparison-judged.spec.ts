@@ -97,7 +97,7 @@ for (const { language, copy } of [
             slot: "Forecast time: 2 Dec 2026, 08:40",
             update: "Updated: 14:12",
             stations: "In service: 23/28 stations, 107.18 MWp (since 2 Dec)",
-            match: "The plan is the same as our 08:40 forecast.",
+            match: "The plan is the same as our 08:40 forecast in all 5 compared hours.",
         },
     },
     {
@@ -114,7 +114,7 @@ for (const { language, copy } of [
             update: "Güncellendi: 14:12",
             stations:
                 "Devrede: 23/28 istasyon, 107,18 MWp (2 Ara tarihinden beri)",
-            match: "KGÜP, 08:40 tahminimizle aynı.",
+            match: "KGÜP, karşılaştırılan 5 saatin tümünde 08:40 tahminimizle aynı.",
         },
     },
 ] as const)

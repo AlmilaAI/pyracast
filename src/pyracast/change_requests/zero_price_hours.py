@@ -87,27 +87,23 @@ def tomorrows_zero_prices(now: datetime) -> frozenset[datetime]:
 def zero_price_hours(
     plant: Plant, now: datetime, *, by_mail: bool = False
 ) -> ZeroPriceHours | None:
-    """What a plant paid the market price is asked about: nothing once a price stop is planned or
-    proposed, nor while its forecasts are off. An email asks nothing by a provisional forecast."""
+    """What a plant that may be paid the market price is asked about: nothing once a price stop is
+    planned or proposed, nor while its forecasts are off. An email asks nothing by a provisional
+    forecast."""
     if not delivery_is_on(plant.region, now):
         return None
     zero_priced = tomorrows_zero_prices(now)
     if len(zero_priced) < HOURS_WORTH_ASKING or plant.region.timezone != MARKET_ZONE.key:
         return None
     day = market_tomorrow(now)
-    if not _paid_market_price(plant, day):
+    _revision, regime = plant_regime(plant) or (0, ())
+    if paid_market_price(regime, day) is False:
         return None
     try:
         return _forecast_in(zero_priced, plant, day, now, by_mail=by_mail)
     except DamagedStoredDataError as damage:
         log_fault("plant", plant.pk, day, "zero_price_hours", damage)
         return None
-
-
-def _paid_market_price(plant: Plant, day: date) -> bool:
-    regime = plant_regime(plant)
-    row = in_force(regime[1], day) if regime else None
-    return row is not None and paid_market_price(row, day)
 
 
 def _forecast_in(

@@ -220,8 +220,26 @@ def test_numbers_of_the_evening_are_known_by_the_points_that_both_runs_hold(
     assert CentreRun.objects.get(starts_at=DAWN_RUN.starts_at).gap == ""
 
 
+@pytest.mark.parametrize("damage", [{"content": b"damaged"}, {"layout": {"points": None}}])
+def test_a_damaged_run_of_the_evening_does_not_keep_that_of_dawn_out(
+    service: WeatherNextService, damage: dict[str, Any], pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    service.notes = [note_of(EVENING_RUN)]
+    deliver(EVENING_RUN)
+    CentreRun.objects.update(**damage)
+    service.notes = [note_of(DAWN_RUN)]
+    service.light = {"39.05": OTHER_LIGHT}
+
+    deliver(DAWN_RUN)
+
+    assert values(CentreRun.objects.get(starts_at=DAWN_RUN.starts_at)) == [list(OTHER_LIGHT)]
+    assert "centre_run_not_compared" in pyracast_logs.text
+
+
 def test_after_the_last_look_a_run_is_a_gap_and_nothing_is_asked(
-    service: WeatherNextService, at: Callable[[datetime], None]
+    service: WeatherNextService,
+    at: Callable[[datetime], None],
+    pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
     at(last_look(DAY) + timedelta(hours=1))
 
@@ -229,6 +247,7 @@ def test_after_the_last_look_a_run_is_a_gap_and_nothing_is_asked(
 
     assert CentreRun.objects.get().gap == "missing"
     assert service.requests == []
+    assert "points_asked=0 points_kept=0" in pyracast_logs.text
 
 
 def test_runs_are_wanted_from_their_usual_hour_and_for_no_past_day() -> None:
@@ -244,14 +263,18 @@ def test_runs_are_wanted_from_their_usual_hour_and_for_no_past_day() -> None:
 
 
 @pytest.mark.parametrize("wrong", [None, -1, 1501, 1601, "40"])
-def test_a_point_without_a_whole_possible_day_is_left_out(
-    service: WeatherNextService, wrong: object
+def test_a_point_without_a_whole_possible_day_is_left_out_and_not_asked_again(
+    service: WeatherNextService, wrong: object, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
     open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.light = {"39.05": (*LIGHT[:9], wrong, *LIGHT[10:])}
     deliver(DAWN_RUN)
     row = CentreRun.objects.get()
     assert (row.layout["points"], row.layout["shape"]) == ([[41.27, 32.68]], [1, 24])
+    assert "points_asked=2 points_kept=1" in pyracast_logs.text
+    requests = len(service.requests)
+    deliver(DAWN_RUN)
+    assert len(service.requests) == requests
 
     row.delete()
     service.light["41.27"] = service.light["39.05"]

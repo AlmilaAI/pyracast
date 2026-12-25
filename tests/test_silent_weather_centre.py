@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from django.db.models import F
 from django.utils import timezone
 
 from pyracast.orchestration.delivery_health import delivery_health
@@ -70,6 +71,14 @@ def test_only_a_kept_run_ends_the_silence() -> None:
     assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 2
 
     keep(SITE, evening_run(TOMORROW))
+    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+
+
+def test_runs_that_come_after_the_last_look_do_not_end_the_silence() -> None:
+    keep(SITE, *(ensemble_run(TOMORROW - back * DAY) for back in range(5)))
+    late = CentreRun.objects.filter(day__gt=TOMORROW - 3 * DAY)
+    late.update(published_at=F("read_at") + DAY)
+
     assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
 
 

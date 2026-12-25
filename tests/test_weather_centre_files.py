@@ -29,8 +29,8 @@ from pyracast.weather_centres.reading import (
     order,
     roads,
 )
-from pyracast.weather_centres.reading.child import LateRun, ReadRun, read_apart
-from pyracast.weather_centres.reading.content import Content, LateRunError
+from pyracast.weather_centres.reading.child import ReadRun, read_apart
+from pyracast.weather_centres.reading.content import Content
 from pyracast.weather_centres.runs import (
     ROADS,
     Road,
@@ -69,8 +69,7 @@ def stores(monkeypatch: pytest.MonkeyPatch) -> Iterator[CentreStores]:
 def _read(
     run: Run, road: Road | None = None, points: Sequence[tuple[float, float]] = ()
 ) -> Content:
-    by = last_look(run.day)
-    return roads.read_run(run, road or ROADS[run.source][0], points, by=by, seconds=20)[0]
+    return roads.read_run(run, road or ROADS[run.source][0], points, seconds=20)[0]
 
 
 def _failure(run: Run, road: Road | None = None) -> str:
@@ -143,9 +142,7 @@ def test_clock_of_the_met_office_changed_with_one_run(
     monkeypatch.setattr(met_office, "_field", lambda *_: (box, "13"))
     objects = type("Objects", (), {"newest_change": None})()
 
-    content = met_office.read_met_office(
-        objects, Run(Source.MET_OFFICE, starts_at), "folder", starts_at
-    )
+    content = met_office.read_met_office(objects, Run(Source.MET_OFFICE, starts_at), "folder")
 
     assert content.layout["light_is"] == light_is
 
@@ -401,25 +398,20 @@ def test_file_that_changes_between_parts_asked_for_side_by_side_gives_no_values(
 
 
 @pytest.mark.parametrize("run", [ENSEMBLE_RUN, MET_OFFICE_RUN])
-def test_run_that_came_after_the_last_look_is_late(stores: CentreStores, run: Run) -> None:
+def test_run_that_came_after_the_last_look_says_when(stores: CentreStores, run: Run) -> None:
     published = last_look(run.day) + timedelta(minutes=10)
     stores.publish(published)
 
-    with pytest.raises(LateRunError) as caught:
-        _read(run)
-
-    assert caught.value.published_at == published
+    assert _read(run).published_at == published
 
 
-def test_late_run_of_the_met_office_costs_one_file(stores: CentreStores) -> None:
-    stores.publish(last_look(MET_OFFICE_RUN.day) + timedelta(minutes=10))
+def test_unfinished_run_of_the_met_office_costs_one_question(stores: CentreStores) -> None:
+    (last,) = (key for key in stores.named(LAST_MET_OFFICE) if "amazonaws" in key)
+    stores.lose(LAST_MET_OFFICE)
 
-    with pytest.raises(LateRunError):
-        _read(MET_OFFICE_RUN)
+    assert _failure(MET_OFFICE_RUN) == NOT_READY
 
-    assert {request.url.path for request in stores.requests} == {
-        f"/{key}" for key in stores.named(LAST_MET_OFFICE) if "amazonaws" in key
-    }
+    assert [request.url.path for request in stores.requests] == [f"/{last}"]
 
 
 def test_busy_store_is_asked_again_and_a_refusal_ends_the_road(
@@ -462,9 +454,8 @@ def test_cloud_cell_is_the_nearest_unless_another_fits_the_height(
     )
 
 
-def _apart(run: Run, *, seconds: float = 30, wait: bool = False) -> ReadRun | LateRun:
-    by = last_look(run.day)
-    return read_apart(run, ROADS[run.source][0], [], by=by, seconds=seconds, wait=wait)
+def _apart(run: Run, *, seconds: float = 30) -> ReadRun:
+    return read_apart(run, ROADS[run.source][0], [], seconds=seconds)
 
 
 def test_process_of_its_own_gives_the_same_values(stores: CentreStores) -> None:
@@ -472,18 +463,10 @@ def test_process_of_its_own_gives_the_same_values(stores: CentreStores) -> None:
 
     answer = _apart(MET_OFFICE_RUN)
 
-    assert isinstance(answer, ReadRun)
     held = unpacked(answer.content, answer.layout["shape"], answer.layout["per_unit"])
     assert held.tolist() == expected.values.tolist()
     assert answer.published_at == expected.published_at
     assert answer.downloaded_bytes > 100_000
-
-
-def test_process_of_its_own_tells_that_the_run_was_late(stores: CentreStores) -> None:
-    published = last_look(MET_OFFICE_RUN.day) + timedelta(minutes=1)
-    stores.publish(published)
-
-    assert _apart(MET_OFFICE_RUN) == LateRun(published)
 
 
 def test_store_that_hangs_is_left_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -510,17 +493,9 @@ def _order(run: Run, *, wait: bool, seconds: float = 20) -> dict[str, object]:
         "job": run.job,
         "road": ROADS[run.source][0].value,
         "points": [],
-        "by": last_look(run.day).isoformat(),
         "seconds": seconds,
         "wait": wait,
     }
-
-
-def test_late_run_ends_the_waiting(stores: CentreStores) -> None:
-    published = last_look(MET_OFFICE_RUN.day) + timedelta(minutes=1)
-    stores.publish(published)
-
-    assert order.answered(_order(MET_OFFICE_RUN, wait=True)) == {"late": published.isoformat()}
 
 
 def test_awaited_run_is_read_as_soon_as_it_is_there(

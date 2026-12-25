@@ -32,6 +32,7 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
     PlantMethodFacts,
+    SchemeKind,
 )
 from tests.support.domain import make_system
 from tests.support.forecast_replay import (
@@ -232,9 +233,11 @@ def test_a_doubted_clock_beside_a_record_proves_nothing(site: StandingPlant) -> 
 @pytest.mark.parametrize("cause", ["price", "refused"])
 def test_the_cause_of_a_stop_does_not_matter(site: StandingPlant, cause: str) -> None:
     if cause == "price":
+        site.pay(SchemeKind.MARKET)
         site.prices(MONDAY, range(10, 13))
     site.measure(MONDAY, range(10, 13))
     site.judge()
+    assert site.verdicts() == ["price" if cause == "price" else "asked"]
     if cause == "refused":
         site.review(site.questions()[0], RejectCandidate("no"))
     assert left_out(site, MONDAY) == hours(MONDAY, 10, 11, 12)

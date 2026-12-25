@@ -423,10 +423,18 @@ def test_days_of_a_later_outage_are_written_as_spans() -> None:
     assert block["later_outages"].endswith("3 Kasım – 4 Kasım, 8 Kasım.")  # noqa: RUF001 -- Turkish copy.
 
 
-def test_the_table_also_names_the_method_of_a_later_release() -> None:
-    chosen = replace(month(NOVEMBER), methods=frozenset({"open-blend-v6", "open-blend-v99"}))
+def test_the_table_names_no_method() -> None:
+    table = comparison_table(PLANT, [alone(month(NOVEMBER)).month], NOW, public=True)
 
-    table = comparison_table(PLANT, [alone(chosen).month], NOW, public=True)
-
-    summary = load_workbook(BytesIO(table))["Özet"].iter_rows(max_col=2, values_only=True)
-    assert ("Yöntem", "Open Blend v6, open-blend-v99") in list(summary)
+    summary = load_workbook(BytesIO(table))["Özet"].iter_rows(max_col=1, values_only=True)
+    assert [label for (label,) in summary] == [
+        "Santral",
+        "Dönem",
+        "Hesaba katılan",  # noqa: RUF001 -- Turkish copy.
+        "Ortalama saatlik hata, ilk KGÜP (MWh)",
+        "Ortalama saatlik hata, Pyracast (MWh)",
+        "Hata",
+        "Üretim",
+        "KGÜP",
+        "Verinin okunduğu zaman",
+    ]
