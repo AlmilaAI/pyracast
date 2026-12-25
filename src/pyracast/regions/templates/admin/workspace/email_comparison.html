@@ -15,7 +15,7 @@
   {% if compared %}<form method="post" class="panel form" data-compared-figures>{% csrf_token %}
     {{ form.submission }}<input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="people" value="{{ people }}">
     {% if rows %}<div class="field"><fieldset><legend>{{ plant.name }}: {% translate "our error beside the first KGÜP" %}</legend>
-      {% for row in rows %}<label><input type="radio" name="period" value="{{ forloop.counter0 }}"{% if form.period.value|stringformat:"s" == forloop.counter0|stringformat:"s" %} checked{% endif %}{% if not row.sendable or not sendable %} disabled{% endif %}><span class="cell"><span>{{ row.label }}{% if row.result %}: {{ row.result }}{% endif %}</span><span class="row-meta">{{ row.span }}{% if row.reason %}. {{ row.reason }}{% endif %}</span></span></label>{% endfor %}
+      {% for row in rows %}<label><input type="radio" name="period" value="{{ forloop.counter0 }}"{% if form.period.value|stringformat:"s" == forloop.counter0|stringformat:"s" %} checked{% endif %}{% if not row.sendable or not sendable %} disabled{% endif %}><span class="cell"><span>{{ row.label }}{% if row.result %}: {{ row.result }}{% endif %}</span><span class="row-meta">{{ row.span }}{% if row.mean_errors %} · {{ row.mean_errors }}{% endif %}{% if row.reason %}. {{ row.reason }}{% endif %}</span></span></label>{% endfor %}
     </fieldset></div>{% endif %}
     {% if left %}{% include "admin/workspace/email_left.html" %}{% endif %}
     {% if sendable %}
