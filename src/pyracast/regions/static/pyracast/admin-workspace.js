@@ -259,3 +259,36 @@ document.querySelectorAll("iframe.mail-view").forEach((frame) => {
   frame.closest("details")?.addEventListener("toggle", fit);
   fit();
 });
+
+// Keep the chosen-recipient count current and route Enter in add/search inputs to their own action.
+const recipientSummary = document.querySelector("[data-recipient-summary]");
+if (recipientSummary instanceof HTMLElement) {
+  const form = recipientSummary.closest("form");
+  const syncSummary = () => {
+    const counts = { to: 0, cc: 0, bcc: 0 };
+    form?.querySelectorAll(".person-row").forEach((row) => {
+      const box = row.querySelector('input[type="checkbox"]');
+      if (!(box instanceof HTMLInputElement) || !box.checked) return;
+      const role = row.querySelector('.role-bar input[type="radio"]:checked');
+      const value = role instanceof HTMLInputElement ? role.value : "to";
+      if (value in counts) counts[value] += 1;
+    });
+    const parts = [`${recipientSummary.dataset.labelTo} ${counts.to}`];
+    if (counts.cc) parts.push(`${recipientSummary.dataset.labelCc} ${counts.cc}`);
+    if (counts.bcc) parts.push(`${recipientSummary.dataset.labelBcc} ${counts.bcc}`);
+    recipientSummary.textContent = parts.join(" · ");
+  };
+  form?.addEventListener("change", syncSummary);
+  window.addEventListener("pageshow", syncSummary);
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || !input.dataset.enterAction) return;
+  event.preventDefault();
+  const sourceId = input.dataset.enterSource;
+  const source = sourceId ? document.getElementById(sourceId) : input;
+  if (!(source instanceof HTMLInputElement) || !source.value.trim()) return;
+  const button = input.form?.querySelector(`button[name="action"][value="${input.dataset.enterAction}"]`);
+  if (button instanceof HTMLButtonElement) button.click();
+});

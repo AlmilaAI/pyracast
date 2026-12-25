@@ -21,7 +21,14 @@ from pyracast.outreach.models import (
     SenderDetails,
 )
 from pyracast.outreach.operations import NewContact, Signature, When
-from pyracast.outreach.people import Addressee, Firm, Person, chosen, outsiders, team
+from pyracast.outreach.people import (
+    Addressee,
+    Firm,
+    Person,
+    outsiders,
+    picked_with_roles,
+    team,
+)
 
 ZONE = ZoneInfo("Europe/Istanbul")
 MAILBOX = "deniz@posta.example"
@@ -112,10 +119,16 @@ def draft(operator: User, firm: Firm, keys: Sequence[str] = ()) -> UUID:
     submission = uuid4()
     members = team(firm)
     everyone = [person.key for person in [*members, *outsiders(firm, members)]]
+    roles = dict.fromkeys(keys or everyone, RecipientRole.TO)
+    addressees = [
+        item
+        for item in picked_with_roles(firm, roles)
+        if not item.person.own and not item.person.refused
+    ]
     operations.write_drafts(
         Platform(operator),
         submission,
-        as_to(chosen(firm, keys or everyone)),
+        addressees,
         "Örnek GES: 30 günlük deneme",
         MESSAGE,
     )

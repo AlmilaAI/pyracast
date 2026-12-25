@@ -1,4 +1,6 @@
-{% autoescape off %}{% block body %}{{ message }}
+{% autoescape off %}{% block body %}{{ greeting }}
+
+{{ message }}
 {% if comparison %}{% include "mail/comparison.txt" %}{% endif %}{% if closing %}
 {{ closing }}
 {% endif %}{% endblock %}

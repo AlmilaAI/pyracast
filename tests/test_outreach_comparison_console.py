@@ -240,12 +240,18 @@ def test_an_outsider_of_a_private_plant_stops_nobody_of_the_team(
 
 def test_a_comparison_goes_to_the_team_the_page_showed(series_reads: SeriesReads) -> None:
     plant = recalculated_plant(series_reads)
-    client, member, whom = opened(plant)
-    address = page("email_comparison", **whom | {"to": "team"})
+    client, member, _whom = opened(plant)
+    zeynep = join(plant.firm, "zeynep")
+    address = (
+        f"{reverse('admin:workspace_email_comparison')}"
+        f"?firm={plant.firm.tenant_id}&to=member-{member.pk}&to=member-{zeynep.pk}"
+    )
     shown = client.get(address)
-    join(plant.firm, "zeynep")
     client.post(address, answers(shown))
-    assert OutreachMail.objects.get().recipients.get().address == member.email
+    assert {r.address for r in OutreachMail.objects.get().recipients.all()} == {
+        member.email,
+        zeynep.email,
+    }
     OutreachMail.objects.all().delete()
     Membership.objects.filter(user=member).delete()
     again = client.post(address, answers(shown))
@@ -319,32 +325,17 @@ def test_a_text_greets_one_named_person(
     monkeypatch.setattr("pyracast.platform_admin.outreach_comparison.uses_us", lambda _firm: False)
     shown = client.get(page("email_comparison", **whom))
     client.post(page("email_comparison", **whom), answers(shown))
-    assert OutreachMail.objects.get().message.startswith(
-        "Sayın Ayşe Gök,\n\nGüneş santrallerine ertesi günün saatlik üretim tahminini "  # noqa: RUF001 -- Turkish copy.
-        "gönderiyoruz; "
+    mail = OutreachMail.objects.get()
+    assert mail.message.startswith(
+        "Güneş santrallerine ertesi günün saatlik üretim tahminini gönderiyoruz; "
+    )
+    assert "Sayın Ayşe Gök,</p>" in text(  # noqa: RUF001 -- Turkish copy.
+        client.get(reverse("admin:workspace_email_draft_preview", args=(mail.submission,)))
     )
     form = client.get(page("email_text", **whom)).context["form"]
-    assert form.initial["message"] == "Sayın Ayşe Gök,\n\n"  # noqa: RUF001 -- Turkish copy.
+    assert form.initial.get("message", "") == ""
     empty = {"submission": str(uuid4()), "subject": "Deneme", "message": "Sayın Ayşe Gök,"}  # noqa: RUF001 -- Turkish copy.
     assert "Write your text." in text(client.post(page("email_text", **whom), empty), 400)
-    add_contact(User.objects.get(email="deniz@operator.example"), plant.firm, "mehmet@gol.example")
-    both = f"&to=contact-{Contact.objects.get().pk}"
-    form = client.get(page("email_text", **whom) + both).context["form"]
-    assert form.initial["message"] == "Sayın Ayşe Gök ve Mehmet Demir,\n\n"  # noqa: RUF001 -- Turkish copy.
-    for name, address in (("Can Yılmaz", "can@gol.example"), ("Ece Kaya", "ece@gol.example")):  # noqa: RUF001 -- Turkish copy.
-        add_contact(
-            User.objects.get(email="deniz@operator.example"),
-            plant.firm,
-            address,
-            name=name,
-        )
-    contacts = list(Contact.objects.order_by("pk"))
-    three = f"&to=contact-{contacts[0].pk}&to=contact-{contacts[1].pk}"
-    form3 = client.get(page("email_text", **whom) + three).context["form"]
-    assert form3.initial["message"] == "Sayın Ayşe Gök, Can Yılmaz ve Mehmet Demir,\n\n"  # noqa: RUF001 -- Turkish copy.
-    four = f"{three}&to=contact-{contacts[2].pk}"
-    form4 = client.get(page("email_text", **whom) + four).context["form"]
-    assert form4.initial["message"] == "Merhaba,\n\n"
 
 
 def test_a_refused_month_leaves_the_text_and_takes_the_choice_back(

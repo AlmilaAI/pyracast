@@ -3,10 +3,10 @@
   {% if group.team %}<div class="field"><fieldset><legend>{% translate "Team" %}</legend>
     {% for option in group.team %}{% include "admin/workspace/email_person.html" with index=group.index option=option %}{% endfor %}
   </fieldset></div>{% endif %}
-  {% if group.forecast %}<div class="field"><fieldset><legend>{% translate "Forecast email recipients" %}</legend>
-    {% for option in group.forecast %}{% include "admin/workspace/email_person.html" with index=group.index option=option %}{% endfor %}
-  </fieldset></div>{% endif %}
-  {% if group.contacts %}<div class="field"><fieldset><legend>{% if group.team or group.forecast %}{% translate "Saved contacts" %}{% else %}{% translate "People" %}{% endif %}</legend>
+  {% for plant_name, options in group.forecast_groups %}<div class="field"><fieldset><legend>{% if plant_name %}{% blocktranslate with plant=plant_name %}Forecast email recipients · {{ plant }}{% endblocktranslate %}{% else %}{% translate "Forecast email recipients" %}{% endif %}</legend>
+    {% for option in options %}{% include "admin/workspace/email_person.html" with index=group.index option=option %}{% endfor %}
+  </fieldset></div>{% endfor %}
+  {% if group.contacts %}<div class="field"><fieldset><legend>{% if group.team or group.forecast_groups %}{% translate "Saved contacts" %}{% else %}{% translate "People" %}{% endif %}</legend>
     {% for option in group.contacts %}{% include "admin/workspace/email_person.html" with index=group.index option=option %}{% endfor %}
   </fieldset></div>{% endif %}
   {% if not group.has_company_people %}<p class="empty">{% translate "Nobody to write to here yet. Add an address below." %}</p>{% endif %}
@@ -18,11 +18,12 @@
     {% if group.add_form.errors %}<div class="notice notice--error" role="alert">{% include "admin/workspace/form_errors.html" with form=group.add_form %}</div>{% endif %}
     <div class="add-inline-row">
       <div class="field"><label for="add-address-{{ group.index|unlocalize }}">{% translate "Add an email address" %}</label>
-        <input type="email" id="add-address-{{ group.index|unlocalize }}" name="add_address-{{ group.index|unlocalize }}" value="{{ group.add_form.address.value|default:'' }}" maxlength="254" autocomplete="off"></div>
+        <input type="email" id="add-address-{{ group.index|unlocalize }}" name="add_address-{{ group.index|unlocalize }}" value="{{ group.add_form.address.value|default:'' }}" maxlength="254" autocomplete="off" data-enter-action="add:{{ group.index|unlocalize }}" data-enter-source="add-address-{{ group.index|unlocalize }}"></div>
       <div class="field"><label for="add-name-{{ group.index|unlocalize }}">{% translate "Name (if known)" %}</label>
-        <input type="text" id="add-name-{{ group.index|unlocalize }}" name="add_name-{{ group.index|unlocalize }}" value="{{ group.add_form.name.value|default:'' }}" maxlength="120" autocomplete="off"></div>
-      <button type="submit" class="btn" name="action" value="add:{{ group.index|unlocalize }}" formnovalidate>{% translate "Add" %}</button>
+        <input type="text" id="add-name-{{ group.index|unlocalize }}" name="add_name-{{ group.index|unlocalize }}" value="{{ group.add_form.name.value|default:'' }}" maxlength="120" autocomplete="off" data-enter-action="add:{{ group.index|unlocalize }}" data-enter-source="add-address-{{ group.index|unlocalize }}"></div>
+      {% if not group.add_form.asks_about_domain %}<button type="submit" class="btn" name="action" value="add:{{ group.index|unlocalize }}" formnovalidate>{% translate "Add" %}</button>{% endif %}
     </div>
-    {% if group.add_form.asks_about_domain %}<div class="field field--check{% if group.add_form.domain_confirmed.errors %} field--error{% endif %}"><input type="checkbox" id="add-domain-{{ group.index|unlocalize }}" name="add_domain-{{ group.index|unlocalize }}" value="on"{% if group.add_form.domain_confirmed.value %} checked{% endif %}><label for="add-domain-{{ group.index|unlocalize }}">{{ group.add_form.domain_confirmed.label }}</label></div>{% endif %}
+    {% if group.add_form.asks_about_domain %}<div class="field field--check{% if group.add_form.domain_confirmed.errors %} field--error{% endif %}"><input type="checkbox" id="add-domain-{{ group.index|unlocalize }}" name="add_domain-{{ group.index|unlocalize }}" value="on"{% if group.add_form.domain_confirmed.value %} checked{% endif %}><label for="add-domain-{{ group.index|unlocalize }}">{{ group.add_form.domain_confirmed.label }}</label></div>
+    <div class="form-actions"><button type="submit" class="btn" name="action" value="add:{{ group.index|unlocalize }}" formnovalidate>{% translate "Add" %}</button></div>{% endif %}
   </div>
 </fieldset>

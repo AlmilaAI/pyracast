@@ -4,7 +4,9 @@ import { answer, mockApi } from "./support/workspace";
 
 const PAGE = "/app/stop-emails/#token=reader-secret";
 
-test("a single-recipient mail stops with one press", async ({ page }) => {
+test("a single-recipient mail stops with one press and also accepts another address", async ({
+    page,
+}) => {
     await mockApi(page, { anonymous: true });
     page.on("request", (request) => {
         expect(request.url()).not.toContain("reader-secret");
@@ -12,32 +14,49 @@ test("a single-recipient mail stops with one press", async ({ page }) => {
     await page.route("**/api/email-refusals/preview/", (route) =>
         route.fulfill({
             json: answer("MailRefusalOutput", {
-                address: "ayse@ornek.example",
+                address: "a•••••@ornek.example",
                 refused: false,
             }),
         }),
     );
     const refused: unknown[] = [];
     await page.route("**/api/email-refusals/", (route) => {
-        refused.push(route.request().postDataJSON());
+        const body = route.request().postDataJSON() as { address?: string };
+        refused.push(body);
         return route.fulfill({
-            json: answer("MailRefusalOutput", {
-                address: "ayse@ornek.example",
-                refused: true,
-            }),
+            json: answer(
+                "MailRefusalOutput",
+                body.address
+                    ? { address: null, refused: false }
+                    : { address: "a•••••@ornek.example", refused: true },
+            ),
         });
     });
     await page.goto(PAGE);
     await expect(page.getByRole("main")).toContainText(
-        "We will not write to ayse@ornek.example again.",
+        "We will not write to a•••••@ornek.example again.",
     );
     expect(refused).toEqual([]);
     await page.getByRole("button", { name: "Yes, stop them" }).click();
     await expect(
         page.getByRole("heading", { name: "These emails have stopped" }),
     ).toBeVisible();
-    await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
     expect(refused).toEqual([{ token: "reader-secret" }]);
+
+    // A Bcc recipient can still open the disclosure and submit their own address.
+    await page.getByText("This email came to me at another address").click();
+    await page.getByLabel("Your email address").fill("gizli@ornek.example");
+    await page.getByRole("button", { name: "Yes, stop them" }).click();
+    await expect(
+        page.getByRole("heading", { name: "Request recorded" }),
+    ).toBeVisible();
+    await expect(page.getByRole("main")).toContainText(
+        "If this email was sent to gizli@ornek.example, we will no longer write to it",
+    );
+    expect(refused).toEqual([
+        { token: "reader-secret" },
+        { token: "reader-secret", address: "gizli@ornek.example" },
+    ]);
 });
 
 test("a shared mail asks for the reader's own address without showing other recipients", async ({

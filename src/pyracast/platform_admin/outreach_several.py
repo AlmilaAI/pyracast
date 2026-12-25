@@ -20,12 +20,7 @@ from django.views.decorators.http import require_GET
 from pyracast.outreach import operations
 from pyracast.outreach.models import OutreachKind, OutreachMail, RecipientRole
 from pyracast.outreach.operations import Letter
-from pyracast.outreach.people import (
-    Addressee,
-    Firm,
-    NotWritten,
-    greeting_of_addressees,
-)
+from pyracast.outreach.people import Addressee, Firm, NotWritten
 from pyracast.outreach.several_firms import (
     PRESS_READING_TIME,
     FirmFigures,
@@ -95,12 +90,7 @@ def _letter(figures: FirmFigures, closing: str) -> Letter:
     comparison = compared.freeze(period)
     with translation.override("tr"):
         span = span_name(period.first, period.last)
-    subject, message = comparison_text(
-        greeting_of_addressees(figures.addressees),
-        compared.plant.name,
-        span,
-        to_a_user=figures.to_a_user,
-    )
+    subject, message = comparison_text(compared.plant.name, span, to_a_user=figures.to_a_user)
     return Letter(figures.firm, figures.addressees, subject, message, closing, comparison)
 
 

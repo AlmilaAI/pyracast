@@ -37,6 +37,7 @@ from pyracast.outreach.models import (
     OutreachStatus,
     RecipientRole,
     RefusalSource,
+    SenderDetails,
 )
 from pyracast.outreach.offer_operations import OfferTerms
 from pyracast.outreach.offers import offer_to_replace
@@ -45,7 +46,7 @@ from pyracast.outreach.people import (
     Firm,
     Person,
     default_selection,
-    greeting_of_addressees,
+    greeting_for,
     offered,
 )
 from pyracast.outreach.queue import settle_after_restore
@@ -214,10 +215,21 @@ def test_offered_people_group_admins_first_forecast_addresses_contacts_and_own_a
 
     group = offered(firm)
 
-    # Admins first, marked administrator=True, then viewer, then forecast, then contacts.
+    # Admins first, marked administrator=True, then viewer, then forecast (by plant), then contacts.
     assert [p.member_id for p in group.team] == [admin.pk, viewer.pk]
     assert [p.administrator for p in group.team] == [True, False]
-    assert [p.address for p in group.forecast] == ["bakim@firma.example", "scada@firma.example"]
+    assert [(p.plant_name, p.address) for p in group.forecast] == [
+        ("Acik GES", "scada@firma.example"),
+        ("Kapali GES", "bakim@firma.example"),
+    ]
+    # Choosing page shows each plant's name in its forecast group legend.
+    choosing_html = (
+        _console(operator)
+        .get(f"{_url('email_people')}?firm={firm.tenant_id}", headers=TURKISH)
+        .content.decode()
+    )
+    assert "Acik GES" in choosing_html
+    assert "Kapali GES" in choosing_html
     assert departed.email not in [p.address for p in group.everyone]
     assert [p.address for p in group.contacts] == ["satis@firma.example"]
     assert {p.address for p in group.own} >= {operator.email, colleague.email}
@@ -405,26 +417,17 @@ def test_greeting_follows_named_non_general_to_recipients_and_ignores_cc_bcc() -
     b = Addressee(person("Mehmet Demir", "mehmet@firma.example"), RecipientRole.TO)
     c = Addressee(person("Can Yilmaz", "can@firma.example"), RecipientRole.TO)
     d = Addressee(person("Ece Kaya", "ece@firma.example"), RecipientRole.TO)
-    cc_general = Addressee(person("Genel", "info@firma.example", general=True), RecipientRole.CC)
-    bcc_own = Addressee(person("Deniz", "deniz@pyracast.example"), RecipientRole.BCC)
 
-    assert greeting_of_addressees([a, cc_general, bcc_own]) == "Sayın Ayşe Gök,"  # noqa: RUF001
-    assert greeting_of_addressees([a, b, cc_general]) == "Sayın Ayşe Gök ve Mehmet Demir,"  # noqa: RUF001
+    assert greeting_for([a.person]) == "Sayın Ayşe Gök,"  # noqa: RUF001
+    assert greeting_for([a.person, b.person]) == "Sayın Ayşe Gök ve Mehmet Demir,"  # noqa: RUF001
     assert (
-        greeting_of_addressees([a, b, c, bcc_own]) == "Sayın Ayşe Gök, Mehmet Demir ve Can Yilmaz,"  # noqa: RUF001
+        greeting_for([a.person, b.person, c.person])
+        == "Sayın Ayşe Gök, Mehmet Demir ve Can Yilmaz,"  # noqa: RUF001
     )
-    assert greeting_of_addressees([a, b, c, d]) == "Merhaba,"
+    assert greeting_for([a.person, b.person, c.person, d.person]) == "Merhaba,"
+    assert greeting_for([a.person, person("", "isimsiz@firma.example")]) == "Merhaba,"
     assert (
-        greeting_of_addressees(
-            [a, Addressee(person("", "isimsiz@firma.example"), RecipientRole.TO)]
-        )
-        == "Merhaba,"
-    )
-    assert (
-        greeting_of_addressees(
-            [a, Addressee(person("Genel", "info@firma.example", general=True), RecipientRole.TO)]
-        )
-        == "Merhaba,"
+        greeting_for([a.person, person("Genel", "info@firma.example", general=True)]) == "Merhaba,"
     )
 
 
@@ -658,12 +661,12 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
     solo_preview = anon.post(
         "/api/email-refusals/preview/", {"token": solo_token}, content_type="application/json"
     )
-    assert solo_preview.json() == {"address": solo_admin.email, "refused": False}
+    assert solo_preview.json() == {"address": refusals.masked(solo_admin.email), "refused": False}
     assert operator.email not in solo_preview.content.decode()
     solo_done = anon.post(
         "/api/email-refusals/", {"token": solo_token}, content_type="application/json"
     )
-    assert solo_done.json() == {"address": solo_admin.email, "refused": True}
+    assert solo_done.json() == {"address": refusals.masked(solo_admin.email), "refused": True}
     solo_planned.refresh_from_db()
     assert solo_planned.outcome == OutreachOutcome.NO_MORE_MAIL
 
@@ -1509,3 +1512,519 @@ def test_safety_guards_offer_no_more_mail_form_and_carries_exactly(
         OutreachStatus.DRAFT,
         HeldBack.NOT_OF_THE_FIRM,
     )
+
+
+@override_settings(**CONNECTED)
+def test_greeting_is_composed_from_current_to_never_leaking_bcc_or_departed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _at(monkeypatch, NOON)
+    operator = platform_operator()
+    sender(operator)
+    firm, ayse = firm_with_team()
+    mehmet, _ = _add_member(
+        _tenant_of(firm), "mehmet", "mehmet@ornek.example", first_name="Mehmet", last_name="Demir"
+    )
+    by_addr = _by_address(firm)
+
+    sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        sub,
+        [
+            Addressee(by_addr[ayse.email], RecipientRole.TO),
+            Addressee(by_addr[mehmet.email], RecipientRole.CC),
+        ],
+        "Konu",
+        "Santral ile ilgili bir not.",
+    )
+    mail = OutreachMail.objects.get(submission=sub)
+    # Initial preview greets Ayşe, without storing the greeting in mail.message.
+    initial = operations.offer([mail], SenderDetails.objects.get(pk=1), NOON).composed
+    assert "Sayın Ayşe Gök," in initial.text  # noqa: RUF001
+    assert "Sayın Ayşe" not in mail.message  # noqa: RUF001
+
+    # Move Ayşe to Bcc and Mehmet to To: preview and sent mail must greet Mehmet only.
+    operations.update_recipients(
+        Platform(operator),
+        sub,
+        mail.pk,
+        [
+            Addressee(by_addr[mehmet.email], RecipientRole.TO),
+            Addressee(by_addr[ayse.email], RecipientRole.BCC),
+        ],
+    )
+    mail.refresh_from_db()
+    updated = operations.offer([mail], SenderDetails.objects.get(pk=1), NOON).composed
+    assert "Sayın Mehmet Demir," in updated.text  # noqa: RUF001
+    assert "Ayşe" not in updated.text
+    assert "Ayşe" not in updated.html
+
+    (planned,) = plan(operator, sub, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(planned.pk, LEAVES)
+    assert len(Mailbox.sent) == 1
+    assert "Sayın Mehmet Demir," in Mailbox.sent[0].body  # noqa: RUF001
+    assert "Ayşe" not in Mailbox.sent[0].body
+
+
+@override_settings(**CONNECTED)
+def test_console_refusal_race_records_remaining_person_and_shows_partial_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _at(monkeypatch, NOON)
+    operator = platform_operator()
+    sender(operator)
+    firm, ayse = firm_with_team()
+    mehmet, _ = _add_member(
+        _tenant_of(firm), "mehmet", "mehmet@ornek.example", first_name="Mehmet", last_name="Demir"
+    )
+    by_addr = _by_address(firm)
+
+    sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        sub,
+        [
+            Addressee(by_addr[ayse.email], RecipientRole.TO),
+            Addressee(by_addr[mehmet.email], RecipientRole.CC),
+        ],
+        "Konu",
+        "Bilgi notu.",
+    )
+    (planned,) = plan(operator, sub, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(planned.pk, LEAVES)
+    token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
+    ayse_row = OutreachRecipient.objects.get(mail=planned, address=ayse.email)
+    mehmet_row = OutreachRecipient.objects.get(mail=planned, address=mehmet.email)
+
+    console = _console(operator)
+    # Operator opens page while both are unrefused, then Ayşe refuses via link before POST.
+    before = console.get(_url("email", planned.pk))
+    assert before.status_code == 200
+    refusals.refuse_by_link(token, ayse.email, LEAVES + timedelta(minutes=1))
+
+    # Partial refusal must be visible beside Ayşe on the mail page even while outcome is blank.
+    partial_html = console.get(_url("email", planned.pk), headers=TURKISH).content.decode()
+    assert "Yazmamızı istemiyor" in partial_html or "E-posta istemiyor" in partial_html  # noqa: RUF001
+
+    # Submitting both [Ayşe, Mehmet] from the earlier GET must succeed and record Mehmet.
+    resp = console.post(
+        _url("email", planned.pk),
+        {
+            "outcome": OutreachOutcome.NO_MORE_MAIL,
+            "refused_recipients": [str(ayse_row.pk), str(mehmet_row.pk)],
+            "note": "İkisi de istedi",
+        },
+    )
+    assert resp.status_code == 302, resp.content.decode()[:400]
+    assert refusals.refused(ayse.email)
+    assert refusals.refused(mehmet.email)
+    planned.refresh_from_db()
+    assert planned.outcome == OutreachOutcome.NO_MORE_MAIL
+
+
+@override_settings(**CONNECTED)
+def test_deleted_workspace_deleted_plant_missing_people_and_departed_reminder_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _at(monkeypatch, NOON)
+    operator = platform_operator()
+    sender(operator)
+    console = _console(operator)
+
+    # (a) Deleted workspace must never offer or save an unrelated typed firm's contacts.
+    firm, ayse = firm_with_team("Ayni Firma")
+    unrelated = Firm("Ayni Firma")
+    typed_contact = operations.add_contact(
+        Platform(operator),
+        unrelated,
+        operations.NewContact(
+            address="yabanci@baska.example", name="Baska Kisi", domain_confirmed=True
+        ),
+    )
+    plant_del = _plant_for(_tenant_of(firm), "Silinecek GES")
+    sub = uuid4()
+    by_addr = _by_address(firm)
+    offer_operations.write_offer(
+        Platform(operator),
+        sub,
+        [Addressee(by_addr[ayse.email], RecipientRole.TO)],
+        _terms(firm, plant=plant_del),
+    )
+    mail = OutreachMail.objects.get(submission=sub)
+    seen_before_del = seen(sub, NOON)
+    assert firm.tenant_id is not None
+    # Also seed a sent comparison mail for this workspace to test write_table after deletion.
+    comp_del = Comparison.objects.create(
+        plant=plant_del,
+        plant_name=plant_del.name,
+        first_month=date(2026, 10, 1),
+        last_month=date(2026, 10, 1),
+        public=True,
+        statement={"blocks": [{"title": "Ekim 2026", "rows": []}]},
+        table=b"xlsx",
+        table_name="ekim.xlsx",
+        created_at=NOON,
+    )
+    comp_del_sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        comp_del_sub,
+        [Addressee(by_addr[ayse.email], RecipientRole.TO)],
+        "Ekim",
+        "Not.",
+        kind=OutreachKind.COMPARISON,
+        comparison=comp_del,
+    )
+    (sent_del,) = plan(operator, comp_del_sub, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(sent_del.pk, LEAVES)
+
+    # Delete workspace (cascade/set_null on tenant).
+    Offer.objects.filter(mail=mail).update(plant=None)
+    Comparison.objects.filter(pk=comp_del.pk).update(plant=None)
+    Plant.objects.filter(pk=plant_del.pk).delete()
+    Region.objects.filter(pk=plant_del.region_id).delete()
+    Tenant.objects.filter(pk=firm.tenant_id).delete()
+    mail.refresh_from_db()
+    assert mail.workspace_deleted
+    edit_get = console.get(_url("email_draft_people", sub, mail.pk), follow=True)
+    assert typed_contact.address not in edit_get.content.decode()
+    edit_offer_get = console.get(_url("email_offer_edit", sub), follow=True)
+    assert edit_offer_get.status_code == 200
+    assert console.post(_url("email_table", sent_del.pk)).status_code == 302
+    with pytest.raises(DomainError):
+        operations.update_recipients(
+            Platform(operator),
+            sub,
+            mail.pk,
+            [Addressee(_by_address(unrelated)[typed_contact.address], RecipientRole.TO)],
+        )
+    with pytest.raises(DomainError):
+        offer_operations.rewrite_offer(Platform(operator), sub, _terms(unrelated))
+    with pytest.raises(DomainError):
+        operations.plan_mails(Platform(operator), sub, seen_before_del, operations.When.SOON)
+
+    # (b) Soft-deleted plant on COMPARISON draft is rejected at plan_mails press, not queued.
+    firm2, admin2 = firm_with_team("İkinci Firma")
+    plant2 = _plant_for(_tenant_of(firm2), "İkinci GES")
+    comp = Comparison.objects.create(
+        plant=plant2,
+        plant_name=plant2.name,
+        first_month=date(2026, 11, 1),
+        last_month=date(2026, 11, 1),
+        public=True,
+        statement={"blocks": [{"title": "Kasim 2026", "rows": []}]},
+        table=b"xlsx",
+        table_name="tablo.xlsx",
+        created_at=NOON,
+    )
+    comp_sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        comp_sub,
+        [Addressee(_by_address(firm2)[admin2.email], RecipientRole.TO)],
+        "Karsilastirma",
+        "Karsilastirdim.",
+        kind=OutreachKind.COMPARISON,
+        comparison=comp,
+    )
+    seen_digest = seen(comp_sub, NOON)
+    Region.objects.filter(pk=plant2.region_id).update(deleted_at=NOON)
+    with pytest.raises(DomainError):
+        operations.plan_mails(Platform(operator), comp_sub, seen_digest, operations.When.SOON)
+    assert OutreachMail.objects.get(submission=comp_sub).status == OutreachStatus.DRAFT
+
+    # (c) Missing `people` field on new_offer is rejected (400), never bypasses people_shown.
+    firm3, admin3 = firm_with_team("Üçüncü Firma")
+    plant3 = _plant_for(_tenant_of(firm3), "Üçüncü GES")
+    offer_url = f"{_url('email_offer')}?firm={firm3.tenant_id}&to=member-{admin3.pk}"
+    missing_people = console.post(
+        offer_url,
+        {
+            "submission": str(uuid4()),
+            "plant": str(plant3.pk),
+            "legal_name": "Üçüncü Firma A.Ş.",
+            "price": "84.000",
+            "starts_on": "2027-01-01",
+            "ends_on": "2027-12-31",
+            "valid_until": "2027-01-31",
+        },
+    )
+    assert missing_people.status_code == 400
+    assert not Offer.objects.filter(plant=plant3).exists()
+
+    # (d) Departed To recipient on sent offer: stops reminder_due and explains why on offer page;
+    # when one of two To recipients departs, reminder goes to the remaining one.
+    mehmet3, _ = _add_member(
+        _tenant_of(firm3),
+        "mehmet3",
+        "mehmet3@ucuncu.example",
+        first_name="Mehmet",
+        last_name="Demir",
+    )
+    by3 = _by_address(firm3)
+    offer_sub = uuid4()
+    offer_operations.write_offer(
+        Platform(operator),
+        offer_sub,
+        [
+            Addressee(by3[admin3.email], RecipientRole.TO),
+            Addressee(by3[mehmet3.email], RecipientRole.CC),
+        ],
+        _terms(firm3, plant=plant3),
+    )
+    (offer_mail,) = plan(operator, offer_sub, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(offer_mail.pk, LEAVES)
+    offer_obj = Offer.objects.get(mail=offer_mail)
+    # Remove admin3 from the workspace before day 7.
+    week_later = LEAVES + timedelta(days=8)
+    _at(monkeypatch, week_later)
+    assert offer_operations.reminder_blocked_reason(offer_obj, week_later) == ""
+    assert firm3.tenant_id is not None
+    Membership.objects.filter(tenant_id=firm3.tenant_id, user=admin3).delete()
+    assert not offer_operations.reminder_due(offer_obj, week_later)
+    with pytest.raises(DomainError):
+        offer_operations.write_reminder(Platform(operator), offer_mail.pk)
+    offer_html = console.get(_url("email_offer_answer", offer_mail.pk)).content.decode()
+    assert "reminder" in offer_html.lower()
+
+    # When 1 of 2 To recipients departs, reminder goes to the remaining To recipient only.
+    firm4, admin4 = firm_with_team("Dorduncu Firma")
+    plant4 = _plant_for(_tenant_of(firm4), "Dorduncu GES")
+    second4, _ = _add_member(
+        _tenant_of(firm4),
+        "ikinci4",
+        "ikinci4@dorduncu.example",
+        first_name="Ikinci",
+        last_name="Kisi",
+    )
+    by4 = _by_address(firm4)
+    _at(monkeypatch, NOON)
+    sub4 = uuid4()
+    offer_operations.write_offer(
+        Platform(operator),
+        sub4,
+        [
+            Addressee(by4[admin4.email], RecipientRole.TO),
+            Addressee(by4[second4.email], RecipientRole.TO),
+        ],
+        _terms(firm4, plant=plant4),
+    )
+    (mail4,) = plan(operator, sub4, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(mail4.pk, LEAVES)
+    assert firm4.tenant_id is not None
+    Membership.objects.filter(tenant_id=firm4.tenant_id, user=admin4).delete()
+    _at(monkeypatch, week_later)
+    rem_sub = offer_operations.write_reminder(Platform(operator), mail4.pk)
+    rem_mail = OutreachMail.objects.get(submission=rem_sub)
+    assert [r.address for r in rem_mail.recipients.all()] == [second4.email]
+
+
+@override_settings(**CONNECTED)
+def test_smtp_rejected_address_is_named_to_the_operator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import smtplib
+
+    from tests.test_smtp_mail import SMTP
+
+    _at(monkeypatch, NOON)
+    operator = platform_operator()
+    sender(operator)
+    firm, ayse = firm_with_team()
+    bad = operations.add_contact(
+        Platform(operator),
+        firm,
+        operations.NewContact(
+            address="bad@ornek.example", name="Bozuk Adres", domain_confirmed=True
+        ),
+    )
+    good = operations.add_contact(
+        Platform(operator),
+        firm,
+        operations.NewContact(
+            address="good@ornek.example", name="İyi Adres", domain_confirmed=True
+        ),
+    )
+    by_addr = _by_address(firm)
+
+    sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        sub,
+        [
+            Addressee(by_addr[ayse.email], RecipientRole.TO),
+            Addressee(by_addr[bad.address], RecipientRole.CC),
+            Addressee(by_addr[good.address], RecipientRole.BCC),
+        ],
+        "Konu",
+        "Metin.",
+    )
+    (planned,) = plan(operator, sub, NOON)
+
+    fake_smtp = SMTP()
+    fake_smtp.recipient_responses = {bad.address: (550, b"5.1.1 user unknown")}
+    monkeypatch.setattr(smtplib, "SMTP", lambda *args, **kwargs: fake_smtp)
+    with override_settings(
+        MAILERS={
+            "default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"},
+            "outreach": {
+                "BACKEND": "pyracast.mail.smtp.EmailBackend",
+                "OPTIONS": {"host": "127.0.0.1"},
+            },
+        }
+    ):
+        queue.send_outreach_mail(planned.pk, LEAVES)
+
+    planned.refresh_from_db()
+    assert planned.status == OutreachStatus.DRAFT
+    assert planned.held_back == HeldBack.ADDRESS_REJECTED
+    assert planned.held_back_detail == bad.address
+    look_html = _console(operator).get(_url("email_look", sub)).content.decode()
+    assert bad.address in look_html
+
+
+@override_settings(**CONNECTED)
+def test_refusal_page_masks_address_hides_bcc_and_accepts_other_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _at(monkeypatch, NOON)
+    operator = platform_operator()
+    sender(operator)
+    firm, ayse = firm_with_team()
+    mehmet, _ = _add_member(
+        _tenant_of(firm), "mehmet", "mehmet@ornek.example", first_name="Mehmet", last_name="Demir"
+    )
+    by_addr = _by_address(firm)
+
+    sub_a, sub_b = uuid4(), uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        sub_a,
+        [Addressee(by_addr[ayse.email], RecipientRole.TO)],
+        "Tek kişi",
+        "Metin.",
+    )
+    operations.write_drafts(
+        Platform(operator),
+        sub_b,
+        [
+            Addressee(by_addr[ayse.email], RecipientRole.TO),
+            Addressee(by_addr[mehmet.email], RecipientRole.BCC),
+        ],
+        "Gizli ile",
+        "Metin.",
+    )
+    (mail_a,) = plan(operator, sub_a, NOON)
+    (mail_b,) = plan(operator, sub_b, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(mail_a.pk, LEAVES)
+    token_a = token_of(cast(EmailMultiAlternatives, Mailbox.sent[-1]))
+    queue.send_outreach_mail(mail_b.pk, LEAVES)
+    token_b = token_of(cast(EmailMultiAlternatives, Mailbox.sent[-1]))
+
+    # To-only and To+company-Bcc must return the exact same masked preview.
+    expected_masked = refusals.masked(ayse.email)
+    preview_a = refusals.refusal_preview(token_a)
+    preview_b = refusals.refusal_preview(token_b)
+    assert preview_a == preview_b == (expected_masked, False)
+
+    # One-press on To+Bcc refuses Ayşe, returns masked address, and does NOT set NO_MORE_MAIL yet.
+    assert refusals.refuse_by_link(token_b, "", LEAVES) == (expected_masked, True)
+    assert refusals.refused(ayse.email)
+    assert not refusals.refused(mehmet.email)
+    mail_b.refresh_from_db()
+    assert mail_b.outcome == ""
+
+    # Typed "other address" works on 1-visible-person mail too, neutral for hit & miss.
+    assert refusals.refuse_by_link(token_b, "stranger@other.example", LEAVES) == (None, False)
+    assert refusals.refuse_by_link(token_b, mehmet.email, LEAVES) == (None, False)
+    assert refusals.refused(mehmet.email)
+    mail_b.refresh_from_db()
+    assert mail_b.outcome == OutreachOutcome.NO_MORE_MAIL
+
+
+@override_settings(**CONNECTED)
+def test_console_refusal_withdrawal_keeps_history_and_allows_re_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _at(monkeypatch, NOON)
+    operator = platform_operator()
+    sender(operator)
+    firm, ayse = firm_with_team()
+    by_addr = _by_address(firm)
+
+    sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        sub,
+        [Addressee(by_addr[ayse.email], RecipientRole.TO)],
+        "Konu",
+        "Metin.",
+    )
+    (mail,) = plan(operator, sub, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(mail.pk, LEAVES)
+    token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
+
+    refusals.refuse_by_link(token, "", LEAVES)
+    refusal = MailRefusal.objects.get()
+    assert refusals.refused(ayse.email)
+
+    console = _console(operator)
+    withdraw_url = _url("email_refusal_withdraw", refusal.pk)
+    # Blank note is refused (both via view and direct operation call).
+    assert console.post(withdraw_url, {"note": "   "}).status_code == 400
+    with pytest.raises(DomainError):
+        operations.withdraw_refusal(Platform(operator), refusal.pk, "   ")
+    assert refusals.refused(ayse.email)
+
+    # Valid note withdraws the refusal while keeping the row in history; second call is idempotent.
+    note_text = "Ayşe telefonda istedi, 26 Aralik"
+    ok = console.post(withdraw_url, {"note": note_text})
+    assert ok.status_code == 302
+    operations.withdraw_refusal(Platform(operator), refusal.pk, "second note ignored")
+    assert MailRefusal.objects.count() == 1
+    refusal.refresh_from_db()
+    assert refusal.withdrawn_at is not None
+    assert refusal.withdrawn_by_id == operator.pk
+    assert refusal.withdrawal_note == note_text
+    assert not refusals.refused(ayse.email)
+
+    # Own-only recipient list, nonexistent told-refusal id, and >MAX_RECIPIENTS are guarded.
+    assert refusals.record_recipient_refusals([], RefusalSource.TOLD, LEAVES) == 0
+    with pytest.raises(DomainError):
+        refusals.record_told_refusals(mail, [999999], LEAVES, operator.pk)
+    extra_mail = OutreachMail.objects.create(
+        submission=uuid4(),
+        firm_name=firm.name,
+        tenant_id=firm.tenant_id,
+        of_workspace=True,
+        subject="Cok",
+        message="Not.",
+        author=operator,
+        created_at=NOON,
+    )
+    OutreachRecipient.objects.bulk_create(
+        OutreachRecipient(
+            mail=extra_mail,
+            role=RecipientRole.TO,
+            address=f"p{idx}@firma.example",
+        )
+        for idx in range(16)
+    )
+    assert queue.invalid_recipients(extra_mail) == ["p15@firma.example"]
+
+    # History page shows withdrawn row; new press on link refuses again.
+    page_html = console.get(_url("email_refusals"), headers=TURKISH).content.decode()
+    assert note_text in page_html
+    refusals.refuse_by_link(token, "", LEAVES + timedelta(hours=1))
+    assert refusals.refused(ayse.email)
+    reopened = MailRefusal.objects.get(pk=refusal.pk)
+    assert reopened.withdrawn_at is None
+    assert reopened.withdrawal_note == ""

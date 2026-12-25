@@ -41,7 +41,7 @@ from pyracast.outreach.people import (
     recipients_of,
     save_recipients,
 )
-from pyracast.outreach.queue import lock_day
+from pyracast.outreach.queue import invalid_recipient_ids, lock_day
 from pyracast.outreach.refusals import record_told_refusals, refused_among
 from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
@@ -131,6 +131,10 @@ def _rewrite(mail: OutreachMail, terms: OfferTerms) -> None:
     if mail.status != OutreachStatus.DRAFT or mail.kind != OutreachKind.OFFER:
         raise ConflictError(
             ErrorCode.CONFLICT, _("This offer was sent; it can no longer be changed.")
+        )
+    if mail.workspace_deleted:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("This workspace was deleted. Delete the draft instead.")
         )
     offer = Offer.objects.select_for_update().get(mail=mail)
     _fill(offer, mail, terms)
@@ -386,12 +390,13 @@ def _reminder_recipients(
 ) -> list[OutreachRecipient]:
     rows = recipients_of(mail)
     blocked = refused_among([row.address for row in rows]) if refusing is None else refusing
-    return [row for row in rows if row.address not in blocked]
+    invalid = invalid_recipient_ids(mail)
+    return [row for row in rows if row.address not in blocked and row.pk not in invalid]
 
 
-def reminder_due(offer: Offer, now: datetime, *, refusing: Collection[str] | None = None) -> bool:
+def _reminder_window_open(offer: Offer, now: datetime) -> bool:
     mail = offer.mail
-    if not (
+    return (
         offer.reminder_id is None
         and mail.status == OutreachStatus.SENT
         and offer.state == OfferState.OPEN
@@ -399,10 +404,32 @@ def reminder_due(offer: Offer, now: datetime, *, refusing: Collection[str] | Non
         and mail.finished_at is not None
         and mail.finished_at + REMIND_AFTER <= now
         and offer.last_day >= istanbul_day(now)
-    ):
+    )
+
+
+def reminder_due(offer: Offer, now: datetime, *, refusing: Collection[str] | None = None) -> bool:
+    if not _reminder_window_open(offer, now):
         return False
     return any(
-        row.role == RecipientRole.TO for row in _reminder_recipients(mail, refusing=refusing)
+        row.role == RecipientRole.TO for row in _reminder_recipients(offer.mail, refusing=refusing)
+    )
+
+
+def reminder_blocked_reason(offer: Offer, now: datetime) -> str:
+    """Why an open offer past day 7 cannot be reminded of, or empty when due or not in window."""
+    if not _reminder_window_open(offer, now):
+        return ""
+    rows = recipients_of(offer.mail)
+    to_rows = [row for row in rows if row.role == RecipientRole.TO]
+    blocked = refused_among([row.address for row in to_rows])
+    invalid = invalid_recipient_ids(offer.mail)
+    if any(row.address not in blocked and row.pk not in invalid for row in to_rows):
+        return ""
+    if to_rows and all(row.address in blocked for row in to_rows):
+        return _("No reminder can be sent: everyone in To does not want our emails.")
+    return _(
+        "No reminder can be sent: nobody in To still belongs to the company's people. "
+        "Write a new email if someone else should hear from us."
     )
 
 
@@ -415,10 +442,16 @@ def write_reminder(access: Platform, mail_id: int) -> uuid.UUID:
         return offer.reminder.submission
     now = timezone.now()
     remaining = _reminder_recipients(sent)
-    if not reminder_due(offer, now) or not any(row.role == RecipientRole.TO for row in remaining):
+    if not _reminder_window_open(offer, now):
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
             _("A reminder is written once, seven days after an offer without an answer."),
+            status=409,
+        )
+    if not any(row.role == RecipientRole.TO for row in remaining):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            reminder_blocked_reason(offer, now),
             status=409,
         )
     offer.reminder = OutreachMail.objects.create(

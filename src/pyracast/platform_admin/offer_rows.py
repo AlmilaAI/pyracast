@@ -18,7 +18,7 @@ from pyracast.outreach.models import (
     OfferState,
 )
 from pyracast.outreach.offer_document import lira
-from pyracast.outreach.offer_operations import reminder_due
+from pyracast.outreach.offer_operations import reminder_blocked_reason, reminder_due
 from pyracast.outreach.offers import istanbul_day
 from pyracast.outreach.waiting import WaitingLine, every_invoice, late_line
 from pyracast.platform_admin.outreach_invoice_forms import InvoiceForm, PaymentForm
@@ -62,6 +62,10 @@ class OfferRow:
     @property
     def reminder_due(self) -> bool:
         return reminder_due(self.offer, self.now)
+
+    @property
+    def reminder_blocked(self) -> str:
+        return reminder_blocked_reason(self.offer, self.now)
 
 
 def binding_offers() -> list[OfferRow]:

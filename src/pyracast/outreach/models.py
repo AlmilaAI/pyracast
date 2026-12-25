@@ -607,9 +607,26 @@ class MailRefusal(models.Model):
     source = models.CharField(max_length=4, choices=RefusalSource)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
     refused_at = models.DateTimeField()
+    withdrawn_at = models.DateTimeField(null=True)
+    withdrawn_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    withdrawal_note = models.CharField(max_length=300, blank=True, default="", db_default="")
 
     class Meta:
-        constraints = (choices_check("source", RefusalSource),)
+        constraints = (
+            choices_check("source", RefusalSource),
+            models.CheckConstraint(
+                condition=Q(
+                    withdrawn_at__isnull=True, withdrawn_by__isnull=True, withdrawal_note=""
+                )
+                | (
+                    Q(withdrawn_at__isnull=False, withdrawn_by__isnull=False)
+                    & ~Q(withdrawal_note="")
+                ),
+                name="%(class)s_withdrawn_chk",
+            ),
+        )
 
     def __str__(self) -> str:
         return f"Mail refusal {self.pk}"

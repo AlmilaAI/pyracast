@@ -16,6 +16,7 @@ from pyracast.accounts.security import CONSOLE_PROOF
 from pyracast.outreach import operations, queue
 from pyracast.outreach.models import (
     Contact,
+    ContactReason,
     MailRefusal,
     OutreachMail,
     OutreachOutcome,
@@ -257,9 +258,9 @@ def test_the_preview_is_the_mail_alone_with_dead_links(console: Client) -> None:
 def test_a_refused_text_stays_on_the_page(
     console: Client, subject: str, message: str, answer: str
 ) -> None:
-    firm, _user = firm_with_team()
+    firm, user = firm_with_team()
     page = console.post(
-        f"{url('email_text')}?firm={firm.tenant_id}&to=team",
+        f"{url('email_text')}?firm={firm.tenant_id}&to=member-{user.pk}",
         {"submission": str(uuid4()), "subject": subject, "message": message},
         headers=TURKISH,
     )
@@ -269,8 +270,8 @@ def test_a_refused_text_stays_on_the_page(
 
 
 def test_a_line_break_never_reaches_a_header(console: Client) -> None:
-    firm, _user = firm_with_team()
-    page = f"{url('email_text')}?firm={firm.tenant_id}&to=team"
+    firm, user = firm_with_team()
+    page = f"{url('email_text')}?firm={firm.tenant_id}&to=member-{user.pk}"
     subject = "Deneme\r\nBcc: baska@firma.example"
     form = own_text(console, page, subject=subject, message="Merhaba,\n\nDeneme.")
     console.post(page, form)
@@ -285,33 +286,36 @@ def test_a_line_break_never_reaches_a_header(console: Client) -> None:
 def test_a_person_outside_the_team(console: Client) -> None:
     firm, _user = firm_with_team()
     page = f"{url('email_people')}?firm={firm.tenant_id}"
-    entry = {"name": "Mehmet Demir", "address": "Mehmet@Baska.example", "reason": "asked"}
-    assert "Ne istediğini ve zamanını yazın." in text(  # noqa: RUF001 -- Turkish copy.
-        console.post(page, entry, headers=TURKISH), 400
-    )
-    entry["request"] = "Telefonda, 21.12"
-    refused = text(console.post(page, entry, headers=TURKISH), 400)
+    base = {
+        "company": f"0:firm:{firm.tenant_id}",
+        "action": "add:0",
+        "add_name-0": "Mehmet Demir",
+        "add_address-0": "Mehmet@Baska.example",
+    }
+    refused = text(console.post(page, base, headers=TURKISH), 400)
     assert "Bu adres bu firmanın" in refused  # noqa: RUF001 -- Turkish copy.
-    added = console.post(page, entry | {"domain_confirmed": "on"}, follow=True)
+    added = console.post(page, base | {"add_domain-0": "on"}, follow=True)
     assert "Mehmet Demir added." in text(added)
     contact = Contact.objects.get()
     assert contact.address == "mehmet@baska.example"
-    assert "Telefonda, 21.12" in text(added)
 
     console.post(url("email_contact_deletion", contact.pk))
     assert not Contact.objects.exists()
 
 
 def test_a_general_address_is_checked_in_the_register(console: Client) -> None:
-    page = f"{url('email_people')}?name=G%C3%B6l"
-    added = console.post(
-        page,
-        {"name": "Santral", "address": "info@gol.example", "reason": "general_address"},
-        follow=True,
-        headers=TURKISH,
+    from pyracast.accounts.authorization import Platform
+
+    firm = Firm("Göl")
+    contact = operations.add_contact(
+        Platform(_operator()),
+        firm,
+        operations.NewContact(
+            name="Santral", address="info@gol.example", reason=ContactReason.GENERAL_ADDRESS
+        ),
     )
-    assert "28.620" in text(added)
-    contact = Contact.objects.get()
+    page = f"{url('email_people')}?name=G%C3%B6l"
+    assert "28.620" in text(console.get(page, headers=TURKISH))
     checked = console.post(url("email_contact_register", contact.pk), follow=True, headers=TURKISH)
     assert "28.620" not in text(checked)
 
@@ -517,15 +521,15 @@ def test_a_support_visit_reads_no_emails(console: Client) -> None:
 
 
 def test_a_form_that_wrote_to_one_company_writes_to_no_other(console: Client) -> None:
-    firm, _user = firm_with_team()
+    firm, user = firm_with_team()
     submission = write(console, firm)
-    page = f"{url('email_text')}?firm={firm.tenant_id}&to=team"
+    page = f"{url('email_text')}?firm={firm.tenant_id}&to=member-{user.pk}"
     typed = {"submission": submission, "message": "Merhaba,\n\nBaşka."}
     # Back in the browser and forward again with another text.
     again = console.post(page, own_text(console, page, subject="Yeni konu", **typed))
     assert again.headers["Location"] == url("email_look", submission)
-    other, _user = firm_with_team("Göl Enerji")
-    page = f"{url('email_text')}?firm={other.tenant_id}&to=team"
+    other, other_user = firm_with_team("Göl Enerji")
+    page = f"{url('email_text')}?firm={other.tenant_id}&to=member-{other_user.pk}"
     answer = console.post(page, own_text(console, page, subject="Deneme", **typed))
     assert "already wrote to other people" in text(answer, 400)
     row = OutreachMail.objects.get()

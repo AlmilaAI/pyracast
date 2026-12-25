@@ -196,23 +196,9 @@ def _own_member_valid(row: OutreachRecipient) -> bool:
     )
 
 
-def invalid_recipients(mail: OutreachMail) -> list[str]:
-    """Addresses on `mail` that are no longer valid to send to, or a marker when To is missing."""
+def invalid_recipient_ids(mail: OutreachMail) -> set[int]:
+    """Primary keys of `mail`'s recipients that are no longer valid to send to."""
     rows = recipients_of(mail)
-    if mail.copy_of_id is not None:
-        if mail.for_the_team_only:
-            return [row.address for row in rows] or [mail.firm_name]
-        author = User.objects.get(pk=mail.author_id)
-        ok = (
-            is_platform_admin(author)
-            and author.is_active
-            and len(rows) == 1
-            and rows[0].role == RecipientRole.TO
-            and rows[0].address.lower() == author.email.lower()
-        )
-        return [] if ok else [row.address for row in rows] or [author.email.lower()]
-    if len(rows) > MAX_RECIPIENTS:
-        return [row.address for row in rows[MAX_RECIPIENTS:]]
     ours = own_addresses([row.address for row in rows])
     reachable = (
         {
@@ -230,19 +216,16 @@ def invalid_recipients(mail: OutreachMail) -> list[str]:
         if needs_forecast and mail.tenant_id is not None
         else set()
     )
-    bad: list[str] = []
-    has_to = False
+    bad: set[int] = set()
     for row in rows:
         lower = row.address.lower()
         if row.address in ours:
             if row.role == RecipientRole.TO or mail.for_the_team_only or not _own_member_valid(row):
-                bad.append(row.address)
+                bad.add(row.pk)
             continue
-        if row.role == RecipientRole.TO:
-            has_to = True
         if row.member_id is not None:
             if mail.tenant_id is None or (row.member_id, lower) not in reachable:
-                bad.append(row.address)
+                bad.add(row.pk)
         elif row.contact_id is not None:
             if (
                 mail.for_the_team_only
@@ -250,10 +233,35 @@ def invalid_recipients(mail: OutreachMail) -> list[str]:
                 or not _contact_belongs(row.contact, mail)
                 or row.contact.address.lower() != lower
             ):
-                bad.append(row.address)
+                bad.add(row.pk)
         elif mail.for_the_team_only or mail.tenant_id is None or lower not in forecast:
-            bad.append(row.address)
-    return bad or ([] if has_to else [rows[0].address if rows else mail.firm_name])
+            bad.add(row.pk)
+    return bad
+
+
+def invalid_recipients(mail: OutreachMail) -> list[str]:
+    """Addresses on `mail` that are no longer valid to send to, or a marker when To is missing."""
+    rows = recipients_of(mail)
+    if mail.copy_of_id is not None:
+        if mail.for_the_team_only:
+            return [row.address for row in rows] or [mail.firm_name]
+        author = User.objects.get(pk=mail.author_id)
+        ok = (
+            is_platform_admin(author)
+            and author.is_active
+            and len(rows) == 1
+            and rows[0].role == RecipientRole.TO
+            and rows[0].address.lower() == author.email.lower()
+        )
+        return [] if ok else [row.address for row in rows] or [author.email.lower()]
+    if len(rows) > MAX_RECIPIENTS:
+        return [row.address for row in rows[MAX_RECIPIENTS:]]
+    bad_ids = invalid_recipient_ids(mail)
+    if bad := [row.address for row in rows if row.pk in bad_ids]:
+        return bad
+    ours = own_addresses([row.address for row in rows])
+    has_to = any(row.role == RecipientRole.TO and row.address not in ours for row in rows)
+    return [] if has_to else [rows[0].address if rows else mail.firm_name]
 
 
 def refused_recipients(mail: OutreachMail) -> list[str]:
@@ -422,7 +430,7 @@ def _record_not_sent(mail_id: int, token: uuid.UUID, now: datetime, error: NotSe
     elif error.code in _UNUSABLE_MAILBOX:
         return_to_draft(mail, HeldBack.CREDENTIAL_REFUSED)
     elif error.refuses_message or isinstance(error, PermanentlyNotSentError):
-        return_to_draft(mail, HeldBack.ADDRESS_REJECTED)
+        return_to_draft(mail, HeldBack.ADDRESS_REJECTED, ", ".join(error.rejected_recipients))
     elif mail.status in TRANSMITTED:
         # Shown as uncertain meanwhile, so it is not tried again without the operator.
         return_to_draft(mail, HeldBack.NOT_SENT)

@@ -34,7 +34,6 @@ from pyracast.outreach.models import (
 from pyracast.outreach.people import (
     Addressee,
     firm_of,
-    greeting_of_addressees,
     has_company_to,
     offered,
     recipients_of,
@@ -167,9 +166,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
         period = rows[data["period"]].period
         with translation.override("tr"):
             span = span_name(period.first, period.last)
-        subject, message = comparison_text(
-            greeting_of_addressees(going), compared.plant.name, span, to_a_user=to_a_user
-        )
+        subject, message = comparison_text(compared.plant.name, span, to_a_user=to_a_user)
         written = operations.write_drafts(
             _platform(request),
             data["submission"],
@@ -227,6 +224,9 @@ def write_table(request: HttpRequest, mail_id: int) -> HttpResponse:
         copy_of=None,
         status__in=TRANSMITTED,
     )
+    if mail.workspace_deleted:
+        messages.error(request, _("This workspace was deleted."))
+        return redirect("admin:workspace_email", mail_id=mail.pk)
     comparison = get_object_or_404(Comparison, pk=mail.comparison_id)
     # One table for each mail, however often the button is pressed.
     submission = uuid.uuid5(mail.submission, f"table of mail {mail.pk}")
@@ -246,7 +246,7 @@ def write_table(request: HttpRequest, mail_id: int) -> HttpResponse:
         if not has_company_to(addressees):
             messages.error(request, _("This person can get no emails from us any more."))
             return redirect("admin:workspace_email", mail_id=mail.pk)
-        subject, message = table_text(greeting_of_addressees(addressees), comparison.plant_name)
+        subject, message = table_text(comparison.plant_name)
         try:
             operations.write_drafts(
                 _platform(request),

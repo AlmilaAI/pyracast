@@ -160,6 +160,41 @@ class Migration(migrations.Migration):
                 to="outreach.outreachrecipient",
             ),
         ),
+        migrations.AddField(
+            model_name="mailrefusal",
+            name="withdrawal_note",
+            field=models.CharField(blank=True, db_default="", default="", max_length=300),
+        ),
+        migrations.AddField(
+            model_name="mailrefusal",
+            name="withdrawn_at",
+            field=models.DateTimeField(null=True),
+        ),
+        migrations.AddField(
+            model_name="mailrefusal",
+            name="withdrawn_by",
+            field=models.ForeignKey(
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to=settings.AUTH_USER_MODEL,
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="mailrefusal",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("withdrawal_note", ""),
+                    ("withdrawn_at__isnull", True),
+                    ("withdrawn_by__isnull", True),
+                )
+                | (
+                    models.Q(("withdrawn_at__isnull", False), ("withdrawn_by__isnull", False))
+                    & models.Q(("withdrawal_note", ""), _negated=True)
+                ),
+                name="mailrefusal_withdrawn_chk",
+            ),
+        ),
         migrations.RemoveConstraint(
             model_name="contact",
             name="contact_reason_chk",

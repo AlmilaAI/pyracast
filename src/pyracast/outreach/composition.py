@@ -17,7 +17,7 @@ from pyracast.outreach.models import (
     RecipientRole,
     SenderDetails,
 )
-from pyracast.outreach.people import own_addresses, recipients_of
+from pyracast.outreach.people import greeting_of_mail, own_addresses, recipients_of
 
 REFUSAL_PATH = "/app/stop-emails/"
 
@@ -78,6 +78,7 @@ def compose(
     """The mail as it is read. Its refusal link carries no token yet, so previews, test copies
     and the stored text can refuse nothing."""
     context = {
+        "greeting": greeting_of_mail(mail),
         "subject": mail.subject,
         "message": mail.message,
         "paragraphs": _paragraphs(mail.message),

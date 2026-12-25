@@ -2395,7 +2395,6 @@ export interface components {
             address?: string;
         };
         MailRefusalOutput: {
-            /** Format: email */
             address: string | null;
             refused: boolean;
         };

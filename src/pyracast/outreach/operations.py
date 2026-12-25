@@ -32,6 +32,7 @@ from pyracast.outreach.models import (
     Contact,
     ContactReason,
     HeldBack,
+    MailRefusal,
     OutreachFile,
     OutreachKind,
     OutreachMail,
@@ -64,8 +65,9 @@ from pyracast.outreach.queue import (
     refused_recipients,
     return_to_draft,
 )
-from pyracast.outreach.refusals import record_told_refusals
+from pyracast.outreach.refusals import lock_addresses, record_told_refusals
 from pyracast.outreach.shared_text import refuse_names_of_one
+from pyracast.outreach.wording import one_line
 
 DAILY_MAILS = 10
 
@@ -326,6 +328,10 @@ def update_recipients(
     operator = _operator(access)
     lock_day()
     mail = _chosen_drafts(submission, mail_id).select_for_update().get()
+    if mail.workspace_deleted:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("This workspace was deleted. Delete the draft instead.")
+        )
     validated = validate_addressees(firm_of(mail), addressees, comparison=mail.comparison)
     mail.recipients.all().delete()
     save_recipients(mail, validated)
@@ -608,6 +614,18 @@ def plan_mails(
     else:
         planned_at = looked_at.workday
     for mail in waiting:
+        if mail.workspace_deleted:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("This workspace was deleted. Delete the draft instead."),
+                status=409,
+            )
+        if mail.comparison is not None and not mail.comparison.belongs_to(mail.tenant_id):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("This plant no longer belongs to the company. Delete the draft."),
+                status=409,
+            )
         if refusing := refused_recipients(mail):
             raise DomainError(
                 ErrorCode.INVALID_REQUEST,
@@ -773,6 +791,35 @@ def record_note(access: Platform, mail_id: int, note: str) -> None:
     mail.note = note
     mail.save(update_fields=["note"])
     _log(operator, mail, CHANGE, "Changed the note.")
+
+
+@transaction.atomic
+def withdraw_refusal(access: Platform, refusal_id: int, note: str) -> MailRefusal:
+    """Keep the refusal in history as withdrawn so the person can be written to again."""
+    operator = _operator(access)
+    cleaned = one_line(note)
+    if not cleaned:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Write who asked us to write again and when."),
+            field="note",
+        )
+    address = (
+        MailRefusal.objects.select_related("recipient")
+        .values_list("recipient__address", flat=True)
+        .get(pk=refusal_id)
+    )
+    lock_addresses([address])
+    refusal = (
+        MailRefusal.objects.select_for_update().select_related("recipient__mail").get(pk=refusal_id)
+    )
+    if refusal.withdrawn_at is None:
+        refusal.withdrawn_at = timezone.now()
+        refusal.withdrawn_by = operator
+        refusal.withdrawal_note = cleaned[:300]
+        refusal.save(update_fields=["withdrawn_at", "withdrawn_by", "withdrawal_note"])
+        _log(operator, refusal, CHANGE, f"Withdrew the refusal: {refusal.withdrawal_note}")
+    return refusal
 
 
 @dataclass(frozen=True)

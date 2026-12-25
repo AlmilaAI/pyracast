@@ -175,6 +175,7 @@ KEPT = {
     "outreach.OutreachMail.author": HISTORY,
     "outreach.OutreachRecipient.member": "a sent mail stays as the record its reader may ask for",
     "outreach.MailRefusal.recorded_by": HISTORY,
+    "outreach.MailRefusal.withdrawn_by": HISTORY,
     "outreach.SenderDetails.updated_by": HISTORY,
     "metering.EicVerification.operator": "the worker rechecks operator authority before connecting",
     "metering.PlantCodeProposal.proposed_by": HISTORY,

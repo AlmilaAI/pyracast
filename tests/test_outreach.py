@@ -43,8 +43,8 @@ from pyracast.outreach.models import (
     SenderDetails,
 )
 from pyracast.outreach.operations import When
-from pyracast.outreach.people import Firm, chosen, find_firms, outsiders, team
-from pyracast.outreach.refusals import address_digest, refuse_by_link, refused
+from pyracast.outreach.people import Firm, find_firms, outsiders, picked_with_roles, team
+from pyracast.outreach.refusals import address_digest, masked, refuse_by_link, refused
 from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.outreach.wording import hints, refuse_figures_and_verdicts
 from tests.support.concurrency import behind_open_transaction
@@ -508,7 +508,7 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
     preview = client.post(
         "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
     )
-    assert preview.json() == {"address": address, "refused": False}
+    assert preview.json() == {"address": masked(address), "refused": False}
     assert not refused(address)
     # Single company recipient: one press without typing an address records refusal.
     for _press in range(2):
@@ -519,7 +519,7 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
         )
         assert (answer.status_code, answer.json()) == (
             200,
-            {"address": address, "refused": True},
+            {"address": masked(address), "refused": True},
         )
     assert refused(address.upper())
     row.refresh_from_db()
@@ -652,7 +652,14 @@ def test_our_own_people_get_no_mail(operator: User, mailbox: type[Mailbox]) -> N
     add_contact(operator, firm, "ela@gol.example")
     row = plan(operator, draft(operator, firm), NOON)[0]
     User.objects.create_user("ela", "Ela@gol.example", is_staff=True)
-    assert chosen(firm, [person.key for person in outsiders(firm, [])]) == []
+    assert outsiders(firm, []) == []
+    assert [
+        item
+        for item in picked_with_roles(
+            firm, dict.fromkeys([person.key for person in outsiders(firm, [])], RecipientRole.TO)
+        )
+        if not item.person.own
+    ] == []
     queue.send_outreach_mail(row.pk, LEAVES)
     assert mailbox.sent == []
     assert status(row) == ("draft", HeldBack.NOT_OF_THE_FIRM)

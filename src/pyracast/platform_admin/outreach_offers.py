@@ -33,6 +33,7 @@ from pyracast.outreach.offer_document import VAT_RATE, lira
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of, plants_of
 from pyracast.outreach.offers import istanbul_day
 from pyracast.outreach.people import Addressee, Firm, addressees_of, firm_of, has_company_to
+from pyracast.outreach.refusals import company_recipients
 from pyracast.platform_admin import outreach as emails
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.platform_admin.offer_rows import OfferRow, invoice_panel
@@ -133,13 +134,9 @@ def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
 
     def write() -> HttpResponse:
         submission = form.cleaned_data["submission"]
-        going = (
-            people_shown(request.POST["people"], [firm])[0]
-            if request.POST.get("people")
-            else everyone
-        )
+        going, left_then = people_shown(request.POST.get("people", ""), [firm])
         offer_operations.write_offer(emails._platform(request), submission, going, form.terms())
-        emails.leave_out(request, submission, left)
+        emails.leave_out(request, submission, left_then)
         return redirect("admin:workspace_email_look", submission=submission)
 
     kinds = emails.kind_choices(request, everyone, OutreachKind.OFFER)
@@ -160,6 +157,9 @@ def edit_offer(
     mail, firm = offer.mail, firm_of(offer.mail)
     if mail.status != OutreachStatus.DRAFT:
         return redirect("admin:workspace_email", mail_id=mail.pk)
+    if mail.workspace_deleted:
+        messages.error(request, _("This workspace was deleted. Delete the draft instead."))
+        return redirect("admin:workspace_email_look", submission=submission)
     fields = ("plant", "plant_name", "legal_name", "starts_on", "ends_on", "valid_until")
     initial = {field: getattr(offer, field) for field in fields} | {
         "submission": submission,
@@ -270,7 +270,8 @@ def _answer_form(offer: Offer, data: QueryDict | None = None) -> OfferAnswerForm
     return OfferAnswerForm(
         data,
         promised=offer.extended_until,
-        recipients=emails.unrefused_company_recipients(offer.mail),
+        recipients=company_recipients(offer.mail),
+        unrefused=emails.unrefused_company_recipients(offer.mail),
         initial=initial,
     )
 
@@ -286,13 +287,17 @@ def offer_response(
 ) -> HttpResponse:
     """The offer's page, with the form that was refused, if any."""
     mail, firm = offer.mail, firm_of(offer.mail)
+    row = emails._rows([mail])[0]
     form = form or _answer_form(offer)
     return site.workspace_response(
         request,
         emails.SECTION,
         _("Offer %(number)s") % {"number": offer.number},
         {
-            "row": emails._rows([mail])[0],
+            "row": row,
+            "acceptor_in_to": any(
+                person.name == offer.accepted_by for person in row.to if person.name
+            ),
             "offer": OfferRow(offer, timezone.now()),
             "firm": firm,
             "firm_query": emails.firm_query(firm),

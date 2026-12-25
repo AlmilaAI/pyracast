@@ -1512,7 +1512,16 @@ a.stat:hover {
 .recipient-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 10px;
+}
+.recipient-list > .cell + .cell {
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+}
+.recipient-list .bcc-hint {
+    margin: 4px 0 0;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
 }
 .facts--mail > div {
     display: grid;

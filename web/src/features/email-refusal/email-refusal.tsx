@@ -84,13 +84,33 @@ function Question({ token }: { token: string }) {
             });
         }
     };
-    const refuseShared = async () => {
+    const refuseTyped = async () => {
         const cleaned = address.trim();
         await api.post("/api/email-refusals/", {
             body: { token, address: cleaned },
         });
         setState({ status: "received", address: cleaned });
     };
+    const typedForm = (
+        <ActionForm
+            permitted
+            submit={t("confirm")}
+            success={null}
+            onSubmit={refuseTyped}
+        >
+            <Field
+                label={t("addressLabel")}
+                name="address"
+                type="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={address}
+                onChange={(event) => setAddress(event.currentTarget.value)}
+                required
+            />
+        </ActionForm>
+    );
     const heading =
         state?.status === "single" && state.refused
             ? t("stopped")
@@ -131,32 +151,17 @@ function Question({ token }: { token: string }) {
                                 {t("confirm")}
                             </AsyncButton>
                         )}
+                        <details>
+                            <summary>{t("otherAddress")}</summary>
+                            {typedForm}
+                        </details>
                     </>
                 )}
                 {state?.status === "shared" && (
                     <>
                         <p>{t("enterOwnAddress")}</p>
                         <p>{t("forecastGoesOn")}</p>
-                        <ActionForm
-                            permitted
-                            submit={t("confirm")}
-                            success={null}
-                            onSubmit={refuseShared}
-                        >
-                            <Field
-                                label={t("addressLabel")}
-                                name="address"
-                                type="email"
-                                autoComplete="email"
-                                autoCapitalize="none"
-                                autoCorrect="off"
-                                value={address}
-                                onChange={(event) =>
-                                    setAddress(event.currentTarget.value)
-                                }
-                                required
-                            />
-                        </ActionForm>
+                        {typedForm}
                     </>
                 )}
                 {state?.status === "received" && (

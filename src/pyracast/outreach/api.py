@@ -25,8 +25,8 @@ class MailRefusalInput(InputSerializer):
 
 
 class MailRefusalOutput(serializers.Serializer[dict[str, object]]):
-    # Populated only when a single company recipient stood on the mail; null on shared mails.
-    address = serializers.EmailField(allow_null=True)
+    # Masked when a single visible company recipient (To/Cc) stood on the mail; null otherwise.
+    address = serializers.CharField(allow_null=True)
     refused = serializers.BooleanField()
 
 

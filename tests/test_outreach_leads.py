@@ -277,8 +277,13 @@ def test_the_plant_of_a_lead_stays_chosen_until_its_comparison(
     people = f"{url('email_people')}?firm={firm.tenant_id}{kept}"
     assert f'href="{people}"' in page
 
-    entry = {"name": "Ali Tan", "address": "ali@bozkir.example", "reason": "asked"}
-    added = console.post(people, entry | {"request": "By telephone"})
+    entry = {
+        "action": "add:0",
+        "company": f"0:firm:{firm.tenant_id}",
+        "add_name-0": "Ali Tan",
+        "add_address-0": "ali@bozkir.example",
+    }
+    added = console.post(people, entry)
     contact = Contact.objects.get()
     chosen = f"?firm={firm.tenant_id}&to=contact-{contact.pk}{kept}"
     assert added["Location"] == url("email_people") + chosen

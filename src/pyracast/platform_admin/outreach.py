@@ -17,7 +17,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import formats, timezone
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy, ngettext
+from django.utils.translation import gettext_lazy, ngettext, pgettext
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.csp import csp_override
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -55,11 +55,11 @@ from pyracast.outreach.people import (
     default_selection,
     find_firms,
     firm_of,
-    greeting_of_addressees,
     has_company_to,
     offered,
     one_mail_each,
     outsiders,
+    own_addresses,
     picked_with_roles,
     recipients_of,
     refusing,
@@ -81,6 +81,7 @@ from pyracast.platform_admin.outreach_forms import (
     ContactForm,
     FirmForm,
     OutcomeForm,
+    RefusalWithdrawalForm,
     SeenForm,
     SenderForm,
     SendForm,
@@ -178,10 +179,21 @@ def departure_text(moment: datetime, now: datetime) -> str:
     return f"{formats.date_format(leaves, 'j F l')} {clock}"
 
 
+def _count_summary(to_count: int, cc_count: int, bcc_count: int) -> str:
+    parts = [f"{pgettext('email recipient', 'To')} {to_count}"]
+    if cc_count:
+        parts.append(f"{pgettext('email recipient', 'Cc')} {cc_count}")
+    if bcc_count:
+        parts.append(f"{pgettext('email recipient', 'Bcc')} {bcc_count}")
+    return " · ".join(parts)
+
+
 @dataclass(frozen=True)
 class MailRow:
     mail: OutreachMail
     now: datetime
+    ours: frozenset[str] = frozenset()
+    refused: frozenset[str] = frozenset()
 
     @property
     def recipients(self) -> list[OutreachRecipient]:
@@ -232,7 +244,7 @@ class MailRow:
 class DraftRow(MailRow):
     """One of the mails that leave together."""
 
-    opened: bool
+    opened: bool = False
 
     @property
     def figures(self) -> str:
@@ -245,9 +257,17 @@ class DraftRow(MailRow):
         return address_source(self.mail)
 
 
+def _recipient_flags(mails: Sequence[OutreachMail]) -> tuple[frozenset[str], frozenset[str]]:
+    addresses = [row.address for mail in mails for row in recipients_of(mail)]
+    if not addresses:
+        return frozenset(), frozenset()
+    return frozenset(own_addresses(addresses)), frozenset(refused_among(addresses))
+
+
 def _rows(mails: Sequence[OutreachMail]) -> list[MailRow]:
     now = timezone.now()
-    return [MailRow(mail, now) for mail in mails]
+    ours, refused = _recipient_flags(mails)
+    return [MailRow(mail, now, ours, refused) for mail in mails]
 
 
 def leave_out(request: HttpRequest, submission: uuid.UUID, left: Sequence[NotWritten]) -> None:
@@ -404,7 +424,7 @@ def index(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         "offers": binding_offers(),
         "sender": _sender(),
         "connected": mailbox.connected(),
-        "refusals": MailRefusal.objects.count(),
+        "refusals": MailRefusal.objects.filter(withdrawn_at__isnull=True).count(),
     }
     return site.workspace_response(request, SECTION, _("Emails"), context)
 
@@ -437,7 +457,7 @@ class PeopleOfFirm:
     firm: Firm
     token: str
     team: list[PersonOption]
-    forecast: list[PersonOption]
+    forecast_groups: list[tuple[str, list[PersonOption]]]
     contacts: list[PersonOption]
     own: list[PersonOption]
     add_form: ContactForm
@@ -445,11 +465,25 @@ class PeopleOfFirm:
 
     @property
     def has_company_people(self) -> bool:
-        return bool(self.team or self.forecast or self.contacts)
+        return bool(self.team or self.forecast_groups or self.contacts)
 
     @property
     def own_open(self) -> bool:
         return any(option.checked for option in self.own)
+
+    @property
+    def all_options(self) -> list[PersonOption]:
+        forecast = [opt for _plant, opts in self.forecast_groups for opt in opts]
+        return [*self.team, *forecast, *self.contacts, *self.own]
+
+
+def _selection_summary(groups: Sequence[PeopleOfFirm]) -> str:
+    picked = [opt.role for group in groups for opt in group.all_options if opt.checked]
+    return _count_summary(
+        picked.count(RecipientRole.TO),
+        picked.count(RecipientRole.CC),
+        picked.count(RecipientRole.BCC),
+    )
 
 
 def _options(people: Sequence[Person], selected: Mapping[str, RecipientRole]) -> list[PersonOption]:
@@ -471,13 +505,16 @@ def _group(
     add_form: ContactForm | None = None,
 ) -> PeopleOfFirm:
     everyone = offered(firm)
-    form = add_form or ContactForm(firms=[firm.name])
+    form = add_form or ContactForm()
+    by_plant: dict[str, list[PersonOption]] = {}
+    for option in _options(everyone.forecast, selected):
+        by_plant.setdefault(option.person.plant_name, []).append(option)
     return PeopleOfFirm(
         index=index,
         firm=firm,
         token=firm_token(firm),
         team=_options(everyone.team, selected),
-        forecast=_options(everyone.forecast, selected),
+        forecast_groups=list(by_plant.items()),
         contacts=_options(everyone.contacts, selected),
         own=_options(everyone.own, selected),
         add_form=form,
@@ -530,14 +567,14 @@ def _validate_step1(
     return errors
 
 
-def _add_form_for(request: HttpRequest, index: int, firm: Firm) -> ContactForm:
-    fields = ("address", "name", "domain_confirmed", "reason", "request", "source")
-    keys = ("add_address", "add_name", "add_domain", "add_reason", "add_request", "add_source")
+def _add_form_for(request: HttpRequest, index: int) -> ContactForm:
+    fields = ("address", "name", "domain_confirmed")
+    keys = ("add_address", "add_name", "add_domain")
     data = {
         field: request.POST.get(f"{key}-{index}", "")
         for field, key in zip(fields, keys, strict=True)
     }
-    return ContactForm(data, firms=[firm.name])
+    return ContactForm(data)
 
 
 def _save_inline_contact(
@@ -589,19 +626,15 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     if request.method == "POST":
         action = request.POST.get("action", "continue")
         firms_roles = _posted_firms(request) or list(asked_map.items())
-        if action.startswith("add:") or (action == "continue" and "address" in request.POST):
-            inline = action.startswith("add:")
-            raw_idx = action.split(":", 1)[1] if inline else request.POST.get("company", "0")
-            target_idx = int(raw_idx) if raw_idx.isdecimal() else 0
+        if action.startswith("add:"):
+            raw_idx = action.split(":", 1)[1]
+            target_idx = int(raw_idx) if raw_idx.isdecimal() else -1
             if not 0 <= target_idx < len(firms_roles):
                 raise Http404
             firm, roles = firms_roles[target_idx]
-            form = (
-                _add_form_for(request, target_idx, firm)
-                if inline
-                else ContactForm(request.POST, firms=[f.name for f, _ in firms_roles])
-            )
-            if failed := _save_inline_contact(request, firm, form, roles):
+            if failed := _save_inline_contact(
+                request, firm, _add_form_for(request, target_idx), roles
+            ):
                 add_forms[target_idx] = failed
             else:
                 query = encode_firms(dict(firms_roles), plants=plants)
@@ -647,6 +680,7 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         {
             "groups": groups,
             "somebody": any(group.has_company_people for group in groups),
+            "selection_summary": _selection_summary(groups),
             "same_choice": encode_firms(dict(asked_items), plants=plants) if asked_items else "",
             "plants": plants,
             "search": search,
@@ -680,11 +714,7 @@ def _picked_addressees(request: HttpRequest) -> tuple[list[Addressee], list[NotW
     """Whom we may write to (with roles), and who refuses."""
     addressees: list[Addressee] = []
     for firm, roles in _asked_firms(request).items():
-        expanded = dict(roles)
-        if (team_role := expanded.pop("team", None)) is not None:
-            for member in team(firm):
-                expanded.setdefault(member.key, team_role)
-        addressees += picked_with_roles(firm, expanded)
+        addressees += picked_with_roles(firm, roles)
     return (
         [item for item in addressees if not item.person.refused],
         refusing(item.person for item in addressees),
@@ -781,13 +811,11 @@ def kind_choices(
     ]
 
 
-def _starting_text(introduced: Plant | None, addressees: Sequence[Addressee]) -> dict[str, str]:
-    firms = _firms_of(addressees)
-    greeting = "Merhaba," if len(firms) > 1 else greeting_of_addressees(addressees)
+def _starting_text(introduced: Plant | None) -> dict[str, str]:
     if introduced is None:
-        return {"message": f"{greeting}\n\n"}
+        return {}
     today = departure.local(timezone.now()).date()
-    return introduction(greeting, introduced.name, reads_plan=reads_plan(introduced, today))
+    return introduction(introduced.name, reads_plan=reads_plan(introduced, today))
 
 
 def _drop_firms_without_to(
@@ -833,7 +861,7 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         form_data(request),
         # An introduction is written because the figures cannot be sent.
         plants=plants.none() if introduced else plants,
-        initial={"submission": uuid.uuid4(), **_starting_text(introduced, addressees)},
+        initial={"submission": uuid.uuid4(), **_starting_text(introduced)},
     )
 
     def write() -> HttpResponse:
@@ -876,7 +904,11 @@ def hints_of(mail: OutreachMail) -> Hints:
 
 def _draft_rows(offered_batch: operations.Offer) -> list[DraftRow]:
     now, unopened = timezone.now(), {mail.pk for mail in offered_batch.unopened}
-    return [DraftRow(mail, now, mail.pk not in unopened) for mail in offered_batch.mails]
+    ours, refused = _recipient_flags(offered_batch.mails)
+    return [
+        DraftRow(mail, now, ours, refused, opened=mail.pk not in unopened)
+        for mail in offered_batch.mails
+    ]
 
 
 def _places(mails: int, soon: datetime, workday: datetime) -> dict[str, object]:
@@ -915,6 +947,9 @@ def edit_recipients(
     mail = next((item for item in waiting if item.pk == mail_id), None)
     if mail is None:
         raise Http404
+    if mail.workspace_deleted:
+        messages.error(request, _("This workspace was deleted. Delete the draft instead."))
+        return redirect("admin:workspace_email_look", submission=submission)
     firm = firm_of(mail)
     by_address = {person.address: person for person in offered(firm).everyone}
     dropped_notes: list[str] = []
@@ -941,9 +976,7 @@ def edit_recipients(
         posted = _posted_firms(request)
         selected = posted[0][1] if posted else {}
         if action == "add:0":
-            add_form = _save_inline_contact(
-                request, firm, _add_form_for(request, 0, firm), selected
-            )
+            add_form = _save_inline_contact(request, firm, _add_form_for(request, 0), selected)
         else:
             errors = _validate_step1([(firm, selected)])
             if not errors:
@@ -965,6 +998,7 @@ def edit_recipients(
         _("Change recipients"),
         {
             "group": group,
+            "selection_summary": _selection_summary([group]),
             "mail": mail,
             "submission": submission,
             "dropped_notes": dropped_notes,
@@ -1079,6 +1113,11 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
     if len(waiting) == 1:
         sole = rows[0].recipients
         only_label = (sole[0].name or sole[0].address) if len(sole) == 1 else waiting[0].firm_name
+    recipient_summary = _count_summary(
+        sum(len(row.to) for row in rows),
+        sum(len(row.cc) for row in rows),
+        sum(len(row.bcc) for row in rows),
+    )
     return site.workspace_response(
         request,
         SECTION,
@@ -1087,6 +1126,7 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
             "form": form,
             "submission": submission,
             "mails": rows,
+            "recipient_summary": recipient_summary,
             "texts_differ": operations.texts_differ(waiting),
             "unopened": len(offered_batch.unopened),
             "left": left_out(request, submission),
@@ -1173,10 +1213,12 @@ def mail_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) ->
     transmitted = mail.status in TRANSMITTED
     if transmitted and mail.kind == OutreachKind.OFFER:
         return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)
+    company = company_recipients(mail) if transmitted else []
     unrefused = unrefused_company_recipients(mail) if transmitted else []
     form = OutcomeForm(
         form_data(request),
-        recipients=unrefused,
+        recipients=company,
+        unrefused=unrefused,
         initial={"outcome": mail.outcome, "note": mail.note},
     )
 
@@ -1328,8 +1370,14 @@ def register(request: HttpRequest) -> HttpResponse:
     return redirect("admin:workspace_email_sender")
 
 
-@require_GET
-def refusals(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
+def _refusals_response(
+    request: HttpRequest,
+    *,
+    site: PlatformAdminSite,
+    failed_id: int | None = None,
+    failed_form: RefusalWithdrawalForm | None = None,
+    status: int = 200,
+) -> HttpResponse:
     sender = _sender()
     registered_on = sender.iys_registered_on if sender else None
     rows = MailRefusal.objects.select_related("recipient__mail").order_by("-refused_at", "-pk")
@@ -1338,8 +1386,10 @@ def refusals(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         (
             refusal,
             departure.workday_after(refused_on, REFUSAL_REPORT_WORKDAYS)
-            if registered_on and refused_on >= registered_on
+            if refusal.withdrawn_at is None and registered_on and refused_on >= registered_on
             else None,
+            failed_form if refusal.pk == failed_id else RefusalWithdrawalForm(),
+            refusal.pk == failed_id,
         )
         for refusal in page
         for refused_on in (departure.local(refusal.refused_at).date(),)
@@ -1349,7 +1399,28 @@ def refusals(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         SECTION,
         _("People who want no emails"),
         {"page_obj": page, "refusals": shown},
+        status=status,
         template="email_refusals",
+    )
+
+
+@require_GET
+def refusals(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
+    return _refusals_response(request, site=site)
+
+
+@require_POST
+def withdraw_refusal(
+    request: HttpRequest, refusal_id: int, *, site: PlatformAdminSite
+) -> HttpResponse:
+    get_object_or_404(MailRefusal, pk=refusal_id)
+    form = RefusalWithdrawalForm(request.POST)
+    if form.is_valid():
+        operations.withdraw_refusal(_platform(request), refusal_id, form.cleaned_data["note"])
+        messages.success(request, _("The refusal was withdrawn."))
+        return redirect("admin:workspace_email_refusals")
+    return _refusals_response(
+        request, site=site, failed_id=refusal_id, failed_form=form, status=400
     )
 
 
@@ -1409,4 +1480,9 @@ def _pages(site: PlatformAdminSite) -> Pages:
         ("emails/sender/", partial(sender_page, site=site), "workspace_email_sender"),
         ("emails/sender/register/", register, "workspace_email_register"),
         ("emails/refusals/", partial(refusals, site=site), "workspace_email_refusals"),
+        (
+            "emails/refusals/<int:refusal_id>/withdraw/",
+            partial(withdraw_refusal, site=site),
+            "workspace_email_refusal_withdraw",
+        ),
     )

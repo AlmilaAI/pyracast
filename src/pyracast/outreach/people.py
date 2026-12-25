@@ -21,6 +21,7 @@ from pyracast.outreach.models import (
     RecipientRole,
 )
 from pyracast.outreach.refusals import refused_among
+from pyracast.plants.models import Plant
 from pyracast.regions.models import active_region
 
 SEARCH_LIMIT = 20
@@ -61,6 +62,7 @@ class Person:
     administrator: bool = False
     contact: Contact | None = None
     forecast_recipient_id: int | None = None
+    plant_name: str = ""
     own: bool = False
 
     @property
@@ -210,10 +212,6 @@ def greeting_of_mail(mail: OutreachMail) -> str:
     return greeting_for([row for row in recipients_of(mail) if row.role == RecipientRole.TO])
 
 
-def greeting_of_addressees(addressees: Sequence[Addressee]) -> str:
-    return greeting_for([item.person for item in addressees if item.role == RecipientRole.TO])
-
-
 def one_mail_each(addressees: Iterable[Addressee]) -> list[Addressee]:
     """Who belongs to two firms is written to for the first of them; our own Cc/Bcc may stand on
     several companies' mails."""
@@ -274,40 +272,50 @@ def regions_mailing_their_firm(region_ids: Collection[int] | None = None) -> set
     return {region_id for region_id, addresses in recipients.items() if addresses - ours}
 
 
-def _eligible_forecast_rows(tenant_id: int) -> list[tuple[int, str]]:
+def _eligible_forecast_rows(tenant_id: int) -> list[tuple[int, str, str]]:
     """Distinct lowercased plain forecast-email addresses typed on active plants of `tenant_id`
-    (regardless of `enabled`), with the lowest `ReminderRecipient.pk` per address."""
-    schedule_ids = list(
+    (regardless of `enabled`), with the lowest `ReminderRecipient.pk` and plant name(s)."""
+    schedules = list(
         ReminderSchedule.objects.filter(
             active_region("region__"), region__tenant_id=tenant_id
-        ).values_list("pk", flat=True)
+        ).values_list("pk", "region_id", "region__name")
     )
-    if not schedule_ids:
+    if not schedules:
         return []
+    schedule_ids = [pk for pk, _rid, _rname in schedules]
+    plant_by_region = dict(
+        Plant.objects.filter(region_id__in=[rid for _pk, rid, _rname in schedules])
+        .order_by("pk")
+        .values_list("region_id", "name")
+    )
+    plant_by_schedule = {pk: plant_by_region.get(rid, rname) for pk, rid, rname in schedules}
     members = workspace(tenant_id)
-    found: dict[str, int] = {}
-    ties_by_row: dict[int, tuple[str, set[int]]] = {}
-    for pk, address, membership_id in (
+    found: dict[str, tuple[int, list[str]]] = {}
+    ties_by_row: dict[int, tuple[str, int, set[int]]] = {}
+    for pk, address, schedule_id, membership_id in (
         ReminderRecipient.objects.filter(schedule_id__in=schedule_ids)
         .order_by("pk")
-        .values_list("pk", "address", "ties__membership_id")
+        .values_list("pk", "address", "schedule_id", "ties__membership_id")
     ):
-        ties = ties_by_row.setdefault(pk, (address, set()))[1]
+        ties = ties_by_row.setdefault(pk, (address, schedule_id, set()))[2]
         if membership_id is not None:
             ties.add(membership_id)
-    for pk, (raw_address, ties) in ties_by_row.items():
+    for pk, (raw_address, schedule_id, ties) in ties_by_row.items():
         if ties and not (members.active & ties):
             continue
         cleaned = raw_address.strip()
         if not cleaned or not is_plain(cleaned):
             continue
         normalized = plain_address(cleaned.lower())
-        found.setdefault(normalized, pk)
-    return [(pk, address) for address, pk in found.items()]
+        plant_name = plant_by_schedule.get(schedule_id, "")
+        _first_pk, plants = found.setdefault(normalized, (pk, []))
+        if plant_name and plant_name not in plants:
+            plants.append(plant_name)
+    return [(pk, address, ", ".join(plants)) for address, (pk, plants) in found.items()]
 
 
 def eligible_forecast_addresses(tenant_id: int) -> set[str]:
-    return {address for _, address in _eligible_forecast_rows(tenant_id)}
+    return {address for _, address, _ in _eligible_forecast_rows(tenant_id)}
 
 
 def team(firm: Firm) -> list[Person]:
@@ -359,13 +367,13 @@ def forecast_people(firm: Firm, known: Collection[str]) -> list[Person]:
         return []
     rows = sorted(
         (
-            (pk, address)
-            for pk, address in _eligible_forecast_rows(firm.tenant_id)
+            (pk, address, plant_name)
+            for pk, address, plant_name in _eligible_forecast_rows(firm.tenant_id)
             if address not in known and not own_address(address)
         ),
-        key=lambda item: (item[1], item[0]),
+        key=lambda item: (item[2], item[1], item[0]),
     )
-    refusals = refused_among([address for _, address in rows])
+    refusals = refused_among([address for _, address, _ in rows])
     return [
         Person(
             firm,
@@ -373,8 +381,9 @@ def forecast_people(firm: Firm, known: Collection[str]) -> list[Person]:
             address,
             address in refusals,
             forecast_recipient_id=pk,
+            plant_name=plant_name,
         )
-        for pk, address in rows
+        for pk, address, plant_name in rows
     ]
 
 
@@ -459,15 +468,6 @@ def picked_with_roles(firm: Firm, roles_by_key: Mapping[str, RecipientRole]) -> 
         if person.key in roles_by_key
     ]
     return sorted(found, key=lambda item: ROLE_ORDER[item.role])
-
-
-def chosen(firm: Firm, keys: Collection[str]) -> list[Person]:
-    roles = dict.fromkeys(keys, RecipientRole.TO)
-    return [
-        item.person
-        for item in picked_with_roles(firm, roles)
-        if not item.person.own and not item.person.refused
-    ]
 
 
 def unfamiliar_domain(firm: Firm, address: str) -> bool:

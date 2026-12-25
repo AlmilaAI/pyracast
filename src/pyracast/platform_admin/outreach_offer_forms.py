@@ -271,12 +271,16 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
         *args: Any,
         promised: date | None,
         recipients: Sequence[OutreachRecipient] = (),
+        unrefused: Sequence[OutreachRecipient] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
-        choices = refusal_choices(recipients)
-        self.fields["refused_recipients"].choices = choices  # type: ignore[attr-defined]
-        self.asks_who_refused = len(choices) > 1
+        valid = refusal_choices(recipients)
+        pending = refusal_choices(recipients if unrefused is None else unrefused)
+        field = self.fields["refused_recipients"]
+        field.choices = valid  # type: ignore[attr-defined]
+        field.widget.choices = pending
+        self.asks_who_refused = len(valid) > 1 and bool(pending)
         if self.initial["answer"] not in (OfferAnswer.ACCEPTED, OfferAnswer.ENDED):
             cast(forms.ChoiceField, self.fields["answer"]).choices = [
                 choice for choice in _ANSWERS if choice[0] != OfferAnswer.ENDED

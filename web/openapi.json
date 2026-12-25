@@ -10954,7 +10954,6 @@
                 "properties": {
                     "address": {
                         "type": "string",
-                        "format": "email",
                         "nullable": true
                     },
                     "refused": {
