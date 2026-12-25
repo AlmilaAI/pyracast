@@ -7,7 +7,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   and updates: none, until the plan is due, or all day.
 - A new time already over sends today's email at once if unsent (`regular_plan.py`).
 - The first approval switches it on for whoever added the plant, unless already saved.
-- Only plants approved at their current location send. A visible list needs its To and Cc reviewed first;
+- Only plants approved at their current location send. A visible list needs its To and Cc reviewed;
   any Bcc choice or conflict means Bcc.
 - Turning email on sends no past email; off cancels open ones.
 - The operator ends a plant's delivery at its next midnight (`src/pyracast/regions/delivery.py`). Back on, by
