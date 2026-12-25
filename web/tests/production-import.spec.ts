@@ -993,7 +993,10 @@ test("upload validation, conflict reporting and terminal import statuses render 
                 ...baseJob,
                 id: 35,
                 status: "refused",
-                review: { ...baseJob.review, refusal_code: "incompatible_columns" },
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "incompatible_columns",
+                },
             },
         },
         {
