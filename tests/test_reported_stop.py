@@ -8,7 +8,9 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
@@ -147,6 +149,16 @@ def test_the_next_morning_asks_once_whether_the_plant_runs_and_silence_leaves_it
     assert asked(plant_day, monkeypatch, NEXT_MORNING + DAY) == []
 
 
+def test_the_question_about_an_ended_stop_reads_no_answers(plant_day: SeriesReads) -> None:
+    stop(plant_day, TRIPPED, TONIGHT)
+
+    with CaptureQueriesContext(connection) as queries:
+        prompts = open_loss_prompts_known_at(plant_day.plant.pk, NEXT_MORNING, ZONE)
+
+    assert [prompt.question for prompt in prompts] == ["ran_over"]
+    assert not any("openlossanswer" in query["sql"] for query in queries)
+
+
 def test_still_stopped_opens_the_record_again(
     plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -259,19 +271,38 @@ def test_a_clock_change_moves_neither_the_end_nor_the_question(
     assert (listed["status"], listed["open_loss_question"]) == ("resolved", "ran_over")
 
 
-def test_the_morning_mail_counts_tomorrow_whole_until_someone_says_it_still_stands(
-    morning: Morning,
-) -> None:
-    m = morning
-    question = "The plant counts as running again from today. Still stopped?"
+STILL_STOPPED = "The plant counts as running again from today. Still stopped?"
+
+
+def yesterdays_stop(m: Morning) -> PlantIncident:
     today = local_day_bounds(YESTERDAY + DAY, ZONE)[0]
     row = m.outage(today - 12 * HOUR, since=today - 14 * HOUR, until=today)
     with without_reconcile_time_budget():
         reconcile_forecast_updates(SLOT - HOUR)
+    return row
+
+
+def test_an_update_does_not_ask_again_about_yesterdays_stop(morning: Morning) -> None:
+    yesterdays_stop(morning)
+
+    update = morning.change()
+    assert STILL_STOPPED in str(mail.outbox[-1].body)
+    morning.at(update.preparation_deadline)
+    assert process_notification(update.pk, update.preparation_deadline)
+
+    assert len(mail.outbox) == 2
+    assert STILL_STOPPED not in str(mail.outbox[-1].body)
+
+
+def test_the_morning_mail_counts_tomorrow_whole_until_someone_says_it_still_stands(
+    morning: Morning,
+) -> None:
+    m = morning
+    row = yesterdays_stop(m)
     m.publish(SLOT - HOUR)
     m.sent()
     first = str(mail.outbox[-1].body)
-    assert question in first
+    assert STILL_STOPPED in first
     assert "100.00 MWh" in first
     assert "full outage" not in first
 
@@ -291,4 +322,4 @@ def test_the_morning_mail_counts_tomorrow_whole_until_someone_says_it_still_stan
     second = str(mail.outbox[-1].body)
     assert "0.00 MWh" in second
     assert "Includes the recorded full outage. Without it: 100.00 MWh." in second
-    assert question not in second
+    assert STILL_STOPPED not in second
