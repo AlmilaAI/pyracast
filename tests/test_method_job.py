@@ -64,7 +64,7 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     job = pending_slot(plant)
     deliver_method_issue(job.pk)
     saved = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
-    assert ForecastSeries.values == ["solcast", *(series.value for series in METHOD_SERIES)]
+    assert ForecastSeries.values == [series.value for series in METHOD_SERIES]
     assert len(inputs) == 2
     assert len(saved) == 3
     for offset, (row, limit) in enumerate(zip(saved, (70, 70, 76), strict=True)):

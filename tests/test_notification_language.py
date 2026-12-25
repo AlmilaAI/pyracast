@@ -10,7 +10,6 @@ from django.db import IntegrityError, transaction
 from django.utils import translation
 
 from pyracast.accounts.models import UserLanguagePreference
-from pyracast.forecasts.models import RequestAttempt
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
@@ -83,7 +82,6 @@ def test_missing_saved_data_is_reported_in_the_pinned_language_without_inventing
     _system, schedule = configured()
     schedule.language = language
     schedule.save(update_fields=["language"])
-    requests = RequestAttempt.objects.count()
     (delivery_id,) = enqueue_due(SLOT)
     delivered = process_notification(delivery_id, SLOT)
     assert delivered
@@ -95,7 +93,6 @@ def test_missing_saved_data_is_reported_in_the_pinned_language_without_inventing
     assert "kWh/m²" not in message.body
     assert not message.attachments
     assert message.extra_headers["Content-Language"] == language
-    assert RequestAttempt.objects.count() == requests
 
 
 def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workbook(

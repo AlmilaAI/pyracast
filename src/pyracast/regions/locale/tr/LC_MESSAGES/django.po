@@ -375,9 +375,6 @@ msgstr "Hesap devre dışı"
 msgid "Account security"
 msgstr "Hesap güvenliği"
 
-msgid "Account unavailable"
-msgstr "Hesap kullanılamıyor"
-
 msgid "Action needed"
 msgstr "İşlem gerekiyor"
 
@@ -669,9 +666,6 @@ msgctxt "file"
 msgid "Attached"
 msgstr "Ek"
 
-msgid "Attempt limit reached"
-msgstr "Deneme sınırına ulaşıldı"
-
 msgid "Attempts"
 msgstr "Denemeler"
 
@@ -768,9 +762,6 @@ msgstr ""
 msgid "Billing period usage"
 msgstr "Fatura dönemi kullanımı"
 
-msgid "Binding not current"
-msgstr "Bağlantı güncel değil"
-
 msgid "Calculated"
 msgstr "Hesaplandı"
 
@@ -783,9 +774,6 @@ msgstr "Hesaplanıyor"
 
 msgid "Calculation error"
 msgstr "Hesaplama hatası"
-
-msgid "Calculation failure"
-msgstr "Hesaplama başarısız"
 
 msgid "Calculation progress"
 msgstr "Hesaplama ilerlemesi"
@@ -1969,9 +1957,6 @@ msgid ""
 "server."
 msgstr "Tahmin ve e-posta işleri durdu. Sunucuda rabbitmq servisine bakın."
 
-msgid "Forecast check"
-msgstr "Tahmin kontrolü"
-
 msgid "Forecast details"
 msgstr "Tahmin bilgileri"
 
@@ -2018,17 +2003,11 @@ msgstr "Tahmin kayıtları"
 msgid "Forecast still provisional"
 msgstr "Tahmin henüz geçici"
 
-msgid "Forecast superseded"
-msgstr "Tahminin yerini yenisi aldı"
-
 msgid "Forecast unavailable"
 msgstr "Tahmin mevcut değil"
 
 msgid "Forecast update refusals"
 msgstr "Tahmin güncelleme retleri"
-
-msgid "Forecast update times changed"
-msgstr "Tahmin güncelleme saatleri değişti"
 
 msgid "Forecast update versions"
 msgstr "Tahmin güncelleme sürümleri"
@@ -2182,23 +2161,8 @@ msgstr "Durdurulan EIC kodu silindi."
 msgid "Hide list"
 msgstr "Listeyi kapat"
 
-msgid "Historical reference imported"
-msgstr "Geçmiş referans verileri içe aktarıldı"
-
-msgid "History already archived"
-msgstr "Geçmiş veriler zaten arşivde"
-
 msgid "History and preparation: %(calls)s calls · %(weight)s weight"
 msgstr "Geçmiş ve hazırlık: %(calls)s çağrı · %(weight)s ağırlık"
-
-msgid "History budget reserved"
-msgstr "Geçmiş veriler için bütçe ayrıldı"
-
-msgid "History incomplete"
-msgstr "Geçmiş veriler eksik"
-
-msgid "History window closed"
-msgstr "Geçmiş veri toplama aralığı kapandı"
 
 msgid "Hourly source unknown"
 msgstr "Saatlik kaynak bilinmiyor"
@@ -2286,9 +2250,6 @@ msgstr "Lisans içinde"
 msgid "Inside market unit"
 msgstr "Piyasa biriminde"
 
-msgid "Insufficient"
-msgstr "Yetersiz"
-
 msgid "Internal"
 msgstr "Dahili"
 
@@ -2355,20 +2316,11 @@ msgstr "Kesintiye uğrayan paylaşılan sayaç toplama"
 msgid "Interval not ended yet"
 msgstr "Henüz bitmemiş aralık"
 
-msgid "Invalid calibration data"
-msgstr "Geçersiz kalibrasyon verisi"
-
-msgid "Invalid cutoff"
-msgstr "Geçersiz kesim zamanı"
-
 msgid "Invalid forecast email recipients"
 msgstr "Geçersiz tahmin e-postası alıcıları"
 
 msgid "Invalid recipient"
 msgstr "Geçersiz alıcı"
-
-msgid "Invalid source kind"
-msgstr "Geçersiz kaynak türü"
 
 msgid "Inverter capacity (MW AC)"
 msgstr "İnverter gücü (MW AC)"
@@ -2614,9 +2566,6 @@ msgstr "Konum kaydedildi. Santral incelemede."
 
 msgid "Locations"
 msgstr "Konumlar"
-
-msgid "Lock contention"
-msgstr "Kilit çakışması"
 
 msgid "Longest period"
 msgstr "En uzun dönem"
@@ -4072,74 +4021,20 @@ msgstr "Kaynak özeti"
 msgid "Provide dated evidence matching this incident."
 msgstr "Bu olaya uygun tarihli kanıt girin."
 
-msgid "Provider access denied"
-msgstr "Sağlayıcı erişimi reddetti"
-
-msgid "Provider account created"
-msgstr "Sağlayıcı hesabı oluşturuldu"
-
-msgid "Provider allowance exhausted"
-msgstr "Sağlayıcı kullanım hakkı tükendi"
-
-msgid "Provider authentication failed"
-msgstr "Sağlayıcı kimlik doğrulaması başarısız"
-
 msgid "Provider clarification and remedy confirmed"
 msgstr "Sağlayıcı açıklaması ve çözümü doğrulandı"
-
-msgid "Provider configuration invalid"
-msgstr "Sağlayıcı ayarları geçersiz"
 
 msgid "Provider confirmed credential reinstated"
 msgstr "Sağlayıcı kimlik bilgisinin yeniden etkinleştirildiğini doğruladı"
 
-msgid "Provider connection configured"
-msgstr "Sağlayıcı bağlantısı yapılandırıldı"
-
-msgid "Provider connection validated"
-msgstr "Sağlayıcı bağlantısı doğrulandı"
-
-msgid "Provider connection validation failed"
-msgstr "Sağlayıcı bağlantısı doğrulanamadı"
-
 msgid "Provider delay active until %(when)s."
 msgstr "Sağlayıcı beklemesi %(when)s zamanına kadar etkin."
-
-msgid "Provider failure"
-msgstr "Sağlayıcı hatası"
 
 msgid "Provider grid or elevation update reviewed"
 msgstr "Sağlayıcı ızgara veya rakım değişikliği incelendi"
 
-msgid "Provider invalid response"
-msgstr "Sağlayıcı geçersiz yanıt verdi"
-
-msgid "Provider key rotated"
-msgstr "Sağlayıcı anahtarı yenilendi"
-
-msgid "Provider request pause cleared"
-msgstr "Sağlayıcı istek beklemesi kaldırıldı"
-
 msgid "Provider response changed"
 msgstr "Sağlayıcı yanıtı değişti"
-
-msgid "Provider server error"
-msgstr "Sağlayıcı sunucu hatası"
-
-msgid "Provider site not found"
-msgstr "Sağlayıcıda konum bulunamadı"
-
-msgid "Provider throttled"
-msgstr "Sağlayıcı istek sınırına ulaşıldı"
-
-msgid "Provider unexpected failure"
-msgstr "Beklenmeyen sağlayıcı hatası"
-
-msgid "Provider unreachable"
-msgstr "Sağlayıcıya ulaşılamadı"
-
-msgid "Publication failure"
-msgstr "Yayımlama başarısız"
 
 msgid "Pyracast console"
 msgstr "Pyracast konsolu"
@@ -4186,9 +4081,6 @@ msgstr "Sırada veya işleniyor"
 
 msgid "Queues"
 msgstr "Kuyruklar"
-
-msgid "Quota exhausted"
-msgstr "Kota tükendi"
 
 msgid "Raw value"
 msgstr "Ham değer"
@@ -4300,9 +4192,6 @@ msgstr "Kayıtlar:"
 
 msgid "Reference (invoice, ticket or release ID)"
 msgstr "Referans (fatura, destek kaydı veya sürüm kimliği)"
-
-msgid "Reference capacity normalized"
-msgstr "Referans kapasitesi normalize edildi"
 
 msgid "Reference time"
 msgstr "Esas alınan saat"
@@ -4765,12 +4654,6 @@ msgid ""
 msgstr ""
 "Bu düzeni kaydetmek, desteklenene kadar bu santralin tahminlerini durdurur."
 
-msgid "Schedule changed"
-msgstr "Plan değişti"
-
-msgid "Schedule disabled"
-msgstr "Plan kapalı"
-
 msgid "Schedule or authority changed"
 msgstr "Plan veya yetki değişti"
 
@@ -4999,17 +4882,11 @@ msgstr "Tek alan"
 msgid "Single-axis tracking"
 msgstr "Tek eksenli takip"
 
-msgid "Site settings check"
-msgstr "Saha ayarları kontrolü"
-
 msgid "Skip to main content"
 msgstr "Ana içeriğe geç"
 
 msgid "Skipped"
 msgstr "Atlandı"
-
-msgid "Slot not configured"
-msgstr "Bu saat planda yok"
 
 msgid "Some earlier days are on hold."
 msgstr "Bazı eski günler beklemede."
@@ -5050,9 +4927,6 @@ msgstr ""
 
 msgid "Something went wrong. Try again."
 msgstr "Bir sorun oluştu. Tekrar deneyin."
-
-msgid "Stale"
-msgstr "Güncel değil"
 
 msgid ""
 "Standard customer workspace with ordinary scheduling, mail, and shared "
@@ -6209,9 +6083,6 @@ msgstr "UEVÇB kimliği veya EIC kodu"
 msgid "UTC cycle"
 msgstr "UTC döngüsü"
 
-msgid "Uncertain"
-msgstr "Belirsiz"
-
 msgid "Uncertain transmissions: %(calls)s calls · %(weight)s weight"
 msgstr "Belirsiz gönderimler: %(calls)s çağrı · %(weight)s ağırlık"
 
@@ -6329,9 +6200,6 @@ msgstr "Bizi zaten kullanıyor"
 msgctxt "offer"
 msgid "Valid until"
 msgstr "Son geçerli gün"
-
-msgid "Validation"
-msgstr "Doğrulama"
 
 msgid "Verification evidence"
 msgstr "Doğrulama kanıtı"

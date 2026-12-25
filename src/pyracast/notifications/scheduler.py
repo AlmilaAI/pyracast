@@ -10,7 +10,6 @@ from django.db.models import F, Max, OuterRef, QuerySet
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import Deferrals, isolate
-from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.delivery_ends import SKIPPED_AS_PROVISIONAL
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -34,6 +33,7 @@ from pyracast.notifications.reminder_slot import (
 from pyracast.notifications.report_data import report_plant
 from pyracast.notifications.send_window import update_windows
 from pyracast.notifications.update_schedule import enqueue_updates
+from pyracast.orchestration.models import RestoreHold
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)

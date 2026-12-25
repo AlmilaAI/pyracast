@@ -6,7 +6,6 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.db import read_snapshot
-from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_progress import (
@@ -346,7 +345,6 @@ def test_replaced_estimates_contribute_to_the_remaining_time(
     from tests.support.retrospective import held_issue
 
     system, plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     for index in range(13):
         held_issue(facts, day=DAY - index * DAY_STEP, slot=SLOT - index * DAY_STEP)
     count_stations(plant, system.admin, NOW)

@@ -12,7 +12,6 @@ from dramatiq import Worker
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.broker import make_broker
-from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.notifications import runtime
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.kinds import OUTBOUND_MAIL, REMINDER
@@ -73,11 +72,10 @@ def test_notification_runtime_closes_connections_on_failure(
     os.environ.get("PYRACAST_LIVE_QUEUE") != "1",
     reason="requires a configured RabbitMQ server and PYRACAST_LIVE_QUEUE=1",
 )
-def test_rabbitmq_duplicate_reminder_sends_one_mail_without_provider_requests(
+def test_rabbitmq_duplicate_reminder_sends_one_mail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
-    requests, jobs = RequestAttempt.objects.count(), CollectionJob.objects.count()
     monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: SLOT))
     broker = make_broker()
     original = REMINDER.make_actor(broker)
@@ -104,5 +102,3 @@ def test_rabbitmq_duplicate_reminder_sends_one_mail_without_provider_requests(
     assert delivery.attempts == 1
     assert len(mail.outbox) == 1
     assert mail.outbox[0].bcc == ["default@example.com"]
-    assert RequestAttempt.objects.count() == requests
-    assert CollectionJob.objects.count() == jobs

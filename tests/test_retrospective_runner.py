@@ -20,7 +20,6 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import ACTORS
 from pyracast.db import read_snapshot, violated_constraint
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.metering.market_priority import (
     DIRECTORY,
     DISCOVERY,
@@ -53,6 +52,7 @@ from pyracast.orchestration.kinds import (
     WORKER_QUEUES,
     register_actors,
 )
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.approval import decide_review
 from pyracast.plants.models import MethodIssue, MountingType
 from pyracast.trash import trash_region
@@ -521,9 +521,7 @@ def test_the_oldest_request_with_eligible_work_goes_first(
     if first_state == "trashed":
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     if first_state == "unapproved":
-        type(system.region).objects.filter(pk=system.region.pk).update(
-            status="pending", approved_binding=None
-        )
+        type(system.region).objects.filter(pk=system.region.pk).update(status="pending")
     if first_state in {"future", "all_future"}:
         RetrospectiveUnit.objects.filter(pk=older.pk).update(
             status="retry", available_at=NOW + 3 * STEP
@@ -573,9 +571,7 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
         older.status = "retry"
         older.save(update_fields=("available_at", "status"))
     if state == "unapproved":
-        type(system.region).objects.filter(pk=system.region.pk).update(
-            status="pending", approved_binding=None
-        )
+        type(system.region).objects.filter(pk=system.region.pk).update(status="pending")
     if state == "closed":
         request = older.request
         request.status = "finished"

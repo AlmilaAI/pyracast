@@ -6,8 +6,6 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.state import StateApps
 
-from pyracast.incidents.detection_state import OutageDetectionScan
-from pyracast.incidents.models import OutageCandidate
 from tests.support.domain import NOW
 from tests.support.plant_operations import make_plant
 
@@ -75,6 +73,7 @@ def test_only_unanswered_partial_loss_cards_are_withdrawn_and_only_rule_state_is
 ) -> None:
     system, first = make_plant(monkeypatch, label="first")
     _, second = make_plant(monkeypatch, label="second")
+    leaves = MigrationExecutor(connection).loader.graph.leaf_nodes()
     try:
         old = migrate(BEFORE)
         withdrawn = {card(old, plant.pk, "persistent_derating") for plant in (first, second)}
@@ -107,10 +106,14 @@ def test_only_unanswered_partial_loss_cards_are_withdrawn_and_only_rule_state_is
         scans = old.get_model("incidents", "OutageDetectionScan").objects
         cards_before = {row["id"]: row for row in cards.values()}
         scans_before = {row["id"]: row for row in scans.values()}
+        new = migrate(AFTER)
+        cards = new.get_model("incidents", "OutageCandidate").objects
+        scans = new.get_model("incidents", "OutageDetectionScan").objects
+        cards_after = {row["id"]: row for row in cards.values()}
+        scans_after = {row["id"]: row for row in scans.values()}
     finally:
-        migrate(AFTER)
+        migrate(leaves)
 
-    cards_after = {row["id"]: row for row in OutageCandidate.objects.values()}
     assert {pk for pk, row in cards_after.items() if row != cards_before[pk]} == withdrawn
     for pk in withdrawn:
         retired_at = cards_after[pk]["retired_at"]
@@ -118,7 +121,6 @@ def test_only_unanswered_partial_loss_cards_are_withdrawn_and_only_rule_state_is
         assert cards_after[pk] == cards_before[pk] | {"retired_at": retired_at}
     assert cards_after.keys() == withdrawn | {withdrawn_earlier, answered} | stops
 
-    scans_after = {row["id"]: row for row in OutageDetectionScan.objects.values()}
     assert scans_after[inaccurate] == scans_before[inaccurate]
     assert scans_after[seasonal] == scans_before[seasonal] | {
         "checkpoint": {"meter_identity": None, "detector": {"seed": [], "baseline": BASELINE}},

@@ -22,7 +22,6 @@ from pyracast.forecast_method.contract import (
     HourForecast,
     Member,
 )
-from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
@@ -324,7 +323,6 @@ def test_retrospective_issuance_writes_coherent_quarters(
     from pyracast.orchestration.reconcile import reconcile
 
     retro_system, retro_plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch, weather)
     monkeypatch.setattr(timezone, "now", lambda: RETRO_NOW)

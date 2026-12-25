@@ -5,13 +5,13 @@ from django.urls import reverse
 from django.utils.translation import override
 
 from pyracast.background.broker import QueueState
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.orchestration.delivery_health import (
     CHECKS,
     BrokerState,
     HealthReport,
     PhaseState,
 )
+from pyracast.orchestration.models import DispatcherPhase
 from pyracast.platform_admin.health import HealthCategory, summarize_health
 from tests.support.delivery_health import NOW
 

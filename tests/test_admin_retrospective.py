@@ -21,7 +21,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.accounts.security import CONSOLE_PROOF
-from pyracast.forecasts.models import CollectionJob
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts import retrospective as retrospective_reads
 from pyracast.method_forecasts.models import REFUSALS, RetrospectiveRequest, RetrospectiveUnit
@@ -1317,7 +1316,6 @@ def test_automatic_replacements_have_their_own_counts_and_origin(
     system, plant, facts = retrospective_plant(monkeypatch)
     held_issue(facts)
     count_stations(plant, system.admin, NOW)
-    CollectionJob.objects.update(status="succeeded")
     reconcile(NOW)
     assert RetrospectiveRequest.objects.count() == 1
     request = RetrospectiveRequest.objects.get()

@@ -3,7 +3,6 @@
 import pytest
 
 from pyracast.accounts.models import Tenant
-from pyracast.forecasts.models import CollectionJob
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import (
@@ -274,7 +273,6 @@ def test_two_plants_share_the_cycle(site: Morning) -> None:
     system, plant = neutral_plant(site.monkeypatch, label="other")
     facts = enroll(system, plant, site.monkeypatch)
     count_stations(plant, system.admin, NOW)
-    CollectionJob.objects.update(status="succeeded")
     plant.refresh_from_db()
     held_issue(facts, day=LAST, slot=MethodIssue.objects.get(target_date=LAST).slot_at)
     site.monkeypatch.setattr("django.utils.timezone.now", lambda: site.now)

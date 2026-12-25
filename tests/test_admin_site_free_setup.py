@@ -10,8 +10,6 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import OutboundMail
-from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.approval import decide_review
 from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.regions.models import AuditEvent, Region
@@ -228,8 +226,6 @@ def assert_stale_approval_refused(
         Region.objects.all(),
         Plant.objects.all(),
         PlantConfiguration.objects.all(),
-        SiteBinding.objects.all(),
-        CollectionJob.objects.all(),
         AuditEvent.objects.all(),
         OutboundMail.objects.all(),
     )

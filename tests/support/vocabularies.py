@@ -28,20 +28,7 @@ from pyracast.api.session import LanguageInput
 from pyracast.change_requests.models import ChangeRequest, IncidentChange, ProductionChangeItem
 from pyracast.change_requests.operations import submit_incident, submit_production
 from pyracast.change_requests.serializers import IncidentRequestInput
-from pyracast.connections.models import ProviderAccount, SiteBinding
-from pyracast.forecasts.models import (
-    CollectionJob,
-    DispatcherStatus,
-    ForecastSnapshot,
-    RequestAttempt,
-)
 from pyracast.incidents.api import IncidentInput, StillOpenInput
-from pyracast.incidents.detection_state import (
-    OutageDetectionScan,
-    OutageReferenceDecision,
-    OutageReferenceSource,
-    OutageReferenceUnresolvedReason,
-)
 from pyracast.incidents.models import OutageCandidate, PlantIncident, StopDecision
 from pyracast.incidents.operations import record_open_loss_answer, save_incident
 from pyracast.local_time import local_day_bounds
@@ -104,10 +91,10 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.serializers import ReminderInput
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
-    CalibrationRun,
     ForecastUpdateCallScope,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
@@ -139,7 +126,6 @@ from pyracast.plants.models import (
     ProductionImportUnit,
     ProductionObservation,
     ProductionPlanSource,
-    PublishedSeries,
     SensorQuantity,
     WithdrawalIssueImpact,
 )
@@ -165,20 +151,13 @@ from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll
 from tests.support.notifications import chosen, configured, member_set, ready
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
-from tests.support.provider_rows import (
-    make_plant_with_provider_rows,
-    saved_actuals,
-    snapshot_for,
-    with_provider_rows,
-)
 
 OUTSIDE = "xx"
 COVERED_APPS = (
     "accounts",
     "regions",
-    "connections",
     "change_requests",
-    "forecasts",
+    "orchestration",
     "metering",
     "plants",
     "incidents",
@@ -336,14 +315,6 @@ def _audit_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return AuditEvent.objects.filter(region=make_system().region).earliest("pk")
 
 
-def _account(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return with_provider_rows(make_system()).account
-
-
-def _binding(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return with_provider_rows(make_system()).binding
-
-
 def _production_request(monkeypatch: pytest.MonkeyPatch) -> ChangeRequest:
     return production_request(make_request_case(monkeypatch))
 
@@ -358,30 +329,6 @@ def _incident_change(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 def _dispatcher_status(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return DispatcherStatus.objects.create(phase="method", attempted_at=NOW)
-
-
-def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return CollectionJob.objects.create(
-        binding=with_provider_rows(make_system()).binding,
-        scheduled_for=NOW,
-        target_date=NOW.date(),
-        available_at=NOW,
-    )
-
-
-def _request_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system = with_provider_rows(make_system())
-    return RequestAttempt.objects.create(
-        provider_account=system.account,
-        binding=system.binding,
-        utc_day=NOW.date(),
-        created_at=NOW,
-        purpose="validation",
-    )
-
-
-def _forecast_snapshot(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return snapshot_for(with_provider_rows(make_system()), NOW.date())
 
 
 def _feed(monkeypatch: pytest.MonkeyPatch) -> MeterCollection:
@@ -765,19 +712,6 @@ def _observation(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
-def _calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
-    return CalibrationRun.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=NOW,
-    )
-
-
 def _plant_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return PlantEvent.objects.filter(plant=make_plant(monkeypatch)[1]).earliest("pk")
 
@@ -987,18 +921,6 @@ def _forecast_update_state(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
-def _published_series(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system, plant = make_plant(monkeypatch)
-    return PublishedSeries.objects.create(
-        plant=plant,
-        series=VERSION,
-        first_day=SLOT.date(),
-        recorded_at=SLOT,
-        actor=system.admin,
-        reason="Publish the method series",
-    )
-
-
 def _plant_incident(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return incident(system, plant, NOW - timedelta(hours=2), None)
@@ -1065,7 +987,7 @@ def _outage_candidate(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     start = NOW - timedelta(hours=2)
     return OutageCandidate.objects.create(
         plant=plant,
-        kind="short_stop",
+        kind="full_stop",
         status="ongoing",
         priority="red",
         starts_at=start,
@@ -1095,44 +1017,6 @@ def _stop_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
         engine_version="test-v1",
         decided_at=NOW,
     )
-
-
-def _outage_scan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    _, plant = make_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    return OutageDetectionScan.objects.create(
-        plant=plant, configuration=configuration, next_scan_at=NOW
-    )
-
-
-def _outage_scan_unresolved(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    _, plant = make_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    return OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration=configuration,
-        next_scan_at=NOW,
-        reference_unresolved_reason=OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
-        reference_unresolved_configuration=configuration,
-        reference_unresolved_models={
-            OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4/horizontal-irradiance-v1"
-        },
-        reference_unresolved_at=NOW,
-    )
-
-
-def _outage_reference_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    _, plant = make_plant(monkeypatch)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    return OutageReferenceDecision.objects.bulk_create(
-        [
-            OutageReferenceDecision(configuration=configuration, source=source, evidence={})
-            for source in OutageReferenceSource
-        ]
-    )[0]
 
 
 STORED_VOCABULARIES = (
@@ -1176,9 +1060,6 @@ STORED_VOCABULARIES = (
         _audit_event,
         retired=("approved", "rejected", "suspended", "binding_validated"),
     ),
-    StoredVocabulary(ProviderAccount, "provider", _account, published=False),
-    StoredVocabulary(SiteBinding, "power_basis", _binding),
-    StoredVocabulary(SiteBinding, "health", _binding),
     StoredVocabulary(ChangeRequest, "kind", _production_request),
     StoredVocabulary(ChangeRequest, "status", _production_request),
     StoredVocabulary(ProductionChangeItem, "action", _production_item),
@@ -1190,14 +1071,6 @@ STORED_VOCABULARIES = (
     StoredVocabulary(IncidentChange, "kind", _incident_change),
     StoredVocabulary(IncidentChange, "effect", _incident_change),
     StoredVocabulary(DispatcherStatus, "phase", _dispatcher_status),
-    StoredVocabulary(CollectionJob, "endpoint", _collection_job),
-    StoredVocabulary(CollectionJob, "status", _collection_job),
-    StoredVocabulary(
-        CollectionJob, "last_error", _collection_job, retired=("old_worker", "provider_timeout")
-    ),
-    StoredVocabulary(RequestAttempt, "purpose", _request_attempt, retired=("operator",)),
-    StoredVocabulary(RequestAttempt, "outcome", _request_attempt),
-    StoredVocabulary(ForecastSnapshot, "source_kind", _forecast_snapshot),
     StoredVocabulary(DirectoryContent, "scope", _directory_content, published=False),
     StoredVocabulary(DirectoryEntry, "scope", _directory_entry, published=False),
     StoredVocabulary(DirectoryEdition, "scope", _directory_edition, published=False),
@@ -1290,11 +1163,6 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantSensorReading, "mark", _sensor_reading, published=False),
     StoredVocabulary(ProductionObservation, "measurement_basis", _observation),
     StoredVocabulary(ProductionObservation, "quality", _observation),
-    StoredVocabulary(CalibrationRun, "status", _calibration_run, published=False),
-    StoredVocabulary(
-        CalibrationRun, "last_error", _calibration_run, published=False, retired=("ValueError",)
-    ),
-    StoredVocabulary(CalibrationRun, "assessment", _calibration_run, published=False),
     StoredVocabulary(PlantEvent, "action", _plant_event),
     StoredVocabulary(PlantCapacity, "origin", _plant_capacity, published=False),
     StoredVocabulary(PlantRegime, "origin", _plant_regime, published=False),
@@ -1318,7 +1186,6 @@ STORED_VOCABULARIES = (
     StoredVocabulary(ForecastUpdateState, "call_scope", _forecast_update_state, published=False),
     StoredVocabulary(ForecastUpdateState, "lane", _forecast_update_state, published=False),
     StoredVocabulary(ForecastUpdateState, "status", _forecast_update_state, published=False),
-    StoredVocabulary(PublishedSeries, "series", _published_series, published=False),
     StoredVocabulary(PlantIncident, "kind", _plant_incident),
     StoredVocabulary(PlantIncident, "effect", _plant_incident),
     StoredVocabulary(OutageCandidate, "kind", _outage_candidate),
@@ -1326,16 +1193,6 @@ STORED_VOCABULARIES = (
     StoredVocabulary(OutageCandidate, "priority", _outage_candidate),
     StoredVocabulary(OutageCandidate, "review_status", _outage_candidate),
     StoredVocabulary(StopDecision, "verdict", _stop_decision, published=False),
-    StoredVocabulary(OutageDetectionScan, "data_status", _outage_scan, published=False),
-    StoredVocabulary(
-        OutageDetectionScan,
-        "reference_unresolved_reason",
-        _outage_scan_unresolved,
-        published=False,
-    ),
-    StoredVocabulary(
-        OutageReferenceDecision, "source", _outage_reference_decision, published=False
-    ),
     StoredVocabulary(ReminderSchedule, "language", _reminder_schedule),
     StoredVocabulary(ReminderSchedule, "updates", _reminder_schedule),
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),
@@ -1480,11 +1337,10 @@ def _mounting_type(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
 
 
 def _import_observation(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration_id
     assert configuration is not None
     end = NOW - timedelta(days=1)
-    saved_actuals(system, end.date())
     return lambda quality: enter_observations(
         Member(system.member),
         system.tenant.pk,
@@ -1724,22 +1580,12 @@ FREE_TEXT = frozenset(
         ("regions.RegionLocationChangeRequest", "timezone"),
         ("regions.RegionLocationChangeRequest", "reason"),
         ("regions.RegionLocationChangeRequest", "decision_reason"),
-        ("connections.ProviderAccount", "external_account_id"),
-        ("connections.ProviderAccount", "encrypted_api_key"),
-        ("connections.ProviderAccount", "api_key_fingerprint"),
-        ("connections.ProviderAccount", "authorization_reference"),
-        ("connections.SiteBinding", "site_id"),
-        ("connections.SiteBinding", "settings_verification_reference"),
-        ("connections.SiteBinding", "timezone"),
         ("change_requests.ChangeRequest", "reason"),
         ("change_requests.ChangeRequest", "payload_sha256"),
         ("change_requests.ChangeRequest", "decision_reason"),
         ("change_requests.ProductionChangeItem", "source"),
         ("change_requests.IncidentChange", "title"),
         ("change_requests.IncidentChange", "notes"),
-        ("forecasts.HistoricalReferenceImport", "content_sha256"),
-        ("forecasts.HistoricalReferenceImport", "source_name"),
-        ("forecasts.ReferenceCapacityNormalization", "authorization_reference"),
         ("metering.DirectoryContent", "content_sha256"),
         ("metering.DirectoryEntry", "eic"),
         ("metering.DirectoryEntry", "match_eic"),
@@ -1856,10 +1702,6 @@ FREE_TEXT = frozenset(
         ("plants.ProductionImportJob", "file_name"),
         ("plants.ProductionImportJob", "file_sha256"),
         ("plants.ProductionObservation", "source"),
-        ("plants.CalibrationRun", "measurement_selection_policy"),
-        ("plants.CalibrationRun", "input_sha256"),
-        ("plants.CalibrationRun", "dataset_sha256"),
-        ("plants.ForecastIssuance", "model_version"),
         ("plants.MethodIssue", "version"),
         ("plants.MethodIssueVersion", "call_fingerprint"),
         ("plants.MethodIssueVersion", "day_fingerprint"),
@@ -1881,7 +1723,7 @@ FAILURE_CODES = frozenset(
         ("metering.OfficialRequest", "last_error"),
         ("metering.OfficialIncident", "last_error"),
         ("metering.OfficialAttempt", "error_code"),
-        ("forecasts.DispatcherStatus", "last_error"),
+        ("orchestration.DispatcherStatus", "last_error"),
         ("metering.PlantCodeProposal", "manual_error"),
         ("plants.ForecastUpdateState", "last_error"),
     }

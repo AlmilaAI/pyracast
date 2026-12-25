@@ -11,7 +11,6 @@ from pyracast.accounts.authorization import (
     require_platform_admin,
 )
 from pyracast.accounts.models import Membership, Tenant
-from pyracast.connections.models import ProviderAccount
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import (
@@ -122,7 +121,6 @@ def test_approval_is_atomic_idempotent_and_permissions_checked() -> None:
 def test_an_approved_region_requires_approval_metadata_in_the_database(field: str) -> None:
     system = make_system(approved=True)
     region = Region.objects.filter(pk=system.region.pk)
-    region.update(approved_binding=None)
     with pytest.raises(IntegrityError, match="region_status_approved_revision_chk"):
         region.update(**{field: None})
     region.update(status="suspended", **{field: None})
@@ -130,13 +128,7 @@ def test_an_approved_region_requires_approval_metadata_in_the_database(field: st
         region.update(status="approved")
 
 
-def test_database_rejects_duplicate_canonical_account_and_membership() -> None:
+def test_database_rejects_a_duplicate_membership() -> None:
     system = make_system()
     with pytest.raises(IntegrityError), transaction.atomic():
         Membership.objects.create(user=system.member, tenant=system.tenant)
-    with pytest.raises(IntegrityError), transaction.atomic():
-        ProviderAccount.objects.create(
-            provider=" FIXTURE ",
-            external_account_id="CUSTOMER",
-            encrypted_api_key="",
-        )

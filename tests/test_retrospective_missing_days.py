@@ -13,7 +13,6 @@ from pyracast.accounts.authorization import Member as Operator
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError
 from pyracast.forecast_method.levels import METER_LAG_DAYS
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunWithdrawal,
@@ -396,7 +395,6 @@ def test_a_day_held_by_a_live_forecast_is_not_planned(site: Morning) -> None:
 def test_another_workspace_gains_nothing_from_this_plants_production(site: Morning) -> None:
     system, plant = neutral_plant(site.monkeypatch, label="other")
     enroll(system, plant, site.monkeypatch, with_feed=False)
-    CollectionJob.objects.update(status="succeeded")
     site.monkeypatch.setattr(timezone, "now", lambda: site.now)
     weather_arrives(site)
     production_arrives(site)

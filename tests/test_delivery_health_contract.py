@@ -7,10 +7,10 @@ from django.utils import timezone
 
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import OutboundMailKind
-from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus
 from pyracast.metering.models import EpiasJobError, EpiasJobStatus, OfficialScheduleJob
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.orchestration.delivery_health import CHECKS, delivery_health
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import Plant
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import NOW, answering_broker, dispatched

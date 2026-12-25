@@ -14,7 +14,6 @@ from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import QUEUE_DEPTH_LIMIT
 from pyracast.background.failures import ItemsFailedError
 from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient
-from pyracast.forecasts.models import DispatcherStatus, ForecastSnapshot
 from pyracast.metering import scheduler as metering_scheduler
 from pyracast.metering import subscriptions
 from pyracast.metering.directory_models import DirectoryScope
@@ -42,6 +41,7 @@ from pyracast.orchestration.kinds import (
     OFFICIAL_SCHEDULE_DISCOVERY,
     register_actors,
 )
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, restore_region, trash_region
@@ -56,7 +56,6 @@ from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_periods import Meter, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected, day_data
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import make_plant_with_provider_rows, snapshot_for
 from tests.support.trash_operations import (
     remaining_purge_work,
     revised_observation,
@@ -116,10 +115,8 @@ def test_a_failing_region_purge_does_not_stop_later_regions_and_is_deferred(
 def test_a_purge_beyond_its_budget_resumes_next_run_and_later_phases_still_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
-    for offset in range(3):
-        snapshot_for(system, NOW.date() - timedelta(days=offset + 1))
-    revised_observation(system, plant, 2)
+    system, plant = make_plant(monkeypatch)
+    revised_observation(system, plant, 5)
     started = sibling_plant(system)
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     trash_region(Member(system.member), system.tenant.pk, started.region_id)
@@ -160,7 +157,6 @@ def test_a_purge_beyond_its_budget_resumes_next_run_and_later_phases_still_run(
 
     assert not Region.objects.filter(pk__in=(system.region.pk, started.region_id)).exists()
     assert not Plant.objects.filter(pk__in=(plant.pk, started.pk)).exists()
-    assert not ForecastSnapshot.objects.exists()
 
 
 @pytest.mark.parametrize(
