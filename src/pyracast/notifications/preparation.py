@@ -541,11 +541,13 @@ def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> 
 
 def _was_said(delivery: NotificationDelivery, line: LastMailLine) -> bool:
     said = "prepared_message__report_context__last_mail"
+    # Of an email from months ago only the date is kept; the first one after the change said it.
+    trimmed = Q(prepared_message__isnull=True)
     return NotificationDelivery.objects.filter(
+        trimmed | Q(**{f"{said}__state": line.state, f"{said}__day": line.day.isoformat()}),
         schedule=delivery.schedule_id,
         status=NotificationDeliveryStatus.SENT,
         sent_at__gte=line.since,
-        **{f"{said}__state": line.state, f"{said}__day": line.day.isoformat()},
     ).exists()
 
 

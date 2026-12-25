@@ -25,6 +25,7 @@ from pyracast.errors import ConflictError, DomainError, ForbiddenError
 from pyracast.notifications import jobs, preparation
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSchedule
+from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.outreach.departure import last_day_from, may_be_last
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
 from pyracast.outreach.last_mail import close, close_after_restore, last_mail_line
@@ -218,6 +219,17 @@ def test_the_first_emails_say_that_they_go_on(
     assert (line in first[0], line in first[1]) == (says, says)
     assert "mail-notice" not in first[1].partition(line)[0].rpartition("<p ")[2]
     assert ("30 Kasım" in first[0], "30 Kasım" in second[0]) == (says, False)  # noqa: RUF001
+
+
+def test_an_email_whose_text_was_cleared_counts_as_said(plant: Morning) -> None:
+    fell_away(plant, TODAY + 20 * DAY, SLOT - 93 * DAY)
+    left(plant, SLOT - 92 * DAY, SAID)
+    assert trim_rendered_mail(SLOT - 90 * DAY, 10) == 1
+
+    look(plant, SLOT)
+
+    ((text, _html),) = bodies()
+    assert "will keep coming" not in text
 
 
 @pytest.mark.parametrize("newest_end", ["withdrawn", "open"])
