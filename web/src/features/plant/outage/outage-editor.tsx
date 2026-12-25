@@ -48,6 +48,7 @@ import {
     type FoundStop,
     type Outage,
     type OutageChange,
+    type OutageRow,
     type Period,
     type Stale,
 } from "./model";
@@ -63,13 +64,14 @@ import {
     OutageWorkflowForm,
     type OutageFormState,
 } from "./outage-workflow-form";
-import { StationChoice } from "./station-choice";
+import { openStationStarts, openStop } from "./open-records";
+import { StationChoice, useStatedStations } from "./station-choice";
 import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
-// `capacityHref` links an administrator to the capacity rows; a viewer, who cannot change them, gets none.
+// `direct`: the person may also say how many stations the plant has.
 export type Ceilings = {
     rows: CapacityRow[];
-    capacityHref: string | null;
+    direct: boolean;
 };
 
 const INCIDENT_KINDS = [
@@ -247,6 +249,8 @@ export function OutageFields({
     outage,
     candidate,
     timezone,
+    outages,
+    onShowRecord,
     ceilings,
     inputUnits,
     dotIssue,
@@ -261,6 +265,9 @@ export function OutageFields({
         title: string;
     };
     timezone: string;
+    outages: readonly OutageRow[];
+    // Left out where the form cannot give way to a record.
+    onShowRecord?: (id: number) => void;
     ceilings?: Ceilings;
     inputUnits: DisplayUnits;
     dotIssue?: ThousandsDotIssue | null;
@@ -334,6 +341,12 @@ export function OutageFields({
         startDay <= plantDay(timezone);
     const capacity =
         startDay && ceilings ? capacityOn(ceilings.rows, startDay) : undefined;
+    const repeats = (since: string) =>
+        !ends || Date.parse(ends) > Date.parse(since);
+    const standing =
+        onShowRecord && effect && !partial
+            ? openStop(outages, outage?.id)
+            : undefined;
     const expectedReturn = (
         <Field
             label={t("expectedBackOn")}
@@ -365,6 +378,20 @@ export function OutageFields({
                     </option>
                 ))}
             </Select>
+            {standing && repeats(standing.starts_at) && (
+                <Notice>
+                    {t("stopStands", {
+                        time: format.time(standing.starts_at, timezone),
+                    })}{" "}
+                    <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => onShowRecord?.(standing.id)}
+                    >
+                        {t("openRecord")}
+                    </button>
+                </Notice>
+            )}
             {!effect ? null : partial ? (
                 <>
                     <div className="form-grid">
@@ -425,12 +452,18 @@ export function OutageFields({
             {effect === "stations_out" && ceilings && capacity && (
                 <StationChoice
                     capacity={capacity}
+                    ceilings={ceilings}
+                    units={inputUnits}
+                    openSince={openStationStarts(outages, outage?.id)}
+                    timezone={timezone}
+                    refuses={repeats}
+                    panelsOffered
                     chosen={outage?.stations_out ?? []}
                     hint={[
                         t("stationsHelp"),
                         !sizesRecorded(capacity) && t("stationsDifferHelp"),
                         // Some of these stations can be reported back on their own.
-                        ceilings.capacityHref &&
+                        ceilings.direct &&
                             outage &&
                             outage.stations_out.length > 1 &&
                             returnOpen(outage) &&
@@ -438,7 +471,6 @@ export function OutageFields({
                     ]
                         .filter(Boolean)
                         .join(" ")}
-                    capacityHref={ceilings.capacityHref}
                 />
             )}
             {effect === "reduced_capacity" && (
@@ -532,6 +564,8 @@ export function OutageEditor({
     planning,
     stopHours,
     stale,
+    outages,
+    onShowRecord,
     ceilings,
     onSubmit,
     onClose,
@@ -542,6 +576,8 @@ export function OutageEditor({
     planning: boolean;
     stopHours?: Period[];
     stale: Stale | null;
+    outages: readonly OutageRow[];
+    onShowRecord: (id: number) => void;
     ceilings?: Ceilings;
     onSubmit: (change: OutageChange) => Promise<Submitted>;
     onClose: () => void;
@@ -570,7 +606,9 @@ export function OutageEditor({
     const heading = planning
         ? t(outage ? "editPlan" : "planOutage")
         : t(outage ? "editOutage" : "reportOutage");
+    const statedStations = useStatedStations(inputUnits.scale);
     const changeOf = (data: FormData): OutageChange => {
+        const stations = statedStations(data);
         const { values, further } = planning
             ? plannedValues(data, timezone, t, outage)
             : {
@@ -578,8 +616,8 @@ export function OutageEditor({
                   further: [],
               };
         return outage
-            ? { action: "update", outage, values }
-            : { action: "create", values, further };
+            ? { action: "update", outage, values, stations }
+            : { action: "create", values, further, stations };
     };
     return (
         <section className={styles.editor} aria-label={heading}>
@@ -635,7 +673,9 @@ export function OutageEditor({
                         timezone={timezone}
                         several={direct && !outage}
                         stopHours={stopHours}
+                        outages={outages}
                         ceilings={ceilings}
+                        inputUnits={inputUnits}
                     />
                 ) : (
                     <OutageFields
@@ -648,6 +688,8 @@ export function OutageEditor({
                             }
                         }
                         timezone={timezone}
+                        outages={outages}
+                        onShowRecord={onShowRecord}
                         ceilings={ceilings}
                         inputUnits={inputUnits}
                         dotIssue={dotIssue}

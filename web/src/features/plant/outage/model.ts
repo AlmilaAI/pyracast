@@ -5,6 +5,7 @@ import type { components } from "@/lib/schema";
 
 export type Outage = components["schemas"]["IncidentOutput"];
 type OutageInput = components["schemas"]["IncidentInput"];
+type StatedStations = components["schemas"]["StatedStationsInput"];
 export type OutageRow = components["schemas"]["IncidentListOutput"];
 export type NamedOutage = Pick<Outage, "title" | "kind">;
 
@@ -13,8 +14,14 @@ export type OutageChange =
           action: "create";
           values: OutageInput;
           further?: Period[];
+          stations?: StatedStations;
       }
-    | { action: "update"; outage: Outage; values: OutageInput }
+    | {
+          action: "update";
+          outage: Outage;
+          values: OutageInput;
+          stations?: StatedStations;
+      }
     | {
           action: "resolve";
           outage: Outage;
@@ -340,6 +347,7 @@ export function attemptPayload(
     return JSON.stringify({
         direct,
         configuration: configurationOf(change, configuration),
+        stations: "stations" in change ? change.stations : undefined,
         ...contentOf(change),
     });
 }

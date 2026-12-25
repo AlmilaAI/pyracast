@@ -23,6 +23,7 @@ import type { OutageRow } from "./model";
 import { useOutageTitle } from "./outage-title";
 import { OutageFields, outageValues, type Ceilings } from "./outage-editor";
 import { useHeldFocus } from "./outage-workflow-form";
+import { useStatedStations } from "./station-choice";
 
 type Candidate = components["schemas"]["OutageCandidate"];
 export type CandidateDecision = "confirm" | "link" | "reject";
@@ -144,6 +145,7 @@ export function CandidateReview({
     const soleOutage = options.length === 1 ? options[0] : undefined;
     const [accepted, setAccepted] = useState(candidate);
     const [inputUnits] = useState(liveUnits);
+    const statedStations = useStatedStations(inputUnits.scale);
     const [confirmedDecimal, setConfirmedDecimal] = useState<string | null>(
         null,
     );
@@ -206,6 +208,7 @@ export function CandidateReview({
                 change = {
                     decision,
                     values: {
+                        stations: statedStations(data),
                         ...outageValues(
                             data,
                             timezone,
@@ -352,6 +355,7 @@ export function CandidateReview({
                                     title: t("recordTitle"),
                                 }}
                                 timezone={timezone}
+                                outages={outages ?? []}
                                 ceilings={ceilings}
                                 inputUnits={inputUnits}
                                 dotIssue={dotIssue}

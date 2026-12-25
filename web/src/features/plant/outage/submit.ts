@@ -56,6 +56,7 @@ export async function submitOutageChange(
                     ...(change.further?.length
                         ? { further_periods: change.further }
                         : {}),
+                    stations: change.stations,
                     ...confirm,
                     idempotency_key: key,
                 },
@@ -73,7 +74,12 @@ export async function submitOutageChange(
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/",
             {
                 path,
-                body: { ...change.values, ...confirm, expected_revision },
+                body: {
+                    ...change.values,
+                    stations: change.stations,
+                    ...confirm,
+                    expected_revision,
+                },
             },
         );
         return {

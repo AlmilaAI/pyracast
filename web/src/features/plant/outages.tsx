@@ -7,13 +7,14 @@ import {
     useRef,
     useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { Plant, PlantScope } from "@/lib/api";
-import { DisplayError, UnconfirmedError } from "@/lib/api/errors";
+import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { useApiList } from "@/lib/api/query";
 import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
-import { focusFragmentTarget } from "@/lib/on-demand";
+import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import { endsAhead } from "@/lib/outage-days";
 import { isCheckedLoss, isPartial, stopHoursFragment } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
@@ -60,6 +61,12 @@ import { OutageCard } from "./outage/outage-card";
 import { OutageEditor, type Ceilings } from "./outage/outage-editor";
 
 type Configuration = NonNullable<Plant["current_configuration"]>;
+
+// Refused for something a colleague entered since the page was read.
+const outdated = (error: unknown) =>
+    error instanceof ApiError &&
+    (error.code === "capacity_entry_changed" ||
+        error.code === "incident_overlap");
 
 // The control that opened a workflow carries both as `data-opens` and `data-outage`.
 function openerOf(target: OutageTarget): [opens: string, id: number | ""] {
@@ -251,7 +258,8 @@ export function Outages({
             if (failed.workflow?.phase.status === "saved")
                 return () => finishSent(change, null, null);
             if (!current) {
-                if (error instanceof UnconfirmedError) void reload();
+                if (error instanceof UnconfirmedError || outdated(error))
+                    void reload();
                 throw error;
             }
             // The list shows the version the change lost to while the form keeps what was typed.
@@ -288,11 +296,7 @@ export function Outages({
     const ceilings: Ceilings | undefined = configuration
         ? {
               rows: capacity.rows,
-              capacityHref: direct
-                  ? routes.plant(scope.tenant_id, scope.region_id, "settings", {
-                        view: "configuration",
-                    })
-                  : null,
+              direct,
           }
         : undefined;
     const holdText = (hold: Hold) =>
@@ -349,6 +353,15 @@ export function Outages({
     function closeWorkflow() {
         dismissConfirm();
         apply({ type: "close" });
+    }
+    function showRecord(id: number) {
+        flushSync(closeWorkflow);
+        revealElement(
+            section.current?.querySelector<HTMLElement>(
+                `h3[data-outage="${id}"]`,
+            ) ?? null,
+            "center",
+        );
     }
     const isPlan = (outage: Outage) =>
         outage.status === "planned" || endsAhead(outage, timezone);
@@ -475,6 +488,8 @@ export function Outages({
                     }
                     stale={editing.stale}
                     timezone={timezone}
+                    outages={offer?.results ?? []}
+                    onShowRecord={showRecord}
                     ceilings={ceilings}
                     direct={direct}
                     controls={derived}
