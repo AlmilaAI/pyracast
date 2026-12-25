@@ -61,6 +61,7 @@ from pyracast.metering.models import (
     OfficialAttempt,
     OfficialIncident,
 )
+from pyracast.metering.official_schedule_status import ScheduleSteps
 from pyracast.metering.requirements import open_meter_incidents
 from pyracast.metering.status import (
     regions_with_capacity_refused_official_schedules,
@@ -163,6 +164,7 @@ type Scope = Literal[
 class Window:
     now: datetime
     lag: timedelta
+    plan_steps: Mapping[int, ScheduleSteps] | None = None
 
     @property
     def cutoff(self) -> datetime:
@@ -258,7 +260,7 @@ def _regular_mail_not_planned(window: Window) -> Q:
 
 
 def _steps_waiting(window: Window) -> Q:
-    return _regions(waiting.waiting_steps(window.now).keys())
+    return _regions(waiting.waiting_steps(window.now, plan_steps=window.plan_steps).keys())
 
 
 def _not_forecast_yet(window: Window) -> Q:
@@ -1019,8 +1021,9 @@ def delivery_health(
     lag: timedelta = DISPATCH_LAG,
     *,
     broker: BrokerState | None = None,
+    plan_steps: Mapping[int, ScheduleSteps] | None = None,
 ) -> HealthReport:
-    window = Window(now, lag)
+    window = Window(now, lag, plan_steps)
     counts, internal, silent = _counts(window)
     return HealthReport(
         checked_at=now,

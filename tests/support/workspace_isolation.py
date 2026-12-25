@@ -2753,7 +2753,7 @@ class Attempt:
 
 def encode_baseline(value: Any) -> Any:
     from pyracast.orchestration.waiting_steps import WaitingStep
-    from pyracast.platform_admin.read_models import IssueAction
+    from pyracast.platform_admin.plan_steps import IssueAction
 
     if isinstance(value, WaitingStep):
         return {"__type__": "waiting_step", "value": value.value}
@@ -2807,7 +2807,7 @@ def encode_baseline(value: Any) -> Any:
 
 def decode_baseline(value: Any) -> Any:
     from pyracast.orchestration.waiting_steps import WaitingStep
-    from pyracast.platform_admin.read_models import IssueAction
+    from pyracast.platform_admin.plan_steps import IssueAction
 
     if isinstance(value, list):
         return [decode_baseline(item) for item in value]

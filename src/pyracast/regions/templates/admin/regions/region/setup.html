@@ -39,6 +39,13 @@
       {% if grid_level_form.errors %}{% include "admin/workspace/form_errors.html" with form=grid_level_form %}{% endif %}
     </section>
   {% endif %}
+  {% if silent_record %}
+    <p class="callout">
+      {% if silent_record.first_day %}{% blocktranslate with workspace=silent_record.workspace day=silent_record.first_day|date:"j M Y" %}This plant's code already runs in {{ workspace }}, with forecasts since {{ day }}. Nobody outside Pyracast sees it.{% endblocktranslate %}{% else %}{% blocktranslate with workspace=silent_record.workspace %}This plant's code already runs in {{ workspace }}. Nobody outside Pyracast sees it.{% endblocktranslate %}{% endif %}
+      {% translate "The code is public and proves nothing. Once you know who asks, invite them there to keep that record." %}
+      <a href="{{ silent_record.url }}">{% translate "Open workspace" %}</a>
+    </p>
+  {% endif %}
   {% with decision=review_history.decision %}{% if decision.reason or review_history.resubmitted_at %}
     <section class="panel" aria-labelledby="review-history-title">
       <div class="panel-head"><h2 id="review-history-title">{% translate "Last review decision" %}</h2></div>

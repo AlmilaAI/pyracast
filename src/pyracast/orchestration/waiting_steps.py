@@ -109,11 +109,17 @@ def waiting_steps(
     now: datetime,
     *,
     approvals: Mapping[int, Mapping[WaitingStep, datetime | None]] | None = None,
+    plan_steps: Mapping[int, ScheduleSteps] | None = None,
 ) -> dict[int, tuple[WaitingStep, ...]]:
     """The steps waiting at each region, in WaitingStep order; the health count, its plant list
-    and the console's action links all read this one decision."""
+    and the console's action links all read this one decision. `plan_steps` holds every plant of
+    `plan_linked_plants`."""
     candidates = list(_candidates())
-    schedules = schedule_steps([plant.pk for plant in candidates if plant.in_plan_scope], now)
+    schedules = (
+        schedule_steps([plant.pk for plant in candidates if plant.in_plan_scope], now)
+        if plan_steps is None
+        else plan_steps
+    )
     found_by_region: dict[int, set[WaitingStep]] = {
         plant.region_id: _plant_steps(plant, schedules.get(plant.pk)) for plant in candidates
     }
