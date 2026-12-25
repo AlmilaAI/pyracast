@@ -108,7 +108,7 @@ async function serve(
             json: answer("PaginatedSiteOutputList", paged(listed.sites)),
         }),
     );
-    await page.route("**/forecast/?**", async (route: Route) => {
+    await page.route("**/api/**/forecast/?**", async (route: Route) => {
         const url = new URL(route.request().url());
         expect(url.searchParams.get("date")).toBe(TOMORROW);
         const id = Number(/regions\/(\d+)\//.exec(url.pathname)![1]);
@@ -206,7 +206,7 @@ test("eight plants are read one after the other, and a gap keeps its column in t
         "Tomorrow 3.50 MWh · 09:20 · Updating",
     );
     await expect(line(page, "Ada")).toHaveText(
-        "No forecast for tomorrow. Past data is being gathered for the first forecast.",
+        "No forecast for tomorrow. Gathering history before the first forecast.",
     );
     await expect(line(page, "Bağ")).toHaveText("Tomorrow 370 kWh · 09:15");
 
@@ -324,7 +324,7 @@ test("without a line the last figure stays with its age, and an answer over five
     replies.set(11, "offline");
     await page.clock.runFor(8 * BEAT_MS);
     await expect(line(page, "East")).toHaveText(
-        /^Yarın 1,00 MWh · 09:15 Yenilenemedi\. Son yükleme: \d\d:\d\d\.$/,
+        /^Yarın 1,00\sMWh · 09:15 Yenilenemedi\. Son yükleme: \d\d:\d\d\.$/,
     );
     replies.set(11, forecast([2]));
     await page.clock.runFor(BEAT_MS);
