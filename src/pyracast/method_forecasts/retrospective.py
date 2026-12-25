@@ -15,7 +15,7 @@ from pyracast.accounts.authorization import require_platform_admin
 from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.local_time import local_day_bounds
@@ -118,8 +118,12 @@ def first_live_issue_day(plant: Plant) -> date | None:
     )
 
 
-def first_day_with_history(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
-    return history_start(facts.history_from, capacity) + PRODUCTION_DAYS_NEEDED * DAY
+def first_day_with_history(
+    facts: PlantMethodFacts, capacity: PlantCapacity, *, renewing: bool = False
+) -> date:
+    """A day that already shows a forecast is renewed on the short record that forecast had."""
+    needed = MIN_METER_DAYS if renewing else PRODUCTION_DAYS_NEEDED
+    return history_start(facts.history_from, capacity) + needed * DAY
 
 
 def _first_calculable_day(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
@@ -467,7 +471,8 @@ def _refused_keys(selection: Selection, missing: list[SlotAssessment]) -> set[Sl
         plant=selection.plant,
         is_current=True,
         starts_at__lt=OuterRef("slot_at"),
-        created_at__gt=OuterRef("finished_at"),
+        # A calculation reads what was stored when it was asked for, not when it ended.
+        created_at__gt=OuterRef("request__created_at"),
     )
     rows = (
         refused_units(selection.plant)
@@ -578,18 +583,16 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     ):
         return None
     missing = [item for item in days if item.state == SlotState.ABSENT]
-    for wanted in (missing, _days_to_renew(plant, days)):
-        if not wanted:
-            continue
-        if _production_is_arriving(selection, wanted[0].slot.target_date):
+    if missing:
+        if _production_is_arriving(selection, missing[0].slot.target_date):
             return None
-        if work := _with_enough_production(selection, wanted)[:MAX_UNITS]:
+        if work := _with_enough_production(selection, missing)[:MAX_UNITS]:
             return PlannedWork(facts, capacity, work)
-    return None
+    return edited_work(selection, tuple(_days_to_renew(plant, days)))
 
 
 def edited_work(selection: Selection, estimates: tuple[SlotAssessment, ...]) -> PlannedWork | None:
-    """Estimates older than an outage or plant record edit that can be calculated again now."""
+    """Days that show a forecast to be calculated again now, on whatever record they have."""
     if not estimates or _production_is_arriving(selection, estimates[0].slot.target_date):
         return None
     return PlannedWork(selection.facts, selection.capacity, estimates[:MAX_UNITS])
@@ -608,11 +611,11 @@ def corrected_work(
 def _days_to_calculate(selection: Selection, period: Period) -> list[SlotAssessment]:
     estimated = _estimated_days(selection, period)
     first = _first_calculable_day(selection.facts, selection.capacity)
-    slots = tuple(slot for slot in reversed(_period_slots(period)) if slot.target_date >= first)
     days = [
         item
-        for item in _work(selection, slots)
-        if item.state != SlotState.ABSENT or item.slot.target_date not in estimated
+        for item in _work(selection, tuple(reversed(_period_slots(period))))
+        if item.state != SlotState.ABSENT
+        or (item.slot.target_date >= first and item.slot.target_date not in estimated)
     ]
     refused = _refused_keys(selection, days) if days else set()
     return [item for item in days if item.slot not in refused]

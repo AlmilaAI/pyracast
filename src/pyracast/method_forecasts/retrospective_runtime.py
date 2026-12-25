@@ -295,18 +295,18 @@ def _clear_day(unit: RetrospectiveUnit, forget_mails: ForgetMails) -> None:
 
 
 def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, forget_mails: ForgetMails) -> bool:
+    assessment: SlotAssessment | None
     if unit.replaces_issue_id is None:
-        present = _present(unit)
-        if present.state == SlotState.ABSENT:
-            return False
-        if present.stands and present.has_other_rows:
-            _discard_others(unit, forget_mails)
-        _done(unit, now, UnitOutcome.ALREADY_THERE)
+        assessment = present = _present(unit)
+        stop = None if present.state == SlotState.ABSENT else (UnitOutcome.ALREADY_THERE, "")
     else:
-        stop = replacement_stop(unit, _replacement(unit, now))
-        if stop is None:
-            return False
-        _done(unit, now, *stop)
+        assessment = _replacement(unit, now)
+        stop = replacement_stop(unit, assessment)
+    if stop is None:
+        return False
+    if assessment is not None and assessment.stands and assessment.has_other_rows:
+        _discard_others(unit, forget_mails)
+    _done(unit, now, *stop)
     return True
 
 
@@ -498,7 +498,11 @@ def _finish(
                 )
             elif not creating:
                 _finish_replacement(unit, lease, now, result, scope.forget_mails)
-            elif result.reason is None and len(result.rows) == 1:
+            elif (
+                result.reason is None
+                and len(result.rows) == 1
+                and result.rows[0].version == present_version.PRESENT_VERSION
+            ):
                 _swap(unit, result.rows[0], scope.forget_mails)
                 _done(unit, now, UnitOutcome.COMPUTED)
             else:
@@ -543,7 +547,9 @@ def deliver_retrospective_unit(
     try:
         if horizons(unit.slot_at, plant.region.timezone)[0] != unit.target_date:
             result = RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
-        elif unit.target_date < first_day_with_history(request.facts, request.capacity):
+        elif unit.target_date < first_day_with_history(
+            request.facts, request.capacity, renewing=unit.replaces_issue_id is not None
+        ):
             result = RetrospectiveResult([], None, MethodIssueStatus.SHORT_METER_HISTORY)
         else:
             result = compute_retrospective(

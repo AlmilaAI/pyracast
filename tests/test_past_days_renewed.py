@@ -29,6 +29,7 @@ from pyracast.plants.models import (
     MethodIssueRefusal,
     MethodIssueVersion,
     Plant,
+    PlantMethodFacts,
 )
 from tests.support.incidents import incident
 from tests.support.method_issues import (
@@ -109,6 +110,7 @@ def mail(
     *,
     today: MethodIssue | None = None,
     tomorrow: MethodIssue | None = None,
+    status: str = "sent",
 ) -> NotificationDelivery:
     schedule, _ = ReminderSchedule.objects.get_or_create(
         region=site.system.region, defaults={"effective_from": site.facts.recorded_at}
@@ -120,8 +122,8 @@ def mail(
         available_at=at,
         region_revision=site.system.region.revision,
         preparation_deadline=at + HOUR,
-        status="sent",
-        sent_at=at,
+        status=status,
+        sent_at=at if status == "sent" else None,
         transmit_started_at=at,
         prepared_at=at,
         forecast_kind="current",
@@ -386,6 +388,7 @@ def test_a_day_too_early_to_calculate_loses_its_old_forecast_at_the_press(site: 
     period = computable_period(site.plant, site.now)
     assert period is not None
     assert (period.first, period.last) == (early, LAST)
+    fake_version(site.monkeypatch, status="short_meter_history")
     assert finish(press(site, early, early)) == [("not_computed", "short_meter_history")]
     assert forecasts(site, early) == []
     later = computable_period(site.plant, site.now)
@@ -406,18 +409,68 @@ def test_older_production_reopens_a_day_refused_for_its_short_record(site: Morni
     assert planned_days(site) == QUALIFYING
 
 
+def test_older_production_that_came_during_a_calculation_reopens_its_day(site: Morning) -> None:
+    weather_arrives(site)
+    production_arrives(site, PRODUCTION_FROM + 30 * STEP)
+
+    def upload() -> None:
+        site.now += timedelta(minutes=1)
+        production_arrives(site, PRODUCTION_FROM, PRODUCTION_FROM + 30 * STEP)
+        site.now += timedelta(minutes=1)
+
+    fake_version(site.monkeypatch, status="short_meter_history", before_return=upload)
+    assert finish(press(site, LAST)) == [("not_computed", "short_meter_history")]
+    fake_version(site.monkeypatch)
+    assert planned_days(site) == QUALIFYING
+
+
+def test_the_reserve_of_a_short_record_is_renewed_with_that_record(site: Morning) -> None:
+    weather_arrives(site)
+    site.facts = PlantMethodFacts.objects.create(
+        plant=site.plant,
+        revision=2,
+        latitude=site.facts.latitude,
+        longitude=site.facts.longitude,
+        history_from=LAST - 30 * STEP,
+        altitude_m=site.facts.altitude_m,
+        actor=site.system.admin,
+        recorded_at=site.facts.recorded_at,
+        reason="Metering started later",
+    )
+    production_arrives(site, LAST - 30 * STEP)
+    live(site, LAST, diagnostics=RESERVE)
+    assert planned_days(site) == [LAST]
+    assert deliver(site) == [(LAST, "replaced", "")]
+    assert forecasts(site, LAST) == [(VERSION, "retrospective")]
+    plans_nothing(site)
+
+
+def test_a_leftover_beside_the_present_estimate_goes_once(ready: Morning) -> None:
+    for day in QUALIFYING[1:]:
+        live(ready, day, version=VERSION)
+    calculated(ready, LAST, VERSION)
+    live(ready, LAST, later=HOUR)
+    assert planned_days(ready) == [LAST]
+    assert deliver(ready) == [(LAST, "already_there", "")]
+    assert forecasts(ready, LAST) == [(VERSION, "retrospective")]
+    plans_nothing(ready)
+
+
 def test_an_update_follows_the_forecasts_that_are_left(ready: Morning) -> None:
     gone = live(ready, LAST)
     coming = live(ready, LAST + STEP, version=VERSION)
     shared = update_state(ready, gone, coming)
     other = live(ready, LAST + 2 * STEP, version=VERSION)
     untouched = update_state(ready, other)
-    Plant.objects.filter(pk=ready.plant.pk).update(forecast_updates_dirty_since=None)
+    Plant.objects.filter(pk=ready.plant.pk).update(
+        forecast_updates_dirty_since=None, forecast_update_progress={"after": [str(LAST)]}
+    )
     finish(press(ready, LAST))
     assert not ForecastUpdateState.objects.filter(pk=shared.pk).exists()
     assert ForecastUpdateState.objects.filter(pk=untouched.pk).exists()
     ready.plant.refresh_from_db()
     assert ready.plant.forecast_updates_dirty_since == ready.now
+    assert ready.plant.forecast_update_progress is None
 
 
 def test_an_update_of_the_deleted_forecast_alone_goes_with_it(ready: Morning) -> None:
@@ -442,8 +495,12 @@ def test_a_past_day_is_not_claimed_beside_the_daily_mail(ready: Morning) -> None
     assert (unit.status, unit.outcome) == ("done", "computed")
 
 
-def test_a_calculation_of_another_version_replaces_nothing(ready: Morning) -> None:
-    live(ready, LAST)
+@pytest.mark.parametrize("held_before", [True, False])
+def test_a_calculation_of_another_version_is_never_stored(
+    ready: Morning, held_before: bool
+) -> None:
+    if held_before:
+        live(ready, LAST)
     unit = press(ready, LAST).units.get()
     compute = retrospective_runtime.compute_retrospective
 
@@ -456,16 +513,19 @@ def test_a_calculation_of_another_version_replaces_nothing(ready: Morning) -> No
     deliver_retrospective_unit(unit.pk)
     unit.refresh_from_db()
     assert unit.reason == "method_error"
-    assert forecasts(ready, LAST) == [(OLDER, "live")]
+    assert forecasts(ready, LAST) == ([(OLDER, "live")] if held_before else [])
 
 
-def test_a_firm_that_got_a_forecast_by_mail_had_one_whatever_is_renewed(ready: Morning) -> None:
+@pytest.mark.parametrize("status", ["sent", "uncertain"])
+def test_a_firm_that_got_a_forecast_by_mail_had_one_whatever_is_renewed(
+    ready: Morning, status: str
+) -> None:
     settled = partial(has_settled_forecast, ready.plant.pk, ready.now)
     stopped = partial(regions_with_stopped_forecasts, ready.now)
     assert not settled()
     assert list(stopped()) == []
     old = live(ready, LAST)
-    mail(ready, LAST, today=old)
+    mail(ready, LAST, today=old, status=status)
     finish(press(ready, LAST))
     assert not MethodIssue.objects.filter(origin=MethodIssueOrigin.LIVE).exists()
     assert settled()
@@ -510,3 +570,23 @@ def test_a_day_shows_a_figure_before_during_and_after_its_renewal(
     present_version(monkeypatch, METHOD)
     read.issue(-3, slot_at=slot, issued_at=slot, power_mw=10)
     assert shown(read, -3) == holding
+
+
+@pytest.mark.parametrize("changes", [{"version": OLDER}, {"diagnostics": RESERVE}])
+def test_a_held_day_offers_only_what_may_hold_it_however_close_another_came(
+    series_reads: SeriesReads, changes: dict[str, Any]
+) -> None:
+    read = series_reads
+    read.meter(-3)
+    morning = datetime.combine(local_day(-4), time(8, 40), ZoneInfo("Europe/Istanbul"))
+    read.issue(-3, slot_at=morning + HOUR, issued_at=morning + HOUR, power_mw=10)
+    only = shown(read, -3)
+    closer = read.issue(-3, slot_at=morning, issued_at=morning, power_mw=20)
+    row = {
+        field.attname: getattr(closer, field.attname)
+        for field in MethodIssue._meta.concrete_fields
+        if field.attname != "id"
+    }
+    closer.delete()
+    MethodIssue.objects.create(**row | changes)
+    assert shown(read, -3) == only
