@@ -24,17 +24,16 @@ function expectLanguageRedirect(response: APIResponse, location: string) {
     expect(headers.vary).toBe("Accept-Language, Cookie, CF-IPCountry");
 }
 
-test("an English address opens the same Turkish page, query kept, for a visitor who reads Turkish", async ({
+test("the English front page opens the Turkish one, query kept, for a visitor who reads Turkish", async ({
     request,
 }) => {
-    for (const page of publicPages)
-        expectLanguageRedirect(
-            await request.get(`${publicPath("en", page)}${query}`, {
-                headers: turkishBrowser,
-                maxRedirects: 0,
-            }),
-            `${publicPath("tr", page)}${query}`,
-        );
+    expectLanguageRedirect(
+        await request.get(`/${query}`, {
+            headers: turkishBrowser,
+            maxRedirects: 0,
+        }),
+        `/tr/${query}`,
+    );
     expectLanguageRedirect(
         await request.get("/", {
             headers: { ...turkishBrowser, Host: "elsewhere.example" },
@@ -44,17 +43,17 @@ test("an English address opens the same Turkish page, query kept, for a visitor 
     );
 });
 
-test("without a browser language the country decides: Turkey opens Turkish, elsewhere English", async ({
+test("without a browser language the country decides the front page: Turkey opens Turkish, elsewhere English", async ({
     request,
 }) => {
     expectLanguageRedirect(
-        await request.get("/terms/", {
+        await request.get("/", {
             headers: { "CF-IPCountry": "TR" },
             maxRedirects: 0,
         }),
-        "/tr/terms/",
+        "/tr/",
     );
-    const elsewhere = await request.get("/terms/", {
+    const elsewhere = await request.get("/", {
         headers: { "CF-IPCountry": "DE" },
         maxRedirects: 0,
     });
@@ -95,16 +94,36 @@ test("a Turkish address stays Turkish whatever the visitor's language", async ({
     }
 });
 
-test("a saved Turkish preference opens Turkish in an English browser", async ({
+test("a saved Turkish preference opens the Turkish front page in an English browser", async ({
     request,
 }) => {
     expectLanguageRedirect(
-        await request.get("/privacy/", {
+        await request.get("/", {
             headers: { ...englishBrowser, Cookie: "pyracast_language=tr" },
             maxRedirects: 0,
         }),
-        "/tr/privacy/",
+        "/tr/",
     );
+});
+
+test("other English public pages stay English for Turkish visitors", async ({
+    request,
+}) => {
+    const nonHome = publicPages.filter((page) => page !== "home");
+    const visitors: Record<string, string>[] = [
+        turkishBrowser,
+        { "CF-IPCountry": "TR" },
+        { ...englishBrowser, Cookie: "pyracast_language=tr" },
+    ];
+    for (const page of nonHome)
+        for (const headers of visitors) {
+            const response = await request.get(publicPath("en", page), {
+                headers,
+                maxRedirects: 0,
+            });
+            expect(response.status(), page).toBe(200);
+            expect(await response.text(), page).toMatch(/<html lang="en"/);
+        }
 });
 
 test("the application's first screen is in the visitor's language", async ({
@@ -172,8 +191,8 @@ test.describe("in a Turkish browser", () => {
             sameSite,
             secure: productionServer,
         });
-        await page.goto("/terms/");
-        await expect(page).toHaveURL("/terms/");
+        await page.goto("/");
+        await expect(page).toHaveURL("/");
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
     });
 });
@@ -206,7 +225,7 @@ async function signedInOnTurkishPrivacy(
             json: { ...sessionAnswer(firstAccount, null), language: "en" },
         });
     });
-    await page.goto("/privacy/");
+    await page.goto("/tr/privacy/");
     await expect(page).toHaveURL("/tr/privacy/");
     return { reads, saves, link: page.locator('header a[hreflang="en"]') };
 }

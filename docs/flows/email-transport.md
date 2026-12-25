@@ -35,9 +35,10 @@ mail a platform administrator writes to a company, `src/pyracast/outreach`.
 
 ## Emails to companies
 
-- They leave from a mailbox of their own on another domain (`PYRACAST_OUTREACH_*`, queue `outreach` on
-  `worker`), so neither a slow server nor a bad reputation reaches the daily forecast. Until all four values are
-  set only drafts exist.
+- They leave from a mailbox of their own on the same domain, with a send-only grant of its own
+  (`PYRACAST_OUTREACH_*`, queue `outreach` on `worker`), so neither a slow server nor that mailbox's limit or
+  block reaches the daily forecast. A bad reputation of the whole domain would: write to nobody who did not ask
+  or agree. Until all four values are set only drafts exist.
 - A mail is planned only by a press on what the page showed: the form carries a digest of text, people and
   sender, and a changed mail refuses it. It waits five minutes, at most ten leave on a day, none between
   08:00 and 09:45.
