@@ -21,7 +21,6 @@ from pyracast.plants.capacity import Correct, capacity_rows, history_start
 from pyracast.plants.models import Plant, PlantMethodFacts, ProductionObservation
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import provider_key
 from tests.support.method_facts import CELL_A, make_site, seed_run
 from tests.support.method_issues import capacity_of
 
@@ -34,7 +33,7 @@ REAL = date(2019, 6, 1)
 
 @pytest.fixture(autouse=True)
 def paid_weather(settings: LazySettings) -> None:
-    settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-only-WEATHER"
 
 
 def correct(member: User, plant: Plant, start: date = REAL) -> None:

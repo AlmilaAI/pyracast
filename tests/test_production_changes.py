@@ -55,7 +55,7 @@ from pyracast.plants.production_changes import (
     prepare_production_changes,
 )
 from tests.support.change_request_boundaries import make_request_case, review_fingerprint
-from tests.support.domain import NOW, System, declared_start
+from tests.support.domain import NOW, System, declared_start, make_system
 from tests.support.errors import raises_code
 from tests.support.incidents import incident
 from tests.support.meter_periods import (
@@ -66,9 +66,10 @@ from tests.support.meter_periods import (
     release,
 )
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
-from tests.support.plant_operations import make_plant, make_provider_plant, saved_actuals
+from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations, import_file
+from tests.support.provider_rows import make_plant_with_provider_rows, saved_actuals
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.settlement_snapshots import settlement
 
@@ -894,7 +895,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, plant = make_provider_plant(monkeypatch, label="p21-period")
+    system, plant = make_plant_with_provider_rows(monkeypatch, label="p21-period")
     client = _SettledClient()
     conn = connect(plant, system.admin, client=client)
     plant.refresh_from_db()
@@ -904,7 +905,7 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     settled = _p21_snapshot(conn, cfg1, DAY, EpiasSourceKind.SETTLEMENT_INJECTION, minute=2)
 
     release(monkeypatch, plant, system.admin, NOW)
-    other_sys, other_plant = make_provider_plant(monkeypatch, label="p21-other")
+    other_sys, other_plant = make_plant_with_provider_rows(monkeypatch, label="p21-other")
     connect(other_plant, other_sys.admin, client=client)
     release(monkeypatch, other_plant, other_sys.admin, NOW)
     connect(plant, system.admin, client=client)
@@ -922,9 +923,9 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     hist_after = production_history(plant, start_date=DAY, end_date=DAY)
     assert hist_after["intervals"][10]["effective"] is None
 
-    # Run-0 entry stays after first connect, cannot be edited via expected_revision_id,
-    # and a new run-1 entry overrides it cleanly across Production, Comparison and morning reader.
-    sys2, plant2 = make_provider_plant(monkeypatch, label="p21-run0")
+    # Run-0 entry stays after first connect, and a new run-1 entry overrides it cleanly across
+    # Production, Comparison and morning reader.
+    sys2, plant2 = make_plant_with_provider_rows(monkeypatch, label="p21-run0")
     saved_actuals(sys2, DAY)
     slot10 = start + timedelta(hours=10)
     slot11 = start + timedelta(hours=11)
@@ -971,13 +972,8 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
     assert (before_by_slot[slot10], before_by_slot[slot11]) == (2.0, 4.0)
     assert all(v == 0.0 for k, v in before_by_slot.items() if k not in (slot10, slot11))
 
-    # Editing the run-0 observation by its id is refused as a revision conflict.
-    with pytest.raises(ConflictError) as run0_conflict:
-        write(sys2, plant2, [edit(slot10, 7.0, revision_id=obs0_10.pk)])
-    assert run0_conflict.value.code == ErrorCode.PRODUCTION_REVISION_CHANGED
-
-    # New run-1 correction (expected_revision_id=None) is accepted and overrides slot10.
-    new_id = write(sys2, plant2, [edit(slot10, 7.0)])["ids"][0]
+    # A correction names the run-0 entry it was shown and is saved in run 1.
+    new_id = write(sys2, plant2, [edit(slot10, 7.0, revision_id=obs0_10.pk)])["ids"][0]
     new_obs = ProductionObservation.objects.get(pk=new_id)
     assert new_obs.supersedes_id is None
     assert _attr(new_obs, "code_run") == 1
@@ -2032,6 +2028,12 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
     class _CountedDatetime(datetime):
         counter: list[int]
 
+        def __new__(cls, *values: Any, **options: Any) -> Self:
+            # A moment computed from a counted one is built here, without `wrap`.
+            moment = super().__new__(cls, *values, **options)
+            moment.counter = [0]
+            return moment
+
         @classmethod
         def wrap(cls, value: datetime, counter: list[int]) -> Self:
             wrapped = cls(
@@ -2186,7 +2188,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                 )
             )
         assert len(effective_entries(obs_rows)) == hours
-        index = RevertPreviewIndex(1, obs_rows, (), NO_OUTAGES)
+        index = RevertPreviewIndex(obs_rows, (), NO_OUTAGES)
         for row in obs_rows:
             if row.code_run == 1:
                 assert len(index.overlapping_after_revert(row.id, row.starts_at, row.ends_at)) == 1
@@ -2475,7 +2477,6 @@ def _tiered_plant(
     from pyracast.plants.models import LicenceKind, MeasurementBasis, SellerKind
     from pyracast.plants.operations import create_plant
     from pyracast.plants.regime import InitialRegime
-    from tests.support.domain import make_system
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True, label=label)
@@ -3822,7 +3823,7 @@ def test_production_endpoints_parse_raw_json_decimals_strictly_and_refuse_extrem
     assert preview_ok.status_code == 200, preview_ok.content
 
 
-def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_direct_save(
+def test_a_status_change_keeps_the_untouched_energy_of_an_entry_of_an_earlier_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.plants.models import LicenceKind
@@ -3855,26 +3856,35 @@ def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_direct
         f"/api/tenants/{sys800.tenant.pk}/regions/{sys800.region.pk}/"
         f"plants/{p800.pk}/production/changes/"
     )
-    refused = client.post(
-        url,
-        {
-            "configuration_id": cfg.pk,
-            "unit": "MWh",
-            "changes": [
-                {
-                    "starts_at": h12.isoformat(),
-                    "ends_at": (h12 + timedelta(hours=1)).isoformat(),
-                    "expected_revision_id": None,
-                    "action": "set",
-                    "energy": 0.123456,
-                    "quality": "curtailed",
-                }
-            ],
-        },
-        content_type="application/json",
-    )
-    assert refused.status_code == 400, refused.content
-    assert "Enter a whole number." in str(refused.json())
+    entry = ProductionObservation.objects.get(plant=p800)
+
+    def mark_valid(energy: float) -> Any:
+        return client.post(
+            url,
+            {
+                "configuration_id": cfg.pk,
+                "unit": "MWh",
+                "changes": [
+                    {
+                        "starts_at": h12.isoformat(),
+                        "ends_at": (h12 + timedelta(hours=1)).isoformat(),
+                        "expected_revision_id": entry.pk,
+                        "action": "set",
+                        "energy": energy,
+                        "quality": "valid",
+                    }
+                ],
+            },
+            content_type="application/json",
+        )
+
+    retyped = mark_valid(0.123457)
+    assert retyped.status_code == 400, retyped.content
+    assert "Enter a whole number." in str(retyped.json())
+    kept = mark_valid(0.123456)
+    assert kept.status_code == 200, kept.content
+    saved = ProductionObservation.objects.get(pk=kept.json()["ids"][0])
+    assert (saved.energy_mwh, saved.quality) == (Decimal("0.123456"), "valid")
 
 
 def test_three_entered_quarters_with_gap_over_provider_hour_can_be_previewed_and_removed_together(

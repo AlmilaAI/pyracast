@@ -94,9 +94,8 @@ def whole_teams(firms: Sequence[Firm]) -> str:
 
 def answers(shown: Any) -> dict[str, object]:
     """The form as the page holds it."""
-    return {name: str(value) for name, value in shown.context["form"].initial.items()} | {
-        "closing": "call"
-    }
+    initial = shown.context["form"].initial
+    return {"submission": str(initial["submission"]), "seen": initial["seen"], "closing": "call"}
 
 
 def refused_press(console: Client, page: str, data: dict[str, object]) -> Any:
@@ -433,7 +432,7 @@ def test_an_outsider_of_a_private_plant_is_named_on_both_pages(
 ) -> None:
     first, second, _third = three
     add_contact(operator(), second, "mehmet@baska.example")
-    firms.private |= {Plant.objects.get(region__tenant_id=second.tenant_id).pk}
+    firms.private |= {Plant.objects.get(region__tenant_id=second.tenant_id or 0).pk}
     page = f"{url('email_comparison')}{whole_teams([first, second])}&to=contact-"
     page += str(Contact.objects.get().pk)
     shown = console.get(page, headers=TURKISH)
@@ -450,7 +449,7 @@ def test_the_press_reads_only_the_companies_shown_as_going(
     console: Client, firms: ComparedFirms, three: list[Firm], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(several_firms, "uses_us", lambda _firm: False)
-    weak = Plant.objects.get(region__tenant_id=three[1].tenant_id)
+    weak = Plant.objects.get(region__tenant_id=three[1].tenant_id or 0)
     firms.by_plant[weak.pk] = figures("4")
     page = url("email_comparison") + whole_teams(three)
     shown = console.get(page)
@@ -481,7 +480,7 @@ def test_the_press_names_who_refused_or_left_after_the_page_opened(
     record_mail_refusal(
         OutreachMail.objects.get(submission=draft(operator(), three[0])), RefusalSource.LINK, NOON
     )
-    Membership.objects.filter(tenant_id=three[1].tenant_id).delete()
+    Membership.objects.filter(tenant_id=three[1].tenant_id or 0).delete()
     again = text(refused_press(console, page, answers(shown)))
     refused = "Bu kişi yazmamızı istemiyor."  # noqa: RUF001 -- Turkish copy.
     assert f"Artık gitmeyecek: Örnek Enerji, Ayşe Gök. {refused}" in again  # noqa: RUF001 -- Turkish copy.

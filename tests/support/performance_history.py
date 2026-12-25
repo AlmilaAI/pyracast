@@ -4,12 +4,14 @@ from datetime import date, datetime, timedelta
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
-from tests.support.domain import NOW, ProviderSystem, with_provider_site
-from tests.support.plant_operations import (
+from tests.support.domain import NOW
+from tests.support.provider_rows import (
+    ProviderSystem,
     half_hours,
     publish_snapshot,
     snapshot_for,
     stored_calibration,
+    with_provider_rows,
 )
 from tests.support.series_reads import HOUR, SeriesReads, local_day
 
@@ -60,7 +62,7 @@ class ProviderReads(SeriesReads):
 
 def with_provider_archive(read: SeriesReads) -> ProviderReads:
     return ProviderReads(
-        with_provider_site(read.system),
+        with_provider_rows(read.system),
         Plant.objects.get(pk=read.plant.pk),
         read.facts,
         read.client,

@@ -1,5 +1,4 @@
 import logging
-from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,13 +13,6 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import Membership, OutboundMail, Tenant
 from pyracast.background.claims import claim_unless_contended
-from pyracast.connections import operations
-from pyracast.connections.models import ProviderAccount
-from pyracast.forecasts import revalidation
-from pyracast.forecasts import runtime as collection_runtime
-from pyracast.forecasts.jobs.ready import pending_job_ids
-from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, RequestAttempt
-from pyracast.forecasts.revalidation import claim_due_revalidations, deliver_revalidation
 from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_priority import METER, due_requirements
 from pyracast.metering.models import EpiasCollectionJob
@@ -30,22 +22,13 @@ from pyracast.notifications import runtime as notification_runtime
 from pyracast.notifications.jobs import pending_notification_ids
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.kinds import (
-    COLLECTION,
     METERING,
     OUTBOUND_MAIL,
     REMINDER,
-    REVALIDATION,
 )
 from pyracast.regions.models import Region
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import (
-    NOW,
-    FakeAdapter,
-    ProviderSystem,
-    make_system,
-    provider_key,
-    with_provider_site,
-)
+from tests.support.domain import NOW, make_system
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.metering import PROVIDER_PLANT, connected, day_data, foreground_jobs_ready_at
 from tests.support.notifications import SLOT, ready
@@ -103,31 +86,6 @@ def database_error(cause: Exception | None) -> OperationalError:
     error = OperationalError("database error")
     error.__cause__ = cause
     return error
-
-
-def test_a_collection_delivery_behind_a_held_region_lock_ends_and_collects_once_released(
-    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
-) -> None:
-    system = with_provider_site(make_system(approved=True))
-    job = CollectionJob.objects.get()
-    monkeypatch.setattr(collection_runtime, "datetime", SimpleNamespace(now=lambda _: NOW))
-    monkeypatch.setattr(collection_runtime, "adapter_for", lambda binding: FakeAdapter())
-    before = state(CollectionJob, job.pk)
-
-    with row_locked_elsewhere(Region, system.region.pk), short_lock_timeout():
-        COLLECTION.deliver(job.pk)
-
-    assert state(CollectionJob, job.pk) == before
-    assert not RequestAttempt.objects.filter(job=job).exists()
-    assert contended_lines(pyracast_logs, COLLECTION.actor, job.pk) == contended(
-        COLLECTION.actor, job.pk
-    )
-    assert job.pk in pending_job_ids(NOW)
-
-    COLLECTION.deliver(job.pk)
-
-    assert CollectionJob.objects.values_list("status", flat=True).get(pk=job.pk) == "succeeded"
-    assert ForecastSnapshot.objects.filter(job=job).exists()
 
 
 def test_a_reminder_delivery_behind_a_held_workspace_lock_ends_without_claiming(
@@ -204,54 +162,6 @@ def test_a_metering_delivery_behind_a_held_region_lock_ends_without_claiming(
     assert job.pk in pending_epias_ids(NOW)
 
 
-def replaced_key_lease(system: ProviderSystem) -> datetime:
-    operations.replace_api_key(
-        system.admin, system.account.pk, provider_key("NEW"), expected_revision=1
-    )
-    lease = ProviderAccount.objects.values_list("revalidation_due_at", flat=True).get(
-        pk=system.account.pk
-    )
-    assert lease is not None
-    return lease
-
-
-def test_a_revalidation_delivery_behind_a_held_account_lock_keeps_its_dispatch_lease(
-    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
-) -> None:
-    system = with_provider_site(make_system(approved=True))
-    lease = replaced_key_lease(system)
-    adapters: list[object] = []
-    monkeypatch.setattr("pyracast.providers.adapter_for", adapters.append)
-
-    with row_locked_elsewhere(ProviderAccount, system.account.pk), short_lock_timeout():
-        deliver_revalidation(system.account.pk, lease.isoformat())
-
-    assert adapters == []
-    assert state(ProviderAccount, system.account.pk, ("revalidation_due_at",)) == (lease,)
-    assert contended_lines(pyracast_logs, REVALIDATION.actor, system.account.pk) == contended(
-        REVALIDATION.actor, system.account.pk
-    )
-    assert f"account_id={system.account.pk} outcome=contended" in pyracast_logs.text
-    assert claim_due_revalidations(lease) == [system.account.pk]
-
-
-def test_a_revalidation_claim_that_failed_for_another_database_reason_still_raises(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = with_provider_site(make_system(approved=True))
-    lease = replaced_key_lease(system)
-    error = database_error(psycopg.errors.QueryCanceled())
-
-    def canceled(*args: object) -> ProviderAccount | None:
-        raise error
-
-    monkeypatch.setattr(revalidation, "_take_lease", canceled)
-
-    with pytest.raises(OperationalError) as raised:
-        deliver_revalidation(system.account.pk, lease.isoformat())
-    assert raised.value is error
-
-
 @pytest.mark.parametrize(
     "cause", [psycopg.errors.LockNotAvailable(), psycopg.errors.DeadlockDetected()]
 )
@@ -261,9 +171,9 @@ def test_a_claim_that_waited_too_long_or_lost_a_deadlock_leaves_the_job_unclaime
     def claim() -> object:
         raise database_error(cause)
 
-    assert claim_unless_contended(COLLECTION.actor, 7, claim) is None
-    assert contended_lines(pyracast_logs, COLLECTION.actor, 7) == contended(
-        "collect_forecast", 7, type(cause).__name__
+    assert claim_unless_contended(METERING.actor, 7, claim) is None
+    assert contended_lines(pyracast_logs, METERING.actor, 7) == contended(
+        METERING.actor, 7, type(cause).__name__
     )
 
 
@@ -277,6 +187,6 @@ def test_a_claim_that_failed_for_another_database_reason_still_raises(
         raise error
 
     with pytest.raises(OperationalError) as raised:
-        claim_unless_contended(COLLECTION.actor, 7, claim)
+        claim_unless_contended(METERING.actor, 7, claim)
     assert raised.value is error
-    assert contended_lines(pyracast_logs, COLLECTION.actor, 7) == []
+    assert contended_lines(pyracast_logs, METERING.actor, 7) == []

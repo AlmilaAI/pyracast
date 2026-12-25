@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.models import SupportVisit
-from pyracast.accounts.security import CONFIRMATION
+from pyracast.accounts.security import CONSOLE_PROOF
 from pyracast.outreach import operations, queue
 from pyracast.outreach.models import (
     Contact,
@@ -469,7 +469,7 @@ def test_an_authenticator_code_opens_no_emails() -> None:
 
 
 @override_settings(**CONNECTED)
-def test_a_press_needs_a_recent_passkey_confirmation(console: Client) -> None:
+def test_emails_need_a_current_passkey_proof(console: Client) -> None:
     firm, _user = firm_with_team()
     operator = _operator()
     sender(operator)
@@ -483,8 +483,8 @@ def test_a_press_needs_a_recent_passkey_confirmation(console: Client) -> None:
     page = text(client.get(url("email_look", submission)), 403)
     assert 'data-passkey-action="confirm"' in page
     assert f'href="{reverse("admin:index")}"' in page
-    prove(client, passkey, age=CONFIRMATION.seconds() + 1)
-    assert client.get(url("email_look", submission)).status_code == 200
+    prove(client, passkey, age=CONSOLE_PROOF.seconds())
+    assert client.get(url("email_look", submission)).status_code == 403
     for action in ("", "copy"):
         refused = client.post(url("email_look", submission), form | {"action": action})
         assert refused.status_code == 403

@@ -214,27 +214,17 @@ cause and run it again. All but `abort` refuse while a one-off runs; all but `pr
 broker image may have opened the broker data. `reset` and `restore` purge every queue. `prepare`, then
 `abort`, proves the tool on the host with minutes of downtime.
 
-1. `prepare` stops the site with a verified archive and Solcast export; note the objects and SHA-256 values.
+1. `prepare` stops the site with a verified archive; note its object and SHA-256 value.
    To stop here, or after an interrupted `prepare`, run `abort`; an interrupted `reset` is rerun.
-2. Copy both objects out of the bucket and check each SHA-256; the archive's provider keys decrypt only with
-   the printed runtime secret version.
+2. Copy the object out of the bucket and check its SHA-256; the archive's authenticator secrets decrypt only
+   with the printed runtime secret version.
 3. `reset --confirm OBJECT` with the step 1 archive (it refuses any other and an interrupted `restore`), then
    redeploy `main` (above), running Release also after exit 3.
 4. If that release fails, follow "A release that fails during maintenance".
-5. Create the administrator. Approve the Solcast binding again, on the next UTC day if its key was used today
-   (the request ledger is empty); once its history is imported ([solcast-archive](flows/solcast-archive.md)),
-   load the step 1 export (`EXPORT`) from `/opt/pyracast/current` with this command, then again without
-   `--dry-run`:
-
-   ```bash
-   docker compose --env-file deploy/release.env -f deploy/compose.yaml exec -T api \
-     pyracast restore_provider_snapshots --username ADMIN --tenant-id TENANT \
-     --region-id REGION --binding-id BINDING --export - --dry-run < EXPORT
-   ```
-
-6. Once your off-host copies match, delete the step 1 archive, its `.json` record and its `.solcast.jsonl.gz`
-   export from `/var/lib/pyracast/reset`, which hold every erased row; never the whole directory, which also
-   holds the recovery point of an open maintenance.
+5. Create the administrator.
+6. Once your off-host copy matches, delete the step 1 archive and its `.json` record from
+   `/var/lib/pyracast/reset`, which hold every erased row; never the whole directory, which also holds the
+   recovery point of an open maintenance.
 
 ### A release that fails during maintenance
 

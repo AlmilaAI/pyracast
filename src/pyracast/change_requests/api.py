@@ -27,7 +27,8 @@ from pyracast.change_requests.serializers import (
     RejectionInput,
     SeenAllOutput,
 )
-from pyracast.incidents.api import IncidentConflict, current_on_conflict
+from pyracast.incidents.api import IncidentConflict, change_receipts, current_on_conflict
+from pyracast.method_forecasts.forecast_update_impact import ForecastUpdateImpact
 from pyracast.plants.production_changes import ProductionChange
 from pyracast.plants.serializers import EmptyInput
 
@@ -133,18 +134,17 @@ class ApproveView(RequestView):
     def post(self, request: Request, tenant_id: int, request_id: int) -> Response:
         data = ApprovalInput(data=request.data)
         data.is_valid(raise_exception=True)
-        receipts: list[dict[str, object] | None] = []
+        impacts: list[ForecastUpdateImpact] = []
         with transaction.atomic():
             approved = operations.approve_request(
                 access_of(request._request),
                 tenant_id,
                 request_id,
-                on_forecast_update=receipts.append,
+                on_forecast_update=impacts.append,
                 **data.validated_data,
             )
             summary = request_summary(access_of(request._request), tenant_id, approved)
-            if receipts:
-                summary["forecast_update"] = receipts[0]
+        summary.update(change_receipts(approved.plant, impacts))
         return Response(ChangeRequestSummaryOutput(summary).data)
 
 

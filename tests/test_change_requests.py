@@ -47,7 +47,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, declared_start
+from tests.support.domain import NOW, declared_start, make_system
 from tests.support.method_issues import capacity_of
 from tests.support.production_changes import provider, revert_token
 from tests.support.provisional_measurements import DAY, acquisition
@@ -975,7 +975,7 @@ def _tiered_request_case(
     from pyracast.plants.models import LicenceKind, MeasurementBasis, SellerKind
     from pyracast.plants.operations import create_plant
     from pyracast.plants.regime import InitialRegime
-    from tests.support.domain import make_system, username
+    from tests.support.domain import username
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True, label=label)
@@ -1526,7 +1526,7 @@ def test_production_proposals_parse_raw_json_decimals_and_canonicalize_idempoten
     assert changed_reason.json()["code"] == "idempotency_key_reused"
 
 
-def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_proposal(
+def test_a_proposed_status_change_keeps_the_untouched_energy_of_an_entry_of_an_earlier_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.plants.models import LicenceKind
@@ -1557,28 +1557,35 @@ def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_propos
         f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}/"
         f"plants/{case.plant.pk}/change-requests/production/"
     )
-    refused = client.post(
-        url,
-        {
-            "configuration_id": cfg.pk,
-            "unit": "MWh",
-            "idempotency_key": str(uuid4()),
-            "reason": "Keep invalid fallback",
-            "changes": [
-                {
-                    "starts_at": h12.isoformat(),
-                    "ends_at": (h12 + timedelta(hours=1)).isoformat(),
-                    "expected_revision_id": None,
-                    "action": "set",
-                    "energy": 0.123456,
-                    "quality": "curtailed",
-                }
-            ],
-        },
-        content_type="application/json",
-    )
-    assert refused.status_code == 400, refused.content
-    assert "Enter a whole number." in str(refused.json())
+    entry = ProductionObservation.objects.get(plant=case.plant)
+
+    def propose_valid(energy: float) -> Any:
+        return client.post(
+            url,
+            {
+                "configuration_id": cfg.pk,
+                "unit": "MWh",
+                "idempotency_key": str(uuid4()),
+                "reason": "The reading was right",
+                "changes": [
+                    {
+                        "starts_at": h12.isoformat(),
+                        "ends_at": (h12 + timedelta(hours=1)).isoformat(),
+                        "expected_revision_id": entry.pk,
+                        "action": "set",
+                        "energy": energy,
+                        "quality": "valid",
+                    }
+                ],
+            },
+            content_type="application/json",
+        )
+
+    retyped = propose_valid(0.123457)
+    assert retyped.status_code == 400, retyped.content
+    assert "Enter a whole number." in str(retyped.json())
+    kept = propose_valid(0.123456)
+    assert kept.status_code == 201, kept.content
 
 
 def test_a_correction_needs_no_reason_but_its_refusal_does(

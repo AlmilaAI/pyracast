@@ -49,11 +49,11 @@ import sys
 import django
 django.setup()
 from pyracast.background.broker import make_broker
-from pyracast.orchestration.kinds import COLLECTION
+from pyracast.orchestration.kinds import METHOD_ISSUE
 broker = make_broker()
 try:
-    COLLECTION.make_actor(broker).send(0)
-    ready, _, _ = broker.get_queue_message_counts('default')
+    METHOD_ISSUE.make_actor(broker).send(0)
+    ready, _, _ = broker.get_queue_message_counts(METHOD_ISSUE.queue)
 finally:
     broker.close()
 assert ready == int(sys.argv[1]), f'{ready} messages queued, expected {sys.argv[1]}'

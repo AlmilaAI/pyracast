@@ -38,6 +38,7 @@ from pyracast.incidents.models import (
 )
 from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
+    open_loss_prompts_known_at,
     open_loss_states_for_incidents,
 )
 from pyracast.incidents.operations import (
@@ -575,7 +576,7 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
     plant = make_plant(system)
     viewer = add_viewer(system)
     first_day = date(2026, 12, 7)
-    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0))
+    set_clock(monkeypatch, local_dt(first_day, 10, 0))
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
 
     admin_client = Client()
@@ -594,7 +595,8 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
         expected_return_on=date(2026, 12, 16),
     )
 
-    # On 14 Dec: "Still so" caps next ask at 16 Dec (not 21 Dec).
+    # A week after the day was given, "Still so" caps the next ask at 16 Dec (not 21 Dec).
+    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0))
     still_so = admin_client.post(
         still_open_url(system, plant, loss.pk),
         {"expected_revision": 1, "question": "still_so", "previous_answer_id": None},
@@ -777,8 +779,7 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
     assert awake_20["open_loss_question"] == "expected_return"
     assert awake_20["expected_return_on"] == "2026-12-20"
 
-    # Conversely, editing available_dc_mw while setting a new future expected day breaks the hold
-    # and asks still_so immediately.
+    # A changed loss that is saved with its expected day is a new word on it, and rests as well.
     set_clock(monkeypatch, local_dt(date(2026, 12, 16), 12, 0))
     changed_state = admin_client.put(
         f"{outages_url(system, plant)}{loss.pk}/",
@@ -790,7 +791,8 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
     )
     assert changed_state.status_code == 200, changed_state.content
     row_after_state_change = admin_client.get(outages_url(system, plant)).json()["results"][0]
-    assert row_after_state_change["open_loss_question"] == "still_so"
+    assert row_after_state_change["open_loss_question"] is None
+    assert row_after_state_change["open_loss_next_ask_on"] == "2026-12-20"
     assert row_after_state_change["expected_return_on"] == "2026-12-20"
 
     # Setting a past/today expected_return_on (2026-12-15) after a 16 Dec Still so (on a loss with
@@ -929,13 +931,9 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
     pre_delivery = queue_forecast_slot(schedule, (day_14 - TODAY).days)
     queued = queue_forecast_slot(schedule, (day_16 - TODAY).days)
 
-    # Before 16 Dec (on 14 Dec), a future expected_return_on changes ZERO mail bytes compared
-    # to the same loss with expected_return_on=None.
+    # A future expected_return_on ends the question about its loss and is itself in no email.
     pre_at = local_dt(day_14, 9, 0, zone)
-    ctx_without_future = compose(pre_delivery, pre_at).context
-    msg_without_future = render_message(
-        pre_delivery, ctx_without_future, prepared_at=pre_at, stale=False
-    )
+    assert len(cast(list[Any], compose(pre_delivery, pre_at).context["open_losses"])) == 2
     ctx_still_so_on_16 = compose(queued, send_at).context
     msg_still_so_on_16 = render_message(
         queued, ctx_still_so_on_16, prepared_at=send_at, stale=False
@@ -960,10 +958,11 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
     ctx_with_future = compose(pre_delivery, pre_at).context
     msg_with_future = render_message(pre_delivery, ctx_with_future, prepared_at=pre_at, stale=False)
     pre_losses = cast(list[dict[str, Any]], ctx_with_future["open_losses"])
-    assert len(pre_losses) == 2
-    assert all(item["expected_return_on"] is None for item in pre_losses)
-    assert msg_with_future.body == msg_without_future.body
-    assert msg_with_future.alternatives == msg_without_future.alternatives
+    assert [item["effect"] for item in pre_losses] == ["stations_out"]
+    with translation.override(language):
+        due = assumed_day(day_16)
+    for body in (str(msg_with_future.body), unescape(str(msg_with_future.alternatives[0][0]))):
+        assert due not in body.replace("\xa0", " ")
 
     # On 16 Dec: mail carries one still_so line beside one expected_return line; delivered as ONE
     # shared message to To/Cc/Bcc recipients.
@@ -1356,8 +1355,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     assert refreshed_third["body"] == sent_body
     assert refreshed_third["html"] == str(seen_corrected[0].alternatives[0][0])
     assert [item["effect"] for item in refreshed_third["report_context"]["open_losses"]] == [
-        "stations_out",
-        "reduced_capacity",
+        "stations_out"
     ]
     assert all(
         item["expected_return_on"] is None
@@ -1695,3 +1693,90 @@ def test_expected_return_day_and_not_yet_never_change_forecast_inputs_or_outputs
     assert [record["incident_revision_ids"] for record in baseline] == [[expected_revs[0]]] * 3
     assert [record["incident_revision_ids"] for record in with_expected] == [[expected_revs[1]]] * 3
     assert [record["incident_revision_ids"] for record in after_not_yet] == [[expected_revs[2]]] * 3
+
+
+def test_a_given_return_day_rests_the_question_on_the_page_and_in_the_email_alike(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(approved=True)
+    plant = make_plant(system)
+    client = Client()
+    client.force_login(system.member)
+    first_day = date(2026, 12, 7)
+
+    def on(day: int, hour: int = 9) -> datetime:
+        return local_dt(date(2026, 12, day), hour, 0)
+
+    def asked(day: int, hour: int = 9) -> tuple[str | None, str | None]:
+        set_clock(monkeypatch, on(day, hour))
+        row = client.get(outages_url(system, plant)).json()["results"][0]
+        mailed = [
+            prompt.question
+            for prompt in open_loss_prompts_known_at(plant.pk, on(day, hour), ISTANBUL)
+        ]
+        page = row["open_loss_question"]
+        assert mailed == ([] if page is None else [page])
+        return page, row["open_loss_next_ask_on"]
+
+    def saved(day: int, revision: int | None, **values: Any) -> None:
+        set_clock(monkeypatch, on(day, 18))
+        url, send = outages_url(system, plant), client.post
+        loss = partial_payload(first_day, **values)
+        if revision is not None:
+            url, send = f"{url}{PlantIncident.objects.get().pk}/", client.put
+            loss["expected_revision"] = revision
+        answer = send(url, loss, content_type="application/json")
+        assert answer.status_code in (200, 201), answer.content
+
+    # Given with the first entry.
+    saved(7, None, expected_return_on="2026-12-10")
+    assert asked(8) == (None, "2026-12-10")
+    assert asked(9, 23) == (None, "2026-12-10")
+    assert asked(10, 0) == ("expected_return", None)
+
+    # Moved on the evening it was due: the new day rests the question at most a week.
+    saved(10, 1, expected_return_on="2026-12-30")
+    assert asked(11) == (None, "2026-12-17")
+    # The note is no word on the loss.
+    saved(14, 2, expected_return_on="2026-12-30", notes="Part ordered")
+    assert asked(16, 23) == (None, "2026-12-17")
+    assert asked(17, 0) == ("still_so", None)
+    assert asked(18) == ("still_so", None)
+
+    # Taken away: nothing said about the loss is left.
+    saved(18, 3, notes="Part ordered")
+    assert asked(19) == ("still_so", None)
+
+
+def test_the_page_names_who_recorded_an_open_loss_and_its_last_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(approved=True)
+    plant = make_plant(system)
+    User.objects.filter(pk=system.member.pk).update(first_name="Ay\u015fe", last_name="Kaya")
+    client = Client()
+    client.force_login(system.member)
+    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0))
+    recorded = client.post(
+        outages_url(system, plant),
+        partial_payload(date(2026, 12, 7)),
+        content_type="application/json",
+    ).json()
+
+    def shown() -> tuple[str | None, str | None]:
+        row = client.get(outages_url(system, plant)).json()["results"][0]
+        return row["open_loss_recorded_by"], row["open_loss_confirmed_on"]
+
+    assert shown() == ("Ay\u015fe Kaya", None)
+    client.post(
+        still_open_url(system, plant, recorded["id"]),
+        {"expected_revision": 1, "question": "still_so", "previous_answer_id": None},
+        content_type="application/json",
+    )
+    assert shown() == ("Ay\u015fe Kaya", "2026-12-14")
+    client.post(
+        f"{outages_url(system, plant)}{recorded['id']}/resolve/",
+        {"expected_revision": 1, "ends_at": midnight(date(2026, 12, 14)).isoformat()},
+        content_type="application/json",
+    )
+    assert shown() == (None, None)

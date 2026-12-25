@@ -22,7 +22,7 @@ from pyracast.notifications.operations import configure_reminders, invalid_recip
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, enroll_reminder, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import (
@@ -33,6 +33,7 @@ from tests.support.notifications import (
     member_set,
     store,
 )
+from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -52,7 +53,7 @@ def test_the_forecast_email_is_sent_once_whatever_the_provider_account(
     morning: tuple[System, ReminderSchedule], condition: str
 ) -> None:
     system, schedule = morning
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     account = ProviderAccount.objects.filter(pk=system.account.pk)
     if condition == "one-request":
         account.update(daily_quota=1)
@@ -78,7 +79,7 @@ def test_disabling_the_account_after_scheduling_still_sends(
     morning: tuple[System, ReminderSchedule], monkeypatch: pytest.MonkeyPatch, after_claim: bool
 ) -> None:
     system, _ = morning
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     now = SLOT + timedelta(seconds=5)
     (delivery_id,) = enqueue_due(now)
 
@@ -180,7 +181,7 @@ def settings_for(**changes: Any) -> dict[str, Any]:
 
 def test_email_can_be_enabled_with_a_disabled_account() -> None:
     system = make_system(approved=True)
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
     client = client_for(system.member)
@@ -196,7 +197,7 @@ def test_email_can_be_enabled_with_a_disabled_account() -> None:
 
 
 def test_a_disabled_account_does_not_change_email_state_or_recipient_limit_warning() -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     viewer = User.objects.create(username="viewer", email="viewer@example.com")
     Membership.objects.create(tenant=system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -232,7 +233,7 @@ def test_invalid_recipient_health_follows_current_plant_approval(approved: bool)
     system, schedule = configured()
     store(schedule, ["invalid-address"])
     if approved:
-        ProviderAccount.objects.filter(pk=with_provider_site(system).account.pk).update(
+        ProviderAccount.objects.filter(pk=with_provider_rows(system).account.pk).update(
             enabled=False
         )
     else:

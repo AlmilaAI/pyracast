@@ -32,8 +32,7 @@ from pyracast.accounts.models import (
     WorkspaceMemberRemoval,
     WorkspaceRole,
 )
-from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.models import CollectionJob, DispatcherStatus, RequestAttempt
+from pyracast.forecasts.models import DispatcherStatus
 from pyracast.incidents.models import StopDecision
 from pyracast.metering.models import (
     OfficialScheduleHour,
@@ -89,7 +88,7 @@ from tests.support.console_records import (
     ConsoleRecords,
 )
 from tests.support.console_records import console_records as console_records
-from tests.support.domain import NOW, System, seed_binding
+from tests.support.domain import NOW, System
 from tests.support.notifications import freeze
 from tests.support.passkeys import PasskeyDevice
 from tests.support.retrospective import held_run
@@ -116,10 +115,7 @@ RECORD_MODELS: tuple[type[Model], ...] = (
     SupportVisit,
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
-    SiteBinding,
-    CollectionJob,
     DispatcherStatus,
-    RequestAttempt,
     NotificationDelivery,
     NotificationSettings,
     OutboundMail,
@@ -148,7 +144,6 @@ PAGES = (
     ("workspace_plant", ("region_id",), 200),
     ("workspace_plant_details", ("pending_region_id",), 200),
     ("workspace_plant_layout", ("region_id", "entry"), 200),
-    ("workspace_historical_import", ("region_id",), 200),
     ("workspace_official_schedules", ("region_id",), 200),
     ("workspace_retrospective", ("region_id",), 200),
     ("workspace_retrospective_progress", ("region_id",), 200),
@@ -162,8 +157,6 @@ PAGES = (
     ("workspace_invitation_new", ("tenant_id",), 200),
     ("workspace_member_removal", ("tenant_id", "user_id"), 200),
     ("workspace_plant_new", ("tenant_id",), 200),
-    ("workspace_provider_accounts", (), 200),
-    ("workspace_provider_account", ("account_id",), 200),
     ("workspace_emails", (), 200),
     ("workspace_emails_sent", (), 200),
     ("workspace_email", ("mail_id",), 200),
@@ -218,8 +211,6 @@ POST_ONLY = {
     "workspace_passkey_verify",
     "workspace_invitation_reissue",
     "workspace_invitation_revocation",
-    "workspace_provider_account_key",
-    "workspace_provider_account_delay",
 }
 SEARCH_INPUT = re.compile(r'<input\b[^>]*\bid="searchbar"[^>]*>')
 LINK = re.compile(r'\bhref="([^"<>]*)"')
@@ -307,7 +298,6 @@ def console_pages(
         "passkey_id": passkey_id,
         "tenant_id": system.tenant.pk,
         "user_id": system.member.pk,
-        "account_id": system.account.pk,
         "submission": written.submission,
         "mail_id": sent.pk,
         "differing_submission": differing.submission,
@@ -416,7 +406,7 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     support_url = reverse("admin:workspace_support_open", args=(system.tenant.pk,))
     assert f'<form method="post" action="{support_url}"' in workspace_html
     assert 'name="reason"' in workspace_html
-    assert ('name="code"' in workspace_html) is (not uses_passkey)
+    assert 'name="code"' not in workspace_html
     assert ('data-passkey-action="support"' in workspace_html) is uses_passkey
     assert MEMBER_ADDRESS in workspace_html
 
@@ -742,19 +732,11 @@ def test_the_plant_page_links_to_its_forecast_email_records(
         latitude=41,
         longitude=30,
     )
-    other_binding = seed_binding(
-        system.admin,
-        other.pk,
-        provider_account_id=system.account.pk,
-        site_id="other",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
     other_schedule = ReminderSchedule.objects.create(
         region=other, configured_by=system.member, effective_from=NOW
     )
     other_delivery = NotificationDelivery.objects.create(
-        region_revision=other_binding.region_revision,
+        region_revision=other.revision,
         schedule=other_schedule,
         scheduled_for=NOW,
         preparation_deadline=NOW,

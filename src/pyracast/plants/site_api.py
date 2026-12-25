@@ -1,7 +1,9 @@
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import Any, cast
 
-from django.db.models import QuerySet
+from django.db.models import QuerySet, Value
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
@@ -17,13 +19,20 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
+from pyracast.background.failures import limited_read
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
-from pyracast.method_forecasts.readiness import plants_forecast_reasons, with_readiness
+from pyracast.method_forecasts.production_record import READ_LIMIT
+from pyracast.method_forecasts.readiness import (
+    ForecastReason,
+    plants_forecast_reasons,
+    with_readiness,
+)
 from pyracast.notifications.overview import reminder_summaries
 from pyracast.notifications.serializers import ReminderSummaryOutput
-from pyracast.plants.capacity import local_day
+from pyracast.plants.capacity import local_day, with_latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import PlantEditBlock
+from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.registration import Coordinates, register_plant
 from pyracast.plants.registration_rules import BuiltRegistration, build_registration
 from pyracast.plants.serializers import (
@@ -36,6 +45,8 @@ from pyracast.plants.serializers import (
 from pyracast.plants.sites import Site, SiteAttention, site_queryset, sites
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import canonical_coordinate, check_new_location, validate_location
+
+logger = logging.getLogger(__name__)
 
 
 def propose_registration_eic(
@@ -125,6 +136,25 @@ class SiteOutput(serializers.Serializer[Site]):
         return None if summary is None else dict(ReminderSummaryOutput(summary).data)
 
 
+type SitesWithReasons = tuple[list[Site], dict[int, tuple[ForecastReason, ...]]]
+
+
+def _with_forecast_reasons(regions: Sequence[Region], now: datetime) -> SitesWithReasons:
+    records = sites(regions, with_readiness(Plant.objects.all(), now))
+    return records, plants_forecast_reasons([s.plant for s in records if s.plant], now=now)
+
+
+def _without_readings(regions: Sequence[Region]) -> SitesWithReasons:
+    plants = with_latest_regime(with_latest_capacity(Plant.objects.all()))
+    records = sites(
+        regions,
+        plants.select_related("region", "current_configuration", "submission").annotate(
+            readings_unavailable=Value(True)
+        ),
+    )
+    return records, {s.plant.pk: () for s in records if s.plant}
+
+
 class SitesView(GenericAPIView[Region]):
     def get_queryset(self) -> QuerySet[Region]:
         return site_queryset(self.kwargs["tenant_id"])
@@ -134,8 +164,14 @@ class SitesView(GenericAPIView[Region]):
         page = cast(list[Region], self.paginate_queryset(self.get_queryset()))
         reminders = reminder_summaries(tenant_id, [region.pk for region in page])
         now = timezone.now()
-        records = sites(page, with_readiness(Plant.objects.all(), now))
-        reasons = plants_forecast_reasons([s.plant for s in records if s.plant], now=now)
+        records, reasons = limited_read(
+            lambda: _with_forecast_reasons(page, now),
+            None,
+            limit=READ_LIMIT,
+            logger=logger,
+            event="site_readings_failed",
+            tenant_id=tenant_id,
+        ) or _without_readings(page)
         rows = serializers.ListSerializer(
             records,
             child=SiteOutput(),

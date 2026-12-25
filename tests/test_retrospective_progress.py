@@ -18,8 +18,7 @@ from pyracast.method_forecasts.retrospective_progress import (
 from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.plants.models import MountingType
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.domain import with_provider_site
-from tests.support.method_issues import capacity_of, enroll
+from tests.support.method_issues import capacity_of, enroll, pending_slot
 from tests.support.plant_operations import set_plant_mounting
 from tests.support.retrospective import DAY, ENROLLED, NOW, SLOT, TIMES, retrospective_plant
 from tests.support.trash_operations import sibling_plant
@@ -37,7 +36,7 @@ MINUTE = timedelta(minutes=1)
         ("leased_in_window", "calculating", (DAY, "08:40")),
         ("unapproved", "waiting_approval", None),
         ("in_window", "paused", None),
-        ("collection_due", "paused", None),
+        ("live_slot_due", "paused", None),
         ("other_lease", "queued", None),
         ("other_due", "queued", None),
         ("retry_later", "waiting_retry", None),
@@ -53,8 +52,6 @@ def test_the_run_state_follows_the_dispatch_order(
     activity: tuple[date, str] | None,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    system = with_provider_site(system)
-    CollectionJob.objects.update(status="succeeded")
     request = start_retrospective(
         system.admin,
         system.region.pk,
@@ -70,13 +67,8 @@ def test_the_run_state_follows_the_dispatch_order(
     if scenario in {"in_window", "leased_in_window"}:
         sample = datetime(2026, 12, 2, 5, 50, tzinfo=UTC)
         assert live_priority(sample)
-    if scenario == "collection_due":
-        CollectionJob.objects.create(
-            binding=system.binding,
-            scheduled_for=sample,
-            available_at=sample,
-            target_date=sample.date() + DAY_STEP,
-        )
+    if scenario == "live_slot_due":
+        pending_slot(facts.plant, sample)
         assert live_priority(sample)
     if scenario == "finished":
         request.units.update(status="done", outcome="computed", finished_at=sample)
@@ -276,8 +268,6 @@ def test_time_left_during_a_pause_requires_a_known_window_without_live_work(
     minutes: int | None,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    system = with_provider_site(system)
-    CollectionJob.objects.update(status="succeeded")
     request = start_retrospective(
         system.admin,
         system.region.pk,
@@ -294,12 +284,7 @@ def test_time_left_during_a_pause_requires_a_known_window_without_live_work(
         else NOW + DAY_STEP
     )
     if case in {"live_job", "window_and_live_job"}:
-        CollectionJob.objects.create(
-            binding=system.binding,
-            scheduled_for=sample,
-            available_at=sample,
-            target_date=sample.date() + DAY_STEP,
-        )
+        pending_slot(facts.plant, sample)
     finished = list(request.units.order_by("-target_date", "-slot_at")[:12])
     for index, unit in enumerate(finished):
         unit.status = "done"

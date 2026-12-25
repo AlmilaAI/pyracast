@@ -2,7 +2,6 @@ import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from pathlib import Path
 from threading import Barrier
 
 import pytest
@@ -25,7 +24,6 @@ from pyracast.forecasts.models import (
     HistoricalReferenceImport,
     RequestAttempt,
 )
-from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.notifications.models import (
     NotificationDelivery,
     RecipientRole,
@@ -52,17 +50,18 @@ from pyracast.trash import (
     trash_region,
 )
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, ProviderSystem, plant_today
+from tests.support.domain import NOW, plant_today
 from tests.support.errors import raises_code
-from tests.support.historical_reference_import import archive, power_file, system_for_import
 from tests.support.notification_groups import group, member
 from tests.support.notifications import chosen
-from tests.support.plant_operations import (
-    make_plant,
-    make_provider_plant,
+from tests.support.plant_operations import make_plant
+from tests.support.provider_rows import (
+    ProviderSystem,
+    make_plant_with_provider_rows,
     publish_snapshot,
     snapshot_for,
     stored_calibration,
+    stored_reference_import,
 )
 from tests.support.trash_operations import (
     provider_sibling,
@@ -75,26 +74,34 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_region_purge_removes_imported_reference_archive_and_preserves_other_owners(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = system_for_import(monkeypatch)
-    record = archive(system, power_file(tmp_path))
-    assert ForecastSnapshot.objects.filter(job__reference_import=record).exists()
+    system, _ = make_plant_with_provider_rows(monkeypatch)
+    record = stored_reference_import(system.binding, system.admin)
+    archived = CollectionJob.objects.create(
+        binding=system.binding,
+        reference_import=record,
+        endpoint="historical_import",
+        scheduled_for=NOW,
+        target_date=NOW.date(),
+        available_at=NOW,
+        status="succeeded",
+    )
+    ForecastSnapshot.objects.create(
+        job=archived,
+        binding=system.binding,
+        raw_payload={},
+        normalized_intervals=[],
+        collected_at=NOW,
+        source_kind="estimated_actuals",
+    )
     protected_records = []
     for other_tenant in (False, True):
         region, binding = provider_sibling(system)
         if other_tenant:
             region.tenant = Tenant.objects.create(name="Other tenant")
             region.save(update_fields=("tenant",))
-        other_import = HistoricalReferenceImport.objects.create(
-            binding=binding,
-            content_sha256="b" * 64,
-            source_name="other-reference.json",
-            source_settings={},
-            imported_by=system.admin,
-            created_at=NOW,
-            interval_count=1,
-        )
+        other_import = stored_reference_import(binding, system.admin, content="b")
         job = CollectionJob.objects.create(
             binding=binding,
             reference_import=other_import,
@@ -114,7 +121,7 @@ def test_region_purge_removes_imported_reference_archive_and_preserves_other_own
         )
         protected_records.append((region.pk, binding.pk, other_import.pk, job.pk, snapshot.pk))
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-    assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 0}
+    assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     assert not Region.objects.filter(pk=system.region.pk).exists()
     assert not SiteBinding.objects.filter(pk=system.binding.pk).exists()
     assert not HistoricalReferenceImport.objects.filter(pk=record.pk).exists()
@@ -183,7 +190,7 @@ def linked_records(
 def test_region_trash_preserves_history_and_invalidates_pending_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     source, schedule = linked_records(system, plant)
     CollectionJob.objects.exclude(pk=source.job_id).update(
         status="running", lease_token=uuid.uuid4(), lease_expires_at=NOW + timedelta(minutes=5)
@@ -219,7 +226,7 @@ def test_region_trash_preserves_history_and_invalidates_pending_work(
 def test_restore_is_idempotent_and_restarts_future_schedules(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     _, schedule = linked_records(system, plant)
     args = (Member(system.member), system.tenant.pk, system.region.pk)
     assert restore_region(*args).deleted_at is None
@@ -233,50 +240,6 @@ def test_restore_is_idempotent_and_restarts_future_schedules(
     assert schedule.effective_from == restored_at
     assert restore_region(*args).deleted_at is None
     assert AuditEvent.objects.filter(region=region, action="region_restored").count() == 1
-
-
-def test_restore_allows_the_next_morning_collection(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, _ = make_provider_plant(monkeypatch)
-    args = (Member(system.member), system.tenant.pk, system.region.pk)
-    trash_region(*args)
-    restored_at = NOW.replace(hour=5, minute=39) + timedelta(days=1)
-    monkeypatch.setattr(timezone, "now", lambda: restored_at)
-    assert restore_region(*args).deleted_at is None
-    morning = restored_at + timedelta(minutes=1)
-    enqueue_due(morning)
-    assert CollectionJob.objects.filter(
-        binding=system.binding, endpoint="forecasts", scheduled_for=morning
-    ).exists()
-
-
-def test_restore_after_the_morning_slot_schedules_that_days_forecast_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, _ = make_provider_plant(monkeypatch)
-    args = (Member(system.member), system.tenant.pk, system.region.pk)
-    morning = NOW.replace(hour=5, minute=40) + timedelta(days=2)
-    trashed_at = morning - timedelta(minutes=1)
-    restored_at = morning + timedelta(minutes=20)
-    jobs = CollectionJob.objects.filter(binding=system.binding)
-    forecasts = jobs.filter(endpoint="forecasts")
-    approval = forecasts.get()
-    assert approval.scheduled_for < morning - timedelta(days=1)
-
-    monkeypatch.setattr(timezone, "now", lambda: trashed_at)
-    trash_region(*args)
-    monkeypatch.setattr(timezone, "now", lambda: restored_at)
-    assert restore_region(*args).deleted_at is None
-
-    scheduled_forecasts = forecasts.exclude(pk=approval.pk)
-    assert not scheduled_forecasts.exists()
-
-    enqueue_due(restored_at)
-    assert list(scheduled_forecasts.values_list("scheduled_for", flat=True)) == [morning]
-    scheduled = set(jobs.values_list("pk", flat=True))
-    enqueue_due(restored_at + timedelta(minutes=1))
-    assert set(jobs.values_list("pk", flat=True)) == scheduled
 
 
 def test_restore_deadline_is_strict_and_purge_boundary_is_inclusive(
@@ -298,7 +261,7 @@ def test_restore_deadline_is_strict_and_purge_boundary_is_inclusive(
 def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     source, _ = linked_records(system, plant)
     region, binding = provider_sibling(system)
     other_plant = create_plant(
@@ -356,7 +319,7 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
 def test_purge_removes_a_calibration_that_compared_an_activation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     linked_records(system, plant)
     previous = CalibrationRun.objects.get(plant=plant)
     CalibrationRun.objects.create(
@@ -460,7 +423,7 @@ def json_columns() -> set[str]:
 
 
 def test_purge_selects_no_json_column(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     linked_records(system, plant)
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     with CaptureQueriesContext(connection) as queries:
@@ -478,7 +441,7 @@ def test_purge_selects_no_json_column(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_purge_deletes_archive_rows_in_bounded_statements(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_provider_plant(monkeypatch)
+    system, _ = make_plant_with_provider_rows(monkeypatch)
     for offset in range(3):
         snapshot_for(system, NOW.date() - timedelta(days=offset + 1))
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -498,7 +461,7 @@ def test_purge_deletes_archive_rows_in_bounded_statements(
 def test_restore_and_purge_at_the_deadline_never_both_succeed(
     monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     source, _ = linked_records(system, plant)
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     deadline = NOW + RETENTION

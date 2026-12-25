@@ -104,7 +104,9 @@ def test_every_change_request_action_answers_with_the_summary_the_client_reads(
 
     answers = [submitted, approved, seen, withdrawn, rejected]
     assert [answer.status_code for answer in answers] == [201, 200, 200, 200, 200]
-    assert [set(answer.json()) for answer in answers] == [SUMMARY - {"forecast_update"}] * 5
+    assert [set(answer.json()) for answer in answers] == [
+        SUMMARY - {"forecast_update", "change_follow_up"}
+    ] * 5
     assert [answer.json()["status"] for answer in answers] == [
         "pending",
         "approved",

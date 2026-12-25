@@ -8,18 +8,14 @@ import pytest
 from pyracast import update_clock
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member, MethodInput, MethodOutput
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRun, MorningOpportunity, WeatherService
 from pyracast.method_forecasts import issue, morning_opportunities, runtime
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.preparation import compose
-from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.orchestration.kinds import COLLECTION
 from pyracast.plants.models import MethodIssue
 from tests.support import morning as morning_support
-from tests.support.domain import with_provider_site
 from tests.support.late_morning import (
     FINAL,
     LAST_LABEL_DEADLINE,
@@ -237,22 +233,6 @@ def test_a_store_that_locks_after_lease_expiry_leaves_the_job_for_reclaim(
     assert not morning.checks().exists()
     job = morning.job()
     assert (job.status, job.lease_expires_at) == ("running", expiry)
-
-
-@pytest.mark.parametrize("hold", [True, False])
-def test_the_first_cycle_holds_provider_publication_only_until_catch_up(
-    morning: Morning, hold: bool
-) -> None:
-    system = with_provider_site(morning.system)
-    if not hold:
-        pending_slot(morning.plant, REFERENCE)
-    at = WINDOW[2] if hold else CATCH_UP[0]
-    published = morning.cycle(at + TICK, deliver=False)
-    provider = CollectionJob.objects.get(
-        binding=system.binding, endpoint="forecasts", scheduled_for=REFERENCE
-    )
-    assert morning.job().status == "pending"
-    assert (provider.pk not in published[COLLECTION.queue]) is hold
 
 
 def test_plants_at_one_point_share_a_partial_run_within_each_check(morning: Morning) -> None:
@@ -605,35 +585,6 @@ def test_a_day_with_short_history_can_issue_at_a_later_window_check(morning: Mor
         REFERENCE,
         WINDOW[2] + TICK,
     )
-
-
-@pytest.mark.usefixtures("paid_road_only")
-def test_stale_and_pending_jobs_do_not_clear_the_weather_key_alarm(morning: Morning) -> None:
-    morning_version(morning)
-    morning.hold_previous()
-    morning.transport(
-        lambda request: verified_absence(request) if is_gate(request, ICON) else weather(request)
-    )
-    for at in WINDOW:
-        morning.cycle(at + TICK)
-    morning.transport(lambda _: httpx.Response(403))
-    morning.cycle(CATCH_UP[0] + TICK)
-
-    def assert_alarm() -> None:
-        report = delivery_health(morning.now, 5 * MINUTE)
-        assert report.counts["weather_key_refused"] == 1
-        assert "weather_key_refused" in report.alarms
-
-    assert_alarm()
-    pending_slot(morning.plant, WINDOW[2])
-    morning.cycle(CATCH_UP[0] + 2 * TICK)
-    assert MethodSlotJob.objects.get(plant=morning.plant, slot_at=WINDOW[2]).status == "stale"
-    assert_alarm()
-    morning.cycle(REFERENCE + DAY + TICK, deliver=False)
-    assert (
-        MethodSlotJob.objects.get(plant=morning.plant, slot_at=REFERENCE + DAY).status == "pending"
-    )
-    assert_alarm()
 
 
 def test_a_clock_step_back_does_not_finish_a_check_before_it_started(morning: Morning) -> None:

@@ -84,8 +84,6 @@ async function withCalculationPage(
     answer: ProgressAnswer,
     run: (requests: string[], visits: string[]) => Promise<void>,
     query = selection,
-    confirmation: "always" | "after" | "before" = "always",
-    factor: "authenticator" | "passkey" = "authenticator",
 ) {
     const script = await readFile(
         path.resolve(
@@ -147,17 +145,10 @@ async function withCalculationPage(
             const current =
                 requests.length && answer === "finished" ? "finished" : state;
             const fragmentQuery = query ? progressQuery : "?request=17";
-            const showConfirmation =
-                confirmation === "always" ||
-                confirmation === (current === "finished" ? "after" : "before");
             response.end(`<!doctype html><html lang="en"><title>Generation estimates for past days</title>
                 <form class="language-switcher" action="/admin/language/" method="post" aria-label="Language">
                   <input type="hidden" name="next" data-console-language-next value="${pageAddress}">
                 </form>
-                <div class="notices" data-console-notices>
-                    ${showConfirmation ? `<p class="notice notice--warning" role="status">Changes need a recent confirmation with your ${factor}. <a href="/admin/confirm/?next=old" data-console-confirm>Confirm with your ${factor}</a></p>` : ""}
-                    ${factor === "authenticator" ? '<p class="notice" role="status" data-console-bridge>Protect the console with a passkey. <a href="/admin/passkeys/new/">Add a passkey</a></p>' : ""}
-                </div>
                 <p class="visually-hidden" role="status" data-retrospective-announcement data-recovered="Progress is updating again."></p>
                 <main data-retrospective-content>
                 ${fragment(current, "Calculated 1", fragmentQuery)}
@@ -250,9 +241,7 @@ test("a bare address pins the open calculation through completion", async ({
     );
 });
 
-test("pinning an open request updates both return addresses", async ({
-    page,
-}) => {
+test("pinning an open request updates the return address", async ({ page }) => {
     await withCalculationPage(
         page,
         "open",
@@ -262,16 +251,6 @@ test("pinning an open request updates both return addresses", async ({
             await expect(
                 page.locator("[data-console-language-next]"),
             ).toHaveValue(pinned);
-            const confirmation = page.getByRole("link", {
-                name: "Confirm with your authenticator",
-            });
-            await expect(confirmation).toHaveJSProperty(
-                "href",
-                new URL(
-                    `/admin/confirm/?next=${encodeURIComponent(pinned)}`,
-                    page.url(),
-                ).href,
-            );
         },
         "",
     );
@@ -371,17 +350,6 @@ test("choosing dates updates the address and the whole period link", async ({
         expect(link.searchParams.get("first_day")).toBe("2026-04-04");
         expect(link.searchParams.get("last_day")).toBe("2026-11-30");
         expect(link.searchParams.has("times")).toBe(false);
-        const confirmation = page.getByRole("link", {
-            name: "Confirm with your authenticator",
-        });
-        const confirmUrl = new URL(
-            await confirmation.evaluate(
-                (anchor: HTMLAnchorElement) => anchor.href,
-            ),
-        );
-        expect(confirmUrl.searchParams.get("next")).toBe(
-            endpoint + new URL(page.url()).search,
-        );
     });
 });
 
@@ -483,85 +451,6 @@ test("completion retries a failed page read with a fresh backoff", async ({
         expect(fragmentReads).toBe(2);
         expect(completionReads).toBe(2);
     });
-});
-
-for (const factor of ["authenticator", "passkey"] as const) {
-    test(`completion shows the fetched ${factor} notice with the current return address`, async ({
-        page,
-    }) => {
-        await withCalculationPage(
-            page,
-            "open",
-            "finished",
-            async () => {
-                const confirmation = page.getByRole("link", {
-                    name: `Confirm with your ${factor}`,
-                    exact: true,
-                });
-                const notice = page
-                    .getByRole("status")
-                    .filter({ has: confirmation });
-                await expect(confirmation).toHaveCount(0);
-                await page.clock.runFor(10_000);
-                await expect(
-                    page.getByRole("button", { name: "Start calculation" }),
-                ).toBeVisible();
-                await expect(notice).toBeVisible();
-                await expect(notice).toHaveText(
-                    `Changes need a recent confirmation with your ${factor}. Confirm with your ${factor}`,
-                );
-                await expect(confirmation).toBeVisible();
-                const currentAddress = new URL(
-                    endpoint + selection,
-                    page.url(),
-                );
-                const target = new URL("/admin/confirm/", currentAddress);
-                target.searchParams.set("next", endpoint + selection);
-                await expect(page).toHaveURL(currentAddress.href);
-                await expect(confirmation).toHaveJSProperty(
-                    "href",
-                    target.href,
-                );
-
-                const addPasskey = page.getByRole("link", {
-                    name: "Add a passkey",
-                });
-                if (factor === "authenticator") {
-                    await confirmation.focus();
-                    await page.keyboard.press("Tab");
-                    await expect(addPasskey).toBeFocused();
-                } else {
-                    await expect(addPasskey).toHaveCount(0);
-                }
-            },
-            selection,
-            "after",
-            factor,
-        );
-    });
-}
-
-test("completion removes a superseded notice and keeps focus in the results", async ({
-    page,
-}) => {
-    await withCalculationPage(
-        page,
-        "open",
-        "finished",
-        async () => {
-            const confirmation = page.getByRole("link", {
-                name: "Confirm with your authenticator",
-            });
-            await confirmation.focus();
-            await page.clock.runFor(10_000);
-            await expect(confirmation).toHaveCount(0);
-            await expect(
-                page.getByRole("heading", { name: "Finished" }),
-            ).toBeFocused();
-        },
-        selection,
-        "before",
-    );
 });
 
 for (const width of [390, 1280]) {

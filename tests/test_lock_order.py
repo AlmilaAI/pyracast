@@ -41,7 +41,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.workspaces import open_workspace
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, ProviderSystem, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.lock_order import (
     PERSON,
     WORKSPACE,
@@ -63,6 +63,7 @@ from tests.support.notifications import (
     schedule_addresses,
 )
 from tests.support.plant_operations import make_plant
+from tests.support.provider_rows import ProviderSystem, with_provider_rows
 from tests.support.support_visits import editing_on, operator_in_visit
 from tests.support.weather_loads import WeatherScenario
 from tests.support.weather_loads import weather as weather
@@ -283,7 +284,7 @@ def test_workspace_lock_order(
     operation: Callable[[pytest.MonkeyPatch, ProviderSystem, Plant], Callable[[], object]],
 ) -> None:
     system, plant, _linked = connected(monkeypatch)
-    run = operation(monkeypatch, with_provider_site(system), plant)
+    run = operation(monkeypatch, with_provider_rows(system), plant)
 
     with lock_order() as order:
         run()

@@ -21,12 +21,13 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from tests.support.domain import NOW, System, plant_today, with_provider_site
+from tests.support.domain import NOW, System, plant_today
 from tests.support.method_email import MORNING, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import enroll
 from tests.support.notification_report_data import report_delivery
 from tests.support.notifications import SLOT, configured, prepare_without_wait
+from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -35,7 +36,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def method_email(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
-    system, plant, delivery = report_delivery(monkeypatch, with_snapshot=False)
+    system, plant, delivery = report_delivery(monkeypatch)
     return system, plant, delivery, enroll(system, plant, monkeypatch, at=NOW)
 
 
@@ -235,7 +236,7 @@ def test_provider_job_status_does_not_delay_the_email(
     finished_morning(plant)
     send = selected.scheduled_for
     CollectionJob.objects.create(
-        binding=with_provider_site(system).binding,
+        binding=with_provider_rows(system).binding,
         scheduled_for=send,
         available_at=send,
         target_date=TOMORROW,

@@ -1,6 +1,5 @@
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import User
 
@@ -16,9 +15,6 @@ from pyracast.event_details import (
     shaped,
 )
 from pyracast.regions.models import AuditAction, AuditEvent, Region
-
-if TYPE_CHECKING:
-    from pyracast.connections.models import ProviderAccount
 
 
 def _identifier(value: object) -> bool:
@@ -80,10 +76,7 @@ AUDIT_DETAILS: Mapping[str, DetailShape] = {
         "error_code": TEXT,
         "status_code": OPTIONAL_INTEGER,
     },
-    AuditAction.REGION_APPROVED: {
-        "binding_id": OPTIONAL_INTEGER,
-        "market_code": OPTIONAL_MARKET_CODE_EVIDENCE,
-    },
+    AuditAction.REGION_APPROVED: {"market_code": OPTIONAL_MARKET_CODE_EVIDENCE},
     AuditAction.REGION_REJECTED: REVIEW_REASON,
     AuditAction.REGION_SUSPENDED: REVIEW_REASON,
     AuditAction.REGION_RESUBMITTED: {},
@@ -114,7 +107,6 @@ def record_audit(
     actor: User,
     revision: int,
     region: Region | None = None,
-    provider_account: ProviderAccount | None = None,
     details: Mapping[str, object] | None = None,
 ) -> AuditEvent:
     shapes = AUDIT_DETAILS
@@ -133,7 +125,6 @@ def record_audit(
     return AuditEvent.objects.create(
         actor=actor,
         region=region,
-        provider_account=provider_account,
         action=action,
         revision=revision,
         details=shaped("audit", action, details or {}, shapes),

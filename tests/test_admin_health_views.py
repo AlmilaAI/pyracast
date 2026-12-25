@@ -33,17 +33,16 @@ from pyracast.platform_admin.read_models import (
     recent_work_context,
 )
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.delivery_health import (
     NOW,
     answering_broker,
-    recent_forecast,
-    weather_issue,
 )
-from tests.support.domain import make_system, with_provider_site
+from tests.support.domain import make_system
 from tests.support.job_states import fail_meter_requirements
 from tests.support.metering import connected
-from tests.support.method_issues import enroll, neutral_plant
+from tests.support.method_issues import neutral_plant
+from tests.support.notifications import store
 from tests.support.official_schedule import stored_snapshot, verified_schedule
 from tests.support.official_schedule_jobs import JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
@@ -137,7 +136,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     email_view = client.get("/admin/operations/?issue=partial_forecasts")
     assert [row["id"] for row in email_view.context["deliveries"]] == [delivery.pk]
     assert "Partial forecast" in email_view.content.decode()
-    assert email_view.context["show_collections"] is False
+    assert email_view.context["show_metering"] is False
     assert client.get("/admin/operations/?issue=unknown").context["health_filter"] is None
     assert operations_context("dispatch")["health_filter"] is None
 
@@ -146,70 +145,26 @@ def test_health_filter_lists_only_affected_plants_and_preserves_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system, _, _ = connected(monkeypatch)
-    system = with_provider_site(system)
-    recent_forecast(system)
-    system.account.authentication_failed_revision = system.account.credential_revision
-    system.account.save(update_fields=["authentication_failed_revision"])
+    system = make_system(approved=True)
+    schedule = ReminderSchedule.objects.create(
+        region=system.region, enabled=True, effective_from=NOW
+    )
+    store(schedule, ["invalid"])
     client, _ = verified_admin()
-    page = client.get("/admin/plants/?issue=blocked_provider_credentials")
+    page = client.get("/admin/plants/?issue=invalid_reminder_recipients")
     assert [plant.id for plant in page.context["plants"]] == [system.region.pk]
-    assert page.context["health_filter"].key == "blocked_provider_credentials"
-    assert 'name="issue" value="blocked_provider_credentials"' in page.content.decode()
-    assert "issue=blocked_provider_credentials" in page.context["pagination_query"]
+    assert page.context["health_filter"].key == "invalid_reminder_recipients"
+    assert 'name="issue" value="invalid_reminder_recipients"' in page.content.decode()
+    assert "issue=invalid_reminder_recipients" in page.context["pagination_query"]
     assert (
-        plant_list_context("no matching plant", "", "1", "blocked_provider_credentials")["plants"]
+        plant_list_context("no matching plant", "", "1", "invalid_reminder_recipients")["plants"]
         == []
     )
     assert plant_list_context("", "", "1", "unknown")["health_filter"] is None
     record_dispatch_phase("notifications", NOW, "OperationalError")
     view = operations_context("dispatch")
     assert view["show_dispatch"] is True
-    assert view["show_collections"] is False
-
-
-@pytest.mark.parametrize(
-    ("language", "label", "help_text", "reason"),
-    [
-        (
-            "en",
-            "Weather data key refused",
-            "The free access did not help either, so forecasts use the weather data already "
-            "stored. Check the payment or the key; access opens by itself once the service "
-            "accepts the same key. Confirm a changed key in Settings.",
-            "The weather data key was refused at the latest update.",
-        ),
-        (
-            "tr",
-            "Hava verisi anahtar\u0131 reddedildi",
-            "Ücretsiz erişim de yan\u0131t vermedi; tahminler kay\u0131tl\u0131 hava verisiyle "
-            "sürüyor. "
-            "Ödemeyi veya anahtar\u0131 kontrol edin; servis ayn\u0131 anahtar\u0131 kabul edince "
-            "erişim kendiliğinden aç\u0131l\u0131r. Değişen anahtar\u0131 "
-            "Ayarlar sayfas\u0131nda onaylay\u0131n.",
-            "Hava verisi anahtar\u0131 son güncellemede reddedildi.",
-        ),
-    ],
-)
-def test_weather_key_alarm_links_to_the_affected_plant(
-    monkeypatch: pytest.MonkeyPatch, language: str, label: str, help_text: str, reason: str
-) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
-    weather_issue(plant, facts, NOW, refused=True)
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    client, _ = verified_admin()
-    url = "/admin/plants/?issue=weather_key_refused"
-
-    overview = client.get("/admin/", headers={"Accept-Language": language})
-    assert overview.context["health"].counts["weather_key_refused"] == 1
-    page = overview.content.decode()
-    assert label in page
-    assert help_text in page
-    assert url in page
-    filtered = client.get(url, headers={"Accept-Language": language})
-    assert [row.id for row in filtered.context["plants"]] == [system.region.pk]
-    assert reason in filtered.content.decode()
+    assert view["show_metering"] is False
 
 
 PLANT_ALARMS = [item.key for item in CHECKS if item.alarm and item.scope in PLANT_SCOPES]
@@ -481,10 +436,7 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     issue = "/admin/settings/?issue=weather_history_stopped#weather-history"
     overview = weather.client.get("/admin/")
     assert "Weather access refused or collection stopped" in overview.content.decode()
-    assert (
-        "While the paid access is refused, weather comes from the free access and forecasts go on."
-        in overview.content.decode()
-    )
+    assert "Settings shows which source brought the last weather" in overview.content.decode()
     assert issue in overview.content.decode()
     assert "Plant schedule (KGÜP)" in overview.content.decode()
     assert "Confirm basis" in overview.content.decode()
@@ -973,7 +925,6 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     )
     from pyracast.metering.official_schedule_runtime import run_official_schedule_job
     from pyracast.metering.official_schedules import revoke_official_schedule
-    from tests.support.domain import NOW as AT
     from tests.support.official_schedule_jobs import TODAY as DAY_OF_PLAN
 
     system, plant = make_plant(monkeypatch)
@@ -981,10 +932,10 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
     mapping = manual_mapping(system, plant)
     job = OfficialScheduleJob.objects.create(
-        mapping=mapping, target_date=DAY_OF_PLAN, available_at=AT
+        mapping=mapping, target_date=DAY_OF_PLAN, available_at=NOW
     )
     provider.error = EpiasError("invalid_epias_schema", received=True)
-    assert not run_official_schedule_job(job.pk, now=AT)
+    assert not run_official_schedule_job(job.pk, now=NOW)
     incident = OfficialIncident.objects.get()
     unit = OfficialResource.objects.get()
     stop = reverse("admin:workspace_stop_official_unit", args=(unit.pk,))
@@ -1002,7 +953,7 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     assert revoke_official_schedule(mapping.pk, actor=system.admin)
     member = Client()
     member.force_login(system.member)
-    stale, _ = verified_admin(confirmed=False)
+    stale, _ = expired_admin()
     for unauthorized in (member, stale):
         assert unauthorized.post(stop, data).status_code in (302, 403)
         assert OfficialResource.objects.get().state == "active"
@@ -1053,7 +1004,7 @@ def test_a_support_visit_refuses_stop_reopen_and_check_of_an_official_unit(
     )
     from pyracast.metering.official_schedule_runtime import run_official_schedule_job
     from pyracast.metering.official_schedules import revoke_official_schedule
-    from tests.support.domain import NOW as AT
+    from tests.support.domain import NOW
     from tests.support.official_schedule_jobs import TODAY as DAY_OF_PLAN
     from tests.support.support_visits import operator_in_visit
 
@@ -1062,10 +1013,10 @@ def test_a_support_visit_refuses_stop_reopen_and_check_of_an_official_unit(
     monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
     mapping = manual_mapping(system, plant)
     job = OfficialScheduleJob.objects.create(
-        mapping=mapping, target_date=DAY_OF_PLAN, available_at=AT
+        mapping=mapping, target_date=DAY_OF_PLAN, available_at=NOW
     )
     provider.error = EpiasError("invalid_epias_schema", received=True)
-    assert not run_official_schedule_job(job.pk, now=AT)
+    assert not run_official_schedule_job(job.pk, now=NOW)
     incident = OfficialIncident.objects.get()
     assert revoke_official_schedule(mapping.pk, actor=system.admin)
     active = OfficialResource.objects.get()
@@ -1222,7 +1173,6 @@ def test_market_response_changed_alarm_renders_updated_help_and_links_affected_p
     from pyracast.epias import EpiasDay, EpiasPlant
     from pyracast.metering.models import MeterEdition
     from pyracast.metering.periods import withdraw_meter_edition
-    from tests.support.domain import NOW as COLLECTED
     from tests.support.metering import day_data, run_admitted_epias_job
 
     system, plant, link = connected(monkeypatch)
@@ -1232,9 +1182,9 @@ def test_market_response_changed_alarm_renders_updated_help_and_links_affected_p
         data = day_data(identity, day)
         return replace(data, readings=(replace(data.readings[0], total=Decimal("1001")),))
 
-    assert run_admitted_epias_job(first.pk, fetch=day_data, now=COLLECTED)
-    assert not run_admitted_epias_job(second.pk, fetch=refused, now=COLLECTED)
-    now = COLLECTED + timedelta(minutes=1)
+    assert run_admitted_epias_job(first.pk, fetch=day_data, now=NOW)
+    assert not run_admitted_epias_job(second.pk, fetch=refused, now=NOW)
+    now = NOW + timedelta(minutes=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
     client, _ = verified_admin()
     headers = {"Accept-Language": language}

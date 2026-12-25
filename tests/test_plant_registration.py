@@ -274,7 +274,6 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
     approve_region(
         morning.system.admin,
         region.pk,
-        None,
         REFERENCE - HOUR,
         verified_market_code=False,
     )
@@ -708,7 +707,7 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
         checked_by=operator,
         checked_at=NOW,
     )
-    approve_region(operator, om_body["id"], None, NOW, verified_market_code=False)
+    approve_region(operator, om_body["id"], NOW, verified_market_code=False)
     report = delivery_health(NOW)
     assert report.counts["plants_not_forecast_yet"] >= 1
     listing = admin_client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"})
@@ -1011,3 +1010,93 @@ def test_seller_other_over_200_characters_is_refused_without_writing() -> None:
     )
     assert ok_created.status_code == 201
     assert ok_created.json()["plant"]["regime"]["rows"][0]["seller_other"] == "x" * 200
+
+
+@pytest.mark.parametrize(
+    ("answers", "limit_mw", "agreement_mw", "waits_for"),
+    [
+        (
+            {"permitted_power_mw": 5.0},
+            5.0,
+            None,
+            [],
+        ),
+        (
+            {
+                "licence_choice": "unlicensed_own_site",
+                "seller": None,
+                "permitted_power_mw": 8.0,
+                "surplus_to_grid": "yes",
+            },
+            8.0,
+            8.0,
+            [],
+        ),
+        (
+            {
+                "licence_choice": "unlicensed_own_site",
+                "seller": None,
+                "permitted_power_mw": 5.0,
+                "surplus_to_grid": "yes",
+            },
+            5.0,
+            5.0,
+            ["export_limit_below_inverter_capacity"],
+        ),
+        (
+            {
+                "licence_choice": "unlicensed_own_site",
+                "seller": None,
+                "permitted_power_mw": None,
+                "surplus_to_grid": "not_sure",
+            },
+            None,
+            None,
+            [],
+        ),
+    ],
+)
+def test_registration_records_the_inverter_power_the_plant_gives(
+    monkeypatch: pytest.MonkeyPatch,
+    answers: dict[str, Any],
+    limit_mw: float | None,
+    agreement_mw: float | None,
+    waits_for: list[str],
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    tenant, _, client, _, _ = _tenant_clients("inverter")
+    payload = json.dumps(
+        _registration_payload(dc_capacity_mw=9.0, inverter_capacity_mw=6.0, **answers)
+    )
+
+    preview = client.post(
+        f"/api/tenants/{tenant.pk}/sites/preview/", payload, content_type="application/json"
+    ).json()
+    assert preview["inverter_capacity_mw"] == 6.0
+    assert preview["inverter_capacity_source"] == "declared"
+    assert "inverter_capacity" not in preview["not_known"]
+    assert layout_codes(preview) == waits_for
+
+    created = client.post(
+        f"/api/tenants/{tenant.pk}/sites/", payload, content_type="application/json"
+    )
+    assert created.status_code == 201, created.content
+    plant = Plant.objects.get(region_id=created.json()["id"])
+    row = capacity_rows(current_capacity(plant.pk))[0]
+    assert row.inverter_capacity_mw == 6.0
+    assert "inverter_capacity_mw" not in row.provenance
+    assert row.export_limit_mw == limit_mw
+    regime = plant_regime(plant)
+    assert regime is not None
+    assert regime[1][0].connection_power_mw == agreement_mw
+
+
+def test_registration_refuses_an_inverter_power_of_zero() -> None:
+    tenant, _, client, _, _ = _tenant_clients("inverter-zero")
+    refused = client.post(
+        f"/api/tenants/{tenant.pk}/sites/preview/",
+        json.dumps(_registration_payload(inverter_capacity_mw=0)),
+        content_type="application/json",
+    )
+    assert refused.status_code == 400
+    assert "inverter_capacity_mw" in refused.json()["fields"]

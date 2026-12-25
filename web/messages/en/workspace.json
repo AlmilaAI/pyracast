@@ -147,7 +147,8 @@
         "otherMountForecastNotice": "No forecast for this mounting yet. Pyracast will read your description.",
         "zeroExportLimitForecastNotice": "No forecast yet when no surplus goes to the grid.",
         "reviewFooter": "The first forecast needs at least 7 days of market meter readings; past days count too.",
-        "changeAgreementPower": "Change the agreement power",
+        "inverterCapacityHint": "The forecast never exceeds it and falls with it in an outage. The AC total of all inverters, on the single-line diagram.",
+        "inverterBelowPermitted": "Below the power in the {kind, select, licensed {licence} other {connection agreement}}: is this the total of all inverters?",
         "changeSurplusAnswer": "Change the surplus answer"
     },
     "PendingPlant": {
@@ -225,6 +226,7 @@
         "eicCharacters": "Use only letters A-Z, digits or hyphens.",
         "eicMistyped": "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: {contact}",
         "eicOutsideMarket": "This code does not start with 40W. Compare it with the code in your plant's market registration.",
+        "notReadable": "Cannot be read right now",
         "notSet": "Not set",
         "invalidInverterCapacity": "Enter an inverter capacity as a number.",
         "positiveExportLimit": "Enter a number above 0.",
@@ -312,6 +314,7 @@
         "resubmit": "Send for approval again",
         "resubmitted": "Sent for approval.",
         "productionAfterApproval": "Production data appears here once the plant is approved.",
+        "productionNotReadable": "Production cannot be read right now. This page refreshes itself.",
         "loadingGeneration": "Loading generation forecast…",
         "loadingSection": "Loading section…",
         "selectDateInRange": "Choose a date within {min} – {max}.",
@@ -648,6 +651,7 @@
         "rejected": "Rejected",
         "withdrawn": "Withdrawn",
         "submitted": "Sent for approval.",
+        "outageSubmitted": "Sent for approval. The forecast stays as it is until an administrator approves.",
         "submittedClosed": "This change request is already closed. Status: {status}. No second change request was created.",
         "formerMember": "Former member",
         "optionalReason": "Reason (optional)",
@@ -945,7 +949,9 @@
         "resumedQuestion": "Has production resumed?",
         "stillStopped": "Still stopped",
         "productionResumed": "Production resumed",
-        "productionResumedAt": "Day and time production resumed"
+        "productionResumedAt": "Day and time production resumed",
+        "recordedBy": "Recorded by: {name}, {day}",
+        "lastConfirmed": "Last confirmed: {day}"
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "This change updates the forecasts of {count, number} days from {first} to {last}.",
@@ -953,7 +959,12 @@
         "editDate": "Edit date",
         "forecastsUpdatingRange": "Forecasts for {first}–{last} are updating.",
         "forecastUpdatingDay": "The forecast for {day} is updating.",
-        "viewForecast": "View forecast"
+        "viewForecast": "View forecast",
+        "updateIfLarge": "If the forecast changes enough, a new email leaves by {time}.",
+        "inTodaysEmail": "Today's email ({time}) will carry the change.",
+        "tellWhoFilesThePlan": "Do not count on an email about this today; tell the person who files the plan.",
+        "tellWhoUsesTheForecast": "Do not count on an email about this today; tell whoever uses the forecast.",
+        "followTheDay": "Turn on updates all day"
     },
     "EmailRefusal": {
         "question": "Stop promotional and offer emails?",

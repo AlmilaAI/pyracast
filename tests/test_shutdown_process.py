@@ -92,7 +92,7 @@ def test_shutdown_finishes_active_work_and_closes_broker(
                         time.sleep(0.01)
                     record("finished")
 
-                stub_actors(collect_forecast=lambda _: active_job)
+                stub_actors(collect_epias=lambda _: active_job)
                 active_job.send()
 
                 class ObservedWorker(dramatiq.Worker):
@@ -107,7 +107,6 @@ def test_shutdown_finishes_active_work_and_closes_broker(
                 stub_actors()
                 command.purge_expired = lambda now: record("ready")
                 command.warn_before_purge = MagicMock()
-                command.dispatch_collections = MagicMock()
                 command.dispatch_notifications = MagicMock()
                 command.dispatch_epias = MagicMock(return_value=0)
                 command.RETENTION = ()

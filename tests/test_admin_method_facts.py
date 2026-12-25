@@ -33,7 +33,7 @@ from tests.support.admin_setup import form_fields, plant_without_declaration
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import System, make_system, provider_key
+from tests.support.domain import System, make_system
 from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -90,7 +90,7 @@ def move(system: System, *, reapprove: bool = True) -> None:
     )
     approve_location_change(system.admin, change.pk, expected_revision=system.region.revision)
     if reapprove:
-        approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+        approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     system.region.refresh_from_db()
 
 
@@ -158,7 +158,7 @@ def test_forecast_details_show_the_existing_altitude_and_save_a_located_revision
 
 
 @pytest.mark.parametrize("weather_held", [True, False])
-@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+@override_settings(PYRACAST_OPENMETEO_API_KEY="test-only-WEATHER")
 def test_the_altitude_proposal_follows_the_approved_cell(weather_held: bool) -> None:
     system, plant = approved_plant()
     facts(plant, system.admin)
@@ -308,7 +308,7 @@ def test_initial_history_starts_within_the_last_year_and_after_production(
         PlantParameters(name="Tracker", production_start=start),
         Values(80, 100, start, mounting_type="tracking"),
     )
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     operator = import_module("pyracast.method_forecasts.operator")
 
@@ -574,7 +574,7 @@ def _forecast_detail_entries(html: str) -> dict[str, str]:
         ),
     ],
 )
-@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+@override_settings(PYRACAST_OPENMETEO_API_KEY="test-only-WEATHER")
 def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
     monkeypatch: pytest.MonkeyPatch,
     language: str,
@@ -749,7 +749,7 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
     ],
     ids=["en", "tr"],
 )
-@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+@override_settings(PYRACAST_OPENMETEO_API_KEY="test-only-WEATHER")
 def test_console_distinguishes_held_weather_from_recorded_details(
     language: str, waiting: str, pending: str, altitude: str
 ) -> None:

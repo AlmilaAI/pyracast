@@ -5,7 +5,7 @@ from pathlib import Path
 
 from deploy.release_authorization import CI_WORKFLOW_PATH
 from scripts.check import write_json
-from scripts.pytest_shard import DURATIONS, valid_seconds
+from scripts.pytest_shard import DURATIONS, module_of, valid_seconds
 
 ARTIFACT = "test-durations"
 ACTIONS = "repos/{owner}/{repo}/actions"
@@ -44,7 +44,7 @@ def measured_durations(run: int) -> dict[str, float]:
     if (
         not isinstance(measured, dict)
         or not measured
-        or not all(name.endswith(".py") for name in measured)
+        or not all(module_of(name).endswith(".py") for name in measured)
         or not all(valid_seconds(seconds) for seconds in measured.values())
     ):
         raise SystemExit(f"CI run {run} holds no readable test durations.")
@@ -55,7 +55,7 @@ def main(root: Path) -> None:
     run = newest_full_run()
     measured = measured_durations(run)
     write_json(root / DURATIONS, measured)
-    print(f"{DURATIONS}: {len(measured)} modules measured by CI run {run}.")
+    print(f"{DURATIONS}: {len(set(map(module_of, measured)))} modules measured by CI run {run}.")
 
 
 if __name__ == "__main__":

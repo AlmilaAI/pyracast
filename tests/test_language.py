@@ -19,9 +19,9 @@ from pyracast.accounts.models import UserLanguagePreference
 from pyracast.languages import LANGUAGE_COOKIE, Language, browser_language, negotiated_language
 from pyracast.platform_admin.read_models import recent_activity_context
 from pyracast.regions.models import AuditEvent
-from tests.support.admin_setup import admin_system
 from tests.support.api import verified_admin
 from tests.support.company_registration import signup
+from tests.support.domain import make_system
 from tests.support.outbox import deliver_mail
 
 CASE_TABLE = Path(__file__).resolve().parents[1] / "web/tests/support/language-negotiation.json"
@@ -331,7 +331,7 @@ def test_account_mail_keeps_the_language_resolved_when_it_was_requested(
 
 
 def test_admin_switcher_requires_csrf_and_uses_account_preference() -> None:
-    system = admin_system()
+    system = make_system()
     client, user = verified_admin(enforce_csrf_checks=True)
     endpoint = "/admin/language/"
     assert client.get(endpoint).status_code == 405
@@ -367,7 +367,7 @@ def test_admin_switcher_requires_csrf_and_uses_account_preference() -> None:
 
 
 def test_admin_audit_activity_shows_each_action_label_translated_once() -> None:
-    system = admin_system()
+    system = make_system()
     client, user = verified_admin()
     UserLanguagePreference.objects.create(user=user, language="tr")
     expected = {

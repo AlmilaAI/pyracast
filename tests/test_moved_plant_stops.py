@@ -63,7 +63,6 @@ def move(site: StandingPlant) -> None:
     approve_region(
         site.system.admin,
         region.pk,
-        None,
         timezone.now(),
         verified_market_code=reviewed_market_code(site.plant) or False,
     )
@@ -347,14 +346,18 @@ def test_a_plant_in_the_bin_is_not_judged(fed: MarketFedPlant) -> None:
     assert fed.spans() == before
 
 
+@pytest.mark.parametrize("code_connected_since", [False, True])
 def test_zeros_that_a_person_takes_back_withdraw_their_question(
-    monkeypatch: pytest.MonkeyPatch, settings: Any
+    monkeypatch: pytest.MonkeyPatch, settings: Any, code_connected_since: bool
 ) -> None:
     site = StandingPlant(monkeypatch, settings)
     site.clock(site.at(TUESDAY, 3))
     site.measure(MONDAY, STANDING)
     site.judge()
     assert len(site.questions()) == 1
+    if code_connected_since:
+        connect(site.plant, site.system.admin)
+        site.plant.refresh_from_db()
 
     entered = site.plant.productionobservation_set.filter(starts_at__gte=site.at(MONDAY, 0))
     write(

@@ -16,6 +16,7 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.authorization import Platform
 from pyracast.method_forecasts.weather_accounts import (
+    AccountStep,
     record_weather_opening_balance,
     resolve_weather_incident,
     set_weather_unverified_exposure,
@@ -47,6 +48,14 @@ PROOFS = {
     "provider_clarification": gettext_lazy("Provider clarification and remedy confirmed"),
     "pricing_updated": gettext_lazy("Updated verified weight rules"),
     "endpoint_fixed": gettext_lazy("Request contract or endpoint fixed"),
+}
+STEPS = {
+    AccountStep.FINISH_KEY_CHANGE: gettext_lazy("Finish the change of the weather key."),
+    AccountStep.RESTORE_ACCESS: gettext_lazy(
+        "Check the payment or the key. The paid access returns by itself once the service "
+        "accepts the same key."
+    ),
+    AccountStep.RESOLVE_INCIDENT: gettext_lazy("Resolve the open incident below."),
 }
 CHOICES = {
     "quota_exceeded": ("quota_renewal", "capacity_available"),
@@ -249,4 +258,5 @@ def panel(now: datetime) -> dict[str, Any]:
             del form.fields["remedy_note"]
         resolutions.append((incident, KINDS[incident.kind], form))
     data["resolutions"] = resolutions
+    data["to_do"] = STEPS.get(data["next_step"], "")
     return data

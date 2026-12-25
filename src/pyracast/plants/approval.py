@@ -2,10 +2,8 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from enum import StrEnum
+from datetime import datetime
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -22,9 +20,7 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.accounts.models import Tenant, WorkspaceRole
-from pyracast.connections.models import BindingHealth, Provider, ProviderAccount, SiteBinding
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.forecasts.models import CollectionEndpoint, CollectionJob
 from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.capacity import details, plant_capacity, with_latest_capacity
 from pyracast.plants.models import (
@@ -61,39 +57,11 @@ DECLARATION_CHANGED = gettext_lazy(
 NOT_RESUBMITTABLE = gettext_lazy(
     "Only a plant that Pyracast did not approve can be sent for approval again."
 )
+REGIME_EVIDENCE_REQUIRED = gettext_lazy(
+    "Record the licence or connection evidence you checked, "
+    "or verify the plant's market code before approval."
+)
 REVIEW_REASON_MAX_LENGTH = 500
-
-
-class ApprovalBlocker(StrEnum):
-    NOT_VALIDATED = "not_validated"
-    LAST_VALIDATION_FAILED = "last_validation_failed"
-    KEY_REJECTED = "key_rejected"
-    ACCOUNT_UNAVAILABLE = "account_unavailable"
-    SETTINGS_UNCONFIRMED = "settings_unconfirmed"
-    REGIME_EVIDENCE_REQUIRED = "regime_evidence_required"
-
-
-BLOCKER_MESSAGES = {
-    ApprovalBlocker.NOT_VALIDATED: gettext_lazy(
-        "Validate the current setup and key revision before approval."
-    ),
-    ApprovalBlocker.LAST_VALIDATION_FAILED: gettext_lazy(
-        "The last validation failed. Validate the connection again before approval."
-    ),
-    ApprovalBlocker.KEY_REJECTED: gettext_lazy(
-        "The provider rejected this account's current key. Replace it, then validate again."
-    ),
-    ApprovalBlocker.ACCOUNT_UNAVAILABLE: gettext_lazy(
-        "The provider account is disabled or not authorized for this service."
-    ),
-    ApprovalBlocker.SETTINGS_UNCONFIRMED: gettext_lazy(
-        "Confirm the provider site settings and installation date before approval."
-    ),
-    ApprovalBlocker.REGIME_EVIDENCE_REQUIRED: gettext_lazy(
-        "Record the licence or connection evidence you checked, "
-        "or verify the plant's market code before approval."
-    ),
-}
 
 
 class ReviewDecision(models.TextChoices):
@@ -147,26 +115,6 @@ class ReviewSnapshot:
     status: str
     revision: int
     declaration: str | None = None
-
-
-@dataclass(frozen=True)
-class Approval:
-    job: CollectionJob | None
-    changed: bool
-
-
-def approval_blockers(binding: SiteBinding, account: ProviderAccount) -> list[ApprovalBlocker]:
-    checks = {
-        ApprovalBlocker.NOT_VALIDATED: binding.validated_at is None
-        or binding.validated_credential_revision != account.credential_revision,
-        ApprovalBlocker.LAST_VALIDATION_FAILED: binding.health == BindingHealth.ERROR,
-        ApprovalBlocker.KEY_REJECTED: account.authentication_failed_revision
-        == account.credential_revision,
-        ApprovalBlocker.ACCOUNT_UNAVAILABLE: not account.enabled or account.authorized_at is None,
-        ApprovalBlocker.SETTINGS_UNCONFIRMED: account.provider == Provider.SOLCAST
-        and (not binding.settings_verification_reference or binding.installation_date is None),
-    }
-    return [blocker for blocker, blocked in checks.items() if blocked]
 
 
 type Declarations = list[tuple[Plant, PlantSubmission | PlantConfiguration | None]]
@@ -265,15 +213,14 @@ def locked_plant_id(region: Region) -> int | None:
 def approve_region(
     actor: User,
     region_id: int,
-    binding_id: int | None,
     now: datetime,
     *,
     seen: ReviewSnapshot | None = None,
-    credential_revision: int | None = None,
     verified_market_code: ReviewedMarketCode | Literal[False] | None,
-    on_approved: ApprovalHook | None = None,
+    on_approved: ApprovalHook,
     on_before_approve: Callable[[Declarations], None] | None = None,
-) -> Approval:
+) -> bool:
+    """Whether the approval changed the plant; False for a plant approved at this location."""
     require_platform_admin(actor)
     market_code = None if verified_market_code is False else verified_market_code
     if market_code is not None and not isinstance(market_code, ReviewedMarketCode):
@@ -284,31 +231,8 @@ def approve_region(
         region = lock_approval_region(region_id)
         if seen is not None and seen.revision != region.revision:
             raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
-        binding = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
-        if (binding.pk if binding is not None else None) != binding_id:
-            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
-        if binding is not None:
-            account = ProviderAccount.objects.select_for_update().get(
-                pk=binding.provider_account_id
-            )
-            if (
-                credential_revision is not None
-                and account.credential_revision != credential_revision
-            ):
-                raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
-            binding.refresh_from_db()
-            blockers = approval_blockers(binding, account)
-            if blockers:
-                raise ConflictError(ErrorCode.CONFLICT, BLOCKER_MESSAGES[blockers[0]])
         if region.status == RegionStatus.APPROVED and region.approved_revision == region.revision:
-            job = (
-                CollectionJob.objects.filter(binding=binding, endpoint=CollectionEndpoint.FORECASTS)
-                .order_by("created_at", "pk")
-                .first()
-                if binding is not None
-                else None
-            )
-            return Approval(job, False)
+            return False
         if seen is not None:
             require_seen_status(region, seen.status)
         locked_plants = list(
@@ -324,51 +248,32 @@ def approve_region(
             [plant.pk for plant, _ in records],
             verified_market_code=market_code is not None,
         ):
-            raise ConflictError(
-                ErrorCode.CONFLICT, BLOCKER_MESSAGES[ApprovalBlocker.REGIME_EVIDENCE_REQUIRED]
-            )
-        if binding is None and not any(record is not None for _, record in records):
+            raise ConflictError(ErrorCode.CONFLICT, REGIME_EVIDENCE_REQUIRED)
+        if not any(record is not None for _, record in records):
             raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
-        if records and on_approved is None:
-            raise ValueError("Plant approval requires an on_approved hook.")
         if on_before_approve:
             on_before_approve(records)
-        set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
+        set_review_status(region, RegionStatus.APPROVED, now=now)
         activate_submitted_plants(actor, region)
         wake_forecast_updates(region.pk, now)
         reconcile_subscriptions(now, region_id=region.pk)
-        if on_approved is not None and records:
-            activated = tuple(
-                Plant.objects.filter(region=region)
-                .select_related("current_configuration", "region__tenant")
-                .order_by("pk")
-            )
-            on_approved(region, activated, now)
+        activated = tuple(
+            Plant.objects.filter(region=region)
+            .select_related("current_configuration", "region__tenant")
+            .order_by("pk")
+        )
+        on_approved(region, activated, now)
         event = record_audit(
             actor=actor,
             region=region,
             action=AuditAction.REGION_APPROVED,
             revision=region.revision,
-            details={
-                "binding_id": binding_id,
-                "market_code": market_code.audit_details() if market_code else None,
-            },
+            details={"market_code": market_code.audit_details() if market_code else None},
         )
         enqueue_review_mail(
             region.tenant_id, event.pk, RegionStatus.APPROVED, now, plant_id=plant_id
         )
-        if binding is None:
-            return Approval(None, True)
-        job, _ = CollectionJob.objects.get_or_create(
-            binding=binding,
-            endpoint=CollectionEndpoint.FORECASTS,
-            scheduled_for=now,
-            defaults={
-                "target_date": now.astimezone(ZoneInfo(region.timezone)).date() + timedelta(days=1),
-                "available_at": now,
-            },
-        )
-    return Approval(job, True)
+    return True
 
 
 def review_reason(reason: str) -> str:
