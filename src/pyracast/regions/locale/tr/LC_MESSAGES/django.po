@@ -2554,6 +2554,9 @@ msgstr "Önce bütün e-postalara bakın: %(count)s kaldı."
 msgid "Look in your inbox first."
 msgstr "Önce gelen kutunuza bakın."
 
+msgid "Looked at"
+msgstr "Bakıldı"
+
 msgid "Lower monthly limit kept pending review."
 msgstr "Düşük aylık sınır inceleme bekliyor."
 
@@ -3162,7 +3165,7 @@ msgid "Not known whether sent"
 msgstr "Gönderildiği belli değil"
 
 msgid "Not looked at yet"
-msgstr "Henüz bakmadınız"
+msgstr "Henüz bakılmadı"
 
 msgid "Not needed"
 msgstr "Gerekmiyor"
@@ -6510,9 +6513,6 @@ msgstr "Bu tarihe kadar tekliften dönemezsiniz."
 
 msgid "You do not have permission for this action."
 msgstr "Bu işlem için yetkiniz yok."
-
-msgid "You looked at it"
-msgstr "Baktınız"
 
 msgid "You stopped it."
 msgstr "Siz durdurdunuz."

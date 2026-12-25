@@ -14,7 +14,7 @@
       {% if row.figures %}<p class="row-meta">{{ row.figures }}</p>{% endif %}
       {% if row.address_source %}<p class="row-meta">{% blocktranslate with source=row.address_source %}The email says the address came from: {{ source }}{% endblocktranslate %}</p>{% endif %}
       {% if row.reason %}<p class="row-meta">{{ row.reason }}</p>{% endif %}
-      {% if texts_differ %}<p class="row-meta">{% if row.opened %}{% translate "You looked at it" %}{% else %}<strong>{% translate "Not looked at yet" %}</strong>{% endif %}</p>{% endif %}</div>
+      {% if texts_differ %}<p class="row-meta">{% if row.opened %}{% translate "Looked at" %}{% else %}<strong>{% translate "Not looked at yet" %}</strong>{% endif %}</p>{% endif %}</div>
       <div class="row-side form-actions">{% if texts_differ %}<a class="btn" href="{% url 'admin:workspace_email_draft' submission row.mail.pk %}">{% translate "Look" context "email" %}<span class="visually-hidden"> {{ row.who }}, {{ row.mail.firm_name }}</span></a>{% endif %}
         <form method="post" action="{% url 'admin:workspace_email_one_deletion' submission row.mail.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Leave out" %}<span class="visually-hidden"> {{ row.who }}, {{ row.mail.firm_name }}</span></button></form></div>
     </li>{% endfor %}</ul></section>{% endif %}

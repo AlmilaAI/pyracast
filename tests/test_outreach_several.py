@@ -236,6 +236,7 @@ def test_each_company_gets_the_figures_of_its_own_plant(
     open_all(console, submission)
     planned = text(press(console, submission))
     assert "Stop all" in planned
+    assert "Bakıldı" in text(console.get(url("email_look", submission), headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
     gone = console.get(url("email_draft", submission, OutreachMail.objects.earliest("pk").pk))
     assert gone["Location"] == url("emails")
     for mail in OutreachMail.objects.order_by("pk"):
