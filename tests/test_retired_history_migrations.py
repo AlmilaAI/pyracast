@@ -19,6 +19,7 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.migration import Migration
 from django.db.models.signals import pre_migrate
+from django.test.utils import CaptureQueriesContext
 from psycopg import sql
 
 from pyracast.accounts.management.commands.migrate import MIGRATION_LOCK
@@ -489,7 +490,9 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
 
     with _disposable_alias("p4") as (alias, _):
         db = connections[alias]
-        call_command("migrate", database=alias, interactive=False, verbosity=0)
+        with CaptureQueriesContext(connections["default"]) as on_default:
+            call_command("migrate", database=alias, interactive=False, verbosity=0)
+        assert [query["sql"] for query in on_default] == []
 
         catalog = read_catalog(db)
         assert differences(catalog, _recorded_catalog()) == []

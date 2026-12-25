@@ -317,7 +317,8 @@
             "production_start": "Production start date",
             "eic": "EIC code",
             "workspace": "Workspace",
-            "all_plants_mwh": "Total ({unit})"
+            "all_plants_mwh": "Total ({unit})",
+            "all_plants_provisional_mwh": "Total · provisional forecast ({unit})"
         },
         "words": {
             "mixed": "Different statuses",

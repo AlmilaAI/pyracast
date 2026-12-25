@@ -477,9 +477,10 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-for (const { record, now, first, start, end } of [
+for (const { record, name, now, first, start, end } of [
     {
         record: "a few weeks",
+        name: "Whole record",
         now: "2026-11-12",
         first: "2026-10-20",
         start: "2026-10-20",
@@ -487,6 +488,7 @@ for (const { record, now, first, start, end } of [
     },
     {
         record: "more than a year",
+        name: "Last 12 months",
         now: "2026-11-12",
         first: "2025-02-03",
         start: "2025-11-12",
@@ -494,6 +496,7 @@ for (const { record, now, first, start, end } of [
     },
     {
         record: "more than a year read on a leap day",
+        name: "Last 12 months",
         now: "2028-02-29",
         first: "2026-04-04",
         start: "2027-03-01",
@@ -501,6 +504,7 @@ for (const { record, now, first, start, end } of [
     },
     {
         record: "more than a year that crosses a leap day",
+        name: "Last 12 months",
         now: "2028-11-12",
         first: "2026-04-04",
         start: "2027-11-12",
@@ -539,28 +543,28 @@ for (const { record, now, first, start, end } of [
         const range = page.getByLabel("Date range", { exact: true });
         const chosen = range.locator("option:checked");
         const dates = `start_date=${start}&end_date=${end}`;
-        await range.selectOption({ label: "Whole record" });
+        await range.selectOption({ label: name });
         await expect.poll(() => requests).toEqual(["", dates]);
-        await expect(chosen).toHaveText("Whole record");
+        await expect(chosen).toHaveText(name);
         held.resolve();
         const download = page.getByRole("button", {
             name: "Download Excel",
             exact: true,
         });
         await expect(download).toBeVisible();
-        await expect(chosen).toHaveText("Whole record");
+        await expect(chosen).toHaveText(name);
 
         held = Promise.withResolvers<void>();
         await page.reload();
         await expect.poll(() => requests).toEqual(["", dates, dates]);
-        await expect(chosen).toHaveText("Whole record");
+        await expect(chosen).toHaveText(name);
         held.resolve();
         const file = page.waitForRequest((request) =>
             request.url().includes("/performance/export/"),
         );
         await download.click();
         expect(new URL((await file).url()).searchParams.toString()).toBe(dates);
-        await expect(chosen).toHaveText("Whole record");
+        await expect(chosen).toHaveText(name);
     });
 
 test("a whole record as long as a ready range keeps the chosen name", async ({

@@ -31,6 +31,7 @@ from pyracast.outage_engine.stops import (
     find_stops,
     silenced,
 )
+from pyracast.plants.regime import latest_regime, paid_market_price, regime_rows
 from pyracast.plants.stop_checks import request_stop_judgement, stop_evidence_changed
 
 DAY = timedelta(days=1)
@@ -270,7 +271,7 @@ def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judge
             return StopVerdict(stop.proof.value)
         if measured.shared_meter_days.intersection(row.day for row in stop.standing):
             return StopVerdict.SHARED_METER
-        return StopVerdict.PRICE if _priced_at_zero(stop) else StopVerdict.ASKED
+        return StopVerdict.PRICE if _stood_for_the_price(plant_id, stop) else StopVerdict.ASKED
 
     judged = [_Judged(stop, StopVerdict.RECORDED) for stop in explained]
     spans = [stop.span for stop in explained]
@@ -306,8 +307,20 @@ def _recorded_spans(plant_id: int, first: datetime, last: datetime, now: datetim
     return [(start, end) for start, end in records if start < end]
 
 
+def _stood_for_the_price(plant_id: int, stop: Stop) -> bool:
+    """Whether most of the proven time was worth nothing to a plant paid the market price."""
+    return _priced_at_zero(stop) and _paid_market_price(
+        plant_id, {row.day for row in stop.standing}
+    )
+
+
+def _paid_market_price(plant_id: int, days: Iterable[date]) -> bool:
+    regime = latest_regime(plant_id)
+    rows = regime_rows(regime) if regime else ()
+    return all(paid_market_price(rows, day) for day in days)
+
+
 def _priced_at_zero(stop: Stop) -> bool:
-    """Whether most of the proven time was worth nothing on the market, a reason to stand."""
     days = {reading.starts_at.astimezone(MARKET_ZONE).date() for reading in stop.proven}
     worthless = [
         (price.starts_at, price.starts_at + timedelta(hours=1))

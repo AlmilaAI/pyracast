@@ -58,10 +58,10 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   (`pyracast.forecast_method.contract.DayStages`), or is issued without them.
 
 ## By the record
-`src/pyracast/shared_correction/` holds four versions: `open-blend-v6` for tomorrow, from the seventh counted
+`src/pyracast/shared_correction/` holds five versions: `open-blend-v7` for tomorrow, from the seventh counted
 day on; for today and the day after `open-blend-v5`, or `open-blend-v5-shared` from
 `pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days on. Where one fails or withholds a day the next
-answers: v6, that of the record, `open-blend-v4`. `open-blend-v7` is computed in replays.
+answers: v7, v6, that of the record, `open-blend-v4`.
 - Turn back by taking a version out of `TOMORROW_VERSIONS` in `pyracast.method_forecasts.issue`, or setting
   `LONG_RECORD_VERSION` to an earlier one; stored days keep theirs. A release that does not hold `open-blend-v6`
   under 14 counted days as provisional would mail it. A later release's version is shown and mailed, recomputed

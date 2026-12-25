@@ -6,8 +6,6 @@ from .runs import Road, Source
 
 
 class Gap(models.TextChoices):
-    # It came to the source after the last look of the morning it was meant for.
-    LATE = "late"
     MISSING = "missing"
     UNREADABLE = "unreadable"
 

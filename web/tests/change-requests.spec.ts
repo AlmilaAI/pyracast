@@ -1548,7 +1548,7 @@ test("inbox loads bounded pages and requires an explicit rejection reason", asyn
     await page.getByRole("button", { name: "Review", exact: true }).click();
     await expect(
         page.getByText(
-            "Approving this ongoing outage changes the forecasts and the forecast email at once.",
+            "Approving this ongoing outage changes the forecasts at once.",
         ),
     ).toBeVisible();
     const detail = page.locator(".inbox-detail");
@@ -1710,7 +1710,7 @@ const partialWords = {
         details: "Review",
         notice: "Approving this outage updates the forecasts for the days it covers.",
         immediate:
-            "Approving this ongoing outage changes the forecasts and the forecast email at once.",
+            "Approving this ongoing outage changes the forecasts at once.",
         effect: "Effect",
         stations: "Stations out",
         panels: "Panel capacity still in service (MWp)",
@@ -1723,7 +1723,7 @@ const partialWords = {
         details: "İncele",
         notice: "Bu kesintiyi onaylarsanız kapsadığı günlerin tahminleri güncellenir.",
         immediate:
-            "Devam eden bu kesintiyi onaylarsanız tahminler ve tahmin e-postası hemen değişir.",
+            "Devam eden bu kesintiyi onaylarsanız tahminler hemen değişir.",
         effect: "Etki",
         stations: "Devre dışı istasyonlar",
         panels: "Devrede kalan panel gücü (MWp)",

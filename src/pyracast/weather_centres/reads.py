@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 from django.db import DatabaseError
-from django.db.models import Count, Exists, OuterRef, Q, QuerySet
+from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
 
 from pyracast.db import limited_transaction
 from pyracast.openmeteo.client import OpenMeteoError
@@ -15,7 +15,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
 from .models import CentreRun
-from .runs import Source, last_day_looked_for
+from .runs import LAST_LOOK_BEFORE_DAY, Source, last_day_looked_for
 from .values import Values, unpacked
 
 # The forecast can do without any one of them, so nothing else says that one fell silent. A source
@@ -24,28 +24,35 @@ _LIGHT = (Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT)
 _SILENT_AFTER = timedelta(days=3)
 # A forecast waits for the stored run no longer than this; the other roads come next.
 _QUERY_LIMIT = timedelta(seconds=2)
+# By the last look for the run's day.
+CAME_IN_TIME = Q(published_at__lte=F("day") - LAST_LOOK_BEFORE_DAY)
 
 
 def runs_by_day(
     source: Source, first: date, last: date, known_at: datetime
 ) -> dict[date, CentreRun]:
     """The newest run for each day that had come by then, without the days that have none and
-    without the values."""
+    without the values. The days before the last keep the run of their own morning, as the
+    corrections learnt them."""
     held = CentreRun.objects.filter(
-        source=source, day__range=(first, last), gap="", published_at__lte=known_at
+        Q(day=last) | CAME_IN_TIME,
+        source=source,
+        day__range=(first, last),
+        gap="",
+        published_at__lte=known_at,
     )
     return {run.day: run for run in held.defer("content").order_by("starts_at")}
 
 
 def newest_light_runs() -> QuerySet[CentreRun]:
-    """The last run kept of each source of light; none of a source that never brought one."""
-    kept = CentreRun.objects.filter(gap="")
+    """The last run of each source of light that came in time; none of a source without one."""
+    kept = CentreRun.objects.filter(CAME_IN_TIME, gap="")
     later = kept.filter(source=OuterRef("source"), starts_at__gt=OuterRef("starts_at"))
     return kept.filter(~Exists(later), source__in=_LIGHT)
 
 
 def silent_condition(now: datetime) -> Q:
-    """Of a source's last run: none is kept for the last three days."""
+    """Of a source's last run in time: there is none for the last three days."""
     return Q(day__lte=last_day_looked_for(now) - _SILENT_AFTER)
 
 
@@ -54,18 +61,22 @@ class SourceState:
     source: Source
     last: CentreRun | None
     days: int
+    days_late: int
     days_missing: int
 
 
 def source_states() -> list[SourceState]:
-    """The last run of each source, the days it is held for and those without any run in time."""
+    """The last run of each source, the days it is held for, those with a run that came after the
+    last look and those without any run."""
     days = {
-        source: (held, asked - held)
-        for source, held, asked in CentreRun.objects.values("source")
+        source: (held, late, asked - held)
+        for source, held, late, asked in CentreRun.objects.values("source")
         .annotate(
-            held=Count("day", distinct=True, filter=Q(gap="")), asked=Count("day", distinct=True)
+            held=Count("day", distinct=True, filter=Q(gap="")),
+            late=Count("day", distinct=True, filter=Q(gap="") & ~CAME_IN_TIME),
+            asked=Count("day", distinct=True),
         )
-        .values_list("source", "held", "asked")
+        .values_list("source", "held", "late", "asked")
     }
     last = {
         run.source: run
@@ -74,7 +85,9 @@ def source_states() -> list[SourceState]:
         .order_by("source", "-starts_at")
         .distinct("source")
     }
-    return [SourceState(source, last.get(source), *days.get(source, (0, 0))) for source in Source]
+    return [
+        SourceState(source, last.get(source), *days.get(source, (0, 0, 0))) for source in Source
+    ]
 
 
 def _values(run: CentreRun) -> Values:
@@ -111,11 +124,10 @@ def same_at_every_shared_point(one: CentreRun, other: CentreRun) -> bool:
 
 def values_at_point(run: CentreRun, latitude: float, longitude: float) -> Values | None:
     """Of a run that is kept by weather point; none for one that came after the reading."""
-    try:
-        place = run.layout["points"].index([latitude, longitude])
-    except ValueError:
+    points, place = run.layout["points"], [latitude, longitude]
+    if place not in points:
         return None
-    values: Values = _values(run)[place]
+    values: Values = _values(run)[points.index(place)]
     return values
 
 
