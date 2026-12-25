@@ -69,6 +69,8 @@ class OfferDocument:
     reads_plan: bool
     # Only then does silence end an email that the firm receives.
     mails_the_firm: bool
+    # The number of the offer whose place this one takes.
+    replaces: str = ""
 
     @property
     def calendar_year(self) -> bool:
