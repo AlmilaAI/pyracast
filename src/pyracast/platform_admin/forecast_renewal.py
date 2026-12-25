@@ -1,7 +1,7 @@
 """What is left of earlier forecast methods, and its renewal for all plants or for one."""
 
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import groupby
@@ -81,7 +81,9 @@ class Run:
     is_open: bool
     total: int
     done: int
-    calculated: frozenset[date]
+    calculated: int
+    # Calculated days that are left again: an earlier method did the work.
+    outdated: int
     refused: Mapping[date, str]
 
 
@@ -122,14 +124,13 @@ class PlantDays:
         }
 
     @property
-    def renewed(self) -> frozenset[date]:
-        return frozenset() if self.run is None else self.run.calculated - self.left
+    def renewed(self) -> int:
+        return 0 if self.run is None else self.run.calculated - self.run.outdated
 
     @property
     def kept(self) -> dict[date, str]:
         """Days that a fault or invalid records left as they were at the newest calculation."""
-        # A day it calculated and that is left again shows that an earlier method did the work.
-        if self.run is None or self.run.calculated & self.left:
+        if self.run is None or self.run.outdated:
             return {}
         tried = self.left - self.out_of_reach.keys()
         return {
@@ -163,21 +164,26 @@ def _first_calculable_day(selection: Selection) -> date:
     )
 
 
-def _latest_runs(plant_ids: Collection[int]) -> tuple[dict[int, Run], set[int]]:
+def _latest_runs(left: Mapping[int, frozenset[date]]) -> tuple[dict[int, Run], set[int]]:
     """The newest run of each plant, and the plants where another calculation is open."""
     newest = list(
         RetrospectiveRequest.objects.filter(
-            plant__in=plant_ids, origin=RequestOrigin.MANUAL, withdrawal__isnull=True
+            plant__in=left, origin=RequestOrigin.MANUAL, withdrawal__isnull=True
         )
         .order_by("plant_id", "-created_at", "-pk")
         .distinct("plant_id")
         .values_list("pk", flat=True)
     )
-    calculated: defaultdict[int, set[date]] = defaultdict(set)
-    for plant, day in RetrospectiveUnit.objects.filter(
-        request__in=newest, outcome__in=(UnitOutcome.COMPUTED, UnitOutcome.REPLACED)
-    ).values_list("request__plant_id", "target_date"):
-        calculated[plant].add(day)
+    calculated = (UnitOutcome.COMPUTED, UnitOutcome.REPLACED)
+    outdated = Counter(
+        plant
+        for plant, day in RetrospectiveUnit.objects.filter(
+            request__in=newest,
+            outcome__in=calculated,
+            target_date__in=frozenset[date]().union(*left.values()),
+        ).values_list("request__plant_id", "target_date")
+        if day in left[plant]
+    )
     refused: defaultdict[int, dict[date, str]] = defaultdict(dict)
     for plant, day, reason in (
         RetrospectiveUnit.objects.filter(request__in=newest, outcome=UnitOutcome.NOT_COMPUTED)
@@ -191,18 +197,20 @@ def _latest_runs(plant_ids: Collection[int]) -> tuple[dict[int, Run], set[int]]:
             status == RequestStatus.OPEN,
             total,
             done,
-            frozenset(calculated[plant]),
+            days,
+            outdated[plant],
             refused[plant],
         )
-        for plant, status, total, done in RetrospectiveRequest.objects.filter(pk__in=newest)
+        for plant, status, total, done, days in RetrospectiveRequest.objects.filter(pk__in=newest)
         .annotate(
             total=Count("units", filter=work),
             done=Count("units", filter=work & Q(units__status=UnitStatus.DONE)),
+            calculated=Count("units", filter=Q(units__outcome__in=calculated)),
         )
-        .values_list("plant_id", "status", "total", "done")
+        .values_list("plant_id", "status", "total", "done", "calculated")
     }
     busy = set(
-        RetrospectiveRequest.objects.filter(plant__in=plant_ids, status=RequestStatus.OPEN)
+        RetrospectiveRequest.objects.filter(plant__in=left, status=RequestStatus.OPEN)
         .exclude(pk__in=newest)
         .values_list("plant_id", flat=True)
     )
@@ -265,7 +273,7 @@ def all_plants(now: datetime) -> list[PlantDays]:
     )
     ids = [plant.pk for plant in plants]
     left = other_version_days(ids)
-    runs, busy = _latest_runs(ids)
+    runs, busy = _latest_runs(left)
     empty = _empty_days(runs, left)
     weather = _weather()
     rows = []
@@ -315,10 +323,11 @@ def _missing_days(selection: Selection | None) -> frozenset[date]:
 
 
 def one_plant(plant: Plant, selection: Selection | None) -> PlantDays:
-    runs, busy = _latest_runs([plant.pk])
+    left = other_version_days([plant.pk])
+    runs, busy = _latest_runs(left)
     return PlantDays(
         plant,
-        other_version_days([plant.pk])[plant.pk],
+        left[plant.pk],
         selection,
         runs.get(plant.pk),
         plant.pk in busy,
@@ -432,7 +441,7 @@ def panel(rows: Sequence[PlantDays], now: datetime) -> dict[str, Any]:
         "blocked": blocked,
         "busy": [_plant_name(row.plant) for row in resting if row.busy and row.left],
         "kept": kept,
-        "renewed": sum(len(row.renewed) for row in resting),
+        "renewed": sum(row.renewed for row in resting),
         "tried": any(row.renewed or row.run.refused for row in resting if row.run is not None),
         "empty": empty,
         "listed": [
