@@ -16,6 +16,7 @@ from django.utils.formats import date_format
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
+from pyracast.forecast_method import levels
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.method_forecasts.capacity_save import revise_plant_declaration, save_capacity
 from pyracast.notifications.jobs import process_notification
@@ -32,7 +33,7 @@ from pyracast.plants.capacity import (
     capacity_rows,
     current_capacity,
 )
-from pyracast.plants.models import MeasurementBasis, MethodIssue, Plant
+from pyracast.plants.models import MeasurementBasis, MethodIssue, Plant, ProductionObservation
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters, declared_parameters
 from pyracast.regions.operations import correct_location
@@ -180,7 +181,7 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
     assert (delivery.status, delivery.forecast_kind) == ("sent", "unavailable")
     assert (
         "Tomorrow's forecast is not ready yet. Upload your past production file. "
-        "The last 14 days of hourly production are enough for a forecast."
+        "It should cover at least the last three weeks of hourly production."
     ) in body
     assert f"/plants/{served.plant.region_id}/production/" in body
     assert "If it becomes ready" not in body
@@ -193,6 +194,7 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
         "Tomorrow's forecast is not ready yet. Forecasts return after 7 days of production "
         "(3 so far). This email carries them again after 14 days."
     ) in body
+    assert f"/plants/{served.plant.region_id}/production/" in body
     assert served.reasons(third + DAY) == ["gathering_history"]
     assert served.health() == (1, 0)
 
@@ -202,6 +204,37 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
     served.at(REFERENCE + 7 * DAY + 4 * HOUR)
     assert served.forecast(seventh + DAY)["provisional_record_days"] == 7
     assert served.health() == (0, 0)
+
+
+def test_days_with_too_few_daylight_hours_are_said_in_hours(served: ForecastPlant) -> None:
+    served.revise(measurement_basis=MeasurementBasis.AC_GENERATION)
+    seed_meter_days(served.plant, served.member, TODAY, TODAY + 7 * DAY)
+    ProductionObservation.objects.exclude(starts_at__hour__in=range(8, 12)).delete()
+    day = TODAY + 9 * DAY
+    assert set(served.morning(day)) == {"short_meter_history"}
+
+    _, body = served.daily_email(day)
+
+    assert (
+        "Tomorrow's forecast is not ready yet. Forecasts return after 40 daylight hours of "
+        "production (32 so far). This email carries them again after 14 days."
+    ) in body
+    assert f"/plants/{served.plant.region_id}/production/" in body
+
+
+def test_a_long_enough_record_is_not_called_short(served: ForecastPlant) -> None:
+    served.revise(measurement_basis=MeasurementBasis.AC_GENERATION)
+    seed_meter_days(served.plant, served.member, TODAY, TODAY + 2 * DAY)
+    day = TODAY + 3 * DAY
+    assert set(served.morning(day)) == {"short_meter_history"}
+    served.monkeypatch.setattr(levels, "MIN_METER_DAYS", 2)
+    served.monkeypatch.setattr(levels, "MIN_METER_HOURS", 10)
+
+    _, body = served.daily_email(day)
+
+    assert served.reasons(day + DAY) == ["gathering_history"]
+    assert "Tomorrow's forecast is not ready yet." in body
+    assert "Forecasts return" not in body
 
 
 def test_a_full_record_at_the_new_meter_point_is_not_asked_for_more_days(

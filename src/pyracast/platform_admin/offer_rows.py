@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 
-from pyracast.outreach.models import HOLDING, TRANSMITTED, UNSETTLED, Offer, OfferState
+from pyracast.outreach.models import HOLDING, LAST_DAY, TRANSMITTED, UNSETTLED, Offer, OfferState
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import reminder_due
 from pyracast.outreach.offers import istanbul_day
@@ -20,7 +20,7 @@ class State:
 
 
 def offer_state(offer: Offer, now: datetime) -> State:
-    if offer.state in UNSETTLED and offer.valid_until < istanbul_day(now):
+    if offer.state in UNSETTLED and offer.last_day < istanbul_day(now):
         return State("not-configured", pgettext("offer", "Expired"))
     return {
         OfferState.DRAFT: State("pending", _("Draft")),
@@ -57,6 +57,6 @@ def binding_offers() -> list[OfferRow]:
     offers = (
         Offer.objects.filter(state__in=HOLDING, mail__status__in=TRANSMITTED)
         .select_related("mail")
-        .order_by("valid_until", "pk")
+        .order_by(LAST_DAY, "pk")
     )
     return [OfferRow(offer, now) for offer in offers if offer.binds(istanbul_day(now))]

@@ -16,8 +16,8 @@
 - Outages mark overlapping valid readings, a planned one only those without production; the production
   page leaves out partial losses.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
-  latest partial with readings (including zeros). Editions combine only on withdrawn hours (eligible
-  same-kind answers, then real-time or gap; identical rereads never restore them).
+  latest partial with readings (including zeros). Withdrawn hours take the plant's older
+  same-kind readings, then real-time or gap; identical rereads never restore them.
 - All readers share one policy; replays keep the recorded one.
 
 ## Entering and correcting values
@@ -41,9 +41,10 @@
 - Workspace admins upload one CSV or `.xlsx` per plant; support only reviews it during a visit
   unless editing is granted.
 - A plant in its first review is read by its declared details (`configuration` stays empty) and
-  saves nothing. Approval has the confirmed file read again under the approved details; it is saved
-  unless that brings a question, a warning, another unit or more refused rows, which wait for the
-  person. At most `MOST_WAITING_FILES` wait in a workspace.
+  saves nothing. Approval has the confirmed file read again under the approved details and saved,
+  unless a question, warning, other unit or more refused rows wait for the person. At most
+  `MOST_WAITING_FILES` wait per workspace.
+- Single-cell lines above the headings are skipped.
 - Times are plant-local (offsets distinguish repeated hours), in one column or a date beside its hour;
   midnight-ending intervals belong to the prior day. Text such as `1,234` needs other cells of its
   column to prove the decimal mark.

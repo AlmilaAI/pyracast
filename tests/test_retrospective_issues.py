@@ -236,7 +236,7 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             today=local_day(0),
             include_retrospective=True,
             retrospective_only=True,
-        )
+        ).by_day
         assert {day: opts[0].forecast_id for day, opts in found.items()} == expected_ids
     with django_assert_num_queries(1):
         found_wide = issue_options(
@@ -246,20 +246,17 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             today=local_day(0),
             include_retrospective=True,
             retrospective_only=True,
-        )
+        ).by_day
         assert {day: opts[0].forecast_id for day, opts in found_wide.items()} == expected_ids
     with django_assert_num_queries(1):
-        assert (
-            issue_options(
-                plant_id,
-                [local_day(0), local_day(1)],
-                known_by=NOW + timedelta(days=3),
-                today=local_day(0),
-                include_retrospective=True,
-                retrospective_only=True,
-            )
-            == {}
-        )
+        assert not issue_options(
+            plant_id,
+            [local_day(0), local_day(1)],
+            known_by=NOW + timedelta(days=3),
+            today=local_day(0),
+            include_retrospective=True,
+            retrospective_only=True,
+        ).by_day
 
 
 def test_status_lists_no_retrospective_issue_under_a_live_job(series_reads: SeriesReads) -> None:

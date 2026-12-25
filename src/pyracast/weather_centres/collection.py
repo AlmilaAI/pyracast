@@ -146,7 +146,7 @@ def _only_reading() -> Iterator[bool]:
 
 
 def dispatch_centre_run(actor: Actor[[int], None], *, now: datetime) -> int:
-    """Sends the next run to a worker; a failure stays here, as no forecast reads the runs."""
+    """Sends the next run to a worker; a failure stays here, as no forecast waits for them."""
     try:
         return _dispatch(actor, now)
     except Exception as error:

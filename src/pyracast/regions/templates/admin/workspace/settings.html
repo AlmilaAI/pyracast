@@ -30,6 +30,7 @@
         <div class="callout callout--warn">
           <p>{% translate "This limit pauses the forecast email of these plants:" %}</p>
           <ul class="plain-list">{% for plant in newly_paused %}<li><a href="{{ plant.review_url }}">{{ plant.name }}</a> · {{ plant.workspace }} · {% blocktranslate count counter=plant.recipients %}{{ counter }} recipient{% plural %}{{ counter }} recipients{% endblocktranslate %}</li>{% endfor %}</ul>
+          {% for plant in newly_paused %}<input type="hidden" name="listed_plant" value="{{ plant.region_id|unlocalize }}">{% endfor %}
           <div class="field field--check{% if settings_form.confirm_pause.errors %} field--error{% endif %}">{{ settings_form.confirm_pause.as_field_group }}</div>
         </div>
       {% endif %}
@@ -127,7 +128,7 @@
         </li>
       {% endfor %}</ul>
     {% endif %}
-    <h3>{% translate "Collected, not used in forecasts yet" %}</h3>
+    <h3>{% translate "Weather sources" %}</h3>
     <ul class="plain-list">{% for item in collected_sources %}
       <li>
         <strong>{{ item.name }}</strong>

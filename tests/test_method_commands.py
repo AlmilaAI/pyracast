@@ -761,6 +761,7 @@ def test_the_registry_is_the_method_package_and_forecast_delegates_to_it(
         *method.VERSIONS,
         "open-blend-v5",
         "open-blend-v5-shared",
+        "open-blend-v6",
     )
     assert issue.forecast("open-blend-v2", inputs) == MethodOutput("open-blend-v2", ())
 

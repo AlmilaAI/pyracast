@@ -30,6 +30,7 @@ from pyracast.epias import (
     EpiasPlant,
     canonical_decimal,
 )
+from pyracast.incidents.candidates import available_candidates
 from pyracast.metering import acquisition
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
@@ -65,7 +66,6 @@ from pyracast.metering.status import (
     connection_reading_days,
     production_source,
 )
-from pyracast.metering.subscriptions import reconcile_projections
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.capacity import Row, Values, assumed_array_for_mounting, record_capacity
 from pyracast.plants.measurements import meter_hours_by_source, select_plant_meter
@@ -103,6 +103,7 @@ from tests.support.metering import (
 )
 from tests.support.metering_settlement import month_data
 from tests.support.plant_operations import make_plant
+from tests.support.stop_questions import asked_stop
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1145,6 +1146,22 @@ def test_partial_data_and_rate_limit_retries_clear_active_request_reclaim_and_ex
     assert (final_req.status, final_req.last_error) == ("failed", "retry_window_expired")
 
 
+def test_a_withdrawn_hour_holds_back_the_question_about_its_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.get(connection=link, target_date=date(2026, 10, 10))
+    assert collect(job, daily(job, "0"))
+    edition = MeterEdition.objects.get()
+    stop = edition.period_start + 14 * HOUR
+    card = asked_stop(plant, stop, stop + 3 * HOUR)
+    assert list(available_candidates(plant)) == [card]
+    withdraw(system.admin.pk, edition, NOW + HOUR, stop + 2 * HOUR)
+    assert not available_candidates(plant).exists()
+    plant.refresh_from_db()
+    assert plant.stop_judgement_due_at == NOW + HOUR
+
+
 def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_issue_replay(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1249,28 +1266,6 @@ def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_i
     assert not values(NEXT_NIGHT + HOUR)
     following = repair_jobs(link, NEXT_NIGHT + 24 * HOUR)
     assert not EpiasCollectionJob.objects.filter(pk__in=following, target_date=day).exists()
-
-
-def test_an_unread_negative_hour_does_not_replace_a_withdrawn_hour_again_and_again(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, _, link = connected(monkeypatch)
-    day = date(2026, 10, 10)
-    job = EpiasCollectionJob.objects.get(connection=link, target_date=day)
-    earlier = daily(job, "1")
-    readings = list(earlier.readings)
-    readings[10] = replace(readings[10], total=Decimal("-0.6"))
-    collect(job, replace(earlier, readings=tuple(readings)))
-    assert collect(reread(job, NOW + HOUR), daily(job, "2"), NOW + HOUR)
-    first, newer = EpiasSnapshot.objects.filter(target_date=day).order_by("pk")
-    assert (first.complete, newer.complete) == (False, True)
-    edition = MeterEdition.objects.latest("pk")
-    at = NOW + 2 * HOUR
-    withdraw(system.admin.pk, edition, at, edition.period_start + 10 * HOUR)
-    assert job.subscription is not None
-    for sweep in range(2):
-        reconcile_projections(job.subscription.collection_id, at + sweep * HOUR)
-        assert not EpiasCollectionJob.objects.filter(target_date=day, status="pending").exists()
 
 
 def test_platform_tables_are_immutable_in_postgresql_and_diagnostics_write_nothing(

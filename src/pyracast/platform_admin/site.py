@@ -33,6 +33,7 @@ from pyracast.platform_admin import (
     market_collection,
     outreach,
     outreach_comparison,
+    outreach_leads,
     outreach_offers,
     outreach_several,
     pages,
@@ -55,6 +56,7 @@ from pyracast.platform_admin.official_schedules import (
     check_official_incident,
     control_official_unit,
     official_schedules,
+    retry_all_missed,
 )
 from pyracast.platform_admin.plants import new_plant, plant_details_page
 from pyracast.platform_admin.read_models import overview_context
@@ -214,6 +216,11 @@ class PlatformAdminSite(admin.AdminSite):
                 check_official_incident,
                 "workspace_check_official_incident",
             ),
+            (
+                "plans/retry/",
+                retry_all_missed,
+                "workspace_retry_missed_plans",
+            ),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             (
                 "settings/weather/",
@@ -300,6 +307,7 @@ class PlatformAdminSite(admin.AdminSite):
             *outreach.routes(
                 self,
                 outreach_comparison.pages(self),
+                outreach_leads.pages(self),
                 outreach_offers.pages(self),
                 outreach_several.pages(self),
             ),

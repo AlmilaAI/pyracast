@@ -7,7 +7,10 @@ import { useFormat } from "@/lib/format/use-format";
 import { DayArrows } from "@/ui/day-nav";
 import { Notice, Tag } from "@/ui/ui";
 import { useCodeLabel } from "@/ui/vocabulary";
-import type { ComparisonDayData } from "./comparison-figures";
+import {
+    planIsComparedForecast,
+    type ComparisonDayData,
+} from "./comparison-figures";
 import { ErrorCard } from "./comparison-scores";
 import { HourlyComparison } from "./hourly-comparison";
 import { AssumedPlantState } from "./panel/forecast-basis";
@@ -135,9 +138,7 @@ export function ComparisonDay({
                     headingLevel={headingLevel}
                     intervalMinutes={intervalMinutes}
                     source={day}
-                    sameAsCompared={
-                        day.plan_matches_forecast?.kind === "compared"
-                    }
+                    sameAsCompared={planIsComparedForecast(day)}
                 />
             )}
             {day.hours.length > 0 && (

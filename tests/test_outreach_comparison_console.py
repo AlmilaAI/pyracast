@@ -431,4 +431,4 @@ def test_a_company_without_a_workspace_has_no_plant_to_compare() -> None:
         page("email_offer", **whom),
         page("email_text", **whom),
     ]
-    text(client.get(page("email_comparison", **whom)), 404)
+    assert client.get(page("email_comparison", **whom))["Location"] == page("email_text", **whom)

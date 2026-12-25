@@ -1,0 +1,29 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n static %}
+{% block title %}{{ title }}{% endblock %}
+{% block extrahead %}<script src="{% static 'pyracast/admin-plant-leads.js' %}" defer></script>{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
+{% block lead %}<p class="lead">{% translate "Our mean hourly error in daylight beside the first KGÜP." %} {% blocktranslate with date=closes_on|date:"j F" %}{{ next_month }} can be compared from {{ date }}.{% endblocktranslate %}</p>{% endblock %}
+{% block content %}<div data-plant-leads>
+  {% if plants %}
+  <p class="row-meta" role="status" data-reading-state data-finished="{% translate "All plants are read." %}" data-incomplete="{% translate "Some plants could not be read." %}">{% blocktranslate count counter=plants|length %}Reading {{ counter }} plant, about a second each.{% plural %}Reading {{ counter }} plants, about a second each.{% endblocktranslate %}</p>
+  <progress max="{{ plants|length }}" value="0" aria-label="{% translate "Plants read" %}"></progress>
+  <p class="callout callout--warn" role="alert" data-stopped hidden>{% translate "Reading stopped. Reload the page to go on." %}</p>
+  <section class="panel" aria-labelledby="leads-title">
+    <h2 id="leads-title">{% translate "We were closer than the KGÜP" %}</h2>
+    <ul class="rows" data-leads></ul>
+    <p class="empty" data-no-lead hidden>{% translate "No plant this time." %}</p>
+  </section>
+  <section class="panel" aria-labelledby="others-title" data-section hidden>
+    <h2 id="others-title">{% translate "No lead to show" %}</h2>
+    <ul class="rows" data-others></ul>
+  </section>
+  <section class="panel" aria-labelledby="unread-title" data-section>
+    <h2 id="unread-title">{% translate "Not read yet" %}</h2>
+    <ul class="rows rows--tight" data-unread>{% for plant in plants %}<li class="row" data-figures="{% url 'admin:workspace_email_plant_figures' plant.pk %}"><div class="row-main">{% include "admin/workspace/email_plant_link.html" %}
+      <p class="row-meta" data-unreadable hidden>{% translate "This plant could not be read. Open it to try again." %}</p></div></li>{% endfor %}</ul>
+  </section>
+  {% else %}<p class="empty">{% translate "No plant can be compared yet." %}</p>{% endif %}
+  {% if silent %}<p class="row-meta">{% blocktranslate with companies=silent|join:", " %}Left out because they said no: {{ companies }}{% endblocktranslate %}</p>{% endif %}
+</div>{% endblock %}

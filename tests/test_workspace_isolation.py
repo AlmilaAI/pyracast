@@ -3065,7 +3065,7 @@ def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> No
 def test_shared_baseline_round_trips_plain_values_across_workers(
     tmp_path: Path,
 ) -> None:
-    from pyracast.platform_admin.read_models import IssueAction
+    from pyracast.platform_admin.plan_steps import IssueAction
 
     sample: dict[str, Any] = {
         "bytes": b"xlsx-bytes",

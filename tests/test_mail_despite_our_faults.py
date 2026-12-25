@@ -1,8 +1,9 @@
 import json
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -12,10 +13,13 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import DatabaseError, connection
 
 from pyracast.background.failures import ItemsFailedError
-from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import NotSentError
-from pyracast.notifications import jobs, preparation
+from pyracast.method_forecasts import issue_basis
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.production_record import READ_LIMIT
+from pyracast.notifications import jobs, preparation, unread_outages
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import ForecastUpdates, ReminderSchedule
 from pyracast.notifications.models import NotificationDelivery as Delivery
@@ -24,6 +28,7 @@ from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.method_outlook import overlay_method_figure
 from pyracast.plants.models import MethodIssue, Plant
+from pyracast.plants.morning_work import SlotStatus
 from tests.support.deferrals import reset_deferrals
 from tests.support.delivery_health import health_count
 from tests.support.invariants import stored_again
@@ -33,7 +38,7 @@ from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, attached_sheet
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
-from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version
+from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version, mail_plant
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = [
@@ -43,11 +48,16 @@ pytestmark = [
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 OUTAGES = "incidents_"
+SHORT = f"{READ_LIMIT.seconds}s"
 ISSUED = SLOT - 15 * MINUTE
 MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
 UNCHECKED = {
     "en": "Outages entered or changed after 08:40 could not be checked.",
     "tr": "08:40 sonras\u0131nda girilen veya değiştirilen kesintiler kontrol edilemedi.",
+}
+FOLLOWS = {
+    "en": "If the forecast changes, a new email follows.",
+    "tr": "Tahmin değişirse yeni e-posta gelir.",
 }
 
 
@@ -74,7 +84,16 @@ def _too_slow(tables: str) -> Iterator[None]:
         yield
 
 
-def _dispatch(m: Morning, first: datetime, last: datetime, step: timedelta = MINUTE) -> list[str]:
+type MailJob = Callable[[int, datetime], bool]
+
+
+def _dispatch(
+    m: Morning,
+    first: datetime,
+    last: datetime,
+    step: timedelta = MINUTE,
+    process: MailJob = process_notification,
+) -> list[str]:
     """The dispatcher and the mail worker at each step; the clock of each email that left."""
     left = []
     while first <= last:
@@ -85,7 +104,7 @@ def _dispatch(m: Morning, first: datetime, last: datetime, step: timedelta = MIN
             due = []
         for pk in dict.fromkeys((*due, *pending_notification_ids(first))):
             try:
-                sent = process_notification(pk, first)
+                sent = process(pk, first)
             except DatabaseError, WorkerDiedError:
                 sent = False
             if sent:
@@ -94,9 +113,9 @@ def _dispatch(m: Morning, first: datetime, last: datetime, step: timedelta = MIN
     return left
 
 
-def _publish(m: Morning, power: float = 50) -> MethodIssue:
+def _publish(m: Morning, power: float = 50, *, partial: bool = False) -> MethodIssue:
     """Issued with the outages recorded by then, as the morning job stores them."""
-    row = m.publish(ISSUED, power)
+    row = m.publish(ISSUED, power, partial=partial)
     plant = Plant.objects.get(pk=m.facts.plant_id)
     bounds = local_day_bounds(TOMORROW, "Europe/Istanbul")
     known = overlay_records(plant.pk, *bounds, row.reference_at)
@@ -147,23 +166,29 @@ def test_nothing_reads_the_outages_again_from_the_failed_check_to_the_sent_email
     morning: Morning,
 ) -> None:
     m = morning
+
+    def metered(issue: MethodIssue, **_: object) -> None:
+        IncidentRevision.objects.filter(incident__plant_id=issue.plant_id).exists()
+
+    m.patch.setattr(issue_basis, "latest_usable_production_day", metered)
     m.outage(at("08:00"))
     _publish(m)
     assert Plant.objects.get(pk=m.facts.plant_id).forecast_updates_dirty_since is not None
-    readable = preparation.outages_readable
+    read = preparation.read_outages
     reads: list[str] = []
 
-    def checked(delivery: Delivery, now: datetime) -> bool:
-        answer = readable(delivery, now)
-        reads.clear()
-        return answer
+    def checked(delivery: Delivery, now: datetime) -> None:
+        try:
+            read(delivery, now)
+        finally:
+            reads.clear()
 
     def watch(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
         if f'"{OUTAGES}' in sql:
             reads.append(sql)
         return execute(sql, params, many, context)
 
-    m.patch.setattr(jobs, "outages_readable", checked)
+    m.patch.setattr(unread_outages, "read_outages", checked)
     with revoked(OUTAGES), connection.execute_wrapper(watch):
         assert _dispatch(m, SLOT, at("09:06"), 3 * MINUTE) == ["09:06"]
     assert reads == []
@@ -227,7 +252,8 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     assert isinstance(message, EmailMultiAlternatives)
     body = str(message.body)
     assert body.count(UNCHECKED[language]) == 1
-    assert UNCHECKED[language] in str(message.alternatives[0][0])
+    for said in (body, str(message.alternatives[0][0])):
+        assert f"{UNCHECKED[language]} {FOLLOWS[language]}" in said
     assert UNCHECKED[language] in [cell.value for cell in attached_sheet(message)["A"]]
     assert ("100.00 MWh" if language == "en" else "100,00 MWh") in body
     row = Delivery.objects.get()
@@ -246,13 +272,35 @@ def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_r
     with revoked(OUTAGES):
         assert _dispatch(m, SLOT, at("10:30"), 3 * MINUTE) == ["09:06"]
     assert "100.00 MWh" in str(mail.outbox[0].body)
+    assert FOLLOWS["en"] in str(mail.outbox[0].body)
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
 
     assert left <= "10:45"
     body = str(mail.outbox[1].body)
+    assert FOLLOWS["en"] not in body
     assert "replaces the 09:06 email." in body
     assert " 0.00 MWh" in body
     assert UNCHECKED["en"] not in body
+
+
+@pytest.mark.parametrize(
+    ("due", "partial", "said"),
+    [
+        pytest.param("16:00", False, "", id="after-the-last-update"),
+        pytest.param("09:00", True, "If it is completed, a new email follows by", id="incomplete"),
+    ],
+)
+def test_the_unchecked_email_promises_another_only_where_one_can_follow_and_only_once(
+    morning: Morning, due: str, partial: bool, said: str
+) -> None:
+    _publish(morning, partial=partial)
+    with revoked(OUTAGES):
+        assert len(_dispatch(morning, at(due), at(due) + 30 * MINUTE, 3 * MINUTE)) == 1
+
+    body = str(mail.outbox[0].body)
+    assert UNCHECKED["en"] in body
+    assert FOLLOWS["en"] not in body
+    assert said in body
 
 
 def test_the_unchecked_email_leaves_out_today_and_dates_its_line_by_tomorrows_forecast(
@@ -291,6 +339,177 @@ def test_outages_that_are_read_too_slowly_do_not_hold_the_email(morning: Morning
     with _too_slow(OUTAGES):
         assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
+
+
+def _recording(waits: dict[int, list[str]]) -> MailJob:
+    """Notes for each delivery the time limit in force at every read of the outages."""
+
+    def recorded(pk: int, now: datetime) -> bool:
+        limits = waits.setdefault(pk, [])
+
+        def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+            if f'"{OUTAGES}' in sql:
+                session = connection.connection
+                (limit,) = session.execute("SHOW statement_timeout").fetchone()
+                limits.append(limit)
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(run):
+            return process_notification(pk, now)
+
+    return recorded
+
+
+def test_plants_due_together_wait_for_the_locked_outages_once(morning: Morning) -> None:
+    other = mail_plant(morning.patch, label="other")
+    for m in (morning, other):
+        m.outage(at("08:00"))
+        _publish(m)
+
+    with locked(OUTAGES):
+        for clock, leaves in (("09:00", 0), ("09:06", 2)):
+            waits: dict[int, list[str]] = {}
+            left = _dispatch(morning, at(clock), at(clock), process=_recording(waits))
+            assert len(left) == leaves
+            first, second = waits.values()
+            assert len(set(first)) == 2
+            assert second == [SHORT]
+
+    assert len(mail.outbox) == 2
+    for message in mail.outbox:
+        assert UNCHECKED["en"] in str(message.body)
+    assert _dispatch(morning, at("09:07"), at("12:30"), 5 * MINUTE) == []
+
+
+def test_a_plant_behind_a_failed_read_gets_its_checked_email_once_the_lock_is_gone(
+    morning: Morning,
+) -> None:
+    other = mail_plant(morning.patch, label="other")
+    for m in (morning, other):
+        _publish(m)
+    lock = locked(OUTAGES)
+    handled: list[int] = []
+
+    def released_after_the_first(pk: int, now: datetime) -> bool:
+        sent = process_notification(pk, now)
+        if not handled:
+            lock.__exit__(None, None, None)
+        handled.append(pk)
+        return sent
+
+    lock.__enter__()
+    assert _dispatch(morning, SLOT, SLOT, process=released_after_the_first) == ["09:00"]
+    assert len(handled) == 2
+    assert len(_dispatch(morning, at("09:01"), at("09:05"))) == 1
+
+    assert len(mail.outbox) == 2
+    for message in mail.outbox:
+        assert UNCHECKED["en"] not in str(message.body)
+
+
+def _damage(stop: PlantIncident, **fields: object) -> None:
+    record = IncidentRevision.objects.filter(incident=stop)
+    record.update(snapshot=record.get().snapshot | fields)
+
+
+def _process(m: Morning, clock: str, gate: str = "") -> list[str]:
+    """One attempt at the plant's email; the time limit of each read of the outages in it."""
+    waits: dict[int, list[str]] = {}
+    row = Delivery.objects.get(schedule=m.schedule, gate=gate)
+    m.at(at(clock))
+    with suppress(DatabaseError):
+        _recording(waits)(row.pk, at(clock))
+    return waits[row.pk]
+
+
+def test_a_damaged_question_does_not_hide_a_stop_behind_a_failed_read(morning: Morning) -> None:
+    other = mail_plant(morning.patch, label="other")
+    for m in (morning, other):
+        _publish(m)
+    _damage(other.outage(at("08:50")), expected_return_on="soon")
+    enqueue_due(SLOT)
+
+    with locked(OUTAGES):
+        for m in (morning, other):
+            _process(m, "09:00")
+        _process(morning, "09:06")
+    _process(other, "09:06")
+
+    unchecked, checked = (str(message.body) for message in mail.outbox)
+    assert UNCHECKED["en"] in unchecked
+    assert UNCHECKED["en"] not in checked
+    assert " 0.00 MWh" in checked
+
+
+def test_a_damaged_record_of_one_plant_shortens_no_read_of_another(morning: Morning) -> None:
+    other = mail_plant(morning.patch, label="other")
+    for m in (morning, other):
+        _publish(m)
+    _damage(morning.outage(at("08:50")), effect="none")
+    enqueue_due(SLOT)
+
+    _process(morning, "09:00")
+    first_limit, *_ = _process(other, "09:00")
+
+    assert first_limit != SHORT
+    (message,) = mail.outbox
+    assert UNCHECKED["en"] not in str(message.body)
+
+
+def test_plants_that_wait_for_their_morning_forecast_wait_for_locked_outages_once(
+    morning: Morning,
+) -> None:
+    other = mail_plant(morning.patch, label="other")
+    for m in (morning, other):
+        m.outage(at("08:00"))
+        _publish(m)
+    MethodSlotJob.objects.update(
+        status=SlotStatus.RUNNING,
+        finished_at=None,
+        lease_token=uuid4(),
+        lease_expires_at=at("10:00"),
+    )
+    enqueue_due(SLOT)
+
+    with locked(OUTAGES):
+        assert _process(morning, "09:00")[0] != SHORT
+        assert _process(other, "09:00") == [SHORT]
+
+    assert set(Delivery.objects.values_list("attempts", flat=True)) == {0}
+
+
+def test_updates_due_together_wait_for_the_locked_outages_once(morning: Morning) -> None:
+    other = mail_plant(morning.patch, label="other")
+    for m in (morning, other):
+        _publish(m)
+    assert len(_dispatch(morning, SLOT, SLOT)) == 2
+    for m in (morning, other):
+        m.publish(at("10:00"), 45)
+    enqueue_due(at("10:00"))
+
+    with locked(OUTAGES):
+        assert _process(morning, "10:15", "sale")[0] != SHORT
+        assert _process(other, "10:15", "sale") == [SHORT]
+    held = Delivery.objects.get(schedule=other.schedule, gate="sale")
+    assert (held.status, held.last_error) == ("retry", "mail_preparation_failed")
+    assert held.available_at > at("10:15")
+
+    assert len(_dispatch(morning, at("10:16"), at("10:30"))) == 2
+    assert all("90.00 MWh" in str(message.body) for message in mail.outbox[2:])
+
+
+@pytest.mark.parametrize("last", ["12:25", "12:31"])
+def test_an_update_without_another_try_in_its_window_while_outages_are_unread_is_over(
+    morning: Morning, last: str
+) -> None:
+    morning.change()
+
+    with locked(OUTAGES):
+        for clock in ("10:15", last):
+            _process(morning, clock, "sale")
+
+    ended = Delivery.objects.get(gate="sale")
+    assert (ended.status, ended.last_error) == ("skipped", "missed_schedule")
 
 
 def test_one_failed_read_alone_never_sends_the_unchecked_email(morning: Morning) -> None:

@@ -356,7 +356,6 @@ test("Pending and rejected plant screens use short notices and omit complete-rec
     await expect(
         page.getByText("No production data yet. Add the EIC code."),
     ).toBeVisible();
-    await expect(page.getByText("Export limit not known")).toBeVisible();
     await expect(
         page.getByRole("heading", { name: "Complete the record" }),
     ).toHaveCount(0);

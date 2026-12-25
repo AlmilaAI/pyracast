@@ -1,0 +1,6 @@
+{% load i18n l10n capacity_format %}<li class="row"{% if row.sendable %} data-lead="{{ row.lead|unlocalize }}"{% endif %}>
+  <div class="row-main">{% include "admin/workspace/email_plant_link.html" %}
+    <p class="row-meta">{% if capacity %}{{ capacity.dc_capacity_mw|capacity_number }} MWp{% endif %}{% if row %}{% if capacity %} · {% endif %}{{ row.span }}{% if row.sendable %} · {{ row.origin }}{% endif %}{% endif %}{% if uses_us %} · {% translate "Uses us already" %}{% endif %}</p>
+    {% if refusal or row.reason %}<p class="row-meta">{{ refusal }}{{ row.reason }}</p>{% endif %}</div>
+  {% if row.sendable %}<div class="row-side"><strong>{{ row.headline }}</strong><span class="row-meta">{{ row.mean_errors }} · {{ row.result }}</span></div>{% endif %}
+</li>

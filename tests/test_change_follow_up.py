@@ -318,6 +318,35 @@ def test_stations_back_in_service_are_told_like_a_loss(morning: Morning) -> None
     assert answer.json()["change_follow_up"] == TELL_OR_FOLLOW_THE_DAY
 
 
+def test_a_job_that_ran_over_is_told_like_a_loss(morning: Morning) -> None:
+    m = morning
+    begin(m)
+    yesterday = TODAY - timedelta(days=1)
+    job = {
+        **stop(at("00:00", yesterday), at("00:00")),
+        "effect": "stations_out",
+        "stations_out": [3, 4],
+    }
+    recorded = enter(m, SLOT - timedelta(days=2), job)
+    day_of(m, last="16:00")
+    m.at(at("16:00"))
+
+    answer = signed_in(m.system.member).post(
+        f"{plant_path(m)}outages/{recorded['id']}/still-open/",
+        {"expected_revision": 1, "question": "ran_over"},
+        content_type="application/json",
+    )
+
+    assert answer.status_code == 200, answer.content
+    receipt = answer.json()
+    assert receipt["change_follow_up"] == TELL_OR_FOLLOW_THE_DAY
+    assert receipt["forecast_update"] == {
+        "changed_days": 2,
+        "first_date": TODAY.isoformat(),
+        "last_date": TOMORROW.isoformat(),
+    }
+
+
 def test_the_approval_of_a_colleagues_outage_says_what_follows(morning: Morning) -> None:
     m = morning
     begin(m)

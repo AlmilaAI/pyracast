@@ -180,6 +180,7 @@ export function ForecastSummary({
                 <AssumedPlantState
                     state={forecast.assumed_state}
                     forecastDate={forecast.date}
+                    today={today}
                 />
             )}
             {forecast.freshness === "stale" && (
@@ -203,7 +204,15 @@ export function ForecastSummary({
             )}
             <ProvisionalForecastNotice
                 recordDays={forecast.provisional_record_days}
-                comingDay={forecast.date === plantDay(plant.timezone, 1)}
+                comingDay={
+                    forecast.date === plantDay(plant.timezone, 1) &&
+                    !forecast.forecast_update?.showing_as_issued
+                }
+                needsLongerFile={
+                    forecast.production_by_upload &&
+                    !forecast.old_production_day &&
+                    !forecast.has_confirmed_file
+                }
             />
             {version.time.kind === "warning" && (
                 <Notice warning>

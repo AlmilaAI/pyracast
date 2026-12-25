@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
@@ -109,6 +109,27 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         recent=False,
     ),
+    "forecast_version_failed": Presentation(
+        gettext_lazy("Forecasts by the earlier method"),
+        gettext_lazy(
+            "The newest method failed, so the one before it made the forecast; the email is not "
+            "affected. Look for method_version_failed in the worker's log on the server."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
+    "forecast_version_broken": Presentation(
+        gettext_lazy("Newest forecast method broken"),
+        gettext_lazy(
+            "It failed at plant after plant, so the fault is not one plant's and the next "
+            "forecasts will meet it too. The earlier method makes them until it is repaired. Look "
+            "for method_version_failed in the worker's log on the server."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
     "regular_mail_not_planned": Presentation(
         gettext_lazy("Daily email not planned"),
         gettext_lazy(
@@ -134,8 +155,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "meter_days_missing": Presentation(
         gettext_lazy("No production from the meter"),
         gettext_lazy(
-            "EPİAŞ has given no complete day for at least three days. Look first whether EPİAŞ "
-            "still publishes the plant's production, then at its market code."
+            "EPİAŞ has given fewer than 12 hours for each of the last three days. Look first "
+            "whether EPİAŞ still publishes the plant's production, then at its market code."
         ),
         PLANTS,
         "action",
@@ -494,6 +515,21 @@ def presented(key: str, count: int) -> HealthCheck:
     )
 
 
+def presented_with_silent(key: str, seen: int, silent: int) -> HealthCheck:
+    found = presented(key, seen + silent)
+    if not silent:
+        return found
+    if seen:
+        note = _("At plants that nobody outside Pyracast sees: %(count)s.") % {"count": silent}
+        return replace(found, help=f"{found.help} {note}")
+    note = _(
+        "Only at plants that nobody outside Pyracast sees, so no alarm email was sent. "
+        "Look when you have time."
+    )
+    advice = "" if key == waiting.CHECK_KEY else f" {found.help}"
+    return replace(found, category="review", recent=False, help=f"{note}{advice}")
+
+
 def queue_check(key: str, label: str, help_text: str, queues: list[str]) -> HealthCheck:
     services = sorted({"notifications" if name == "notifications" else "worker" for name in queues})
     return HealthCheck(
@@ -508,7 +544,11 @@ def queue_check(key: str, label: str, help_text: str, queues: list[str]) -> Heal
 
 
 def summarize_health(report: HealthReport) -> HealthSummary:
-    checks = [presented(key, report.counts[key]) for key in PRESENTATION if report.counts[key] > 0]
+    checks = [
+        presented_with_silent(key, seen, silent)
+        for key in PRESENTATION
+        if (seen := report.counts[key]) + (silent := report.silent_counts.get(key, 0))
+    ]
     unhealthy_phases = [state for state in report.phases if not state.healthy]
     if unhealthy_phases:
         checks.insert(

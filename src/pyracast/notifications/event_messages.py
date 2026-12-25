@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
 from typing import TYPE_CHECKING, cast
@@ -149,8 +149,8 @@ type StepText = tuple[StrPromise, StrPromise, Callable[[Region], str]]
 
 UPLOAD_PRODUCTION: StepText = (
     _(
-        "Upload your past production file. The last 14 days of hourly production are enough for a "
-        "forecast. A file of three months or longer also shows your past days in Comparison."
+        "Upload your past production file. It should cover at least the last three weeks of hourly "
+        "production. A file of three months or longer also shows your past days in Comparison."
     ),
     _("Upload production file"),
     production_url,
@@ -201,7 +201,7 @@ def _open_plant(region: Region, text: StrPromise | str = "") -> Step:
 def _asked(reason: ForecastReason) -> StepText | None:
     if reason.actor != ForecastReasonActor.WORKSPACE_ADMIN:
         return None
-    if reason.code == ForecastWaitCode.NO_PRODUCTION_DATA:
+    if reason.code in (ForecastWaitCode.NO_PRODUCTION_DATA, ForecastWaitCode.GATHERING_HISTORY):
         return PRODUCTION_STEPS.get(reason.remedy, UPLOAD_PRODUCTION)
     return CHECK_DETAILS
 
@@ -237,10 +237,16 @@ WEATHER_WAITS: dict[ForecastWaitCode, StrPromise] = {
 def _collecting(reason: ForecastReason) -> str:
     if (progress := reason.progress) is None:
         return str(WEATHER_WAITS.get(reason.code, ""))
-    returning = _("Forecasts return after %(required)s days of production (%(days)s so far).") % {
-        "required": progress.required_meter_days,
-        "days": min(progress.meter_days, progress.required_meter_days),
-    }
+    if progress.meter_days < progress.required_meter_days:
+        returning = _(
+            "Forecasts return after %(required)s days of production (%(days)s so far)."
+        ) % {"required": progress.required_meter_days, "days": progress.meter_days}
+    elif progress.meter_hours < progress.required_meter_hours:
+        returning = _(
+            "Forecasts return after %(required)s daylight hours of production (%(hours)s so far)."
+        ) % {"required": progress.required_meter_hours, "hours": progress.meter_hours}
+    else:
+        return ""
     settled = _("This email carries them again after %(days)s days.") % {
         "days": SETTLED_RECORD_DAYS
     }
@@ -251,10 +257,11 @@ def missing_forecast_step(plant: Plant, day: date, now: datetime) -> Step | None
     """Why the plant has no forecast of `day`, in the reader's language, where more than the
     morning's work is missing."""
     reasons = plant_forecast_reasons(plant, now=now, target_date=day)
-    if steps := _forecast_steps(plant.region, reasons):
-        return steps[0]
     text = next(filter(None, map(_collecting, reasons)), "")
-    return Step(text, "", "") if text else None
+    if not (steps := _forecast_steps(plant.region, reasons)):
+        return Step(text, "", "") if text else None
+    only_short = all(reason.code == ForecastWaitCode.GATHERING_HISTORY for reason in reasons)
+    return replace(steps[0], text=text) if only_short else steps[0]
 
 
 def _approved(region: Region, plant: Plant) -> tuple[StrPromise | str, tuple[Step, ...]]:

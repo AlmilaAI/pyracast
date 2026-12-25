@@ -1076,7 +1076,7 @@ def test_an_access_probe_and_its_closing_take_platform_locks_without_a_morning_j
         morning.cycle(REFERENCE + TICK)
     closed = WeatherIncident.objects.values_list("service__mode", "resolution_evidence_kind")
     assert set(closed) == {("paid", "request_accepted"), ("free", "request_accepted")}
-    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1,), (2,)}
+    assert {tuple(dict.fromkeys(locks)) for locks in transactions} == {(2,)}
 
 
 @pytest.mark.django_db(transaction=True, databases="__all__")

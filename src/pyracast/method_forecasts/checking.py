@@ -142,7 +142,6 @@ class MorningCheck:
     runs: tuple[RunCheck, ...]
     outcomes: dict[str, str]
     catch_up: bool
-    refused: bool
     days: tuple[date, ...] | None = None
 
     @property
@@ -155,7 +154,7 @@ class MorningCheck:
 
     @property
     def ends_window(self) -> bool:
-        return not self.catch_up and (self.refused or self.at >= window_checks(self.site.slot)[-1])
+        return not self.catch_up and self.at >= window_checks(self.site.slot)[-1]
 
     def ready(self, needed: dict[date, set[Member]]) -> set[date]:
         if self.catch_up:
@@ -173,8 +172,6 @@ class MorningCheck:
     def following(
         self, now: datetime, previous_gaps: set[tuple[date, Member]]
     ) -> tuple[SlotPhase, datetime] | None:
-        if self.refused:
-            return None
         window = window_checks(self.site.slot)
         checked = set(self.checked)
         missing_days = checked - self.progress.issued.keys()
@@ -220,7 +217,7 @@ class MorningCheck:
         ]
 
     def late_days(self, rows: Sequence[MethodIssue]) -> list[str]:
-        if self.refused or self.at < window_checks(self.site.slot)[-1]:
+        if self.at < window_checks(self.site.slot)[-1]:
             return []
         return sorted(
             {
