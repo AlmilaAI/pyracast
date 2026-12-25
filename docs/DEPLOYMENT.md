@@ -197,8 +197,9 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
    object, or an older generation that `gcloud storage ls --all-versions gs://BUCKET/OBJECT` lists, to a new
    `postgres/` name ending in `.dump`. Bring an older archive forward first: apply `deploy/bootstrap.sql` to a
    throwaway PostgreSQL of the deployed image, restore the archive into it with its owners, run the current
-   release's `migrate` there and upload a custom-format dump of the result under such a name. An archive
-   from before the migration history was restarted first needs the `migrate` of release `234f3f35`.
+   release's `migrate` there as `pyracast_owner` and upload a custom-format dump of the result under such a
+   name. An archive from before the migration history was restarted first needs the `migrate` of release
+   `234f3f35`, run the same way.
 2. While the site serves, run `prepare` (below). In the maintenance of a failed release, skip it and run
    `restore` only as "A release that fails during maintenance" says. If the site is down outside a
    maintenance, create an empty `/var/lib/pyracast/release-blocked` and stop the application containers
