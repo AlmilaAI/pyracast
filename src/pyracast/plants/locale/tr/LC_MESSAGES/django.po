@@ -698,6 +698,9 @@ msgstr "Üretim değişti"
 msgid "Production in compared hours (%(unit)s)"
 msgstr "Karşılaştırılan saatlerde üretim (%(unit)s)"
 
+msgid "Production in compared quarter hours (%(unit)s)"
+msgstr "Karşılaştırılan çeyrek saatlerde üretim (%(unit)s)"
+
 msgid "Production missing"
 msgstr "Üretim eksik"
 

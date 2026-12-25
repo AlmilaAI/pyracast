@@ -159,16 +159,54 @@ def _days_table(sheet: Worksheet) -> tuple[int, tuple[Any, ...], list[tuple[Any,
 
 
 @pytest.mark.parametrize(
-    ("language", "interval_minutes", "error", "total", "average", "forecast_time"),
+    ("language", "interval_minutes", "error", "total", "average", "forecast_time", "production"),
     [
-        ("tr", 60, "saatlik hata", "toplam", "ortalama", "Tahmin saati"),
-        ("tr", 15, "15 dakikal\u0131k hata", "toplam", "ortalama", "Tahmin saati"),
-        ("en", 60, "hourly error", "total", "average", "Forecast time"),
-        ("en", 15, "15-minute error", "total", "average", "Forecast time"),
+        (
+            "tr",
+            60,
+            "saatlik hata",
+            "toplam",
+            "ortalama",
+            "Tahmin saati",
+            "Karş\u0131laşt\u0131r\u0131lan saatlerde üretim",
+        ),
+        (
+            "tr",
+            15,
+            "15 dakikal\u0131k hata",
+            "toplam",
+            "ortalama",
+            "Tahmin saati",
+            "Karş\u0131laşt\u0131r\u0131lan çeyrek saatlerde üretim",
+        ),
+        (
+            "en",
+            60,
+            "hourly error",
+            "total",
+            "average",
+            "Forecast time",
+            "Production in compared hours",
+        ),
+        (
+            "en",
+            15,
+            "15-minute error",
+            "total",
+            "average",
+            "Forecast time",
+            "Production in compared quarter hours",
+        ),
     ],
 )
 def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
-    language: str, interval_minutes: int, error: str, total: str, average: str, forecast_time: str
+    language: str,
+    interval_minutes: int,
+    error: str,
+    total: str,
+    average: str,
+    forecast_time: str,
+    production: str,
 ) -> None:
     start = datetime(2026, 11, 11, 9, tzinfo=UTC)
     third = Decimal(1) / Decimal(3)
@@ -186,14 +224,16 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
         curtailed=False,
         scored=True,
     )
+    single_day = _synthetic_result(
+        day=start.date(),
+        timezone_name="Europe/Istanbul",
+        interval_minutes=interval_minutes,
+        hours=(hour,),
+        forecast_slot_at=None,
+    )
     result = replace(
-        _synthetic_result(
-            day=start.date(),
-            timezone_name="Europe/Istanbul",
-            interval_minutes=interval_minutes,
-            hours=(hour,),
-            forecast_slot_at=None,
-        ),
+        single_day,
+        days=(replace(single_day.days[0], plan_state="paired"),),
         plan_state="paired",
         plan_error_total_mwh=Decimal(0),
         plan_error_average_mwh=Decimal(0),
@@ -205,6 +245,7 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
         try:
             sheet = book.worksheets[0]
             assert sheet.column_dimensions["A"].width == 40
+            assert f"{production} (MWh)" in _days_table(sheet)[1]
             rows = _rows(sheet)
             return {str(row[0]): row[1] for row in rows[: rows.index((None,) * len(rows[0]))]}
         finally:
@@ -217,6 +258,7 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
         for figure in (total, average)
     ]
     assert automatic[f"Pyracast {error}, {average} (MWh)"] == pytest.approx(1 / 3, abs=1e-12)
+    assert automatic[f"{production} (MWh)"] == 1
     assert not {forecast_time, "Unit", "Birim"} & automatic.keys()
     assert summary(replace(result, forecast_time="09:50"))[forecast_time] == "09:50"
 

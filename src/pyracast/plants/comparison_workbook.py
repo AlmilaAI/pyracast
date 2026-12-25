@@ -150,8 +150,13 @@ def _error_average_label(name: str, units: DisplayUnits, *, is_quarter: bool) ->
     return text % {"name": name, "unit": units.energy}
 
 
-def _compared_production_label(units: DisplayUnits) -> str:
-    return _("Production in compared hours (%(unit)s)") % {"unit": units.energy}
+def _compared_production_label(units: DisplayUnits, *, is_quarter: bool) -> str:
+    text = (
+        _("Production in compared quarter hours (%(unit)s)")
+        if is_quarter
+        else _("Production in compared hours (%(unit)s)")
+    )
+    return text % {"unit": units.energy}
 
 
 def _finite_scaled(units: DisplayUnits, value: Decimal | None) -> Decimal | None:
@@ -216,7 +221,7 @@ def _summary_rows(
         )
     rows.append(
         (
-            _compared_production_label(units),
+            _compared_production_label(units, is_quarter=is_quarter),
             _finite_scaled(units, data.compared_production_mwh),
             summary_format,
         )
@@ -322,7 +327,7 @@ def _day_columns(
         (_("Forecast time"), 26, ""),
         *(((_("Updated"), 26, ""),) if show_updates else ()),
         (count_title, 22, "0"),
-        (_compared_production_label(units), 24, summary_format),
+        (_compared_production_label(units, is_quarter=is_quarter), 24, summary_format),
         (_error_total_label("Pyracast", units, is_quarter=is_quarter), 24, summary_format),
         *plan_column,
         (_("Provisional"), 14, ""),
