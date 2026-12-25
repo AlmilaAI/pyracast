@@ -5303,6 +5303,9 @@ msgid ""
 "The last production record is from %(day)s. Ask the plant for a new file."
 msgstr "Son üretim kaydı %(day)s. Santralden yeni dosya isteyin."
 
+msgid "The last weather came from the German weather service on %(when)s."
+msgstr "Son hava verisi Alman Meteoroloji Servisi'nden geldi: %(when)s."
+
 msgid "The last weather came from the free access on %(when)s."
 msgstr "Son hava verisi ücretsiz erişimden geldi: %(when)s."
 

@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 from django.db import connections
+from django.urls import reverse
 
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -24,6 +25,7 @@ from pyracast.openmeteo.series import Model, Point
 from pyracast.weather_centres import reads
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import Source
+from tests.support.api import verified_admin
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
@@ -93,6 +95,27 @@ def test_run_that_is_there_in_time_serves_the_first_look(morning: Morning) -> No
     assert receipt.billed_weight == 0
     assert WeatherUsage.objects.get(service__mode="dwd").billed_weight == 0
     assert CENTRE not in str(list(morning.rows().values("inputs", "payloads")))
+
+
+@pytest.mark.parametrize(
+    ("language", "sentence"),
+    [
+        ("en", "The last weather came from the German weather service on"),
+        ("tr", "Son hava verisi Alman Meteoroloji Servisi'nden geldi:"),
+    ],
+)
+def test_settings_name_the_german_service_after_its_run(
+    morning: Morning, language: str, sentence: str
+) -> None:
+    _nobody_has_icon(morning)
+    _look(morning, REFERENCE)
+    centre_keeps(GATE_ICON)
+    _look(morning, WINDOW[-1])
+    client, _ = verified_admin()
+
+    page = client.get(reverse("admin:workspace_settings"), HTTP_ACCEPT_LANGUAGE=language)
+
+    assert sentence in page.content.decode()
 
 
 def test_run_of_the_paid_service_goes_first(morning: Morning) -> None:

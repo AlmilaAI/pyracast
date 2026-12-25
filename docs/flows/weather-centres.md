@@ -37,6 +37,7 @@ forecast reads it yet.
 - Its requests are metered as morning work. A refusal, limit or price of its address stays on the receipt and
   never closes the paid road or raises an alarm; while the account itself is refused or paused it is not asked.
 - To stop a source, stop asking for it. Its number, migration and rows stay: code that does not know the source
-  of a stored row collects nothing.
+  of a stored row collects nothing. So never take the German ICON run back by reverting its code: take
+  `Road.DWD` out of `ROADS` (`src/pyracast/openmeteo/access.py`).
 - Failures leave a warning in the log and no alarm. Console Settings, under Weather history, names the last
   run of each source, its arrival, and the days held and missing.

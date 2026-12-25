@@ -3,13 +3,16 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from threading import Event
 from time import monotonic
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import numpy as np
 import pytest
 
+from pyracast import outbound
 from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store import objects
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import reads
 from pyracast.weather_centres.models import CentreRun
@@ -212,6 +215,29 @@ def test_front_that_ends_too_early_is_read_further(
 
     assert _read().values.tolist() == expected
     assert len(stores.requests) > 2 * before
+
+
+def test_part_of_a_slow_line_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    waited: list[int] = []
+    asked: list[str] = []
+
+    class Slow(CentreStores):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if "/T_2M/" in request.url.path and request.url.path.endswith("PT005H00M.grib2"):
+                asked.append(request.headers["Range"])
+                waited[:] = [8]
+            return super().__call__(request)
+
+    def clock() -> float:
+        return monotonic() + sum(waited)
+
+    monkeypatch.setattr(objects, "monotonic", clock)
+    monkeypatch.setattr(outbound, "time", SimpleNamespace(monotonic=clock))
+    with recorded.opened(Slow(), monkeypatch):
+        content = _read(seconds=60)
+
+    assert content.values.size
+    assert len(asked) == 1
 
 
 def test_connection_that_stands_still_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:

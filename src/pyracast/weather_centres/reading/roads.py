@@ -44,8 +44,9 @@ TOKEN_ADDRESS = "https://planetarycomputer.microsoft.com/api/sas/v1/token/ukmoeu
 _MEGABYTE = 1024 * 1024
 _BUSY_PAUSE_SECONDS = 0.5
 # Connections of the German service can sink to 20 kB/s and stay there.
-STALLED_AFTER_SECONDS = 6
-# Four tries of a part that stalls, of 6, 12, 18 and 24 seconds.
+# A slow but steady line needs about ten seconds for a part, while eight are read side by side.
+STALLED_AFTER_SECONDS = 15
+# Three tries of a part that stalls, of 15, 30 and 45 seconds: the last begins within this time.
 PART_SECONDS = 60
 
 
