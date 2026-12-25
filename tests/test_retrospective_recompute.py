@@ -62,6 +62,7 @@ from tests.support.method_issues import (
     enrol_capacity,
     enroll,
     fake_version,
+    issue_only_by,
     neutral_plant,
     recorded_access,
 )
@@ -103,6 +104,7 @@ def site(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     scenario = Morning(system, plant, facts, monkeypatch, now=NOW + STEP)
     monkeypatch.setattr(timezone, "now", lambda: scenario.now)
     recorded_access(monkeypatch, settings)
+    issue_only_by(monkeypatch, VERSION)
     scenario.transport()
     return scenario
 

@@ -311,7 +311,15 @@ def test_a_day_keeps_its_old_forecast_after_a_fault_and_not_without_data(
 ) -> None:
     live(ready, LAST)
     fake_version(ready.monkeypatch, status=status)
-    assert finish(press(ready, LAST)) == [("not_computed", reason)]
+    request = press(ready, LAST)
+    finish(request)
+    unit = request.units.get()
+    while unit.status == "retry":
+        assert forecasts(ready, LAST) == left
+        ready.now = unit.available_at
+        RETROSPECTIVE_UNIT.deliver(unit.pk)
+        unit.refresh_from_db()
+    assert (unit.outcome, unit.reason) == ("not_computed", reason)
     assert forecasts(ready, LAST) == left
     assert LAST not in planned_days(ready)
     fake_version(ready.monkeypatch)
