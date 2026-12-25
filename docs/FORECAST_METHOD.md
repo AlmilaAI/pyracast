@@ -12,7 +12,7 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   morning never imports it.
 - It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
   horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`).
-  `pyracast.forecast_method.method.choose_version` selects `open-blend-v4`, the usual version, for any
+  `pyracast.forecast_method.method.choose_version` selects `open-blend-v4` for any
   computable layout; [the record](#by-the-record) decides which is issued.
   `open-blend-v2` (single default tracker `pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) and
   `open-blend-v3` stay registered to replay recorded issues under the legacy 2.0 MW boundary
@@ -23,8 +23,8 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   day.
 - Four intervals stay independent: each measurement row carries its own (`15`, `30` or `60` minutes), the
   method calculates hourly, delivery follows the plant's, and market periods follow the contract.
-- The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
-  day (`pyracast.incidents.capacity_in_service`). Meter
+- The DC per day is the capacity in service: the capacity rows scaled by that day's recorded partial
+  outages (`pyracast.incidents.capacity_in_service`). Meter
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
   are left out, of a planned one only those without production. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
   `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter
@@ -66,8 +66,9 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 tomorrow and `open-blend-v5-shared` today and the day after. Where one fails or withholds a day the next
 answers: v6, v5-shared, `open-blend-v4`.
 - `TOMORROW_VERSION` and `LONG_RECORD_VERSION` in `pyracast.method_forecasts.issue`, set to an earlier version,
-  return every plant to it; stored days keep theirs. Turn back only by `TOMORROW_VERSION`: an older release
-  does not see stored `open-blend-v6` days and mails older figures.
+  return every plant to it; stored days keep theirs. A release with
+  `pyracast.method_forecasts.issue.UnknownVersionError` shows and mails later releases' days, recomputing one
+  only when its own capacity in service changes; under an earlier one turn back only by `TOMORROW_VERSION`.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models.
@@ -110,8 +111,7 @@ answers: v6, v5-shared, `open-blend-v4`.
 - Power is floored at zero, and the same chain on clear-sky light gives the reference the correction needs.
 - At issuance, `src/pyracast/forecast_method/quarters.py` disaggregates each issued hour into four
   `"15"` quarters by uncapped five-minute clear-sky power share inside that hour, capping each quarter
-  at the in-service limit with excess redistributed inside the hour so the four quarters sum exactly to
-  the hour.
+  at the in-service limit with the excess redistributed so the four quarters sum exactly to the hour.
 - The solar and irradiance code derives from pvlib (`src/pyracast/forecast_method/LICENSE-pvlib.txt`). CI's
   scientific check compares fixed and tracking arrays with pvlib's models composed in this sequence, and
   `tests/fixtures/forecast_method/` pins its results.

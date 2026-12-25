@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
-from django.db.models import F, OuterRef, Subquery
+from django.db.models import F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
 from pyracast.plants.capacity import Row
@@ -36,6 +36,7 @@ from pyracast.plants.issued_forecasts import (
     issue_is_stale,
 )
 from pyracast.plants.models import (
+    METHOD_SERIES,
     ForecastSeries,
     MethodIssue,
     MethodIssueVersion,
@@ -96,17 +97,25 @@ def issue_figure_source(
     )
 
 
+def may_be_provisional(version: str) -> bool:
+    """Of a version that only a later release knows, the record days it stored decide."""
+    return version == ForecastSeries.OPEN_BLEND_V5 or version not in METHOD_SERIES
+
+
 def provisional_record_days(
     issue: MethodIssue, version: MethodIssueVersion | None = None
 ) -> int | None:
     """Days of the plant's own production behind the shown figures, while they are too few for
     more than a provisional forecast."""
-    if issue.version != ForecastSeries.OPEN_BLEND_V5:
+    if not may_be_provisional(issue.version):
         return None
     kind, shown = ("method_issue", issue) if version is None else ("method_issue_version", version)
     try:
         with decoding(kind, shown.pk):
-            days = shown.diagnostics["method"]["record_days"]
+            method = shown.diagnostics["method"]
+            if issue.version not in METHOD_SERIES and "record_days" not in method:
+                return None
+            days = method["record_days"]
             if type(days) is not int or days < 0:
                 raise ValueError("A stored forecast needs a count of record days.")
     except DamagedStoredDataError as damage:
@@ -128,7 +137,8 @@ def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
         _eligible_issues(plant_id, known_by, current_basis_only=False)
         .annotate(shown_diagnostics=Coalesce(Subquery(updated), F("diagnostics")))
         .exclude(
-            version=ForecastSeries.OPEN_BLEND_V5,
+            Q(version=ForecastSeries.OPEN_BLEND_V5) | ~Q(version__in=METHOD_SERIES),
+            shown_diagnostics__method__has_key="record_days",
             shown_diagnostics__method__record_days__lt=SETTLED_RECORD_DAYS,
         )
         .exists()
