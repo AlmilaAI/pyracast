@@ -23,6 +23,7 @@ from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.inputs import recorded_call
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.readiness import plant_forecast_reasons
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.event_messages import missing_forecast_step
 from pyracast.notifications.first_email import LONGER_FILE, FirstEmailWait, first_email_wait
@@ -30,7 +31,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.capacity import Row
+from pyracast.plants.capacity import Row, StorageSpec
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -611,6 +612,23 @@ def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
         "Production is higher than the plant&#x27;s details allow: level 1.30. Check the panel "
         "power (DC), panel direction, meter point and the unit of the production values."
     ) in page
+
+
+def test_a_planned_battery_does_not_hide_that_production_is_too_high(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, admin, plant = seeded(20)
+    today = Row(1, date(2026, 11, 1), 80, 100, arrays=TRACKING_ARRAYS)
+    planned = replace(today, entry=2, first_day=AFTER, storage=StorageSpec(present=True))
+    enrol_capacity(plant, admin, REFERENCE - HOUR, (today, planned))
+    _base_at_level(monkeypatch, lambda day: 1.3 if day == TOMORROW else 1.0)
+
+    run_morning_schedule(plant, monkeypatch)
+
+    above, battery = "production_above_power", "unsupported_site_equipment"
+    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == [above]
+    assert [reason["code"] for reason in _reasons(member, plant, AFTER)] == [battery]
+    assert {reason.code for reason in plant_forecast_reasons(plant)} == {above, battery}
 
 
 @pytest.mark.parametrize(
