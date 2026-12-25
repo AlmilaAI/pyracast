@@ -273,7 +273,6 @@ export function PlantWorkspace({
                                     forecastInterval={
                                         currentPlant.forecast_interval_minutes
                                     }
-                                    regime={currentPlant.regime}
                                     productionFromFiles={
                                         configuration !== null &&
                                         !currentPlant.readings_unavailable &&

@@ -3,7 +3,7 @@ import { ForecastWait } from "@/features/plant/forecast-wait";
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import type { ReactNode } from "react";
-import type { Forecast, Plant } from "@/lib/api";
+import type { Forecast } from "@/lib/api";
 import { contactEmail } from "@/lib/public-metadata";
 import { ContactText } from "@/ui/contact-email";
 import {
@@ -26,7 +26,6 @@ import {
 
 export function ForecastPanel({
     forecast,
-    regime,
     retrying = false,
     productionFromFiles = false,
     afterTotal,
@@ -34,7 +33,6 @@ export function ForecastPanel({
     onToggleAsIssued,
 }: {
     forecast: Forecast;
-    regime?: Plant["regime"];
     retrying?: boolean;
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
@@ -134,7 +132,6 @@ export function ForecastPanel({
             {day.kind === "issued" ? (
                 <ForecastSummary
                     forecast={forecast}
-                    regime={regime}
                     retrying={retrying}
                     productionFromFiles={productionFromFiles}
                     result={day.result}
