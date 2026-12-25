@@ -247,8 +247,8 @@ def test_a_job_that_may_have_run_over_is_asked_about_once_and_reopened(
     assert stations_out(plant_day, TODAY + 3 * DAY) == set()
     text = mail_text(plant_day, first_morning).replace("\n", " ")
     assert (
-        "26 Aral\u0131k 2026 tarihinden beri 3 inverter istasyonu devre d\u0131ş\u0131; "
-        "bugünden itibaren devrede say\u0131l\u0131yor. Hâlâ devre d\u0131ş\u0131 m\u0131?"
+        "3 inverter istasyonu bugünden itibaren yeniden devrede say\u0131l\u0131yor. "
+        "Hâlâ devre d\u0131ş\u0131 m\u0131?"
     ) in text
     [listed] = plant_day.read("outages")["results"]
     assert (listed["status"], listed["expected_return_on"]) == ("resolved", None)

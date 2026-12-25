@@ -9,6 +9,18 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #, python-format
+msgid ""
+"%(count)d inverter station counts as in service again from today. Still out?"
+msgid_plural ""
+"%(count)d inverter stations count as in service again from today. Still out?"
+msgstr[0] ""
+"%(count)d inverter istasyonu bugünden itibaren yeniden devrede sayılıyor. "
+"Hâlâ devre dışı mı?"
+msgstr[1] ""
+"%(count)d inverter istasyonu bugünden itibaren yeniden devrede sayılıyor. "
+"Hâlâ devre dışı mı?"
+
+#, python-format
 msgid "%(count)d inverter station out"
 msgid_plural "%(count)d inverter stations out"
 msgstr[0] "%(count)d inverter istasyonu devre dışı"
@@ -76,12 +88,6 @@ msgstr "%(day)s tarihinden beri %(state)s. Hâlâ devre dışı mı?"
 #, python-format
 msgid "%(state)s since %(day)s. Still so?"
 msgstr "%(day)s tarihinden beri %(state)s. Hâlâ böyle mi?"
-
-#, python-format
-msgid "%(state)s since %(day)s; counted as in service from today. Still out?"
-msgstr ""
-"%(day)s tarihinden beri %(state)s; bugünden itibaren devrede sayılıyor. Hâlâ"
-" devre dışı mı?"
 
 #, python-format
 msgid ""
