@@ -171,7 +171,7 @@ def test_past_estimates_and_issued_forecasts_have_separate_states(
         assert body["plant_name"] == plant.plant.name
         assert body["assumed_state"] is None
         assert body["forecast_reasons"] == []
-        if plant is sibling or -6 <= offset <= -3:
+        if plant is sibling or -6 <= offset <= -3 or offset == -1:
             assert_missing_issued_forecast(body)
             assert set(value) == FIGURE
             assert value["resolution_minutes"] == 60

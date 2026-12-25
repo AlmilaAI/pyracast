@@ -42,7 +42,13 @@ from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
-from tests.support.method_issues import HISTORY_FROM, capacity_of, enroll, neutral_plant
+from tests.support.method_issues import (
+    HISTORY_FROM,
+    capacity_of,
+    enroll,
+    neutral_plant,
+    present_version,
+)
 from tests.support.official_schedule import record_link, stored_snapshot
 from tests.support.retrospective import held_run
 
@@ -456,6 +462,7 @@ class SeriesReads:
 @pytest.fixture(name="series_reads")
 def series_reads_fixture(monkeypatch: pytest.MonkeyPatch) -> SeriesReads:
     system, plant = neutral_plant(monkeypatch)
+    present_version(monkeypatch, METHOD)
     facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=ROWS)
     client = Client()
     client.force_login(system.member)

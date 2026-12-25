@@ -25,6 +25,15 @@
       </ul>
     </section>
   {% endif %}
+  {% if past_days_left %}
+    <section class="panel" aria-labelledby="past-forecasts-title">
+      <div class="panel-head">
+        <h2 id="past-forecasts-title">{% translate "Renew past forecasts" %}</h2>
+        <a class="text-link" href="{% url 'admin:workspace_operations' %}#past-forecasts">{% translate "Open operations" %}</a>
+      </div>
+      <p>{% blocktranslate count count=past_days_left %}{{ count }} day was forecast by an earlier method.{% plural %}{{ count }} days were forecast by an earlier method.{% endblocktranslate %}</p>
+    </section>
+  {% endif %}
   {% if without_an_offer %}
     <section class="panel" aria-labelledby="without-offer-title">
       <div class="panel-head"><h2 id="without-offer-title">{% translate "Plants that get our forecast without an accepted offer" %}</h2></div>

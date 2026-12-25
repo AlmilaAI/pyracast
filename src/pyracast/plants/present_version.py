@@ -1,0 +1,63 @@
+"""Which live forecast holds its day: a full one of the present version from the morning before."""
+
+from datetime import UTC, timedelta
+
+from django.db.models import DateTimeField, F, Func, Q, QuerySet
+from django.db.models.functions import TruncTime
+from django.db.models.lookups import Exact
+
+from pyracast.update_clock import MORNING_UTC, ONE_REFERENCE_FROM
+
+from .models import (
+    METHOD_SERIES,
+    RESERVE_FOR,
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+)
+
+PRESENT_VERSION: str = ForecastSeries.OPEN_BLEND_V7
+
+
+def at_the_morning(moment: str) -> Q:
+    # A `__time` lookup would read the clock of the active zone, which is Istanbul in the console.
+    return Q(Exact(TruncTime(moment, tzinfo=UTC), MORNING_UTC.replace(tzinfo=None)))
+
+
+def of_the_morning() -> Q:
+    """The morning's forecast, which scores its day and holds its alarms, whatever later rounds of
+    that day made."""
+    return at_the_morning("reference_at") | Q(reference_at__lt=ONE_REFERENCE_FROM)
+
+
+def of_another_version() -> Q:
+    return ~Q(version=PRESENT_VERSION)
+
+
+def of_a_later_version() -> Q:
+    """Of the one that was turned back from, or of one that only a later release knows."""
+    return ~Q(version__in=METHOD_SERIES[: METHOD_SERIES.index(ForecastSeries(PRESENT_VERSION)) + 1])
+
+
+def reserve() -> Q:
+    """A forecast that stood in for a morning on which the usual one could not be made."""
+    return Q(diagnostics__has_key=RESERVE_FOR)
+
+
+def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    local_slot = Func(
+        F("plant__region__timezone"),
+        F("slot_at"),
+        function="timezone",
+        output_field=DateTimeField(),
+    )
+    return issues.alias(local_slot=local_slot).filter(
+        ~of_another_version(),
+        ~reserve(),
+        of_the_morning(),
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        issued_at__lt=F("cutoff_at"),
+        local_slot__gte=F("target_date") - timedelta(days=1),
+    )

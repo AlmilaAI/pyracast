@@ -205,6 +205,7 @@ CUSTOMER_FIELDS = {
     "before",
     "bifacial",
     "bifaciality",
+    "calculated_afterwards",
     "can_admin",
     "can_edit",
     "can_propose",

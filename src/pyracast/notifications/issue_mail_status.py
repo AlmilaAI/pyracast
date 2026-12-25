@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 
 from django.db.models import Q
@@ -87,3 +87,22 @@ def live_issue_mail_statuses(
                 ImpactMailStatus.PENDING if _pending(row, now) else ImpactMailStatus.NONE
             )
     return result
+
+
+def forget_forecasts(issue_ids: Collection[int]) -> None:
+    """The emails of a past day outlive its forecast: a side that names one of these names none."""
+    deliveries = NotificationDelivery.objects.all()
+    deliveries.filter(method_issue__in=issue_ids).update(
+        method_issue=None,
+        method_issue_version=None,
+        tomorrow_overlay_revision_ids=None,
+        tomorrow_served_minutes=None,
+        tomorrow_update_status="",
+    )
+    deliveries.filter(today_issue__in=issue_ids).update(
+        today_issue=None,
+        today_issue_version=None,
+        today_overlay_revision_ids=None,
+        today_served_minutes=None,
+        today_update_status="",
+    )

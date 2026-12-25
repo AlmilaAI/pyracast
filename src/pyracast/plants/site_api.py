@@ -24,7 +24,7 @@ from pyracast.metering.plant_codes import plant_code_state, propose_code, worksp
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
-    plants_forecast_reasons,
+    plants_notices,
     with_readiness,
 )
 from pyracast.notifications.overview import reminder_summaries
@@ -141,7 +141,7 @@ type SitesWithReasons = tuple[list[Site], dict[int, tuple[ForecastReason, ...]]]
 
 def _with_forecast_reasons(regions: Sequence[Region], now: datetime) -> SitesWithReasons:
     records = sites(regions, with_readiness(Plant.objects.all(), now))
-    return records, plants_forecast_reasons([s.plant for s in records if s.plant], now=now)
+    return records, plants_notices([s.plant for s in records if s.plant], now=now)
 
 
 def _without_readings(regions: Sequence[Region]) -> SitesWithReasons:

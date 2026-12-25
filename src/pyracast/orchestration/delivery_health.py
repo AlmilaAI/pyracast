@@ -79,7 +79,11 @@ from pyracast.method_forecasts.forecast_update_reconcile import (
 )
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
-from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
+from pyracast.method_forecasts.readiness import (
+    ForecastReason,
+    above_power_by_region,
+    not_forecast_yet_region_ids,
+)
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
     morning_goes_on,
@@ -194,6 +198,10 @@ class Window:
         """The plant of each of the `silent_forecasts_in_turn`."""
         jobs = silent_forecasts_in_turn(self.now, self.customers)
         return dict(jobs.values_list("pk", "plant_id"))
+
+    @cached_property
+    def above_power(self) -> Mapping[int, ForecastReason]:
+        return above_power_by_region(self.now)
 
 
 @dataclass(frozen=True)
@@ -515,6 +523,12 @@ CHECKS: tuple[Check, ...] = (
         "plants_not_forecast_yet",
         "plants",
         _not_forecast_yet,
+        alarm=False,
+    ),
+    Check(
+        "production_above_power",
+        "plants",
+        lambda window: _regions(window.above_power),
         alarm=False,
     ),
     Check(

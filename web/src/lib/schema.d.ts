@@ -1809,6 +1809,7 @@ export interface components {
             provisional_record_days?: number | null;
             /** Format: date-time */
             updated_at: string | null;
+            calculated_afterwards: boolean;
             daylight_windows?:
                 components["schemas"]["DaylightWindowOutput"][] | null;
             issue?: components["schemas"]["IssueOutput"] | null;

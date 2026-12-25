@@ -57,7 +57,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   format. Show tomorrow first, stopped hours as zero and incomplete ones as "—". No list has night
   hours; stopped and incomplete hours stay. Body tables stay hourly.
 - Note saved, stale, incomplete, updating or failed figures. When production
-  is behind, both emails repeat Forecast's warning; for a plant fed by files only from the age in
+  is behind, or above what the plant's details allow, both emails repeat Forecast's warning;
+  the first for a plant fed by files only from the age in
   `src/pyracast/method_forecasts/production_record.py`.
 - Outages, open or just ended as stated, prompt a question with an Outages link, without titles or notes;
   one line names what is in service.

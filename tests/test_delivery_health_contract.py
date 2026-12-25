@@ -71,6 +71,7 @@ COUNTERS = (
     "saved_forecast_notifications",
     "paused_notifications",
     "failed_forecast_updates",
+    "production_above_power",
 )
 
 
