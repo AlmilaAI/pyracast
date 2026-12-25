@@ -798,7 +798,9 @@ def _market_totals(now: datetime, *, internal: bool) -> dict[str, int]:
 
 def _ended_production_files(now: datetime) -> tuple[EndedProductionFile, ...]:
     mailed = Plant.objects.active().filter(
-        region__in=mailed_regions().filter(status=RegionStatus.APPROVED, tenant__is_internal=False)
+        region__in=mailed_regions().filter(
+            status=RegionStatus.APPROVED, tenant__is_internal=False, delivery_ends_at=None
+        )
     )
     return tuple(
         EndedProductionFile(plant.name, production_review_url(plant.region_id), last_day)

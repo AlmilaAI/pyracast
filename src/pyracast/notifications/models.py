@@ -537,6 +537,7 @@ class DeliveryRecipient(models.Model):
 
 class ReminderState(models.TextChoices):
     SENDING = "sending", "Sending"
+    FORECASTS_OFF = "forecasts_off", "Off until the operator turns the forecasts on again"
     PAUSED_BY_USER = "paused_by_user", "Paused"
     WAITING_FOR_APPROVAL = "waiting_for_approval", "Waiting for approval"
     NO_RECIPIENTS = "no_recipients", "No recipients"

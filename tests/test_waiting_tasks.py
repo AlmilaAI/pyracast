@@ -352,6 +352,16 @@ def test_a_plant_whose_firm_gets_our_forecast_is_listed_until_it_accepts(
     assert waiting(local("2028-01-01 10:00")).without_an_offer == [plant]
 
 
+def test_a_plant_is_no_longer_listed_once_its_forecasts_are_turned_off(
+    operator: User, firm: Firm
+) -> None:
+    plant = Plant.objects.select_related("region").get()
+    forecast_mail(plant.region, "filer@plan.example")
+    assert waiting(NOON).without_an_offer == [plant]
+    Region.objects.update(delivery_ends_at=NOON + timedelta(hours=10))
+    assert waiting(NOON).without_an_offer == []
+
+
 def test_the_list_takes_as_many_queries_for_many_plants_as_for_one(
     operator: User, firm: Firm, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
@@ -473,6 +483,11 @@ def test_an_acceptance_stands_while_its_invoice_is_valid(operator: User, firm: F
         answer(operator, offer.mail, OfferAnswer.DECLINED)
     offer.refresh_from_db()
     assert offer.state == "accepted"
+    pay(operator, offer, TODAY)
+    paid = "accepted offer until 31 December 2027 and its invoice is paid. Ask us"
+    with pytest.raises(DomainError, match=paid):
+        answer(operator, offer.mail, OfferAnswer.DECLINED)
+    pay(operator, offer, None)
     answer(operator, offer.mail, OfferAnswer.ACCEPTED, TODAY, "Name corrected")
     cancel(operator, offer)
     answer(operator, offer.mail, OfferAnswer.DECLINED)

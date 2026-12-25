@@ -481,6 +481,7 @@
         },
         "ReminderState": {
             "sending": "On",
+            "forecasts_off": "Forecasts off",
             "paused_by_user": "Off",
             "waiting_for_approval": "Waiting for approval by Pyracast",
             "no_recipients": "No recipients",
@@ -502,7 +503,8 @@
         "SiteAttention": {
             "setup_incomplete": "Adding this plant is not finished.",
             "review_rejected": "Pyracast did not approve this plant.",
-            "suspended": "Forecasts for this plant are stopped. Write to Pyracast: {contact}"
+            "suspended": "Forecasts for this plant are stopped. Write to Pyracast: {contact}",
+            "forecasts_off": "Forecasts off"
         },
         "PlantEditBlock": {
             "suspended": "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: {contact}"

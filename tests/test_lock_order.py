@@ -36,9 +36,12 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import RecipientRole, ReminderRecipient, ReminderSchedule
 from pyracast.notifications.operations import MemberChoice, configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
+from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import Region
 from pyracast.regions.workspaces import open_workspace
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
@@ -62,6 +65,7 @@ from tests.support.notifications import (
     member_set,
     schedule_addresses,
 )
+from tests.support.offers import answer, sent_offer
 from tests.support.plant_operations import make_plant
 from tests.support.support_visits import editing_on, operator_in_visit
 from tests.support.weather_loads import WeatherScenario, shorten_history
@@ -1885,3 +1889,28 @@ def test_reserved_meter_claim_racing_disconnect_keeps_locks_separate(
     assert projected is None
     job.refresh_from_db()
     assert job.status == "superseded"
+
+
+@pytest.mark.parametrize("press", ["stop", "back", "yes"])
+def test_a_plants_forecast_delivery_locks_the_operator_the_workspace_and_then_the_plant(
+    monkeypatch: pytest.MonkeyPatch, press: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    group(system, ["plan@santral.example"])
+    access, offer = Platform(system.admin), sent_offer(plant, system.admin, NOW)
+    if press != "stop":
+        Region.objects.update(delivery_ends_at=NOW)
+    act = {
+        "stop": lambda: turn_off_tonight(access, system.region.pk, "By telephone"),
+        "back": lambda: turn_on_again(access, system.region.pk),
+        "yes": lambda: answer(system.admin, offer.mail, OfferAnswer.ACCEPTED, NOW.date()),
+    }
+
+    with lock_order() as order:
+        act[press]()
+
+    mails = ["outreach_outreachmail", "outreach_offer"] if press == "yes" else []
+    (locks,) = order.row_locks
+    assert [*dict.fromkeys(locks)] == [PERSON, "accounts_tenant", "regions_region", *mails]
+    assert order.late == []
+    assert (Region.objects.get().delivery_ends_at is None) == (press != "stop")

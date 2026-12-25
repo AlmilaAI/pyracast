@@ -271,6 +271,14 @@ class RegimeEvidenceForm(forms.Form):
     )
 
 
+class DeliveryEndForm(forms.Form):
+    asked_by = forms.CharField(
+        max_length=200,
+        label=gettext_lazy("Who asked for it, and when? Only you see it."),
+    )
+    inbox_checked = forms.BooleanField(label=gettext_lazy("I looked in the inbox today"))
+
+
 class UnlicensedGridLevelForm(forms.Form):
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     entry = forms.IntegerField(min_value=1, widget=forms.HiddenInput)

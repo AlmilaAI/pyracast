@@ -28,7 +28,7 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
     if (
         not region.approved_revision
         or not region.approved_at
-        or not revision_can_notify(region.pk, region.approved_revision)
+        or not revision_can_notify(region.pk, region.approved_revision, now)
     ):
         return False
     schedule = ReminderSchedule.objects.filter(region=region).select_related("region").first()

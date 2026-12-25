@@ -226,6 +226,7 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     addresses = ReminderAddressesOutput(allow_null=True)
     member_set = serializers.RegexField(DISCLOSURE, allow_null=True)
     deliveries = ReminderDeliveryOutput(many=True)
+    forecasts_off_since = serializers.DateField(allow_null=True)
     first_email = FirstEmailWaitOutput(allow_null=True)
 
 

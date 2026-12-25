@@ -11,7 +11,10 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { Region, RegionScope } from "@/lib/api";
+import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
+import { contactEmail } from "@/lib/public-metadata";
+import { ContactText } from "@/ui/contact-email";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
 import { Resource } from "@/ui/resource";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
@@ -48,7 +51,7 @@ const START: Panel = { draft: EMPTY, outcome: "none", dropped: [] };
 
 function ReminderView({ answer }: { answer: Answer }) {
     const t = useTranslations("Reminders");
-    if (!answer.enabled) return null;
+    if (!answer.enabled || answer.forecasts_off_since) return null;
     const updated = updatesFollow(answer.updates, answer.send_time);
     return (
         <>
@@ -208,6 +211,7 @@ function OutcomeLine({
 
 function ReminderSettings({ scope, region, focusFallback }: ReminderProps) {
     const t = useTranslations("Reminders");
+    const format = useFormat();
     const headingId = useId();
     const resource = useApiQuery(PATH, { path: scope });
     const refresh = useRefresh();
@@ -293,6 +297,19 @@ function ReminderSettings({ scope, region, focusFallback }: ReminderProps) {
                     <div className={styles.stateRow}>
                         <StatusTag group="ReminderState" value={answer.state} />
                     </div>
+                )}
+                {answer?.forecasts_off_since && (
+                    <p>
+                        <ContactText
+                            text={t("offSince", {
+                                day: format.weekdayDay(
+                                    answer.forecasts_off_since,
+                                    plantDay(region.timezone),
+                                ),
+                                contact: contactEmail,
+                            })}
+                        />
+                    </p>
                 )}
                 <div aria-live="polite">
                     <OutcomeLine

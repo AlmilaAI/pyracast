@@ -140,6 +140,7 @@ CUSTOMER_FIELDS = {
     "production_by_upload",
     "has_confirmed_file",
     "old_production_day",
+    "forecasts_off_since",
     "readings_unavailable",
     "simulated",
     "configuration_assumed",

@@ -1168,7 +1168,8 @@
           "tenant_id": 1,
           "timezone": "Europe/Istanbul",
           "unavailable_reason": "forecast_unavailable",
-          "workspace_name": "Tenant"
+          "workspace_name": "Tenant",
+          "forecasts_off_since": null
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
@@ -2172,7 +2173,8 @@
           "send_time": "09:00",
           "state": "sending",
           "updates": "plan",
-          "workspace_member_count": 1
+          "workspace_member_count": 1,
+          "forecasts_off_since": null
         }
       ],
       "/api/tenants/1/regions/2/reminders/": [
@@ -2221,7 +2223,8 @@
           "send_time": "09:00",
           "state": "waiting_for_approval",
           "updates": "plan",
-          "workspace_member_count": 1
+          "workspace_member_count": 1,
+          "forecasts_off_since": null
         }
       ],
       "/api/tenants/1/registered-plants/?name=solar": [
@@ -3691,7 +3694,8 @@
           "tenant_id": 1,
           "timezone": "Europe/Istanbul",
           "unavailable_reason": "forecast_unavailable",
-          "workspace_name": "Tenant"
+          "workspace_name": "Tenant",
+          "forecasts_off_since": null
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
@@ -4497,7 +4501,8 @@
           "send_time": "09:00",
           "state": "sending",
           "updates": "plan",
-          "workspace_member_count": 1
+          "workspace_member_count": 1,
+          "forecasts_off_since": null
         }
       ],
       "/api/tenants/1/regions/2/reminders/": [
@@ -4519,7 +4524,8 @@
           "send_time": "09:00",
           "state": "waiting_for_approval",
           "updates": "plan",
-          "workspace_member_count": 1
+          "workspace_member_count": 1,
+          "forecasts_off_since": null
         }
       ],
       "/api/tenants/1/registered-plants/?name=solar": [

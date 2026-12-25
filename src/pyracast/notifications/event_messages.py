@@ -427,7 +427,7 @@ def _zero_price_hours(mail: OutboundMail) -> EventMessage | None:
 
 def awaited_step(schedule: ReminderSchedule, now: datetime) -> Step | None:
     """The step of the workspace administrator that the plant's first email waits for."""
-    if sending_since(schedule) is None:
+    if sending_since(schedule, now) is None:
         return None
     plant = Plant.objects.select_related("region").filter(region_id=schedule.region_id).first()
     wait = first_email_wait(plant, now) if plant else None

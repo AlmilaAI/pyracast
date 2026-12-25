@@ -48,7 +48,7 @@ def ask_for_first_steps(now: datetime) -> None:
         or not departure.MORNING_END <= clock.time() < LAST_ASKED
     ):
         return
-    due = [schedule.pk for schedule in _never_mailed(now) if _is_due(schedule, clock.date())]
+    due = [schedule.pk for schedule in _never_mailed(now) if _is_due(schedule, clock.date(), now)]
     if not due:
         return
     workspaces = [
@@ -90,17 +90,17 @@ def _never_mailed(now: datetime) -> QuerySet[ReminderSchedule]:
     )
 
 
-def _due_on(schedule: ReminderSchedule) -> date | None:
+def _due_on(schedule: ReminderSchedule, now: datetime) -> date | None:
     """The working day after the approval or after the email was switched on, then a week later."""
     if schedule.step_asked_on is not None:
         return departure.workday_after(schedule.step_asked_on + BEFORE_THE_LAST - timedelta(days=1))
-    since = sending_since(schedule)
+    since = sending_since(schedule, now)
     return departure.workday_after(departure.local(since).date()) if since else None
 
 
-def _is_due(schedule: ReminderSchedule, today: date) -> bool:
-    day = _due_on(schedule)
-    return day is not None and day <= today
+def _is_due(schedule: ReminderSchedule, day: date, now: datetime) -> bool:
+    due_on = _due_on(schedule, now)
+    return due_on is not None and due_on <= day
 
 
 def _last_morning_before_a_restore() -> date | None:
@@ -141,12 +141,12 @@ def _ask(workspace: tuple[int, Sequence[int]], *, now: datetime, today: date) ->
             for schedule in _never_mailed(now)
             .filter(pk__in=waiting)
             .select_for_update(of=("self",))
-            if _is_due(schedule, today)
+            if _is_due(schedule, today, now)
         ]
         restored = _last_morning_before_a_restore()
         asked = []
         for schedule in due:
-            if restored and _is_due(schedule, restored):
+            if restored and _is_due(schedule, restored, now):
                 count_step_mail(schedule, restored)
             else:
                 asked.append(schedule)

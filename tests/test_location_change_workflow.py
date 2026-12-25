@@ -536,7 +536,7 @@ def test_known_location_error_suspends_immediately_while_planned_move_keeps_serv
     )
     region.refresh_from_db()
     revision = region.revision
-    assert revision_can_notify(region.pk, revision)
+    assert revision_can_notify(region.pk, revision, NOW)
     mark_location_error(
         system.admin,
         region.pk,
@@ -553,7 +553,7 @@ def test_known_location_error_suspends_immediately_while_planned_move_keeps_serv
         region.approved_revision,
         change.status,
     ) == (40, 29, "suspended", revision, "pending")
-    assert not revision_can_notify(region.pk, revision)
+    assert not revision_can_notify(region.pk, revision, NOW)
     assert AuditEvent.objects.filter(region=region, details__cause="location_error").exists()
     assert submit(system)[1]["code"] == "plant_edit_blocked"
     if approve_request:

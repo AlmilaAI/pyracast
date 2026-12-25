@@ -14,7 +14,7 @@ from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.day_overlays import Overlays, past_day_overlays
 from pyracast.plants.forecast_selection import RequestedMode
-from pyracast.plants.forecasting import require_resolution
+from pyracast.plants.forecasting import missing_forecast, require_resolution
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days, chosen_retrospective_day
 from pyracast.plants.issued_forecasts import (
@@ -31,10 +31,17 @@ from pyracast.plants.models import (
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
+from pyracast.regions.delivery import forecasts_off_since, last_shown_day
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError, log_fault, stored_data
 
 FORECAST_DAYS = range(-366, 3)
+NO_FORECAST_UPDATE: dict[str, object] = {
+    "state": "none",
+    "updated_at": None,
+    "as_issued_available": False,
+    "showing_as_issued": False,
+}
 
 
 class PendingCallsReader(Protocol):
@@ -77,12 +84,7 @@ def _forecast_update_payload(
     extra_pending: Collection[tuple[datetime, datetime, str]],
 ) -> dict[str, object]:
     if chosen.issue is None:
-        return {
-            "state": "none",
-            "updated_at": None,
-            "as_issued_available": False,
-            "showing_as_issued": False,
-        }
+        return NO_FORECAST_UPDATE
     changed = display_changed(
         plant,
         chosen.version,
@@ -178,6 +180,9 @@ def plant_outlook(
             raise DomainError(ErrorCode.DATE_OUT_OF_RANGE)
         if mode == "best" and target_date >= today:
             raise ValidationError({"selection_mode": [UNEXPECTED]})
+        shown_through = last_shown_day(region, now)
+        if shown_through is not None and target_date > shown_through:
+            return _closed_day(plant, target_date, now)
         with stored_data("plant", plant.pk, target_date, "outlook"):
             extra_pending: Collection[tuple[datetime, datetime, str]] = (
                 pending_calls(plant, now, target_dates=(target_date,))
@@ -225,10 +230,7 @@ def plant_outlook(
                 overlays=overlays,
             )
             outlook.update(
-                tenant_id=region.tenant_id,
-                workspace_name=region.tenant.name,
-                region_id=region.pk,
-                plant_name=plant.name,
+                _plant_identity(plant),
                 forecast_basis=forecast_basis(effective_chosen) if forecast_basis else None,
                 forecast_update=_forecast_update_payload(
                     plant,
@@ -274,6 +276,27 @@ def plant_outlook(
             outlook, readings(plant, now, target_date, shown, coming=target_date >= today)
         )
     return outlook
+
+
+def _closed_day(plant: Plant, target_date: date, now: datetime) -> dict[str, object]:
+    """A coming day while the forecasts are off: the reader learns since when, and no hour of it."""
+    return {
+        **missing_forecast(plant, target_date, now),
+        **_plant_identity(plant),
+        "forecasts_off_since": forecasts_off_since(plant.region, now),
+        "forecast_basis": None,
+        "forecast_update": NO_FORECAST_UPDATE,
+        "forecast_reasons": (),
+    }
+
+
+def _plant_identity(plant: Plant) -> dict[str, object]:
+    return {
+        "tenant_id": plant.region.tenant_id,
+        "workspace_name": plant.region.tenant.name,
+        "region_id": plant.region_id,
+        "plant_name": plant.name,
+    }
 
 
 def _add_readings(outlook: dict[str, Any], readings: OutlookReadings) -> None:
