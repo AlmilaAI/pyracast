@@ -60,10 +60,12 @@ from pyracast.plants.production_changes import (
     change_production,
 )
 from pyracast.platform_admin.read_models import waiting_step_actions
+from pyracast.platform_admin.silent_record import silent_record_of
+from pyracast.regions.models import Region, RegionStatus
 from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import expired_admin, verified_admin
 from tests.support.approvals import approve_region
-from tests.support.customer_ranks import only_pyracast_looks
+from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import check_proposal, publish
 from tests.support.meter_periods import attach, release
@@ -74,6 +76,7 @@ from tests.support.plant_operations import make_plant
 from tests.support.production_files import import_file
 from tests.support.provider_rows import with_provider_rows
 from tests.support.sites import submit_site
+from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -917,6 +920,27 @@ def test_a_registration_in_review_names_the_silent_workspace_that_runs_its_code(
 
     approve_region(operator, plant.region_id, NOW, verified_market_code=False)
     assert line not in review()
+
+
+@pytest.mark.parametrize("case", ["customer's plant beside it", "suspended", "own workspace"])
+def test_a_registration_in_review_names_no_workspace_to_invite_into_without_a_silent_record(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    silent_system, silent = make_plant(monkeypatch, label="silent")
+    connect(silent, silent_system.admin)
+    only_pyracast_looks(silent_system)
+    _, plant = _console_plant(monkeypatch, approved=False, eic=CONSOLE_EIC)
+    assert silent_record_of(plant) is not None
+
+    if case == "customer's plant beside it":
+        mail_to(sibling_plant(silent_system))
+    elif case == "suspended":
+        Region.objects.filter(pk=silent.region_id).update(status=RegionStatus.SUSPENDED)
+    else:
+        Region.objects.filter(pk=plant.region_id).update(tenant=silent_system.tenant, latitude=39.5)
+        plant = Plant.objects.get(pk=plant.pk)
+
+    assert silent_record_of(plant) is None
 
 
 def test_console_reviews_conflicting_verified_identity_without_changing_the_feed(

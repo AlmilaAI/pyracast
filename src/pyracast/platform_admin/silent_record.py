@@ -8,7 +8,8 @@ from pyracast.metering.market_priority import connected_plants
 from pyracast.metering.models import EpiasConnection, PlantCodeProposal
 from pyracast.method_forecasts.retrospective import first_live_issue_day
 from pyracast.plants.models import Plant
-from pyracast.regions.customer_order import region_ids, silent_by
+from pyracast.regions.customer_order import silent_by, workspace_ids
+from pyracast.regions.models import RegionStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,10 +27,11 @@ def silent_record_of(plant: Plant) -> SilentRecord | None:
         connected_plants()
         .filter(
             Q(eic__in=proposed.values("eic")) | Q(eic__in=held.values("eic")),
-            silent_by("plant__region", region_ids),
+            silent_by("plant__region__tenant", workspace_ids),
+            plant__region__status=RegionStatus.APPROVED,
             plant__region__tenant__is_internal=False,
         )
-        .exclude(plant=plant)
+        .exclude(plant__region__tenant=plant.region.tenant_id)
         .select_related("plant__region__tenant")
         .order_by("pk")
         .first()
