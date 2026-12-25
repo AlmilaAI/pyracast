@@ -681,7 +681,7 @@ export function ProductionImport({
     function upload(file: File) {
         const problem = /\.xls$/i.test(file.name)
             ? "old"
-            : !/\.(?:xlsx|csv)$/i.test(file.name)
+            : !/\.(?:xlsx|csv|txt)$/i.test(file.name)
               ? "unsupported"
               : file.size > 7 * 1024 * 1024
                 ? "large"
@@ -885,7 +885,7 @@ export function ProductionImport({
                         ref={picker}
                         hidden
                         type="file"
-                        accept=".csv,.xlsx"
+                        accept=".csv,.txt,.xlsx"
                         onChange={(e) => {
                             const file = e.target.files?.[0];
                             if (file) upload(file);
