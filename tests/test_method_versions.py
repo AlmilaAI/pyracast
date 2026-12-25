@@ -371,6 +371,7 @@ def test_method_version_series_and_slot_uniqueness_constraints(
         ("open-blend-v4", 2),
         ("open-blend-v5", 3),
         ("open-blend-v5-shared", 4),
+        ("open-blend-v6", 5),
     ):
         MethodIssue.objects.create(
             plant=plant,
@@ -392,7 +393,9 @@ def test_method_version_series_and_slot_uniqueness_constraints(
             inputs={},
             diagnostics={},
         )
-    for offset, series in enumerate(("open-blend-v4", "open-blend-v5", "open-blend-v5-shared")):
+    for offset, series in enumerate(
+        ("open-blend-v4", "open-blend-v5", "open-blend-v5-shared", "open-blend-v6")
+    ):
         PublishedSeries.objects.create(
             plant=plant,
             series=series,
