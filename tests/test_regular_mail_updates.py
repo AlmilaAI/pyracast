@@ -292,7 +292,7 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
     current_forward_days = issue_choice.current_forward_days
     with CaptureQueriesContext(connection) as unversioned_queries:
         unversioned_map = current_forward_days(
-            plant.pk, TODAY, TOMORROW, known_by=SLOT, slot_until=SLOT
+            plant.pk, TODAY, TOMORROW, known_by=SLOT, reference_until=SLOT
         )
     assert len(unversioned_queries) == 1
     unversioned_tomorrow = unversioned_map[TOMORROW]
@@ -301,7 +301,7 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
     assert unversioned_tomorrow.version is None
 
     with CaptureQueriesContext(connection) as issued_queries:
-        issued_days(plant.pk, TODAY, TOMORROW, known_by=SLOT, slot_until=SLOT)
+        issued_days(plant.pk, TODAY, TOMORROW, known_by=SLOT, reference_until=SLOT)
     assert len(issued_queries) == 1
 
     # Commit a newer version on the older issue AND a capacity + partial-loss version on the newer
@@ -371,7 +371,7 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
 
     with CaptureQueriesContext(connection) as versioned_queries:
         versioned_map = current_forward_days(
-            plant.pk, TODAY, TOMORROW, known_by=SLOT, slot_until=SLOT
+            plant.pk, TODAY, TOMORROW, known_by=SLOT, reference_until=SLOT
         )
     assert len(versioned_queries) == 2
     versioned_tomorrow = versioned_map[TOMORROW]

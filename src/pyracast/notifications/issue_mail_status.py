@@ -58,7 +58,7 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
                 or regular_deliveries(schedule, [slot], now)
             ):
                 continue
-            carried = upcoming_slot_issues(row.plant_id, day, max(slot, now), now)
+            carried = upcoming_slot_issues(row.plant_id, day, slot, now)
             upcoming = carried.get(row.target_date)
             if upcoming and upcoming.issue.pk == row.recorded_issue_id:
                 return True

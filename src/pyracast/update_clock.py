@@ -11,6 +11,8 @@ CATCH_UP_CHECKS_UTC = tuple(
 QUIET_BEFORE = timedelta(minutes=10)
 QUIET_AFTER = timedelta(minutes=30)
 QUALIFIED_ZONES = frozenset({"Europe/Istanbul"})
+# Before it a morning had several references, some at other times of day.
+ONE_REFERENCE_FROM = datetime(2026, 12, 4, tzinfo=UTC)
 
 
 def morning_of(moment: datetime) -> datetime:
@@ -21,6 +23,14 @@ def morning_of(moment: datetime) -> datetime:
 
 def is_morning(moment: datetime) -> bool:
     return moment == morning_of(moment)
+
+
+def morning_reference(reference: datetime) -> datetime:
+    """That of the same day's morning, also for a later round: the corrections learn what the
+    mornings read."""
+    if reference < ONE_REFERENCE_FROM:
+        return reference
+    return datetime.combine(reference.astimezone(UTC).date(), MORNING_UTC)
 
 
 def window_checks(reference: datetime) -> tuple[datetime, ...]:

@@ -46,7 +46,7 @@ from pyracast.plants.incident_forecasts import (
     has_incident_revisions,
 )
 from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
-from pyracast.update_clock import MORNING_UTC
+from pyracast.update_clock import MORNING_UTC, ONE_REFERENCE_FROM
 
 from .models import (
     ForecastUpdateCallScope,
@@ -106,6 +106,13 @@ def issue_at_current_basis() -> Q:
         plant__current_configuration__isnull=False,
         configuration__measurement_basis=F("plant__current_configuration__measurement_basis"),
     )
+
+
+def of_the_morning() -> Q:
+    """The morning's forecast, which scores its day and holds its alarms, whatever later rounds of
+    that day made."""
+    at_the_morning = Q(reference_at__time=MORNING_UTC.replace(tzinfo=None))
+    return at_the_morning | Q(reference_at__lt=ONE_REFERENCE_FROM)
 
 
 def _eligible_issues(
@@ -200,7 +207,7 @@ def _forward_eligible_issues(
     last: date,
     *,
     known_by: datetime,
-    slot_until: datetime | None = None,
+    reference_until: datetime | None = None,
 ) -> QuerySet[MethodIssue]:
     issues = (
         _eligible_issues(plant_id, known_by)
@@ -210,8 +217,8 @@ def _forward_eligible_issues(
             target_date__range=(first, last),
         )
     )
-    if slot_until is not None:
-        issues = issues.filter(slot_at__lte=slot_until)
+    if reference_until is not None:
+        issues = issues.filter(reference_at__lte=reference_until)
     return issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
 
 
@@ -221,14 +228,14 @@ def issued_days(
     last: date,
     *,
     known_by: datetime,
-    slot_until: datetime | None = None,
+    reference_until: datetime | None = None,
 ) -> dict[date, Issued]:
     issues = _forward_eligible_issues(
         plant_id,
         first,
         last,
         known_by=known_by,
-        slot_until=slot_until,
+        reference_until=reference_until,
     )
     return {issue.target_date: Issued(issue) for issue in _with_capacity(issues)}
 
@@ -347,6 +354,7 @@ def _option_for_candidate(
         version_id=None if version is None else version.pk,
         committed_at=issue.issued_at if version is None else version.committed_at,
         quarter_intervals=quarter_intervals,
+        of_the_morning=issue.of_the_morning,
     )
 
 
@@ -492,6 +500,7 @@ def issue_options(
         candidates.select_related("configuration")
         .filter(target_date__in=target_dates)
         .annotate(
+            of_the_morning=of_the_morning(),
             has_incidents=has_incident_revisions(plant_id, known_by),
             false_zeros=every_false_zeros_subquery(plant_id, known_by),
         )
@@ -790,7 +799,7 @@ def day_ahead_issues(
     )
     issues = (
         _eligible_issues(plant_id, max(cutoffs.values()), current_basis_only=current_basis_only)
-        .filter(made_by_cutoff)
+        .filter(made_by_cutoff, of_the_morning())
         .only(*_COMPARISON_FIGURE_FIELDS)
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
         .distinct("target_date")

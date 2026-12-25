@@ -62,7 +62,7 @@ def forward_issues_with_version(
     last: date,
     *,
     known_by: datetime,
-    slot_until: datetime | None = None,
+    reference_until: datetime | None = None,
 ) -> QuerySet[MethodIssue]:
     latest_version = (
         MethodIssueVersion.objects.filter(
@@ -74,7 +74,7 @@ def forward_issues_with_version(
         .values("pk")[:1]
     )
     return _forward_eligible_issues(
-        plant_id, first, last, known_by=known_by, slot_until=slot_until
+        plant_id, first, last, known_by=known_by, reference_until=reference_until
     ).annotate(latest_version_id=Subquery(latest_version))
 
 
@@ -84,12 +84,12 @@ def current_forward_days(
     last: date,
     *,
     known_by: datetime,
-    slot_until: datetime | None = None,
+    reference_until: datetime | None = None,
 ) -> dict[date, Chosen]:
     issues = list(
         _with_capacity(
             forward_issues_with_version(
-                plant_id, first, last, known_by=known_by, slot_until=slot_until
+                plant_id, first, last, known_by=known_by, reference_until=reference_until
             )
         )
     )
@@ -286,7 +286,8 @@ def past_days(
     mode: RequestedMode = "auto",
     with_plan_hours: bool = True,
 ) -> dict[date, PastDay]:
-    """Which forecast each day is judged by: the one rule for every page that names it."""
+    """Which of the morning's forecasts each day is judged by: the one rule for every page that
+    names it."""
     if not days:
         return {}
     now = plans.known_by
@@ -301,11 +302,12 @@ def past_days(
     for day in days:
         options = found.by_day.get(day, ())
         pool = found.day_ahead(day)
+        mornings = tuple(option for option in pool if option.of_the_morning)
         measured = production.get(day) or NativeProductionDay(day, (), None, False, ())
         stops = overlays.get(day, ())
         planned = plan_hours.get(day, {})
         plan_day = plans.filed(day)
-        resolution = day_selection_resolution(measured, pool, plan_day=plan_day)
+        resolution = day_selection_resolution(measured, mornings, plan_day=plan_day)
         scored_actuals = scored_day_actuals(
             measured,
             [(stop.starts_at, stop.ends_at) for stop in stops],
@@ -313,7 +315,7 @@ def past_days(
             resolution_minutes=resolution,
             compatible_plan_intervals=planned,
         )
-        pick = pick_past_day(pool, scored_actuals, mode=mode, resolution_minutes=resolution)
+        pick = pick_past_day(mornings, scored_actuals, mode=mode, resolution_minutes=resolution)
         judged[day] = PastDay(
             options=options,
             pool=pool,

@@ -286,18 +286,31 @@ def test_the_morning_alarm_reads_eligible_live_issues_after_the_deadline(
     assert report.healthy is not missing
 
 
-@pytest.mark.parametrize(("reference_offset", "missing"), [(70, False), (-1440, True)])
+@pytest.mark.parametrize(
+    ("morning", "reference_offset", "missing"),
+    [
+        (REFERENCE, 70, False),
+        (REFERENCE, -1440, True),
+        (NEXT_MORNING, 0, False),
+        # A later round of the day is no morning forecast.
+        (NEXT_MORNING, 125, True),
+    ],
+)
 def test_a_live_next_day_forecast_counts_from_the_expected_morning_onward(
-    monkeypatch: pytest.MonkeyPatch, reference_offset: int, missing: bool
+    monkeypatch: pytest.MonkeyPatch, morning: datetime, reference_offset: int, missing: bool
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
-    reference = REFERENCE + timedelta(minutes=reference_offset)
+    reference = morning + timedelta(minutes=reference_offset)
     held_issue(
-        facts, day=TOMORROW, slot=reference, issued_at=reference, origin=MethodIssueOrigin.LIVE
+        facts,
+        day=morning.date() + timedelta(days=1),
+        slot=reference,
+        issued_at=reference,
+        origin=MethodIssueOrigin.LIVE,
     )
 
-    assert list(regions_missing_tomorrow(REFERENCE.replace(hour=10, minute=0))) == (
+    assert list(regions_missing_tomorrow(morning.replace(hour=10, minute=0))) == (
         [plant.region_id] if missing else []
     )
 

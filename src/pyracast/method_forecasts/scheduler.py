@@ -26,6 +26,7 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
+from pyracast.plants.issued_forecasts import of_the_morning
 from pyracast.plants.layout import (
     layout_filters,
     with_latest_capacity_id,
@@ -163,7 +164,7 @@ def regions_missing_tomorrow(
         plant_id=OuterRef("pk"), recorded_at__lte=reference
     )
     ever_issued = issued_as_the_plant_is_now(now)
-    saved = ever_issued.filter(reference_at__gte=reference)
+    saved = ever_issued.filter(of_the_morning(), reference_at__gte=reference)
     missing = Q()
     for zone in QUALIFIED_ZONES:
         day = slot_day(reference, zone) + timedelta(days=1)

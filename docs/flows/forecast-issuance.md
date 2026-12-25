@@ -31,6 +31,10 @@ per plant for today and the following two days.
   issues with the weather there is, ahead of the [email](forecast-email.md#the-daily-email); catch-up
   runs half-hourly from 09:25 to 11:55 with the capacity recorded by then, or the morning's once an outage
   was edited since; a later correction waits for the next morning.
+- All looks of a morning share one `reference_at`; a later round of the day has its own. The morning's
+  forecast (`of_the_morning` in `src/pyracast/plants/issued_forecasts.py`) scores its day, clears the
+  missing-tomorrow alarm and sets the weather that corrections learn (`morning_reference`); pages,
+  downloads and updated emails take the newest.
 - Every customer reader calls `MethodIssue.objects.customer_visible()`, and a PostgreSQL trigger on
   `notifications_notificationdelivery` refuses email links to stored `origin='shadow'` issues.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
@@ -64,7 +68,7 @@ per plant for today and the following two days.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios. `"15"` is left out when
   building it fails (`method_quarter_payload_failed`).
 - `forecast_method_status` inspects slots read-only.
-  `day_ahead_accuracy` selects paid live issues on the current basis; other readers keep the
+  `day_ahead_accuracy` selects the morning's paid live issues on the current basis; other readers keep the
   recorded one. It leaves [false zeros](full-stops.md) and curtailed hours out with outages, and counts them.
 - `bash deploy/one-off.sh pyracast replay_forecast_method` replays recorded inputs (other days are
   stand-ins), compares versions or record sets by the hour, and fails on drift.

@@ -3,7 +3,7 @@
 Who gets the daily forecast, when, and what it says (`src/pyracast/notifications/`).
 
 ## Settings
-- A plant with forecast email on gets one regular email a day at its send time, 09:00 or a later half hour,
+- A plant with it on gets one regular email a day at its send time, 09:00 or a later half hour,
   and updates: none, until the plan is due, or all day.
 - A new time already over sends today's email at once if unsent (`regular_plan.py`).
 - The first approval switches it on for whoever added the plant, unless already saved.
@@ -18,8 +18,9 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   list over the limit skips. Internal recipients are active platform administrators with a unique verified primary address.
 
 ## The daily email
-- Only this morning's forecast, being or about to be calculated, holds the email, at most six minutes.
-- Without this morning's forecast it carries the saved one with a note; without a total for tomorrow
+- Only this morning's forecast, while unfinished, holds the email, at most six minutes.
+- It carries the newest forecast begun by its send time, however late it leaves (at 09:00 the
+  morning's), or the saved one with a note; without a total for tomorrow
   it says what the plant lacks or by when an update can follow; without figures, no file.
 - A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, or the plant never had
   a settled forecast, the email is skipped as `provisional_forecast`; it leaves if tomorrow settles before its last window closes.
@@ -28,8 +29,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - If outages cannot be read by then, tomorrow's forecast leaves as issued, without today, saying since when
   they are unchecked; updates follow once read. Emails due together wait once.
 - Once the company was told, it says when the last one comes ([trial](company-offers.md)). If that day falls
-  away, the emails of the next three days say that they go on; if none said it, the next one does. If the day
-  cannot be read, it leaves without the line.
+  away, the emails of three days, or the next to leave, say that they go on.
 - A late email says when it was due. Slots from before a database restore
   ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
 
@@ -41,7 +41,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   the last email that carried today.
 - Three windows take updates, in Turkish market time (`src/pyracast/plants/plan_source.py`); last starts
   12:25, 15:25 and 19:55. Each takes one for the weather and one whenever a compared day's outage records
-  change. The `10:15 UTC` forecast never counts.
+  change.
 - An unfinished email is completed under every answer. The evening window is only for all day and
   completing emails due from 15:30.
 - An open or skipped update holds its window; a failed, cancelled or recipientless one gives way to a newer
@@ -55,11 +55,11 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Use Forecast's figures, names, [display units](plant-details.md#display-units) and rounding in every
   format. Show tomorrow first, stopped hours as zero and incomplete ones as "—". No list has night
   hours; stopped and incomplete hours stay. Body tables stay hourly.
-- Only the morning issue is current; note stale, incomplete, updating or failed figures. When production
+- Note saved, stale, incomplete, updating or failed figures. When production
   is behind, both emails repeat Forecast's warning; for a plant fed by files only from the age in
   `src/pyracast/method_forecasts/production_record.py`.
-- Outages, open or just ended as stated, prompt a question with an Outages link, without titles or notes.
-- One line names what is in service while part of the plant is out.
+- Outages, open or just ended as stated, prompt a question with an Outages link, without titles or notes;
+  one line names what is in service.
 - Both emails and the file say from when tomorrow counts stations or the whole plant back, unless only
   the price stops it.
 - Unsent retries keep frozen bytes but drop prompts answered since. Changed figures or status rebuild with

@@ -74,11 +74,19 @@ def later_mail_by(delivery: NotificationDelivery, moment: datetime) -> datetime 
     return window.cutoff_at if moment < last_safe_dispatch_at(window) else None
 
 
-def days_on_page(
+def carries_until(delivery: NotificationDelivery) -> datetime | None:
+    """The last forecast round that the email may carry: a regular one keeps to those begun by the
+    time it was due, however late it leaves; an updated one takes the newest."""
+    return None if delivery.is_update else delivery.scheduled_for
+
+
+def days_to_carry(
     delivery: NotificationDelivery, plant_id: int, moment: datetime
 ) -> dict[date, Chosen]:
     today, tomorrow = slot_days(delivery)
-    return current_forward_days(plant_id, today, tomorrow, known_by=moment, slot_until=moment)
+    return current_forward_days(
+        plant_id, today, tomorrow, known_by=moment, reference_until=carries_until(delivery)
+    )
 
 
 def _provisional(chosen: Chosen) -> bool:
@@ -91,9 +99,9 @@ def _provisional(chosen: Chosen) -> bool:
 def published_days(
     delivery: NotificationDelivery, plant_id: int, moment: datetime
 ) -> dict[date, Chosen]:
-    """What an email composed at `moment` selects: nothing issued or labelled after it, and no
-    provisional day, which only the page shows."""
-    return without_provisional(days_on_page(delivery, plant_id, moment))
+    """What an email composed at `moment` selects: no provisional day, which only the page
+    shows."""
+    return without_provisional(days_to_carry(delivery, plant_id, moment))
 
 
 def without_provisional(days: Mapping[date, Chosen]) -> dict[date, Chosen]:
@@ -103,7 +111,7 @@ def without_provisional(days: Mapping[date, Chosen]) -> dict[date, Chosen]:
 def record_too_short(delivery: NotificationDelivery, plant_id: int, moment: datetime) -> bool:
     """The email starts with the plant's first settled forecast: until then it would say every
     morning that there is none."""
-    tomorrow = days_on_page(delivery, plant_id, moment).get(slot_days(delivery)[1])
+    tomorrow = days_to_carry(delivery, plant_id, moment).get(slot_days(delivery)[1])
     return holds_first_email(tomorrow, plant_id, moment)
 
 
@@ -116,11 +124,11 @@ def holds_first_email(tomorrow: Chosen | None, plant_id: int, moment: datetime) 
 def upcoming_slot_issues(
     plant_id: int, day: date, slot: datetime, now: datetime
 ) -> dict[date, Issued]:
-    days = issued_days(plant_id, day, day + timedelta(days=1), known_by=now, slot_until=slot)
+    days = issued_days(plant_id, day, day + timedelta(days=1), known_by=now, reference_until=slot)
     return {
         target: issued
         for target, issued in days.items()
-        if forward_identity(plant_id, target, now) is not None
+        if forward_identity(plant_id, target, now, reference_until=slot) is not None
     }
 
 
@@ -142,11 +150,11 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
         return True
     if job.status not in WAITING:
         return False
-    published = days_on_page(delivery, plant_id, now).get(slot_days(delivery)[1])
+    published = days_to_carry(delivery, plant_id, now).get(slot_days(delivery)[1])
     issued_this_morning = (
         published is not None
         and published.issue is not None
-        and published.issue.reference_at == reference
+        and published.issue.reference_at >= reference
     )
     if issued_this_morning:
         # What is left is a look for late weather, which holds no daily email.

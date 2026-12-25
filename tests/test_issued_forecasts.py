@@ -299,7 +299,9 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
     )
     assert retrospective.origin == MethodIssueOrigin.RETROSPECTIVE
 
-    def selected(known_by: datetime, slot_until: datetime | None = None) -> dict[date, MethodIssue]:
+    def selected(
+        known_by: datetime, reference_until: datetime | None = None
+    ) -> dict[date, MethodIssue]:
         with django_assert_num_queries(1):
             return {
                 day: row.issue
@@ -308,7 +310,7 @@ def test_issued_days_selects_newest_visible_live_issue_per_day_in_one_query(
                     first,
                     missing,
                     known_by=known_by,
-                    slot_until=slot_until,
+                    reference_until=reference_until,
                 ).items()
             }
 

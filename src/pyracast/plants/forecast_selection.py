@@ -29,6 +29,7 @@ class ForecastOption:
     version_id: int | None = None
     committed_at: datetime | None = None
     quarter_intervals: IntervalEnergies | None = None
+    of_the_morning: bool = True
 
 
 @dataclass(frozen=True)

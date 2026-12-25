@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.forecast_method.availability import PUBLICATION_LAG
 from pyracast.forecast_method.contract import Member
-from pyracast.update_clock import is_morning
+from pyracast.update_clock import is_morning, morning_reference
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -82,5 +82,5 @@ def target_candidates(member: Member, slot: datetime, target: date) -> TargetRun
 def history_candidates(
     member: Member, slot: datetime, day: date, tomorrow: date
 ) -> tuple[datetime, ...]:
-    cycle, lead = run_relation(gate_run(member, slot), tomorrow)
+    cycle, lead = run_relation(gate_run(member, morning_reference(slot)), tomorrow)
     return tuple(dict.fromkeys((cycle_at(day - lead * DAY, cycle), cycle_at(day - 2 * DAY, 0))))

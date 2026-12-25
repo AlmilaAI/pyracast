@@ -50,6 +50,7 @@ from pyracast.plants.capacity import Row
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import (
     ForecastUpdateState,
+    MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
     Plant,
@@ -178,6 +179,38 @@ def test_only_a_forecast_that_the_customer_sees_sends_an_update(morning: Morning
     _no_change(morning, hidden)
     issue(morning.facts, TOMORROW, hidden, 20, reference=morning_of(hidden))
     assert morning.update(hidden, "plan").source_changed_at == hidden
+
+
+def _later_round(morning: Morning, at: datetime, power: float = 20) -> MethodIssue:
+    return issue(morning.facts, TOMORROW, at, power, reference=at)
+
+
+def test_the_daily_email_keeps_the_forecast_of_its_send_time_and_the_update_takes_the_newest(
+    morning: Morning,
+) -> None:
+    own = morning.publish(SLOT - 10 * MINUTE)
+    first = morning.regular()
+    later = _later_round(morning, CHANGE)
+    morning.at(CHANGE)
+
+    assert process_notification(first.pk, CHANGE)
+
+    first.refresh_from_db()
+    assert (first.method_issue_id, first.forecast_kind) == (own.pk, "current")
+    update = morning.update(CHANGE)
+    assert process_notification(update.pk, DUE)
+    update.refresh_from_db()
+    assert (update.method_issue_id, update.forecast_kind) == (later.pk, "current")
+
+
+def test_a_daily_email_due_after_a_later_round_carries_that_round(morning: Morning) -> None:
+    morning.publish(SLOT - HOUR)
+    morning.configure(SLOT - HOUR, send_time=time(14))
+    later = _later_round(morning, CHANGE)
+
+    first = morning.sent(SLOT + 5 * HOUR)
+
+    assert (first.method_issue_id, first.forecast_kind) == (later.pk, "current")
 
 
 def test_a_forecast_that_turns_provisional_sends_no_second_email(morning: Morning) -> None:
