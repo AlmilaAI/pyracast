@@ -1160,8 +1160,10 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
         "en": (
             [
                 "Inverter station 23 out since 1 Dec 2026, counted as out for tomorrow. Still out?",
-                "Inverter stations 24, 27 out since 5 Dec 2026, counted as out for tomorrow. "
-                "Still out?",
+                (
+                    "Inverter stations 24, 27 out since 5 Dec 2026, counted as out for tomorrow. "
+                    "Still out?"
+                ),
                 "Only 122 MWp of panel capacity in service since 7 Dec 2026. Still so?",
             ],
             "Update outages",

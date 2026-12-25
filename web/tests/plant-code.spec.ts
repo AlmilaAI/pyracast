@@ -1890,7 +1890,7 @@ test("Add EIC code link from forecast and direct mail anchor land on the EIC inp
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const t = TEXT.tr;
-    await setupAdminSettings(page, {
+    const mock = await setupAdminSettings(page, {
         language: "tr",
         initialState: codeState("v1"),
     });
@@ -1950,4 +1950,19 @@ test("Add EIC code link from forecast and direct mail anchor land on the EIC inp
     await page.goto(`${SETTINGS_URL}#plant-code`);
     await expect(field).toBeFocused();
     await expect(field).toBeInViewport();
+
+    // When a found code is awaiting confirmation (no text input), #plant-code focuses the confirm action.
+    mock.setState(
+        codeState("v2", undefined, {
+            state: "found",
+            id: 1,
+            code: CODE_A,
+            registered_name: NAME_A,
+        }),
+    );
+    await page.goto("about:blank");
+    await page.goto(`${SETTINGS_URL}#plant-code`);
+    const connect = page.getByRole("button", { name: t.connect, exact: true });
+    await expect(connect).toBeFocused();
+    await expect(connect).toBeInViewport();
 });

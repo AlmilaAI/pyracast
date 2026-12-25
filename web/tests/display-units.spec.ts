@@ -1614,7 +1614,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
 
     await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page.getByRole("button", { name: "Add a change" }).click();
-    await page.getByLabel("Licensed power (AC, MWe)").fill("0.55");
+    await page.getByLabel("Grid export limit (AC, MWe)").fill("0.55");
     await page.getByLabel("Applies from").fill("2026-01-01");
 
     // Background poll switches plant to unlicensed (kW/kWp)
@@ -1633,7 +1633,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
             "This plant's display unit changed to kW. Values in this open form are still in MW.",
         ),
     ).toBeVisible();
-    await expect(page.getByLabel("Licensed power (AC, MWe)")).toHaveValue(
+    await expect(page.getByLabel("Grid export limit (AC, MWe)")).toHaveValue(
         "0.55",
     );
 

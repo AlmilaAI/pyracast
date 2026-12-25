@@ -906,7 +906,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     });
     await page.goto(settingsPath);
     await capacity.getByRole("button", { name: /MWp/ }).click();
-    const limitInput = capacity.getByLabel("Grid export limit (MW)", {
+    const limitInput = capacity.getByLabel("Grid export limit (AC, MW)", {
         exact: true,
     });
     await limitInput.fill("0");
@@ -937,7 +937,7 @@ test("only an own-site plant's grid limit can be cleared, and never set to zero"
     await page.goto(settingsPath);
     const capacity = sectionByHeading(page, "Capacity (DC / AC)");
     await capacity.getByRole("button", { name: /MWp/ }).click();
-    const limit = capacity.getByLabel("Grid export limit (MW)");
+    const limit = capacity.getByLabel("Grid export limit (AC, MW)");
     await limit.fill("0");
     await capacity.getByRole("button", { name: "Save", exact: true }).click();
     await expect(limit.and(page.locator(":invalid"))).toHaveCount(1);

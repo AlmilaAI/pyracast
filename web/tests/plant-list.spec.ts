@@ -173,6 +173,9 @@ for (const locale of ["en", "tr"] as const) {
                         siteNamed(13, "Stopped Plant", {
                             has_open_question: false,
                         }),
+                        siteNamed(14, "Panels Reduced GES", {
+                            has_open_question: false,
+                        }),
                     ]),
                 ),
             }),
@@ -181,6 +184,7 @@ for (const locale of ["en", "tr"] as const) {
             const url = route.request().url();
             const impaired = url.includes("/regions/12/");
             const stopped = url.includes("/regions/13/");
+            const panelsOnly = url.includes("/regions/14/");
             const base = publishedForecast(60);
             return route.fulfill({
                 json: answer("PlantForecastOutput", {
@@ -221,24 +225,36 @@ for (const locale of ["en", "tr"] as const) {
                                 since: "2026-01-01",
                                 whole_plant: false,
                             }
-                          : {
-                                stations_in_service: 20,
-                                station_count: 20,
-                                panels_mwp: 60,
-                                since: null,
-                                whole_plant: true,
-                            },
+                          : panelsOnly
+                            ? {
+                                  stations_in_service: null,
+                                  station_count: null,
+                                  panels_mwp: 48,
+                                  since: "2026-01-01",
+                                  whole_plant: false,
+                              }
+                            : {
+                                  stations_in_service: 20,
+                                  station_count: 20,
+                                  panels_mwp: 60,
+                                  since: null,
+                                  whole_plant: true,
+                              },
                 }),
             });
         });
         await page.goto("/app/w/1/");
         const rows = page.locator(".plant-row");
-        await expect(rows).toHaveCount(3);
+        await expect(rows).toHaveCount(4);
         const healthyRow = rows.filter({ hasText: "Healthy Plant" });
         const impairedRow = rows.filter({ hasText: "Boztepe 2 GES" });
         const stoppedRow = rows.filter({ hasText: "Stopped Plant" });
+        const panelsRow = rows.filter({ hasText: "Panels Reduced GES" });
         await expect(healthyRow.locator(".plant-row-marks")).toHaveCount(0);
         await expect(stoppedRow.locator(".plant-row-marks")).toHaveCount(0);
+        await expect(panelsRow.locator(".plant-row-marks")).toHaveText(
+            locale === "tr" ? "48\u00a0MWp devrede" : "48\u00a0MWp in service",
+        );
         await expect(impairedRow.locator(".plant-row-marks")).toHaveText(
             locale === "tr"
                 ? "16/20 istasyon devrede · yanıt bekliyor"

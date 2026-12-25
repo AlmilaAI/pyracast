@@ -145,7 +145,9 @@ function fields(page: Page) {
             exact: true,
         }),
         date: capacity.getByLabel("Applies from"),
-        limit: capacity.getByLabel("Grid export limit (MW)", { exact: true }),
+        limit: capacity.getByLabel("Grid export limit (AC, MW)", {
+            exact: true,
+        }),
         panels: capacity.getByLabel("Panel power (DC, MWp)", { exact: true }),
         stations: capacity.getByLabel(
             "Number of inverter stations (optional)",
@@ -1422,7 +1424,7 @@ test("the capacity editor spaces its actions and shows programmatic row focus on
     const duplicate = form.capacity.getByRole("button", {
         name: "Correct this day's change",
     });
-    const limitLabel = form.capacity.getByText("Grid export limit (MW)", {
+    const limitLabel = form.capacity.getByText("Grid export limit (AC, MW)", {
         exact: true,
     });
     const bottom = await duplicate.evaluate(

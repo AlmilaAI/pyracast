@@ -23,11 +23,7 @@ export type CapacityValues = {
 };
 
 export function exportLimitUnit(units: DisplayUnits): ExistingPlantUnit {
-    return units.regime === "licensed"
-        ? units.scale === 1
-            ? "MWe"
-            : "kWe"
-        : units.power;
+    return units.regime === "licensed" ? "MWe" : units.power;
 }
 
 function PositiveExportLimitField({
