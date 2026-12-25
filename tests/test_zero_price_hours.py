@@ -802,7 +802,7 @@ def test_a_saved_answer_gives_the_announced_total_and_closes_the_question(
     forecast = client.get(f"{root}/forecast/", {"date": TOMORROW.isoformat()}).json()
     total = forecast["outage_scenario"]["result"]["energy_mwh"]
     assert total == pytest.approx(offered.total_mwh - offered.energy_mwh)
-    with pytest.raises(DomainError, match="already covers"):
+    with pytest.raises(DomainError, match="starts on 11 November 09:00 covers part"):
         plan_stop(plant, "14:11", (9, 12), (13, 18))
 
 
