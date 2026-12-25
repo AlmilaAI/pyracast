@@ -45,6 +45,7 @@ class EnsembleMean:
     access: Access
     clock: Callable[[], datetime]
     meter: ExchangeMeter
+    last_start: datetime
 
     def __post_init__(self) -> None:
         if self.access.mode != Mode.PAID:
@@ -54,7 +55,7 @@ class EnsembleMean:
         """The newest run that the service says it holds."""
         payload = self._ask(ExchangeKind.METADATA, _NOTE_PATH, (), variables=0, hours=0)
         starts_at, available_at = decode_metadata(payload)
-        if starts_at is None or available_at is None:
+        if starts_at is None or available_at is None or available_at < starts_at:
             raise unreadable()
         return RunNote(starts_at, available_at)
 
@@ -105,6 +106,8 @@ class EnsembleMean:
         hours: int,
         places: int = 1,
     ) -> object:
+        if self.clock() > self.last_start:
+            raise OpenMeteoError("request_time_spent", retryable=True)
         spec = ExchangeSpec(
             self.access.mode,
             Endpoint.ENSEMBLE,

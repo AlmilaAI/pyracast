@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
+from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.client import ExchangeMeter, OpenMeteoError, open_client
 from pyracast.openmeteo.ensemble_mean import HOURS, EnsembleMean, RunNote, unreadable
@@ -28,10 +29,10 @@ class RunReplacedError(Exception):
     """The service holds a later run, so the wanted one cannot be had any more."""
 
 
-def _checked(note: RunNote, run: Run, now: datetime) -> RunNote:
+def _checked(note: RunNote, run: Run, asked_at: datetime) -> RunNote:
     if note.starts_at > run.starts_at:
         raise RunReplacedError
-    if note.starts_at < run.starts_at or now < note.available_at + SETTLED_AFTER:
+    if note.starts_at < run.starts_at or asked_at < note.available_at + SETTLED_AFTER:
         raise OpenMeteoError(NOT_READY, retryable=True)
     return note
 
@@ -45,11 +46,11 @@ def read_weathernext(
 ) -> ReadRun:
     """The run at every point whose day is whole."""
     with open_client(None, meter=meter) as client:
-        service = EnsembleMean(client, access, now, meter)
         first_seen_at = now()
+        service = EnsembleMean(client, access, now, meter, first_seen_at + LAST_REQUEST_START)
         note = _checked(service.note(), run, first_seen_at)
         light = service.light(points, run.day)
-        _checked(service.note(), run, now())
+        _checked(service.note(), run, first_seen_at)
     whole = {
         point: hours
         for point, hours in zip(points, light, strict=True)

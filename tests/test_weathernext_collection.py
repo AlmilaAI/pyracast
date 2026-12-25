@@ -153,6 +153,31 @@ def test_run_is_kept_only_when_the_note_names_it_before_and_after(
     assert len(service.requests) == requests
 
 
+@pytest.mark.parametrize(
+    ("answer_takes", "stamped_anew_at", "requests"),
+    [
+        # Settled by the time of the last note, but not when the light was asked.
+        (timedelta(seconds=15), DAWN - 10 * MINUTE + timedelta(seconds=15), 3),
+        # The last request could end inside the update window.
+        (timedelta(seconds=51), DAWN_RUN.starts_at + ARRIVES_AFTER, 2),
+    ],
+)
+def test_a_run_read_too_early_or_too_slowly_is_asked_again(
+    service: WeatherNextService,
+    at: Callable[[datetime], None],
+    answer_takes: timedelta,
+    stamped_anew_at: datetime,
+    requests: int,
+) -> None:
+    service.notes = [note_of(DAWN_RUN), note_of(DAWN_RUN, there_at=stamped_anew_at)]
+    service.before_answer = lambda: at(DAWN + len(service.requests) * answer_takes)
+
+    deliver(DAWN_RUN)
+
+    assert not CentreRun.objects.exists()
+    assert len(service.requests) == requests
+
+
 def test_numbers_of_the_evening_under_the_name_of_dawn_are_asked_again(
     service: WeatherNextService, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
@@ -231,12 +256,15 @@ def test_an_answer_for_another_place_hour_or_unit_is_refused_whole(
     assert "code=invalid_provider_schema" in pyracast_logs.text
 
 
-def test_an_answer_or_a_note_that_lacks_a_part_is_refused(service: WeatherNextService) -> None:
+@pytest.mark.parametrize("there_at", [None, 0])
+def test_an_answer_or_a_note_that_lacks_a_part_is_refused(
+    service: WeatherNextService, there_at: int | None
+) -> None:
     open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.lost_answers = 1
     deliver(DAWN_RUN)
     service.lost_answers = 0
-    service.notes = [note_of(DAWN_RUN) | {"last_run_availability_time": None}]
+    service.notes = [note_of(DAWN_RUN) | {"last_run_availability_time": there_at}]
     deliver(DAWN_RUN)
 
     assert not CentreRun.objects.exists()

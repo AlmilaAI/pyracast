@@ -1,5 +1,6 @@
 """The paid address of WeatherNext 3 as it answered in December 2026, at neutral places."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -46,10 +47,12 @@ class WeatherNextService:
     lost_answers: int = 0
     refusal: httpx.Response | None = None
     requests: list[httpx.Request] = field(default_factory=list)
+    before_answer: Callable[[], None] = lambda: None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert request.url.host == HOST
         self.requests.append(request)
+        self.before_answer()
         if self.refusal:
             return self.refusal
         if request.url.path == f"/data/{MODEL}/static/meta.json":
