@@ -8,6 +8,32 @@ export const plantKinds = [
 ] as const;
 export type PlantKind = (typeof plantKinds)[number];
 
+export const kupstCalculatorRuleIds: readonly [
+    MarketRuleId,
+    ...MarketRuleId[],
+] = [
+    "kupst.priceFloor",
+    "kupst.tolerance.licensed",
+    "kupst.tolerance.storage",
+    "kupst.tolerance.unlicensedTransmission",
+    "kupst.tolerance.unlicensedDistribution",
+    "kupst.coefficient.licensed",
+    "kupst.coefficient.licensedManyFaults",
+    "kupst.manyFaults",
+    "kupst.coefficient.storage",
+    "kupst.coefficient.unlicensedTransmission",
+    "kupst.coefficient.unlicensedDistribution",
+    "balancing.quarterHour",
+];
+
+export const kupstGuideRuleIds: readonly [MarketRuleId, ...MarketRuleId[]] = [
+    ...kupstCalculatorRuleIds,
+    "kupst.tolerance.consumptionOfCategories",
+    "kupst.tolerance.otherConsumption",
+    "kupst.coefficient.consumption",
+    "plan.updateAfterIntradayGate",
+];
+
 export type Hour = {
     planMwh: number;
     producedMwh: number;

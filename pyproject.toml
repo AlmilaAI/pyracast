@@ -111,6 +111,7 @@ line-length = 100
 "scripts/same_tree.py" = "py312"
 "scripts/sonar_coverage.py" = "py312"
 "scripts/sonar_main.py" = "py312"
+"scripts/watch_market_rules.py" = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "S", "PT", "RUF", "N", "ERA"]

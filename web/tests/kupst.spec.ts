@@ -16,6 +16,7 @@ import {
     readHour,
 } from "../src/features/public-site/kupst-input";
 import {
+    checkedOnDay,
     marketRules,
     ruleOn,
     type MarketRuleId,
@@ -107,6 +108,69 @@ test("a day outside the rules has no calculation", () => {
         expect(kupstRules("licensed", false, day), day).toBeUndefined();
     expect(kupstRules("licensed", false, "2026-11-01")).toBeDefined();
     expect(kupstRules("licensed", false, "2027-12-31")).toBeDefined();
+});
+
+test("the page comparison date takes the earliest active readOn of its own rules only", () => {
+    const updated = {
+        ...marketRules,
+        "kupst.priceFloor": [
+            {
+                ...marketRules["kupst.priceFloor"][0],
+                source: {
+                    ...marketRules["kupst.priceFloor"][0].source,
+                    readOn: "2026-06-01",
+                },
+            },
+            {
+                ...marketRules["kupst.priceFloor"][1]!,
+                source: {
+                    ...marketRules["kupst.priceFloor"][1]!.source,
+                    readOn: "2027-02-01",
+                },
+            },
+        ],
+        "kupst.tolerance.licensed": [
+            {
+                ...marketRules["kupst.tolerance.licensed"][0],
+                source: {
+                    ...marketRules["kupst.tolerance.licensed"][0].source,
+                    readOn: "2027-01-15",
+                },
+            },
+        ],
+        "plan.updateAfterIntradayGate": [
+            {
+                ...marketRules["plan.updateAfterIntradayGate"][0],
+                source: {
+                    ...marketRules["plan.updateAfterIntradayGate"][0].source,
+                    readOn: "2026-10-19",
+                },
+            },
+        ],
+    } as const;
+    // Before 2027, the 2026 priceFloor row is still active, so its earlier readOn governs.
+    expect(
+        checkedOnDay(
+            ["kupst.priceFloor", "kupst.tolerance.licensed"],
+            lastOf2026,
+            updated,
+        ),
+    ).toBe("2026-06-01");
+    // In 2027, the expired 2026 row no longer holds back the date, nor does an uncited rule.
+    expect(
+        checkedOnDay(
+            ["kupst.priceFloor", "kupst.tolerance.licensed"],
+            firstOf2027,
+            updated,
+        ),
+    ).toBe("2027-01-15");
+    expect(
+        checkedOnDay(
+            ["kupst.priceFloor", "plan.updateAfterIntradayGate"],
+            firstOf2027,
+            updated,
+        ),
+    ).toBe("2026-10-19");
 });
 
 test("every rule has a version that has not ended, and its versions follow each other", () => {
