@@ -40,7 +40,7 @@ MAIL_KINDS = {
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("notifications", "0034_waiting_tasks_mail"),
+        ("notifications", "0035_send_time_callable_default"),
     ]
 
     operations: ClassVar[list[Operation]] = [

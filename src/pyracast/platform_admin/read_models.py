@@ -389,17 +389,19 @@ def asked_step_notes(region_ids: Collection[int], now: datetime) -> dict[int, st
         region__in=region_ids, enabled=True, step_asked_on__isnull=False
     ).select_related("region")
     return {
-        schedule.region_id: _asked_step_note(schedule, step)
+        schedule.region_id: _asked_step_note(
+            schedule.step_asked_on, schedule.step_asked_again_on, step
+        )
         for schedule in asked
-        if (step := awaited_step(schedule, now))
+        if schedule.step_asked_on is not None and (step := awaited_step(schedule, now))
     }
 
 
-def _asked_step_note(schedule: ReminderSchedule, step: Step) -> str:
-    values = {"day": date_format(schedule.step_asked_on, "j M Y"), "step": step.link_label}
-    if schedule.step_asked_again_on is None:
+def _asked_step_note(asked_on: date, asked_again_on: date | None, step: Step) -> str:
+    values = {"day": date_format(asked_on, "j M Y"), "step": step.link_label}
+    if asked_again_on is None:
         return _("Asked the company by email on %(day)s: %(step)s.") % values
-    values["again"] = date_format(schedule.step_asked_again_on, "j M Y")
+    values["again"] = date_format(asked_again_on, "j M Y")
     return _("Asked the company by email on %(day)s and %(again)s: %(step)s.") % values
 
 

@@ -4,7 +4,7 @@ How every mail leaves the system; the code is in `src/pyracast/mail`, `src/pyrac
 mail a platform administrator writes to a company, `src/pyracast/outreach`.
 
 - Personal security mail precedes workspace notices, then forecast emails. A queued reminder can
-  give its turn to one urgent message. Each worker invocation attempts at most one exchange.
+  give its turn to one urgent message.
   Internal invitations and member notices cannot satisfy both membership and platform authority
   and are skipped.
 - A request never sends mail: it stores an intent in its own transaction, and the
@@ -17,18 +17,17 @@ mail a platform administrator writes to a company, `src/pyracast/outreach`.
   account; they raise the alarm for failed mail from the eighth attempt, or from the first fault of our own
   while a forecast email is prepared.
 - A review or deletion notice names the decision or deletion, workspace, plant if present, original
-  administrator and address. The worker locks the account, workspace, location, plant and notice before
-  recording transmission. It requires the same active administrator and verified address, a current
-  decision or deletion and the same deadline. Later decisions supersede earlier ones. A
-  rename uses the current name. Reassigning the role never forwards a notice.
+  administrator and address; before transmission all must still hold, under lock. A new administrator
+  never inherits a notice.
 - A role mail goes out only for the person's latest role change in the workspace, and only if it tells a role
   the last role mail did not.
 - Purge removes identifying details without reopening an uncertain send. Account erasure follows the
   original person even if another person now holds the address.
-- A database rollback leaves sender locks in place. If the worker cannot confirm every release, it
-  closes the session.
 - What [waits for us](company-offers.md) goes to the active platform administrators between 09:45 and 12:00 on a working
   day, only with a line that their last such mail did not hold. That mail is the only memory, so retention keeps it.
+- In the same hours one mail asks workspace administrators for the steps their plants' first
+  [forecast emails](forecast-email.md) wait for, from the day after approval and once more a week later
+  (`step_request.py`). No save or retry clears the two days.
 - The worker caps the notices that keep answers from revealing accounts
   ([accounts-and-sign-in.md](accounts-and-sign-in.md)) per hour and skips the rest.
 - `PYRACAST_EMAIL_BACKEND` chooses SMTP, Gmail or, in debug only, the console; the deployment check refuses

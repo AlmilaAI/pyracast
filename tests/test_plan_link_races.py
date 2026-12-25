@@ -51,7 +51,11 @@ from tests.support.plan_link import (
     PlanLinkWorld,
     market_time,
 )
+from tests.support.plan_link import confirmed_world as confirmed_world
+from tests.support.plan_link import connected_world as connected_world
+from tests.support.plan_link import discovered_world as discovered_world
 from tests.support.plan_link import plan_link_world as plan_link_world
+from tests.support.plan_link import two_unit_world as two_unit_world
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -93,10 +97,9 @@ def _drain_due_meter(world: PlanLinkWorld) -> None:
 
 
 def test_a_discovery_of_a_replaced_revision_leaves_one_link_verified_by_the_current_one(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     _drain_due_meter(world)
     reading, replaced = Event(), Event()
 
@@ -134,11 +137,9 @@ def test_a_discovery_of_a_replaced_revision_leaves_one_link_verified_by_the_curr
 
 
 def test_a_removal_during_a_discovery_read_vetoes_the_discovered_identity(
-    plan_link_world: PlanLinkWorld,
+    discovered_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
-    world.discover()
+    world = discovered_world
     removed = OfficialScheduleMapping.objects.get()
     world.clock.at(market_time(RECONNECT_DAY, 11))
     world.disconnect()
@@ -161,11 +162,9 @@ def test_a_removal_during_a_discovery_read_vetoes_the_discovered_identity(
 
 
 def test_a_removal_after_a_rediscovery_removes_the_reverified_link(
-    plan_link_world: PlanLinkWorld,
+    discovered_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
-    world.discover()
+    world = discovered_world
     first = OfficialScheduleMapping.objects.get()
     world.clock.at(market_time(RECONNECT_DAY, 11))
     world.disconnect()
@@ -180,10 +179,9 @@ def test_a_removal_after_a_rediscovery_removes_the_reverified_link(
 
 @pytest.mark.parametrize("revision", [1, 2], ids=["first", "reverified"])
 def test_two_results_of_one_discovery_publish_one_link_and_one_event(
-    plan_link_world: PlanLinkWorld, revision: int
+    connected_world: PlanLinkWorld, revision: int
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     if revision == 2:
         world.discover()
         world.clock.at(market_time(RECONNECT_DAY, 11))
@@ -220,10 +218,10 @@ def test_two_results_of_one_discovery_publish_one_link_and_one_event(
 
 
 def test_a_collector_holding_the_market_permit_blocks_the_reverification(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     planning, release = Event(), Event()
 
     def hold() -> None:
@@ -267,10 +265,9 @@ def test_a_collector_holding_the_market_permit_blocks_the_reverification(
 
 
 def test_a_second_delivery_of_a_running_discovery_makes_no_provider_call(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     reading, release = Event(), Event()
 
     def hold() -> None:
@@ -303,10 +300,10 @@ def _job_outcome(job_id: int) -> tuple[object, ...]:
 
 
 def test_a_collector_whose_permit_lapsed_cannot_publish_after_its_link_is_checked_again(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     planning, release = Event(), Event()
 
     def hold() -> None:
@@ -363,10 +360,10 @@ def test_a_collector_whose_permit_lapsed_cannot_publish_after_its_link_is_checke
 
 
 def test_a_publication_whose_permit_is_no_longer_current_writes_no_plan(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     world.clock.at(market_time(RECONNECT_DAY))
     publication = SchedulePublication(uuid4(), Clock(world.clock.now), lambda _: True)
 
@@ -399,10 +396,10 @@ def test_a_discovery_whose_permit_is_no_longer_current_writes_no_link_from_cache
 
 
 def test_a_publication_whose_permit_is_no_longer_current_writes_no_plan_from_cached_editions(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     world.clock.at(market_time(RECONNECT_DAY))
     publications = OfficialPublications(get_epias_client(), Acquisition(Clock(world.clock.now)))
     read_official_schedule(mapping, RECONNECT_DAY, publications, None)
@@ -416,12 +413,7 @@ def test_a_publication_whose_permit_is_no_longer_current_writes_no_plan_from_cac
 
 
 def _revoke_on_second_unit(world: PlanLinkWorld, failure: EpiasError) -> OfficialScheduleMapping:
-    from tests.support.plan_link import ORGANIZATION, PLANT_CODE, SECOND_UNIT, UNIT
-
-    world.server.plant_units(PLANT_CODE, (ORGANIZATION, *UNIT), (ORGANIZATION, *SECOND_UNIT))
-    world.connect()
-    world.discover()
-    mapping = OfficialScheduleMapping.objects.get(plant=world.plant)
+    mapping = world.only_link()
 
     def revoke_after_first_unit() -> None:
         if world.server.calls.count("dpp-first-version") == 2:
@@ -437,11 +429,11 @@ def _revoke_on_second_unit(world: PlanLinkWorld, failure: EpiasError) -> Officia
 
 
 def test_revoke_during_failed_second_unit_prevents_partial_receipt_publication(
-    plan_link_world: PlanLinkWorld,
+    two_unit_world: PlanLinkWorld,
 ) -> None:
     from pyracast.metering.models import OfficialEdition
 
-    world = plan_link_world
+    world = two_unit_world
     mapping = _revoke_on_second_unit(world, EpiasError("epias_request_failed"))
     job = OfficialScheduleJob.objects.get(pk=world.run(PLAN))
     assert world.server.calls.count("dpp-first-version") == 2
@@ -453,11 +445,11 @@ def test_revoke_during_failed_second_unit_prevents_partial_receipt_publication(
 
 @pytest.mark.parametrize(("status", "minutes"), [(429, 15), (503, 60), (403, 15)])
 def test_revocation_during_second_unit_refusal_still_pauses_the_shared_account(
-    plan_link_world: PlanLinkWorld, status: int, minutes: int
+    two_unit_world: PlanLinkWorld, status: int, minutes: int
 ) -> None:
     from pyracast.epias import CREDENTIALS_REJECTED, EpiasCall, EpiasCredentialsError
 
-    world = plan_link_world
+    world = two_unit_world
     refusal = (
         EpiasCredentialsError(CREDENTIALS_REJECTED, call=EpiasCall.SIGN_IN, http_status=status)
         if status == 403

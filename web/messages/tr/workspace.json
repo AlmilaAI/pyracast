@@ -993,6 +993,7 @@
         "tomorrowUnaffected": "Yarının tahmini bu kesintiden etkilenmez.",
         "viewForecast": "Tahmini göster",
         "updateIfLarge": "Tahmin yeterince değişirse en geç {time}'te yeni e-posta gider.",
+        "updateOfTodayIfLarge": "Bugünün kalan saatleri yeterince değişirse en geç {time}'te yeni e-posta gider.",
         "inTodaysEmail": "Değişiklik bugünkü e-postada olacak ({time}).",
         "tellWhoFilesThePlan": "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin.",
         "tellWhoUsesTheForecast": "Bugün bunun için e-posta beklemeyin; tahmini kullanan kişiye siz haber verin.",

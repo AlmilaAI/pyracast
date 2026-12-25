@@ -993,6 +993,7 @@
         "tomorrowUnaffected": "This outage does not affect tomorrow's forecast.",
         "viewForecast": "View forecast",
         "updateIfLarge": "If the forecast changes enough, a new email leaves by {time}.",
+        "updateOfTodayIfLarge": "If today's remaining hours change enough, a new email leaves by {time}.",
         "inTodaysEmail": "Today's email ({time}) will carry the change.",
         "tellWhoFilesThePlan": "Do not count on an email about this today; tell the person who files the plan.",
         "tellWhoUsesTheForecast": "Do not count on an email about this today; tell whoever uses the forecast.",

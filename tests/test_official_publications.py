@@ -76,6 +76,7 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.customer_ranks import only_pyracast_looks
+from tests.support.delivery_health import alarm_count, health_count
 from tests.support.domain import NOW, System
 from tests.support.job_states import supersede_official_schedule_job
 from tests.support.metering import connect
@@ -267,7 +268,7 @@ def test_multipage_and_multiunit_coherence_proof_and_unsupported_withholding(
         None,
     )
     assert receipt.inputs.count() == (1 if single else 2)
-    assert delivery_health(NOW).counts["official_schedule_incidents"] == 0
+    assert health_count("official_schedule_incidents", NOW) == 0
     assert not missed_schedule_jobs(plant.pk, TODAY).exists()
     assert queue_official_schedule_backfill(system.admin, plant.pk, TODAY, TODAY, now=NOW) == 0
     assert waiting_steps(NOW) == {}
@@ -395,7 +396,7 @@ def test_private_capacity_refusal_alarms_only_that_plant_and_clears_on_projectio
     system, plant, provider, job = _job(monkeypatch, 0)
     provider.values[841] = 2000
     assert not run_official_schedule_job(job.pk, now=NOW)
-    assert delivery_health(NOW + HOUR).counts["market_response_changed"] == 0
+    assert health_count("market_response_changed", NOW + HOUR) == 0
     assert retry_missed_official_schedules(system.admin, plant.pk, now=NOW + 2 * DAY) == 1
     report = delivery_health(NOW + 2 * DAY)
     assert report.alarms["official_schedule_capacity_refused"] == 1
@@ -405,7 +406,7 @@ def test_private_capacity_refusal_alarms_only_that_plant_and_clears_on_projectio
     enqueue_official_schedule_jobs(NOW + 2 * DAY)
     later = OfficialScheduleJob.objects.get(target_date=TODAY + 2 * DAY)
     assert run_official_schedule_job(later.pk, now=NOW + 2 * DAY)
-    assert delivery_health(NOW + 2 * DAY + HOUR).counts["official_schedule_capacity_refused"] == 0
+    assert health_count("official_schedule_capacity_refused", NOW + 2 * DAY + HOUR) == 0
     assert schedule_collection(plant, TODAY + 2 * DAY, None).refusal == ""
 
 
@@ -415,8 +416,8 @@ def test_incident_durability_gap_separation_credential_recovery_and_check_again(
     _, _, provider, job = _job(monkeypatch, 1)
     provider.failure = "schema"
     assert not run_official_schedule_job(job.pk, now=NOW)
-    assert delivery_health(NOW + 2 * DAY).alarms.get("official_schedule_incidents") == 1
-    assert delivery_health(NOW + 2 * DAY).counts["market_response_changed"] == 0
+    assert alarm_count("official_schedule_incidents", NOW + 2 * DAY) == 1
+    assert health_count("market_response_changed", NOW + 2 * DAY) == 0
 
 
 def test_stop_reopen_suspend_rereview_and_stopped_incident_alarm_partition(
@@ -599,7 +600,7 @@ def test_stop_partitions_only_the_affected_incident_and_a_return_reopens_collect
         stop_official_resource(
             resource.pk, actor=system.member, expected_revision=resource.revision, reason="No"
         )
-    assert delivery_health(NOW).alarms["official_schedule_incidents"] == 1
+    assert alarm_count("official_schedule_incidents", NOW) == 1
     assert revoke_official_schedule(job.mapping_id, actor=system.admin)
     resource = stop()
     with pytest.raises(ConflictError):
@@ -614,8 +615,8 @@ def test_stop_partitions_only_the_affected_incident_and_a_return_reopens_collect
     resource = reopen_official_resource(
         resource.pk, actor=system.admin, expected_revision=resource.revision, reason="Resume"
     )
-    assert delivery_health(NOW + 2 * DAY).alarms["official_schedule_incidents"] == 1
-    assert delivery_health(NOW + 2 * DAY).counts["stopped_official_schedule_incidents"] == 0
+    assert alarm_count("official_schedule_incidents", NOW + 2 * DAY) == 1
+    assert health_count("stopped_official_schedule_incidents", NOW + 2 * DAY) == 0
     resource = stop()
     configure_official_schedule(
         job.mapping.plant_id,
@@ -627,13 +628,13 @@ def test_stop_partitions_only_the_affected_incident_and_a_return_reopens_collect
     )
     resource.refresh_from_db()
     assert (resource.state, resource.reopen_origin) == ("active", "subscriber")
-    assert delivery_health(NOW).alarms["official_schedule_incidents"] == 1
+    assert alarm_count("official_schedule_incidents", NOW) == 1
     provider.failure = ""
     at = NOW + 2 * DAY
     assert recheck_official_incident(incident.pk, actor=system.admin, now=at)
     check = OfficialRequest.objects.get(resource=resource, status="pending")
     assert run_official_publication(check.pk, client=provider, now=at)
-    assert delivery_health(at).counts["official_schedule_incidents"] == 0
+    assert health_count("official_schedule_incidents", at) == 0
 
 
 def test_a_concurrent_subscription_wins_the_stop_race_at_the_parent_lock(
@@ -762,7 +763,7 @@ def test_an_unforeseen_error_in_the_plan_call_is_told_and_asked_no_more_often_th
     incident = OfficialIncident.objects.get()
     assert (incident.product, incident.kind) == ("plan", "collection_failed")
     assert OfficialAttempt.objects.get(request=row).status == "failed"
-    assert delivery_health(NOW).alarms["official_schedule_incidents"] == 1
+    assert alarm_count("official_schedule_incidents", NOW) == 1
     account = MarketAccount.objects.get()
     assert (account.last_call, account.last_call_status) == ("plan", "503")
 
@@ -954,13 +955,13 @@ def test_only_the_failed_catalogue_can_resolve_its_incident(
     assert incident.resource_id is None
     provider.catalog_error = None
     assert publications.catalogue(Scope("plant_list", TODAY - DAY, {}), None)
-    assert delivery_health(NOW + 2 * DAY).counts["official_schedule_incidents"] == 1
+    assert health_count("official_schedule_incidents", NOW + 2 * DAY) == 1
     assert recheck_official_incident(incident.pk, actor=system.admin, now=NOW)
     request = OfficialRequest.objects.get(status="pending")
     assert not recheck_official_incident(incident.pk, actor=system.admin, now=NOW + HOUR)
     assert run_official_publication(request.pk, client=provider, now=NOW + HOUR)
     assert not recheck_official_incident(incident.pk, actor=system.admin, now=NOW + 2 * HOUR)
-    assert delivery_health(NOW).counts["official_schedule_incidents"] == 0
+    assert health_count("official_schedule_incidents", NOW) == 0
 
 
 def test_concurrent_catalogue_claims_share_one_request_and_one_observation() -> None:
@@ -1160,7 +1161,7 @@ def test_console_refusal_can_be_corrected_without_an_alarm(
     provider.refusals["units_by_org"] = refused("units_by_org", status)
     with pytest.raises(EpiasError, match="epias_request_failed"):
         form.lookup(actor=system.admin, client=provider)
-    assert delivery_health(NOW).counts["official_schedule_incidents"] == 0
+    assert health_count("official_schedule_incidents", NOW) == 0
     assert not OfficialRequest.objects.filter(status="pending").exists()
     provider.refusals.clear()
     assert form.lookup(actor=system.admin, client=provider).units[0].id == 841
@@ -1437,7 +1438,7 @@ def test_returning_subscription_immediately_restores_the_open_alarm(
         OfficialSubscription.objects.all().delete()
         Region.objects.filter(pk=system.region.pk).update(status="pending")
     stop_official_resource(resource.pk, actor=system.admin, expected_revision=1, reason="Pause")
-    assert delivery_health(NOW).counts["stopped_official_schedule_incidents"] == 1
+    assert health_count("stopped_official_schedule_incidents", NOW) == 1
     if path == "restore":
         restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     elif path == "approval":
