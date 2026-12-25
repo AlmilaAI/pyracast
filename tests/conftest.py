@@ -394,8 +394,18 @@ def run_directory(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempP
 
 
 @pytest.fixture(scope="session")
+def direct_server_address(
+    django_db_blocker: DjangoDbBlocker, database_maintenance_timeout: None
+) -> None:
+    from tests.support.shared_databases import reach_server_directly
+
+    with django_db_blocker.unblock():
+        reach_server_directly()
+
+
+@pytest.fixture(scope="session")
 def migrated_template_database(
-    run_directory: Path, django_db_blocker: DjangoDbBlocker, database_maintenance_timeout: None
+    run_directory: Path, django_db_blocker: DjangoDbBlocker, direct_server_address: None
 ) -> str:
     from tests.support.shared_databases import migrated_database, shared_database
 
@@ -409,7 +419,7 @@ def django_db_modify_db_settings(
     django_db_modify_db_settings: None,
     django_db_keepdb: bool,
     django_db_use_migrations: bool,
-    database_maintenance_timeout: None,
+    direct_server_address: None,
 ) -> None:
     if is_xdist_worker(request.config) and django_db_use_migrations and not django_db_keepdb:
         template = request.getfixturevalue("migrated_template_database")
