@@ -244,14 +244,18 @@ def test_runs_are_wanted_from_their_usual_hour_and_for_no_past_day() -> None:
 
 
 @pytest.mark.parametrize("wrong", [None, -1, 1501, 1601, "40"])
-def test_a_point_without_a_whole_possible_day_is_left_out(
-    service: WeatherNextService, wrong: object
+def test_a_point_without_a_whole_possible_day_is_left_out_and_not_asked_again(
+    service: WeatherNextService, wrong: object, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
     open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.light = {"39.05": (*LIGHT[:9], wrong, *LIGHT[10:])}
     deliver(DAWN_RUN)
     row = CentreRun.objects.get()
     assert (row.layout["points"], row.layout["shape"]) == ([[41.27, 32.68]], [1, 24])
+    assert "points_asked=2 points_kept=1" in pyracast_logs.text
+    requests = len(service.requests)
+    deliver(DAWN_RUN)
+    assert len(service.requests) == requests
 
     row.delete()
     service.light["41.27"] = service.light["39.05"]

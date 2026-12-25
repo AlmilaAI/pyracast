@@ -70,6 +70,7 @@ _READING_LOCK = 0x50595743
 _FAILURES = {NOT_READY: Gap.MISSING, "invalid_provider_schema": Gap.UNREADABLE}
 
 type PaidMeter = Callable[[Access], ExchangeMeter]
+type Points = list[tuple[float, float]]
 
 _deferred = Deferrals(RETRY_AFTER)
 # How often this process sent each old run.
@@ -191,6 +192,7 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter) -> None:
     with _only_reading() as free:
         if not free or _held(run):
             return
+        points = _points(run)
         # After the questions to the database, whose wait counts against the last look too.
         now = timezone.now()
         seconds = _seconds_for(run, now)
@@ -198,9 +200,9 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter) -> None:
             return
         started = monotonic()
         if run.source == Source.WEATHERNEXT:
-            row = _read_weathernext(run, now, paid_meter)
+            row = _read_weathernext(run, points, now, paid_meter)
         else:
-            row = _read(run, now, seconds)
+            row = _read(run, points, now, seconds)
         if row is None:
             return
         row.seconds = round(monotonic() - started, 1)
@@ -208,13 +210,16 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter) -> None:
         # A run that two workers read keeps the values of the first.
         CentreRun.objects.bulk_create([row], ignore_conflicts=True)
     logger.info(
-        "centre_run_kept source=%s run=%s road=%s gap=%s seconds=%s bytes=%s",
+        "centre_run_kept source=%s run=%s road=%s gap=%s seconds=%s bytes=%s "
+        "points_asked=%s points_kept=%s",
         run.source.name,
         run.starts_at.isoformat(),
         row.road,
         row.gap,
         row.seconds,
         row.downloaded_bytes,
+        len(points),
+        len(row.layout.get("points", ())),
     )
 
 
@@ -222,7 +227,7 @@ def _held(run: Run) -> bool:
     return CentreRun.objects.filter(source=run.source, starts_at=run.starts_at).exists()
 
 
-def _points(run: Run) -> list[tuple[float, float]]:
+def _points(run: Run) -> Points:
     if run.source not in (Source.CLOUD_LAYERS, Source.ICON, Source.WEATHERNEXT):
         return []
     feeds = WeatherFeed.objects.filter(mode=Mode.PAID).order_by("latitude", "longitude")
@@ -237,7 +242,7 @@ def _roads(run: Run, *, waiting: bool) -> tuple[Road, ...]:
     return ROADS[run.source][:1] if waiting else ROADS[run.source]
 
 
-def _read(run: Run, now: datetime, seconds: float) -> CentreRun | None:
+def _read(run: Run, points: Points, now: datetime, seconds: float) -> CentreRun | None:
     """The run over the first road that has it, or its gap once no road will have it."""
     if run.source == Source.ICON and now >= last_look(run.day):
         # Nothing reads it any more, so its files are left alone.
@@ -245,7 +250,6 @@ def _read(run: Run, now: datetime, seconds: float) -> CentreRun | None:
     waiting = _waited_for(run, now)
     roads = _roads(run, waiting=waiting)
     until = monotonic() + seconds
-    points = _points(run)
     gaps: list[Gap] = []
     published_at = None
     for left, road in zip(range(len(roads), 0, -1), roads, strict=True):
@@ -275,13 +279,15 @@ def _read(run: Run, now: datetime, seconds: float) -> CentreRun | None:
     return _gap(run, gap, published_at)
 
 
-def _read_weathernext(run: Run, now: datetime, paid_meter: PaidMeter) -> CentreRun | None:
+def _read_weathernext(
+    run: Run, points: Points, now: datetime, paid_meter: PaidMeter
+) -> CentreRun | None:
     """The service keeps no earlier run, so one that was missed is a gap at once."""
     if now >= last_look(run.day):
         return _gap(run, Gap.MISSING)
     try:
         access = configured_access()
-        answer = read_weathernext(run, _points(run), access, paid_meter(access), timezone.now)
+        answer = read_weathernext(run, points, access, paid_meter(access), timezone.now)
         row = _row(run, Road.PAID, answer)
         # A server that lags behind the note still answers with the run before, also when a point
         # has come or fallen out since.
