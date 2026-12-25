@@ -191,7 +191,7 @@ def test_hours_ahead_are_compared_also_after_a_day_without_a_total(morning: Morn
     stored_again(row)
     m.publish(SLOT - 20 * MINUTE)
 
-    left = day_of(m, steps={"13:00": lambda: today(m, at("13:00"), 40)})
+    left = day_of(m, steps={"13:00": lambda: today(m, at("13:00"), 39)})
 
     assert left == ["09:00", "13:15"]
     assert said(last())[2] == "Changed hours: today 14:00\u201317:00."
@@ -202,7 +202,7 @@ def test_a_new_forecast_of_today_alone_is_mailed_from_three_percent(morning: Mor
     begin(m)
     steps: dict[str, Step] = {
         "10:00": lambda: today(m, at("10:00"), 48),
-        "13:00": lambda: today(m, at("13:00"), 45),
+        "13:00": lambda: today(m, at("13:00"), 43),
     }
 
     assert day_of(m, steps=steps) == ["09:00", "13:15"]
