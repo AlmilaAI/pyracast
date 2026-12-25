@@ -21,18 +21,16 @@
   </section>
   {% if offer.reminder_due %}<form method="post" class="callout" action="{% url 'admin:workspace_email_reminder' row.mail.pk %}">{% csrf_token %}<p>{% translate "No answer is recorded for seven days." %}</p><button type="submit" class="btn">{% translate "Prepare the reminder" %}</button></form>{% endif %}
   {% if letter %}<section class="panel" aria-labelledby="letter-title">
-    {% if offer.offer.confirmed_on %}<details class="disclosure"><summary id="letter-title">{% blocktranslate with day=offer.offer.confirmed_on|date:"j F Y" %}Confirmed on {{ day }}{% endblocktranslate %}</summary>{% include "admin/workspace/email_offer_letter.html" %}</details>
-    {% elif offer.offer.accepted_on %}<div class="panel-head"><h2 id="letter-title">{% translate "Confirmation to send" %}</h2></div>
-    <p>{% translate "Send it as an answer to their email." %}</p>
-    {% include "admin/workspace/email_offer_letter.html" %}
-    <dl class="facts facts--compact">
+    {% if offer.offer.confirmed_on %}<details class="disclosure"><summary id="letter-title">{% blocktranslate with day=offer.offer.confirmed_on|date:"j F Y" %}Confirmed on {{ day }}{% endblocktranslate %}</summary>
+    {% else %}<div class="panel-head"><h2 id="letter-title">{% if offer.offer.accepted_on %}{% translate "Confirmation to send" %}{% else %}{% translate "Tell the company the new day" %}{% endif %}</h2></div>
+    <p>{% translate "Send it as an answer to their email." %}</p>{% endif %}
+    <div class="field"><textarea class="ready-letter" rows="16" readonly aria-labelledby="letter-title">{{ letter }}</textarea></div>
+    {% if offer.offer.confirmed_on %}</details>
+    {% elif offer.offer.accepted_on %}<dl class="facts facts--compact">
       <div><dt>{% translate "To" context "email recipient" %}</dt><dd><span class="cell"><span>{{ offer.offer.accepted_by }}</span>{% if row.who != offer.offer.accepted_by %}<span>{{ row.who }}</span>{% endif %}{% if row.mail.recipient_name %}<span class="row-meta">{{ row.mail.address }}</span>{% endif %}</span></dd></div>
       <div><dt>{% translate "Attached" context "file" %}</dt><dd><a class="text-link" href="{% url 'admin:workspace_email_file' row.mail.pk %}" download="{{ file }}">{{ file }}</a></dd></div>
     </dl>
-    <form method="post" class="form-actions" action="{% url 'admin:workspace_email_offer_confirmation' row.mail.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.mail.revision|unlocalize }}"><button type="submit" class="btn btn--primary">{% translate "I sent the confirmation" %}</button></form>
-    {% else %}<div class="panel-head"><h2 id="letter-title">{% translate "Tell the company the new day" %}</h2></div>
-    <p>{% translate "Send it as an answer to their email." %}</p>
-    {% include "admin/workspace/email_offer_letter.html" %}{% endif %}
+    <form method="post" class="form-actions" action="{% url 'admin:workspace_email_offer_confirmation' row.mail.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.mail.revision|unlocalize }}"><button type="submit" class="btn btn--primary">{% translate "I sent the confirmation" %}</button></form>{% endif %}
   </section>{% endif %}
   <form method="post" class="panel form">{% csrf_token %}{{ form.revision }}
     {% if answered %}<details class="disclosure"{% if form.errors %} open{% endif %}><summary>{% translate "Change the answer" %}</summary>{% endif %}
