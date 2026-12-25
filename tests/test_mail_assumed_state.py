@@ -21,7 +21,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import MethodIssue, Plant
 from tests.support.forecast_replay import HOUR
 from tests.support.invariants import stored_again
-from tests.support.method_email import TODAY
+from tests.support.method_email import TODAY, TOMORROW
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, attached_sheet
@@ -34,6 +34,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAY = timedelta(days=1)
 PUBLISHED = SLOT - HOUR
 LABEL = {"en": "In service: ", "tr": "Devrede: "}
+BESIDE_A_STOP = {
+    "en": "In service outside the full outage: 26/28 stations, 92.86 MWp (since 8 November)",
+    "tr": "Tam kesinti d\u0131ş\u0131nda devrede: 26/28 istasyon, 92,86 MWp "
+    "(8 Kas\u0131m tarihinden beri)",
+}
 OUTAGES_LINK = {"en": "Update outages", "tr": "Kesintileri güncelle"}
 
 
@@ -219,6 +224,41 @@ def test_the_line_stays_while_one_of_two_like_losses_is_not_asked_about(morning:
     assert "In service: 26/28 stations, 92.86 MWp (since 8 November)" in body.splitlines()
 
 
+MIDNIGHT, DAY_AFTER = local_day_bounds(TOMORROW, "Europe/Istanbul")
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize(
+    ("since", "until", "stands_still"),
+    [
+        pytest.param(TODAY - DAY, None, True, id="stopped-now"),
+        pytest.param(TOMORROW, DAY_AFTER, True, id="planned-for-the-day"),
+        pytest.param(TOMORROW, MIDNIGHT + 20 * HOUR, True, id="planned-until-dark"),
+        pytest.param(TOMORROW, MIDNIGHT + 10 * HOUR, False, id="one-hour-runs"),
+    ],
+)
+def test_no_line_says_what_is_in_service_on_a_day_no_hour_runs(
+    morning: Morning, since: date, until: datetime | None, stands_still: bool, language: str
+) -> None:
+    morning.configure(SLOT - DAY, language=language)
+    loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
+    _answer(morning, loss, PUBLISHED - 11 * HOUR)
+    morning.outage(PUBLISHED - 11 * HOUR, since=since, until=until)
+    _publish(morning, loss)
+
+    morning.sent()
+
+    (message,) = mail.outbox
+    total = "0.00 MWh" if stands_still else "50.00 MWh"
+    body, html = _bodies(message)
+    assert f" {total if language == 'en' else total.replace('.', ',')}" in body
+    for said in (body, html.replace("\xa0", " "), "\n".join(_cells(message))):
+        assert (BESIDE_A_STOP[language] in said) is not stands_still
+        assert LABEL[language] not in said
+    asked = {"en": "recorded as stopped since 9 Nov 2026", "tr": "göre santral"}[language]
+    assert (asked in body) is (until is None)
+
+
 @pytest.mark.parametrize(
     ("ended", "english", "turkish", "in_service"),
     [
@@ -287,7 +327,7 @@ def test_the_question_whether_a_job_ran_over_does_not_replace_the_line(morning: 
 def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning) -> None:
     loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
     _answer(morning, loss, PUBLISHED - 11 * HOUR)
-    morning.outage(PUBLISHED - 11 * HOUR, since=TODAY - DAY)
+    morning.outage(PUBLISHED - 11 * HOUR, since=TODAY - DAY, until=MIDNIGHT + 10 * HOUR)
     _publish(morning, loss)
 
     morning.sent()
@@ -295,9 +335,7 @@ def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning
     (message,) = mail.outbox
     lines = _bodies(message)[0].splitlines()
     note = lines.index("Includes the recorded full outage. Without it: 100.00 MWh.")
-    assert lines[note + 1] == "In service: 26/28 stations, 92.86 MWp (since 8 November)"
-    assert any("recorded as stopped since 9 Nov 2026" in line for line in lines)
-    assert _workbook_line(message)
+    assert lines[note + 1] == BESIDE_A_STOP["en"]
 
 
 @pytest.mark.parametrize("answered", [False, True])

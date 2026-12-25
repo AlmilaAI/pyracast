@@ -1,6 +1,6 @@
 import logging
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
@@ -479,6 +479,8 @@ def precompute_production(
     key = selected.key
     if key in known.latest_usable:
         return known
+    if not known.outages_read:
+        return replace(known, latest_usable={key: None})
     pinned = pinned_days(plant_id, [key])[key]
     try:
         latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
@@ -495,9 +497,7 @@ def precompute_production(
     return replace(
         known,
         latest_usable={key: latest.isoformat() if latest else None},
-        assumed_state=limited_assumed_state(pinned.issue, pinned.version)
-        if known.outages_read
-        else None,
+        assumed_state=limited_assumed_state(pinned.issue, pinned.version),
     )
 
 
@@ -544,32 +544,28 @@ def delivery_record(delivery: NotificationDelivery, now: datetime) -> Production
     return production_record(plant, now) if plant is not None else UNREAD
 
 
-def _read_outages(delivery: NotificationDelivery, now: datetime) -> None:
-    """Every read of the outages that an email needs, in a transaction of its own."""
+def read_outages(delivery: NotificationDelivery, now: datetime) -> None:
+    """Every read of the outages that an email needs, in a transaction of its own. As in the email
+    itself, a damaged question is only left out."""
     plant = report_plant(delivery)
     if plant is None:
         return
     zone = delivery.schedule.region.timezone
     today, tomorrow = slot_days(delivery)
     start, end = local_day_bounds(today, zone)[0], local_day_bounds(tomorrow, zone)[1]
+
+    def questions() -> object:
+        return open_loss_prompts_known_at(plant.pk, now, zone)
+
     with limited_transaction(READ_LIMIT):
         overlay_records(plant.pk, start, end, now)
-        open_loss_prompts_known_at(plant.pk, now, zone)
-
-
-def outages_readable(delivery: NotificationDelivery, now: datetime) -> bool:
-    try:
-        _read_outages(delivery, now)
-    except (DatabaseError, DamagedStoredDataError) as error:
-        log_failure(logger, "notification_outages_unreadable", error, delivery_id=delivery.pk)
-        return False
-    return True
+        isolate_optional_part(delivery.pk, questions, None, event=OPEN_LOSS_PROMPT_FAILED)
 
 
 def settle_unchecked_outages(delivery: NotificationDelivery, now: datetime) -> None:
     """Once the outages can be read, an email that left without them gets the ones its forecast
     was issued with, and the update rule compares it like any other."""
-    _read_outages(delivery, now)
+    read_outages(delivery, now)
     issue = cast(MethodIssue, delivery.method_issue)
     NotificationDelivery.objects.filter(outages_unchecked(now), pk=delivery.pk).update(
         tomorrow_overlay_revision_ids=sorted(row.revision_id for row in issued_overlays(issue))
@@ -638,7 +634,8 @@ def compose(
     tomorrow_figures = report_summary(tomorrow_payload)
     if state and not state.whole_plant and _has_data(tomorrow_payload):
         context["assumed_state"] = state.as_dict()
-    if tomorrow_figures.get("energy_mwh") is None and (later := later_mail_by(delivery, now)):
+    unfinished = tomorrow_figures.get("energy_mwh") is None or not outages_read
+    if unfinished and (later := later_mail_by(delivery, now)):
         context["later_mail_by"] = later.isoformat()
     return PreparedForecast(
         issue=issue,
@@ -703,7 +700,13 @@ def _assign(delivery: NotificationDelivery, values: Mapping[str, object]) -> Non
         setattr(delivery, field, value)
 
 
-def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) -> bool:
+def defer_for_morning_forecast(
+    delivery: NotificationDelivery,
+    now: datetime,
+    *,
+    outages_read: bool = True,
+    on_unread: Callable[[], None] = lambda: None,
+) -> bool:
     """Never loads the stored message."""
     if delivery.status not in _WAITING_STATUSES or not may_wait(delivery, now):
         return False
@@ -721,7 +724,9 @@ def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) ->
     morning_wait = (not has_prepared) and method_waiting(delivery, plant.pk, now)
     update_wait = False
     if not morning_wait or delivery.forecast_update_waited_at is None:
-        update_wait = safe_forecast_update_waiting(delivery, plant, None, now)
+        update_wait = safe_forecast_update_waiting(
+            delivery, plant, None, now, outages_read=outages_read, on_unread=on_unread
+        )
     if not (morning_wait or update_wait):
         return False
     delivery.available_at = next_check(delivery, now)

@@ -94,6 +94,11 @@ class ForecastReport(MailIdentity):
         return self.days[1:] if left_out else self.days
 
     @property
+    def state_in_service(self) -> AssumedState | None:
+        """Nothing is in service on a day a full outage leaves no hour of."""
+        return None if figure(self.days[-1]).stands_still else self.assumed_state
+
+    @property
     def unit(self) -> str:
         return self.display_units.energy
 
@@ -106,6 +111,10 @@ class Figure:
     outage: Literal["", "included", "excluded", "unknown"]
     outage_planned: bool = False
     outage_unknown: bool = False
+
+    @property
+    def stands_still(self) -> bool:
+        return self.outage == "included" and self.value == 0
 
 
 def figure(day: ReportDay) -> Figure:
