@@ -37,24 +37,29 @@
         </div>
         {% include "admin/workspace/health.html" %}
       </section>
-      {% if schedule_rows %}
+      {% if plan_steps.rows %}
         <section class="panel" aria-labelledby="plant-schedule-title">
           <div class="panel-head"><h2 id="plant-schedule-title">{% translate "Plant schedule (KGÜP)" %}</h2></div>
           <ul class="rows">
-            {% for plant in schedule_rows %}
+            {% for plant in plan_steps.rows %}
               <li class="row">
                 <div class="row-main">
                   <a class="row-title" href="{{ plant.url }}">{{ plant.name }}</a>
                   <p class="row-meta">{{ plant.company }}{% if plant.location != plant.name %} · {{ plant.location }}{% endif %}</p>
                 </div>
                 <div class="form-actions">
-                  {% if plant.steps.review %}<a class="btn btn--quiet" href="{{ plant.url }}?advanced=1#catalog-title">{% translate "Review mapping" %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}
-                  {% if plant.steps.basis %}<a class="btn btn--quiet" href="{{ plant.url }}#basis-title">{% translate "Confirm basis" %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}
-                  {% if plant.steps.missed %}<a class="btn btn--quiet" href="{{ plant.url }}#missed-title">{% blocktranslate count count=plant.steps.missed %}Try {{ count }} day again{% plural %}Try {{ count }} days again{% endblocktranslate %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}
+                  {% for action in plant.actions %}<a class="btn btn--quiet" href="{{ action.url }}">{{ action.label }}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endfor %}
                 </div>
               </li>
             {% endfor %}
           </ul>
+          {% if plan_steps.more %}<p><a class="text-link" href="{{ plan_steps.more_url }}">{% blocktranslate count count=plan_steps.more %}and {{ count }} more plant{% plural %}and {{ count }} more plants{% endblocktranslate %}</a></p>{% endif %}
+          {% if plan_steps.retried_together %}
+            <form method="post" action="{% url 'admin:workspace_retry_missed_plans' %}" class="form-actions">
+              {% csrf_token %}
+              <button class="btn btn--quiet" type="submit">{% blocktranslate with count=plan_steps.retried_together %}Try the missed days of all {{ count }} plants again{% endblocktranslate %}</button>
+            </form>
+          {% endif %}
         </section>
       {% endif %}
       {% if market_production.visible %}
@@ -68,6 +73,9 @@
             {% if market_production.counts %}<dl class="facts">
               {% for label, count in market_production.counts %}<div><dt>{{ label }}</dt><dd>{{ count }}</dd></div>{% endfor %}
             </dl>{% endif %}
+            {% for file in market_production.ended_files %}
+              <p class="row-meta"><a class="text-link" href="{{ file.review_url }}">{{ file.plant_name }}</a> · {% blocktranslate with day=file.last_day|date:"j M Y" %}The last production record is from {{ day }}. Ask the plant for a new file.{% endblocktranslate %}</p>
+            {% endfor %}
             {% if market_production.attention %}
               <h3>{% translate "Needs attention" %}</h3>
               <ul class="plain-list">

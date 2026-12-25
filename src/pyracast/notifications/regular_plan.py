@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,7 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
-from pyracast.notifications.recipients import freeze_recipients
+from pyracast.notifications.recipients import freeze_recipients, recipient_keys
 from pyracast.notifications.reminder_slot import regular_deliveries
 from pyracast.notifications.send_window import regular_deadline, regular_slot, slot_closed
 
@@ -59,19 +60,21 @@ def time_is_over(schedule: ReminderSchedule, now: datetime) -> bool:
     )
 
 
-def next_slot(schedule: ReminderSchedule, now: datetime) -> datetime:
+def next_slot(
+    schedule: ReminderSchedule, now: datetime, *, readers: Collection[str] = ()
+) -> datetime:
+    """The next regular email that reaches all `readers`: one already planned keeps its list."""
     timezone = schedule.region.timezone
     day = now.astimezone(ZoneInfo(timezone)).date()
-    held: datetime | None = (
-        NotificationDelivery.objects.filter(
-            schedule=schedule,
-            gate="",
-            status__in=OPEN_STATUSES,
-            scheduled_for__gte=local_day_bounds(day, timezone)[0],
-        )
-        .values_list("scheduled_for", flat=True)
-        .first()
+    planned = NotificationDelivery.objects.filter(
+        schedule=schedule,
+        gate="",
+        status__in=OPEN_STATUSES,
+        scheduled_for__gte=local_day_bounds(day, timezone)[0],
     )
+    for key in recipient_keys(readers):
+        planned = planned.filter(recipient_rows__key=key, recipient_rows__revoked=False)
+    held: datetime | None = planned.values_list("scheduled_for", flat=True).first()
     if held is not None:
         return held
     today = _local_slot(schedule, now, schedule.send_time)

@@ -50,7 +50,7 @@ async function mockLanguage(page: Page, initial: Language, anonymous = false) {
     return account;
 }
 
-test("a Turkish public signup applies guest language before showing the form and keeps a later choice", async ({
+test("a Turkish signup link applies guest language before showing the form and keeps a later choice", async ({
     page,
     baseURL,
 }) => {
@@ -69,11 +69,7 @@ test("a Turkish public signup applies guest language before showing the form and
         await route.fallback();
     });
     const requested = page.waitForRequest("**/api/session/language/");
-    await page.goto("/tr/");
-    await page
-        .getByRole("link", { name: "Hesap oluştur", exact: true })
-        .first()
-        .click();
+    await page.goto("/app/?signup=1&language=tr");
     await requested;
     await expect(
         page.getByRole("heading", { name: "Create account" }),

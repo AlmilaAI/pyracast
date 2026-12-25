@@ -738,14 +738,15 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
     hourly_idx = next(
         i for i, row in enumerate(rows) if row[0] in ("Hourly values", "Saatlik değerler")
     )
-    # Tomorrow's block opens with its day and column titles, then lists the daylight from 08:00.
-    nine = hourly_idx + 6
+    # Tomorrow's block opens with its day and column titles, then starts where the forecast does.
+    nine = hourly_idx + 5
     assert sheet.cell(nine, 3).value == 25.617
     assert sheet.cell(nine, 4).value == 51.235
     assert sheet.cell(nine, 3).number_format == "#,##0.000"
     assert sheet.cell(nine + 1, 3).value == 84.567
     assert sheet.cell(nine + 1, 4).value == 84.567
     assert sheet.cell(nine + 1, 3).number_format == "#,##0.000"
+    assert sheet.cell(nine + 2, 3).value is None
 
 
 @pytest.mark.django_db(transaction=True)

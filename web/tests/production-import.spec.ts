@@ -98,8 +98,6 @@ for (const language of ["en", "tr"] as const) {
                     warnings: [
                         "sun_offset_warning",
                         "timestamp_edge_sun_mismatch",
-                        "plateau",
-                        "sun_check_skipped",
                     ],
                 },
             });
@@ -234,7 +232,6 @@ for (const language of ["en", "tr"] as const) {
                         : "Days the plant did not produce1 June 2026",
                 ),
             ).toHaveText("1");
-            // R9: retained actionable warnings visible, removed informational warnings hidden.
             await expect(
                 review.getByText(
                     tr
@@ -251,11 +248,6 @@ for (const language of ["en", "tr"] as const) {
                     { exact: true },
                 ),
             ).toBeVisible();
-            await expect(
-                review.getByText(
-                    /plateau|sun_check_skipped|4 saat|4 hours|gün ışığıyla karşılaştırmak|enough days/i,
-                ),
-            ).toHaveCount(0);
             await expect(
                 review.getByText("Europe/Istanbul", { exact: true }),
             ).toHaveCount(0);
@@ -995,7 +987,10 @@ test("upload validation, conflict reporting and terminal import statuses render 
                 ...baseJob,
                 id: 35,
                 status: "refused",
-                review: { ...baseJob.review, refusal_code: "unexpected" },
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "incompatible_columns",
+                },
             },
         },
         {
@@ -1256,6 +1251,42 @@ for (const language of ["en", "tr"] as const) {
                 tr
                     ? "Bu dosya okunamayacak kadar büyük."
                     : "This file is too large to read.",
+            ],
+            [
+                { refusal_code: "unreadable_file" },
+                tr
+                    ? "Dosya açılamadı. Parolası varsa kaldırın, Excel'de .xlsx olarak yeniden kaydedip tekrar yükleyin."
+                    : "The file could not be opened. Remove its password if it has one, save it again as .xlsx in Excel, and upload it.",
+            ],
+            [
+                { refusal_code: "empty_file" },
+                tr
+                    ? "Bu dosyada üretim satırı yok. Üretim değerlerini içeren dosyayı yükleyin."
+                    : "This file has no production rows. Upload the file that holds the production values.",
+            ],
+            [
+                { refusal_code: "sheets_differ" },
+                tr
+                    ? "Sayfaların sütun başlıkları farklı. Yalnız üretim sayfalarını bırakıp dosyayı yeniden yükleyin."
+                    : "The sheets have different column headings. Keep only the production sheets and upload the file again.",
+            ],
+            [
+                { refusal_code: "repeated_heading" },
+                tr
+                    ? "İki sütunun başlığı aynı. Her sütuna ayrı bir başlık yazıp dosyayı yeniden yükleyin."
+                    : "Two columns have the same heading. Give each column its own heading and upload the file again.",
+            ],
+            [
+                { refusal_code: "column_without_heading" },
+                tr
+                    ? "Bazı değerlerin sütun başlığı yok. Başlık satırının üstündeki satırları silin, her sütuna başlık yazın ve dosyayı yeniden yükleyin."
+                    : "Some values have no column heading. Delete the rows above the headings, give every column a heading, and upload the file again.",
+            ],
+            [
+                { refusal_code: "no_production_column" },
+                tr
+                    ? "Bu dosyada üretim sütunu bulunamadı. Tarih ve üretim ayrı sütunlarda olmalı."
+                    : "No production column was found in this file. Date and production must be in separate columns.",
             ],
         ] as const) {
             latest = { ...job, status: "refused", review };

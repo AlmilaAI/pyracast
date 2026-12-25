@@ -18,6 +18,7 @@ const turkishCatalogue = (body: string) =>
 // Code that reads the namespace's texts; a catalogue holds it as a key, not as an argument.
 const readingTexts = (namespace: string) => (body: string) =>
     body.includes(`("${namespace}")`);
+const appScreens = (body: string) => body.includes('("savedFiguresUnchecked")');
 const inboxCode = (body: string) => body.includes('("markAllRead")');
 
 test.afterEach(async ({ page }) => {
@@ -344,6 +345,44 @@ test("a link into an on-demand section opens it on the first load", async ({
     ).toBeVisible();
     await expect(tab(page, "Outages")).toHaveAttribute("aria-current", "page");
 });
+
+for (const [address, opened] of [
+    [
+        "/app",
+        (page: Page) =>
+            page.getByRole("heading", { name: "Plants", exact: true }),
+    ],
+    [
+        "/app/w/1/plants/11/forecast/",
+        (page: Page) => page.getByLabel("Day", { exact: true }),
+    ],
+] as const)
+    test(`${address} asks for the session and the texts once, before the screens' code has arrived`, async ({
+        page,
+    }) => {
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await mockPlant(page);
+        let reads = 0;
+        await page.route("**/api/session/", (route) => {
+            reads++;
+            return route.fallback();
+        });
+        const screens = await interceptScript(page, appScreens, "held");
+        const session = page.waitForResponse("**/api/session/");
+        const texts = page.waitForResponse(
+            async (response) =>
+                response.request().resourceType() === "script" &&
+                englishCatalogue(await response.text()),
+        );
+        await page.goto(address, { waitUntil: "commit" });
+        await screens.reached;
+        await Promise.all([session, texts]);
+        screens.release();
+        await expect(opened(page)).toBeVisible();
+        expect(reads).toBe(1);
+        expect(errors).toEqual([]);
+    });
 
 async function routeTurkishSession(page: Page, account: AccountState) {
     account.current = accountWith({ language_preference: "tr" });

@@ -1,8 +1,6 @@
 from collections import defaultdict
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Self
 
 from django.db import transaction
 from django.db.models import F, Max, Q, QuerySet
@@ -78,53 +76,6 @@ def _covers_full_period(
     return False
 
 
-@dataclass(frozen=True, slots=True)
-class FeedIdentity:
-    provider: str
-    product: str
-    market_zone: str
-    provider_identifier: int
-    normalization_contract: str
-
-    @classmethod
-    def for_feed(cls, feed: MeterCollection) -> Self:
-        return cls(
-            provider=feed.provider,
-            product=feed.source_kind,
-            market_zone=feed.timezone_name,
-            provider_identifier=feed.provider_plant_id,
-            normalization_contract=feed.contract_version,
-        )
-
-    def collection_q(self, prefix: str = "") -> Q:
-        return Q(
-            **{
-                f"{prefix}provider": self.provider,
-                f"{prefix}source_kind": self.product,
-                f"{prefix}timezone_name": self.market_zone,
-                f"{prefix}provider_plant_id": self.provider_identifier,
-                f"{prefix}contract_version": self.normalization_contract,
-            }
-        )
-
-
-def effective_feed_withdrawals(
-    now: datetime,
-    feed: MeterCollection | None = None,
-) -> QuerySet[MeterWithdrawal]:
-    rows = MeterWithdrawal.objects.filter(effective_at__lte=now)
-    if feed is None:
-        return rows
-    identity = FeedIdentity.for_feed(feed)
-    return rows.filter(
-        edition__provider=identity.provider,
-        edition__product=identity.product,
-        edition__market_zone=identity.market_zone,
-        edition__provider_identifier=identity.provider_identifier,
-        edition__normalization_contract=identity.normalization_contract,
-    )
-
-
 def fully_withdrawn_from_rows(
     rows: Iterable[tuple[int, datetime, datetime, datetime, datetime]],
 ) -> set[int]:
@@ -140,15 +91,6 @@ def fully_withdrawn_from_rows(
     }
 
 
-def withdrawn_periods_by_feed(
-    rows: Iterable[tuple[FeedIdentity, date, date]],
-) -> dict[FeedIdentity, frozenset[tuple[date, date]]]:
-    grouped: dict[FeedIdentity, set[tuple[date, date]]] = defaultdict(set)
-    for identity, start_day, end_day in rows:
-        grouped[identity].add((start_day, end_day))
-    return {identity: frozenset(periods) for identity, periods in grouped.items()}
-
-
 def supersedes_generation(
     candidate_generation: int,
     current_generation: int,
@@ -159,11 +101,9 @@ def supersedes_generation(
     return admitted and not fully_withdrawn and candidate_generation > current_generation
 
 
-def fully_withdrawn_editions(now: datetime, edition_ids: Collection[int]) -> set[int]:
-    rows = (
-        effective_feed_withdrawals(now)
-        .filter(edition_id__in=edition_ids)
-        .values_list(
+def _fully_withdrawn(withdrawals: QuerySet[MeterWithdrawal], now: datetime) -> set[int]:
+    return fully_withdrawn_from_rows(
+        withdrawals.filter(effective_at__lte=now).values_list(
             "edition_id",
             "edition__period_start",
             "edition__period_end",
@@ -171,18 +111,27 @@ def fully_withdrawn_editions(now: datetime, edition_ids: Collection[int]) -> set
             "ends_at",
         )
     )
-    return fully_withdrawn_from_rows(rows)
+
+
+def fully_withdrawn_editions(now: datetime, edition_ids: Collection[int] | None = None) -> set[int]:
+    withdrawals = MeterWithdrawal.objects.all()
+    if edition_ids is not None:
+        withdrawals = withdrawals.filter(edition_id__in=edition_ids)
+    return _fully_withdrawn(withdrawals, now)
+
+
+def _feed_withdrawals(feed: MeterCollection) -> QuerySet[MeterWithdrawal]:
+    return MeterWithdrawal.objects.filter(
+        edition__provider=feed.provider,
+        edition__product=feed.source_kind,
+        edition__market_zone=feed.timezone_name,
+        edition__provider_identifier=feed.provider_plant_id,
+        edition__normalization_contract=feed.contract_version,
+    )
 
 
 def fully_withdrawn_editions_for_feed(feed: MeterCollection, now: datetime) -> set[int]:
-    rows = effective_feed_withdrawals(now, feed).values_list(
-        "edition_id",
-        "edition__period_start",
-        "edition__period_end",
-        "starts_at",
-        "ends_at",
-    )
-    return fully_withdrawn_from_rows(rows)
+    return _fully_withdrawn(_feed_withdrawals(feed), now)
 
 
 def record_fault(
@@ -440,26 +389,19 @@ def reopen_collection(feed: MeterCollection, now: datetime) -> None:
     seed_collection(feed, now, reopen=True)
 
 
-def _mark_withdrawn_periods(periods: list[MeterPeriod], now: datetime) -> None:
-    receipt_ids = [p.latest_receipt_id for p in periods if p.latest_receipt_id is not None]
-    if not receipt_ids:
-        return
-    edition_by_receipt = dict(
-        MeterReceipt.objects.filter(pk__in=receipt_ids, edition_id__isnull=False).values_list(
-            "pk", "edition_id"
-        )
-    )
-    withdrawn_at = dict(
-        MeterWithdrawal.objects.filter(
-            edition_id__in=edition_by_receipt.values(), effective_at__lte=now
-        )
-        .values("edition_id")
+def _mark_withdrawn_periods(
+    feed: MeterCollection, periods: list[MeterPeriod], now: datetime
+) -> None:
+    # An older answer counts too: a plant that skipped an equal newer day still reads from it.
+    withdrawn_at = {
+        (start, end): latest
+        for start, end, latest in _feed_withdrawals(feed)
+        .filter(effective_at__lte=now)
+        .values_list("edition__wire_start_day", "edition__wire_end_day")
         .annotate(latest=Max("effective_at"))
-        .values_list("edition_id", "latest")
-    )
+    }
     for period in periods:
-        edition_id = edition_by_receipt.get(period.latest_receipt_id or 0)
-        effective = withdrawn_at.get(edition_id) if edition_id else None
+        effective = withdrawn_at.get((period.period_start, period.period_end))
         if (
             effective is not None
             and period.coverage_state == Coverage.COMPLETE
@@ -485,7 +427,7 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
     start, end = window
     today = now.astimezone(TIMEZONE).date()
     periods = _periods(feed, today)
-    _mark_withdrawn_periods(periods, now)
+    _mark_withdrawn_periods(feed, periods, now)
     settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
     rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
     jobs = MeterRequirement.objects.filter(period__in=periods)

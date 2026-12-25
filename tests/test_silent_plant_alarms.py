@@ -103,8 +103,6 @@ def test_the_live_plants_stop_starts_an_alarm_that_a_silent_plant_left_quiet(
     only_pyracast_looks(live)
     User.objects.filter(pk=live.member.pk).update(email="engineer@example.com")
     mail_to(mailed)
-    # The newest plant leads the plain list.
-    Region.objects.filter(pk=unseen.region_id).update(created_at=NOW + DAY)
     later = NOW + 5 * DAY
     assert "meter_days_missing" not in delivery_health(later).alarms
 
@@ -124,9 +122,9 @@ def test_the_live_plants_stop_starts_an_alarm_that_a_silent_plant_left_quiet(
     assert check.help.endswith("At plants that nobody outside Pyracast sees: 1.")
     listed = console.get("/admin/plants/", {"issue": "meter_days_missing"}).context["plants"]
     assert [plant.id for plant in listed] == [mailed.region_id, unseen.region_id]
-    assert [plant.issue_reasons[1:] for plant in listed] == [
-        (),
-        ("Nobody outside Pyracast sees this plant.",),
+    assert [str(plant.seen_by) for plant in listed] == [
+        "Daily email goes out",
+        "Only Pyracast",
     ]
 
 

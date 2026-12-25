@@ -34,7 +34,6 @@ const workspace = (tenant: number) => `/app/w/${tenant}/`;
 export const routes = {
     entry: () => "/app/",
     signIn: (language: string) => `/app/?language=${language}`,
-    signUp: (language: string) => `/app/?signup=1&language=${language}`,
     socialCallback: () => "/app/?social_callback=1",
     account: () => "/app/account/",
     invitation: () => "/app/invitation/",

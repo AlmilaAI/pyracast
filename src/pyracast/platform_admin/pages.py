@@ -62,6 +62,7 @@ def plants(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         request.GET.get("page", "1"),
         request.GET.get("issue", "")[:80],
         location_change=request.GET.get("location_change", ""),
+        seen_by=request.GET.get("seen_by", ""),
     )
     query = request.GET.copy()
     query.pop("page", None)
@@ -88,7 +89,11 @@ def _save_recipient_limit(request: HttpRequest, context: dict[str, Any]) -> Http
         return None
     paused = newly_paused(context["recipient_limit"], form.cleaned_data["max_recipients"])
     context["newly_paused"] = paused
-    if paused and not form.cleaned_data["confirm_pause"]:
+    listed = set(request.POST.getlist("listed_plant"))
+    unseen = any(str(plant.region_id) not in listed for plant in paused)
+    if paused and (unseen or not form.cleaned_data["confirm_pause"]):
+        # A tick belongs to the plants it was given for, never to a list the operator sees next.
+        form.data = {**form.data.dict(), "confirm_pause": ""}
         form.add_error(
             "confirm_pause",
             _(

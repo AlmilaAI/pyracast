@@ -5,10 +5,13 @@ from enum import Enum
 from itertools import groupby
 from zoneinfo import ZoneInfo
 
+from django.db.models import Exists, OuterRef, QuerySet
+
 from pyracast.background.failures import limited_read
 from pyracast.incidents.evidence import select_incidents
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts.readiness import confirmed_open_imports
 from pyracast.plants.measurements import latest_provider_day
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -59,6 +62,17 @@ def production_record(plant: Plant, now: datetime) -> ProductionRecord:
     )
 
 
+def old_upload_days(plants: QuerySet[Plant], now: datetime) -> dict[Plant, date]:
+    """The plants whose mail calls the record old. Plants with a live meter cost no read each."""
+    live_meter = EpiasConnection.objects.filter(plant_id=OuterRef("pk"), enabled=True)
+    others = plants.exclude(
+        Exists(live_meter),
+        current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+    ).select_related("region", "current_configuration")
+    records = {plant: production_record(plant, now) for plant in others}
+    return {plant: record.old_day for plant, record in records.items() if record.old_day}
+
+
 def _read_record(plant: Plant, now: datetime) -> ProductionRecord:
     """A plant that never uploaded a usable reading counts as metered, its connection ended or
     not."""
@@ -74,7 +88,11 @@ def _read_record(plant: Plant, now: datetime) -> ProductionRecord:
     today = plant_today(plant, now)
     if connection is not None and _is_old(newest, today):
         newest = latest_provider_day(plant, newest, now) or newest
-    asked = _is_old(newest, today) and not _stands_still(plant, now)
+    asked = (
+        _is_old(newest, today)
+        and not _stands_still(plant, now)
+        and not confirmed_open_imports().filter(plant=plant).exists()
+    )
     return ProductionRecord(RecordSource.UPLOAD, newest if asked else None)
 
 

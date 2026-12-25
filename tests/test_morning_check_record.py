@@ -26,9 +26,7 @@ def test_the_final_window_check_reports_late_weather_after_the_clock_steps_back(
         "net_export",
     )
     run = RunCheck(member, gate_run(member, reference), day, RunOutcome.REFUSED, None, True)
-    check = MorningCheck(
-        site, final, final - timedelta(seconds=1), Progress(()), (run,), {}, False, False
-    )
+    check = MorningCheck(site, final, final - timedelta(seconds=1), Progress(()), (run,), {}, False)
 
     assert check.late_days([MethodIssue(target_date=day)]) == [day.isoformat()]
 
@@ -78,7 +76,7 @@ def test_the_previous_cycle_cannot_replace_the_gate_in_the_check_record(
         )
         for target in (date(2026, 12, 3), date(2026, 12, 4), day)
     ]
-    check = MorningCheck(site, final, final, Progress(rows), (gate, extra), {}, False, False)
+    check = MorningCheck(site, final, final, Progress(rows), (gate, extra), {}, False)
 
     assert check.issued(rows)[-1]["fallbacks"] == {member.value: "empty"}
     assert check.late_days(rows) == [day.isoformat()]

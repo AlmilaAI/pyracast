@@ -94,6 +94,11 @@ class ForecastReport(MailIdentity):
         return self.days[1:] if left_out else self.days
 
     @property
+    def state_in_service(self) -> AssumedState | None:
+        """Nothing is in service on a day a full outage leaves no hour of."""
+        return None if figure(self.days[-1]).stands_still else self.assumed_state
+
+    @property
     def unit(self) -> str:
         return self.display_units.energy
 
@@ -106,6 +111,10 @@ class Figure:
     outage: Literal["", "included", "excluded", "unknown"]
     outage_planned: bool = False
     outage_unknown: bool = False
+
+    @property
+    def stands_still(self) -> bool:
+        return self.outage == "included" and self.value == 0
 
 
 def figure(day: ReportDay) -> Figure:
@@ -131,6 +140,19 @@ def interval_value(item: ReportInterval, shown: Figure) -> float | None:
     if shown.outage == "included":
         return item.outage_energy if item.outage_complete else None
     return item.energy if item.complete else None
+
+
+def listed_intervals(
+    items: tuple[ReportInterval, ...], units: DisplayUnits
+) -> tuple[ReportInterval, ...]:
+    """Without the first and last hours or quarters whose forecast reads 0. One that a stop brings
+    to zero stays, as does one without a forecast."""
+    shown = [
+        position
+        for position, item in enumerate(items)
+        if not item.complete or units.round_hourly(item.energy) != 0
+    ]
+    return items[shown[0] : shown[-1] + 1] if shown else items
 
 
 def report_summary(payload: dict[str, object] | None) -> dict[str, object]:

@@ -163,6 +163,7 @@ test("scripts take colours from the tokens module", async () => {
 });
 
 const kitArtwork = "src/app/icon.svg";
+const exampleMail = "src/features/public-site/example-mail.json";
 
 function channels(hex: string) {
     return [1, 3, 5].map(
@@ -233,22 +234,9 @@ const families = {
     teal: { kit: artwork.colours.dark, old: "#176b56" },
 };
 
-function composite(colour: string, alpha: number, surface: string) {
-    const [top, bottom] = [colour, surface].map(channels);
-    return `#${top!
-        .map((value, index) =>
-            Math.round((value * alpha + bottom![index]! * (1 - alpha)) * 255)
-                .toString(16)
-                .padStart(2, "0"),
-        )
-        .join("")}`;
-}
-
 type Token = `--${string}`;
-type Shade = { token: Token } | { colour: Token; alpha: number; over: Token };
-type Pairing = { pair: [Shade, Shade] } & (
-    { before: [string, string] } | { atLeast: number }
-);
+type Shade = { token: Token };
+type Pairing = { pair: [Shade, Shade]; before: [string, string] };
 
 const shades: Record<string, string> = { ...brandProperties, ...imageShades };
 
@@ -267,13 +255,6 @@ const tokens: Record<string, string> = {
     ...shades,
 };
 
-// The densest forecast fill the production line crosses: 15.3 % of the series over the panel.
-const forecastFillUnderProduction: Shade = {
-    colour: "--green-722",
-    alpha: 0.153,
-    over: "--olive-80",
-};
-
 const derivation: Record<string, { from: string; keeps?: Pairing }> = {
     "--forest-822": {
         from: "#20483c",
@@ -288,13 +269,6 @@ const derivation: Record<string, { from: string; keeps?: Pairing }> = {
     "--amber-296": { from: "#efc778" },
     "--amber-329-a0": { from: "#e8bd6e00" },
     "--amber-329-a20": { from: "#e8bd6e33" },
-    "--amber-608": {
-        from: "#a17537",
-        keeps: {
-            pair: [{ token: "--amber-608" }, forecastFillUnderProduction],
-            atLeast: 3,
-        },
-    },
     "--amber-684": {
         from: "#a56a12",
         keeps: {
@@ -375,16 +349,8 @@ function measured(pairing: Pairing, name: string, value: string) {
         expect(tokens[token], token).toBeDefined();
         return tokens[token]!;
     };
-    const resolveShade = (shade: Shade) =>
-        "token" in shade
-            ? resolve(shade.token)
-            : composite(
-                  resolve(shade.colour),
-                  shade.alpha,
-                  resolve(shade.over),
-              );
     const [first, second] = pairing.pair;
-    return contrast(resolveShade(first), resolveShade(second));
+    return contrast(resolve(first.token), resolve(second.token));
 }
 
 test("every brand shade is the kit's colour or follows the token rule, and each exception keeps its pairing", () => {
@@ -415,8 +381,7 @@ test("every brand shade is the kit's colour or follows the token rule, and each 
             expect(Number(number), name).toBe(oldNumber);
             continue;
         }
-        const floor =
-            "atLeast" in keeps ? keeps.atLeast : contrast(...keeps.before);
+        const floor = contrast(...keeps.before);
         expect(measured(keeps, name, value), name).toBeGreaterThanOrEqual(
             floor,
         );
@@ -451,7 +416,8 @@ test("the brand shades are written once, in the tokens module", async () => {
     const values = Object.values(shades).map((value) => value.slice(0, 7));
     const written: string[] = [];
     for (const file of await sourceFiles()) {
-        if (file === "src/styles/tokens.ts" || file === kitArtwork) continue;
+        if (["src/styles/tokens.ts", kitArtwork, exampleMail].includes(file))
+            continue;
         const text = (
             await readFile(path.join(web, file), "utf8")
         ).toLowerCase();

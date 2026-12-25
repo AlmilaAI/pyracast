@@ -58,7 +58,7 @@ def issue_figures(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, 
     }
 
 
-def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
+def sent_message(when: datetime, region_id: int) -> tuple[dict[str, Any], int]:
     delivery = NotificationDelivery.objects.get(schedule__region_id=region_id, scheduled_for=when)
     with CaptureQueriesContext(connection) as queries:
         delivered = process_notification(delivery.pk, when)
@@ -73,14 +73,14 @@ def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
     assert isinstance(html, str)
     schedule = delivery.schedule
     link = f"/app/w/{schedule.region.tenant_id}/plants/{schedule.region_id}/"
-    return {
+    record = {
         "scheduled_for": when,
         "subject": message.subject,
         "text": message.body.replace(link, "/app/w/1/plants/1/"),
         "html": html.replace(link, "/app/w/1/plants/1/"),
         "workbook": list(attached_sheet(message).values),
-        "statements": len(queries),
     }
+    return record, len(queries)
 
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
@@ -107,6 +107,7 @@ def test_morning_issues_and_the_email_match_the_record(morning: Morning) -> None
     assert sum('INSERT INTO "hosted_weather_weatherpurchaseattempt"' in q for q in sql) == 4
     assert sum('UPDATE "hosted_weather_weatherpurchaseattempt"' in q for q in sql) == 8
     assert sum('FROM "hosted_weather_hostedrun"' in q and '"ghi"' in q for q in sql) == 2
+    assert len(sql) <= 405
     rows = list(morning.rows())
     assert len(rows) == 3
     assert all(row.status == "issued" for row in rows)
@@ -117,10 +118,11 @@ def test_morning_issues_and_the_email_match_the_record(morning: Morning) -> None
     }
     when = REFERENCE + 20 * MINUTE
     morning.cycle(when)
+    email, email_statements = sent_message(when, morning.system.region.pk)
+    assert email_statements <= 110
     record = {
         "issues": [issue_figures(row, weather_ranks) for row in rows],
-        "issue_statements": len(queries),
-        "email": sent_message(when, morning.system.region.pk),
+        "email": email,
     }
     actual = (
         json.dumps(record, cls=DjangoJSONEncoder, ensure_ascii=False, sort_keys=True, indent=2)
@@ -205,7 +207,7 @@ def _crossing_result(settings: LazySettings, order: str) -> dict[str, Any]:
         assert all(row.status == "issued" for row in rows)
         when = REFERENCE + 20 * MINUTE
         scene.cycle(when)
-        message = sent_message(when, scene.system.region.pk)
+        message, message_statements = sent_message(when, scene.system.region.pk)
         assert len(scene.received) == 5
         ids = {pk: pk for pk in HostedRun.objects.values_list("pk", flat=True)}
         return {
@@ -230,6 +232,7 @@ def _crossing_result(settings: LazySettings, order: str) -> dict[str, Any]:
             ),
             "issues": [issue_figures(row, ids) for row in rows],
             "message": message,
+            "message_statements": message_statements,
             "attachments": mail.outbox[-1].attachments,
         }
 

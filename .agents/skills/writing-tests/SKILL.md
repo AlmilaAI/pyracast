@@ -6,9 +6,8 @@ description: Choose meaningful test boundaries for Pyracast tenant operations, d
 Test observable behavior at the narrowest boundary that proves it. Keep fixtures
 local unless shared and build test subjects inside tests or fixtures. Shared builders,
 fakes and query budgets live in `tests/support/`; a test module never imports another.
-`tests/conftest.py` marks modules
-`tooling`, `subprocess`, `migration`, `browser` or `live` for selection. Tests are
-included in strict mypy. Shared pytest and coverage settings live in `pyproject.toml`.
+`tests/conftest.py` marks modules `migration`, `browser` or `live`. Tests are included in
+strict mypy. Shared pytest and coverage settings live in `pyproject.toml`.
 
 Keep numerical tests independent of Django, HTTP and queues. Use independently
 computed references and invariants from `docs/IRRADIANCE.md` and
