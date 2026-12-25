@@ -29,6 +29,9 @@ LONG_RECORD = "long"
 _RECENT_MISS_DAYS = 14
 _MOST_METER_SHARE = 1.05
 _MOST_CLEAR_SHARE = 3.0
+# From it on a power, direction, unit or meter point is wrong by a multiple: the fit ends at 1.60.
+# There is no lower bound: standstills in a short record push a sound plant to a third.
+MAX_MEAN_LEVEL = 1.55
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,10 @@ class NewBaseDiagnostics(DayDiagnostics):
     @property
     def mean_level(self) -> float | None:
         return fmean(self.levels.values()) if self.levels else None
+
+    @property
+    def is_above_level(self) -> bool:
+        return self.mean_level is not None and self.mean_level >= MAX_MEAN_LEVEL
 
 
 def _source(*, compared: bool, low_sun: bool) -> HourSource:
@@ -130,17 +137,20 @@ def plant_inputs(
     day: int,
     base_mw: FloatArray,
     past_mw: FloatArray | None = None,
+    clear_mw: FloatArray | None = None,
 ) -> dict[str, FloatArray]:
-    """Of the hours of the day, with its base from the record or, with `past_mw`, another one."""
+    """Of the hours of the day, with its base from the record or, with `past_mw`, another one;
+    `clear_mw` is the clear-sky power at other levels than the record's."""
     world = record.world
     target = world.day_index == day
     cap_mw = world.cap_mw[target]
+    clear_mw = record.base.clear_mw(day) if clear_mw is None else clear_mw
     recent, long = _own_misses(record, day, weather["noon"], past_mw)
     tracking = mostly_tracking(record.layout_on(day).arrays)
     return {
         **{name: values[target] for name, values in weather.items()},
         "base": base_mw / cap_mw,
-        "clear": np.minimum(record.base.clear_mw(day) / cap_mw, _MOST_CLEAR_SHARE),
+        "clear": np.minimum(clear_mw / cap_mw, _MOST_CLEAR_SHARE),
         "dcac": world.dc_mw[target] / cap_mw,
         "tracker": np.full(len(cap_mw), float(tracking)),
         "m1": recent,

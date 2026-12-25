@@ -38,6 +38,7 @@ from pyracast.shared_correction.centre_version import (
     WithheldError,
     centre_forecast,
 )
+from pyracast.shared_correction.old_readings import old_readings
 from pyracast.shared_correction.version import (
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
@@ -77,9 +78,6 @@ SERVED: tuple[Calculation, ...] = (
 )
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
-# From it on a power, direction, unit or meter point is wrong by a multiple: the fit ends at 1.60.
-# There is no lower bound: standstills in a short record push a sound plant to a third.
-MAX_MEAN_LEVEL = 1.55
 
 
 class UnknownVersionError(ValueError):
@@ -96,7 +94,7 @@ def can_compute(version: str, inputs: Mapping[str, Any]) -> bool:
 
 def served_after(calculation: Calculation) -> tuple[Calculation, ...]:
     """All for a version that is not served."""
-    served = replace(calculation, fit=None)
+    served = calculation.unpinned
     return SERVED[SERVED.index(served) + 1 :] if served in SERVED else SERVED
 
 
@@ -118,8 +116,7 @@ def _refused_above_level(day: DayForecast) -> ComputedDay:
     if (
         day.status != "issued"
         or not isinstance(known, NewBaseDiagnostics)
-        or known.mean_level is None
-        or known.mean_level < MAX_MEAN_LEVEL
+        or not known.is_above_level
     ):
         return day
     return RefusedDay(day.day, day.members_used, known)
@@ -142,7 +139,22 @@ def _of_the_centres(calculation: Calculation, prepared: Prepared, day: date) -> 
         day,
         fit=calculation.fit_on(day),
         needs_a_run=version != OPEN_BLEND_V7 or day != after_tomorrow,
+        old_readings=calculation.old_readings,
     )
+
+
+def at_the_age_of_the_readings(
+    calculation: Calculation, prepared: Prepared, day: date
+) -> Calculation:
+    """For a day that no issue has recorded: an issue keeps to what it recorded."""
+    if calculation.version != OPEN_BLEND_V7:
+        return calculation
+    inputs = prepared.inputs
+    # Two days before the day after tomorrow is today, whose readings are still to come.
+    yesterday = slot_day(inputs.slot_at, inputs.plant.timezone) - timedelta(days=1)
+    last_readable = min(day - timedelta(days=METER_LAG_DAYS), yesterday)
+    old = old_readings(prepared.record, day, last_readable, prepared.unlearnt_hours)
+    return replace(calculation, old_readings=old)
 
 
 def compute(
@@ -489,7 +501,8 @@ class _Issuance:
         if not self.of_a_past_day and not self.centres_read(calculation, day):
             return None
         try:
-            (row,) = self.rows(calculation, (day,))
+            asked = at_the_age_of_the_readings(calculation, self.prepared, day)
+            (row,) = self.rows(asked, (day,))
         except OperationalError:
             raise
         except WithheldError as reason:
