@@ -32,6 +32,11 @@
     padding-top: var(--space-4);
     border-top: 1px solid var(--line);
 }
+.dateHour {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(6.5rem, auto);
+    gap: var(--space-2);
+}
 .periods,
 .stations {
     margin-bottom: var(--space-4);

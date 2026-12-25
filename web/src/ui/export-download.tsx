@@ -32,10 +32,12 @@ export function ExportDownload({
     build,
     label,
     pending = false,
+    disabled = false,
 }: {
     build: () => ExportFile | Promise<ExportFile>;
     label?: string;
     pending?: boolean;
+    disabled?: boolean;
 }) {
     const t = useTranslations("ExportDownload");
     const common = useTranslations("Common");
@@ -43,6 +45,7 @@ export function ExportDownload({
     const [state, setState] = useState<"idle" | "preparing" | "failed">("idle");
 
     async function download() {
+        if (disabled || pending) return;
         setState("preparing");
         try {
             const file = await build();
@@ -60,7 +63,7 @@ export function ExportDownload({
             <button
                 type="button"
                 className="button secondary"
-                disabled={pending || state === "preparing"}
+                disabled={disabled || pending || state === "preparing"}
                 onClick={() => void download()}
             >
                 {label ?? (pending ? common("working") : t("download"))}

@@ -20,7 +20,9 @@ for (const [
     link,
     save,
     start,
+    startHour,
     end,
+    endHour,
     reason,
     wholePlant,
     partial,
@@ -31,7 +33,9 @@ for (const [
         "Add planned outage",
         "Save",
         "Start",
+        "Start hour",
         "End",
+        "End hour",
         "Reason",
         "The whole plant stops in these hours.",
         "report the outage on the day it starts",
@@ -42,7 +46,9 @@ for (const [
         "Planlı kesinti ekle",
         "Kaydet",
         "Başlangıç",
+        "Başlangıç saati",
         "Bitiş",
+        "Bitiş saati",
         "Neden",
         "Santralin tamamı bu saatlerde durur.",
         "kesintiyi başladığı gün bildirin",
@@ -64,17 +70,22 @@ for (const [
         await page.getByRole("link", { name: link, exact: true }).click();
 
         const starts = page.getByLabel(start, { exact: true });
+        const startHours = page.getByLabel(startHour, { exact: true });
         const ends = page.getByLabel(end, { exact: true });
+        const endHours = page.getByLabel(endHour, { exact: true });
         await expect(starts).toHaveCount(2);
-        await expect(starts.first()).toHaveValue("2026-11-11T09:00");
-        await expect(ends.first()).toHaveValue("2026-11-11T12:00");
-        await expect(starts.last()).toHaveValue("2026-11-11T13:00");
+        await expect(starts.first()).toHaveValue("2026-11-11");
+        await expect(startHours.first()).toHaveValue("09:00");
+        await expect(ends.first()).toHaveValue("2026-11-11");
+        await expect(endHours.first()).toHaveValue("12:00");
+        await expect(starts.last()).toHaveValue("2026-11-11");
+        await expect(startHours.last()).toHaveValue("13:00");
         await expect(page.getByLabel(reason, { exact: true })).toHaveValue(
             "price",
         );
         await expect(page.getByText(wholePlant, { exact: true })).toBeVisible();
         await expect(page.getByText(partial)).toHaveCount(0);
-        await ends.last().fill("2026-11-11T17:00");
+        await endHours.last().selectOption("17:00");
         await page.getByRole("button", { name: save, exact: true }).click();
 
         await expect.poll(() => server.writes.length).toBe(1);
@@ -125,7 +136,10 @@ test("a viewer proposes one period and is told of the others", async ({
     });
     await page.goto("/app/w/1/plants/11/outages/#stop-hours-2026-11-11");
     await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
-        "2026-11-11T09:00",
+        "2026-11-11",
+    );
+    await expect(page.getByLabel("Start hour", { exact: true })).toHaveValue(
+        "09:00",
     );
     await expect(
         page.getByText("Send these hours separately: 13:00\u201318:00."),
@@ -208,6 +222,9 @@ for (const way of ["password", "Google"] as const)
         ).toBeVisible();
         await expect(
             page.getByLabel("Start", { exact: true }).first(),
-        ).toHaveValue("2026-11-11T09:00");
+        ).toHaveValue("2026-11-11");
+        await expect(
+            page.getByLabel("Start hour", { exact: true }).first(),
+        ).toHaveValue("09:00");
         await expect(page).toHaveURL(link);
     });
