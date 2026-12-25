@@ -173,7 +173,12 @@ def test_a_clock_an_hour_off_is_found_on_panels_that_face_one_side() -> None:
 
 @pytest.mark.parametrize(
     "stated",
-    [(), (panels(180, 30, assumed=True),), (CapacityArray(Decimal(1), "roof", "fixed", tilt=30),)],
+    [
+        (),
+        (panels(180, 30, assumed=True),),
+        (CapacityArray(Decimal(1), "roof", "fixed", tilt=30),),
+        (CapacityArray(Decimal(1), "ground", "dual_axis"),),
+    ],
 )
 def test_an_unknown_direction_is_warned_about_but_not_refused(
     stated: tuple[CapacityArray, ...],
