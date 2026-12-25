@@ -358,6 +358,26 @@ async function site(
     return data;
 }
 
+async function expectReturnDays(
+    form: Locator,
+    language: "en" | "tr",
+    yesterday: string,
+) {
+    const en = language === "en";
+    const choice = (name: string) =>
+        form.getByRole("radio", { name, exact: true });
+    await expect(choice(en ? "Today" : "Bugün")).toBeFocused();
+    await expect(choice(en ? "Today" : "Bugün")).toBeChecked();
+    await expect(choice(en ? "Tomorrow" : "Yarın")).toBeVisible();
+    await choice(en ? "An earlier day" : "Daha önceki bir gün").check();
+    const day = form.getByLabel(
+        en ? "Back in service on" : "Devreye girdiği gün",
+    );
+    await expect(day).toHaveValue(yesterday);
+    await expect(day).toHaveAttribute("min", "2026-12-08");
+    await expect(day).toHaveAttribute("max", yesterday);
+}
+
 for (const [language, width, role] of [
     ["en", 390, "admin"],
     ["tr", 390, "viewer"],
@@ -391,7 +411,9 @@ for (const [language, width, role] of [
             ).toBe(0);
             expect(
                 await scope
-                    .locator("button,input,textarea")
+                    .locator(
+                        "button,input:not([type=radio]),label:has([type=radio]),textarea",
+                    )
                     .evaluateAll((nodes) =>
                         nodes.every(
                             (n) => n.getBoundingClientRect().height >= 44,
@@ -512,13 +534,7 @@ for (const [language, width, role] of [
             await page.reload();
             await expect(cardStill).toBeVisible();
             await cardReturn.click();
-            const day = record.getByLabel(
-                en ? "Back in service on" : "Devreye girdiği gün",
-            );
-            await expect(day).toBeFocused();
-            await expect(day).toHaveValue("2026-12-28");
-            await expect(day).toHaveAttribute("min", "2026-12-08");
-            await expect(day).toHaveAttribute("max", "2026-12-28");
+            await expectReturnDays(record, language, "2026-12-27");
             await checkTargetsAndLayout(record);
             await record
                 .getByRole("button", {
@@ -578,13 +594,7 @@ for (const [language, width, role] of [
                 await checkTargetsAndLayout(container);
 
                 await containerBack.click();
-                const day = container.getByLabel(
-                    en ? "Back in service on" : "Devreye girdiği gün",
-                );
-                await expect(day).toBeFocused();
-                await expect(day).toHaveValue("2026-12-14");
-                await expect(day).toHaveAttribute("min", "2026-12-08");
-                await expect(day).toHaveAttribute("max", "2026-12-14");
+                await expectReturnDays(container, language, "2026-12-13");
                 await checkTargetsAndLayout(container);
                 await container
                     .getByRole("button", {
@@ -986,12 +996,10 @@ test("forecast state follows the displayed figure, date and plant units", async 
     await expect(group(page)).toContainText(
         "Inverter stations 4, 10 out since 14 Dec 2026. Still out?",
     );
-    await expect(
-        group(page).getByText(
-            "Recorded from today. You can report its return from tomorrow.",
-        ),
-    ).toHaveCount(0);
-    await expect(group(page).getByRole("button")).toHaveCount(1);
+    await expect(group(page).getByRole("button")).toHaveText([
+        "Still out",
+        "Back in service",
+    ]);
     await page.goto(forecast + "?date=2026-12-13");
     await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
         "2026-12-13",
@@ -2173,32 +2181,186 @@ test("a viewer's pending return stays visible while resting", async ({
     );
 });
 
-test("a resting partial loss offers its card return action only from the day after its start in plant time", async ({
+for (const [language, role] of [
+    ["tr", "admin"],
+    ["en", "viewer"],
+] as const)
+    test(`a station that failed today is reported back from tomorrow by the ${role}`, async ({
+        page,
+    }) => {
+        const en = language === "en";
+        await page.setViewportSize({ width: 390, height: 844 });
+        const data = await site(page, role, language);
+        data.today = true;
+        await page.goto(outages);
+        const record = card(page, panel.title);
+        await record
+            .getByRole("button", {
+                name: en ? "Back in service" : "Yeniden devrede",
+                exact: true,
+            })
+            .click();
+        await expect(
+            record.getByText(
+                en
+                    ? "It was out today, so it counts as in service from tomorrow."
+                    : "Bugün devre dışı kaldığı için yarından itibaren devrede sayılır.",
+            ),
+        ).toBeVisible();
+        await expect(record.getByRole("radio")).toHaveCount(0);
+        await expect(record.getByRole("checkbox")).toHaveCount(en ? 0 : 2);
+        await expect(
+            record.getByText("If only some are back, tell your administrator."),
+        ).toHaveCount(en ? 1 : 0);
+        expect(await accessibilityViolations(page)).toEqual([]);
+        await record
+            .getByRole("button", {
+                name: en ? "Send for approval" : "Kaydet",
+                exact: true,
+            })
+            .click();
+        await expect.poll(() => data.writes.length).toBe(1);
+        const { body } = data.writes[0]!;
+        expect(Date.parse(String(body.ends_at))).toBe(
+            Date.parse("2026-12-14T21:00:00Z"),
+        );
+        expect(body).not.toHaveProperty("stations_back");
+    });
+
+for (const screen of ["forecast", "outages"] as const)
+    test(`some of a record's stations are reported back on ${screen}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const data = await site(page, "admin", "en");
+        await page.route("**/plants/21/outages/**", (route) =>
+            route.request().method() === "GET"
+                ? route.fulfill({
+                      json: {
+                          ...paged([
+                              {
+                                  ...panel,
+                                  effect: "stations_out",
+                                  stations_out: [3, 4, 9, 10, 17],
+                                  available_dc_mw: null,
+                                  // At rest, the card offers the return by its own form.
+                                  open_loss_question:
+                                      screen === "forecast" ? "still_so" : null,
+                              },
+                          ]),
+                          can_propose: false,
+                          proposal_unavailable_reason: null,
+                      },
+                  })
+                : route.fallback(),
+        );
+        await page.goto(`${plantPath}/${screen}/`);
+        const loss =
+            screen === "forecast" ? group(page) : card(page, panel.title);
+        await loss
+            .getByRole("button", { name: "Back in service", exact: true })
+            .click();
+        const stations = loss.getByRole("checkbox");
+        await expect(stations).toHaveCount(5);
+        const save = loss.getByRole("button", { name: "Save", exact: true });
+        for (const station of await stations.all()) await station.uncheck();
+        await save.click();
+        await expect(loss.getByRole("alert")).toContainText(
+            "Choose the stations that are back in service.",
+        );
+        for (const number of [3, 4])
+            await loss
+                .getByRole("checkbox", {
+                    name: `Station ${number}`,
+                    exact: true,
+                })
+                .check();
+        await loss
+            .getByRole("radio", { name: "Tomorrow", exact: true })
+            .check();
+        expect(await accessibilityViolations(page)).toEqual([]);
+        await save.click();
+        await expect.poll(() => data.writes.length).toBe(1);
+        expect(data.writes[0]).toEqual({
+            path: "/api/tenants/1/regions/11/plants/21/outages/51/resolve/",
+            body: {
+                expected_revision: 1,
+                ends_at: "2026-12-14T21:00:00.000Z",
+                stations_back: [3, 4],
+            },
+        });
+    });
+
+test("a partial return that meets another one keeps its own stations", async ({
     page,
 }) => {
     const data = await site(page, "admin", "en");
-    data.today = true;
+    let record = {
+        ...panel,
+        effect: "stations_out",
+        stations_out: [3, 4, 9],
+        available_dc_mw: null as number | null,
+        open_loss_question: null,
+    };
+    await page.route("**/plants/21/outages/**", (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({
+                  json: {
+                      ...paged([record]),
+                      can_propose: false,
+                      proposal_unavailable_reason: null,
+                  },
+              })
+            : route.fallback(),
+    );
+    const bodies: Record<string, unknown>[] = [];
+    await page.route("**/outages/51/resolve/", (route) => {
+        bodies.push(route.request().postDataJSON());
+        if (bodies.length > 1) return route.fallback();
+        record = { ...record, revision: 2, stations_out: [4, 9] };
+        return route.fulfill({
+            status: 409,
+            json: {
+                code: "incident_revision_changed",
+                message: "Changed",
+                current: record,
+            },
+        });
+    });
+    await page.goto(outages);
+    const loss = card(page, panel.title);
+    await loss
+        .getByRole("button", { name: "Back in service", exact: true })
+        .click();
+    const station = (number: number) =>
+        loss.getByRole("checkbox", { name: `Station ${number}`, exact: true });
+    await station(3).uncheck();
+    await station(9).uncheck();
+    const save = loss.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await expect(station(3)).toHaveCount(0);
+    await expect(station(4)).toBeChecked();
+    await expect(station(9)).not.toBeChecked();
+    await save.click();
+    await expect.poll(() => data.writes.length).toBe(1);
+    expect(bodies.map((body) => body.stations_back)).toEqual([[4], [4]]);
+    expect(bodies[1]!.expected_revision).toBe(2);
+});
+
+test("tomorrow is counted from the day a return is sent", async ({ page }) => {
+    const data = await site(page, "admin", "en");
     data.resting = true;
     await page.clock.setFixedTime(new Date("2026-12-14T20:59:00Z"));
     await page.goto(outages);
-    const record = card(page, panel.title);
-    await expect(record).toBeVisible();
-    await expect(record.getByText(/Confirmed as|ask again/)).toHaveCount(0);
-    await expect(
-        record.getByRole("button", { name: "Back in service", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-        record.getByRole("button", { name: "End outage", exact: true }),
-    ).toHaveCount(0);
-
-    await page.clock.setFixedTime(new Date("2026-12-14T21:00:00Z"));
-    await page.reload();
-    await expect(
-        record.getByRole("button", { name: "Back in service", exact: true }),
-    ).toBeVisible();
-    await expect(
-        record.getByRole("button", { name: "End outage", exact: true }),
-    ).toHaveCount(0);
+    const loss = card(page, panel.title);
+    await loss
+        .getByRole("button", { name: "Back in service", exact: true })
+        .click();
+    await loss.getByRole("radio", { name: "Tomorrow", exact: true }).check();
+    await page.clock.setFixedTime(new Date("2026-12-14T21:01:00Z"));
+    await loss.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => data.writes.length).toBe(1);
+    expect(data.writes[0]!.body.ends_at).toBe("2026-12-15T21:00:00.000Z");
 });
 
 for (const screen of ["forecast", "outages"] as const) {
@@ -2212,6 +2374,9 @@ for (const screen of ["forecast", "outages"] as const) {
         await row
             .getByRole("button", { name: "Back in service", exact: true })
             .click();
+        await row
+            .getByRole("radio", { name: "An earlier day", exact: true })
+            .check();
         const dayInput = row.getByLabel("Back in service on", {
             exact: true,
         });
@@ -2557,10 +2722,12 @@ for (const [language, width, role] of [
         const dayInput = region.getByLabel(
             en ? "Back in service on" : "Devreye girdiği gün",
         );
-        await expect(dayInput).toBeFocused();
+        await expect(
+            region.getByRole("radio", { name: en ? "Today" : "Bugün" }),
+        ).toBeFocused();
         await expect(dayInput).toHaveValue("2026-12-16");
         await expect(dayInput).toHaveAttribute("min", "2026-12-08");
-        await expect(dayInput).toHaveAttribute("max", "2026-12-18");
+        await expect(dayInput).toHaveAttribute("max", "2026-12-17");
         await dayInput.fill("2026-12-17");
         await expect(dayInput).toHaveValue("2026-12-17");
         expect(data.writes).toEqual([]);

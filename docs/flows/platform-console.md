@@ -6,8 +6,10 @@ review plants and workspaces, change settings and read records.
 ## Entering the console
 - Only an active staff superuser with a live second factor enters, checked on every request, so a
   demotion applies on the next click ([proof windows](../ARCHITECTURE.md#authentication-and-sessions)).
-- Mount every view through `pyracast.platform_admin.site.PlatformAdminSite` (proof check for reads,
-  reauthentication for writes); underlying operations recheck role, not factor.
+- Mount every view through `pyracast.platform_admin.site.PlatformAdminSite`, which checks the proof
+  (`src/pyracast/accounts/console_proof.py`); underlying operations recheck role, not factor.
+- The window runs from the proof; use does not renew it. The proof ends early when its passkey is removed or a
+  credential changes in another session. A form sent later asks for the passkey at the button and goes on.
 - No sign-in form exists; the admin flag in `src/pyracast/api/session.py` must match this gate, or
   `/admin/` and `/app/` redirect to each other.
 
@@ -15,9 +17,8 @@ review plants and workspaces, change settings and read records.
 - It shows official unit collections (subscribers, open incidents) and shared meter feeds (subscriptions,
   coverage gaps, scheduled checks, incidents with request outcome and HTTP status). Plant schedules show
   active capacity refusals.
-- Stop, Reopen and Check again need recent confirmation, are logged under the public identity and are
-  unavailable during support visits. Stop and Reopen need a reason and the displayed version; Stop needs
-  zero active subscriptions, keeps history and incidents and leaves other feeds, plans and email untouched.
+- Stop, Reopen and Check again are logged under the public identity and unavailable during support visits.
+  Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions, keeps history and incidents and leaves other feeds, plans and email untouched.
 - Rechecking a stopped unit keeps daily collection stopped; returning subscribers reopen it. Check again on
   a feed queues one check per affected period, unless one is pending or under an hour old.
 

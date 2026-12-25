@@ -21,6 +21,13 @@
 .loss > p:first-child {
     margin-top: 0;
 }
+.loss form {
+    margin-top: var(--space-3);
+}
+.stations legend {
+    font-size: 14px;
+    font-weight: 600;
+}
 .period + .period {
     padding-top: var(--space-4);
     border-top: 1px solid var(--line);

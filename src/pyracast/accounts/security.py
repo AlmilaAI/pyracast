@@ -41,12 +41,13 @@ class ProofWindow:
 
 
 @dataclass(frozen=True, slots=True)
-class PasskeyConfirmation:
+class PasskeyProof:
     authenticator_id: int
     milliseconds_left: int
 
 
-# A sensitive change needs a reauthentication inside allauth's window; a sign-in is not one.
+# A change to the sign-in itself needs a reauthentication inside allauth's window; a sign-in is not
+# one. The console and support visits accept either.
 CONFIRMATION = ProofWindow(lambda: account_settings.REAUTHENTICATION_TIMEOUT, sign_in_counts=False)
 CONSOLE_PROOF = ProofWindow(lambda: settings.PYRACAST_CONSOLE_PROOF_SECONDS, sign_in_counts=True)
 
@@ -109,9 +110,9 @@ def has_passkey_evidence(request: HttpRequest, *, within: ProofWindow) -> bool:
     return _has_evidence(request, [Authenticator.Type.WEBAUTHN], within)
 
 
-def latest_passkey_confirmation(request: HttpRequest) -> PasskeyConfirmation | None:
+def latest_passkey_proof(request: HttpRequest, *, within: ProofWindow) -> PasskeyProof | None:
     now = time.time()
-    records = _mfa_records(request, [Authenticator.Type.WEBAUTHN], CONFIRMATION, now)
+    records = _mfa_records(request, [Authenticator.Type.WEBAUTHN], within, now)
     if not records:
         return None
     record = max(records, key=lambda proof: proof["at"])
@@ -119,6 +120,6 @@ def latest_passkey_confirmation(request: HttpRequest) -> PasskeyConfirmation | N
     if Authenticator.objects.filter(
         user=request.user, pk=key_id, type=Authenticator.Type.WEBAUTHN
     ).exists():
-        remaining = CONFIRMATION.seconds() - (now - record["at"])
-        return PasskeyConfirmation(key_id, int(remaining * 1000))
+        remaining = within.seconds() - (now - record["at"])
+        return PasskeyProof(key_id, int(remaining * 1000))
     return None

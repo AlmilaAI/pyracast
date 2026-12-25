@@ -551,7 +551,6 @@ export function ActionForm({
     attempt,
     repeatSubmit,
     actions,
-    submitDisabled = false,
     guard = true,
     unsaved = false,
 }: {
@@ -569,7 +568,6 @@ export function ActionForm({
     attempt?: { repeats: (data: FormData) => boolean } | null;
     repeatSubmit?: string;
     actions?: ReactNode;
-    submitDisabled?: boolean;
     guard?: boolean;
     unsaved?: boolean;
 }) {
@@ -641,13 +639,7 @@ export function ActionForm({
             onSubmit={(event) =>
                 void (async () => {
                     event.preventDefault();
-                    if (
-                        !canSubmit ||
-                        busy ||
-                        submitDisabled ||
-                        running.current ||
-                        !submittable()
-                    )
+                    if (!canSubmit || busy || running.current || !submittable())
                         return;
                     running.current = true;
                     const data = new FormData(event.currentTarget);
@@ -716,7 +708,6 @@ export function ActionForm({
                                 ref={submitRef}
                                 className={buttonClass(variant)}
                                 type="submit"
-                                disabled={submitDisabled}
                             >
                                 {busy
                                     ? t("saving")

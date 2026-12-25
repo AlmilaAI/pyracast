@@ -23,13 +23,9 @@ from django.views.decorators.csp import csp_override
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from pyracast.accounts.authorization import Platform
+from pyracast.accounts.console_proof import has_console_passkey_proof
 from pyracast.accounts.models import Tenant
-from pyracast.accounts.security import (
-    CONFIRMATION,
-    CONSOLE_PROOF,
-    has_passkey_evidence,
-    holds_passkey,
-)
+from pyracast.accounts.security import holds_passkey
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.outreach import departure, mailbox, operations
 from pyracast.outreach.comparisons import comparable_plants, last_month_of, uses_us
@@ -60,7 +56,6 @@ from pyracast.outreach.plans import reads_plan
 from pyracast.outreach.wording import LONG_TEXT_WORDS, hints
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.forms import form_data, form_page, submitted
-from pyracast.platform_admin.navigation import SAFE_METHODS
 from pyracast.platform_admin.offer_rows import State, binding_offers, offer_state
 from pyracast.platform_admin.outreach_comparison_forms import (
     ClosingTextForm,
@@ -776,8 +771,7 @@ def _guarded(view: Callable[..., HttpResponse], site: PlatformAdminSite) -> Any:
         user = cast(User, request.user)
         if not holds_passkey(user):
             return refuse(request, _("Emails open only with a passkey."))
-        window = CONSOLE_PROOF if request.method in SAFE_METHODS else CONFIRMATION
-        if not has_passkey_evidence(request, within=window):
+        if not has_console_passkey_proof(request):
             return site.demand_confirmation(request, cancel=reverse("admin:index"))
         if has_live_support_visit(user.pk):
             return refuse(request, _("End the active support visit before opening emails."))

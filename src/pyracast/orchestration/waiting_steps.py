@@ -14,7 +14,7 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_scheduler import schedule_plants
-from pyracast.metering.official_schedule_status import schedule_steps
+from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.plants.models import Plant
 from pyracast.regions.models import (
     LocationChangeStatus,
@@ -71,14 +71,14 @@ def _candidates() -> QuerySet[WithAnnotations[Plant, _Candidate]]:
     )
 
 
-def _plant_steps(plant: WithAnnotations[Plant, _Candidate], now: datetime) -> set[WaitingStep]:
+def _plant_steps(
+    plant: WithAnnotations[Plant, _Candidate], schedule: ScheduleSteps | None
+) -> set[WaitingStep]:
     found: set[WaitingStep] = set()
-    if plant.in_plan_scope:
-        steps = schedule_steps(plant, now)
-        if steps.review:
-            found.add(WaitingStep.PLAN_LINK_REVIEW)
-        if steps.basis:
-            found.add(WaitingStep.PLAN_BASIS_UNCONFIRMED)
+    if schedule and schedule.review:
+        found.add(WaitingStep.PLAN_LINK_REVIEW)
+    if schedule and schedule.basis:
+        found.add(WaitingStep.PLAN_BASIS_UNCONFIRMED)
     if plant.code_unresolved:
         found.add(WaitingStep.PLANT_CODE_UNRESOLVED)
     if plant.readings_missing:
@@ -112,8 +112,10 @@ def waiting_steps(
 ) -> dict[int, tuple[WaitingStep, ...]]:
     """The steps waiting at each region, in WaitingStep order; the health count, its plant list
     and the console's action links all read this one decision."""
+    candidates = list(_candidates())
+    schedules = schedule_steps([plant.pk for plant in candidates if plant.in_plan_scope], now)
     found_by_region: dict[int, set[WaitingStep]] = {
-        plant.region_id: _plant_steps(plant, now) for plant in _candidates()
+        plant.region_id: _plant_steps(plant, schedules.get(plant.pk)) for plant in candidates
     }
     sent = approvals_waiting() if approvals is None else approvals
     for region_id, steps in sent.items():

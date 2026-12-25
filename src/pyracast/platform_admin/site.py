@@ -19,12 +19,11 @@ from django.views.generic import RedirectView
 
 from pyracast.accounts.audit import SecurityEvent, record_refusal
 from pyracast.accounts.authorization import has_platform_admin_session
+from pyracast.accounts.console_proof import has_console_proof
 from pyracast.accounts.security import (
-    CONFIRMATION,
     CONSOLE_PROOF,
-    has_mfa_evidence,
     holds_passkey,
-    latest_passkey_confirmation,
+    latest_passkey_proof,
 )
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
@@ -44,7 +43,7 @@ from pyracast.platform_admin import (
 from pyracast.platform_admin.failures import contained
 from pyracast.platform_admin.forms import ConfirmationForm
 from pyracast.platform_admin.navigation import (
-    APPLICATION,
+    ACCOUNT,
     CONSOLE_RETURN,
     SAFE_METHODS,
     console_destination,
@@ -125,8 +124,7 @@ class PlatformAdminSite(admin.AdminSite):
 
     def _confirmed[V: Callable[..., Any]](self, view: V) -> V:
         def confirmed(request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
-            reading = request.method in SAFE_METHODS
-            if has_mfa_evidence(request, within=CONSOLE_PROOF if reading else CONFIRMATION):
+            if has_console_proof(request):
                 return view(request, *args, **kwargs)
             return self.demand_confirmation(request)
 
@@ -157,16 +155,17 @@ class PlatformAdminSite(admin.AdminSite):
         context = super().each_context(request)
         passkey = holds_passkey(request.user)
         proof = (
-            latest_passkey_confirmation(request) if context["has_permission"] and passkey else None
+            latest_passkey_proof(request, within=CONSOLE_PROOF)
+            if context["has_permission"] and passkey
+            else None
         )
         return {
             **context,
-            "confirmation_needed": not has_mfa_evidence(request, within=CONFIRMATION),
             "passkey": passkey,
             "bridge_notice": context["has_permission"] and not passkey,
             "passkey_confirm_url": reverse("passkey_reauthenticate"),
             "passkey_fresh_for": 0 if proof is None else proof.milliseconds_left,
-            "passkey_confirmation_window": CONFIRMATION.seconds() * 1000,
+            "passkey_confirmation_window": CONSOLE_PROOF.seconds() * 1000,
         }
 
     def get_urls(self) -> list[URLPattern | URLResolver]:
@@ -299,7 +298,7 @@ class PlatformAdminSite(admin.AdminSite):
             ),
             *outreach.routes(self, outreach_comparison.pages(self), outreach_offers.pages(self)),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
-            ("password_change/", RedirectView.as_view(url="/app/account/"), "password_change"),
+            ("password_change/", RedirectView.as_view(url=ACCOUNT), "password_change"),
         )
         return [
             path("", self.admin_view(self.landing), name="index"),
@@ -385,7 +384,7 @@ class PlatformAdminSite(admin.AdminSite):
         refused: bool = False,
         cancel: str | None = None,
     ) -> TemplateResponse:
-        opens = has_mfa_evidence(request, within=CONSOLE_PROOF)
+        opens = has_console_proof(request)
         return self.workspace_response(
             request,
             "confirm",
@@ -395,7 +394,7 @@ class PlatformAdminSite(admin.AdminSite):
             {
                 "form": form if form is not None else ConfirmationForm(user=request.user),
                 "next": destination,
-                "cancel": cancel or (destination if opens else APPLICATION),
+                "cancel": cancel or (destination if opens else ACCOUNT),
                 "refused": refused,
             },
             status=status,
