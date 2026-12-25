@@ -3025,9 +3025,10 @@ def test_replacement_render_failure_keeps_original_frozen_issue_and_prepared_at(
     original_prepared_at = delivery.prepared_at
     assert original_prepared_at is not None
 
-    # Newer live issue B supersedes A before attempt 2; render_message faults during replacement.
+    # The morning's next look B supersedes A before attempt 2; render_message faults then.
     retry_at = max(delivery.available_at, SLOT + timedelta(minutes=2))
-    issue_b = _pin_inputs(issue(facts, TOMORROW, SLOT + timedelta(minutes=1), 90), zone)
+    look_at = SLOT + timedelta(minutes=1)
+    issue_b = _pin_inputs(issue(facts, TOMORROW, look_at, 90, reference=MORNING), zone)
     assert issue_b.pk != issue_a.pk
 
     def fail_render(*args: Any, **kwargs: Any) -> Any:

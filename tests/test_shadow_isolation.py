@@ -100,7 +100,6 @@ MARKET = ZoneInfo("Europe/Istanbul")
 SHADOW_DATE = date(2026, 12, 20)
 MORNING_REF = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
 SHADOW_SLOT = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
-RUN_00Z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
 
 
 def _make_read(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> SeriesReads:
@@ -153,6 +152,16 @@ def _create_shadow_issue(
         inputs={"target_runs": {}},
         diagnostics={},
     )
+
+
+def _store_shadow_copies(plant: Plant) -> None:
+    for hidden in MethodIssue.objects.filter(plant=plant):
+        hidden.pk = None
+        hidden._state.adding = True
+        hidden.origin = MethodIssueOrigin.SHADOW
+        hidden.slot_at = hidden.reference_at = hidden.issued_at = SHADOW_SLOT
+        hidden.save(force_insert=True)
+    assert MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).count() == 3
 
 
 def _xlsx_values(raw: bytes) -> list[object]:
@@ -603,13 +612,7 @@ def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
     delivery_before.refresh_from_db()
     mail_before = delivery_before.prepared_message
 
-    for hidden in MethodIssue.objects.filter(plant=plant):
-        hidden.pk = None
-        hidden._state.adding = True
-        hidden.origin = MethodIssueOrigin.SHADOW
-        hidden.slot_at = hidden.reference_at = hidden.issued_at = SHADOW_SLOT
-        hidden.save(force_insert=True)
-    assert MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).count() == 3
+    _store_shadow_copies(plant)
 
     after = StringIO()
     call_command(
@@ -724,9 +727,7 @@ def test_weather_withdrawal_preview_digest_is_unchanged_by_shadow_issues(
     access = Platform(system.admin)
     preview_before = preview_run_withdrawal(access, icon_run_id, now=now)
 
-    hold_run(Member.AIFS025, RUN_00Z, SHADOW_SLOT - 5 * MINUTE)
-    run_method(SHADOW_SLOT)
-    assert MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).count() == 3
+    _store_shadow_copies(plant)
 
     # Confirming the withdrawal with the pre-shadow token still succeeds (token digest unchanged).
     now = SHADOW_SLOT + MINUTE
