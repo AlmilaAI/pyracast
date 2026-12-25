@@ -597,6 +597,7 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
         }.get(defect or "")
         return subprocess.CompletedProcess(command, 2 if failure in command else 0)
 
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 1)
     monkeypatch.setattr(subprocess, "run", record)
     code = check.main(["--combine-shards", str(parts), "--parts", "2"])
 
@@ -1221,6 +1222,8 @@ def test_a_hung_test_ends_its_worker_and_is_named_while_the_part_finishes(tmp_pa
             "-p",
             "pytest_timeout",
             "-p",
+            "tests.support.hung_tests",
+            "-p",
             "scripts.pytest_shard",
             "-n",
             "2",
@@ -1247,6 +1250,8 @@ def test_a_hung_test_ends_its_worker_and_is_named_while_the_part_finishes(tmp_pa
     assert result.returncode == 1, log
     details = unescape(summary.read_text(encoding="utf-8")) if summary.is_file() else ""
     assert f"- test_part.py::test_hangs [worker ended]: {WORKER_ENDED}\n" in details, log
+    assert "test_part.py::test_hangs passed its time limit" in log
+    assert re.search(r'test_part\.py", line 5 in test_hangs', log), log
     assert {
         node: value["outcome"]
         for node, value in read_manifest(output / "results.json").items()
@@ -1345,7 +1350,7 @@ def test_exact_multiple_of_mean_gets_exact_piece_count(tmp_path: Path) -> None:
 @pytest.fixture
 def hosted_shares(pytestconfig: pytest.Config) -> list[list[Unit]]:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 14
+    assert part_count == 40
     measured = measured_seconds(pytestconfig.rootpath / DURATIONS)
     return shared_out(suite_modules(pytestconfig), measured, part_count)
 
@@ -1477,11 +1482,13 @@ def pytest_collection_modifyitems(items):
 
 
 def test_migration_modules_get_their_own_time_limit(tmp_path: Path) -> None:
+    from tests.conftest import MIGRATION_TIMEOUT_SECONDS
+
     project = Path(__file__).resolve().parents[1]
     settings = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
     config = settings["tool"]["pytest"]
     assert config["timeout"] == "360"
-    assert config["faulthandler_timeout"] == 300
+    assert config["faulthandler_timeout"] > MIGRATION_TIMEOUT_SECONDS
     assert config["timeout_method"] == "thread"
 
     retired = "tests/test_retired_history_migrations.py"
@@ -1628,6 +1635,46 @@ def test_a_part_stopped_at_its_session_limit_still_writes_its_evidence_and_is_in
     assert not (tmp_path / "coverage.xml").exists()
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_independent_collection_finds_every_test_with_all_processors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, broken: bool
+) -> None:
+    modules = [
+        tmp_path / "tests" / folder / f"test_{letter}.py"
+        for folder in ("", "deep")
+        for letter in "abcdefgh"
+    ]
+    for module in modules:
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_text(
+            "def test_one():\n    pass\ndef test_two():\n    pass\n", encoding="utf-8"
+        )
+    if broken:
+        modules[-1].write_text("import missing_module\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest]\ntestpaths = ["tests"]\naddopts = ["--import-mode=importlib"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/translations.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 3)
+    environment = {
+        "PATH": os.environ["PATH"],
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_PLUGINS": "pytest_cov,xdist.plugin",
+    }
+
+    found = check.independent_inventory(tmp_path, environment)
+
+    expected = sorted(
+        f"{module.relative_to(tmp_path).as_posix()}::{name}"
+        for module in modules
+        for name in ("test_one", "test_two")
+    )
+    assert found == (None if broken else expected)
+
+
 CLOSER_NODES = ["tests/a.py::test_first", "tests/b.py::test_second"]
 TEST_LIMIT = '[tool.pytest]\ntimeout = "360"\n'
 
@@ -1648,8 +1695,9 @@ def closer_checkout(
     )
     (tmp_path / "sample.py").write_text(source, encoding="utf-8")
 
-    def collect(out: Path, root: Path, env: dict[str, str]) -> int:
-        out.write_text(json.dumps(nodes), encoding="utf-8")
+    def collect(directory: Path, root: Path, env: dict[str, str]) -> int:
+        for index in (1, 2):
+            (directory / f"{index}.json").write_text(json.dumps(nodes[index - 1 :: 2]))
         return 0
 
     monkeypatch.setattr(check, "collect_tests", collect)
@@ -1671,13 +1719,13 @@ def test_the_closer_combines_the_hosted_parts_in_numeric_order_and_rejects_extra
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 14
-    assert parse_shard("14/14") == (14, 14)
-    for invalid in ("0/14", "15/14"):
+    assert part_count == 40
+    assert parse_shard("40/40") == (40, 40)
+    for invalid in ("0/40", "41/40"):
         with pytest.raises(ValueError, match="shard"):
             parse_shard(invalid)
 
-    modules = [f"tests/test_{index:02}.py" for index in range(25)]
+    modules = [f"tests/test_{index:02}.py" for index in range(50)]
     nodes = [f"{module}::test_example" for module in modules]
     parts = closer_checkout(tmp_path, monkeypatch, nodes=nodes)
     table = tmp_path / DURATIONS
@@ -1696,9 +1744,9 @@ def test_the_closer_combines_the_hosted_parts_in_numeric_order_and_rejects_extra
     assert re.findall(r"Part (\d+):", summary) == [str(i) for i in range(1, part_count + 1)]
     assert f"Not in the table: {modules[-1]}" in summary
 
-    (parts / "python-part-15").mkdir()
+    (parts / "python-part-41").mkdir()
     assert check.main(command) == 2
-    assert "Invalid test part artifact: python-part-15" in capsys.readouterr().err
+    assert "Invalid test part artifact: python-part-41" in capsys.readouterr().err
 
 
 def test_the_closer_reports_coverage_while_tests_failed(

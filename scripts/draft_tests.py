@@ -24,7 +24,7 @@ PRODUCTION_SPEC = re.compile(r"web/production-tests/[\w.-]+\.spec\.ts")
 PART_SECONDS = 500
 PART_SPECS = 20
 # As many runners as the full run gives the whole Python suite.
-MOST_PARTS = 14
+MOST_PARTS = 40
 
 
 @dataclass(frozen=True)
