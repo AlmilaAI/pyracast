@@ -45,6 +45,8 @@ from pyracast.method_forecasts.readiness import (
     ProductionDataRemedy,
     ProgressBasis,
     not_forecast_yet_reasons_by_region,
+    plants_forecast_reasons,
+    with_readiness,
 )
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
@@ -425,6 +427,31 @@ def stopped_forecast_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return {region_id: reasons.get(region_id, ()) for region_id in stopped}
 
 
+def _missing_tomorrow(now: datetime, zone: str) -> date:
+    return local_day(missing_tomorrow_reference(now), zone) + timedelta(days=1)
+
+
+def missing_tomorrow_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    regions = list(listed(check("tomorrow_missing"), window).values_list("pk", flat=True))
+    by_day: dict[date, list[Plant]] = {}
+    for plant in with_readiness(Plant.objects.filter(region__in=regions), window.now):
+        day = _missing_tomorrow(window.now, plant.region.timezone)
+        by_day.setdefault(day, []).append(plant)
+    return {
+        plant.region_id: tuple(
+            text for reason in reasons[plant.pk] for text in console_reason_texts(reason)
+        )
+        for day, plants in by_day.items()
+        for reasons in (plants_forecast_reasons(plants, now=window.now, target_date=day),)
+        for plant in plants
+    }
+
+
+def above_power_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    regions = listed(check("production_above_power"), window).values_list("pk", flat=True)
+    return {region_id: console_reason_texts(window.above_power[region_id]) for region_id in regions}
+
+
 FAILED_MORNING_REASONS: Mapping[str, StrPromise] = {
     MethodIssueStatus.FACTS_INCOMPLETE: gettext_lazy("the plant's details are incomplete."),
     MethodIssueStatus.NO_CONFIGURATION: gettext_lazy("the plant has no technical details."),
@@ -491,7 +518,9 @@ REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
+    "tomorrow_missing": missing_tomorrow_reasons,
     "forecasts_stopped": stopped_forecast_reasons,
+    "production_above_power": above_power_reasons,
     "failed_method_jobs": failed_morning_reasons,
     "meter_days_missing": silent_meter_reasons,
 }
@@ -555,11 +584,13 @@ def listed_because(
     details: tuple[str, ...],
 ) -> tuple[str, ...]:
     if issue == "tomorrow_missing":
-        update = missing_tomorrow_reference(now)
-        day = local_day(update, region.timezone) + timedelta(days=1)
         return (
             _("No new forecast for %(day)s. Morning update: %(update)s")
-            % {"day": date_format(day, "j M"), "update": _moment(update)},
+            % {
+                "day": date_format(_missing_tomorrow(now, region.timezone), "j M"),
+                "update": _moment(missing_tomorrow_reference(now)),
+            },
+            *details,
         )
     return details or (str(LISTED_BECAUSE.get(issue, PRESENTATION[issue].help)),)
 
