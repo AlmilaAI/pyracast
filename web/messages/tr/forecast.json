@@ -39,7 +39,7 @@
         "provisionalForecast": "Geçici tahmin: santralin {days} günlük üretimiyle hesaplandı.",
         "forecastEmailLater": "Tahmin e-postası 14 günden sonra başlar.",
         "inService": "Devrede: {state}",
-        "stateSince": "{state} ({day}'dan beri)",
+        "stateSince": "{state} ({day} tarihinden beri)",
         "inServiceWithStations": "{working}/{count} istasyon, {panels}",
         "with_planned_outage": "Planlı tam kesinti dahil"
     },
@@ -58,7 +58,7 @@
         "last_week": "Son 7 gün",
         "last_month": "Son 30 gün",
         "last_calendar_month": "Geçen ay",
-        "daily_record": "{date}'dan beri günlük tahmin",
+        "daily_record": "Günlük tahmin ({date} ve sonrası)",
         "whole_record": "Tüm kayıt",
         "custom_range": "Özel aralık",
         "cancel_range": "Vazgeç",

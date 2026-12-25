@@ -104,7 +104,7 @@ for (const { language, copy } of [
         language: "tr",
         copy: {
             range: "Tarih aralığı",
-            daily: "2 Ara'dan beri günlük tahmin",
+            daily: "Günlük tahmin (2 Ara ve sonrası)",
             whole: "Tüm kayıt",
             wholeCoverage:
                 "3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar sonradan hesaplandı",
@@ -112,7 +112,8 @@ for (const { language, copy } of [
             plan: "İlk KGÜP",
             slot: "Tahmin saati: 2 Aralık 2026, 08:40",
             update: "Güncellendi: 14:12",
-            stations: "Devrede: 23/28 istasyon, 107,18 MWp (2 Ara'dan beri)",
+            stations:
+                "Devrede: 23/28 istasyon, 107,18 MWp (2 Ara tarihinden beri)",
             match: "KGÜP, 08:40 tahminimizle aynı.",
         },
     },

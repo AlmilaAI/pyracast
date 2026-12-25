@@ -709,7 +709,7 @@ for (const language of ["en", "tr"] as const) {
             const partial = page.getByText(
                 en
                     ? "In service: 27/28 stations, 125.82 MWp (since 3 Jan)"
-                    : "Devrede: 27/28 istasyon, 125,82 MWp (3 Oca'dan beri)",
+                    : "Devrede: 27/28 istasyon, 125,82 MWp (3 Oca tarihinden beri)",
                 { exact: true },
             );
             await expect(partial).toBeVisible();
