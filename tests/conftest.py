@@ -208,6 +208,12 @@ def fresh_unread_outages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def fresh_reckoned_feeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    if reconcile := sys.modules.get("pyracast.method_forecasts.weather_history_reconcile"):
+        monkeypatch.setattr(reconcile, "_reckoned", {})
+
+
+@pytest.fixture(autouse=True)
 def fresh_quiet_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     from pyracast.method_forecasts import retrospective_throttle
 
