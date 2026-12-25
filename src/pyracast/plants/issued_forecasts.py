@@ -217,7 +217,9 @@ def _forward_eligible_issues(
     )
     if reference_until is not None:
         issues = issues.filter(reference_at__lte=reference_until)
-    return issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
+    return issues.order_by(
+        "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk"
+    ).distinct("target_date")
 
 
 def issued_days(
@@ -515,7 +517,7 @@ def issue_options(
             has_incidents=has_incident_revisions(plant_id, known_by),
             false_zeros=every_false_zeros_subquery(plant_id, known_by),
         )
-        .order_by("target_date", "-slot_at", "-issued_at", "-pk")
+        .order_by("target_date", "-reference_at", "-slot_at", "-issued_at", "-pk")
     )
     if retrospective_only:
         candidates = _with_capacity(candidates).defer("steps", "stages", "outage_scenarios")
@@ -812,7 +814,7 @@ def day_ahead_issues(
         _eligible_issues(plant_id, max(cutoffs.values()), current_basis_only=current_basis_only)
         .filter(made_by_cutoff, of_the_morning())
         .only(*_COMPARISON_FIGURE_FIELDS)
-        .order_by("target_date", "-slot_at", "-issued_at", "-pk")
+        .order_by("target_date", "-reference_at", "-slot_at", "-issued_at", "-pk")
         .distinct("target_date")
     )
     return {issue.target_date: issue for issue in issues}

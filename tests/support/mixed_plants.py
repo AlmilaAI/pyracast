@@ -16,6 +16,7 @@ from pyracast.metering.models import (
 )
 from pyracast.plants.models import FAILED_VERSIONS, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
+from pyracast.update_clock import morning_of
 from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.domain import NOW, System
 from tests.support.metering import connect
@@ -77,7 +78,7 @@ def _enrolled(system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> 
 def forecast_overdue(system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
     facts = _enrolled(system, plant, monkeypatch)
     issue(facts, NOW.date() - DAY, NOW - 2 * DAY, 10)
-    pending_slot(plant, NOW - HOUR)
+    pending_slot(plant, morning_of(NOW), available_at=NOW - HOUR)
 
 
 def version_failed(system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:

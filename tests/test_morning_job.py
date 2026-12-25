@@ -556,7 +556,7 @@ def test_old_scheduled_jobs_end_without_requests_or_issues(morning: Morning) -> 
     morning_version(morning)
     jobs = [
         pending_slot(morning.plant, WINDOW[2]),
-        pending_slot(morning.plant, REFERENCE - DAY + 70 * MINUTE),
+        pending_slot(morning.plant, REFERENCE - DAY + 7 * HOUR),
     ]
     morning.cycle(REFERENCE + TICK)
     morning.cycle(WINDOW[2] + TICK)
