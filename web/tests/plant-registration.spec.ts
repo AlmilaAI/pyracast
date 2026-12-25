@@ -76,7 +76,7 @@ function buildMockPreview(body: PreviewPayload) {
         : isOwnSite && blocksExport
           ? "none"
           : "incumbent_supplier";
-    const seller_source = isLicensed ? "declared" : "assumed";
+    const seller_source = isLicensed && body.seller ? "declared" : "assumed";
     const grid_level = isLicensed ? null : "distribution";
     const grid_level_source = isLicensed ? null : "assumed";
 
@@ -4403,3 +4403,107 @@ test("the pending page shows a corrected inverter power beside the agreement pow
         row("Inverter capacity").locator(".assumed-badge"),
     ).toHaveCount(0);
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`licensed plant allows unknown seller and shows the usual case as assumed (${language})`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        const calls = await setupRegistrationMock(page, { language });
+        await page.goto("/app/w/1/");
+        await page
+            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .first()
+            .click();
+
+        await page
+            .getByLabel(tr ? "Santral adı" : "Plant name")
+            .fill("Boztepe 2 GES");
+        await page.getByLabel(tr ? "Enlem" : "Latitude").fill("39.5");
+        await page.getByLabel(tr ? "Boylam" : "Longitude").fill("32.5");
+        await page
+            .getByRole("button", { name: tr ? "Devam" : "Continue" })
+            .click();
+
+        await page
+            .getByLabel(
+                tr ? "Arazide, güneşi izleyen" : "On land, sun-tracking",
+                { exact: true },
+            )
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam" : "Continue" })
+            .click();
+
+        await page
+            .getByLabel(tr ? "Lisanslı" : "Licensed", { exact: true })
+            .check();
+        await page
+            .getByRole("group", {
+                name: tr
+                    ? "Şebekeye verdiği enerjiyi kim satıyor?"
+                    : "Who sells the energy it gives to the grid?",
+            })
+            .getByLabel(tr ? "Bilmiyorum" : "Not sure", { exact: true })
+            .check();
+        await page
+            .getByRole("button", { name: tr ? "Devam" : "Continue" })
+            .click();
+
+        await page
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
+            .fill("60");
+        await page
+            .getByLabel(tr ? "Güç girin (MW)" : "Enter power (MW)")
+            .check();
+        await page
+            .getByLabel(
+                tr
+                    ? "Lisanstaki elektriksel güç (MW)"
+                    : "Electrical power in the licence (MW)",
+            )
+            .fill("50");
+        await page
+            .getByLabel(
+                tr
+                    ? "Santral ne zaman üretime başladı?"
+                    : "When did the plant start producing?",
+            )
+            .fill("2025-01-01");
+        await page
+            .getByRole("button", { name: tr ? "Devam" : "Continue" })
+            .click();
+
+        const assumedBlock = page.locator(".review-block").filter({
+            has: page.getByRole("heading", {
+                name: tr ? "Varsaydıklarımız" : "What we assumed",
+            }),
+        });
+        await expect(
+            assumedBlock.locator(".review-row").filter({
+                has: page.locator("dt", {
+                    hasText: tr ? "Satıcı" : "Seller",
+                }),
+            }),
+        ).toContainText(
+            tr ? "Santralin kendi şirketi" : "The plant's own company",
+        );
+
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+        await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+        expect(calls.createdPayloads[0]!.seller).toBeNull();
+        const sellerRow = page
+            .locator(".pending-plant-summary .review-row")
+            .filter({
+                has: page.locator("dt", { hasText: tr ? "Satıcı" : "Seller" }),
+            });
+        await expect(sellerRow).toContainText(
+            tr ? "Santralin kendi şirketi" : "The plant's own company",
+        );
+        await expect(sellerRow.locator(".assumed-badge")).toBeVisible();
+    });
+}

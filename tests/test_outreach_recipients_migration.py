@@ -15,8 +15,8 @@ from tests.support.shared_databases import drop_database, server_session
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-BEFORE = [("outreach", "0007_last_mail_day")]
-AFTER = [("outreach", "0008_mail_recipients")]
+BEFORE = [("outreach", "0001_initial")]
+AFTER = [("outreach", "0002_mail_recipients")]
 
 
 @contextmanager

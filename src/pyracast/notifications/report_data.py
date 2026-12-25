@@ -115,6 +115,7 @@ class OpenLossPromptData(TypedDict):
     question: str
     panels_mwp: float | None
     stations_out_count: int | None
+    stations_out: NotRequired[list[int]]
     expected_return_on: str | None
 
 
@@ -131,6 +132,8 @@ def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
     )
     if prompt.since_clock is not None:
         data["since_clock"] = prompt.since_clock
+    if prompt.stations_out:
+        data["stations_out"] = list(prompt.stations_out)
     return data
 
 

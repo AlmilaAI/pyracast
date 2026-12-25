@@ -194,10 +194,14 @@ def recorded_access(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> 
     settings.DEBUG = True
 
 
-def pending_slot(plant: Plant, at: datetime = LIVE_SLOT) -> MethodSlotJob:
+def pending_slot(
+    plant: Plant, at: datetime = LIVE_SLOT, *, available_at: datetime | None = None
+) -> MethodSlotJob:
     from pyracast.method_forecasts.models import MethodSlotJob
 
-    return MethodSlotJob.objects.create(plant=plant, slot_at=at, available_at=at)
+    return MethodSlotJob.objects.create(
+        plant=plant, slot_at=at, available_at=at if available_at is None else available_at
+    )
 
 
 def weather_transport(

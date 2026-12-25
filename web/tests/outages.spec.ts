@@ -2911,8 +2911,8 @@ for (const language of ["en", "tr"] as const) {
         expect(helpBeforeExpected).toBe(true);
         await expect(expectedField).toHaveAccessibleDescription(
             en
-                ? "We ask on this day whether it is back."
-                : "Bu gün yeniden devrede olup olmadığını sorarız.",
+                ? "Does not change the forecast; we ask on this day whether it is back."
+                : "Tahmini değiştirmez; o gün yeniden devrede olup olmadığını sorarız.",
         );
         await expectedField.fill("2026-11-20");
 

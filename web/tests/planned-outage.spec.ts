@@ -39,6 +39,35 @@ async function planOutage(page: Page) {
 const times = (page: Page, name: "Start" | "End") =>
     page.getByLabel(name, { exact: true });
 
+const hours = (page: Page, name: "Start" | "End") =>
+    page.getByLabel(`${name} hour`, { exact: true });
+
+async function fillHour(
+    page: Page,
+    name: "Start" | "End",
+    value: string,
+    index = 0,
+) {
+    if (!value) {
+        await times(page, name).nth(index).fill("");
+        return;
+    }
+    const [day, hour] = value.split("T");
+    await times(page, name).nth(index).fill(day!);
+    if (hour) await hours(page, name).nth(index).selectOption(hour);
+}
+
+async function expectHour(
+    page: Page,
+    name: "Start" | "End",
+    value: string,
+    index = 0,
+) {
+    const [day, hour] = value.split("T");
+    await expect(times(page, name).nth(index)).toHaveValue(day!);
+    await expect(hours(page, name).nth(index)).toHaveValue(hour!);
+}
+
 const wholePlant = (page: Page) =>
     page.getByRole("radio", { name: "The whole plant", exact: true });
 
@@ -82,18 +111,16 @@ test("an administrator plans two intervals of tomorrow and sees them in plant ti
     await planOutage(page);
     await expect(page.getByLabel("Title")).toHaveCount(0);
     await expect(wholePlant(page)).toBeChecked();
-    await expect(times(page, "Start")).toHaveAttribute(
-        "min",
-        "2026-11-10T15:00",
-    );
-    await expect(times(page, "End")).toHaveAttribute("max", "2026-11-25T00:00");
+    await expect(times(page, "Start")).toHaveAttribute("min", "2026-11-10");
+    await expect(times(page, "Start")).toHaveAttribute("max", "2026-11-24");
+    await expect(times(page, "End")).toHaveAttribute("max", "2026-11-25");
     await page.getByLabel("Reason").selectOption({ label: "Low price" });
-    await times(page, "Start").fill("2026-11-11T10:00");
-    await expect(times(page, "End")).toHaveValue("2026-11-11T11:00");
+    await fillHour(page, "Start", "2026-11-11T10:00");
+    await expectHour(page, "End", "2026-11-11T11:00");
     const another = page.getByRole("button", { name: "Add another time" });
     await another.click();
-    await expect(times(page, "Start").nth(1)).toHaveValue("2026-11-11T12:00");
-    await times(page, "End").nth(1).fill("2026-11-11T15:00");
+    await expectHour(page, "Start", "2026-11-11T12:00", 1);
+    await fillHour(page, "End", "2026-11-11T15:00", 1);
     await another.click();
     await page.getByRole("button", { name: "Remove" }).last().click();
     expect(await accessibilityViolations(page)).toEqual([]);
@@ -134,8 +161,8 @@ test("a plan whose end passed while its form was open is not saved as an outage"
     const server = await serveOutageWrites(page, answers());
     await openPlant(page, "Outages");
     await planOutage(page);
-    await times(page, "Start").fill("2026-11-10T15:00");
-    await expect(times(page, "End")).toHaveValue("2026-11-10T16:00");
+    await fillHour(page, "Start", "2026-11-10T15:00");
+    await expectHour(page, "End", "2026-11-10T16:00");
     await page.clock.setFixedTime(new Date("2026-11-10T13:05:00Z"));
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -162,14 +189,14 @@ test("a planned outage is changed and cancelled in one step each", async ({
         page.getByRole("button", { name: "Add another time" }),
     ).toHaveCount(0);
     await expect(wholePlant(page)).toBeChecked();
-    await times(page, "End").fill("2026-11-11T09:00");
+    await fillHour(page, "End", "2026-11-11T09:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page
             .getByRole("alert")
             .filter({ hasText: "Choose an end after the start." }),
     ).toBeVisible();
-    await times(page, "End").fill("2026-11-11T16:00");
+    await fillHour(page, "End", "2026-11-11T16:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => server.outages()[0]!.revision).toBe(2);
     expect(server.outages()[0]).toMatchObject({
@@ -245,7 +272,7 @@ test("a planned outage keeps its second repeated hour when only its note changes
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
-    await expect(times(page, "Start")).toHaveValue("2026-10-25T02:00");
+    await expectHour(page, "Start", "2026-10-25T02:00");
     await page.getByLabel(/^Notes/).fill("Transformer");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => server.writes.length).toBe(1);
@@ -282,7 +309,7 @@ test("a viewer proposes one planned interval", async ({ page }) => {
         .getByRole("button", { name: "Plan an outage", exact: true })
         .click();
     await expect(wholePlant(page)).toBeChecked();
-    await times(page, "Start").fill("2026-11-11T10:00");
+    await fillHour(page, "Start", "2026-11-11T10:00");
     await expect(
         page.getByRole("button", { name: "Add another time" }),
     ).toHaveCount(0);
@@ -367,7 +394,7 @@ for (const [name, from, day] of [
         await page
             .getByRole("button", { name: "Edit outage", exact: true })
             .click();
-        await times(page, "Start").fill(`${day}T09:00`);
+        await fillHour(page, "Start", `${day}T09:00`);
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => server.writes.length).toBe(1);
         expect(server.writes[0]!.body).toMatchObject({
@@ -383,15 +410,14 @@ test("the end of a plan follows its start and stays where it was entered first",
     await serveOutageWrites(page, answers());
     await openPlant(page, "Outages");
     await planOutage(page);
-    const [start, end] = [times(page, "Start"), times(page, "End")];
-    await end.fill("2026-11-12T17:00");
-    await start.fill("2026-11-12T09:00");
-    await expect(end).toHaveValue("2026-11-12T17:00");
-    await end.fill("2026-11-12T16:00");
-    await start.fill("");
-    await expect(end).toHaveValue("2026-11-12T16:00");
-    await start.fill("2026-11-13T10:00");
-    await expect(end).toHaveValue("2026-11-13T17:00");
+    await fillHour(page, "End", "2026-11-12T17:00");
+    await fillHour(page, "Start", "2026-11-12T09:00");
+    await expectHour(page, "End", "2026-11-12T17:00");
+    await fillHour(page, "End", "2026-11-12T16:00");
+    await fillHour(page, "Start", "");
+    await expectHour(page, "End", "2026-11-12T16:00");
+    await fillHour(page, "Start", "2026-11-13T10:00");
+    await expectHour(page, "End", "2026-11-13T17:00");
 });
 
 for (const day of ["2026-11-11", "2026-11-13"])
@@ -402,15 +428,13 @@ for (const day of ["2026-11-11", "2026-11-13"])
         await serveOutageWrites(page, answers());
         await openPlant(page, "Outages");
         await planOutage(page);
-        const [start, end] = [times(page, "Start"), times(page, "End")];
-        await end.fill("2026-11-12T17:00");
-        // The first digit of an hour is already a complete time.
-        await start.fill("2026-11-12T01:00");
-        await start.fill("2026-11-12T09:00");
-        await expect(end).toHaveValue("2026-11-12T17:00");
-        await start.click();
-        await start.fill(`${day}T09:00`);
-        await expect(end).toHaveValue(`${day}T17:00`);
+        await fillHour(page, "End", "2026-11-12T17:00");
+        await fillHour(page, "Start", "2026-11-12T01:00");
+        await hours(page, "Start").selectOption("09:00");
+        await expectHour(page, "End", "2026-11-12T17:00");
+        await hours(page, "Start").blur();
+        await fillHour(page, "Start", `${day}T09:00`);
+        await expectHour(page, "End", `${day}T17:00`);
     });
 
 test("a plan changed elsewhere and begun meanwhile keeps the typed end", async ({
@@ -448,15 +472,16 @@ test("a plan changed elsewhere and begun meanwhile keeps the typed end", async (
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
-    await times(page, "End").fill("2026-11-10T22:00");
+    await fillHour(page, "End", "2026-11-10T22:00");
     await page.clock.setFixedTime(new Date("2026-11-10T13:02:00Z"));
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.getByText("Try again to apply your change to the current version"),
     ).toBeVisible();
     await expect(page.locator('input[name="ends_at"]')).toHaveValue(
-        "2026-11-10T22:00",
+        "2026-11-10",
     );
+    await expect(page.locator('select[name="end_hour"]')).toHaveValue("22:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => sent).toHaveLength(2);
     expect(sent[1]!.ends_at).toBe("2026-11-10T19:00:00.000Z");
@@ -566,7 +591,7 @@ test("a planned job keeps its stations through a change of what stops", async ({
     const last = page.getByLabel("Last day", { exact: true });
     await expect(last).toHaveValue("2026-11-12");
     await wholePlant(page).check();
-    await expect(times(page, "End")).toHaveValue("2026-11-13T00:00");
+    await expectHour(page, "End", "2026-11-13T00:00");
     await page.getByRole("radio", { name: "Some stations" }).check();
     await last.fill("2026-11-11");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -729,3 +754,55 @@ for (const [language, section, question, still, tell] of [
             },
         ]);
     });
+
+test("planned hours accept whole hours only, skip past hours today, and keep low-price stops", async ({
+    page,
+}) => {
+    await signIn(page, { language: "tr" });
+    await serveOutageWrites(page, answers());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openPlant(page, "Kesintiler");
+
+    await page
+        .getByRole("button", { name: "Planlı kesinti ekle", exact: true })
+        .click();
+    const reason = page.getByLabel("Neden", { exact: true });
+    await expect(reason.locator('option[value="price"]')).toHaveCount(1);
+
+    const startDate = page.getByLabel("Başlangıç", { exact: true });
+    const endDate = page.getByLabel("Bitiş", { exact: true });
+    const startHour = page.getByLabel("Başlangıç saati", { exact: true });
+    const endHour = page.getByLabel("Bitiş saati", { exact: true });
+
+    // Today (2026-11-10, 15:00 Istanbul): past hours are not offered on a new plan.
+    await startDate.fill("2026-11-10");
+    const todayStart = await startHour
+        .locator("option[value]:not([value=''])")
+        .allTextContents();
+    expect(todayStart[0]).toBe("15:00");
+    expect(todayStart).not.toContain("14:00");
+    await endDate.fill("2026-11-10");
+    const todayEnd = await endHour
+        .locator("option[value]:not([value=''])")
+        .allTextContents();
+    expect(todayEnd[0]).toBe("16:00");
+    expect(todayEnd).not.toContain("15:00");
+
+    // Tomorrow offers all 24 whole hours; day +14 end clamps to 00:00.
+    await startDate.fill("2026-11-11");
+    const tomorrowStart = await startHour
+        .locator("option[value]:not([value=''])")
+        .allTextContents();
+    expect(tomorrowStart).toHaveLength(24);
+    expect(tomorrowStart.every((value) => /^\d{2}:00$/.test(value))).toBe(true);
+
+    await startDate.fill("2026-11-24");
+    await startHour.selectOption("23:00");
+    await expect(endDate).toHaveValue("2026-11-25");
+    await expect(endHour).toHaveValue("00:00");
+    expect(await endHour.locator("option").allTextContents()).toEqual([
+        "00:00",
+    ]);
+
+    expect(await accessibilityViolations(page)).toEqual([]);
+});

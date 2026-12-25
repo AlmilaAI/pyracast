@@ -595,7 +595,8 @@ export async function mockApi(
                     : isOwnSite && body.zero_export_device === "yes"
                       ? "none"
                       : "incumbent_supplier",
-                seller_source: isLicensed ? "declared" : "assumed",
+                seller_source:
+                    isLicensed && body.seller ? "declared" : "assumed",
                 grid_level: isLicensed ? null : "distribution",
                 grid_level_source: isLicensed ? null : "assumed",
                 forecast_reasons: [],

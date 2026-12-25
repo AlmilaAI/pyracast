@@ -26,7 +26,7 @@ function NoForecast({ forecast }: { forecast: Forecast }) {
         formatForecastReason(config, onboarding, reason, {
             locale,
             canWrite,
-            surface: "forecast",
+            surface: "portfolio",
         }),
     );
     if (!reasons.length && forecast.readings_unavailable)

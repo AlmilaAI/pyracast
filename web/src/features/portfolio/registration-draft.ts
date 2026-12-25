@@ -28,7 +28,8 @@ export type PanelDirectionValue =
     | "not_sure";
 export type RegistrationLicenceValue =
     "licensed" | "unlicensed_own_site" | "unlicensed_all_grid";
-export type RegistrationSellerValue = "self" | "aggregator" | "other";
+export type RegistrationSellerValue =
+    "self" | "aggregator" | "other" | "not_sure";
 export type ZeroExportDeviceValue = "no" | "yes" | "not_sure";
 export type SiteEquipmentValue =
     "none" | "storage" | "other_generation" | "both";

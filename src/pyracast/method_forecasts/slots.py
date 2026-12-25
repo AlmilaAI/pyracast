@@ -4,7 +4,13 @@ from django.db.models import Q, QuerySet
 
 from pyracast.background.lease import holding
 from pyracast.plants.models import Plant, PlantMethodFacts
-from pyracast.plants.morning_work import available_slots, issuable_plant, morning_phase
+from pyracast.plants.morning_work import (
+    available_slots,
+    issuable_plant,
+    live_slot,
+    morning_phase,
+)
+from pyracast.plants.present_version import at_the_morning
 from pyracast.regions.review import update_start
 from pyracast.update_clock import morning_of
 
@@ -54,19 +60,20 @@ def plant_morning_to_open(plant_id: int, now: datetime) -> datetime | None:
     return morning_to_open(facts, now)
 
 
-def claimable_slots(now: datetime) -> QuerySet[MethodSlotJob]:
-    return MethodSlotJob.objects.filter(morning_phase(), available_slots(now))
+def claimable_slots(now: datetime, *, include_bid: bool = False) -> QuerySet[MethodSlotJob]:
+    slot_filter = live_slot(now) if include_bid else at_the_morning("slot_at")
+    return MethodSlotJob.objects.filter(morning_phase(), available_slots(now), slot_filter)
 
 
-def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
-    return claimable_slots(now).filter(issuable())
+def due_slot_jobs(now: datetime, *, include_bid: bool = False) -> QuerySet[MethodSlotJob]:
+    return claimable_slots(now, include_bid=include_bid).filter(issuable())
 
 
 def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlotJob]:
     return MethodSlotJob.objects.filter(
         morning_phase(),
         holding(SlotStatus.RUNNING, now)
-        | Q(pk__in=due_slot_jobs(now).values("pk"))
-        | Q(pk__in=due_slot_jobs(lookahead).values("pk")),
+        | Q(pk__in=due_slot_jobs(now, include_bid=True).values("pk"))
+        | Q(pk__in=due_slot_jobs(lookahead, include_bid=True).values("pk")),
         plant__region__tenant__is_internal=False,
     )

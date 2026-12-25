@@ -30,7 +30,7 @@ from pyracast.plants import production_import_runtime as import_runtime
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.health import PRESENTATION
 from pyracast.regions.models import Region
-from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
+from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE, morning_of
 from tests.support.customer_ranks import only_pyracast_looks
 from tests.support.delivery_health import NOW
 from tests.support.domain import make_system
@@ -97,10 +97,11 @@ def test_listed_morning_updates_are_jobs_the_dispatcher_publishes(
 ) -> None:
     _, plant = neutral_plant(monkeypatch)
     late = NOW - LAG - timedelta(seconds=1)
-    MethodSlotJob.objects.create(plant=plant, slot_at=late, available_at=late)
+    morning = morning_of(NOW)
+    MethodSlotJob.objects.create(plant=plant, slot_at=morning, available_at=late)
     MethodSlotJob.objects.create(
         plant=plant,
-        slot_at=late - timedelta(hours=1),
+        slot_at=morning - timedelta(days=1),
         available_at=late,
         status="running",
         lease_token=uuid.uuid4(),

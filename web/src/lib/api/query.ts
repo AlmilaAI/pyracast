@@ -98,6 +98,8 @@ export type Loaded<T> = {
     // A refused read keeps the answer it last stored, so its figures can outlive the refusal.
     invalidFields: string[];
     loading: boolean;
+    // True while a post-invalidation refetch is in flight over cached data.
+    refreshing: boolean;
     // True once a read of the current request has answered since this view mounted.
     answered: boolean;
     updatedAt: number;
@@ -108,8 +110,11 @@ export type Loaded<T> = {
 };
 
 // `enabled: false` only reads what another reader of the same request stored.
-type Polling = {
-    poll?: number | false;
+export type PollCadence<T = unknown> =
+    number | false | ((data: T | undefined) => number | false);
+
+type Polling<T = unknown> = {
+    poll?: PollCadence<T>;
     enabled?: boolean;
     pauseAutomaticRefresh?: boolean;
     cacheKey?: readonly unknown[];
@@ -239,7 +244,7 @@ function useLoaded<T>(
         poll = false,
         enabled = true,
         pauseAutomaticRefresh = false,
-    }: Omit<Polling, "cacheKey">,
+    }: Omit<Polling<T>, "cacheKey">,
 ): Loaded<T> {
     const client = useQueryClient();
     const query = useQuery<Stored<T>>({
@@ -251,16 +256,25 @@ function useLoaded<T>(
             : {}),
         refetchInterval: (query) => {
             const stored = query.state.data;
+            const value =
+                stored && "value" in stored ? stored.value : undefined;
+            const cadenceMs = pauseAutomaticRefresh
+                ? false
+                : typeof poll === "function"
+                  ? poll(value)
+                  : poll;
             return pollInterval(
-                pauseAutomaticRefresh ? false : poll,
+                cadenceMs,
                 stored && "requests" in stored ? stored.requests : 1,
             );
         },
     });
+    const invalidated = Boolean(client.getQueryState(queryKey)?.isInvalidated);
     return {
         ...shownAnswer<T>(query),
         invalidFields: invalidFields(query.error),
         loading: query.isPending,
+        refreshing: invalidated && query.isFetching,
         answered: query.isFetchedAfterMount,
         updatedAt: query.dataUpdatedAt,
         retry: () => void query.refetch({ cancelRefetch: false }),
@@ -284,7 +298,7 @@ export function answerSentAt(event: QueryCacheNotifyEvent) {
 export function useApiQuery<P extends PathFor<"get">>(
     path: P,
     options: RequestOptions<P, "get">,
-    polling: Polling = {},
+    polling: Polling<Answer<P, "get">> = {},
 ) {
     const { cacheKey, ...refresh } = polling;
     return useLoaded(apiRead(useOwner(), path, options, cacheKey), refresh);
@@ -293,7 +307,7 @@ export function useApiQuery<P extends PathFor<"get">>(
 export function useApiList<P extends ListPath>(
     path: P,
     options: RequestOptions<P, "get">,
-    polling: Omit<Polling, "cacheKey"> = {},
+    polling: Omit<Polling<Answer<P, "get">>, "cacheKey"> = {},
 ) {
     return useLoaded(listQuery(useOwner(), path, options), polling);
 }

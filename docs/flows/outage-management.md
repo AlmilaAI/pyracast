@@ -18,10 +18,10 @@ found: [full-stops.md](full-stops.md).
 - A job on some stations may be stated ahead too, with its last day, within the same 14 days. A loss that began
   without an end takes none beyond tomorrow. No reading tells whether some stations stood, so such a job is not
   `planned`.
-- Without a station count, the administrator's outage form asks for it and the total inverter power, and saves them
-  with the outage or not at all (`with_stated_stations`), from that capacity row's first day on; no forecast before
-  the outage changes. It marks stations an open record holds out; only a job, or a period before that record, takes
-  them again.
+- Without a station count or total inverter power (when station sizes are not recorded), the administrator's
+  outage form asks for what is missing and saves it with the outage or not at all (`with_stated_stations`), from
+  that capacity row's first day on; earlier days without station outages do not change. It marks stations an open
+  record holds out; only a job, or a period before that record, takes them again.
 - The morning after such a job, or a full outage reported once begun, the mail and Outages ask whether it ran over:
   “Still out” or “Still stopped” reopens the record and lowers the forecast. Stations another record holds, or a
   plant that stood since, are not asked about.

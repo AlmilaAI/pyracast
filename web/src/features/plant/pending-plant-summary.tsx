@@ -294,16 +294,21 @@ export function PendingPlantSummary({
             : []),
     ];
 
-    const settingsButton = (subject: string, action: string) => (
+    const settingsButton = (subject: string, action: string, fragment = "") => (
         <button
             type="button"
             className="text-button"
             aria-label={onboarding("actionSubject", { action, subject })}
             onClick={() =>
                 navigate(
-                    routes.plant(scope.tenant_id, scope.region_id, "settings", {
-                        view: "configuration",
-                    }),
+                    `${routes.plant(
+                        scope.tenant_id,
+                        scope.region_id,
+                        "settings",
+                        {
+                            view: "configuration",
+                        },
+                    )}${fragment}`,
                 )
             }
         >
@@ -362,6 +367,7 @@ export function PendingPlantSummary({
                                                   ? "change"
                                                   : "add",
                                           ),
+                                    market ? "#plant-code" : "",
                                 )}
                             </p>
                         ) : (

@@ -10,8 +10,7 @@
   `test_*_migrations.py` (`tests/conftest.py`) gives 900 s unless overridden.
 - `tests/test_pytest_shard.py` keeps migration test modules within 5 % of total suite weight. Test a new
   migration as [writing-tests](../../.agents/skills/writing-tests/SKILL.md) says; once production applies
-  it, retire its data code and its test as [ARCHITECTURE.md](../ARCHITECTURE.md#database) says,
-  in the same change.
+  it, the next change deletes that test.
 - Python parts check `--session-timeout` between tests: leave an ordinary test and teardown in the step
   limit, setup and uploads in the job's. Limits let a machine three times slower than usual finish, other
   long jobs 2.5 times.

@@ -1,17 +1,13 @@
-import json
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from hashlib import sha256
 from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
-from django.db.migrations.operations.special import RunSQL
 from django.test import Client
 from django.urls import reverse
 
-from pyracast import schema_objects
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.epias import TIMEZONE as MARKET_ZONE
@@ -1360,39 +1356,3 @@ def test_catalogue_contradiction_date_is_write_once_while_allowing_close_and_rev
         mapping.ends_before,
         mapping.revoked_by_id,
     ) == (FIRST_DAY, RECONNECT_DAY, world.operator.pk)
-
-
-@pytest.mark.parametrize(
-    ("app_label", "migration", "expected_digest"),
-    [
-        (
-            "metering",
-            "0006_official_plant_schedules",
-            "f0600228ef16698485e4b40b37641fd6dfd7853cda54f15dc56ff99147faaa74",
-        ),
-        (
-            "metering",
-            "0014_plan_link_continuity",
-            "8ec196ca69613281613b7c5827de769b001b478eed03b360f1b63515fe943035",
-        ),
-        (
-            "forecasts",
-            "0003_lease_import_and_archive_checks",
-            "34553f317cc6626dc22924c82b32293d9a59133f2ff02475c93c0087feb1d1de",
-        ),
-        (
-            "forecasts",
-            "0007_remove_weather_reference",
-            "dc1e498bb8a8b68c03a75c296e90e56fba809aa203d8aad6f5e3cf058ba7646e",
-        ),
-    ],
-)
-def test_earlier_trigger_migrations_keep_identical_forward_and_reverse_sql(
-    app_label: str, migration: str, expected_digest: str
-) -> None:
-    ops = schema_objects.operations(app_label, migration)
-    assert len(ops) == 1
-    (operation,) = ops
-    assert isinstance(operation, RunSQL)
-    digest = sha256(json.dumps([(operation.sql, operation.reverse_sql)]).encode()).hexdigest()
-    assert digest == expected_digest

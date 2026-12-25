@@ -50,7 +50,7 @@ def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
 class ConfirmCandidate:
     values: dict[str, Any]
     check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None
-    saved_within: AbstractContextManager[None] = field(default_factory=nullcontext)
+    saved_within: AbstractContextManager[Any] = field(default_factory=nullcontext)
 
 
 @dataclass(frozen=True)

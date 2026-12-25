@@ -31,21 +31,9 @@ exclude:
       - src/pyracast/plants/issued_forecasts.py
       - src/pyracast/platform_admin/read_models.py
       - src/pyracast/platform_admin/records.py
-      # Applied capacity migration uses its historical model annotations.
-      - src/pyracast/plants/migrations/0017_plant_capacity.py
-  # Applied data migrations retain their historical manager calls.
   - name: PyProtectedMemberInspection
     paths:
-      - src/pyracast/accounts/migrations/0004_invitation_and_administrator_change_checks.py
-      - src/pyracast/accounts/migrations/0012_platform_accounts_hold_no_membership.py
-      - src/pyracast/connections/migrations/0005_provider_account_key_fingerprint.py
-      - src/pyracast/forecasts/migrations/0003_lease_import_and_archive_checks.py
-      - src/pyracast/forecasts/migrations/0012_preparation_and_background.py
-      - src/pyracast/hosted_weather/migrations/0003_weather_history.py
-      - src/pyracast/metering/migrations/0005_epias_connection_revisions.py
-      - src/pyracast/metering/migrations/0012_production_admission.py
-      - src/pyracast/metering/migrations/0013_background_collection.py
-      # Generic schema operations use Django's documented model options and default manager.
+      # A migration reads the rows of its historical models through Django's default manager.
       - src/pyracast/db.py
       # Retention deletes preselected chunks without collecting rows or invoking cascades.
       - src/pyracast/trash.py
@@ -59,35 +47,18 @@ exclude:
   - name: PyShadowingNamesInspection
     paths:
       - src/pyracast/forecast_method/spa.py
-  # Applied migrations retain the callbacks and signatures recorded at release.
-  - name: PyUnusedParameterInspection
-    paths:
-      - src/pyracast/accounts/migrations/0004_invitation_and_administrator_change_checks.py
-      - src/pyracast/change_requests/migrations/0003_decision_reason_and_incident_interval_checks.py
-      - src/pyracast/connections/migrations/0003_provider_account_and_binding_checks.py
-      - src/pyracast/forecasts/migrations/0003_lease_import_and_archive_checks.py
-      - src/pyracast/notifications/migrations/0016_delivery_region_revision.py
-      - src/pyracast/plants/migrations/0003_lease_check_and_observation_trigger.py
-      - src/pyracast/plants/migrations/0019_declaration.py
-      - src/pyracast/regions/migrations/0012_independent_approval.py
   # Applied schema migrations retain the generated operations.
   - name: DuplicatedCode
     paths:
       - src/pyracast/change_requests/migrations/0001_initial.py
       - src/pyracast/plants/migrations/0001_initial.py
-      - src/pyracast/regions/migrations/0006_reminder_schedule_audit.py
   - name: PyUnusedImportsInspection
     paths:
-      # Applied migrations retain the original generated imports.
-      - src/pyracast/hosted_weather/migrations/0001_initial.py
-      - src/pyracast/metering/migrations/0006_official_plant_schedules.py
       # These model modules declare public re-exports using explicit aliases.
       - src/pyracast/incidents/models.py
       - src/pyracast/metering/models.py
-  # Applied capacity migration retains the historical data conversion.
   - name: PyStringConversionWithoutDunderMethodInspection
     paths:
-      - src/pyracast/plants/migrations/0017_plant_capacity.py
       # The serializer formats numeric plan costs while retaining the CharField interface.
       - src/pyracast/plants/serializers.py
   - name: PyMethodMayBeStaticInspection
@@ -163,8 +134,3 @@ exclude:
   - name: PyPep8NamingInspection
     paths:
       - src/pyracast/maintenance.py
-  # SwappableTuple extends tuple and retains Django's migration setting metadata.
-  - name: PyClassVarInspection
-    paths:
-      - src/pyracast/metering/migrations/0012_production_admission.py
-      - src/pyracast/plants/migrations/0022_system_metering.py

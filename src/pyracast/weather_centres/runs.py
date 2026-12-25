@@ -11,6 +11,8 @@ LAST_LOOK_UTC = time(5, 50)
 LAST_LOOK_BEFORE_DAY = DAY - timedelta(hours=LAST_LOOK_UTC.hour, minutes=LAST_LOOK_UTC.minute)
 # Later a run no longer helps the plan of the day ahead, which is handed in until 15:30 in Istanbul.
 LAST_USE_FOR_THE_BID_UTC = time(11, 40)
+# One constant for which WeatherNext run the pre-bid round reads (24 -> 00 UTC of the day before).
+BID_RUN_HOURS_BEFORE_DAY = 24
 
 
 class Source(IntEnum):
@@ -109,7 +111,7 @@ def weathernext_runs(day: date) -> tuple[Run, Run]:
 
 def bid_run(day: date) -> Run:
     """WeatherNext's run that comes after the morning's forecast and before the day-ahead bid."""
-    return _run(Source.WEATHERNEXT, day, 24)
+    return _run(Source.WEATHERNEXT, day, BID_RUN_HOURS_BEFORE_DAY)
 
 
 def last_use(run: Run) -> datetime:

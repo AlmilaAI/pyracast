@@ -63,6 +63,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_light import CentreWeather
+from pyracast.update_clock import is_bid_slot
 from pyracast.weather_centres.runs import Source
 
 from .assemble import (
@@ -146,6 +147,7 @@ class Prepared:
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
             first = min((run.day for run in self.inputs.history), default=day)
+            tomorrow = horizons(self.inputs.slot_at, self.inputs.plant.timezone)[0]
             reading = read_source(
                 source,
                 self.inputs.plant.site,
@@ -153,6 +155,7 @@ class Prepared:
                 day,
                 known_at=datetime.fromisoformat(cast(str, self.manifest["as_of"])),
                 recorded=self.centre_runs,
+                include_bid=is_bid_slot(self.inputs.slot_at) and day == tomorrow,
             )
             # The values of the runs that two days share are a hundred megabytes.
             self._sources[day, source] = next(

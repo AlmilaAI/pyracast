@@ -139,11 +139,15 @@ def test_regime_api_validation_conflicts_and_delete_edge_cases() -> None:
 
     r = client.post(url, {"operation": "correct"}, content_type="application/json")
     assert r.status_code == 400
-    assert set(r.json()["fields"]) == {"revision", "entry", "first_day", "licence_kind", "seller"}
+    assert set(r.json()["fields"]) == {"revision", "entry", "first_day", "licence_kind"}
     assert (
         r.json()["fields"]["licence_kind"] == "Choose whether the plant is licensed or unlicensed."
     )
-    assert r.json()["fields"]["seller"] == "Choose who sells the electricity."
+
+    r_add_en = client.post(url, {"operation": "add"}, content_type="application/json")
+    assert r_add_en.status_code == 400
+    assert set(r_add_en.json()["fields"]) == {"first_day", "licence_kind", "seller"}
+    assert r_add_en.json()["fields"]["seller"] == "Choose who sells the electricity."
 
     r_tr = client.post(
         url,

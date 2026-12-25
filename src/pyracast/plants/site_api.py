@@ -20,6 +20,7 @@ from pyracast.accounts.authorization import (
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.background.failures import limited_read
+from pyracast.incidents.open_losses import plants_with_open_question
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
@@ -129,19 +130,29 @@ class SiteOutput(serializers.Serializer[Site]):
         help_text="Why the plant's technical details cannot change now; none when they can.",
     )
     reminder = serializers.SerializerMethodField()
+    has_open_question = serializers.SerializerMethodField()
 
     @extend_schema_field(ReminderSummaryOutput(allow_null=True))
     def get_reminder(self, site: Site) -> dict[str, Any] | None:
         summary = self.context.get("reminders", {}).get(site.region.pk)
         return None if summary is None else dict(ReminderSummaryOutput(summary).data)
 
+    @extend_schema_field(serializers.BooleanField())
+    def get_has_open_question(self, site: Site) -> bool:
+        return site.plant is not None and site.plant.pk in self.context.get("open_questions", ())
 
-type SitesWithReasons = tuple[list[Site], dict[int, tuple[ForecastReason, ...]]]
+
+type SitesWithReasons = tuple[list[Site], dict[int, tuple[ForecastReason, ...]], frozenset[int]]
 
 
 def _with_forecast_reasons(regions: Sequence[Region], now: datetime) -> SitesWithReasons:
     records = sites(regions, with_readiness(Plant.objects.all(), now))
-    return records, plants_notices([s.plant for s in records if s.plant], now=now)
+    loaded = [s.plant for s in records if s.plant]
+    return (
+        records,
+        plants_notices(loaded, now=now),
+        plants_with_open_question(loaded, now),
+    )
 
 
 def _without_readings(regions: Sequence[Region]) -> SitesWithReasons:
@@ -152,7 +163,7 @@ def _without_readings(regions: Sequence[Region]) -> SitesWithReasons:
             readings_unavailable=Value(True)
         ),
     )
-    return records, {s.plant.pk: () for s in records if s.plant}
+    return records, {s.plant.pk: () for s in records if s.plant}, frozenset()
 
 
 class SitesView(GenericAPIView[Region]):
@@ -164,7 +175,7 @@ class SitesView(GenericAPIView[Region]):
         page = cast(list[Region], self.paginate_queryset(self.get_queryset()))
         now = timezone.now()
         reminders = reminder_summaries(tenant_id, [region.pk for region in page], now)
-        records, reasons = limited_read(
+        records, reasons, open_questions = limited_read(
             lambda: _with_forecast_reasons(page, now),
             None,
             limit=READ_LIMIT,
@@ -178,6 +189,7 @@ class SitesView(GenericAPIView[Region]):
             context={
                 "reminders": reminders,
                 "forecast_reasons": reasons,
+                "open_questions": open_questions,
                 "include_regime_warnings": is_workspace_administrator(request._request),
             },
         )

@@ -1,6 +1,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { dayTotal } from "@/features/forecast/day-forecast";
 import type { Site, Tenant } from "@/lib/api";
+import { useOffline } from "@/lib/connection";
 import { plantDay } from "@/lib/format/time";
 import { ExportDownload } from "@/ui/export-download";
 import type { TomorrowReads } from "./tomorrow";
@@ -23,13 +24,22 @@ export function TomorrowFile({
     const t = useTranslations("Dashboard");
     const file = useTranslations("ExportFile.files");
     const locale = useLocale();
+    const offline = useOffline();
     const [first, ...others] = sites.filter(isRunning);
     const reads = [...tomorrow.values()];
     const pending = reads.some(({ data, error }) => !data && !error);
+    const updating = reads.some(
+        ({ data, error }) =>
+            data?.forecast_update?.state === "updating" &&
+            !data.forecast_update.late &&
+            !error &&
+            !offline,
+    );
     const anyForecast = reads.some(
         ({ data }) => data && dayTotal(data).kind !== "none",
     );
-    if (!first || !others.length || (!pending && !anyForecast)) return null;
+    if (!first || !others.length || updating || (!pending && !anyForecast))
+        return null;
     // Taken with the figures: a press just after midnight still saves the day the list shows.
     const date = plantDay(first.timezone, 1);
     return (
