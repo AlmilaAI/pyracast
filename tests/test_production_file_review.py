@@ -110,21 +110,89 @@ def test_workbook_merges_matching_sheets_before_removing_duplicates() -> None:
     book.create_sheet("Other").append(["Date", "kW"])
     buffer = BytesIO()
     book.save(buffer)
-    with pytest.raises(FileRefused, match="incompatible_columns"):
+    with pytest.raises(FileRefused, match="sheets_differ"):
         read_file(buffer.getvalue(), "xlsx")
+
+
+def workbook(*sheets: list[list[object]]) -> bytes:
+    book = Workbook()
+    book.remove(book.worksheets[0])
+    for rows in sheets:
+        sheet = book.create_sheet()
+        for row in rows:
+            sheet.append(row)
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def test_a_title_above_the_headings_of_each_sheet_is_passed_over() -> None:
+    def titled(day: int, *above: list[object]) -> list[list[object]]:
+        hours = [[datetime(2026, 5, day, hour), 500 * hour] for hour in (11, 12)]
+        return [*above, ["Tarih", "kW"], *hours, ["later", 5]]
+
+    note: list[list[object]] = [["Prepared by the portal"]]
+    data = workbook(titled(1, ["Plant report"], []), titled(2, [None, "Plant report"]), note)
+    result = review(data, "xlsx", timestamp_edge="start")
+    assert [row.energy_mwh for row in result.rows] == [5.5, 6, 5.5, 6]
+    assert [(r.record.sheet, r.record.number) for r in result.refused] == [
+        ("Sheet", 6),
+        ("Sheet1", 5),
+    ]
+
+
+@pytest.mark.parametrize(
+    "above",
+    [
+        "Santral raporu\n",
+        "Santral raporu\n\nOcak 2026\n",
+        "Santral raporu, Ocak 2026\n",
+        "Santral raporu;\n",
+        "sep=;\n",
+    ],
+)
+def test_the_separator_of_a_text_file_is_that_of_its_headings(above: str) -> None:
+    rows = "Time;kW\n2026-05-01 11:00;1000,5\n2026-05-01 12:00;2000,5\nlater;5\n"
+    result = review((above + rows).encode(), timestamp_edge="start")
+    assert [row.value for row in result.rows] == ["1000,5", "2000,5"]
+    assert [r.record.number for r in result.refused] == [above.count("\n") + 4]
+
+
+def test_a_title_with_semicolons_leaves_a_comma_file_readable() -> None:
+    data = b"Plant; May\nTime,kW\n2026-05-01 11:00,1000.5\n2026-05-01 12:00,2000.5\n"
+    assert len(review(data, timestamp_edge="start").rows) == 2
+
+
+@pytest.mark.parametrize(
+    ("data", "code"),
+    [
+        (workbook([["Time", "kW"], ["t", 1]], [["Month", "MWh"], ["May", 9]]), "sheets_differ"),
+        (workbook([["Plant", "Roof"], ["Time", "Light", "kW"]]), "column_without_heading"),
+        (workbook([["Plant report"], ["Time", "kW"]]), "empty_file"),
+        (workbook([]), "empty_file"),
+        (workbook([["Plant report"]]), "no_production_column"),
+        # A protected workbook and an old .xls are the same kind of container.
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504), "unreadable_file"),
+    ],
+)
+def test_a_refused_workbook_names_what_the_person_can_mend(data: bytes, code: str) -> None:
+    with pytest.raises(FileRefused, match=code):
+        read_file(data, "xlsx")
 
 
 @pytest.mark.parametrize(
     ("data", "code"),
     [
         (b"Start,End,kW\n", "empty_file"),
-        (b"Time,MW,mw\n2026-05-01 12:00,1,2", "incompatible_columns"),
+        (b"Time,MW,mw\n2026-05-01 12:00,1,2", "repeated_heading"),
         (b"Start,End,kW\n2026-05-01 12:00,2026-05-01 12:20,1", "unsupported_interval"),
         (b"Time,kW\n2026-05-01 12:00,1", "unsupported_interval"),
         (b"Start,End,kW\n2026-05-01 12:00,later,1", "unsupported_interval"),
         (b"Start,End,kW\nnoon,later,1", "no_times"),
         (b"Photo,Size\nroof.jpg,12\ngate.jpg,15", "no_times"),
-        (b"Start,End,kW\n2026-05-01 11:00,2026-05-01 12:00,1,2", "incompatible_columns"),
+        (b"Start,End,kW\n2026-05-01 11:00,2026-05-01 12:00,1,2", "column_without_heading"),
+        (b"Time\tkW\n2026-05-01 12:00\t1", "no_production_column"),
+        (b";kW\n2026-05-01 11:00;1\n2026-05-01 12:00;2", "column_without_heading"),
         (b"Start,End,kW\n" + b"v" * 513, "file_limits"),
     ],
 )
@@ -192,7 +260,7 @@ def test_empty_oversized_and_nonnumeric_inputs_fail_before_planning() -> None:
     for data in (b"", b"x" * (MAX_PRODUCTION_IMPORT_BYTES + 1)):
         with pytest.raises(FileRefused, match="file_limits"):
             read_file(data, "csv")
-    with pytest.raises(FileRefused, match="incompatible_columns"):
+    with pytest.raises(FileRefused, match="no_production_column"):
         review(b"Start,End,label\n2026-05-01 11:00,2026-05-01 12:00,no")
     for invalid in ["1.2,345", "9" * 400]:
         with pytest.raises(RowRefusedError, match="unreadable_value"):

@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, cast
 
 from django.db.models import BooleanField, Case, QuerySet, Value, When
 from django.http import Http404, HttpResponse
@@ -26,6 +26,12 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_import_analysis import warnings_shown
 from pyracast.plants.production_import_jobs import review_action, summaries, upload
+from pyracast.plants.production_import_review import (
+    CustomerProgress,
+    CustomerReview,
+    Progress,
+    Review,
+)
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
 from pyracast.plants.serializers import DisplayUnitsOutput
 
@@ -55,6 +61,22 @@ class ImportConfirmInput(ReviewVersionInput):
     sensors_only = serializers.BooleanField(default=False)
 
 
+_INTERNAL_REVIEW_FIELDS = frozenset(
+    {"capacity_min_mw", "capacity_max_mw", "night_zeroed", "daylight_rest_zeroed"}
+)
+
+
+def _customer_review(review: Review) -> CustomerReview:
+    shown = {k: v for k, v in review.items() if k not in _INTERNAL_REVIEW_FIELDS}
+    if "warnings" in review:
+        shown["warnings"] = warnings_shown(review)
+    return cast(CustomerReview, shown)
+
+
+def _customer_progress(progress: Progress) -> CustomerProgress:
+    return cast(CustomerProgress, {k: v for k, v in progress.items() if k != "fingerprints"})
+
+
 class ProductionImportOutput(serializers.Serializer[dict[str, Any]]):
     id = serializers.IntegerField()
     file_name = serializers.CharField()
@@ -65,28 +87,22 @@ class ProductionImportOutput(serializers.Serializer[dict[str, Any]]):
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     timezone = serializers.CharField()
     review_version = serializers.IntegerField()
-    review = serializers.DictField()
-    progress = serializers.DictField()
+    review = serializers.SerializerMethodField()
+    progress = serializers.SerializerMethodField()
     has_refused_rows = serializers.BooleanField()
     finished_at = serializers.DateTimeField(allow_null=True)
     display_units = DisplayUnitsOutput()
+
+    def get_review(self, job: dict[str, Any]) -> CustomerReview:
+        return _customer_review(job["review"])
+
+    def get_progress(self, job: dict[str, Any]) -> CustomerProgress:
+        return _customer_progress(job["progress"])
 
 
 class ProductionImportsOutput(serializers.Serializer[dict[str, Any]]):
     active = ProductionImportOutput(allow_null=True)
     latest = ProductionImportOutput(allow_null=True)
-
-
-_INTERNAL_REVIEW_FIELDS = frozenset(
-    {"capacity_min_mw", "capacity_max_mw", "night_zeroed", "daylight_rest_zeroed"}
-)
-
-
-def _customer_review(review: dict[str, Any]) -> dict[str, Any]:
-    filtered = {k: v for k, v in review.items() if k not in _INTERNAL_REVIEW_FIELDS}
-    if "warnings" in filtered:
-        filtered["warnings"] = warnings_shown(filtered)
-    return filtered
 
 
 def _data(plant: Plant, job: ProductionImportJob) -> dict[str, Any]:
@@ -100,8 +116,8 @@ def _data(plant: Plant, job: ProductionImportJob) -> dict[str, Any]:
         "measurement_basis": job.measurement_basis,
         "timezone": (job.configuration or plant.region).timezone,
         "review_version": job.review_version,
-        "review": _customer_review(job.review),
-        "progress": {k: v for k, v in job.progress.items() if k != "fingerprints"},
+        "review": job.review,
+        "progress": job.progress,
         "has_refused_rows": getattr(job, "has_refused_rows", False),
         "finished_at": job.finished_at,
         "display_units": plant_display_units(plant).as_dict(),

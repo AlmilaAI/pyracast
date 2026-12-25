@@ -8,12 +8,15 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
+from itertools import chain, islice
 from math import isfinite
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 from zoneinfo import ZoneInfo
 
 from openpyxl import load_workbook
+
+from pyracast.plants.production_import_review import RefusalCode
 
 MAX_PRODUCTION_IMPORT_BYTES = 7 * 1024 * 1024
 MAX_IMPORT_ROWS = 100_000
@@ -84,8 +87,9 @@ _CELL_STYLE = re.compile(rb"<(?:\w+:)?xf[\s/>]")
 
 
 class FileRefusedError(ValueError):
-    def __init__(self, code: str, mixed_days: Sequence[date] = ()) -> None:
+    def __init__(self, code: RefusalCode, mixed_days: Sequence[date] = ()) -> None:
         super().__init__(code)
+        self.code = code
         self.mixed_days = mixed_days
 
 
@@ -107,6 +111,17 @@ class Record:
 
     def text(self, index: int) -> str:
         return str(self.cells[index])
+
+    def may_be_headings(self) -> bool:
+        """A file needs a time and a value, so a line with one filled cell is a title."""
+        return sum(bool(str(cell).strip()) for cell in self.cells) > 1
+
+    def holds_readings(self) -> bool:
+        """A date or a reading has digits and no letters, and so stands in no heading."""
+        return any(
+            any(map(str.isdigit, text)) and not any(map(str.isalpha, text))
+            for text in map(str, self.cells)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,19 +320,25 @@ def _workbook(data: bytes) -> Generator[Iterator[Record]]:
 def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -> Table:
     columns: tuple[str, ...] = ()
     records: list[Record] = []
+    blank = True
     for sheet in sheets:
-        first = next(sheet, None)
-        if first is None:
+        if (first := next(sheet, None)) is None:
             continue
-        header = tuple(str(c).strip() for c in first.cells)
+        blank = False
+        headings = next((row for row in chain([first], sheet) if row.may_be_headings()), None)
+        if headings is None:
+            continue
+        if headings is not first and headings.holds_readings():
+            raise FileRefused("column_without_heading")
+        header = tuple(str(c).strip() for c in headings.cells)
         named = [i for i, name in enumerate(header) if name]
         unnamed = [i for i, name in enumerate(header) if not name]
         names = tuple(header[i] for i in named)
         normalized = tuple(c.casefold() for c in names)
-        if len(set(normalized)) != len(names) or (
-            columns and normalized != tuple(c.casefold() for c in columns)
-        ):
-            raise FileRefused("incompatible_columns")
+        if columns and normalized != tuple(c.casefold() for c in columns):
+            raise FileRefused("sheets_differ")
+        if len(set(normalized)) != len(names):
+            raise FileRefused("repeated_heading")
         columns = columns or names
         for row in sheet:
             if len(records) >= MAX_IMPORT_ROWS:
@@ -325,13 +346,13 @@ def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -
             if len(row.cells) > len(header) or any(
                 str(row.cells[i]).strip() for i in unnamed if i < len(row.cells)
             ):
-                raise FileRefused("incompatible_columns")
+                raise FileRefused("column_without_heading")
             cells = row.cells + ("",) * (len(header) - len(row.cells))
             if unnamed:
                 cells = tuple(cells[i] for i in named)
             records.append(Record(row.sheet, row.number, cells))
     if not records:
-        raise FileRefused("empty_file")
+        raise FileRefused("empty_file" if columns or blank else "no_production_column")
     return Table(columns, records, download_decimal_comma)
 
 
@@ -343,14 +364,21 @@ def _csv_text(data: bytes) -> str:
         return data.decode("cp1254")
 
 
+def _separator(text: str) -> str:
+    """The separator of the headings; a title above them may have commas of its own."""
+    lines = (line for line in StringIO(text, newline=None) if ";" in line or "," in line)
+    first, second = (*islice(lines, 2), "", "")[:2]
+    headings = second if (";" in second) != ("," in second) else first
+    return ";" if headings.count(";") > headings.count(",") else ","
+
+
 def read_file(data: bytes, file_format: str) -> Table:
     if not 0 < len(data) <= MAX_PRODUCTION_IMPORT_BYTES:
         raise FileRefused("file_limits")
     try:
         if file_format == "csv":
             text = _csv_text(data)
-            first = text.lstrip().partition("\n")[0]
-            delimiter = ";" if first.count(";") > first.count(",") else ","
+            delimiter = _separator(text)
             return _combine([_checked_rows(_csv_rows(text, delimiter), "CSV")], delimiter == ";")
         with closing(_workbook(data)) as sheets:
             return _combine(sheets, download_decimal_comma=True)
