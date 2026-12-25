@@ -16,7 +16,7 @@ from pyracast.method_forecasts.weather_history_operations import HISTORY_MAX_MON
 from pyracast.notifications.models import MAX_RECIPIENT_LIMIT
 from pyracast.plants.approval import ReviewSnapshot
 from pyracast.plants.models import GridLevel, RegimeEvidenceKind
-from pyracast.regions.models import RegionStatus
+from pyracast.regions.models import NAME_MAX_LENGTH, RegionStatus
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -277,6 +277,28 @@ class DeliveryEndForm(forms.Form):
         label=gettext_lazy("Who asked for it, and when? Only you see it."),
     )
     inbox_checked = forms.BooleanField(label=gettext_lazy("I looked in the inbox today"))
+
+
+class PlantResetForm(forms.Form):
+    seen_reset = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+    plant_name = forms.CharField(
+        max_length=NAME_MAX_LENGTH,
+        label=gettext_lazy("Type the plant's name to confirm"),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+
+    def __init__(self, *args: Any, name: str, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.name = name
+
+    def clean_plant_name(self) -> str:
+        typed: str = self.cleaned_data["plant_name"]
+        if typed != self.name:
+            raise ValidationError(
+                gettext_lazy("Type the name exactly like this: %(name)s"),
+                params={"name": self.name},
+            )
+        return typed
 
 
 class UnlicensedGridLevelForm(forms.Form):

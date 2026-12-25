@@ -45,7 +45,9 @@ from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
 FIRST = ANNUAL_FLOOR - 2 * DAY
-INTERNAL_NOTICE = "Internal workspace: approving does not open shared weather collection (0 calls)."
+INTERNAL_NOTICE = (
+    "We hold no weather data for this location. Use the location of a registered plant."
+)
 
 
 def _designate(weather: WeatherScenario, plant: Plant, *, internal: bool) -> None:

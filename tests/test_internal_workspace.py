@@ -200,7 +200,7 @@ def test_internal_workspace_never_opens_reopens_or_quotes_shared_weather_during_
     assert not WeatherFeed.objects.exists()
     quote = approval_estimate(declarations(plant.region_id), AS_OF)
     assert quote
-    assert "0 calls" in quote.notice
+    assert "We hold no weather data for this location." in quote.notice
     assert weather_history_progress(plant, AS_OF).state == "not_needed"
     feed = weather_feed(plant, status="stopped")
     weather.reconcile()
