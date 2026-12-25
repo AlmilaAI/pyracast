@@ -5714,6 +5714,9 @@ msgstr "Bu kod EPİAŞ'ta kayıtlı haliyle aynı"
 msgid "This code looks mistyped. Check each character."
 msgstr "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin."
 
+msgid "This comparison was sent or planned before."
+msgstr "Bu karşılaştırma daha önce gönderildi ya da planlandı."
+
 msgid "This could not be done right now. Try again in a moment."
 msgstr "Şu anda yapılamadı. Biraz sonra tekrar deneyin."
 

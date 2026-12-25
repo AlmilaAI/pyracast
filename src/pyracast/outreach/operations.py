@@ -21,6 +21,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.outreach import departure, mailbox, offers
+from pyracast.outreach.comparisons import committed_mails
 from pyracast.outreach.composition import Composed
 from pyracast.outreach.models import (
     COMMITTED,
@@ -273,7 +274,6 @@ def drafts(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
     return _batch(submission).filter(status=OutreachStatus.DRAFT)
 
 
-type _Content = Mapping[str, str | Comparison | None]
 def still_waiting(submissions: Collection[str]) -> set[str]:
     waiting = OutreachMail.objects.filter(
         submission__in=submissions, copy_of=None, status=OutreachStatus.DRAFT
@@ -281,6 +281,7 @@ def still_waiting(submissions: Collection[str]) -> set[str]:
     return {str(submission) for submission in waiting.values_list("submission", flat=True)}
 
 
+type _Content = Mapping[str, str | Comparison | None]
 
 
 def _rewrite(submission: uuid.UUID, contents: Mapping[int, _Content]) -> uuid.UUID:
@@ -519,17 +520,12 @@ def _reads_as(mail: OutreachMail, composed: Composed) -> bool:
 
 def _refuse_repeated_figures(waiting: Sequence[OutreachMail]) -> None:
     for mail in waiting:
-        if mail.comparison is None:
+        if (comparison := mail.comparison) is None:
             continue
         table = Q(kind=OutreachKind.TABLE)
-        if OutreachMail.objects.filter(
-            table if mail.kind == OutreachKind.TABLE else ~table,
-            address=mail.address,
-            copy_of=None,
-            status__in=COMMITTED,
-            comparison__plant=mail.comparison.plant,
-            comparison__first_month=mail.comparison.first_month,
-            comparison__last_month=mail.comparison.last_month,
+        sent = committed_mails(comparison.plant, comparison.first_month, comparison.last_month)
+        if sent.filter(
+            table if mail.kind == OutreachKind.TABLE else ~table, address=mail.address
         ).exists():
             raise DomainError(
                 ErrorCode.INVALID_REQUEST,

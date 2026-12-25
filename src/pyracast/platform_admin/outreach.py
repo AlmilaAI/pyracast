@@ -78,6 +78,7 @@ from pyracast.platform_admin.outreach_forms import (
     TextForm,
 )
 from pyracast.platform_admin.outreach_offer_forms import ReminderSendForm
+from pyracast.platform_admin.outreach_shown import people_shown, seal_people
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
@@ -363,8 +364,8 @@ def _with_contact(request: HttpRequest, firm: Firm, contact: Contact) -> str:
 def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     asked = _asked_firms(request)
     search = request.GET.get("q", "").strip()[:200]
-    form = ContactForm(form_data(request), firms=[firm.name for firm in asked])
     matches = find_firms(search) if search else []
+    form = ContactForm(form_data(request), firms=[firm.name for firm in asked])
 
     def add() -> HttpResponse:
         if not asked:
@@ -520,18 +521,19 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
 
     def write() -> HttpResponse:
         data = form.cleaned_data
+        going, left_then = people_shown(request.POST.get("people", ""), _asked_firms(request))
         plant = data.get("plant")
         written = operations.write_drafts(
             _platform(request),
             data["submission"],
-            addressees,
+            going,
             data["subject"],
             data["message"],
             comparison=last_month_of(plant, timezone.now(), to_a_user=uses_us(firm))
             if plant
             else None,
         )
-        leave_out(request, written, left)
+        leave_out(request, written, left_then)
         return redirect("admin:workspace_email_look", submission=written)
 
     return submitted(request, form, write) or form_page(
@@ -542,6 +544,7 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         {
             "form": form,
             "written_to": _written_to(addressees),
+            "people": seal_people(addressees, left),
             "left": left,
             "back": _first_step(request),
             "kinds": kind_choices(request, everyone, OutreachKind.OWN_TEXT),

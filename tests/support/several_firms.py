@@ -1,6 +1,7 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Self
 
 import pytest
@@ -9,7 +10,7 @@ from django.db.models import QuerySet
 
 from pyracast.outreach import several_firms
 from pyracast.outreach.comparisons import Compared
-from pyracast.outreach.figures import Figures, compare
+from pyracast.outreach.figures import Figures, Hour, PowerOut, compare
 from pyracast.outreach.people import Firm
 from pyracast.plants.models import Plant
 from pyracast.platform_admin import outreach
@@ -23,6 +24,19 @@ FIRSTS = (date(2026, 9, 1), date(2026, 10, 1), date(2026, 11, 1))
 def figures(ours: str = "3") -> Figures:
     """Beside a plan that misses every hour by 4 MWh; with "3" we lead, with "4" nobody does."""
     return compare([month(first, ours) for first in FIRSTS])
+
+
+def stopped_figures(hours: int) -> Figures:
+    """We lead, but the whole plant stood in the first `hours` of the last month."""
+    first = datetime(2026, 11, 1, 5, tzinfo=UTC)
+    stopped = {first + timedelta(hours=index) for index in range(hours)}
+
+    def stop(hour: Hour) -> Hour:
+        return (
+            replace(hour, power_out=PowerOut(share=Decimal(1))) if hour.start in stopped else hour
+        )
+
+    return compare([month(first, change=stop) for first in FIRSTS])
 
 
 @dataclass

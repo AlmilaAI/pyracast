@@ -14,12 +14,14 @@ from pyracast.errors import DomainError
 from pyracast.outreach import departure
 from pyracast.outreach.comparisons import (
     Compared,
+    committed_mails,
     comparable_plants,
     compare_plant,
     reason_text,
     uses_us,
 )
 from pyracast.outreach.figures import Period
+from pyracast.outreach.models import OutreachKind
 from pyracast.outreach.people import Firm, NotWritten, Person, not_written, written_already
 from pyracast.outreach.statement import span_name
 from pyracast.plants.capacity import in_force, plant_capacity
@@ -62,11 +64,12 @@ class FirmFigures:
     def without_a_mail(self) -> tuple[NotWritten, ...]:
         if not self.obstacle:
             return self.left
-        reason = self.obstacle
-        if self.plant and self.period:
-            span = span_name(self.period.first, self.period.last)
-            reason = f"{self.plant.name}, {span}: {reason}"
-        return (not_written(self.people, reason),)
+        return (not_written(self.people, self.about(self.obstacle)),)
+
+    def about(self, reason: str) -> str:
+        if self.plant is None or self.period is None:
+            return reason
+        return f"{self.plant.name}, {span_name(*self.period.span)}: {reason}"
 
     @property
     def plant(self) -> Plant | None:
@@ -93,7 +96,7 @@ def figures_of_each(
     written: dict[str, Firm] = {}
     for firm, people in chosen.items():
         figures = _of_firm(firm, tuple(people), span, plants.get(firm, ""), now, in_time)
-        figures = _without_the_written(figures, written)
+        figures = _without_the_written(_without_earlier_readers(figures), written)
         if figures.sendable:
             written |= {person.address: firm for person in figures.people}
         each.append(figures)
@@ -135,14 +138,28 @@ def _judged(figures: FirmFigures) -> FirmFigures:
     assert period is not None  # noqa: S101 -- follows from the figures.
     if not period.may_be_sent(to_a_user=figures.to_a_user):
         return replace(figures, obstacle=reason_text(period))
-    if compared.public:
+    people, left = compared.readers(figures.people)
+    return replace(figures, people=tuple(people), left=tuple(left))
+
+
+def _without_earlier_readers(figures: FirmFigures) -> FirmFigures:
+    """The plant stays the same: nobody gets a smaller one only because he read the largest."""
+    if not figures.sendable or figures.period is None:
         return figures
-    team = tuple(person for person in figures.people if person.member_id is not None)
-    outside = [person for person in figures.people if person.member_id is None]
-    if not outside:
+    earlier = set(
+        committed_mails(figures.plant, *figures.period.span)
+        .exclude(kind=OutreachKind.TABLE)
+        .values_list("address", flat=True)
+    )
+    again = [person for person in figures.people if person.address in earlier]
+    if not again:
         return figures
-    reason = _("This plant's production is not public. Only people of the team may get it.")
-    return replace(figures, people=team, left=(not_written(outside, reason),))
+    reason = figures.about(_("This comparison was sent or planned before."))
+    return replace(
+        figures,
+        people=tuple(person for person in figures.people if person.address not in earlier),
+        left=(*figures.left, not_written(again, reason)),
+    )
 
 
 def _without_the_written(figures: FirmFigures, written: Mapping[str, Firm]) -> FirmFigures:
@@ -177,7 +194,7 @@ def seen_of(going: Sequence[FirmFigures]) -> str:
             [(person.key, person.name, person.address) for person in figures.people],
             figures.span.value,
             figures.to_a_user,
-            figures.compared.seen if figures.compared else "",
+            figures.compared.seen([figures.period]) if figures.compared and figures.period else "",
         )
         for figures in going
     ]

@@ -1,3 +1,5 @@
+from dataclasses import replace
+from datetime import datetime
 from html import unescape
 from typing import Any
 from urllib.parse import urlencode
@@ -13,6 +15,7 @@ from django.utils import timezone
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach import evidence, queue
+from pyracast.outreach.comparisons import Compared, compare_plant
 from pyracast.outreach.models import (
     Comparison,
     Contact,
@@ -33,7 +36,16 @@ from tests.support.compared_month import (
     team_member,
 )
 from tests.support.domain import NOW
-from tests.support.outreach import CONNECTED, Mailbox, add_contact, draft, firm_with_team, sender
+from tests.support.outreach import (
+    CONNECTED,
+    Mailbox,
+    add_contact,
+    draft,
+    firm_with_team,
+    join,
+    own_text,
+    sender,
+)
 from tests.support.passkeys import PasskeyDevice
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -72,6 +84,7 @@ def answers(shown: Any, **data: object) -> dict[str, object]:
     return {
         "submission": str(uuid4()),
         "seen": shown.context["seen"],
+        "people": shown.context["people"],
         "period": "0",
         "closing": "table",
     } | data
@@ -197,6 +210,50 @@ def test_who_refuses_is_named_beside_a_comparison_and_its_mail(series_reads: Ser
     assert refused in text(look)
 
 
+def test_an_outsider_of_a_private_plant_stops_nobody_of_the_team(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def private(plant: Plant, now: datetime) -> Compared:
+        return replace(compare_plant(plant, now), public=False)
+
+    monkeypatch.setattr("pyracast.platform_admin.outreach_comparison.compare_plant", private)
+    plant = recalculated_plant(series_reads)
+    client, member, whom = opened(plant)
+    add_contact(User.objects.get(email="deniz@operator.example"), plant.firm, "ali@gol.example")
+    contact = f"contact-{Contact.objects.get().pk}"
+    address = f"{page('email_comparison', **whom)}&to={contact}"
+    shown = client.get(address)
+    assert shown.context["written_to"].startswith("Ayşe Gök · ")
+    look = client.post(address, answers(shown), follow=True)
+    for body in (text(shown), text(look)):
+        _before, left = body.split("These get no email")
+        assert "Mehmet Demir" in left
+        assert "This plant's production is not public." in left
+    assert OutreachMail.objects.get().address == member.email
+
+    # Alone he is offered no figure, only the text without any.
+    alone = client.get(page("email_comparison", **whom | {"to": contact}))
+    assert "Write an introduction without figures" in text(alone)
+    assert "Continue: look at the email" not in text(alone)
+    assert "No period of this plant" not in text(alone)
+
+
+def test_a_comparison_goes_to_the_team_the_page_showed(series_reads: SeriesReads) -> None:
+    plant = recalculated_plant(series_reads)
+    client, member, whom = opened(plant)
+    address = page("email_comparison", **whom | {"to": "team"})
+    shown = client.get(address)
+    join(plant.firm, "zeynep")
+    client.post(address, answers(shown))
+    assert OutreachMail.objects.get().address == member.email
+    OutreachMail.objects.all().delete()
+    Membership.objects.filter(user=member).delete()
+    again = client.post(address, answers(shown))
+    assert "no longer belongs to the company's people" in text(again, 400)
+    client.post(address, answers(again))
+    assert OutreachMail.objects.get().address == "zeynep@firma.example"
+
+
 def test_a_missing_period_is_named_in_the_operators_language(series_reads: SeriesReads) -> None:
     client, _member, whom = opened(recalculated_plant(series_reads))
     address = page("email_comparison", **whom)
@@ -282,8 +339,8 @@ def test_a_refused_month_leaves_the_text_and_takes_the_choice_back(
     plant = recalculated_plant(series_reads, without_output=DAYS[:7])
     client, _member, whom = opened(plant)
     monkeypatch.setattr("pyracast.platform_admin.outreach.uses_us", lambda _firm: False)
-    own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
     address = page("email_text", **whom)
+    own = own_text(client, address, subject="Deneme", message="Merhaba, deneme.")
     refused = client.post(address, own | {"plant": plant.read.plant.pk}, headers=TURKISH)
     body = text(refused, 400)
     form = refused.context["form"]
@@ -291,17 +348,20 @@ def test_a_refused_month_leaves_the_text_and_takes_the_choice_back(
     assert '<option value="" selected>Karşılaştırma yok</option>' in body  # noqa: RUF001 -- Turkish copy.
     assert not OutreachMail.objects.exists()
 
-    kept = {name: form[name].value() for name in (*own, "plant")}
-    assert kept == own | {"plant": ""}
-    client.post(address, kept)
+    kept = {name: form[name].value() for name in ("submission", "subject", "message", "plant")}
+    assert kept == {name: own[name] for name in ("submission", "subject", "message")} | {
+        "plant": ""
+    }
+    client.post(address, kept | {"people": refused.context["people"]})
     assert OutreachMail.objects.get().comparison is None
 
 
 def test_an_own_text_can_carry_last_month(series_reads: SeriesReads) -> None:
     plant = recalculated_plant(series_reads)
     client, _member, whom = opened(plant)
-    own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
-    client.post(page("email_text", **whom), own | {"plant": plant.read.plant.pk})
+    address = page("email_text", **whom)
+    own = own_text(client, address, subject="Deneme", message="Merhaba, deneme.")
+    client.post(address, own | {"plant": plant.read.plant.pk})
     mail = OutreachMail.objects.get()
     assert mail.kind == OutreachKind.OWN_TEXT
     assert "hatamız %25 daha az" in text(  # noqa: RUF001 -- Turkish copy.
@@ -314,8 +374,9 @@ def test_a_plant_of_another_company_is_not_found(series_reads: SeriesReads) -> N
     other, user = firm_with_team("Başka Enerji")
     whom = {"firm": other.tenant_id, "to": f"member-{user.pk}", "plant": series_reads.plant.pk}
     text(client.get(page("email_comparison", **whom)), 404)
-    own = {"submission": str(uuid4()), "subject": "Deneme", "message": "Merhaba, deneme."}
-    client.post(page("email_text", **whom), own | {"plant": series_reads.plant.pk})
+    address = page("email_text", **whom)
+    own = own_text(client, address, subject="Deneme", message="Merhaba, deneme.")
+    client.post(address, own | {"plant": series_reads.plant.pk})
     assert OutreachMail.objects.get().comparison is None
 
 

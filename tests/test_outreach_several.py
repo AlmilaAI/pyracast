@@ -38,13 +38,15 @@ from tests.support.outreach import (
     add_contact,
     draft,
     firm_with_team,
+    join,
+    own_text,
     plan,
     platform_operator,
     seen,
     sender,
 )
 from tests.support.passkeys import PasskeyDevice
-from tests.support.several_firms import ComparedFirms, figures
+from tests.support.several_firms import ComparedFirms, figures, stopped_figures
 from tests.support.step_up import with_proof
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -128,8 +130,8 @@ def press(console: Client, submission: str, when: str = "soon") -> Any:
 
 
 def write_text(console: Client, chosen_firms: Sequence[Firm], message: str = OWN_TEXT) -> Any:
-    data = {"submission": str(uuid4()), "subject": "Yeni hizmet", "message": message}
     page = url("email_text") + whole_teams(chosen_firms)
+    data = own_text(console, page, language="tr", subject="Yeni hizmet", message=message)
     return console.post(page, data, headers=TURKISH)
 
 
@@ -139,7 +141,6 @@ def test_a_second_company_joins_the_same_page(console: Client) -> None:
     query = {"firm": str(first.tenant_id), "to": f"member-{member.pk}"}
     page = text(console.get(url("email_people"), query | {"q": "bozk"}, headers=TURKISH))
     assert "Başka firma ekle" in page
-    added = f"?{urlencode(query)}&firm={second.tenant_id}"
     # A button of the form, which brings the boxes as they are ticked now.
     assert f'name="firm" value="{second.tenant_id}">Bozkır Örnek</button>' in page  # noqa: RUF001 -- Turkish copy.
     unticked = f"?firm={first.tenant_id}&q=bozk&firm={second.tenant_id}&name="
@@ -151,6 +152,7 @@ def test_a_second_company_joins_the_same_page(console: Client) -> None:
     assert "No company matches" not in text(pressed)
     nothing = console.get(url("email_people"), query | {"q": "yok"})
     assert "No company matches" in text(nothing)
+    added = f"?{urlencode(query)}&firm={second.tenant_id}"
     both = console.get(url("email_people") + added)
     assert [group.firm for group in both.context["groups"]] == [first, second]
     assert f'value="member-{member.pk}" checked' in text(both)
@@ -234,9 +236,9 @@ def test_each_company_gets_the_figures_of_its_own_plant(
     refused = press(console, submission)
     assert "Look at every email first: 2 left." in text(refused, 400)
     open_all(console, submission)
+    assert "Bakıldı" in text(console.get(url("email_look", submission), headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
     planned = text(press(console, submission))
     assert "Stop all" in planned
-    assert "Bakıldı" in text(console.get(url("email_look", submission), headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
     gone = console.get(url("email_draft", submission, OutreachMail.objects.earliest("pk").pk))
     assert gone["Location"] == url("emails")
     for mail in OutreachMail.objects.order_by("pk"):
@@ -525,7 +527,7 @@ def test_the_press_refuses_what_the_page_did_not_show(
 def test_a_new_batch_of_the_same_choice_replaces_the_waiting_one(
     console: Client, three: list[Firm]
 ) -> None:
-    own_text = write_text(console, three)["Location"].split("/")[-2]
+    written = write_text(console, three)["Location"].split("/")[-2]
     other = compared(console, three[:2])
     compared(console, three)
     page = f"{url('email_comparison')}{whole_teams(three)}"
@@ -534,9 +536,99 @@ def test_a_new_batch_of_the_same_choice_replaces_the_waiting_one(
         shown = console.get(f"{page}&span=quarter")
         batches.append(answers(shown)["submission"])
         console.post(f"{page}&span=quarter", answers(shown))
+
     # Of the last choice only the last batch waits; other choices and own texts stay.
-    waiting = OutreachMail.objects.values_list("submission", flat=True).distinct()
-    assert {str(submission) for submission in waiting} == {own_text, other, batches[1]}
+    def waiting() -> set[str]:
+        return {str(mail.submission) for mail in OutreachMail.objects.all()}
+
+    assert waiting() == {written, other, batches[1]}
+    # The first choice again, after another one.
+    again = compared(console, three[:2])
+    assert waiting() == {written, again, batches[1]}
+
+
+@override_settings(**CONNECTED)
+def test_who_got_a_comparison_before_is_left_out_with_the_reason(
+    console: Client, firms: ComparedFirms, three: list[Firm]
+) -> None:
+    both, _member = firms.add("Kıyı Enerji", {"Büyük GES": "3", "Küçük GES": "3"})  # noqa: RUF001 -- Turkish copy.
+    page = url("email_comparison") + whole_teams([three[0], both, three[1]])
+    early = console.get(page)
+    submission = compared(console, [three[0], both])
+    open_all(console, submission)
+    press(console, submission)
+
+    shown = console.get(page)
+    # Also a company with a second plant: nobody gets that one only because he read the first.
+    assert [row["firm"] for row in shown.context["sendable"]] == [three[1]]
+    before = "This comparison was sent or planned before."
+    assert [(row.firm, row.reason) for row in shown.context["left"]] == [
+        ("Örnek Enerji", f"Örnek Enerji GES, November 2026: {before}"),
+        ("Kıyı Enerji", f"Büyük GES, November 2026: {before}"),  # noqa: RUF001 -- Turkish copy.
+    ]
+    assert "daha önce gönderildi ya da planlandı" in text(  # noqa: RUF001 -- Turkish copy.
+        refused_press(console, page, answers(early))
+    )
+    # Another period is another comparison.
+    assert len(console.get(f"{page}&span=quarter").context["sendable"]) == 3
+    look = console.post(page, answers(shown), follow=True)
+    assert before in text(look)
+    assert OutreachMail.objects.filter(status="draft").count() == 1
+
+
+def test_a_mail_that_would_read_otherwise_is_looked_at_again(
+    console: Client, firms: ComparedFirms, three: list[Firm]
+) -> None:
+    plant = Plant.objects.earliest("pk")
+    page = url("email_comparison") + whole_teams(three)
+    firms.by_plant[plant.pk] = stopped_figures(8)
+    shown = console.get(page)
+    # Neither the errors nor the counted hours differ, only the sentence.
+    firms.by_plant[plant.pk] = stopped_figures(9)
+    assert "email changed" in text(console.get(console.post(page, answers(shown))["Location"]))
+    shown = console.get(page)
+    Plant.objects.filter(pk=plant.pk).update(name="Yeni Ad GES")
+    assert "email changed" in text(console.get(console.post(page, answers(shown))["Location"]))
+    assert not OutreachMail.objects.exists()
+
+
+def test_an_own_text_goes_to_the_team_the_page_showed(console: Client) -> None:
+    firm, member = firm_with_team("Örnek Enerji")
+    page = url("email_text") + whole_teams([firm])
+    form = own_text(console, page, subject="Yeni hizmet", message=OWN_TEXT)
+    joined = join(firm, "zeynep")
+    console.post(page, form)
+    assert OutreachMail.objects.get().address == member.email
+    OutreachMail.objects.all().delete()
+
+    Membership.objects.filter(user=member).delete()
+    again = console.post(page, form, headers=TURKISH)
+    gone = "Bu adres artık firmanın kişileri arasında değil."  # noqa: RUF001 -- Turkish copy.
+    assert f"Artık gitmeyecek: Örnek Enerji, Ayşe Gök. {gone}" in text(again, 400)  # noqa: RUF001 -- Turkish copy.
+    # The page shown again keeps the text and names who gets it now.
+    assert again.context["form"]["message"].value() == OWN_TEXT
+    assert again.context["written_to"] == "Zeynep · Örnek Enerji"
+
+    now = form | {"people": again.context["people"]}
+    User.objects.filter(pk=joined.pk).update(first_name="Zeynep Nur")
+    changed = console.post(page, now)
+    assert "The email changed after you opened this page." in text(changed, 400)
+    assert "email changed" in text(console.post(page, form | {"people": "forged"}), 400)
+    assert not OutreachMail.objects.exists()
+    console.post(page, form | {"people": changed.context["people"]})
+    assert OutreachMail.objects.get().recipient_name == "Zeynep Nur"
+
+
+def test_each_waiting_batch_keeps_who_was_left_out(console: Client) -> None:
+    firm, member = firm_with_team("Örnek Enerji")
+    record_mail_refusal(
+        OutreachMail.objects.get(submission=draft(operator(), firm)), RefusalSource.LINK, NOON
+    )
+    others = [firm_with_team(name)[0] for name in ("Bozkır Örnek", "Yayla Örnek")]  # noqa: RUF001 -- Turkish copy.
+    batches = [write_text(console, [firm, other])["Location"] for other in others]
+    for batch in batches:
+        (left,) = console.get(batch).context["left"]
+        assert left.people == member.get_full_name()
 
 
 def test_a_person_of_two_companies_gets_one_mail(console: Client, firms: ComparedFirms) -> None:

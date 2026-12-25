@@ -17,11 +17,10 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_GET
 
-from pyracast.errors import ConflictError, ErrorCode
 from pyracast.outreach import operations
 from pyracast.outreach.models import OutreachKind, OutreachMail
 from pyracast.outreach.operations import Letter
-from pyracast.outreach.people import Firm, NotWritten, Person, greeting, picked, refusing
+from pyracast.outreach.people import Firm, NotWritten, Person, greeting
 from pyracast.outreach.several_firms import (
     PRESS_READING_TIME,
     FirmFigures,
@@ -55,6 +54,7 @@ from pyracast.platform_admin.outreach_comparison_forms import (
     ComparisonsForm,
     comparison_text,
 )
+from pyracast.platform_admin.outreach_shown import changed, no_longer_going, still_reachable
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -151,17 +151,6 @@ class _Shown:
         )
 
 
-def _still_reachable(firm: Firm, going: _GoingFirm) -> tuple[list[Person], list[NotWritten]]:
-    present = picked(firm, going.people)
-    keys = {person.key for person in present}
-    gone = [
-        NotWritten(firm.name, label, _("This address no longer belongs to the company's people."))
-        for key, label in going.people.items()
-        if key not in keys
-    ]
-    return [person for person in present if not person.refused], [*refusing(present), *gone]
-
-
 def _read_again(request: HttpRequest, shown: _Shown) -> list[FirmFigures]:
     """Only what the page showed as going; refused when any of it would go otherwise now."""
     firms = {firm.tenant_id: firm for firm in _asked_firms(request)}
@@ -170,7 +159,7 @@ def _read_again(request: HttpRequest, shown: _Shown) -> list[FirmFigures]:
     lost: list[NotWritten] = []
     for going in shown.going:
         if firm := firms.get(going.tenant_id):
-            chosen[firm], missing = _still_reachable(firm, going)
+            chosen[firm], missing = still_reachable(firm, going.people)
             plants[firm] = str(going.plant_id)
             lost += missing
     each: list[FirmFigures] = []
@@ -178,27 +167,17 @@ def _read_again(request: HttpRequest, shown: _Shown) -> list[FirmFigures]:
         each = figures_of_each(chosen, shown.span, plants, PRESS_READING_TIME)
         lost = [row for figures in each for row in figures.without_a_mail]
     if lost:
-        raise ValidationError([_no_longer_going(row) for row in lost])
+        raise no_longer_going(lost)
     if not each or seen_of(each) != shown.seen:
-        raise _changed()
+        raise changed()
     return each
-
-
-def _no_longer_going(row: NotWritten) -> str:
-    text = _("No longer going: %(company)s, %(people)s. %(reason)s")
-    return text % {"company": row.firm, "people": row.people, "reason": row.reason}
-
-
-def _changed() -> ConflictError:
-    text = _("The email changed after you opened this page. Look at it again.")
-    return ConflictError(ErrorCode.CONFLICT, text)
 
 
 def _write_comparisons(request: HttpRequest) -> uuid.UUID:
     try:
         shown = _Shown.opened(request.POST.get("seen", ""))
     except signing.BadSignature as refusal:
-        raise _changed() from refusal
+        raise changed() from refusal
     each = _read_again(request, shown)
     form = ComparisonsForm(request.POST, to_users={figures.to_a_user for figures in each})
     if not form.is_valid():
