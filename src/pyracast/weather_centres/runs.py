@@ -41,6 +41,12 @@ def last_look(day: date) -> datetime:
     return datetime.combine(day - DAY, LAST_LOOK_UTC, UTC)
 
 
+def last_day_looked_for(now: datetime) -> date:
+    """The newest day whose last look is over."""
+    tomorrow = now.astimezone(UTC).date() + DAY
+    return tomorrow if last_look(tomorrow) <= now else tomorrow - DAY
+
+
 @dataclass(frozen=True, order=True)
 class Run:
     """One model run, read for the forecast of one UTC day."""

@@ -198,6 +198,28 @@ def test_numbers_of_the_evening_under_the_name_of_dawn_are_asked_again(
     assert CentreRun.objects.get(starts_at=DAWN_RUN.starts_at).gap == ""
 
 
+@pytest.mark.parametrize("change", ["a point more", "a point less"])
+def test_numbers_of_the_evening_are_known_by_the_points_that_both_runs_hold(
+    service: WeatherNextService, change: str
+) -> None:
+    if change == "a point less":
+        open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    service.notes = [note_of(EVENING_RUN)]
+    deliver(EVENING_RUN)
+    if change == "a point more":
+        open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    else:
+        service.light = {"41.27": (None,) * 24}
+    service.notes = [note_of(DAWN_RUN)]
+
+    deliver(DAWN_RUN)
+    assert [row.starts_at for row in CentreRun.objects.all()] == [EVENING_RUN.starts_at]
+
+    service.light["39.05"] = OTHER_LIGHT
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(starts_at=DAWN_RUN.starts_at).gap == ""
+
+
 def test_after_the_last_look_a_run_is_a_gap_and_nothing_is_asked(
     service: WeatherNextService, at: Callable[[datetime], None]
 ) -> None:

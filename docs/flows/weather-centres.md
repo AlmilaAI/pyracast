@@ -4,8 +4,8 @@ Five sources are read and kept, four of them from free public files. The forecas
 00 UTC, read at the weather points of the plants. The forecast of tomorrow
 ([version `open-blend-v6`](../FORECAST_METHOD.md)) also uses ten members of the ECMWF ensemble and the Met
 Office global model over one box around every plant, and the cloud layers of the ECMWF 9 km model at the
-weather points. The fifth, the mean of Google's WeatherNext 3 at the weather points, is only collected: no
-forecast reads it yet.
+weather points. The fifth, the mean of Google's WeatherNext 3 at the weather points, is read by
+`open-blend-v7` alone, which no morning issues yet.
 
 - The ICON run is there about three hours after its start, often before the hosted service has it. Its light,
   temperature and wind equal the hosted answer to the last digit, in the hours with sun. A forecast
@@ -29,15 +29,19 @@ forecast reads it yet.
   (`src/pyracast/method_forecasts/centre_weather.py`). Its issue records the runs' ids, one digest over them, and
   the start, road and digest of tomorrow's; a replay or an update reads those again. The replay of an issue
   without them reads what had come to the sources when it was made. A reading that takes too long leaves
-  tomorrow to the version before.
+  tomorrow to the version before. A damaged row fails only the versions that read its source, and one version's
+  replay on another's issue reads the sources that this one lacks as they stood then.
 - WeatherNext comes over the paid weather service (`src/pyracast/openmeteo/ensemble_mean.py`), which holds only its
   newest run and does not name it beside the values. The service's note must name the wanted run before and
-  after the answer, and the numbers must differ from the other run of that day; the run is thus inferred, not
-  proven. A run that was replaced, or not read by the last look, is a gap at once.
+  after the answer, and the numbers must differ from the other run of that day at the points both hold; the run
+  is thus inferred, not proven. A run that was replaced, or not read by the last look, is a gap at once.
 - Its requests are metered as morning work. A refusal, limit or price of its address stays on the receipt and
-  never closes the paid road or raises an alarm; while the account itself is refused or paused it is not asked.
-- To stop a source, stop asking for it. Its number, migration and rows stay: code that does not know the source
+  never closes the paid road; while the account itself is refused or paused it is not asked.
+- To stop a source, stop asking for it and take it out of the light sources in
+  `src/pyracast/weather_centres/reads.py`. Its number, migration and rows stay: code that does not know the source
   of a stored row collects nothing. So never take the German ICON run back by reverting its code: take
   `Road.DWD` out of `ROADS` (`src/pyracast/openmeteo/access.py`).
-- Failures leave a warning in the log and no alarm. Console Settings, under Weather history, names the last
-  run of each source, its arrival, and the days held and missing.
+- A failure leaves a warning in the log. The ensemble, the Met Office or WeatherNext, once it brought a run,
+  raises `weather_centre_silent` when none is kept for the last three days; for the ICON run the other roads
+  stand in. Console Settings, under Weather history, names the last run of each source, its arrival, and the
+  days held and missing.

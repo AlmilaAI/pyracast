@@ -1,7 +1,7 @@
 """The light of the weather centres' runs at a plant, by the hour."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 import numpy as np
@@ -15,7 +15,9 @@ FIRST_HOUR = 3  # UTC, of both sources
 BLOCK_HOURS = 3
 _BLOCKS = DAY_HOURS // BLOCK_HOURS
 MOST_CLEAR_SHARE = 1.35
+# Under less light than this a clear-sky share says nothing; each source as it was learnt.
 _LEAST_LIGHT_WM2 = 10.0
+_LEAST_LIGHT_OF_WEATHERNEXT_WM2 = 20.0
 _SOLAR_CONSTANT_WM2 = 1361.0
 _LEAST_SINE = 0.02
 _MOST_DNI_WM2 = 1100.0
@@ -40,6 +42,8 @@ class CentreWeather:
     ensemble: Mapping[date, FloatArray]  # W/m² by three hours from 03 UTC and member
     met_office: Mapping[date, MetOfficeLight]
     clouds: Mapping[date, FloatArray]  # percent by layer and hour start, from 00 UTC
+    # W/m² by hour start, from 00 UTC, NaN where the run says nothing
+    weathernext: Mapping[date, FloatArray] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -110,8 +114,8 @@ def _filled(share: FloatArray) -> FloatArray:
     return np.where(np.isfinite(held), held, np.take_along_axis(share, first, axis=1))
 
 
-def _over(light: FloatArray, sky: FloatArray) -> FloatArray:
-    return light / np.where(sky >= _LEAST_LIGHT_WM2, sky, np.nan)
+def _over(light: FloatArray, sky: FloatArray, least: float = _LEAST_LIGHT_WM2) -> FloatArray:
+    return light / np.where(sky >= least, sky, np.nan)
 
 
 def _hour_share(
@@ -161,6 +165,13 @@ def ensemble_shares(held: list[FloatArray], sky: HourSky) -> FloatArray:
     share = by_member.reshape(len(light), -1, _BLOCKS).transpose(0, 2, 1)
     hourly = np.repeat(share, BLOCK_HOURS, axis=1).reshape(-1, light.shape[2])
     return np.clip(hourly, 0, MOST_CLEAR_SHARE)
+
+
+def weathernext_share(held: list[FloatArray], sky: HourSky) -> FloatArray:
+    """Its share of the clear sky, by hour."""
+    clear = sky.clear.reshape(-1, DAY_HOURS)
+    share = _filled(_over(np.stack(held), clear, _LEAST_LIGHT_OF_WEATHERNEXT_WM2))
+    return np.clip(share, 0, MOST_CLEAR_SHARE).ravel()
 
 
 def light_of_share(share: FloatArray, sky: HourSky, direct_share: FloatArray) -> HourLight:

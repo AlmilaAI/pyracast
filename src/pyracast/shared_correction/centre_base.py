@@ -30,6 +30,7 @@ from .centre_light import (
     hours_of,
     light_of_share,
     met_office_light,
+    weathernext_share,
 )
 from .repaired_base import RepairedBase, _carried_back, _span
 
@@ -39,12 +40,13 @@ class CentreModel(StrEnum):
 
     ENSEMBLE = "ecmwf_ensemble"
     MET_OFFICE = "ukmo_global"
+    WEATHERNEXT = "google_weathernext3"
 
 
 # The version learnt from members read off these steps.
 _SHARES = np.linspace(0, MOST_CLEAR_SHARE, 28)
 # The method's functions only use a model as a key.
-ENSEMBLE, MET_OFFICE = (cast(Member, model) for model in CentreModel)
+ENSEMBLE, MET_OFFICE, WEATHERNEXT = (cast(Member, model) for model in CentreModel)
 
 
 @dataclass(frozen=True)
@@ -160,24 +162,32 @@ def _utc_days(days: Mapping[date, object]) -> TimeArray:
 
 
 class CentreBase:
-    """The base of the record with both sources in it. The Met Office's run stands in for the
-    American model on the days it is held."""
+    """The base for one day of the record with every source of light in it. The Met Office's run
+    stands in for the American model on the days it is held."""
 
-    def __init__(self, record: BaseRecord, centre: CentreWeather, direct_share: FloatArray) -> None:
+    def __init__(
+        self, record: BaseRecord, centre: CentreWeather, direct_share: FloatArray, day: int
+    ) -> None:
         self._record = record
         self._centre = centre
         self._direct_share = direct_share
+        self._day = day
+
+    @property
+    def _held_days(self) -> dict[date, object]:
+        """Every day that any source holds."""
+        centre = self._centre
+        return {**centre.ensemble, **centre.met_office, **centre.weathernext}
 
     @cached_property
     def _recent(self) -> _Recent:
         world = self._record.world
-        first = min((*self._centre.ensemble, *self._centre.met_office), default=world.days[-1])
+        first = min(self._held_days, default=world.days[-1])
         return _Recent(self._record, max((first - world.days[0]).days, 0))
 
     @cached_property
     def _sky(self) -> tuple[TimeArray, HourSky]:
-        """Of every day that either source holds."""
-        days = _utc_days({**self._centre.ensemble, **self._centre.met_office})
+        days = _utc_days(self._held_days)
         return days, HourSky.over(self._record.site, days, self._record.sun_path_at(hours_of(days)))
 
     def _sky_on(self, days: TimeArray) -> HourSky:
@@ -186,28 +196,56 @@ class CentreBase:
         return HourSky(sky.clear[hours], sky.above_air[hours], sky.sine[hours])
 
     @cached_property
-    def _ensemble(self) -> _Ensemble | None:
-        """The mean of the members' power, each at the level of ECMWF's single run and cut at the
-        cap as the plant would be, and back at level one."""
-        held, level = self._centre.ensemble, self._record.base.level(Member.IFS025)
-        if not held or level is None:
+    def _power_by_share(self) -> tuple[FloatArray, FloatArray]:
+        """On the days of the sources whose light is read off as a share of the clear sky."""
+        days = _utc_days({**self._centre.ensemble, **self._centre.weathernext})
+        return self._recent.power_by_share(days, self._sky_on(days), self._direct_share)
+
+    def _mean_power(self, days: TimeArray, shares: FloatArray) -> ChainMatrices | None:
+        """The mean power of the runs in `shares`, each at the level of ECMWF's single run and cut
+        at the cap as the plant would be, and back at level one; None without that level."""
+        level = self._record.base.level(Member.IFS025, self._day)
+        if level is None:
             return None
-        recent, days = self._recent, _utc_days(held)
-        sky = self._sky_on(days)
-        shares = ensemble_shares([held[day] for day in sorted(held)], sky)
+        recent = self._recent
         in_service = _carried_back(level)[-len(recent.world.days) :][recent.world.day_index, None]
         cap = recent.world.cap_mw[:, None]
-        table, clear = recent.power_by_share(days, sky, self._direct_share)
+        table, clear = self._power_by_share
         power = np.zeros_like(clear)
         for share in shares.T:
             member_mw = _read_off(table, recent.placed(days, share)) * in_service
             power += np.minimum(member_mw, cap)
-        return _Ensemble(
-            ChainMatrices(
-                recent.on_record(power / shares.shape[1] / in_service), recent.on_record(clear)
-            ),
-            recent.on_record(recent.placed(days, shares.std(axis=1, ddof=1))),
+        return ChainMatrices(
+            recent.on_record(power / shares.shape[1] / in_service), recent.on_record(clear)
         )
+
+    @cached_property
+    def _ensemble(self) -> _Ensemble | None:
+        held = self._centre.ensemble
+        if not held:
+            return None
+        days = _utc_days(held)
+        shares = ensemble_shares([held[day] for day in sorted(held)], self._sky_on(days))
+        power = self._mean_power(days, shares)
+        if power is None:
+            return None
+        spread = self._recent.placed(days, shares.std(axis=1, ddof=1))
+        return _Ensemble(power, self._recent.on_record(spread))
+
+    @cached_property
+    def _weathernext_share(self) -> tuple[TimeArray, FloatArray] | None:
+        held = self._centre.weathernext
+        if not held:
+            return None
+        days = _utc_days(held)
+        return days, weathernext_share([held[day] for day in sorted(held)], self._sky_on(days))
+
+    @cached_property
+    def _weathernext(self) -> ChainMatrices | None:
+        if self._weathernext_share is None:
+            return None
+        days, share = self._weathernext_share
+        return self._mean_power(days, share[:, None])
 
     @cached_property
     def _met_office(self) -> ChainMatrices | None:
@@ -225,6 +263,7 @@ class CentreBase:
         found = {
             ENSEMBLE: None if self._ensemble is None else self._ensemble.power,
             MET_OFFICE: self._met_office,
+            WEATHERNEXT: self._weathernext,
         }
         return {model: matrices for model, matrices in found.items() if matrices is not None}
 
@@ -252,9 +291,17 @@ class CentreBase:
             return np.full(len(self._record.world.starts), np.nan)
         return self._ensemble.spread
 
-    def held_on(self, day: int) -> bool:
-        """Whether the base of the day rests on a run of either source."""
-        held = self._record.world.days[day]
+    @property
+    def clear_share_of_weathernext(self) -> FloatArray:
+        """By hour of the record; NaN where no run speaks."""
+        if self._weathernext_share is None:
+            return np.full(len(self._record.world.starts), np.nan)
+        return self._recent.on_record(self._recent.placed(*self._weathernext_share))
+
+    @property
+    def rests_on_a_run(self) -> bool:
+        """Of the ensemble or the Met Office."""
+        held = self._record.world.days[self._day]
         if held not in self._centre.ensemble and held not in self._centre.met_office:
             return False
-        return bool(self._chains.keys() & set(self.base.levelled(day)))
+        return bool({ENSEMBLE, MET_OFFICE} & set(self.base.levelled(self._day)))

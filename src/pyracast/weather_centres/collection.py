@@ -25,6 +25,7 @@ from pyracast.update_clock import update_windows
 from .models import CentreRun, Gap
 from .reading.child import MOST_SECONDS, ReadRun, most_seconds, read_apart
 from .reading.weathernext import RunReplacedError, read_weathernext
+from .reads import same_at_every_shared_point
 from .runs import (
     DAY,
     ROADS,
@@ -282,8 +283,10 @@ def _read_weathernext(run: Run, now: datetime, paid_meter: PaidMeter) -> CentreR
         access = configured_access()
         answer = read_weathernext(run, _points(run), access, paid_meter(access), timezone.now)
         row = _row(run, Road.PAID, answer)
-        # A server that lags behind the note still answers with the run before.
-        if CentreRun.objects.filter(source=run.source, day=run.day, sha256=row.sha256).exists():
+        # A server that lags behind the note still answers with the run before, also when a point
+        # has come or fallen out since.
+        kept = CentreRun.objects.filter(source=run.source, day=run.day, gap="")
+        if any(same_at_every_shared_point(row, before) for before in kept):
             raise OpenMeteoError(NOT_READY, retryable=True)
     except RunReplacedError:
         return _gap(run, Gap.MISSING)
