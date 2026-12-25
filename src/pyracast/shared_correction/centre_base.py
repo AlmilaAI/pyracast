@@ -27,6 +27,7 @@ from .centre_light import (
     HourLight,
     HourSky,
     ensemble_shares,
+    hours_of,
     light_of_share,
     met_office_light,
 )
@@ -94,8 +95,7 @@ class _Recent:
     def placed(self, days: TimeArray, values: FloatArray) -> FloatArray:
         """Values of whole UTC days at the hours of `world`, NaN on the other days."""
         starts = self.world.starts
-        hours = (days[:, None] + np.arange(DAY_HOURS) * np.timedelta64(1, "h")).ravel()
-        at = ((hours - starts[0]) / np.timedelta64(1, "h")).astype(np.intp)
+        at = ((hours_of(days) - starts[0]) / np.timedelta64(1, "h")).astype(np.intp)
         inside = (at >= 0) & (at < len(starts))
         out = np.full((len(starts), *values.shape[1:]), np.nan)
         out[at[inside]] = values[inside]
@@ -178,7 +178,7 @@ class CentreBase:
     def _sky(self) -> tuple[TimeArray, HourSky]:
         """Of every day that either source holds."""
         days = _utc_days({**self._centre.ensemble, **self._centre.met_office})
-        return days, HourSky.over(self._record.site, days)
+        return days, HourSky.over(self._record.site, days, self._record.sun_path_at(hours_of(days)))
 
     def _sky_on(self, days: TimeArray) -> HourSky:
         every_day, sky = self._sky

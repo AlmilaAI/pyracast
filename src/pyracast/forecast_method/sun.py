@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from math import isfinite
 
 import numpy as np
+import numpy.typing as npt
 
 from . import spa
 from .contract import BoolArray, FloatArray, Site, TimeArray
@@ -29,7 +30,7 @@ class SunPath:
     elevation: FloatArray
     azimuth: FloatArray
 
-    def over(self, hours: slice) -> SunPath:
+    def over(self, hours: slice | npt.NDArray[np.intp]) -> SunPath:
         return SunPath(self.altitude_m, self.elevation[hours], self.azimuth[hours])
 
     def seen_through_air(self, temperature_c: FloatArray | float) -> SolarPositions:

@@ -11,13 +11,12 @@ import numpy as np
 import pytest
 
 from pyracast.forecast_method import spa
-from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS
+from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS, sun_path
 from pyracast.forecast_method.contract import SUB_STEPS, FloatArray, Member, MethodInput
 from pyracast.shared_correction import centre_version, day_net
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_base import CentreBase
 from pyracast.shared_correction.centre_light import (
-    DAY_HOURS,
     CentreWeather,
     HourSky,
     MetOfficeLight,
@@ -241,7 +240,7 @@ def test_the_american_model_stays_on_days_without_the_other_run(
     assert Member.GFS not in base.levelled(days.index(gap + DAY))
 
 
-def test_one_forecast_computes_the_suns_path_over_the_record_once(
+def test_one_forecast_computes_no_position_of_the_sun_twice(
     inputs: MethodInput, centre: CentreWeather, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     record = BaseRecord(inputs)
@@ -258,12 +257,24 @@ def test_one_forecast_computes_the_suns_path_over_the_record_once(
     open_blend_v5_shared(record)
 
     of_the_record = (record.world.starts[:, None] + _MIDPOINT_OFFSETS).astype(np.float64)
-    of_the_centres = (len(centre.ensemble) * DAY_HOURS, SUB_STEPS)
     sub_hours = [moments for moments in asked if moments.shape[1:] == (SUB_STEPS,)]
-    assert [moments.shape for moments in sub_hours] == [of_the_record.shape, of_the_centres]
     np.testing.assert_array_equal(sub_hours[0], of_the_record)
+    every_moment = np.concatenate(sub_hours).ravel()
+    assert len(np.unique(every_moment)) == len(every_moment)
     with pytest.raises(ValueError, match="read-only"):
         record.sun_path.elevation[0] = 0
+
+
+@pytest.mark.parametrize("beyond", [0, 5])
+def test_the_suns_path_reaches_beyond_the_record(record: BaseRecord, beyond: int) -> None:
+    starts = record.world.starts
+    around = np.arange(-beyond, len(starts) + beyond, 7) * np.timedelta64(1, "h")
+    hours = starts[0] + around
+
+    path, alone = record.sun_path_at(hours), sun_path(SITE, hours)
+
+    for name, values in vars(alone).items():
+        np.testing.assert_array_equal(getattr(path, name), values, err_msg=name)
 
 
 def test_plants_computed_side_by_side_get_what_each_gets_alone(

@@ -9,6 +9,7 @@ import numpy as np
 
 from pyracast.forecast_method import chain, sun
 from pyracast.forecast_method.contract import (
+    SUB_STEPS,
     ChainMatrices,
     DatedLayout,
     FloatArray,
@@ -116,6 +117,23 @@ class BaseRecord:
     def sun_path(self) -> sun.SunPath:
         """One for all weather models and versions: it is the dearest part of a forecast."""
         return chain.sun_path(self.site, self.world.starts)
+
+    def sun_path_at(self, hours: TimeArray) -> sun.SunPath:
+        """`hours` may reach beyond the record; only those that do are computed."""
+        recorded = np.isin(hours, self.world.starts)
+        within = self.sun_path.over(self.world.starts.searchsorted(hours[recorded]))
+        beyond = chain.sun_path(self.site, hours[~recorded])
+
+        def joined(own: FloatArray, computed: FloatArray) -> FloatArray:
+            values = np.empty((len(hours), SUB_STEPS))
+            values[recorded], values[~recorded] = own, computed
+            return values
+
+        return sun.SunPath(
+            self.site.altitude_m,
+            joined(within.elevation, beyond.elevation),
+            joined(within.azimuth, beyond.azimuth),
+        )
 
     @cached_property
     def weather_inputs(self) -> dict[str, FloatArray]:
