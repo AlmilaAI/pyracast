@@ -559,7 +559,6 @@ CUSTOMER_FIELDS = {
     "values",
     "version",
     "warnings",
-    "weather_at",
     "whole_plant",
     "windows",
     "workspace",

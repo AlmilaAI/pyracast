@@ -26,7 +26,6 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
-from pyracast.plants.issued_forecasts import of_the_morning
 from pyracast.plants.layout import (
     layout_filters,
     with_latest_capacity_id,
@@ -41,7 +40,8 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.plants.morning_work import morning_phase, morning_slot
+from pyracast.plants.morning_work import morning_phase
+from pyracast.plants.present_version import at_the_morning, of_the_morning
 from pyracast.regions.customer_order import (
     plant_rank,
     region_ids,
@@ -53,7 +53,7 @@ from pyracast.update_clock import (
     QUALIFIED_ZONES,
     ROUND_PROTECT_AFTER,
     bid_finish_end,
-    bid_schedule_end,
+    bid_recovery_end,
     bid_slot_at,
     morning_of,
     morning_reference,
@@ -61,7 +61,7 @@ from pyracast.update_clock import (
 )
 
 from .assemble import slot_day
-from .bid_round import MailOpenCheck, bid_round_paused, kept_bid_run
+from .bid_round import bid_round_paused, kept_bid_run
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
 from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
@@ -88,58 +88,47 @@ LATE_MORNINGS_MINIMUM = 3
 OTHER_METHOD_MESSAGES = 2
 
 
-def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
-    plant = facts.plant
-    reference = morning_to_open(facts, now)
-    if reference is None:
-        return
-    MethodSlotJob.objects.filter(morning_slot(), plant=plant, slot_at__lt=reference).filter(
-        Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now)
-    ).update(
+def _supersede(jobs: QuerySet[MethodSlotJob], now: datetime) -> None:
+    jobs.filter(Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now)).update(
         status=SlotStatus.STALE,
         last_error="superseded",
         finished_at=now,
         lease_token=None,
         lease_expires_at=None,
         check_retry=None,
+    )
+
+
+def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
+    plant = facts.plant
+    reference = morning_to_open(facts, now)
+    if reference is None:
+        return
+    _supersede(
+        MethodSlotJob.objects.filter(at_the_morning("slot_at"), plant=plant, slot_at__lt=reference),
+        now,
     )
     MethodSlotJob.objects.get_or_create(
         plant=plant, slot_at=reference, defaults={"available_at": window_checks(reference)[0]}
     )
 
 
-def _expire_bid_jobs(now: datetime) -> None:
+def _schedule_bid_round(now: datetime) -> None:
     morning = morning_of(now)
-    cutoff = bid_finish_end(morning)
     expired = Q(slot_at__lt=morning)
-    if now >= cutoff:
+    if now >= bid_finish_end(morning):
         expired |= Q(slot_at__gt=morning, slot_at__lt=morning + timedelta(days=1))
-    MethodSlotJob.objects.filter(
-        morning_phase(),
-        ~morning_slot(),
-        expired,
-    ).filter(Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now)).update(
-        status=SlotStatus.STALE,
-        last_error="superseded",
-        finished_at=now,
-        lease_token=None,
-        lease_expires_at=None,
-        check_retry=None,
+    _supersede(
+        MethodSlotJob.objects.filter(morning_phase(), ~at_the_morning("slot_at"), expired), now
     )
-
-
-def _schedule_bid_round(now: datetime, regular_mail_open: MailOpenCheck | None = None) -> None:
-    _expire_bid_jobs(now)
-    morning = morning_of(now)
     if (
         now < morning + ROUND_PROTECT_AFTER
-        or now > bid_schedule_end(morning)
-        or bid_round_paused(now, regular_mail_open)
+        or now > bid_recovery_end(morning)
+        or bid_round_paused(now)
     ):
         return
     tomorrow = morning.date() + timedelta(days=1)
-    kept = kept_bid_run(tomorrow, now)
-    if kept is None:
+    if (kept := kept_bid_run(tomorrow, now)) is None:
         return
     slot = bid_slot_at(morning, kept.read_at or kept.published_at or now)
     if now >= bid_finish_end(morning_reference(slot)):
@@ -153,34 +142,26 @@ def _schedule_bid_round(now: datetime, regular_mail_open: MailOpenCheck | None =
         status=MethodIssueStatus.ISSUED,
         mode="paid",
     )
-    already_opened = MethodSlotJob.objects.filter(
-        plant_id=OuterRef("pk"),
-        slot_at__gt=morning,
-        slot_at__lt=morning + timedelta(days=1),
+    opened = MethodSlotJob.objects.filter(
+        plant_id=OuterRef("pk"), slot_at__gt=morning, slot_at__lt=morning + timedelta(days=1)
     )
     eligible = list(
         Plant.objects.active()
         .filter(
             approved_at_current_revision("region__"),
             Exists(had_morning),
-            ~Exists(already_opened),
+            ~Exists(opened),
             region__timezone__in=QUALIFIED_ZONES,
         )
         .exclude(pk__in=DEFERRED.active(now))
         .values_list("pk", flat=True)
     )
     available_at = max(slot, now)
-
-    def open_bid(plant_id: int) -> None:
-        MethodSlotJob.objects.get_or_create(
-            plant_id=plant_id,
-            slot_at=slot,
-            defaults={"available_at": available_at},
-        )
-
     isolate(
         eligible,
-        open_bid,
+        lambda plant_id: MethodSlotJob.objects.get_or_create(
+            plant_id=plant_id, slot_at=slot, defaults={"available_at": available_at}
+        ),
         logger=logger,
         event="method_bid_plant_failed",
         name=str,
@@ -188,7 +169,7 @@ def _schedule_bid_round(now: datetime, regular_mail_open: MailOpenCheck | None =
     )
 
 
-def _schedule_enrolled(now: datetime, regular_mail_open: MailOpenCheck | None = None) -> None:
+def _schedule_enrolled(now: datetime) -> None:
     reference = morning_of(now)
     opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=reference)
     enrolled = (
@@ -207,7 +188,7 @@ def _schedule_enrolled(now: datetime, regular_mail_open: MailOpenCheck | None = 
         name=lambda facts: str(facts.plant_id),
         back_off=lambda facts: DEFERRED.defer(facts.plant_id, now),
     )
-    _schedule_bid_round(now, regular_mail_open=regular_mail_open)
+    _schedule_bid_round(now)
 
 
 def morning_goes_on(now: datetime) -> Q:
@@ -464,15 +445,12 @@ def _changed_region() -> Q:
     )
 
 
-def pending_method_job_ids(
-    now: datetime, *, regular_mail_open: MailOpenCheck | None = None
-) -> list[int]:
-    bid_allowed = not bid_round_paused(now, regular_mail_open)
+def pending_method_job_ids(now: datetime) -> list[int]:
     due = (
-        claimable_slots(now, include_bid=bid_allowed)
+        claimable_slots(now, include_bid=True)
         .filter(issuable() | _changed_region())
         .alias(
-            round_rank=Case(When(morning_slot(), then=0), default=1),
+            round_rank=Case(When(at_the_morning("slot_at"), then=0), default=1),
             customer_rank=plant_rank("plant"),
             phase_rank=Case(When(phase=SlotPhase.WINDOW, then=0), default=1),
         )
@@ -509,8 +487,6 @@ def dispatch_method_issues(
     weather: Actor[[int], None],
     actor: Actor[[int], None],
     now: datetime,
-    *,
-    regular_mail_open: MailOpenCheck | None = None,
 ) -> PhaseOutcome:
     published = 0
     failures = []
@@ -528,12 +504,7 @@ def dispatch_method_issues(
     announcements = _Announcements(queued_messages(actor, logger))
     for group, schedule, pending, target in (
         ("points", schedule_morning_opportunities, pending_morning_opportunity_ids, weather),
-        (
-            "plants",
-            partial(_schedule_enrolled, regular_mail_open=regular_mail_open),
-            partial(pending_method_job_ids, regular_mail_open=regular_mail_open),
-            actor,
-        ),
+        ("plants", _schedule_enrolled, pending_method_job_ids, actor),
     ):
         try:
             published += publish_after(

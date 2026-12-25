@@ -31,7 +31,7 @@ from pyracast.method_forecasts.morning_turns import deliver_in_turn
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.scheduler import enqueue_due, regular_mail_open
+from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.issue_choice import chosen_days
@@ -150,7 +150,7 @@ def test_bid_round_updates_page_and_api_while_morning_stays_in_score_and_history
     _keep_bid(at=BID_TIME, share=0.15)
     assert _dispatch_method(BID_TIME, monkeypatch) >= 1
     (bid_job,) = _bid_jobs(plant)
-    assert deliver_method_issue(bid_job.pk, regular_mail_open=regular_mail_open)
+    assert deliver_method_issue(bid_job.pk)
 
     bid_job.refresh_from_db()
     assert bid_job.status == SlotStatus.SUCCEEDED
@@ -159,6 +159,13 @@ def test_bid_round_updates_page_and_api_while_morning_stays_in_score_and_history
     morning_after, bid_row = issues
     assert morning_after.pk == morning_row.pk
     assert bid_row.reference_at == BID_TIME
+    # Tomorrow only: today stays on its morning issue.
+    assert (
+        MethodIssue.objects.filter(
+            plant=plant, target_date=TODAY, reference_at=BID_TIME, origin=MethodIssueOrigin.LIVE
+        ).count()
+        == 0
+    )
     assert bid_row.inputs["centre_runs"]["target"]["weathernext"]["starts_at"] == (
         bid_run(TOMORROW).starts_at.isoformat()
     )
@@ -167,7 +174,7 @@ def test_bid_round_updates_page_and_api_while_morning_stays_in_score_and_history
     # Replay reproduces the bid issue's exact recorded inputs.
     assert recorded_inputs_match(bid_row, recorded_call(bid_row).prepare())
 
-    # Forecast page / API returns the newest (bid) issue and exposes morning weather time.
+    # Forecast page / API returns the newest (bid) issue.
     noon = BID_TIME + 90 * MINUTE
     monkeypatch.setattr(timezone, "now", lambda: noon)
     chosen_tomorrow = chosen_days(plant, TODAY, TOMORROW, now=noon)[TOMORROW].issue
@@ -184,9 +191,6 @@ def test_bid_round_updates_page_and_api_while_morning_stays_in_score_and_history
     assert response.status_code == 200
     payload = response.json()
     assert payload["issue"]["slot_at"] == bid_row.slot_at.isoformat().replace("+00:00", "Z")
-    assert payload["issue"]["weather_at"] == bid_run(TOMORROW).starts_at.isoformat().replace(
-        "+00:00", "Z"
-    )
     assert payload["result"]["energy_mwh"] == bid_row.payloads["60"]["energy_mwh"]
 
     # Score cohort (day_ahead_issues) still judges the morning's forecast, not the bid round.
@@ -251,7 +255,7 @@ def test_late_run_recovers_once_until_1440_and_never_runs_twice(
     _keep_bid(at=LATE_RUN_TIME, share=0.15)
     assert _dispatch_method(LATE_RUN_TIME, monkeypatch) >= 1
     (bid_job,) = _bid_jobs(plant)
-    assert deliver_method_issue(bid_job.pk, regular_mail_open=regular_mail_open)
+    assert deliver_method_issue(bid_job.pk)
     bid_job.refresh_from_db()
     assert bid_job.status == SlotStatus.SUCCEEDED
     assert len(_tomorrow_issues(plant)) == 2
@@ -270,7 +274,7 @@ def test_point_without_value_and_regressed_component_issue_nothing(
     kept = _keep_bid(site=other_site, at=BID_TIME, share=0.15)
     _dispatch_method(BID_TIME, monkeypatch)
     (job,) = _bid_jobs(plant)
-    deliver_method_issue(job.pk, regular_mail_open=regular_mail_open)
+    deliver_method_issue(job.pk)
     job.refresh_from_db()
     assert job.status == SlotStatus.NO_NEW_RUN
     assert job.last_error == "point_missing"
@@ -292,19 +296,20 @@ def test_point_without_value_and_regressed_component_issue_nothing(
     )
     _dispatch_method(BID_TIME, monkeypatch)
     (second_job,) = _bid_jobs(plant)
-    assert deliver_method_issue(second_job.pk, regular_mail_open=regular_mail_open)
+    assert deliver_method_issue(second_job.pk)
     second_job.refresh_from_db()
     assert second_job.status == SlotStatus.NO_NEW_RUN
     assert second_job.last_error == "older_weather"
     assert len(_tomorrow_issues(plant)) == 1
 
 
-def test_bid_round_pauses_while_regular_mail_is_open_and_resumes_after(
+def test_bid_round_pauses_in_morning_and_closing_quiet_and_regular_mail_keeps_morning(
     owner_and_plant: tuple[User, Plant],
     local_mail: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner, plant = owner_and_plant
+    morning_row = _tomorrow_issues(plant)[0]
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     schedule = confirmed_save(
         owner,
@@ -317,33 +322,31 @@ def test_bid_round_pauses_while_regular_mail_is_open_and_resumes_after(
         language="en",
         now=REFERENCE,
     )
-    # Create an open due regular mail at 10:35 Istanbul through the production scheduler.
-    monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
-    enqueue_due(BID_TIME)
-    open_mail = NotificationDelivery.objects.get(schedule=schedule, gate="")
-    _keep_bid(at=BID_TIME, share=0.15)
-
-    assert regular_mail_open(BID_TIME)
-    _dispatch_method(BID_TIME, monkeypatch)
+    # Morning protection (08:30-09:20 Istanbul) refuses to open or run a bid round.
+    in_protection = datetime.combine(TODAY, time(6, 5), UTC)
+    _keep_bid(at=in_protection, share=0.15)
+    _dispatch_method(in_protection, monkeypatch)
     assert _bid_jobs(plant) == []
 
-    # Even if a bid job were already waiting, deliver_method_issue refuses to run it while open.
+    # Closing quiet (12:10-12:25 Istanbul) refuses to run a waiting bid job.
+    in_closing = datetime.combine(TODAY, time(9, 15), UTC)
     job = MethodSlotJob.objects.create(plant=plant, slot_at=BID_TIME, available_at=BID_TIME)
-    monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
-    assert not deliver_method_issue(job.pk, regular_mail_open=regular_mail_open)
+    monkeypatch.setattr(timezone, "now", lambda: in_closing)
+    assert not deliver_method_issue(job.pk)
     assert len(_tomorrow_issues(plant)) == 1
 
-    # Once the regular mail sends cleanly, the bid job runs.
-    monkeypatch.setattr(timezone, "now", lambda: BID_TIME + MINUTE)
-    assert process_notification(open_mail.pk, BID_TIME + MINUTE)
-    assert len(mail.outbox) == 1
-    after_mail = BID_TIME + 2 * MINUTE
-    monkeypatch.setattr(timezone, "now", lambda: after_mail)
-    assert not regular_mail_open(after_mail)
-    assert deliver_method_issue(job.pk, regular_mail_open=regular_mail_open)
+    # Outside quiet windows the bid job runs, yet the 09:00 regular mail still carries the morning.
+    monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
+    assert deliver_method_issue(job.pk)
     job.refresh_from_db()
     assert job.status == SlotStatus.SUCCEEDED
     assert len(_tomorrow_issues(plant)) == 2
+    enqueue_due(BID_TIME)
+    regular = NotificationDelivery.objects.get(schedule=schedule, gate="")
+    assert process_notification(regular.pk, BID_TIME)
+    regular.refresh_from_db()
+    assert len(mail.outbox) == 1
+    assert regular.method_issue_id == morning_row.pk
 
 
 def test_outage_at_1050_is_reflected_both_before_and_after_bid_round(
@@ -371,7 +374,7 @@ def test_outage_at_1050_is_reflected_both_before_and_after_bid_round(
     run_at = OUTAGE_1050 + 2 * MINUTE
     _dispatch_method(run_at, monkeypatch)
     (bid_job,) = _bid_jobs(plant)
-    assert deliver_method_issue(bid_job.pk, regular_mail_open=regular_mail_open)
+    assert deliver_method_issue(bid_job.pk)
     _, bid_row = _tomorrow_issues(plant)
     assert bid_row.inputs["incident_revision_ids"]
 
@@ -417,7 +420,7 @@ def test_restart_in_the_middle_reclaims_expired_lease_once_and_closing_quiet_hol
         ),
         pytest.raises(RuntimeError, match="worker_killed"),
     ):
-        deliver_method_issue(bid_job.pk, regular_mail_open=regular_mail_open)
+        deliver_method_issue(bid_job.pk)
 
     bid_job.refresh_from_db()
     assert bid_job.status == SlotStatus.RUNNING
@@ -425,14 +428,14 @@ def test_restart_in_the_middle_reclaims_expired_lease_once_and_closing_quiet_hol
 
     # Before lease expiry, another worker does not claim it.
     monkeypatch.setattr(timezone, "now", lambda: BID_TIME + MINUTE)
-    assert not deliver_method_issue(bid_job.pk, regular_mail_open=regular_mail_open)
+    assert not deliver_method_issue(bid_job.pk)
 
     # After restart and lease expiry, the worker reclaims and finishes cleanly — nothing twice.
     after_restart = BID_TIME + LEASE + MINUTE
     monkeypatch.setattr(timezone, "now", lambda: after_restart)
     _dispatch_method(after_restart, monkeypatch)
     assert len(_bid_jobs(plant)) == 1
-    deliver_in_turn(bid_job.pk, regular_mail_open=regular_mail_open)
+    deliver_in_turn(bid_job.pk)
     bid_job.refresh_from_db()
     assert bid_job.status == SlotStatus.SUCCEEDED
     assert len(_tomorrow_issues(plant)) == 2

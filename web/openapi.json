@@ -10721,11 +10721,6 @@
                     "issued_at": {
                         "type": "string",
                         "format": "date-time"
-                    },
-                    "weather_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
                     }
                 },
                 "required": ["issued_at", "slot_at"]

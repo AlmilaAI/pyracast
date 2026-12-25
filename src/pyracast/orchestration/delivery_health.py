@@ -129,7 +129,8 @@ from pyracast.plants.models import (
     ProductionImportStopReason,
     active_plant,
 )
-from pyracast.plants.morning_work import morning_phase, morning_slot
+from pyracast.plants.morning_work import morning_phase
+from pyracast.plants.present_version import at_the_morning
 from pyracast.regions.customer_order import (
     customer_regions,
     region_ids,
@@ -306,7 +307,7 @@ def _method_job_regions(jobs: QuerySet[MethodSlotJob]) -> Q:
 
 def _overdue_method_jobs(window: Window) -> Q:
     return _method_job_regions(
-        due_slot_jobs(window.now, include_bid=False)
+        due_slot_jobs(window.now)
         .filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
         .exclude(pk__in=window.plants_in_turn)
     )
@@ -314,9 +315,7 @@ def _overdue_method_jobs(window: Window) -> Q:
 
 def _interrupted_method_jobs(window: Window) -> Q:
     return _method_job_regions(
-        due_slot_jobs(window.now, include_bid=False).filter(
-            claimable(SlotStatus.RUNNING, window.now)
-        )
+        due_slot_jobs(window.now).filter(claimable(SlotStatus.RUNNING, window.now))
     )
 
 
@@ -325,7 +324,7 @@ def _failed_method_jobs(window: Window) -> Q:
     return _method_job_regions(
         MethodSlotJob.objects.filter(
             morning_phase(),
-            morning_slot(),
+            at_the_morning("slot_at"),
             issuable(),
             status=SlotStatus.FAILED,
             slot_at__gte=window.recent,

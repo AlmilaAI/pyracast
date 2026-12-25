@@ -6,11 +6,10 @@ from itertools import chain
 from django.contrib.postgres.expressions import ArraySubquery
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Max, OuterRef, Q, QuerySet
+from django.db.models import F, Max, OuterRef, QuerySet
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import Deferrals, isolate
-from pyracast.background.lease import holding
 from pyracast.notifications.delivery_ends import SKIPPED_AS_PROVISIONAL
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -112,41 +111,6 @@ def regions_missing_regular_mail(now: datetime) -> list[int]:
         if not set(due_slots(schedule, now)).issubset(schedule.planned)
         and missing_slots(schedule, now)
     ]
-
-
-def regular_mail_open(now: datetime) -> bool:
-    """Whether any customer's regular forecast email is due, waiting to send now, or sending.
-
-    Sleeping retries (whose backoff `available_at` lies in the future) do not hold other rounds.
-    """
-    active = NotificationDelivery.objects.filter(
-        active_region("schedule__region__"),
-        approved_at_current_revision("schedule__region__"),
-        gate="",
-        schedule__enabled=True,
-        schedule__region__tenant__is_internal=False,
-        scheduled_for__lte=now,
-        scheduled_for__gt=now - timedelta(days=1),
-    )
-    due_or_sending = holding(NotificationDeliveryStatus.SENDING, now) | Q(
-        status__in=(NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY),
-        available_at__lte=now,
-    )
-    if active.filter(due_or_sending).exists():
-        return True
-    recent = NotificationDelivery.objects.filter(
-        schedule_id=OuterRef("pk"), gate="", scheduled_for__gte=now - timedelta(days=2)
-    )
-    schedules = (
-        _running_schedules(now)
-        .filter(region__tenant__is_internal=False)
-        .annotate(planned=ArraySubquery(recent.values("scheduled_for")))
-    )
-    return any(
-        not set(due_slots(schedule, now)).issubset(schedule.planned)
-        and missing_slots(schedule, now)
-        for schedule in schedules
-    )
 
 
 def _enqueue_schedule(

@@ -29,8 +29,6 @@
         "scenario_tooltip": "{time} · {with}: {affected} {unit} · {without}: {normal} {unit}",
         "interval_tooltip": "{time}: {value} {unit}",
         "preparedAt": "Hazırlandı {when}",
-        "weatherThisMorning": "Bu sabahın hava verisi ({when})",
-        "weatherFrom": "Hava verisi {when}",
         "readingsUnavailable": "Üretim ölçümleri şu an okunamıyor. Tahmin geçerli; bu sayfa kendini yeniler.",
         "offSince": "Tahminler {day} gününden beri kapalı. Geçmiş günleriniz, Karşılaştırma ve dosyalarınız açık. Yeniden açmak için {contact} adresine yazın.",
         "lastMailEnds": "Son tahmin e-postası {day} günü gelir ve {nextDay} gününü kapsar. Sonraki günlerin tahminini sizin hazırlamanız gerekir. Sorularınız için: {contact}",

@@ -62,14 +62,10 @@ from . import issue, morning_opportunities
 from .assemble import horizons, morning_day_over, slot_day
 from .bid_round import (
     DAY,
-    MailOpenCheck,
     accepts_bid_row,
+    bid_context,
     bid_round_paused,
-    kept_bid_run,
-    morning_issues,
-    point_in_layout,
     point_values_usable,
-    today_inputs_moved,
 )
 from .checking import (
     MorningCheck,
@@ -157,33 +153,34 @@ class Scope:
     region_id: int
     tenant_id: int
 
-    def lock(self, verify: tuple[Lease, CheckAttempt] | None = None) -> MethodSlotJob | None:
+    def lock(
+        self, verify: tuple[Lease, CheckAttempt | tuple[int, ...]] | None = None
+    ) -> MethodSlotJob | None:
         plant = lock_plant_for_forecast(self.tenant_id, self.region_id, self.plant_id)
         if plant is None:
             return None
         jobs = MethodSlotJob.objects.select_for_update().filter(pk=self.job_id)
         if verify:
-            lease, attempt = verify
+            lease, target = verify
+            weather_ids = target.weather_ids if isinstance(target, CheckAttempt) else target
             now = timezone.now()
+            cutoff = lease.started_at if is_bid_slot(lease.job.slot_at) else lease.job.slot_at
             current_facts = (
-                valid_site_facts_queryset(lease.job.slot_at, withdrawal_as_of=now)
+                valid_site_facts_queryset(cutoff, withdrawal_as_of=now)
                 .filter(plant=plant)
                 .order_by("-revision")
             )
             latest_cap = PlantCapacity.objects.filter(plant_id=self.plant_id).order_by("-revision")
             newer_inc = (
                 IncidentRevision.objects.filter(incident__plant_id=self.plant_id)
-                .filter(
-                    Q(pk__gt=lease.claimed_incident_revision_id)
-                    | Q(created_at__gt=lease.job.slot_at)
-                )
+                .filter(Q(pk__gt=lease.claimed_incident_revision_id) | Q(created_at__gt=cutoff))
                 .order_by("-pk")
             )
             verified = jobs.annotate(
                 current_facts_id=Subquery(current_facts.values("pk")[:1]),
                 withdrawn=Exists(
                     HostedRunWithdrawal.objects.filter(
-                        run_id__in=attempt.weather_ids, withdrawn_at__lte=now
+                        run_id__in=weather_ids, withdrawn_at__lte=now
                     )
                 ),
                 latest_cap_revision=Subquery(latest_cap.values("revision")[:1]),
@@ -193,7 +190,7 @@ class Scope:
                         plant_id=self.plant_id,
                         kind=OutageCandidateKind.FULL_STOP,
                         review_status=OutageReviewStatus.REJECTED,
-                        reviewed_at__gt=lease.job.slot_at,
+                        reviewed_at__gt=cutoff,
                     )
                 ),
             ).first()
@@ -229,8 +226,10 @@ class Lease:
     check_at: datetime
     claimed_incident_revision_id: int = 0
 
-    def current(self, attempt: CheckAttempt | None = None) -> tuple[MethodSlotJob, datetime] | None:
-        job = self.scope.lock((self, attempt) if attempt else None)
+    def current(
+        self, attempt: CheckAttempt | tuple[int, ...] | None = None
+    ) -> tuple[MethodSlotJob, datetime] | None:
+        job = self.scope.lock((self, attempt) if attempt is not None else None)
         now = timezone.now()
         if job is None or not owns(job, self.token, SlotStatus.RUNNING, now):
             return None
@@ -239,7 +238,9 @@ class Lease:
         if region.revision != self.region_revision or start is None or start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        if morning_day_over(job.slot_at, region.timezone, now):
+        if morning_day_over(job.slot_at, region.timezone, now) or (
+            is_bid_slot(job.slot_at) and now >= bid_finish_end(morning_reference(job.slot_at))
+        ):
             _end(job, SlotStatus.STALE, now, "superseded")
             return None
         return job, now
@@ -391,9 +392,11 @@ def _exhaust(
         _schedule_check(job, following, SlotPhase.CATCH_UP)
 
 
-def _configuration(job: MethodSlotJob) -> PlantConfiguration | None:
+def _configuration(job: MethodSlotJob, as_of: datetime | None = None) -> PlantConfiguration | None:
     return (
-        PlantConfiguration.objects.filter(plant_id=job.plant_id, created_at__lte=job.slot_at)
+        PlantConfiguration.objects.filter(
+            plant_id=job.plant_id, created_at__lte=as_of or job.slot_at
+        )
         .order_by("-revision")
         .first()
     )
@@ -454,6 +457,50 @@ def _matches(view: MorningOpportunity, region: Region, check_at: datetime, mode:
     )
 
 
+def _take_lease(
+    scope: Scope,
+    job: MethodSlotJob,
+    facts: PlantMethodFacts,
+    capacity: PlantCapacity,
+    configuration: PlantConfiguration | None,
+    now: datetime,
+    check_at: datetime,
+) -> Lease:
+    region = job.plant.region
+    internal = region.tenant.is_internal
+    token = take(job, SlotStatus.RUNNING, now, LEASE)
+    job.save(
+        update_fields=(
+            "status",
+            "attempts",
+            "lease_token",
+            "lease_expires_at",
+            "started_check_at",
+            "requests_blocked_until",
+        )
+    )
+    advance_turn(
+        band("method", internal),
+        workspace_id=region.tenant_id,
+        item_id=job.plant_id,
+        is_internal=internal,
+        now=now,
+    )
+    claimed_inc_rev = getattr(job, "latest_incident_revision_id", None) or 0
+    return Lease(
+        scope,
+        job,
+        facts,
+        capacity,
+        configuration,
+        token,
+        region.revision,
+        now,
+        check_at,
+        claimed_inc_rev,
+    )
+
+
 def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek | None:
     with transaction.atomic():
         job = scope.lock()
@@ -482,22 +529,30 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
         start = update_start(region)
         if start is None:
             return None
-        if not is_morning(job.slot_at):
+        bid = is_bid_slot(job.slot_at)
+        if not bid and not is_morning(job.slot_at):
             _end(job, SlotStatus.STALE, now, "schedule_changed")
             return None
-        if morning_day_over(job.slot_at, region.timezone, now):
+        if morning_day_over(job.slot_at, region.timezone, now) or (
+            bid and now >= bid_finish_end(morning_reference(job.slot_at))
+        ):
             _end(job, SlotStatus.STALE, now, "superseded")
+            return None
+        if bid and bid_round_paused(now):
             return None
         if start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        configuration = _configuration(job)
+        as_of = now if bid else job.slot_at
+        configuration = _configuration(job, as_of)
         if configuration is not None and configuration.region_revision != region.revision:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        facts = latest_site_facts(job.plant_id, region, as_of=job.slot_at, withdrawal_as_of=now)
+        facts = latest_site_facts(job.plant_id, region, as_of=as_of, withdrawal_as_of=now)
         if facts is None:
-            if (
+            if bid:
+                _end(job, SlotStatus.NO_NEW_RUN, now, MethodIssueStatus.FACTS_INCOMPLETE)
+            elif (
                 site_epoch_facts_queryset()
                 .filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
                 .exists()
@@ -508,6 +563,28 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
             ).exists():
                 _end(job, SlotStatus.STALE, now, "region_changed")
             return None
+        if bid:
+            capacity = latest_capacity(job.plant_id, as_of=now)
+            if capacity is None:
+                _end(job, SlotStatus.NO_NEW_RUN, now, MethodIssueStatus.FACTS_INCOMPLETE)
+                return None
+            facts.plant = job.plant
+            tomorrow = slot_day(job.slot_at, region.timezone) + DAY
+            if isinstance(
+                ctx := bid_context(
+                    job.plant_id, morning_reference(job.slot_at), tomorrow, region, now
+                ),
+                str,
+            ):
+                _end(job, SlotStatus.NO_NEW_RUN, now, ctx)
+                return None
+            if (reason := refusal(configuration, capacity, facts, region, tomorrow)) is not None:
+                _end(job, SlotStatus.FAILED, now, reason)
+                return None
+            if METHOD_ISSUE.exhausted(job.attempts):
+                _end(job, SlotStatus.FAILED, now, "attempts_exhausted")
+                return None
+            return _take_lease(scope, job, facts, capacity, configuration, now, job.slot_at)
         if job.check_retry and _withdrawn(job.check_retry["weather_ids"], now):
             job.check_retry = None
             job.save(update_fields=("check_retry",))
@@ -546,37 +623,7 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
                 return Repeek()
         if job.started_check_at is None or check_at > job.started_check_at:
             job.started_check_at = check_at
-        token = take(job, SlotStatus.RUNNING, now, LEASE)
-        job.save(
-            update_fields=(
-                "status",
-                "attempts",
-                "lease_token",
-                "lease_expires_at",
-                "started_check_at",
-                "requests_blocked_until",
-            )
-        )
-        advance_turn(
-            band("method", internal),
-            workspace_id=region.tenant_id,
-            item_id=job.plant_id,
-            is_internal=internal,
-            now=now,
-        )
-        claimed_inc_rev = getattr(job, "latest_incident_revision_id", None) or 0
-        return Lease(
-            scope,
-            job,
-            facts,
-            capacity,
-            configuration,
-            token,
-            region.revision,
-            now,
-            check_at,
-            claimed_inc_rev,
-        )
+        return _take_lease(scope, job, facts, capacity, configuration, now, check_at)
 
 
 class ComputationError(Exception):
@@ -1134,311 +1181,99 @@ def _yield_busy(job_id: int, retry_at: datetime) -> None:
         job.save(update_fields=("available_at",))
 
 
-@dataclass(frozen=True)
-class _BidLease:
-    lease: Lease
-    morning: datetime
-    today: date
-    tomorrow: date
-    morning_issues: dict[date, MethodIssue]
-    bid_run_id: int
-    bid_starts_at: datetime
-
-
-def _claim_bid(scope: Scope, regular_mail_open: MailOpenCheck | None) -> _BidLease | None:
+def _retry_bid(lease: Lease, error: str) -> None:
     with transaction.atomic():
-        job = scope.lock()
-        now = timezone.now()
-        if (
-            job is None
-            or not is_bid_slot(job.slot_at)
-            or job.status not in (*WAITING, SlotStatus.RUNNING)
-            or job.available_at > now
-            or held(job, SlotStatus.RUNNING, now)
-        ):
-            return None
-        morning = morning_reference(job.slot_at)
-        region = job.plant.region
-        if now >= bid_finish_end(morning) or morning_day_over(job.slot_at, region.timezone, now):
-            _end(job, SlotStatus.STALE, now, "superseded")
-            return None
-        if bid_round_paused(now, regular_mail_open):
-            return None
-        internal = region.tenant.is_internal
-        if internal and (
-            due_slot_jobs(now).filter(plant__region__tenant__is_internal=False).exists()
-            or morning_opportunity_open(now, now)
-        ):
-            return None
-        if region.status == RegionStatus.PENDING or (
-            job.status in WAITING
-            and region.status != RegionStatus.SUSPENDED
-            and not qualified_zone(region.timezone)
-        ):
-            _end(job, SlotStatus.STALE, now, "region_changed")
-            return None
-        start = update_start(region)
-        if start is None or start > job.slot_at:
-            _end(job, SlotStatus.STALE, now, "region_changed")
-            return None
-        today = slot_day(job.slot_at, region.timezone)
-        tomorrow = today + DAY
-        mornings = morning_issues(job.plant_id, morning, (today, tomorrow))
-        if tomorrow not in mornings:
-            _end(job, SlotStatus.NO_NEW_RUN, now, "no_morning_forecast")
-            return None
-        kept = kept_bid_run(tomorrow, now)
-        if kept is None:
-            _end(job, SlotStatus.NO_NEW_RUN, now, "run_missing")
-            return None
-        point = rounded_point(region.latitude, region.longitude)
-        if not point_in_layout(kept, point):
-            _end(job, SlotStatus.NO_NEW_RUN, now, "point_missing")
-            return None
-        # Read configuration, facts and capacity at one unified timestamp matching prepare().
-        configuration = (
-            PlantConfiguration.objects.filter(plant_id=job.plant_id, created_at__lte=now)
-            .order_by("-revision")
-            .first()
-        )
-        if configuration is not None and configuration.region_revision != region.revision:
-            _end(job, SlotStatus.STALE, now, "region_changed")
-            return None
-        facts = latest_site_facts(job.plant_id, region, as_of=now, withdrawal_as_of=now)
-        capacity = latest_capacity(job.plant_id, as_of=now)
-        if facts is None or capacity is None:
-            _end(job, SlotStatus.NO_NEW_RUN, now, MethodIssueStatus.FACTS_INCOMPLETE)
-            return None
-        facts.plant = job.plant
-        if (reason := refusal(configuration, capacity, facts, region, tomorrow)) is not None:
-            _end(job, SlotStatus.FAILED, now, reason)
-            return None
-        if METHOD_ISSUE.exhausted(job.attempts):
-            _end(job, SlotStatus.FAILED, now, "attempts_exhausted")
-            return None
-        token = take(job, SlotStatus.RUNNING, now, LEASE)
-        job.save(update_fields=("status", "attempts", "lease_token", "lease_expires_at"))
-        advance_turn(
-            band("method", internal),
-            workspace_id=region.tenant_id,
-            item_id=job.plant_id,
-            is_internal=internal,
-            now=now,
-        )
-        claimed_inc_rev = getattr(job, "latest_incident_revision_id", None) or 0
-        lease = Lease(
-            scope,
-            job,
-            facts,
-            capacity,
-            configuration,
-            token,
-            region.revision,
-            now,
-            job.slot_at,
-            claimed_inc_rev,
-        )
-        return _BidLease(lease, morning, today, tomorrow, mornings, kept.pk, kept.starts_at)
-
-
-def _lock_for_bid_commit(
-    lease: Lease, weather_ids: list[int], now: datetime
-) -> MethodSlotJob | None:
-    scope = lease.scope
-    plant = lock_plant_for_forecast(scope.tenant_id, scope.region_id, scope.plant_id)
-    if plant is None:
-        return None
-    cutoff = lease.started_at
-    current_facts = (
-        valid_site_facts_queryset(cutoff, withdrawal_as_of=now)
-        .filter(plant=plant)
-        .order_by("-revision")
-    )
-    latest_cap = PlantCapacity.objects.filter(plant_id=scope.plant_id).order_by("-revision")
-    newer_inc = (
-        IncidentRevision.objects.filter(incident__plant_id=scope.plant_id)
-        .filter(Q(pk__gt=lease.claimed_incident_revision_id) | Q(created_at__gt=cutoff))
-        .order_by("-pk")
-    )
-    job = (
-        MethodSlotJob.objects.select_for_update()
-        .filter(pk=scope.job_id)
-        .annotate(
-            current_facts_id=Subquery(current_facts.values("pk")[:1]),
-            withdrawn=Exists(
-                HostedRunWithdrawal.objects.filter(run_id__in=weather_ids, withdrawn_at__lte=now)
-            ),
-            latest_cap_revision=Subquery(latest_cap.values("revision")[:1]),
-            newer_inc_id=Subquery(newer_inc.values("pk")[:1]),
-            newer_stop_answer=Exists(
-                OutageCandidate.objects.filter(
-                    plant_id=scope.plant_id,
-                    kind=OutageCandidateKind.FULL_STOP,
-                    review_status=OutageReviewStatus.REJECTED,
-                    reviewed_at__gt=cutoff,
-                )
-            ),
-        )
-        .first()
-    )
-    if job is not None:
-        job.plant = plant
-    return job
-
-
-def _retry_bid(bid: _BidLease, error: str) -> None:
-    with transaction.atomic():
-        if current := bid.lease.current():
+        if current := lease.current():
             job, now = current
-            if now >= bid_finish_end(bid.morning):
-                _end(job, SlotStatus.STALE, now, "superseded")
-            elif METHOD_ISSUE.exhausted(job.attempts):
+            if METHOD_ISSUE.exhausted(job.attempts):
                 _end(job, SlotStatus.FAILED, now, error)
             else:
                 _retry_check(job, next_retry_at(now, job.attempts), error)
 
 
-def _commit_bid(
-    bid: _BidLease, rows: list[MethodIssue], weather_ids: list[int], skip_reason: str
-) -> None:
-    lease = bid.lease
-    with transaction.atomic():
-        now = timezone.now()
-        job = _lock_for_bid_commit(lease, weather_ids, now)
-        if job is None or not owns(job, lease.token, SlotStatus.RUNNING, now):
-            return
-        region = job.plant.region
-        start = update_start(region)
-        if region.revision != lease.region_revision or start is None or start > job.slot_at:
-            _end(job, SlotStatus.STALE, now, "region_changed")
-            return
-        if now >= bid_finish_end(bid.morning) or morning_day_over(
-            job.slot_at, region.timezone, now
-        ):
-            _end(job, SlotStatus.STALE, now, "superseded")
-            return
-        if in_bid_closing_quiet(now):
-            job.attempts = max(0, job.attempts - 1)
-            _wait_until(job, bid_sale_quiet_end(bid.morning), error="")
-            return
-        if (
-            getattr(job, "withdrawn", False)
-            or getattr(job, "current_facts_id", None) != lease.facts.pk
-        ):
-            if METHOD_ISSUE.exhausted(job.attempts):
-                _end(job, SlotStatus.FAILED, now, "weather_withdrawn")
-            else:
-                _retry_check(job, next_retry_at(now, job.attempts), "weather_withdrawn")
-            return
-        if rows:
-            existing = set(
-                MethodIssue.objects.filter(
-                    plant_id=job.plant_id,
-                    origin=MethodIssueOrigin.LIVE,
-                    slot_at=rows[0].slot_at,
-                    target_date__in=[row.target_date for row in rows],
-                ).values_list("target_date", flat=True)
-            )
-            fresh = [row for row in rows if row.target_date not in existing]
-            if fresh:
-                MethodIssue.objects.bulk_create(fresh)
-                _wake_forecast_updates_if_behind(job, lease, fresh, now)
-            job.attempts = max(0, job.attempts - 1)
-            _end(job, SlotStatus.SUCCEEDED, now)
-        else:
-            job.attempts = max(0, job.attempts - 1)
-            _end(job, SlotStatus.NO_NEW_RUN, now, skip_reason or "no_new_run")
-
-
 def _compute_bid(
-    bid: _BidLease,
+    lease: Lease,
     site: WeatherSite,
+    tomorrow: date,
+    morning_row: MethodIssue,
+    kept_id: int,
+    bid_starts_at: datetime,
     elapsed: Callable[[], float],
-) -> tuple[list[MethodIssue], list[int], str]:
-    lease = bid.lease
-    region = lease.job.plant.region
-    if not point_values_usable(bid.bid_run_id, site.point):
-        return [], [], "point_missing"
+) -> tuple[MethodIssue | None, tuple[int, ...], str]:
+    if not point_values_usable(kept_id, site.point):
+        return None, (), "point_missing"
     _compute_start(elapsed)
-    include_today = (
-        bid.today in bid.morning_issues
-        and refusal(lease.configuration, lease.capacity, lease.facts, region, bid.today) is None
-    )
-    days: tuple[date, ...] = (bid.today, bid.tomorrow) if include_today else (bid.tomorrow,)
     claim_now = lease.started_at
-    prepared = prepare(site, claim_now, {}, target_days=days, meter_known_by=claim_now)
-    weather_ids = cast(list[int], prepared.manifest["weather_ids"])
-    compute_days: list[date] = []
-    if include_today and today_inputs_moved(prepared, bid.today, bid.morning_issues[bid.today]):
-        compute_days.append(bid.today)
-    compute_days.append(bid.tomorrow)
+    prepared = prepare(site, claim_now, {}, target_days=(tomorrow,), meter_known_by=claim_now)
+    weather_ids = tuple(cast(list[int], prepared.manifest["weather_ids"]))
     started = _compute_start(elapsed)
-    target_prepared = (
-        prepared
-        if tuple(compute_days) == days
-        else prepare(
-            site,
-            claim_now,
-            {},
-            weather_ids=weather_ids,
-            target_days=tuple(compute_days),
-            meter_known_by=claim_now,
-        )
-    )
-    label = max(lease.job.slot_at, claim_now)
     rows = issue.compute_rows(
         site,
         cast(PlantConfiguration, lease.configuration),
-        target_prepared,
+        prepared,
         lambda: elapsed() - started,
         retry_database_errors=True,
-        label=label,
+        label=max(lease.job.slot_at, claim_now),
     )
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
-    accepted: list[MethodIssue] = []
-    tomorrow_ok = False
-    reason = ""
-    for row in rows:
-        ok, why = accepts_bid_row(
-            row,
-            bid.morning_issues[row.target_date],
-            tomorrow=bid.tomorrow,
-            bid_starts_at=bid.bid_starts_at,
-        )
-        if ok:
-            accepted.append(row)
-            if row.target_date == bid.tomorrow:
-                tomorrow_ok = True
-        elif row.target_date == bid.tomorrow:
-            reason = why
-    if not tomorrow_ok:
-        return [], weather_ids, reason or "run_unused"
-    return accepted, weather_ids, ""
+    row = next((item for item in rows if item.target_date == tomorrow), None)
+    if row is None:
+        return None, weather_ids, "run_unused"
+    ok, reason = accepts_bid_row(row, morning_row, bid_starts_at)
+    return (row if ok else None), weather_ids, reason
 
 
-def _deliver_bid_issue(
-    job: MethodSlotJob,
-    elapsed: Callable[[], float],
-    regular_mail_open: MailOpenCheck | None,
-) -> bool:
-    region = job.plant.region
-    scope = Scope(job.pk, job.plant_id, region.pk, region.tenant_id)
-    bid = claim_unless_contended("method", job.pk, partial(_claim_bid, scope, regular_mail_open))
-    if bid is None:
-        return False
-    lease = bid.lease
+def _deliver_bid(lease: Lease, elapsed: Callable[[], float]) -> None:
+    morning = morning_reference(lease.job.slot_at)
+    tomorrow = slot_day(lease.job.slot_at, lease.job.plant.region.timezone) + DAY
     site = _site(lease.job, lease.facts, lease.capacity, Mode.PAID, lease.configuration)
+    ctx = bid_context(
+        lease.job.plant_id, morning, tomorrow, lease.job.plant.region, lease.started_at
+    )
+    row: MethodIssue | None = None
+    weather_ids: tuple[int, ...] = ()
+    if isinstance(ctx, str):
+        reason = ctx
+    else:
+        morning_row, kept = ctx
+        try:
+            row, weather_ids, reason = _compute_bid(
+                lease, site, tomorrow, morning_row, kept.pk, kept.starts_at, elapsed
+            )
+        except (ComputeBudgetError, ComputationError, OperationalError, ValueError) as error:
+            if isinstance(error, ValueError):
+                log_failure(
+                    logger, "bid_method_inputs_failed", error, plant_id=lease.facts.plant_id
+                )
+            _retry_bid(
+                lease, "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error"
+            )
+            return
     try:
-        rows, weather_ids, reason = _compute_bid(bid, site, elapsed)
-    except (ComputeBudgetError, ComputationError, OperationalError, ValueError) as error:
-        if isinstance(error, ValueError):
-            log_failure(logger, "bid_method_inputs_failed", error, plant_id=lease.facts.plant_id)
-        code = "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error"
-        _retry_bid(bid, code)
-        return True
-    _commit_bid(bid, rows, weather_ids, reason)
-    return True
+        with transaction.atomic():
+            if not (current := lease.current(weather_ids)):
+                return
+            job, now = current
+            if in_bid_closing_quiet(now):
+                job.attempts = max(0, job.attempts - 1)
+                _wait_until(job, bid_sale_quiet_end(morning), error="")
+                return
+            job.attempts = max(0, job.attempts - 1)
+            if row is not None:
+                if not MethodIssue.objects.filter(
+                    plant_id=job.plant_id,
+                    origin=MethodIssueOrigin.LIVE,
+                    slot_at=row.slot_at,
+                    target_date=tomorrow,
+                ).exists():
+                    MethodIssue.objects.bulk_create([row])
+                    _wake_forecast_updates_if_behind(job, lease, [row], now)
+                _end(job, SlotStatus.SUCCEEDED, now)
+            else:
+                _end(job, SlotStatus.NO_NEW_RUN, now, reason or "no_new_run")
+    except WeatherChangedError:
+        _retry_bid(lease, "weather_withdrawn")
 
 
 def deliver_method_issue(
@@ -1448,7 +1283,6 @@ def deliver_method_issue(
     wait_budget: timedelta = timedelta(),
     wait: Callable[[float], None] = time.sleep,
     started: float | None = None,
-    regular_mail_open: MailOpenCheck | None = None,
 ) -> bool:
     """Whether this call ran the job."""
     began = monotonic() if started is None else started
@@ -1473,10 +1307,13 @@ def deliver_method_issue(
             or held(job, SlotStatus.RUNNING, now)
         ):
             return False
-        if is_bid_slot(job.slot_at):
-            return _deliver_bid_issue(job, elapsed, regular_mail_open)
         region = job.plant.region
         scope = Scope(job_id, job.plant_id, region.pk, region.tenant_id)
+        if is_bid_slot(job.slot_at):
+            lease = claim_unless_contended("method", job_id, partial(_claim, scope, None))
+            if isinstance(lease, Lease):
+                _deliver_bid(lease, elapsed)
+            return isinstance(lease, Lease)
         prepared = _prepare_check(job, elapsed, wait_budget, wait)
         if isinstance(prepared, OpportunityBusy):
             _yield_busy(job_id, prepared.retry_at)

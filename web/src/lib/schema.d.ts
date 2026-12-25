@@ -2294,8 +2294,6 @@ export interface components {
             slot_at: string;
             /** Format: date-time */
             issued_at: string;
-            /** Format: date-time */
-            weather_at?: string | null;
         };
         /**
          * @description * `en` - English

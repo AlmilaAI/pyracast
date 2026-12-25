@@ -33,7 +33,6 @@ from pyracast.method_forecasts.weather_history_delivery import deliver_weather_f
 from pyracast.method_forecasts.weather_requests import centre_run_meter
 from pyracast.notifications.issue_mail_status import forget_forecasts
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
-from pyracast.notifications.scheduler import regular_mail_open
 from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.plants.models import ForecastUpdateLane
 from pyracast.plants.production_import_runtime import deliver_production_import
@@ -103,10 +102,9 @@ MARKET_KINDS = _market_kinds()
     OFFICIAL_SCHEDULE_DISCOVERY,
     MARKET_PRICE,
 ) = MARKET_KINDS
-_DELIVER_METHOD = partial(deliver_in_turn, regular_mail_open=regular_mail_open)
-MORNING_WEATHER = JobKind("collect_morning_weather", "method", _DELIVER_METHOD, priority=10)
+MORNING_WEATHER = JobKind("collect_morning_weather", "method", deliver_in_turn, priority=10)
 WEATHER_ACCESS = JobKind("check_weather_access", "method", deliver_access_probe, priority=10)
-METHOD_ISSUE = JobKind("issue_method_forecast", "method", _DELIVER_METHOD, priority=10)
+METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_in_turn, priority=10)
 FORECAST_UPDATE_FORWARD = JobKind(
     "update_forecast_forward",
     "method",
