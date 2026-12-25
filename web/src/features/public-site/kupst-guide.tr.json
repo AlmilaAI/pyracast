@@ -50,7 +50,7 @@
     },
     "sources": "Dayanak",
     "about": "Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve her sabah e-postayla gönderir.",
-    "definition": "KÜPST, kesinleşmiş günlük üretim/tüketim programından sapma tutarıdır. Gerçekleşen üretimle beklenen üretim arasındaki fark toleransı aşarsa, aşan kısım için kesilir. Enerji dengesizliğinden ayrıdır, aynı saatte ikisi birden çıkabilir. Dengeden sorumlu grup (DSG) içinde mahsuplaşmaz.",
+    "definition": "KÜPST, kesinleşmiş gün öncesi üretim/tüketim programından sapma tutarıdır. Gerçekleşen üretimle beklenen üretim arasındaki fark toleransı aşarsa, aşan kısım için kesilir. Enerji dengesizliğinden ayrıdır, aynı saatte ikisi birden çıkabilir. Dengeden sorumlu grup (DSG) içinde mahsuplaşmaz.",
     "compare": "Depolamalı GES ile karşılaştırın",
     "next": "Bir günün toplam KÜPST tutarını hesaplayın"
 }

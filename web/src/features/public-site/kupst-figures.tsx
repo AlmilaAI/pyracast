@@ -291,7 +291,7 @@ export function PlanWindowFigure({
                 </g>
                 <g textAnchor="middle">
                     <text x={`${2 + openShare / 2}%`} y="7.4375rem">
-                        Koşullu açık
+                        Güncellenebilir
                     </text>
                     <text
                         x={`${2 + openShare / 2}%`}
