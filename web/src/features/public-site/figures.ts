@@ -52,20 +52,24 @@ export function example(day: string) {
 
 function exampleFigure(name: string, day: string): string {
     const { rules, charge } = example(day);
-    const withoutFloor = { ...rules.priceFloor, value: 0 };
-    const figures: Record<string, string> = {
-        plan: energy(charge.planMwh),
-        produced: energy(charge.producedMwh),
-        dayAheadPrice: energyPrice(charge.dayAheadPrice),
-        systemMarginalPrice: energyPrice(charge.systemMarginalPrice),
-        amountWithoutFloor: money(
-            kupstOfHour(exampleHour, { ...rules, priceFloor: withoutFloor })
-                .amount,
-        ),
-    };
-    const figure = figures[name];
-    if (!figure) throw new Error(`No example figure ${name}.`);
-    return figure;
+    switch (name) {
+        case "plan":
+            return energy(charge.planMwh);
+        case "produced":
+            return energy(charge.producedMwh);
+        case "dayAheadPrice":
+            return energyPrice(charge.dayAheadPrice);
+        case "systemMarginalPrice":
+            return energyPrice(charge.systemMarginalPrice);
+        case "amountWithoutFloor": {
+            const priceFloor = { ...rules.priceFloor, value: 0 };
+            return money(
+                kupstOfHour(exampleHour, { ...rules, priceFloor }).amount,
+            );
+        }
+        default:
+            throw new Error(`No example figure ${name}.`);
+    }
 }
 
 // Fills {rule:id}, {from:id} and {example:name}: the text of a page holds no figure of its own.
