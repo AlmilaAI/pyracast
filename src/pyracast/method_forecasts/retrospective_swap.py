@@ -65,7 +65,8 @@ def _forget_updates(plant: Plant, gone: set[int]) -> None:
         return
     ForecastUpdateState.objects.filter(pk__in=outdated).delete()
     if any(ids - gone for ids in outdated.values()):
-        # The updates that still cover a coming day are planned again.
+        # The updates that still cover a coming day are planned again, from the first call on.
         Plant.objects.filter(pk=plant.pk).update(
-            forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", timezone.now())
+            forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", timezone.now()),
+            forecast_update_progress=None,
         )
