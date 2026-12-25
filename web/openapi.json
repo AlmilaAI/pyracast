@@ -12876,7 +12876,7 @@
                     "has_confirmed_file": {
                         "type": "boolean",
                         "default": false,
-                        "description": "True while a confirmed production file is still being saved."
+                        "description": "True until a forecast counts the plant's newest confirmed production file."
                     },
                     "old_production_day": {
                         "type": "string",

@@ -43,6 +43,7 @@ from pyracast.plants.models import (
     MountKind,
     Plant,
     ProductionImportJob,
+    ProductionImportJobStatus,
     ProductionObservation,
     StorageCoupling,
 )
@@ -585,6 +586,20 @@ def confirmed_open_imports() -> QuerySet[ProductionImportJob]:
     )
 
 
+def files_not_counted_yet(now: datetime) -> QuerySet[ProductionImportJob]:
+    """Confirmed files that no forecast counts yet: still being saved, or saved since the plant's
+    last calculation."""
+    calculated = _live_paid(now).filter(plant_id=OuterRef("plant_id")).order_by("-issued_at", "-pk")
+    saved_since = Q(
+        status=ProductionImportJobStatus.SUCCEEDED,
+        sensors_only=False,
+        finished_at__gt=Subquery(calculated.values("issued_at")[:1]),
+    )
+    return ProductionImportJob.objects.filter(
+        saved_since | Q(status__in=OPEN_IMPORT_STATUSES, confirmed_at__isnull=False)
+    )
+
+
 def with_readiness(
     plants: QuerySet[Plant], now: datetime
 ) -> QuerySet[WithAnnotations[Plant, _ReadinessFields]]:
@@ -611,7 +626,7 @@ def with_readiness(
             has_proposal=Exists(PlantCodeProposal.objects.open().filter(plant_id=OuterRef("pk"))),
             has_observations=Exists(ProductionObservation.objects.filter(plant_id=OuterRef("pk"))),
             has_confirmed_file=Exists(
-                confirmed_open_imports().filter(plant_id=OuterRef("pk")),
+                files_not_counted_yet(now).filter(plant_id=OuterRef("pk")),
             ),
         )
     )

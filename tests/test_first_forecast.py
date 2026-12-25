@@ -22,12 +22,19 @@ from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import recorded_call
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.notifications.first_email import LONGER_FILE, FirstEmailWait, first_email_wait
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Row
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, ProductionObservation
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    Plant,
+    ProductionImportJob,
+    ProductionObservation,
+)
 from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.version import NewBaseDiagnostics, open_blend_v5
@@ -369,11 +376,12 @@ def test_only_a_plant_fed_by_files_is_told_its_file_is_short(
         assert answer["production_by_upload"] is not metered
 
 
-def test_a_confirmed_longer_file_is_known_until_it_is_saved(
+def test_a_confirmed_longer_file_is_known_until_a_forecast_counts_it(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     member, _, plant = seeded(9)
     run_morning_schedule(plant, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
     client = Client()
     client.force_login(member)
     url = (
@@ -406,7 +414,11 @@ def test_a_confirmed_longer_file_is_known_until_it_is_saved(
     assert confirmed.json()["status"] == "queued"
     assert known()
     assert deliver()["status"] == "succeeded"
+    assert known()
+    assert first_email_wait(plant, timezone.now()) == FirstEmailWait((), None)
+    ProductionImportJob.objects.update(finished_at=REFERENCE)
     assert not known()
+    assert first_email_wait(plant, timezone.now()) == FirstEmailWait((LONGER_FILE,), None)
 
 
 def test_a_plant_that_loses_its_long_record_returns_to_the_short_one(

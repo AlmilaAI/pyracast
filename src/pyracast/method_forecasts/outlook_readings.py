@@ -9,7 +9,7 @@ from pyracast.method_forecasts.production_record import (
     RecordSource,
     production_record,
 )
-from pyracast.method_forecasts.readiness import confirmed_open_imports, forecast_wait_reasons
+from pyracast.method_forecasts.readiness import files_not_counted_yet, forecast_wait_reasons
 from pyracast.plants.history import OutlookReadings
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.models import Plant
@@ -37,7 +37,8 @@ def outlook_readings(
         return OutlookReadings(
             latest_usable_day=safe_latest_usable_production_day(issue, shown.version),
             production_by_upload=by_upload,
-            has_confirmed_file=by_upload and confirmed_open_imports().filter(plant=plant).exists(),
+            has_confirmed_file=by_upload
+            and files_not_counted_yet(now).filter(plant=plant).exists(),
             old_production_day=record.old_day,
         )
 

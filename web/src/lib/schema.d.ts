@@ -3178,7 +3178,7 @@ export interface components {
             /** @default false */
             production_by_upload?: boolean;
             /**
-             * @description True while a confirmed production file is still being saved.
+             * @description True until a forecast counts the plant's newest confirmed production file.
              * @default false
              */
             has_confirmed_file?: boolean;
