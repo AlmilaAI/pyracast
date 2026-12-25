@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -9,9 +8,8 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
-from django.db import connection, transaction
+from django.db import transaction
 from django.test import Client
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from dramatiq import Message
@@ -393,51 +391,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
     assert_current_issue(new_issue)
 
 
-def _without_provider_queries(operation: Callable[[], object]) -> None:
-    with CaptureQueriesContext(connection) as queries:
-        operation()
-    for row in queries.captured_queries:
-        sql = row["sql"].lower()
-        assert "connections_sitebinding" not in sql, sql
-        assert "connections_provideraccount" not in sql, sql
-
-
-@pytest.mark.parametrize(
-    ("operation", "at"),
-    [
-        pytest.param(_schedule_enrolled, MORNING_TICK, id="method_scheduler"),
-        pytest.param(enqueue_due, REMINDER_TICK, id="reminder_scheduler"),
-        pytest.param(
-            lambda now: list(regions_missing_tomorrow(now)), REMINDER_TICK, id="missing_alert"
-        ),
-    ],
-)
-def test_forecast_schedulers_do_not_join_provider_tables_for_pending_plants(
-    site_free: SiteFree,
-    operation: Callable[[datetime], object],
-    at: datetime,
-) -> None:
-    _forecast_facts(site_free.plant, site_free.operator)
-    _without_provider_queries(lambda: operation(at))
-
-
-def test_method_claim_does_not_read_provider_tables_for_an_approved_plant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    facts = _forecast_facts(plant, system.admin)
-    monkeypatch.setattr(timezone, "now", lambda: MORNING_TICK)
-    _schedule(facts, MORNING_TICK)
-    job = MethodSlotJob.objects.get(plant=plant, slot_at=MORNING)
-    scope = method_runtime.Scope(job.pk, plant.pk, system.region.pk, system.tenant.pk)
-
-    def claim() -> None:
-        assert method_runtime._claim(scope) is not None
-
-    _without_provider_queries(claim)
-
-
-def test_site_free_forecast_and_mail_paths_do_not_read_provider_tables(
+def test_a_site_free_plant_is_forecast_and_mailed_from_its_issue(
     site_free: SiteFree,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -445,18 +399,13 @@ def test_site_free_forecast_and_mail_paths_do_not_read_provider_tables(
     facts = _forecast_facts(site_free.plant, site_free.operator)
     _enable_forecast_reminder(site_free.member, site_free.plant, APPROVED_AT)
     monkeypatch.setattr(timezone, "now", lambda: MORNING_TICK)
-    _without_provider_queries(lambda: _schedule_enrolled(MORNING_TICK))
+    _schedule_enrolled(MORNING_TICK)
     job = MethodSlotJob.objects.get(plant=site_free.plant, slot_at=MORNING)
-
-    def schedule_and_claim() -> None:
-        _schedule(PlantMethodFacts.objects.get(pk=facts.pk), MORNING_TICK)
-        scope = method_runtime.Scope(
-            job.pk, site_free.plant.pk, site_free.region.pk, site_free.tenant.pk
-        )
-        assert method_runtime._claim(scope) is not None
-
-    _without_provider_queries(schedule_and_claim)
-    _without_provider_queries(lambda: list(regions_missing_tomorrow(REMINDER_TICK)))
+    _schedule(PlantMethodFacts.objects.get(pk=facts.pk), MORNING_TICK)
+    scope = method_runtime.Scope(
+        job.pk, site_free.plant.pk, site_free.region.pk, site_free.tenant.pk
+    )
+    assert method_runtime._claim(scope) is not None
     tomorrow = FORECAST_DAY + DAY
     created_issue = issue(facts, tomorrow, MORNING, 25)
     MethodSlotJob.objects.filter(pk=job.pk).update(
@@ -465,39 +414,32 @@ def test_site_free_forecast_and_mail_paths_do_not_read_provider_tables(
         lease_expires_at=None,
         finished_at=MORNING_TICK,
     )
-    _without_provider_queries(lambda: enqueue_due(REMINDER_TICK))
+    enqueue_due(REMINDER_TICK)
     delivery = NotificationDelivery.objects.get(schedule__region=site_free.region)
 
-    def authorize() -> None:
-        with transaction.atomic():
-            locked = _locked_delivery(delivery.pk)
-            assert locked is not None
-            resolved, reason = _authorize(locked, recipient_limit())
-            assert resolved is not None
-            assert reason == ""
+    with transaction.atomic():
+        locked = _locked_delivery(delivery.pk)
+        assert locked is not None
+        resolved, reason = _authorize(locked, recipient_limit())
+        assert resolved is not None
+        assert reason == ""
 
-    def compose_report() -> None:
-        forecast = compose(NotificationDelivery.objects.get(pk=delivery.pk), REMINDER_TICK)
-        assert forecast.issue == created_issue
+    forecast = compose(NotificationDelivery.objects.get(pk=delivery.pk), REMINDER_TICK)
+    assert forecast.issue == created_issue
 
-    def read_outlook() -> None:
-        plant = Plant.objects.get(pk=site_free.plant.pk)
-        selected = chosen_days(plant, tomorrow, tomorrow, now=REMINDER_TICK)[tomorrow]
-        assert selected.issue == created_issue
-        outlook = method_outlook(
-            plant,
-            selected.issue,
-            tomorrow,
-            REMINDER_TICK,
-            resolution_minutes=60,
-            past=False,
-            selection=selected.selection,
-        )
-        assert outlook["result"]["energy_mwh"] == 50
-
-    _without_provider_queries(authorize)
-    _without_provider_queries(compose_report)
-    _without_provider_queries(read_outlook)
+    plant = Plant.objects.get(pk=site_free.plant.pk)
+    selected = chosen_days(plant, tomorrow, tomorrow, now=REMINDER_TICK)[tomorrow]
+    assert selected.issue == created_issue
+    outlook = method_outlook(
+        plant,
+        selected.issue,
+        tomorrow,
+        REMINDER_TICK,
+        resolution_minutes=60,
+        past=False,
+        selection=selected.selection,
+    )
+    assert outlook["result"]["energy_mwh"] == 50
 
 
 def test_site_free_plant_has_a_missing_forecast_alert_and_schedule_link(

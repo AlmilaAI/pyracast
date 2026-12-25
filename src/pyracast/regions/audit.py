@@ -57,7 +57,6 @@ def _market_evidence(value: object) -> bool:
 
 
 OPTIONAL_MARKET_CODE_EVIDENCE = Kind("a reviewed market identity or null", _market_evidence)
-BINDING: DetailShape = {"binding_id": INTEGER}
 LOCATION_REQUEST: DetailShape = {"request_id": INTEGER}
 # The reason is written for the customer and read by every member of the plant's workspace.
 REVIEW_REASON: DetailShape = {"reason": TEXT}
@@ -69,13 +68,6 @@ AUDIT_DETAILS: Mapping[str, DetailShape] = {
     AuditAction.LOCATION_CHANGE_REJECTED: LOCATION_REQUEST,
     AuditAction.LOCATION_CHANGE_WITHDRAWN: LOCATION_REQUEST,
     AuditAction.LOCATION_CHANGE_REBASED: {},
-    AuditAction.BINDING_CONFIGURED: BINDING,
-    AuditAction.CONNECTION_VALIDATED: BINDING,
-    AuditAction.CONNECTION_VALIDATION_FAILED: {
-        **BINDING,
-        "error_code": TEXT,
-        "status_code": OPTIONAL_INTEGER,
-    },
     AuditAction.REGION_APPROVED: {"market_code": OPTIONAL_MARKET_CODE_EVIDENCE},
     AuditAction.REGION_REJECTED: REVIEW_REASON,
     AuditAction.REGION_SUSPENDED: REVIEW_REASON,
@@ -85,7 +77,6 @@ AUDIT_DETAILS: Mapping[str, DetailShape] = {
         "acceptance_source_id": OPTIONAL_INTEGER,
     },
     AuditAction.REGION_RESTORED: {},
-    AuditAction.COLLECTION_SCHEDULE_UPDATED: {},
     AuditAction.REMINDER_SCHEDULE_UPDATED: {
         "schedule_revision": INTEGER,
         "send_time": TEXT,
@@ -93,11 +84,6 @@ AUDIT_DETAILS: Mapping[str, DetailShape] = {
         "visible_recipients": INTEGER,
         "visible_outside": INTEGER,
     },
-    AuditAction.HISTORICAL_REFERENCE_IMPORTED: {},
-    AuditAction.REFERENCE_CAPACITY_NORMALIZED: {},
-    AuditAction.PROVIDER_ACCOUNT_CREATED: {},
-    AuditAction.PROVIDER_SECRET_ROTATED: {},
-    AuditAction.PROVIDER_COOLDOWN_CLEARED: {},
 }
 
 
@@ -106,7 +92,7 @@ def record_audit(
     *,
     actor: User,
     revision: int,
-    region: Region | None = None,
+    region: Region,
     details: Mapping[str, object] | None = None,
 ) -> AuditEvent:
     shapes = AUDIT_DETAILS

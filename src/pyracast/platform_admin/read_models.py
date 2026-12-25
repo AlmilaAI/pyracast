@@ -85,7 +85,6 @@ from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
-    AUTOMATIC_CALIBRATION_ACTIONS,
     OPEN_IMPORT_STATUSES,
     MethodIssueStatus,
     MountKind,
@@ -907,10 +906,8 @@ def _plant_event_detail(action: str, details: Mapping[str, Any]) -> str:
 
 
 def _plant_activity(region_id: int, limit: int) -> list[tuple[datetime, str, int, ActivityRow]]:
-    """A person's plant events and the automatic ones that are not calibration routine."""
     rows = (
         PlantEvent.objects.filter(active_plant("plant__"), plant__region_id=region_id)
-        .exclude(actor__isnull=True, action__in=AUTOMATIC_CALIBRATION_ACTIONS)
         .order_by("-created_at", "-pk")
         .values_list("pk", "action", "created_at", "actor__username", "details")[:limit]
     )
@@ -932,7 +929,7 @@ def _plant_activity(region_id: int, limit: int) -> list[tuple[datetime, str, int
 
 def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
     """Audit events of live plants; for one plant, its plant events merged in, newest first."""
-    events = AuditEvent.objects.filter(active_region("region__"), region__isnull=False)
+    events = AuditEvent.objects.filter(active_region("region__"))
     if region_id is None:
         rows = events.order_by("-created_at", "-pk").values(
             "action", "created_at", "region__name", "actor__username"

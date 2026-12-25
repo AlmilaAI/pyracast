@@ -393,9 +393,7 @@ def test_a_file_before_approval_waits_an_hour_and_then_leads_a_mailed_plants_pas
         files.append((BackgroundKind.PRODUCTION_IMPORT, job.pk))
         if label == "waiting":
             only_pyracast_looks(system)
-            Region.objects.filter(pk=system.region.pk).update(
-                status="pending", approved_binding=None
-            )
+            Region.objects.filter(pk=system.region.pk).update(status="pending")
     _, mailed_plant = make_plant(monkeypatch, label="mailed")
     mail_to(mailed_plant)
     update = (BackgroundKind.FORECAST_UPDATE, _past_day_update(mailed_plant).pk)

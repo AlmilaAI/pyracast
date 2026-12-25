@@ -19,6 +19,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.models import IncidentRevision
 from pyracast.metering.models import EpiasConnection, EpiasSnapshot
+from pyracast.method_forecasts import replay_reads
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import (
@@ -332,6 +333,21 @@ def test_a_damaged_manifest_is_reported_without_its_content_and_the_span_continu
     assert not unpaired(document["days"][1])
     assert text.splitlines()[1] == "MISMATCH: 1 of 2 recorded issues differ"
     assert "sha256" not in text.splitlines()[2]
+
+
+def test_an_issue_of_a_later_release_is_reported_by_that_name_before_its_inputs_are_read(
+    replay: ReplayPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded_morning(replay)
+    row = replay.issue_on(FIRST)
+    rewrite(row, inputs=row.inputs | {"centre_runs": {"kept": "as only that release reads it"}})
+    monkeypatch.setattr(replay_reads, "replayable_versions", lambda: frozenset({CANDIDATE}))
+
+    document = mismatched(replay, FIRST, FIRST, "--candidate", CANDIDATE)
+
+    (mismatch,) = document["replay_check"]["mismatches"]
+    assert (mismatch["issue_id"], mismatch["error"]) == (row.pk, "UnknownVersionError")
+    assert unpaired(document["days"][0])
 
 
 def test_a_mismatch_reaches_stderr_with_exit_status_one_after_the_full_report(

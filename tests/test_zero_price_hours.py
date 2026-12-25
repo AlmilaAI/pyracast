@@ -18,7 +18,6 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident, withdraw_request
 from pyracast.change_requests.zero_price_hours import ZeroPriceHours, zero_price_hours
 from pyracast.errors import DomainError
-from pyracast.forecasts.models import RestoreHold
 from pyracast.mail.errors import NotSentError
 from pyracast.metering.models import MarketPrice
 from pyracast.notifications import jobs, outbox, zero_price_schedule
@@ -30,6 +29,7 @@ from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import asked_plants
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration.kinds import OUTBOUND_MAIL, REMINDER
+from pyracast.orchestration.models import RestoreHold
 from pyracast.plants.models import (
     LicenceKind,
     MethodIssue,
@@ -79,6 +79,11 @@ def ask(plant: Morning, clock: str) -> int:
 def question(plant: Morning, clock: str) -> ZeroPriceHours | None:
     row = asked_plants().get(pk=plant.facts.plant_id)
     return zero_price_hours(row, at(clock))
+
+
+def api_root(plant: Morning) -> str:
+    region = plant.system.region
+    return f"/api/tenants/{region.tenant_id}/regions/{region.pk}/plants/{plant.facts.plant_id}"
 
 
 def viewer(plant: Morning) -> User:
@@ -565,6 +570,33 @@ def test_an_updated_forecast_due_within_a_quarter_of_an_hour_asks_too(
     assert not OutboundMail.objects.exists()
 
 
+def test_yesterdays_stop_and_the_zero_price_are_asked_about_each_with_its_own_link(
+    plant: Morning,
+) -> None:
+    today = at("00:00")
+    plant.outage(today - 12 * HOUR, since=today - 14 * HOUR, until=today)
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    update = plant.update(at("14:03"), "plan")
+    client = Client()
+    client.force_login(plant.system.member)
+
+    listed = client.get(f"{api_root(plant)}/outages/").json()
+    assert [row["open_loss_question"] for row in listed["results"]] == ["ran_over"]
+    assert len(listed["zero_price_hours"]["periods"]) == 2
+
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    regular, updated = (str(message.body) for message in mail.outbox)
+    still_stopped = "Still stopped?"
+    assert still_stopped in regular
+    assert "/outages/" in regular
+    assert "stop-hours" not in regular
+    assert still_stopped not in updated
+    assert f"/outages/#stop-hours-{TOMORROW}" in updated
+
+
 def update_with_the_question_not_sent(
     plant: Morning, monkeypatch: pytest.MonkeyPatch, clock: str
 ) -> NotificationDelivery:
@@ -775,8 +807,7 @@ def test_a_saved_answer_gives_the_announced_total_and_closes_the_question(
     plant.at(at("14:10"))
     client = Client()
     client.force_login(plant.system.member)
-    region = plant.system.region
-    root = f"/api/tenants/{region.tenant_id}/regions/{region.pk}/plants/{plant.facts.plant_id}"
+    root = api_root(plant)
     asked = client.get(f"{root}/outages/").json()["zero_price_hours"]
     first, second = asked["periods"]
     assert (datetime.fromisoformat(first["starts_at"]) - MIDNIGHT) / HOUR == 9
@@ -802,7 +833,7 @@ def test_a_saved_answer_gives_the_announced_total_and_closes_the_question(
     forecast = client.get(f"{root}/forecast/", {"date": TOMORROW.isoformat()}).json()
     total = forecast["outage_scenario"]["result"]["energy_mwh"]
     assert total == pytest.approx(offered.total_mwh - offered.energy_mwh)
-    with pytest.raises(DomainError, match="already covers"):
+    with pytest.raises(DomainError, match="starts on 11 November 09:00 covers part"):
         plan_stop(plant, "14:11", (9, 12), (13, 18))
 
 

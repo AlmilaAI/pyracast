@@ -46,7 +46,7 @@ CONTEXT_ITEMS = (
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("notifications", "0032_updates_throughout_the_day"),
+        ("notifications", "0033_drop_provider_snapshots"),
     ]
 
     operations: ClassVar[list[Operation]] = [

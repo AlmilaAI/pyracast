@@ -8,7 +8,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-#, python-format
 msgid ""
 "%(count)d inverter station counts as in service again from today. Still out?"
 msgid_plural ""
@@ -206,9 +205,6 @@ msgstr "Tekrar gönderilmesin"
 
 msgid "Downloading weather history for the plant's location."
 msgstr "Santralin konumu için geçmiş hava verileri indiriliyor."
-
-msgid "Estimated actuals"
-msgstr "Gerçekleşen tahmini"
 
 msgctxt "workbook sheet"
 msgid "Forecast"
@@ -429,6 +425,11 @@ msgid ""
 "forecast close."
 msgstr ""
 "Son üretim kaydı %(day)s. Yeni dosyayı yüklerseniz tahmin yeniden güçlenir."
+
+#, python-format
+msgid "The plant counts as running again from today. Still stopped?"
+msgstr ""
+"Santral bugünden itibaren yeniden çalışıyor sayılıyor. Hâlâ duruyor mu?"
 
 #, python-format
 msgid ""

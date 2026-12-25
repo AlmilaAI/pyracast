@@ -19,7 +19,6 @@ def test_message_id_is_unique_per_delivery_and_stable_across_attempts() -> None:
         available_at=delivery.available_at,
         preparation_deadline=delivery.preparation_deadline,
         region_revision=delivery.region_revision,
-        snapshot=delivery.snapshot,
     )
 
     prepare_without_wait(delivery, SLOT)
@@ -40,7 +39,6 @@ def test_every_delivery_holds_its_own_message_token() -> None:
             available_at=first.available_at,
             preparation_deadline=first.preparation_deadline,
             region_revision=first.region_revision,
-            snapshot=first.snapshot,
         )
         for offset in (1, 2)
     ]

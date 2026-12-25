@@ -1,29 +1,20 @@
-import math
-import sys
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 from _pytest.mark import ParameterSet
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import DataError, IntegrityError, connection, models, transaction
+from django.db import IntegrityError, connection, models, transaction
 from django.db.models import F
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail, WorkspaceAdminChange, WorkspaceInvitation
 from pyracast.change_requests.models import ChangeRequest, IncidentChange
 from pyracast.change_requests.operations import reject_request
-from pyracast.connections.models import ProviderAccount, SiteBinding
-from pyracast.db import violated_constraint
-from pyracast.forecasts.models import (
-    CollectionJob,
-    HistoricalReferenceImport,
-    ReferenceCapacityNormalization,
-)
 from pyracast.metering.models import (
     DirectoryRefresh,
     EpiasCollectionJob,
@@ -32,7 +23,6 @@ from pyracast.metering.models import (
 )
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import (
-    CalibrationRun,
     Plant,
     PlantConfiguration,
     ProductionImportJob,
@@ -49,10 +39,7 @@ from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import (
     ADMINISTRATOR_CHANGE_RULE,
     AUDIT_DETAILS_RULE,
-    BINDING_REVISION_RULE,
-    CALIBRATION_RUN_RULE,
     CODE_RUN_RULE,
-    IMPORT_SHAPE_RULE,
     INCIDENT_INTERVAL_RULE,
     INVITATION_ACCEPTOR_RULE,
     INVITATION_STATE_RULE,
@@ -60,28 +47,17 @@ from tests.support.invariants import (
     MAIL_CONTEXT_RULE,
     MAIL_INVITATION_RULE,
     METER_PERIOD_RULE,
-    NATIVE_SLOT_RULE,
-    NORMALIZATION_FACTOR_RULE,
     OBSERVATION_CODE_RUN_LINEAGE_RULE,
     OBSERVATION_LINEAGE_RULE,
     OPEN_INVITATION_RULE,
-    PLANT_AUTOMATION_RULE,
     PLANT_NOTICE_RULE,
-    PROVIDER_ACCOUNT_RULE,
     REJECTION_REASON_RULE,
     SEALED_CODE_RULE,
-    SITE_BINDING_RULE,
     STORED_RULES,
     stored_violations,
 )
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import (
-    make_plant_with_provider_rows,
-    stored_calibration,
-    stored_normalization,
-    with_provider_rows,
-)
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db
@@ -154,37 +130,6 @@ def changing(stored: Callable[[pytest.MonkeyPatch], Rows], **values: object) -> 
     return stage
 
 
-def collection_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    system = with_provider_rows(make_system())
-    job = CollectionJob.objects.create(
-        binding=system.binding, scheduled_for=NOW, target_date=NOW.date(), available_at=NOW
-    )
-    return CollectionJob.objects.filter(pk=job.pk)
-
-
-def reference_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    system = with_provider_rows(make_system())
-    record = HistoricalReferenceImport.objects.create(
-        binding=system.binding,
-        content_sha256="a" * 64,
-        source_name="fixture",
-        source_settings={},
-        imported_by=system.admin,
-        created_at=NOW,
-        interval_count=1,
-    )
-    job = CollectionJob.objects.create(
-        binding=system.binding,
-        reference_import=record,
-        endpoint="historical_import",
-        scheduled_for=NOW,
-        target_date=NOW.date(),
-        available_at=NOW,
-        status="succeeded",
-    )
-    return CollectionJob.objects.filter(pk=job.pk)
-
-
 def epias_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
     connected(monkeypatch)
     return EpiasCollectionJob.objects.filter(pk=EpiasCollectionJob.objects.earliest("pk").pk)
@@ -226,30 +171,6 @@ def meter_period_continued_over(**identity: object) -> Stage:
         return lambda: EpiasConnectionRevision.objects.create(**(values | identity))
 
     return stage
-
-
-def calibration_run(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    run = stored_calibration(
-        *make_plant_with_provider_rows(monkeypatch), status="pending", completed_at=None
-    )
-    return CalibrationRun.objects.filter(pk=run.pk)
-
-
-def finished_run(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    system, plant = make_plant_with_provider_rows(monkeypatch)
-    run = CalibrationRun.objects.create(
-        plant=plant,
-        configuration=PlantConfiguration.objects.get(plant=plant),
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=NOW,
-        status="insufficient",
-        assessment="insufficient",
-        completed_at=NOW,
-    )
-    return CalibrationRun.objects.filter(pk=run.pk)
 
 
 def delivery(monkeypatch: pytest.MonkeyPatch) -> Rows:
@@ -357,61 +278,6 @@ def audit_event(monkeypatch: pytest.MonkeyPatch) -> Rows:
     return AuditEvent.objects.filter(pk=event.pk)
 
 
-def second_slot(endpoint: str) -> Stage:
-    def stage(monkeypatch: pytest.MonkeyPatch) -> Write:
-        system = with_provider_rows(make_system())
-        jobs = [
-            CollectionJob.objects.create(
-                binding=system.binding,
-                endpoint=endpoint,
-                scheduled_for=slot,
-                target_date=NOW.date(),
-                available_at=NOW,
-            )
-            for slot in (NOW, NOW + timedelta(hours=1))
-        ]
-        rows = CollectionJob.objects.filter(pk=jobs[1].pk)
-        return lambda: rows.update(scheduled_for=NOW)
-
-    return stage
-
-
-def normalization(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    stored_normalization(with_provider_rows(make_system(approved=True)), date(2026, 11, 7))
-    return ReferenceCapacityNormalization.objects.all()
-
-
-def provider_account(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    return ProviderAccount.objects.filter(pk=with_provider_rows(make_system()).account.pk)
-
-
-def validated_binding(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    return SiteBinding.objects.filter(pk=with_provider_rows(make_system(approved=True)).binding.pk)
-
-
-def duplicate_binding_revision(monkeypatch: pytest.MonkeyPatch) -> Write:
-    system = with_provider_rows(make_system())
-    duplicate = SiteBinding.objects.get(pk=system.binding.pk)
-    duplicate.pk = None
-    duplicate.region_revision += 1
-    duplicate.save()
-    rows = SiteBinding.objects.filter(pk=duplicate.pk)
-    return lambda: rows.update(region_revision=system.region.revision)
-
-
-def plant_automation(*, enabled: bool, by_member: bool, next_check: bool) -> Stage:
-    def stage(monkeypatch: pytest.MonkeyPatch) -> Write:
-        system, plant = make_plant(monkeypatch)
-        rows = Plant.objects.filter(pk=plant.pk)
-        return lambda: rows.update(
-            automatic_calibration_enabled=enabled,
-            automatic_calibration_enabled_by=system.member if by_member else None,
-            next_calibration_check_at=NOW if next_check else None,
-        )
-
-    return stage
-
-
 def observation(
     system: System, plant: Plant, start: datetime, length: timedelta, **values: object
 ) -> ProductionObservation:
@@ -474,16 +340,7 @@ def lease_breaches(
 
 INVITATIONS = "accounts_workspaceinvitation"
 MAIL = "notifications_outboundmail"
-JOBS = "forecasts_collectionjob"
-ACCOUNTS = "connections_provideraccount"
-BINDINGS = "connections_sitebinding"
-RUNS = "plants_calibrationrun"
-PLANTS = "plants_plant"
 OBSERVATIONS = "plants_productionobservation"
-FACTOR_GUARD = check(
-    "forecasts_referencecapacitynormalization",
-    "referencecapacitynormalization_target_over_source_chk",
-)
 LINEAGE = row_trigger(
     OBSERVATIONS,
     "productionobservation_revision_guard",
@@ -507,16 +364,6 @@ CODE_RUN_GUARD = row_trigger(
 )
 BREACHES = [
     *lease_breaches(
-        JOBS,
-        collection_job,
-        "running",
-        "pending",
-        {
-            "stale-with-token": {"status": "stale", "lease_token": TOKEN},
-            "stale-with-lease": {"status": "stale", "lease_token": TOKEN, "lease_expires_at": NOW},
-        },
-    ),
-    *lease_breaches(
         "metering_epiascollectionjob",
         epias_job,
         "running",
@@ -524,7 +371,6 @@ BREACHES = [
         {"failed-with-lease": {"status": "failed", "lease_token": TOKEN, "lease_expires_at": NOW}},
     ),
     *lease_breaches("metering_directoryrefresh", directory_refresh, "running", "pending"),
-    *lease_breaches(RUNS, calibration_run, "running", "pending"),
     *lease_breaches(
         "plants_productionimportjob",
         production_import_job,
@@ -656,43 +502,6 @@ BREACHES = [
         )
         for name, details in (("details-a-list", []), ("details-text", "changed"))
     ),
-    breach(
-        "import-endpoint-without-import",
-        (JOBS, IMPORT_SHAPE_RULE),
-        changing(collection_job, endpoint="historical_import"),
-        check(JOBS, "collectionjob_reference_import_chk"),
-    ),
-    *(
-        breach(
-            f"import-under-the-{endpoint}-endpoint",
-            (JOBS, IMPORT_SHAPE_RULE),
-            changing(reference_import_job, endpoint=endpoint),
-            check(JOBS, "collectionjob_reference_import_chk"),
-        )
-        for endpoint in ("forecasts", "scaled_forecasts")
-    ),
-    breach(
-        "unfinished-import",
-        (JOBS, IMPORT_SHAPE_RULE),
-        changing(reference_import_job, status="pending"),
-        check(JOBS, "collectionjob_import_status_chk"),
-    ),
-    *(
-        breach(
-            f"second-{endpoint}-job-of-a-slot",
-            (JOBS, NATIVE_SLOT_RULE),
-            second_slot(endpoint),
-            unique_index("collectionjob_binding_endpoint_scheduled_for_uniq"),
-            rows=2,
-        )
-        for endpoint in ("forecasts", "estimated_actuals")
-    ),
-    breach(
-        "factor-not-the-quotient",
-        ("forecasts_referencecapacitynormalization", NORMALIZATION_FACTOR_RULE),
-        changing(normalization, factor=F("factor") * 2),
-        FACTOR_GUARD,
-    ),
     *(
         breach(
             name,
@@ -724,79 +533,6 @@ BREACHES = [
                 {"eic": "40X0000000000009", "meter_period_start": 2},
             ),
             ("code-run-across-a-revision-gap", {"revision": 3, "meter_period_start": 3}),
-        )
-    ),
-    *(
-        breach(
-            name,
-            (ACCOUNTS, PROVIDER_ACCOUNT_RULE),
-            changing(provider_account, **values),
-            check(ACCOUNTS, constraint),
-        )
-        for name, values, constraint in (
-            ("no-quota", {"daily_quota": 0}, "provideraccount_daily_quota_chk"),
-            ("quota-over-ten", {"daily_quota": 11}, "provideraccount_daily_quota_chk"),
-            (
-                "no-credential",
-                {"credential_revision": 0},
-                "provideraccount_credential_revision_chk",
-            ),
-            (
-                "failure-of-no-credential",
-                {"authentication_failed_revision": 0},
-                "provideraccount_authentication_failed_revision_chk",
-            ),
-            (
-                "failure-of-a-later-credential",
-                {"authentication_failed_revision": F("credential_revision") + 1},
-                "provideraccount_authentication_failed_revision_chk",
-            ),
-        )
-    ),
-    *(
-        breach(
-            name,
-            (BINDINGS, SITE_BINDING_RULE),
-            changing(validated_binding, **values),
-            check(BINDINGS, "sitebinding_validated_chk"),
-        )
-        for name, values in (
-            ("validated-without-revision", {"validated_credential_revision": None}),
-            ("revision-without-moment", {"validated_at": None}),
-            ("revision-of-no-credential", {"validated_credential_revision": 0}),
-        )
-    ),
-    breach(
-        "two-bindings-of-one-revision",
-        (BINDINGS, BINDING_REVISION_RULE),
-        duplicate_binding_revision,
-        check(BINDINGS, "sitebinding_region_region_revision_uniq"),
-        rows=2,
-    ),
-    breach(
-        "finished-without-completion",
-        (RUNS, CALIBRATION_RUN_RULE),
-        changing(finished_run, completed_at=None),
-        check(RUNS, "calibrationrun_completed_at_chk"),
-    ),
-    breach(
-        "assessment-outside-the-vocabulary",
-        (RUNS, CALIBRATION_RUN_RULE),
-        changing(finished_run, assessment="excellent"),
-        check(RUNS, "calibrationrun_assessment_chk"),
-    ),
-    *(
-        breach(
-            name,
-            (PLANTS, PLANT_AUTOMATION_RULE),
-            plant_automation(enabled=enabled, by_member=by_member, next_check=next_check),
-            check(PLANTS, "plant_automation_chk"),
-        )
-        for name, enabled, by_member, next_check in (
-            ("enabled-without-user", True, False, True),
-            ("enabled-without-next-check", True, True, False),
-            ("disabled-with-user", False, True, False),
-            ("disabled-with-next-check", False, False, True),
         )
     ),
     breach(
@@ -874,66 +610,3 @@ def test_every_stored_rule_has_a_breach() -> None:
 
     assert len(set(STORED_RULES)) == len(STORED_RULES)
     assert covered == set(STORED_RULES)
-
-
-LARGEST = sys.float_info.max
-SMALLEST = math.ulp(0.0)
-STORED = "stored"
-NOT_THE_QUOTIENT = FACTOR_GUARD.refusal
-# PostgreSQL refuses a quotient that overflows or underflows to zero before the check compares.
-OUT_OF_RANGE = "NumericValueOutOfRange"
-# (source, target, factor, outcome on the intact database) at the float8 edges of the rule's terms.
-FLOAT_LIMITS = (
-    (1e308, 1e-10, 1e-10 / 1e308, STORED),
-    (1e308, 1e-10, math.nextafter(1e-10 / 1e308, 1), NOT_THE_QUOTIENT),
-    (1e308, sys.float_info.min, SMALLEST, OUT_OF_RANGE),
-    (4.0, SMALLEST, SMALLEST, OUT_OF_RANGE),
-    (1.5, SMALLEST, SMALLEST / 1.5, STORED),
-    (1.0, 1e-320, 1e-320, STORED),
-    (3.0, LARGEST, LARGEST / 3, STORED),
-    (0.5, 6e307, 6e307 / 0.5, STORED),
-    (math.nextafter(1.0, 0), LARGEST, LARGEST, OUT_OF_RANGE),
-    (0.5, LARGEST, 1.0, OUT_OF_RANGE),
-    (1e-10, 1e300, 1.0, OUT_OF_RANGE),
-    (2.0, 3.0, 1.5, STORED),
-    (2.0, 3.0, math.nextafter(1.5, 2), NOT_THE_QUOTIENT),
-)
-FACTOR_LABEL = f"forecasts_referencecapacitynormalization: {NORMALIZATION_FACTOR_RULE}"
-
-
-def stored_outcome(rows: Rows, source: float, target: float, factor: float) -> str:
-    try:
-        with transaction.atomic():
-            rows.update(source_capacity_kw=source, target_capacity_kw=target, factor=factor)
-    except IntegrityError as error:
-        return violated_constraint(error) or str(error)
-    except DataError as error:
-        return type(error.__cause__).__name__
-    return STORED
-
-
-def test_the_database_stores_a_factor_only_as_the_exact_quotient_at_the_float_limits(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    rows = normalization(monkeypatch)
-
-    outcomes = [
-        stored_outcome(rows, source, target, factor) for source, target, factor, _ in FLOAT_LIMITS
-    ]
-
-    assert outcomes == [intact for *_, intact in FLOAT_LIMITS]
-
-
-def test_the_audit_reports_exactly_the_factors_that_are_not_the_quotient_at_the_float_limits(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    rows = normalization(monkeypatch)
-    reported = []
-    with lifted(FACTOR_GUARD):
-        for source, target, factor, _ in FLOAT_LIMITS:
-            rows.update(source_capacity_kw=source, target_capacity_kw=target, factor=factor)
-            reported.append(stored_violations())
-
-    assert reported == [
-        {} if intact == STORED else {FACTOR_LABEL: 1} for *_, intact in FLOAT_LIMITS
-    ]

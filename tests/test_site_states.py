@@ -4,12 +4,10 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
-from django.db.models import F
 from django.test import Client
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.connections.models import SiteBinding
 from pyracast.plants import operations
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values
@@ -24,9 +22,8 @@ from tests.support.errors import raises_code
 from tests.support.ob4 import SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import make_plant_with_provider_rows, with_provider_rows
 from tests.support.sites import submit_site
-from tests.support.trash_operations import provider_sibling_plant, sibling
+from tests.support.trash_operations import sibling, sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -65,27 +62,6 @@ def test_an_approved_plant_with_a_current_connection_needs_no_attention(
 def test_an_approved_plant_without_a_provider_site_has_no_edit_block(site_free: SiteFree) -> None:
     assert approve_without_site(site_free).status_code == 302
     assert _states(site_free, site_free.region) == (None, None)
-
-
-def test_an_approved_plant_remains_editable_with_a_disabled_account(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    system = with_provider_rows(system)
-    system.account.enabled = False
-    system.account.save(update_fields=("enabled",))
-    revised = revise_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        PlantParameters(
-            production_start=declared_start(plant) - timedelta(days=1),
-            name="Plant",
-        ),
-    )
-    assert revised.current_configuration_id != plant.current_configuration_id
-    assert _states(system, system.region) == (None, None)
 
 
 @pytest.mark.parametrize(
@@ -208,17 +184,14 @@ def test_a_rejected_location_without_a_plant_records_the_setup_for_its_resubmiss
 def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_the_plants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant_with_provider_rows(monkeypatch)
+    system, _ = make_plant(monkeypatch)
     added = 0
 
     def seed(count: int) -> None:
         nonlocal added
         for _ in range(count):
             added += 1
-            broken = provider_sibling_plant(system)
-            SiteBinding.objects.filter(region=broken.region).update(
-                validated_credential_revision=F("validated_credential_revision") + 1
-            )
+            sibling_plant(system)
             suspended = sibling(system)
             create_plant(
                 Member(system.member),

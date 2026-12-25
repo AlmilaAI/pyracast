@@ -69,12 +69,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.approval import decide_review, resubmit_region
-from pyracast.plants.models import (
-    CalibrationRun,
-    ForecastIssuance,
-    Plant,
-    PlantEvent,
-)
+from pyracast.plants.models import Plant, PlantEvent
 from pyracast.plants.parameters import declaration
 from pyracast.trash import restore_region, trash_region
 from tests.support.admin_setup import form_fields
@@ -322,7 +317,6 @@ def approve(plant: Plant, client: Client) -> None:
     assert response.status_code == 302, response.content
     plant.refresh_from_db()
     assert plant.current_configuration is not None
-    assert plant.current_configuration.binding_id is None
 
 
 class MeteringCycle:
@@ -792,9 +786,8 @@ def reconcile(lookup_id: int) -> None:
     onboarding.reconcile_eic_lookup(lookup_id)
 
 
-def approval_artifacts() -> tuple[set[int], set[int], set[int]]:
+def approval_artifacts() -> tuple[set[int], set[int]]:
     return (
-        set(ForecastIssuance.objects.values_list("pk", flat=True)),
         set(NotificationDelivery.objects.values_list("pk", flat=True)),
         set(
             OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED).values_list(
@@ -886,7 +879,7 @@ def test_two_reconcilers_connect_one_approved_plant_without_a_weather_site(
     connect_workspace(space, plant, lookup.pk)
     approve(plant, admin)
     before = approval_artifacts()
-    assert len(before[2]) == 1
+    assert len(before[1]) == 1
 
     behind_open_transaction(lambda: reconcile(lookup.pk), lambda: reconcile(lookup.pk))
 
@@ -910,7 +903,6 @@ def test_two_reconcilers_connect_one_approved_plant_without_a_weather_site(
     assert jobs.values("scheduled_for").distinct().count() == 1
     assert directories.calls == ["realtime", "settlement"]
     assert PlantCodeProposal.objects.get(pk=lookup.pk).resolution == "connected"
-    assert not CalibrationRun.objects.filter(plant=plant).exists()
     assert approval_artifacts() == before
 
 

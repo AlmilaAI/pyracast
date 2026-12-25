@@ -5,8 +5,6 @@ from django.db import models
 from django.db.models import F, Q
 
 from pyracast.db import choices_check
-from pyracast.incidents.detection_state import OutageDetectionScan as OutageDetectionScan
-from pyracast.incidents.detection_state import OutageReferenceDecision as OutageReferenceDecision
 from pyracast.plants.models import TsTzRange
 
 
@@ -166,7 +164,6 @@ class OpenLossAnswer(models.Model):
 
 
 class OutageCandidateKind(models.TextChoices):
-    SHORT_STOP = "short_stop", "Short stop"
     PERSISTENT_DERATING = "persistent_derating", "Persistent derating"
     FULL_STOP = "full_stop", "Full stop"
 
@@ -314,6 +311,7 @@ class OutageCandidateEvidence(models.Model):
 class StopVerdict(models.TextChoices):
     ASKED = "asked", "Asked"
     RECORDED = "recorded", "A record or plan covers it"
+    # No longer given; decisions stored with these two stay proven stops.
     ANSWERED = "answered", "A person refused it before"
     OPEN_QUESTION = "open_question", "Another card asks already"
     PRICE = "price", "The market price was zero"

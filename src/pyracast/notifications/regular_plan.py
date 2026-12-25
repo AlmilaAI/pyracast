@@ -5,7 +5,6 @@ from zoneinfo import ZoneInfo
 from django.db.models import Max
 from django.db.models.functions import Coalesce
 
-from pyracast.forecasts.models import RestoreHold
 from pyracast.local_time import local_day_bounds
 from pyracast.notifications.delivery_ends import OPEN_STATUSES
 from pyracast.notifications.eligibility import region_can_notify
@@ -18,6 +17,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.recipients import freeze_recipients, recipient_keys
 from pyracast.notifications.reminder_slot import regular_deliveries
 from pyracast.notifications.send_window import regular_deadline, regular_slot, slot_closed
+from pyracast.orchestration.models import RestoreHold
 
 DAY = timedelta(days=1)
 

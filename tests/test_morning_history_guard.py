@@ -12,7 +12,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
@@ -25,6 +24,7 @@ from pyracast.openmeteo.series import Model
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueStatus,

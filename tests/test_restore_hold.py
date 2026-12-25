@@ -30,7 +30,6 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceRole,
 )
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.notifications import outbox, runtime
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -41,6 +40,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.transmitting import TransmittingMail, transmitting_mail
 from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.approval import decide_review
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import correct_location, submit_region

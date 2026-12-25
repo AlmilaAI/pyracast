@@ -11,7 +11,7 @@ from enum import StrEnum
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 
-from pyracast.forecasts.models import RestoreHold
+from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach import departure
 from pyracast.outreach.invoices import DECIDE, TELEPHONE, WRITE, lateness
 from pyracast.outreach.models import (

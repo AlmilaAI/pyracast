@@ -45,6 +45,7 @@ from .inputs import (
     recorded_call,
     recorded_inputs_match,
 )
+from .issue import UnknownVersionError
 from .payloads import hourly_power, power_payload, recorded_steps
 from .replay_hours import ReplayedHours, hourly_report, pair_hours
 from .replay_scores import (
@@ -60,7 +61,7 @@ from .replay_scores import (
     pair_day,
     unpaired,
 )
-from .replay_versions import replay_forecast, uncorrected_hours
+from .replay_versions import replay_forecast, replayable_versions, uncorrected_hours
 from .retrospective import day_ahead_slot, first_morning_at, latest_facts
 from .retrospective_runtime import PastConfiguration, past_configuration, past_weather_site
 
@@ -302,7 +303,7 @@ def _b_not_run(span: _Span, a: _Arm) -> _Arm:
     )
 
 
-def _damaged_day(
+def _unreadable_day(
     span: _Span, day: date, counted: MethodIssue, row: MethodIssue, fault: str
 ) -> _ReplayedDay:
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
@@ -321,6 +322,8 @@ def _damaged_day(
 
 def _recorded_day(span: _Span, day: date, counted: MethodIssue) -> _ReplayedDay:
     row = span.recorded[counted.pk]
+    if row.version not in replayable_versions():
+        return _unreadable_day(span, day, counted, row, UnknownVersionError.__name__)
     row.facts.plant = span.plant
     try:
         with decoding("method_issue", row.pk):
@@ -328,7 +331,7 @@ def _recorded_day(span: _Span, day: date, counted: MethodIssue) -> _ReplayedDay:
             prepared = call.prepare()
             inputs_equal = recorded_inputs_match(row, prepared)
     except DamagedStoredDataError as damaged:
-        return _damaged_day(span, day, counted, row, damaged.fault)
+        return _unreadable_day(span, day, counted, row, damaged.fault)
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
     output = run_arm(row.version, prepared, call.site)
     produced = output.days.get(day)

@@ -144,7 +144,6 @@ def paused_slot(schedule: ReminderSchedule) -> NotificationDelivery:
     delivery = NotificationDelivery.objects.get(schedule=schedule, scheduled_for=SLOT)
     assert delivery.status == "skipped"
     assert candidates(delivery) == []
-    assert delivery.snapshot is None
     return delivery
 
 

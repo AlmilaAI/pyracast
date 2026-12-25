@@ -10,7 +10,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, UserLanguagePreference, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
-from pyracast.forecasts.models import RequestAttempt
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders, get_reminder_schedule
@@ -68,7 +67,6 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     assert old_client.put(url, values, content_type="application/json").status_code == 403
     User.objects.filter(pk=system.member.pk).update(is_active=False, email="changed@example.com")
     UserLanguagePreference.objects.create(user=system.member, language="en")
-    before = RequestAttempt.objects.count()
     identifiers = enqueue_due(SLOT)
     assert len(identifiers) == 1
     delivery = NotificationDelivery.objects.get(pk=identifiers[0])
@@ -76,7 +74,6 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     assert delivery.language == "tr"
     assert process_notification(delivery.pk, SLOT)
     assert len(mail.outbox) == 1
-    assert RequestAttempt.objects.count() == before
     response = new_client.put(
         url, member_bound(new_client, url, values), content_type="application/json"
     )

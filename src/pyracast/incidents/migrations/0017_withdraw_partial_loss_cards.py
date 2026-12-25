@@ -6,17 +6,19 @@ from django.db.migrations.operations.base import Operation
 from django.db.migrations.state import StateApps
 from django.db.models.functions import Now
 
+from pyracast.db import stored_rows
+
 RULE_STATE = ("onset", "active", "recovery", "healthy_through")
 
 
-def withdraw_cards(apps: StateApps, _editor: BaseDatabaseSchemaEditor) -> None:
-    apps.get_model("incidents", "OutageCandidate").objects.filter(
+def withdraw_cards(apps: StateApps, editor: BaseDatabaseSchemaEditor) -> None:
+    stored_rows(apps, editor, "incidents.OutageCandidate").filter(
         kind="persistent_derating", review_status="pending", retired_at__isnull=True
     ).update(retired_at=Now())
 
 
-def forget_rule_state(apps: StateApps, _editor: BaseDatabaseSchemaEditor) -> None:
-    scans = apps.get_model("incidents", "OutageDetectionScan").objects
+def forget_rule_state(apps: StateApps, editor: BaseDatabaseSchemaEditor) -> None:
+    scans = stored_rows(apps, editor, "incidents.OutageDetectionScan")
     scans.filter(reference_unresolved_reason="single_source_seasonal_refused").update(
         reference_unresolved_reason="",
         reference_unresolved_configuration=None,

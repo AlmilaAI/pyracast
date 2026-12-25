@@ -8,7 +8,7 @@ import pytest
 from django.db import connection
 
 from deploy.watchdog import failing_delivery
-from pyracast.forecasts.models import DispatcherPhase
+from pyracast.orchestration.models import DispatcherPhase
 from tests.support.container_logs import shipped
 from tests.support.log_filters import filter_of, matches, resources
 
