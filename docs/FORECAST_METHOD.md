@@ -65,10 +65,10 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 day on; for today and the day after `open-blend-v5`, or `open-blend-v5-shared` from
 `pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days on. Where one fails or withholds a day the next
 answers: v6, that of the record, `open-blend-v4`.
-- `TOMORROW_VERSION` and `LONG_RECORD_VERSION` in `pyracast.method_forecasts.issue`, set to an earlier version,
-  return every plant to it; stored days keep theirs. A release with
-  `pyracast.method_forecasts.issue.UnknownVersionError` shows and mails later releases' days, recomputing one
-  only when its own capacity in service changes; under an earlier one turn back only by `TOMORROW_VERSION`.
+- Turn back by setting `TOMORROW_VERSION` or `LONG_RECORD_VERSION` in `pyracast.method_forecasts.issue` to an
+  earlier version; stored days keep theirs. A release that does not hold `open-blend-v6` under 14
+  counted days as provisional would mail it. A later release's version is shown and mailed, recomputed only
+  when the day's power changes.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models.
