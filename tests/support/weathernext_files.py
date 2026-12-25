@@ -5,7 +5,6 @@ import re
 from collections.abc import Callable, Mapping
 from compression import zstd
 from dataclasses import replace
-from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -18,7 +17,6 @@ from tests.support.public_store import StoredObject, part_of, whole
 
 HOST = "wn.dynamical.org"
 FIELD = "surface_solar_radiation_downwards_1hr_mean"
-WRITTEN_AT = datetime(2026, 12, 25, 7, 10, 30, 508180, tzinfo=UTC)
 NOTE: dict[str, Any] = {
     "shape": [360, 1801, 3600],
     "data_type": "float32",
@@ -70,7 +68,6 @@ class WeatherNextFiles:
             said = {cell: day[end - 1] for cell, day in light.items()}
             self.objects[self.hour(end)] = whole(globe(said))
         self.requests: list[httpx.Request] = []
-        self.says_when = True
         self.before_answer: Callable[[str], None] = lambda _: None
 
     def hour(self, end: int) -> str:
@@ -89,11 +86,7 @@ class WeatherNextFiles:
         self.requests.append(request)
         path = request.url.path.removeprefix("/")
         self.before_answer(path)
-        response = part_of(self.objects.get(path), request)
-        if response.is_success and self.says_when:
-            # It names no time of the last change in the usual header.
-            response.headers["x-goog-generation"] = str(int(WRITTEN_AT.timestamp() * 1_000_000))
-        return response
+        return part_of(self.objects.get(path), request)
 
 
 def serve(monkeypatch: pytest.MonkeyPatch, files: WeatherNextFiles) -> WeatherNextFiles:

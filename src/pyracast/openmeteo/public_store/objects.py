@@ -3,7 +3,7 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from threading import Lock
 from time import monotonic
@@ -228,13 +228,9 @@ class StoreObjects:
 
 
 def _changed_at(response: httpx.Response) -> datetime | None:
-    changed = response.headers.get("Last-Modified")
     try:
-        if changed is not None:
-            return parsedate_to_datetime(changed)
-        # Google's storage numbers an object by the microsecond of its writing.
-        return datetime.fromtimestamp(int(response.headers["x-goog-generation"]) / 1e6, UTC)
-    except KeyError, ValueError, OverflowError, OSError:
+        return parsedate_to_datetime(response.headers["Last-Modified"])
+    except KeyError, ValueError:
         return None
 
 

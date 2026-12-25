@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from compression import zstd
-from datetime import date
+from datetime import UTC, date, datetime
 
 import numpy as np
 import pytest
@@ -16,7 +16,6 @@ from tests.support.public_store import StoredObject
 from tests.support.weathernext import LIGHT
 from tests.support.weathernext_files import (
     NOTE,
-    WRITTEN_AT,
     Cell,
     WeatherNextFiles,
     globe,
@@ -62,6 +61,8 @@ def test_every_point_has_the_cell_and_whole_watts_of_the_paid_service(
         for number, cell in enumerate(cells.values())
     }
     files = serve(monkeypatch, WeatherNextFiles(RUN, light))
+    answered_at: list[datetime] = []
+    files.before_answer = lambda _: answered_at.append(datetime.now(UTC))
 
     content = _read(*cells)
 
@@ -71,7 +72,9 @@ def test_every_point_has_the_cell_and_whole_watts_of_the_paid_service(
         for number in range(len(cells))
     ]
     assert content.per_unit == 1
-    assert content.published_at == WRITTEN_AT
+    # The store does not say when it wrote, so the run counts from the end of its reading.
+    assert content.published_at is not None
+    assert answered_at[-1] <= content.published_at <= datetime.now(UTC)
     assert content.layout == {
         "points": [list(point) for point in cells],
         "hours_end_utc": list(range(1, 25)),
@@ -144,6 +147,11 @@ def test_an_hour_replaced_between_two_reads_is_refused(files: WeatherNextFiles) 
         {"attributes": NOTE["attributes"] | {"units": "W m**-2"}},
         {"attributes": NOTE["attributes"] | {"grid_degrees": 0.05}},
         {"attributes": None},
+        {"fill_value": -999.0},
+        {"attributes": NOTE["attributes"] | {"_FillValue": -999.0}},
+        {"attributes": NOTE["attributes"] | {"missing_value": -999.0}},
+        {"attributes": NOTE["attributes"] | {"scale_factor": 2.0}},
+        {"attributes": NOTE["attributes"] | {"add_offset": 10.0}},
     ],
 )
 def test_a_changed_note_is_refused_before_any_hour_is_asked(
@@ -190,10 +198,4 @@ def test_light_in_the_night_tells_of_another_place_or_hour(files: WeatherNextFil
     assert _read().values[0, 19] == 1
 
     files.replace(files.hour(20), globe({CELL: 40.0}))
-    assert _failure() == UNREADABLE
-
-
-def test_a_store_that_does_not_say_when_it_wrote_is_refused(files: WeatherNextFiles) -> None:
-    files.says_when = False
-
     assert _failure() == UNREADABLE

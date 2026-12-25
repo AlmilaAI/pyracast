@@ -17,7 +17,7 @@ class Content:
     values: npt.NDArray[np.floating]
     # The meaning of each axis, in the order of the shape.
     layout: Mapping[str, object]
-    # When the source last changed one of the run's own files.
+    # When the source last changed one of the run's own files, or else when all were read.
     published_at: datetime | None
     per_unit: int = 16
 

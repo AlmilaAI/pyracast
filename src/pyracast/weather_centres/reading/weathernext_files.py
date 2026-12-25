@@ -6,7 +6,7 @@ be read from its front, and says neither its hour nor its place.
 
 from collections.abc import Sequence
 from compression.zstd import ZstdDecompressor, ZstdError, get_frame_info
-from datetime import datetime, time
+from datetime import UTC, datetime, time
 
 import numpy as np
 import numpy.typing as npt
@@ -33,10 +33,19 @@ _NOTE = {
     "shape": [_LEADS, _ROWS, _COLUMNS],
     "data_type": "float32",
     "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [1, _ROWS, _COLUMNS]}},
+    "fill_value": "NaN",
     "codecs": _ENCODED,
     "dimension_names": ["lead_time", "lat_0p1", "lon_0p1"],
 }
-_MEANING = {"units": "J m**-2", "grid_degrees": 0.1, "step_type": "accumulated"}
+_MEANING = {
+    "units": "J m**-2",
+    "grid_degrees": 0.1,
+    "step_type": "accumulated",
+    # No number, as a double.
+    "_FillValue": "AAAAAAAA+H8=",
+}
+# With one of these a stored number would no longer be the light itself.
+_RECODED = {"missing_value", "scale_factor", "add_offset"}
 _HEAD_BYTES = 64
 # What reaches the north of Turkey in nearly every hour: a request costs a second whatever it asks.
 PART_BYTES = 18 * 1024 * 1024
@@ -50,8 +59,11 @@ def _check_note(objects: StoreObjects, folder: str) -> None:
     note = objects.document(f"{folder}/{_FIELD}/zarr.json")
     if not isinstance(note, dict) or not isinstance(note.get("attributes"), dict):
         raise unreadable()
-    if any(note.get(name) != value for name, value in _NOTE.items()) or any(
-        note["attributes"].get(name) != value for name, value in _MEANING.items()
+    attributes = note["attributes"]
+    if (
+        any(note.get(name) != value for name, value in _NOTE.items())
+        or any(attributes.get(name) != value for name, value in _MEANING.items())
+        or _RECODED & attributes.keys()
     ):
         raise unreadable()
     path, count = f"{folder}/lead_time/c/0", _LEADS * 8
@@ -128,6 +140,7 @@ def read_weathernext_files(
     return Content(
         rounded(light, 1),
         {"points": [list(point) for point in points], "hours_end_utc": list(ends)},
-        objects.newest_change,
+        # The store does not say when it wrote a file; by now the whole run was there.
+        datetime.now(UTC),
         per_unit=1,
     )
