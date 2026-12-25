@@ -50,6 +50,7 @@ from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
 from pyracast.notifications.outbox import requested_mail
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
+from pyracast.notifications.scheduler import regular_mail_open
 from pyracast.orchestration.background import (
     BackgroundActors,
     BackgroundRefill,
@@ -118,7 +119,10 @@ def _published(operation: Callable[[], int]) -> Callable[[], PhaseOutcome]:
 
 def _method(actors: Mapping[str, Actor[[int], None]], now: datetime) -> PhaseOutcome:
     outcome = dispatch_method_issues(
-        actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor], now=now
+        actors[MORNING_WEATHER.actor],
+        actors[METHOD_ISSUE.actor],
+        now=now,
+        regular_mail_open=regular_mail_open,
     )
     try:
         published = dispatch_access_probe(actors[WEATHER_ACCESS.actor], now=now)

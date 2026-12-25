@@ -99,7 +99,7 @@ from pyracast.plants.models import (
     RegimeEvidenceKind,
     active_plant,
 )
-from pyracast.plants.morning_work import SlotStatus, morning_phase
+from pyracast.plants.morning_work import SlotStatus, morning_phase, morning_slot
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import (
     PRESENTATION,
@@ -438,6 +438,7 @@ def failed_morning_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     jobs = (
         MethodSlotJob.objects.filter(
             morning_phase(),
+            morning_slot(),
             issuable(),
             plant__region__in=regions,
             status=SlotStatus.FAILED,

@@ -5,11 +5,12 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime
+from functools import partial
 from operator import itemgetter
 from typing import Any
 
 from django.db import close_old_connections
-from django.db.models import Case, QuerySet
+from django.db.models import Case, QuerySet, When
 from django.utils import timezone
 
 from pyracast.background.deadlines import PUBLISH_BATCH
@@ -21,8 +22,10 @@ from pyracast.plants.models import (
     ForecastUpdateStatus,
     eligible_update_plant,
 )
+from pyracast.plants.morning_work import morning_slot
 from pyracast.regions.customer_order import plant_rank
 
+from .bid_round import MailOpenCheck
 from .feed_ranks import point_rank
 from .fetching import LAST_REQUEST_START
 from .forecast_update_runtime import deliver_forecast_update
@@ -41,8 +44,12 @@ def _run_check(opportunity_id: int, started: float) -> bool:
     return deliver_morning_opportunity(opportunity_id, started=started)
 
 
-def _run_forecast(job_id: int, started: float) -> bool:
-    return deliver_method_issue(job_id, started=started)
+def _run_forecast(
+    job_id: int, started: float, *, regular_mail_open: MailOpenCheck | None = None
+) -> bool:
+    if regular_mail_open is None:
+        return deliver_method_issue(job_id, started=started)
+    return deliver_method_issue(job_id, started=started, regular_mail_open=regular_mail_open)
 
 
 def _run_update(state_id: int, _started: float) -> bool:
@@ -68,25 +75,50 @@ def _waiting_update_ids(now: datetime) -> list[int]:
 
 
 def _ranked(
-    run: Delivery, ids: Iterable[int], rows: QuerySet[Any], rank: Case
-) -> Iterator[tuple[int, Delivery, int]]:
+    band_rank: int,
+    run: Delivery,
+    ids: Iterable[int],
+    rows: QuerySet[Any],
+    rank: Case,
+) -> Iterator[tuple[tuple[int, int], Delivery, int]]:
     ranks = dict(rows.filter(pk__in=ids).values_list("pk", rank))
-    return ((ranks[pk], run, pk) for pk in ids if pk in ranks)
+    return (((band_rank, ranks[pk]), run, pk) for pk in ids if pk in ranks)
 
 
-def waiting_turns(now: datetime) -> list[tuple[int, Delivery, int]]:
-    """By customer rank; within a rank weather checks, then forecasts, then forward updates."""
+def _ranked_jobs(
+    run: Delivery, ids: Iterable[int]
+) -> Iterator[tuple[tuple[int, int], Delivery, int]]:
+    """Morning forecasts run in band 0; pre-bid refreshes run in band 1 behind them."""
+    rows = MethodSlotJob.objects.filter(pk__in=ids).values_list(
+        "pk",
+        Case(When(morning_slot(), then=0), default=1),
+        plant_rank("plant"),
+    )
+    by_id = {pk: (band_rank, rank) for pk, band_rank, rank in rows}
+    return ((by_id[pk], run, pk) for pk in ids if pk in by_id)
+
+
+def waiting_turns(
+    now: datetime, *, regular_mail_open: MailOpenCheck | None = None
+) -> list[tuple[tuple[int, int], Delivery, int]]:
+    """Morning work and forward updates by customer rank first, then pre-bid refreshes by rank."""
     checks = MorningOpportunity.objects.all()
+    run_forecast: Delivery = (
+        _run_forecast
+        if regular_mail_open is None
+        else partial(_run_forecast, regular_mail_open=regular_mail_open)
+    )
     return sorted(
         (
-            *_ranked(_run_check, pending_morning_opportunity_ids(now), checks, point_rank(checks)),
             *_ranked(
-                _run_forecast,
-                pending_method_job_ids(now),
-                MethodSlotJob.objects.all(),
-                plant_rank("plant"),
+                0, _run_check, pending_morning_opportunity_ids(now), checks, point_rank(checks)
+            ),
+            *_ranked_jobs(
+                run_forecast,
+                pending_method_job_ids(now, regular_mail_open=regular_mail_open),
             ),
             *_ranked(
+                0,
                 _run_update,
                 _waiting_update_ids(now),
                 ForecastUpdateState.objects.all(),
@@ -97,11 +129,11 @@ def waiting_turns(now: datetime) -> list[tuple[int, Delivery, int]]:
     )
 
 
-def deliver_in_turn(_item_id: int) -> None:
+def deliver_in_turn(_item_id: int, *, regular_mail_open: MailOpenCheck | None = None) -> None:
     """One plant's error never holds the plants after it."""
     started = time.monotonic()
     failure: Exception | None = None
-    for _, run, pk in waiting_turns(timezone.now()):
+    for _, run, pk in waiting_turns(timezone.now(), regular_mail_open=regular_mail_open):
         used = False
         try:
             used = run(pk, started)

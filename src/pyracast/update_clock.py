@@ -10,6 +10,16 @@ CATCH_UP_CHECKS_UTC = tuple(
 )
 QUIET_BEFORE = timedelta(minutes=10)
 QUIET_AFTER = timedelta(minutes=30)
+# Extra forecast rounds never start or overlap 08:30-09:20 Istanbul (05:30-06:20 UTC).
+ROUND_PROTECT_BEFORE = QUIET_BEFORE
+ROUND_PROTECT_AFTER = timedelta(minutes=40)
+# Pre-bid round: pauses 12:10-12:25 Istanbul (before the 12:25 sale mail cutoff), accepts late runs
+# through 14:40 Istanbul (+5 min for a read finishing just after), and expires at 15:10 Istanbul.
+BID_SALE_QUIET_START_UTC = time(9, 10, tzinfo=UTC)
+BID_SALE_QUIET_END_UTC = time(9, 25, tzinfo=UTC)
+BID_RECOVERY_END_UTC = time(11, 40, tzinfo=UTC)
+BID_SCHEDULE_END_UTC = time(11, 45, tzinfo=UTC)
+BID_FINISH_END_UTC = time(12, 10, tzinfo=UTC)
 QUALIFIED_ZONES = frozenset({"Europe/Istanbul"})
 # Before it a morning had several references, some at other times of day.
 ONE_REFERENCE_FROM = datetime(2026, 12, 4, tzinfo=UTC)
@@ -86,3 +96,58 @@ def update_windows(now: datetime, horizon: timedelta) -> tuple[tuple[datetime, d
         if first <= last:
             windows.append((first, last))
     return tuple(windows)
+
+
+def in_morning_protection(now: datetime, horizon: timedelta = timedelta()) -> bool:
+    """Whether `[now, now + horizon]` overlaps the 08:30-09:20 Istanbul morning protection."""
+    end = now + horizon
+    return any(
+        max(now, slot - ROUND_PROTECT_BEFORE) <= min(end, slot + ROUND_PROTECT_AFTER)
+        for slot in update_times(now, through=end)
+    )
+
+
+def bid_recovery_end(morning: datetime) -> datetime:
+    return datetime.combine(morning.astimezone(UTC).date(), BID_RECOVERY_END_UTC)
+
+
+def bid_schedule_end(morning: datetime) -> datetime:
+    return datetime.combine(morning.astimezone(UTC).date(), BID_SCHEDULE_END_UTC)
+
+
+def bid_finish_end(morning: datetime) -> datetime:
+    return datetime.combine(morning.astimezone(UTC).date(), BID_FINISH_END_UTC)
+
+
+def bid_sale_quiet_end(morning: datetime) -> datetime:
+    return datetime.combine(morning.astimezone(UTC).date(), BID_SALE_QUIET_END_UTC)
+
+
+def in_bid_closing_quiet(now: datetime, horizon: timedelta = timedelta()) -> bool:
+    """Whether `[now, now + horizon]` overlaps the 15 minutes before the 12:25 Istanbul bid gate."""
+    end = now + horizon
+    today = now.astimezone(UTC).date()
+    last = end.astimezone(UTC).date()
+    for offset in range(-1, (last - today).days + 2):
+        day = today + timedelta(days=offset)
+        start = datetime.combine(day, BID_SALE_QUIET_START_UTC)
+        stop = datetime.combine(day, BID_SALE_QUIET_END_UTC)
+        if now < stop and end >= start:
+            return True
+    return False
+
+
+def bid_slot_at(morning: datetime, kept_at: datetime) -> datetime:
+    """Deterministic slot timestamp for a day's pre-bid round, clamped into the bid slot range."""
+    earliest = morning + ROUND_PROTECT_AFTER
+    latest = bid_recovery_end(morning)
+    candidate = kept_at.astimezone(UTC).replace(microsecond=0)
+    return min(max(candidate, earliest), latest)
+
+
+def is_bid_slot(slot: datetime) -> bool:
+    """Whether `slot` identifies a pre-bid forecast round rather than a morning or legacy slot."""
+    if slot < ONE_REFERENCE_FROM or is_morning(slot):
+        return False
+    morning = morning_reference(slot)
+    return morning + ROUND_PROTECT_AFTER <= slot <= bid_recovery_end(morning)
