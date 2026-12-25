@@ -83,7 +83,13 @@ def _asked_about(
 ) -> list[PlantIncident]:
     """Of one plant's outages, the open ones and those that gave something back at midnight."""
     midnight = local_day_bounds(now.astimezone(zone).date(), zone.key)[0]
-    ended = {row.pk for row in rows if row.cancelled_at is None and row.ends_at == midnight}
+    ended = {
+        row.pk
+        for row in rows
+        if row.cancelled_at is None
+        and row.ends_at == midnight
+        and (row.planned if _stops_plant(row) else row.stations_out)
+    }
     since_midnight = (
         PlantIncident.objects.filter(
             Q(ends_at__isnull=True) | Q(ends_at__gt=midnight),
@@ -97,7 +103,7 @@ def _asked_about(
 
     def is_back(row: PlantIncident) -> bool:
         if _stops_plant(row):
-            return row.planned and _may_still_stand(row.starts_at, row.created_at, since_midnight)
+            return _may_still_stand(row.starts_at, row.created_at, since_midnight)
         return bool(_stations_back(row.stations_out, since_midnight, midnight, now))
 
     return [row for row in rows if is_open_loss(row) or (row.pk in ended and is_back(row))]
