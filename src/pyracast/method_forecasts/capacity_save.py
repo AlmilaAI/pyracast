@@ -323,14 +323,23 @@ def with_stated_stations(
     stated: StatedStations | None,
     starts_at: datetime,
     ends_at: datetime | None,
-) -> Iterator[None]:
+) -> Iterator[tuple[Row, ...] | None]:
     """The number of stations is kept only together with the outage that names some of them."""
     with transaction.atomic():
-        if stated is not None:
+        before = (
             _record_stations(
-                access, tenant_id, region_id, plant_id, stated, starts_at=starts_at, ends_at=ends_at
+                access,
+                tenant_id,
+                region_id,
+                plant_id,
+                stated,
+                starts_at=starts_at,
+                ends_at=ends_at,
             )
-        yield
+            if stated is not None
+            else None
+        )
+        yield before
 
 
 def _record_stations(
@@ -342,7 +351,7 @@ def _record_stations(
     *,
     starts_at: datetime,
     ends_at: datetime | None,
-) -> None:
+) -> tuple[Row, ...] | None:
     """The stations stood there before one of them failed: the number belongs to the whole of
     each capacity period the outage touches, and an answer already recorded stands."""
     actor, plant = _locked_for_edit(access, tenant_id, region_id, plant_id)
@@ -352,7 +361,7 @@ def _record_stations(
     latest = cast(PlantCapacity, _load_capacity(plant))
     before = capacity_rows(latest)
     if (asked := in_force(before, first)) is None:
-        return
+        return None
     if _contradicts(asked, stated):
         raise CapacityConflictError(plant)
     if stated.inverter_capacity_mw is not None and not _within_limits(
@@ -370,7 +379,7 @@ def _record_stations(
         ]
     )
     if tuple(after) == before:
-        return
+        return None
     now = timezone.now()
     _advance_changed_form(plant, before, after, now)
     record_capacity_change(
@@ -383,6 +392,7 @@ def _record_stations(
         now,
         origin=capacity_origin(access),
     )
+    return before
 
 
 def _contradicts(row: Row, stated: StatedStations) -> bool:
@@ -397,11 +407,22 @@ def _within_limits(row: Row, inverter_capacity_mw: float) -> bool:
 
 
 def _with_stations(row: Row, stated: StatedStations) -> Row:
-    if row.inverter_station_count is not None:
+    other_station_count = (
+        row.inverter_station_count is not None and row.inverter_station_count != stated.count
+    )
+    if other_station_count:
         return row
-    power, total = row.inverter_capacity_mw, stated.inverter_capacity_mw
-    if power is None and total is not None and _within_limits(row, total):
-        power = total
+    stations_already_sized = len(row.stations) == stated.count and _station_total(row) is not None
+    can_record_power = (
+        row.inverter_capacity_mw is None
+        and stated.inverter_capacity_mw is not None
+        and not stations_already_sized
+        and _within_limits(row, stated.inverter_capacity_mw)
+    )
+    power = stated.inverter_capacity_mw if can_record_power else row.inverter_capacity_mw
+    nothing_missing = row.inverter_station_count is not None and power == row.inverter_capacity_mw
+    if nothing_missing:
+        return row
     return replace(
         row,
         inverter_station_count=stated.count,

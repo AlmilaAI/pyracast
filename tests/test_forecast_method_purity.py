@@ -155,8 +155,6 @@ settings.configure(
         "__main__.Accounts",
         "__main__.HostedWeather",
         "pyracast.regions",
-        "pyracast.connections",
-        "pyracast.forecasts",
         "pyracast.plants",
         "pyracast.incidents",
         "pyracast.metering",

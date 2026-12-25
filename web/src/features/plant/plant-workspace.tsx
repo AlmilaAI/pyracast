@@ -1,15 +1,10 @@
 "use client";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import {
-    Suspense,
-    useEffect,
-    useRef,
-    useState,
-    useSyncExternalStore,
-} from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { useRefresh } from "@/lib/api/query";
+import { useOffline } from "@/lib/connection";
 import { plantDay, type PlantDays } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
@@ -76,22 +71,9 @@ export function prepareSection(section: PlantSection) {
     if (section !== "forecast") onDemandSections[section].prepare();
 }
 
-function subscribeConnection(change: () => void) {
-    window.addEventListener("online", change);
-    window.addEventListener("offline", change);
-    return () => {
-        window.removeEventListener("online", change);
-        window.removeEventListener("offline", change);
-    };
-}
-
 function PlantConnectionNotice() {
     const t = useTranslations("PlantWorkspace");
-    const offline = useSyncExternalStore(
-        subscribeConnection,
-        () => !navigator.onLine,
-        () => false,
-    );
+    const offline = useOffline();
     return (
         <div
             className={offline ? "notice" : "sr-only"}

@@ -207,7 +207,9 @@ def test_the_question_about_every_loss_replaces_the_line_in_the_body_alone(
 
     (message,) = mail.outbox
     body, html = _bodies(message)
-    assert "1 inverter station out since 8 Nov 2026. Still out?" in body
+    assert (
+        "Inverter station 4 out since 8 Nov 2026, counted as out for tomorrow. Still out?" in body
+    )
     assert "Only 80 MWp of panel capacity in service since 6 Nov 2026. Still so?" in body
     assert LABEL["en"] not in body
     assert LABEL["en"] not in html
@@ -223,7 +225,12 @@ def test_the_line_stays_while_one_of_two_like_losses_is_not_asked_about(morning:
     morning.sent()
 
     body, _ = _bodies(mail.outbox[-1])
-    assert body.count("1 inverter station out since 8 Nov 2026. Still out?") == 1
+    assert (
+        body.count(
+            "Inverter station 17 out since 8 Nov 2026, counted as out for tomorrow. Still out?"
+        )
+        == 1
+    )
     assert "In service: 26/28 stations, 92.86 MWp (since 8 November)" in body.splitlines()
 
 
@@ -267,18 +274,20 @@ def test_no_line_says_what_is_in_service_on_a_day_no_hour_runs(
     [
         pytest.param(
             True,
-            "2 inverter stations count as in service again from today. Still out?",
-            "2 inverter istasyonu bugünden itibaren yeniden devrede say\u0131l\u0131yor. "
-            "Hâlâ devre d\u0131ş\u0131 m\u0131?",
+            "Inverter stations 4, 17 count as in service again from today. Still out?",
+            "4, 17 numaral\u0131 inverter istasyonlar\u0131 bug\u00fcnden itibaren yeniden devrede "
+            "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?",
             28,
             id="its-stated-end-has-come",
         ),
         pytest.param(
             False,
-            "2 inverter stations out since 9 Nov 2026; expected return 10 Nov 2026. "
-            "Back to normal?",
-            "9 Kas\u0131m 2026 tarihinden beri 2 inverter istasyonu devre d\u0131ş\u0131; "
-            "beklenen dönüş 10 Kas\u0131m 2026. Normale döndü mü?",
+            "Inverter stations 4, 17 out since 9 Nov 2026, counted as out for tomorrow; "
+            "expected return 10 Nov 2026. Back to normal?",
+            "4, 17 numaral\u0131 inverter istasyonlar\u0131 9 Kas\u0131m 2026 tarihinden beri "
+            "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 10 Kas\u0131m 2026); "
+            "yar\u0131n\u0131n tahmininde de devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
+            "Normale d\u00f6nd\u00fc m\u00fc?",
             26,
             id="open-with-its-expected-day",
         ),
@@ -322,7 +331,7 @@ def test_the_question_whether_a_job_ran_over_does_not_replace_the_line(morning: 
     morning.sent()
 
     body, _ = _bodies(mail.outbox[-1])
-    asked = "1 inverter station counts as in service again from today. Still out?"
+    asked = "Inverter station 17 counts as in service again from today. Still out?"
     assert asked in body
     assert "In service: 27/28 stations, 96.43 MWp" in body.splitlines()
 
@@ -332,13 +341,13 @@ def test_the_question_whether_a_job_ran_over_does_not_replace_the_line(morning: 
     [
         (
             "en",
-            "1 inverter station counts as in service again from today. Still out?",
+            "Inverter station 9 counts as in service again from today. Still out?",
             "2 inverter stations count as in service again from tomorrow.",
         ),
         (
             "tr",
-            "1 inverter istasyonu bugünden itibaren yeniden devrede say\u0131l\u0131yor. "
-            "Hâlâ devre d\u0131ş\u0131 m\u0131?",
+            "9 numaral\u0131 inverter istasyonu bugünden itibaren yeniden devrede "
+            "say\u0131l\u0131yor. Hâlâ devre d\u0131ş\u0131 m\u0131?",
             "2 inverter istasyonu yar\u0131ndan itibaren yeniden devrede say\u0131l\u0131yor.",
         ),
     ],
@@ -388,7 +397,9 @@ def test_on_a_retry_the_line_takes_the_place_of_an_answered_question(
     row.refresh_from_db()
     frozen = row.prepared_message
     assert frozen is not None
-    question = "2 inverter stations out since 8 Nov 2026. Still out?"
+    question = (
+        "Inverter stations 4, 17 out since 8 Nov 2026, counted as out for tomorrow. Still out?"
+    )
     assert question in frozen["body"]
     if answered:
         _answer(morning, loss, SLOT + MINUTE)

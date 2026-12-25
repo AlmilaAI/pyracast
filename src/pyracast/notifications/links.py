@@ -35,6 +35,10 @@ def technical_details_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/settings/?view=configuration")
 
 
+def plant_code_url(region: Region) -> str:
+    return f"{technical_details_url(region)}#plant-code"
+
+
 def reminders_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/settings/?view=reminders")
 

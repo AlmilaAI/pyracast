@@ -55,6 +55,7 @@ class ReportDay:
     update_status: str = ""
     update_as_of: datetime | None = None
     daylight: tuple[tuple[datetime, datetime], ...] = ()
+    limit_mw: float | None = None
 
     @property
     def listed_quarters(self) -> tuple[ReportInterval, ...]:
@@ -106,10 +107,17 @@ class ForecastReport(MailIdentity):
     @property
     def state_in_service(self) -> AssumedState | None:
         """None for the whole plant, and on a day a full outage leaves no hour of."""
-        state = self.assumed_state
-        if state is None or state.whole_plant or figure(self.days[-1]).stands_still:
+        state = self.tomorrow_assumed_state
+        if state is None or state.whole_plant:
             return None
         return state
+
+    @property
+    def tomorrow_assumed_state(self) -> AssumedState | None:
+        """Tomorrow's counted plant state while tomorrow has a running forecast."""
+        if self.assumed_state is None or not self._runs_tomorrow:
+            return None
+        return self.assumed_state
 
     @property
     def stations_back(self) -> int:
@@ -376,6 +384,12 @@ def day_from_payloads(
         )
     else:
         intervals, quarter_intervals = _intervals(normal, outage), ()
+    raw_limit = normal.get("limit_mw") if normal is not None else None
+    limit_mw = (
+        float(raw_limit)
+        if isinstance(raw_limit, (int, float)) and not isinstance(raw_limit, bool) and raw_limit > 0
+        else None
+    )
     return ReportDay(
         day=day,
         slot_at=None,
@@ -393,6 +407,7 @@ def day_from_payloads(
         in cast(list[str], (outage or {}).get("quality_flags", ())),
         resolution_minutes=day_interval,
         daylight=_daylight_windows(normal) if normal is not None else (),
+        limit_mw=limit_mw,
     )
 
 
@@ -427,6 +442,14 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
     panels = row["panels_mwp"]
     question = cast(str, row["question"])
     questions = StopQuestionKind if question in StopQuestionKind else OpenLossQuestionKind
+    raw_stations = row.get("stations_out")
+    stations_out: tuple[int, ...] = ()
+    if raw_stations is not None:
+        if not isinstance(raw_stations, list) or any(
+            isinstance(item, bool) or not isinstance(item, int) or item < 1 for item in raw_stations
+        ):
+            raise ValueError("Invalid stations_out in open-loss prompt.")
+        stations_out = tuple(raw_stations)
     return OpenLossPrompt(
         effect=OutageEffect(cast(str, row["effect"])),
         since=date.fromisoformat(cast(str, row["since"])),
@@ -434,12 +457,24 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
         question=questions(question),
         panels_mwp=None if panels is None else float(panels),
         stations_out_count=cast(int | None, row["stations_out_count"]),
+        stations_out=stations_out,
         expected_return_on=decode_optional_day(row.get("expected_return_on")),
     )
 
 
 def open_loss_prompts(rows: Sequence[Mapping[str, Any]]) -> tuple[OpenLossPrompt, ...]:
     return tuple(_open_loss_prompt(row) for row in rows)
+
+
+def tomorrow_assumed_state(context: Mapping[str, Any]) -> AssumedState | None:
+    """Tomorrow's counted plant state when tomorrow has a running forecast."""
+    raw = context.get("assumed_state")
+    if not isinstance(raw, Mapping):
+        return None
+    shown = figure(report_days(context)[-1])
+    if shown.gap == "missing" or shown.stands_still:
+        return None
+    return AssumedState.from_dict(raw)
 
 
 def report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:

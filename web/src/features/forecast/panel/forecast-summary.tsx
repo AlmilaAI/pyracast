@@ -3,6 +3,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useState, type ReactNode } from "react";
 import { ProductionAbovePower } from "@/features/plant/production-above-power";
 import type { Forecast } from "@/lib/api";
+import { useOffline } from "@/lib/connection";
 import { forecastExport } from "@/lib/exports";
 import { AppLink } from "@/ui/app-link";
 import { ExportDownload } from "@/ui/export-download";
@@ -67,6 +68,8 @@ export function ForecastHeading({
 export function ForecastSummary({
     forecast,
     retrying = false,
+    refreshing = false,
+    readFailed = false,
     productionFromFiles = false,
     result,
     scenario,
@@ -76,6 +79,8 @@ export function ForecastSummary({
 }: {
     forecast: Forecast;
     retrying?: boolean;
+    refreshing?: boolean;
+    readFailed?: boolean;
     productionFromFiles?: boolean;
     result: ForecastResult;
     scenario: OutageScenario | null;
@@ -106,7 +111,34 @@ export function ForecastSummary({
     } | null>(null);
     const feedback = copyFeedback?.key === copyKey ? copyFeedback : null;
 
+    const offline = useOffline();
+    const version = displayedForecastVersion(forecast, {
+        isPast,
+        retrying,
+        canToggleAsIssued: Boolean(onToggleAsIssued),
+    });
+    const waitingForUpdate =
+        version.updating && !forecast.forecast_update?.showing_as_issued;
+    const late = Boolean(
+        waitingForUpdate &&
+        (forecast.forecast_update?.late || readFailed || offline),
+    );
+    const waitEpisode = `${forecast.plant_id}|${forecast.date}|${forecast.issue?.slot_at ?? ""}|${forecast.forecast_update?.updated_at ?? ""}`;
+    const [unlockedEpisode, setUnlockedEpisode] = useState<string | null>(null);
+    if (unlockedEpisode !== null && !late) setUnlockedEpisode(null);
+    const unlocked = late && unlockedEpisode === waitEpisode;
+    const awaitingRefresh = Boolean(refreshing && !isPast);
+    const exportsWaiting = awaitingRefresh || (waitingForUpdate && !unlocked);
+    const formatWhen = (at: string) =>
+        format.updateTime(at, plant.timezone, today);
+    const previousAt =
+        version.time.kind !== "none"
+            ? version.time.at
+            : (forecast.issue?.issued_at ?? shownForecastTime(forecast));
+    const previousWhen = previousAt ? formatWhen(previousAt) : null;
+
     async function copyPlan() {
+        if (exportsWaiting) return;
         const mark = (kind: "copied" | "missing" | "failed") =>
             setCopyFeedback((p) => ({
                 key: copyKey,
@@ -121,13 +153,6 @@ export function ForecastSummary({
             mark("failed");
         }
     }
-    const version = displayedForecastVersion(forecast, {
-        isPast,
-        retrying,
-        canToggleAsIssued: Boolean(onToggleAsIssued),
-    });
-    const formatWhen = (at: string) =>
-        format.updateTime(at, plant.timezone, today);
     const totals = (
         names
             ? [
@@ -158,12 +183,14 @@ export function ForecastSummary({
                             <button
                                 type="button"
                                 className="button secondary"
+                                disabled={exportsWaiting}
                                 onClick={() => void copyPlan()}
                             >
                                 {t("copyPlan")}
                             </button>
                         )}
                         <ExportDownload
+                            disabled={exportsWaiting}
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
                                     scenario: scenario?.status ?? null,
@@ -215,6 +242,45 @@ export function ForecastSummary({
                 )}
                 {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
             </DayTotals>
+            {awaitingRefresh || (waitingForUpdate && !late) ? (
+                <Notice>
+                    {t(
+                        showCopyPlan
+                            ? "exportsWaitForUpdate"
+                            : "downloadWaitsForUpdate",
+                    )}
+                </Notice>
+            ) : waitingForUpdate && unlocked ? (
+                <Notice warning>
+                    {previousWhen
+                        ? t("usingPreviousForecastAt", {
+                              when: previousWhen,
+                          })
+                        : t("usingPreviousForecast")}
+                </Notice>
+            ) : (
+                waitingForUpdate &&
+                late && (
+                    <Notice warning>
+                        <p>
+                            {previousWhen
+                                ? t("updateTakingLongAt", {
+                                      when: previousWhen,
+                                  })
+                                : t("updateTakingLong")}
+                        </p>
+                        <div className="button-group">
+                            <button
+                                type="button"
+                                className="button secondary"
+                                onClick={() => setUnlockedEpisode(waitEpisode)}
+                            >
+                                {t("usePreviousForecast")}
+                            </button>
+                        </div>
+                    </Notice>
+                )
+            )}
             {version.asIssuedToggle && onToggleAsIssued && (
                 <p className="fine">
                     <button

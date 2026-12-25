@@ -496,6 +496,8 @@ export function Outages({
                     outages={offer?.results ?? []}
                     onShowRecord={showRecord}
                     ceilings={ceilings}
+                    inServiceDcMw={offer?.in_service_dc_mw ?? null}
+                    otherInServiceDcMw={offer?.other_in_service_dc_mw}
                     direct={direct}
                     controls={derived}
                     hold={hold}
@@ -534,6 +536,7 @@ export function Outages({
                     locked={!!workflow || !!lost || locked}
                     outages={resource.data?.results}
                     ceilings={ceilings}
+                    inServiceDcMw={offer?.in_service_dc_mw ?? null}
                     reviewId={reviewId}
                     onReview={setReviewId}
                     onReport={

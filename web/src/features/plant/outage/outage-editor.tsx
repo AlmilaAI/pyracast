@@ -65,7 +65,11 @@ import {
     type OutageFormState,
 } from "./outage-workflow-form";
 import { openStationStarts, openStop } from "./open-records";
-import { StationChoice, useStatedStations } from "./station-choice";
+import {
+    sizesRecorded,
+    StationChoice,
+    useStatedStations,
+} from "./station-choice";
 import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
 // `direct`: the person may also say how many stations the plant has.
@@ -241,10 +245,6 @@ export function outageValues(
     };
 }
 
-const sizesRecorded = (capacity: CapacityRow) =>
-    capacity.stations.filter((station) => station.ac_capacity_mw !== null)
-        .length === capacity.inverter_station_count;
-
 export function OutageFields({
     outage,
     candidate,
@@ -252,6 +252,8 @@ export function OutageFields({
     outages,
     onShowRecord,
     ceilings,
+    inServiceDcMw = null,
+    otherInServiceDcMw,
     inputUnits,
     dotIssue,
     onPanelsChange,
@@ -269,6 +271,8 @@ export function OutageFields({
     // Left out where the form cannot give way to a record.
     onShowRecord?: (id: number) => void;
     ceilings?: Ceilings;
+    inServiceDcMw?: number | null;
+    otherInServiceDcMw?: Record<string, number | null>;
     inputUnits: DisplayUnits;
     dotIssue?: ThousandsDotIssue | null;
     onPanelsChange?: () => void;
@@ -330,6 +334,7 @@ export function OutageFields({
     const fieldKey = (name: OutageTimeName) =>
         `${name} ${edited[name]?.openedWith ?? found[name]}`;
     const startDay = toPlantInput(starts, timezone).slice(0, 10);
+    const today = plantDay(timezone);
     // An answer already given stays on the form when midnight passes.
     const [dayBeforeOpened] = useState(() => plantDay(timezone, -1));
     const asksAboutTomorrow =
@@ -338,9 +343,23 @@ export function OutageFields({
         !candidate &&
         !ends &&
         startDay >= dayBeforeOpened &&
-        startDay <= plantDay(timezone);
+        startDay <= today;
     const capacity =
         startDay && ceilings ? capacityOn(ceilings.rows, startDay) : undefined;
+    const todayCapacity = ceilings
+        ? capacityOn(ceilings.rows, today)
+        : undefined;
+    const otherInService =
+        outage && otherInServiceDcMw && String(outage.id) in otherInServiceDcMw
+            ? (otherInServiceDcMw[String(outage.id)] ?? null)
+            : inServiceDcMw;
+    const inServiceNow =
+        !ends &&
+        capacity &&
+        todayCapacity &&
+        capacity.entry === todayCapacity.entry
+            ? otherInService
+            : null;
     const repeats = (since: string) =>
         !ends || Date.parse(ends) > Date.parse(since);
     const standing =
@@ -492,13 +511,25 @@ export function OutageFields({
                             }
                             hint={
                                 capacity
-                                    ? t("capacityCeiling", {
-                                          value: format.recordedScaled(
-                                              capacity.dc_capacity_mw,
-                                              inputUnits.scale,
-                                          ),
-                                          unit: inputUnits.dc_power,
-                                      })
+                                    ? inServiceNow !== null
+                                        ? t("capacityCeilingWithInService", {
+                                              value: format.recordedScaled(
+                                                  capacity.dc_capacity_mw,
+                                                  inputUnits.scale,
+                                              ),
+                                              unit: inputUnits.dc_power,
+                                              inService: format.panelPower(
+                                                  inServiceNow,
+                                                  inputUnits,
+                                              ),
+                                          })
+                                        : t("capacityCeiling", {
+                                              value: format.recordedScaled(
+                                                  capacity.dc_capacity_mw,
+                                                  inputUnits.scale,
+                                              ),
+                                              unit: inputUnits.dc_power,
+                                          })
                                     : undefined
                             }
                             value={panelsText}
@@ -519,7 +550,13 @@ export function OutageFields({
                             />
                         )}
                     </div>
-                    <p className="fine">{t("panelsHelp")}</p>
+                    <p className="fine">
+                        {t(
+                            inServiceNow !== null
+                                ? "panelsHelpWithOtherLosses"
+                                : "panelsHelp",
+                        )}
+                    </p>
                 </>
             )}
             <div className="form-grid">
@@ -567,6 +604,8 @@ export function OutageEditor({
     outages,
     onShowRecord,
     ceilings,
+    inServiceDcMw = null,
+    otherInServiceDcMw,
     onSubmit,
     onClose,
     ...form
@@ -579,6 +618,8 @@ export function OutageEditor({
     outages: readonly OutageRow[];
     onShowRecord: (id: number) => void;
     ceilings?: Ceilings;
+    inServiceDcMw?: number | null;
+    otherInServiceDcMw?: Record<string, number | null>;
     onSubmit: (change: OutageChange) => Promise<Submitted>;
     onClose: () => void;
 }) {
@@ -691,6 +732,8 @@ export function OutageEditor({
                         outages={outages}
                         onShowRecord={onShowRecord}
                         ceilings={ceilings}
+                        inServiceDcMw={inServiceDcMw}
+                        otherInServiceDcMw={otherInServiceDcMw}
                         inputUnits={inputUnits}
                         dotIssue={dotIssue}
                         onPanelsChange={() => {

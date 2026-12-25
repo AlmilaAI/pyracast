@@ -35,13 +35,21 @@ def _runs_of_the_morning() -> QuerySet[CentreRun]:
 
 
 def runs_by_day(
-    source: Source, first: date, last: date, known_at: datetime
+    source: Source,
+    first: date,
+    last: date,
+    known_at: datetime,
+    *,
+    include_bid: bool = False,
 ) -> dict[date, CentreRun]:
     """The newest run for each day that had come by then, without the days that have none and
     without the values. The days before the last keep the run of their own morning, as the
-    corrections learnt them."""
-    held = _runs_of_the_morning().filter(
-        Q(day=last) | CAME_IN_TIME,
+    corrections learnt them; WeatherNext's pre-bid run is only read for the target day when
+    `include_bid` is set and never enters history."""
+    base = CentreRun.objects if include_bid else _runs_of_the_morning()
+    history = CAME_IN_TIME & ~_FOR_THE_BID if include_bid else CAME_IN_TIME
+    held = base.filter(
+        Q(day=last) | history,
         source=source,
         day__range=(first, last),
         gap="",

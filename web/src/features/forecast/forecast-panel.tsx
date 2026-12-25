@@ -27,6 +27,8 @@ import {
 export function ForecastPanel({
     forecast,
     retrying = false,
+    refreshing = false,
+    readFailed = false,
     productionFromFiles = false,
     afterTotal,
     afterHours,
@@ -34,6 +36,8 @@ export function ForecastPanel({
 }: {
     forecast: Forecast;
     retrying?: boolean;
+    refreshing?: boolean;
+    readFailed?: boolean;
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
     afterHours?: ReactNode;
@@ -133,6 +137,8 @@ export function ForecastPanel({
                 <ForecastSummary
                     forecast={forecast}
                     retrying={retrying}
+                    refreshing={refreshing}
+                    readFailed={readFailed}
                     productionFromFiles={productionFromFiles}
                     result={day.result}
                     scenario={scenario}

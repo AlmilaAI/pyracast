@@ -119,6 +119,7 @@ def test_registration_is_one_atomic_transaction(monkeypatch: pytest.MonkeyPatch)
     # (b) Refused variants return HTTP 400 on the exact refused field key and write zero rows.
     refused_cases: list[tuple[dict[str, Any], str]] = [
         ({"seller": "incumbent_supplier"}, "seller"),
+        ({"seller": None, "seller_other": "Someone"}, "seller_other"),
         ({"seller": "other", "seller_other": "   "}, "seller_other"),
         (
             {
@@ -350,6 +351,20 @@ def test_registration_power_device_basis_seller_and_equipment_matrix(
             "stored_seller": "self",
             "seller_source": "declared",
             "not_known": ["export_limit", "market_code"],
+        },
+        {
+            "licence_choice": "licensed",
+            "seller": None,
+            "permitted_power_mw": 5.0,
+            "zero_export_device": None,
+            "basis": "net_export",
+            "ac": None,
+            "ac_assumed": False,
+            "limit": 5.0,
+            "consumer": None,
+            "stored_seller": "self",
+            "seller_source": "assumed",
+            "not_known": ["market_code"],
         },
         {
             "licence_choice": "unlicensed_all_grid",

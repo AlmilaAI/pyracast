@@ -339,7 +339,16 @@ export function roundedEnergy(
 export type UnitScale = 1 | 1000;
 
 export type ExistingPlantUnit =
-    "MWh" | "kWh" | "MW" | "kW" | "MWp" | "kWp" | "MW AC" | "kW AC";
+    | "MWh"
+    | "kWh"
+    | "MW"
+    | "kW"
+    | "MWe"
+    | "kWe"
+    | "MWp"
+    | "kWp"
+    | "MW AC"
+    | "kW AC";
 
 const OTHER_UNIT: Record<
     ExistingPlantUnit,
@@ -349,6 +358,8 @@ const OTHER_UNIT: Record<
     kWh: { unit: "MWh", direction: "down" },
     MW: { unit: "kW", direction: "up" },
     kW: { unit: "MW", direction: "down" },
+    MWe: { unit: "kWe", direction: "up" },
+    kWe: { unit: "MWe", direction: "down" },
     MWp: { unit: "kWp", direction: "up" },
     kWp: { unit: "MWp", direction: "down" },
     "MW AC": { unit: "kW AC", direction: "up" },

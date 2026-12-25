@@ -130,6 +130,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
+from pyracast.plants.present_version import at_the_morning
 from pyracast.regions.customer_order import (
     customer_regions,
     region_ids,
@@ -322,7 +323,11 @@ def _failed_method_jobs(window: Window) -> Q:
     # A morning update belongs to its slot, so it counts for one day from it.
     return _method_job_regions(
         MethodSlotJob.objects.filter(
-            morning_phase(), issuable(), status=SlotStatus.FAILED, slot_at__gte=window.recent
+            morning_phase(),
+            at_the_morning("slot_at"),
+            issuable(),
+            status=SlotStatus.FAILED,
+            slot_at__gte=window.recent,
         ).exclude(last_error__in=LAYOUT_REFUSALS)
     )
 

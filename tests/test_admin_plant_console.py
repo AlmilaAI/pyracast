@@ -2542,3 +2542,41 @@ def test_console_add_plant_device_refusal_direction_prompt_and_seller_other_limi
         "This question applies only when the plant's own site uses the energy first."
         in licensed_refused
     )
+
+
+def test_console_plant_review_marks_assumed_seller_with_existing_badge() -> None:
+    system = make_system(approved=True)
+    member_client = Client()
+    member_client.force_login(system.member)
+    today = plant_today().isoformat()
+    created = member_client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Assumed Seller Review",
+            "latitude": 38.7,
+            "longitude": 32.7,
+            "mount_card": "tracker",
+            "licence_choice": "licensed",
+            "seller": None,
+            "dc_capacity_mw": 60.0,
+            "permitted_power_mw": 50.0,
+            "production_start": today,
+            "site_equipment": "none",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    region_id = created.json()["id"]
+
+    admin_client, _ = verified_admin()
+    review_url = f"/admin/plants/{region_id}/"
+    en = html.unescape(
+        admin_client.get(review_url, headers={"Accept-Language": "en"}).content.decode()
+    )
+    tr = html.unescape(
+        admin_client.get(review_url, headers={"Accept-Language": "tr"}).content.decode()
+    )
+    en_panel = en.split('aria-labelledby="regime-title"', 1)[1].split("</section>", 1)[0]
+    tr_panel = tr.split('aria-labelledby="regime-title"', 1)[1].split("</section>", 1)[0]
+    assert 'The plant\'s own company <span class="badge">Assumed</span>' in en_panel
+    assert 'Santralin kendi \u015firketi <span class="badge">Varsay\u0131lan</span>' in tr_panel

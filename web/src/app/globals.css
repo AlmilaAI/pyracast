@@ -606,7 +606,8 @@ details + .toolbar {
     font-size: 14px;
     overflow-wrap: anywhere;
 }
-.plant-row-problem {
+.plant-row-problem,
+.plant-row-marks {
     grid-column: 1 / 3;
     color: var(--amber-755);
     font-size: 13px;

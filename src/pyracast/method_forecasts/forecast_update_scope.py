@@ -175,7 +175,7 @@ def eligible_live_issues(plant: Plant, *, today: date) -> QuerySet[MethodIssue]:
     newest_forward = Subquery(
         rows.filter(target_date=OuterRef("target_date"))
         .filter(issue_at_current_location())
-        .order_by("-slot_at", "-issued_at", "-pk")
+        .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
         .values("pk")[:1]
     )
     return cast(

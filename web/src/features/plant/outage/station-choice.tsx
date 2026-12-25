@@ -19,26 +19,46 @@ import { StationGrid, type StationOut } from "./station-grid";
 
 export type StatedStations = components["schemas"]["StatedStationsInput"];
 
-// Reads what the form asked about the plant because its record lacks the number of stations.
+export function sizesRecorded(capacity: CapacityRow) {
+    return (
+        capacity.inverter_station_count !== null &&
+        capacity.stations.filter((station) => station.ac_capacity_mw !== null)
+            .length === capacity.inverter_station_count
+    );
+}
+
+// Reads what the form asked about the plant because its record lacks the number of stations or total inverter power.
 export function useStatedStations(scale: UnitScale) {
     const capacity = useTranslations("PlantCapacity");
     const configuration = useTranslations("PlantConfiguration");
     const refuse = (field: keyof StatedStations, message: string) =>
         new ApiError(message, { fields: { [field]: message } });
     return (data: FormData): StatedStations | undefined => {
-        if (!data.has("inverter_station_count")) return undefined;
-        const count = stationCount(formText(data, "inverter_station_count"));
-        if (!count)
-            throw refuse(
-                "inverter_station_count",
-                capacity("stationCountRange"),
-            );
+        const askingCount = data.has("inverter_station_count");
+        if (!askingCount && !data.has("inverter_capacity_mw")) return undefined;
         const power = decimalValue(formText(data, "inverter_capacity_mw"));
         if (power !== undefined && !(power > 0))
             throw refuse(
                 "inverter_capacity_mw",
                 configuration("invalidInverterCapacity"),
             );
+        if (!askingCount && power === undefined) return undefined;
+        const count = stationCount(
+            formText(
+                data,
+                askingCount
+                    ? "inverter_station_count"
+                    : "recorded_station_count",
+            ),
+        );
+        if (!count) {
+            if (askingCount)
+                throw refuse(
+                    "inverter_station_count",
+                    capacity("stationCountRange"),
+                );
+            return undefined;
+        }
         return {
             inverter_station_count: count,
             inverter_capacity_mw:
@@ -70,7 +90,7 @@ export function StationChoice({
     panelsOffered?: boolean;
 }) {
     const t = useTranslations("Outages");
-    const configuration = useTranslations("PlantConfiguration");
+    const onboarding = useTranslations("PlantOnboarding");
     const format = useFormat();
     const [typed, setTyped] = useState<string>();
     const known = nearestStationCount(ceilings.rows, capacity);
@@ -83,6 +103,20 @@ export function StationChoice({
                 {panelsOffered && ` ${t("reportPanelsInstead")}`}
             </Notice>
         );
+    const needsInverterPower =
+        ceilings.direct &&
+        capacity.inverter_capacity_mw === null &&
+        !sizesRecorded(capacity);
+    const inverterPowerField = needsInverterPower && (
+        <Field
+            label={t("inverterTotalAsked", {
+                unit: units.ac_power,
+            })}
+            name="inverter_capacity_mw"
+            inputMode="decimal"
+            hint={onboarding("inverterCapacityHint")}
+        />
+    );
     const count = recorded ?? stationCount(answer) ?? 0;
     const out = new Map(
         [...openSince].map(([number, since]): [number, StationOut] => [
@@ -95,8 +129,8 @@ export function StationChoice({
     );
     return (
         <>
-            {!recorded && (
-                <div className="form-grid">
+            {!recorded ? (
+                <div className={needsInverterPower ? "form-grid" : undefined}>
                     <Field
                         label={t("stationCountAsked")}
                         name="inverter_station_count"
@@ -113,17 +147,19 @@ export function StationChoice({
                         }
                         required
                     />
-                    {capacity.inverter_capacity_mw === null && (
-                        <Field
-                            label={t("inverterTotalAsked", {
-                                unit: units.ac_power,
-                            })}
-                            name="inverter_capacity_mw"
-                            inputMode="decimal"
-                            hint={configuration("inverterCapacityHint")}
-                        />
-                    )}
+                    {inverterPowerField}
                 </div>
+            ) : (
+                needsInverterPower && (
+                    <>
+                        <input
+                            type="hidden"
+                            name="recorded_station_count"
+                            value={recorded}
+                        />
+                        {inverterPowerField}
+                    </>
+                )
             )}
             {count > 0 && (
                 <StationGrid

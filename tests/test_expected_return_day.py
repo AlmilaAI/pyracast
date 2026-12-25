@@ -911,7 +911,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
             whole_plant=False,
             since=None,
             losses=(
-                CountedLoss(date(2026, 12, 1), 1, None),
+                CountedLoss(date(2026, 12, 1), 1, None, (4,)),
                 CountedLoss(date(2026, 12, 7), None, 122.0),
             ),
         )
@@ -975,6 +975,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 1,
+            "stations_out": [4],
             "expected_return_on": None,
         },
         {
@@ -1018,7 +1019,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
 
     expected_station, expected_panel, expected_panel_html = {
         "en": (
-            "1 inverter station out since 1 Dec 2026. Still out?",
+            "Inverter station 4 out since 1 Dec 2026, counted as out for tomorrow. Still out?",
             (
                 "Only 122 MWp of panel capacity in service since 7 Dec 2026"
                 "; expected return 16 Dec 2026. Back to normal?"
@@ -1030,8 +1031,10 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         ),
         "tr": (
             (
-                "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu "
-                "devre d\u0131\u015f\u0131. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
+                "4 numaral\u0131 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri "
+                "devre d\u0131\u015f\u0131; yar\u0131n\u0131n tahmininde de devre "
+                "d\u0131\u015f\u0131 say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 "
+                "m\u0131?"
             ),
             (
                 "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel g\u00fcc\u00fc "
@@ -1245,7 +1248,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     assert delivery.prepared_message is not None
     assert delivery.prepared_message["attachment_base64"] == frozen_attachment
     assert "expected return" not in str(seen[0].body)
-    assert "1 inverter station out since" in str(seen[0].body)
+    assert "Inverter station " in str(seen[0].body)
 
     # Rescheduling expected_return_on into the future after a freeze drops the outdated expected
     # prompt without adding still_so (removal-only).
@@ -1291,7 +1294,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     second_delivery.refresh_from_db()
     assert second_delivery.prepared_message is not None
     assert "110 MWp" not in second_delivery.prepared_message["body"]
-    assert "1 inverter station out since" in second_delivery.prepared_message["body"]
+    assert "Inverter station " in second_delivery.prepared_message["body"]
 
     # Changing ONLY expected_return_on between two dates that are BOTH due (same loss state and
     # same question kind expected_return) drops the obsolete expected-day line on retry, adds no
@@ -1351,7 +1354,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     assert f"expected return {new_due_label}" not in sent_body
     assert "95 MWp" not in sent_body
     assert "95\xa0MWp" not in sent_html
-    assert "1 inverter station out since" in sent_body
+    assert "Inverter station " in sent_body
     assert refreshed_third["body"] == sent_body
     assert refreshed_third["html"] == str(seen_corrected[0].alternatives[0][0])
     assert [item["effect"] for item in refreshed_third["report_context"]["open_losses"]] == [

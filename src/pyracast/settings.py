@@ -59,8 +59,6 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "pyracast.accounts",
     "pyracast.regions",
-    "pyracast.connections",
-    "pyracast.forecasts",
     "pyracast.plants",
     "pyracast.incidents",
     "pyracast.notifications",
