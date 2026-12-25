@@ -169,10 +169,11 @@ export function HourlyComparison({
     const planMatch = day.plan_matches_forecast;
     const planMatchText =
         planMatch?.kind === "compared"
-            ? t("plan_same_as_pyracast")
+            ? t("plan_same_as_pyracast", { count: day.compared_intervals })
             : planMatch?.forecast_time &&
               t("plan_same_as_other_forecast", {
                   time: planMatch.forecast_time,
+                  count: day.compared_intervals,
               });
     const hasDifferences = rows.some(
         (row) => row.forecast_error_mwh != null || row.plan_error_mwh != null,
