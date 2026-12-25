@@ -243,6 +243,110 @@ test("a number a colleague entered meanwhile replaces the question and keeps the
     await expect(station(page, "Station 3")).toBeChecked();
 });
 
+test("a job whose answer was lost is saved once although the plant holds the number by then", async ({
+    page,
+}) => {
+    await signIn(page);
+    const served = await servePlant(page, [uncounted]);
+    const server = await serveOutageWrites(page, answers("abort"));
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Plan an outage", exact: true })
+        .click();
+    await page.getByRole("radio", { name: "Some stations" }).check();
+    const count = page.getByLabel("How many inverter stations are there?");
+    await count.fill("12");
+    await station(page, "Station 5").check();
+    served.change([counted]);
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "It is not known whether it was saved." }),
+    ).toBeVisible();
+    await expect(count).toHaveCount(0);
+    await expect(station(page, "Station 5")).toBeChecked();
+    await save.click();
+    await expect(save).toHaveCount(0);
+    expect(server.writes).toHaveLength(2);
+    expect(server.writes[1]!.body.idempotency_key).toBe(
+        server.writes[0]!.body.idempotency_key,
+    );
+    await expect(page.locator("h3[data-outage]")).toHaveCount(1);
+});
+
+test("a number a colleague entered meanwhile replaces the question on a found stop too", async ({
+    page,
+}) => {
+    await signIn(page);
+    const served = await servePlant(page, [uncounted]);
+    await serveOutageWrites(page, answers());
+    let row: Schemas["OutageCandidate"] = {
+        id: 2,
+        revision: 1,
+        kind: "full_stop",
+        status: "ongoing",
+        review_status: "pending",
+        priority: "red",
+        starts_at: "2026-11-08T07:00:00Z",
+        ends_at: null,
+        observed_through: "2026-11-09T12:00:00Z",
+        actual_mwh: 0,
+        expected_mwh: 2.2,
+        severity: 1,
+        evidence_start: "2026-11-08T07:00:00Z",
+        evidence_end: "2026-11-09T12:00:00Z",
+        incident_id: null,
+        reviewed_at: null,
+        decision_reason: "",
+    };
+    await page.route("**/plants/21/outage-candidates/", (route) =>
+        route.fulfill({ json: answer("OutageCandidatePage", paged([row])) }),
+    );
+    const sent: Schemas["OutageCandidateConfirm"][] = [];
+    await page.route("**/plants/21/outage-candidates/2/confirm/", (route) => {
+        sent.push(route.request().postDataJSON());
+        if (sent.length === 1)
+            return route.fulfill({
+                status: 409,
+                json: errorBody(
+                    "capacity_entry_changed",
+                    "This change was edited while you were editing.",
+                ),
+            });
+        row = {
+            ...row,
+            revision: 2,
+            review_status: "confirmed",
+            incident_id: activeOutage.id,
+            reviewed_at: now.toISOString(),
+        };
+        return route.fulfill({ json: answer("OutageCandidate", row) });
+    });
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Record as outage", exact: true })
+        .click();
+    const form = page.getByRole("region", { name: "Record as outage" });
+    await form.getByLabel("Effect").selectOption("stations_out");
+    await form.getByLabel("Back in service on (optional)").fill("");
+    const count = form.getByLabel("How many inverter stations are there?");
+    await count.fill("10");
+    await station(page, "Station 3").check();
+    served.change([counted]);
+    const save = form.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await expect(count).toHaveCount(0);
+    await expect(station(page, "Station 12")).toBeVisible();
+    await expect(station(page, "Station 3")).toBeChecked();
+    await save.click();
+    await expect(page.getByText("Outage recorded.")).toBeVisible();
+    expect(sent[0]!.stations?.inverter_station_count).toBe(10);
+    expect(sent[1]!.stations).toBeUndefined();
+    expect(sent[1]!.stations_out).toEqual([3]);
+});
+
 test("the number of another period is offered with its day", async ({
     page,
 }) => {

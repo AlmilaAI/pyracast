@@ -116,6 +116,7 @@ export function CandidateReview({
     onClose,
     onCurrent,
     onReload,
+    onPlantReload,
     onSaved,
 }: {
     candidate: Candidate;
@@ -128,6 +129,7 @@ export function CandidateReview({
     onClose: () => void;
     onCurrent: (candidate: Candidate) => void;
     onReload: () => Promise<unknown>;
+    onPlantReload: () => Promise<unknown>;
     onSaved: (candidate: Candidate) => Promise<unknown>;
 }) {
     const t = useTranslations("OutageCandidates");
@@ -251,6 +253,11 @@ export function CandidateReview({
             if (current) onCurrent(current);
             if (current || notFound(error) || error instanceof UnconfirmedError)
                 void onReload().catch(() => {});
+            if (
+                error instanceof ApiError &&
+                error.code === "capacity_entry_changed"
+            )
+                void onPlantReload().catch(() => {});
             throw error;
         }
     }
