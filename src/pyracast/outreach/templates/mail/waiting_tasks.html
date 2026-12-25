@@ -3,6 +3,6 @@
 {% block label %}{{ title }}{% endblock %}
 {% block content %}
 <h1 style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;">{{ title }}</h1>
-{% for line in lines %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;"><strong>{{ line.text }}</strong>{% if line.offer %}<br>{{ line.offer.plant_name }} · {{ line.offer.mail.firm_name }}{% endif %}{% if line.also_open %}<br>{{ line.also_open }}{% endif %}<br><span class="mail-muted" style="font-size:14px;color:#526370;">{% blocktranslate with day=line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}</span></p>
+{% for line in lines %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;"><strong>{{ line.text }}</strong>{% if line.offer %}<br>{{ line.offer.plant_name }} · {{ line.offer.mail.firm_name }}{% endif %}{% if line.also_open %}<br>{{ line.also_open }}{% endif %}<br><span class="mail-muted" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#526370;">{% blocktranslate with day=line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}</span></p>
 {% endfor %}{% translate "Open the list" as label %}{% include "mail/action_link.html" with action_url=console_url action_label=label %}
 {% endblock %}
