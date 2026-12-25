@@ -725,13 +725,17 @@ def test_rendered_mail_matrix_en_and_tr(
                     assert text.count(link) == text.count(label) == int(bool(prompts))
                     if len(prompts) == 2:
                         assert text.index(station) < text.index(panels) < text.index(label)
-        with pytest.raises(ValueError, match="Invalid open-loss prompt"):
-            render_message(
-                delivery,
-                {**context, "open_losses": [{**station_prompt, "stations_out_count": None}]},
-                prepared_at=SLOT,
-                stale=False,
-            )
+        for invalid in (
+            {**station_prompt, "stations_out_count": None},
+            {**panel_prompt, "question": "ran_over"},
+        ):
+            with pytest.raises(ValueError, match=r"Invalid .*open-loss prompt"):
+                render_message(
+                    delivery,
+                    {**context, "open_losses": [invalid]},
+                    prepared_at=SLOT,
+                    stale=False,
+                )
 
 
 def _pin_issue_with_losses(row: Any, zone: str, *records: Any, keep_inputs: bool = False) -> Any:

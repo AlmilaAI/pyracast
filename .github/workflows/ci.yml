@@ -757,7 +757,7 @@ jobs:
       fail-fast: false
       matrix:
         # The last part number is the part count the coverage closer expects.
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, &python-part-count 14]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, &python-part-count 40]
     env: *test-database
     steps:
       - &checkout-first
@@ -876,7 +876,7 @@ jobs:
       fail-fast: false
       matrix:
         # The last part number is the part count the coverage closer expects.
-        part: [1, 2, 3, 4, 5, 6, 7, &web-part-count 8]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, &web-part-count 16]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
@@ -955,7 +955,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
@@ -1176,7 +1176,7 @@ jobs:
     name: Web coverage
     needs: web_part
     if: ${{ !cancelled() && (needs.web_part.result == 'success' || needs.web_part.result == 'failure') }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: *read-artifacts
     outputs:

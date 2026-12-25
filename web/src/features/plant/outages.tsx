@@ -14,6 +14,7 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget } from "@/lib/on-demand";
+import { endsAhead } from "@/lib/outage-days";
 import { isCheckedLoss, isPartial, stopHoursFragment } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
@@ -31,6 +32,7 @@ import {
     reduceOutages,
     type Hold,
     type Live,
+    type Outage,
     type OutageChange,
     type OutageEvent,
     type OutageRow,
@@ -41,6 +43,7 @@ import {
 import { staleVersion } from "./outage/change";
 import {
     classifyReturnChange,
+    isAskedAbout,
     openLossPlacement,
     type ReturnOutcome,
     type Proposal,
@@ -347,6 +350,8 @@ export function Outages({
         dismissConfirm();
         apply({ type: "close" });
     }
+    const isPlan = (outage: Outage) =>
+        outage.status === "planned" || endsAhead(outage, timezone);
     const today = plantDay(timezone);
     const card = (outage: OutageRow) => {
         const placement = openLossPlacement(outage, {
@@ -366,8 +371,9 @@ export function Outages({
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
                 onLossSlot={
-                    isCheckedLoss(outage.effect) &&
-                    (active || lossActivity.editingId === outage.id)
+                    isAskedAbout(outage) ||
+                    (isCheckedLoss(outage.effect) &&
+                        lossActivity.editingId === outage.id)
                         ? registerLossSlot
                         : undefined
                 }
@@ -460,8 +466,7 @@ export function Outages({
                     planning={
                         editing.kind === "create"
                             ? !!editing.planned
-                            : (editing.stale?.before ?? editing.outage)
-                                  .status === "planned"
+                            : isPlan(editing.stale?.before ?? editing.outage)
                     }
                     stopHours={
                         editing.kind === "create"

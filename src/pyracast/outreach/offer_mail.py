@@ -9,7 +9,7 @@ from pyracast.outreach.models import Offer, OutreachKind, OutreachMail, SenderDe
 from pyracast.outreach.offer_document import OfferDocument, Seller, day
 from pyracast.outreach.offer_pdf import draw
 from pyracast.outreach.offer_terms import TERMS_VERSION
-from pyracast.outreach.offers import istanbul_day
+from pyracast.outreach.offers import istanbul_day, offer_to_replace
 from pyracast.outreach.people import greeting, regions_mailing_their_firm
 from pyracast.outreach.plans import reads_plan
 
@@ -26,8 +26,10 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
     """A draft as it would be sent now; an issued offer as it was sent."""
     if offer.issued_on is None:
         issued_on, seller, terms_version = istanbul_day(now), seller_of(sender), TERMS_VERSION
+        replaced = offer_to_replace(offer)
     else:
         issued_on, terms_version = offer.issued_on, offer.terms_version
+        replaced = offer.replaces
         seller = Seller(
             offer.seller_name,
             offer.seller_phone,
@@ -50,6 +52,7 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
         reads_plan=reads_plan(offer.plant, offer.starts_on),
         mails_the_firm=offer.plant is not None
         and offer.plant.region_id in regions_mailing_their_firm([offer.plant.region_id]),
+        replaces=replaced.number if replaced else "",
     )
 
 
@@ -65,7 +68,7 @@ def _compose_reminder(mail: OutreachMail, sender: SenderDetails | None, now: dat
     assert offer.mail.finished_at is not None  # noqa: S101 -- only a sent offer is reminded of.
     facts = {
         "greeting": greeting(mail.recipient_name, mail.contact),
-        "offer": document_of(offer, sender, now),
+        "offer": replace(document_of(offer, sender, now), valid_until=offer.last_day),
         "sent_on": day(istanbul_day(offer.mail.finished_at)),
     }
     composed = compose(mail, sender, template="offer_reminder", facts=facts)

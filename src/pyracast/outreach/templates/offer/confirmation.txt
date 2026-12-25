@@ -1,0 +1,14 @@
+{% autoescape off %}{{ greeting }}
+
+Kabulünüzü aldık, teşekkür ederiz. Teyit ederiz:
+
+Teklif {{ offer.number }} · {{ offer.plant_name }}
+Dönem: {{ offer.period }}
+Bedel: {{ offer.net }} + KDV
+Kabul eden: {{ accepted }}
+{% if open_until %}Kabulünüz {{ offer.valid }} gününden sonra ulaştı; teklifi {{ open_until }} gününe kadar uzattık.
+{% endif %}
+Teklif ve hizmet koşulları ektedir. Bir yanlışlık varsa lütfen sekiz gün içinde yazın.
+
+Fatura için şunları yazar mısınız: unvan ve adres, vergi dairesi ve numarası, faturada yazacak sipariş numarası (varsa), ödeme gününüz.
+{% endautoescape %}

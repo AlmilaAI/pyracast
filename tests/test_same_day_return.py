@@ -8,25 +8,16 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
-from pyracast.incidents.capacity_in_service import partial_outages
-from pyracast.incidents.capacity_timeline import capacity_timeline
-from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
-from pyracast.incidents.operations import create_incident, finish_incident, return_stations
-from pyracast.local_time import local_day_bounds
+from pyracast.incidents.operations import finish_incident, return_stations
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
-from pyracast.notifications.mail import render_message
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.notifications.preparation import compose
-from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
 from pyracast.plants.models import ForecastUpdateState
 from tests.support.change_request_boundaries import RequestCase, approve
 from tests.support.concurrency import behind_open_transaction
@@ -37,102 +28,26 @@ from tests.support.forecast_replay import (
     replay_plant,
     without_reconcile_time_budget,
 )
-from tests.support.method_issues import (
-    HISTORY_FROM,
-    LIVE_SLOT,
-    VERSION,
-    count_stations,
-    enrol_capacity,
-)
+from tests.support.method_issues import LIVE_SLOT, VERSION, count_stations
 from tests.support.pinned_losses import pinned
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.station_losses import (
+    DAY,
+    ELEVEN,
+    STATIONS,
+    TODAY,
+    ZONE,
+    mail_line,
+    midnight,
+    out,
+    resolve,
+    scope,
+    stations_out,
+)
+from tests.support.station_losses import plant_day_fixture as plant_day_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-ZONE = "Europe/Istanbul"
-DAY = timedelta(days=1)
-STATIONS = 28
-# 11:00 at the plant: the offer still closes at 12:30.
-TODAY = date(2026, 12, 25)
-ELEVEN = datetime.fromisoformat("2026-12-25T11:00:00+03:00")
-
-
-def midnight(day: date) -> datetime:
-    return local_day_bounds(day, ZONE)[0]
-
-
-@pytest.fixture
-def plant_day(series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch) -> SeriesReads:
-    read = series_reads
-    monkeypatch.setattr(timezone, "now", lambda: ELEVEN)
-    read.client.force_login(read.system.member)
-    enrol_capacity(
-        read.plant,
-        read.system.admin,
-        ELEVEN - 60 * DAY,
-        (Row(1, HISTORY_FROM, 100, 130.48, STATIONS),),
-    )
-    return read
-
-
-def scope(read: SeriesReads, actor: User | None = None) -> tuple[WorkspaceMember, int, int, int]:
-    return (
-        WorkspaceMember(actor or read.system.member),
-        read.system.tenant.pk,
-        read.system.region.pk,
-        read.plant.pk,
-    )
-
-
-def out(read: SeriesReads, day: date, *stations: int, **values: Any) -> PlantIncident:
-    return create_incident(
-        *scope(read),
-        **{
-            "kind": "inverter",
-            "title": "",
-            "notes": "Spare board ordered.",
-            "starts_at": midnight(day),
-            "ends_at": None,
-            "effect": "stations_out",
-            "stations_out": list(stations),
-            "available_dc_mw": None,
-            **values,
-        },
-    )
-
-
-def stations_out(read: SeriesReads, day: date) -> set[int]:
-    capacity = latest_capacity(read.plant.pk)
-    assert capacity is not None
-    recorded = select_incidents(
-        read.plant.pk, midnight(day - DAY), midnight(day + 2 * DAY), timezone.now()
-    )
-    timeline = capacity_timeline(capacity_rows(capacity), partial_outages(recorded), ZONE)
-    return set(timeline.on(day).stations_out)
-
-
-def resolve(read: SeriesReads, row: PlantIncident, back_on: date, **body: Any) -> Any:
-    return read.client.post(
-        read.path(f"outages/{row.pk}/resolve"),
-        {"expected_revision": row.revision, "ends_at": midnight(back_on).isoformat(), **body},
-        content_type="application/json",
-    )
-
-
-def mail_line(read: SeriesReads, at: datetime) -> str:
-    """What the Turkish mail sent then says about the stations in service."""
-    schedule, _ = ReminderSchedule.objects.get_or_create(
-        region=read.system.region, defaults={"effective_from": at - DAY}
-    )
-    delivery = NotificationDelivery(
-        schedule=schedule,
-        scheduled_for=at,
-        preparation_deadline=at + timedelta(minutes=1),
-        language="tr",
-    )
-    message = render_message(delivery, compose(delivery, at).context, prepared_at=at, stale=False)
-    return next((line for line in message.body.splitlines() if "istasyon" in line), "")
 
 
 def tomorrow_as_forecast(read: SeriesReads, *records: PlantIncident) -> tuple[dict[str, Any], str]:
@@ -160,20 +75,21 @@ def test_a_station_back_on_its_first_day_is_out_today_and_counted_tomorrow(
     assert (state["stations_in_service"], state["whole_plant"], line) == (28, True, "")
 
 
-@pytest.mark.parametrize("write", ["resolve", "edit", "create"])
+@pytest.mark.parametrize("write", ["resolve", "resolve some", "edit", "create"])
 def test_a_partial_return_is_stated_for_tomorrow_at_the_latest(
     plant_day: SeriesReads, write: str
 ) -> None:
     after_tomorrow = TODAY + 2 * DAY
     if write == "create":
         with pytest.raises(DomainError) as refused:
-            out(plant_day, TODAY, 4, ends_at=midnight(after_tomorrow))
+            out(plant_day, TODAY - DAY, 4, ends_at=midnight(after_tomorrow))
         assert refused.value.code == ErrorCode.INCIDENT_ENDS_IN_FUTURE
         assert out(plant_day, TODAY, 4, ends_at=midnight(TODAY + DAY)).ends_at
         return
-    row = out(plant_day, TODAY, 4)
-    if write == "resolve":
-        answered = resolve(plant_day, row, after_tomorrow)
+    row = out(plant_day, TODAY, 4, 5)
+    if write.startswith("resolve"):
+        some = {"stations_back": [4]} if write == "resolve some" else {}
+        answered = resolve(plant_day, row, after_tomorrow, **some)
     else:
         answered = plant_day.client.put(
             plant_day.path(f"outages/{row.pk}"),
@@ -183,7 +99,7 @@ def test_a_partial_return_is_stated_for_tomorrow_at_the_latest(
                 "starts_at": midnight(TODAY).isoformat(),
                 "ends_at": midnight(after_tomorrow).isoformat(),
                 "effect": "stations_out",
-                "stations_out": [4],
+                "stations_out": [4, 5],
                 "expected_revision": 1,
             },
             content_type="application/json",
