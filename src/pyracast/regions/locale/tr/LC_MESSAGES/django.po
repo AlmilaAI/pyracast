@@ -283,6 +283,9 @@ msgstr "Bu santralde bir hesaplama sürüyor."
 msgid "A check is pending or was requested within the last hour."
 msgstr "Bekleyen veya son bir saat içinde istenen bir kontrol var."
 
+msgid "A comparison of this plant was sent to a company."
+msgstr "Bu santral için bir firmaya karşılaştırma gönderilmiş."
+
 msgid ""
 "A day's final prices are missing. Collection retries by itself; check the "
 "market account and the worker."
@@ -575,6 +578,14 @@ msgstr "Bu teklifin yanıtı kaydedildi; hatırlatma gönderilmez."
 msgid "An early end does not need that."
 msgstr "Erken bitiş için gerekmez."
 
+msgid "An email of this plant is being sent. Try again in a minute."
+msgstr ""
+"Bu santralin bir e-postası şu anda gönderiliyor. Bir dakika sonra yeniden "
+"deneyin."
+
+msgid "An email of this plant went to an address outside the workspace."
+msgstr "Bu santralin bir e-postası çalışma alanı dışındaki bir adrese gitmiş."
+
 msgid "An empty page"
 msgstr "Boş sayfa"
 
@@ -857,6 +868,9 @@ msgstr "İptal edildi"
 
 msgid "Cancelled by settings change"
 msgstr "Ayar değişikliğiyle iptal edildi"
+
+msgid "Cannot be reset:"
+msgstr "Sıfırlanamıyor:"
 
 msgid ""
 "Cannot stop collection while an active plant mapping subscribes to this "
@@ -1393,6 +1407,9 @@ msgstr "Yanıtın tarihi"
 msgid "Day"
 msgstr "Gün"
 
+msgid "Days with a forecast"
+msgstr "Tahmini olan gün"
+
 msgid "Dead letters"
 msgstr "Teslim edilemeyen mesajlar"
 
@@ -1426,6 +1443,10 @@ msgstr "Geciken paylaşılan sayaç toplama"
 
 msgid "Delete the draft"
 msgstr "Taslağı sil"
+
+msgctxt "reset"
+msgid "Deleted"
+msgstr "Silinir"
 
 msgid "Deleted plants"
 msgstr "Silinen santraller"
@@ -1711,6 +1732,9 @@ msgstr "E-postalar"
 
 msgid "Emails open only with a passkey."
 msgstr "E-postalar yalnızca geçiş anahtarıyla açılır."
+
+msgid "Empty this plant"
+msgstr "Bu santrali boşalt"
 
 msgid "End"
 msgstr "Bitiş"
@@ -2454,13 +2478,6 @@ msgid "Internal workspace status (separate from ordinary alarms)"
 msgstr "Dahili çalışma alanı durumu (olağan alarmlardan ayrı)"
 
 msgid ""
-"Internal workspace: approving does not open shared weather collection (0 "
-"calls)."
-msgstr ""
-"Dahili çalışma alanı: onaylama ortak hava verisi toplamayı başlatmaz (0 "
-"çağrı)."
-
-msgid ""
 "Internal workspace: jobs run only on spare capacity, shared weather "
 "collection is not opened for this workspace, and workspace emails go only to"
 " current platform administrators (external addresses and invitations are "
@@ -2616,6 +2633,10 @@ msgstr "Alıcıları birbirini görüyor. Santralin ayarlarından değiştirin."
 
 msgid "KGÜP %(plan)s, we %(ours)s MWh"
 msgstr "KGÜP %(plan)s, biz %(ours)s MWh"
+
+msgctxt "reset"
+msgid "Kept"
+msgstr "Kalır"
 
 msgid "Kind"
 msgstr "Tür"
@@ -3758,6 +3779,9 @@ msgstr "Yalnızca etkin üyeler seçilebilir."
 msgid "Only an accepted offer can end early."
 msgstr "Yalnız kabul edilmiş bir teklif erken bitebilir."
 
+msgid "Only an approved plant of an internal workspace can be emptied."
+msgstr "Yalnızca dahili çalışma alanındaki onaylı bir santral boşaltılabilir."
+
 msgid ""
 "Only at plants that nobody outside Pyracast sees, so no alarm email was "
 "sent. Look when you have time."
@@ -3907,6 +3931,9 @@ msgstr "Kesinti tespiti"
 
 msgid "Outage ended"
 msgstr "Kesinti sona erdi"
+
+msgid "Outage records"
+msgstr "Duruş kaydı"
 
 msgid "Outage records cover %(date)s. Choose that day or an earlier day."
 msgstr ""
@@ -4114,6 +4141,13 @@ msgstr "Santral bilgileri değişti. Seçiminizi kontrol edin."
 msgid "Plant details missing"
 msgstr "Santral bilgisi eksik"
 
+msgid ""
+"Plant details, power and panels, meter connection, users, history and "
+"weather data."
+msgstr ""
+"Santral bilgileri, güç ve panel bilgileri, sayaç bağlantısı, kullanıcılar, "
+"işlem geçmişi ve hava verisi."
+
 msgid "Plant events"
 msgstr "Santral olayları"
 
@@ -4235,14 +4269,10 @@ msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
 
 msgid ""
 "Please look at this: does the email come on time, does the file fit your "
-"work, do the outages you enter show in the forecast. This period alone does "
-"not show how close we are to your plan; for that I am sending the last 12 "
-"months of your plant by the hour."
+"work, do the outages you enter show in the forecast."
 msgstr ""
 "Bu sürede şunlara bakın: e-posta saatinde geliyor mu, dosya işinize uyuyor "
-"mu, girdiğiniz duruşlar tahmine yansıyor mu. Bu süre, planınıza ne kadar "
-"yakın olduğumuzu tek başına göstermez; bunun için santralinizin son 12 ayını"
-" saat saat ayrıca gönderiyorum."
+"mu, girdiğiniz duruşlar tahmine yansıyor mu."
 
 msgid "Positive value (MW)"
 msgstr "Pozitif değer (MW)"
@@ -4376,6 +4406,9 @@ msgstr "Üretim kayıtları kaydedildi"
 
 msgid "Production start date"
 msgstr "Üretime başlama tarihi"
+
+msgid "Production values"
+msgstr "Üretim değeri"
 
 msgid "Progress is not refreshing."
 msgstr "İlerleme yenilenmiyor."
@@ -4737,6 +4770,12 @@ msgstr "Ayın sıfırlama günü"
 
 msgid "Reset hour (UTC)"
 msgstr "Sıfırlama saati (UTC)"
+
+msgid "Reset the data"
+msgstr "Verileri sıfırla"
+
+msgid "Reset the test data"
+msgstr "Test verilerini sıfırla"
 
 msgid "Resolve incident"
 msgstr "Olayı kapat"
@@ -6018,6 +6057,16 @@ msgstr ""
 "Santral zaten duruyor olarak kayıtlı (başlangıç: %(start)s). O kaydı "
 "düzeltin."
 
+msgid ""
+"The plant is empty. A connected meter brings production back by itself; "
+"otherwise upload the file. The next morning's forecast and email then come "
+"as usual. For past days, use “Generation estimates for past days”."
+msgstr ""
+"Santral boş. Sayaç bağlıysa üretim kendiliğinden geri gelir; değilse dosyayı"
+" yükleyin. Ardından ertesi sabahın tahmini ve e-postası her zamanki gibi "
+"gelir. Geçmiş günler için “Geçmiş günler için üretim tahmini” sayfasını "
+"kullanın."
+
 msgid "The plant is in the trash."
 msgstr "Santral çöp kutusunda."
 
@@ -6220,6 +6269,9 @@ msgstr "O zaman hiçbir şey bitmez."
 msgid "There are no days to calculate for this plant."
 msgstr "Bu santral için hesaplanabilecek gün yok."
 
+msgid "There is an offer for this plant."
+msgstr "Bu santral için bir teklif var."
+
 msgid "There is no clear difference in this period."
 msgstr "Bu dönemde belirgin bir fark yok."
 
@@ -6326,6 +6378,9 @@ msgid "This browser cannot use passkeys. Use another supported browser."
 msgstr ""
 "Bu tarayıcı geçiş anahtarlarını desteklemiyor. Destekleyen başka bir "
 "tarayıcı kullanın."
+
+msgid "This cannot be undone."
+msgstr "Bu işlem geri alınamaz."
 
 msgid ""
 "This change request no longer matches the plant and cannot be approved."
@@ -6478,6 +6533,14 @@ msgstr "Bu kesinti artık devam etmiyor."
 msgid "This page already wrote to other people. Start a new email."
 msgstr "Bu sayfayla başka kişilere yazıldı. Yeni bir e-posta başlatın."
 
+#, python-format
+msgid ""
+"This period alone does not show how close we are to your plan; for that I am"
+" sending the hourly comparison for %(span)s separately."
+msgstr ""
+"Bu süre, planınıza ne kadar yakın olduğumuzu tek başına göstermez; bunun "
+"için %(span)s döneminin saat saat karşılaştırmasını ayrıca gönderiyorum."
+
 msgid "This person can get no emails from us any more."
 msgstr "Bu kişiye artık e-posta gönderemeyiz."
 
@@ -6560,6 +6623,9 @@ msgstr ""
 
 msgid "This plant no longer belongs to the company."
 msgstr "Bu santral artık firmanın değil."
+
+msgid "This plant was already emptied. Nothing more was deleted."
+msgstr "Bu santral zaten boşaltılmış. Başka bir şey silinmedi."
 
 msgid ""
 "This plant's capacity changed after you opened this page. Reload to see the "
@@ -6714,6 +6780,13 @@ msgstr "Tahmin e-postalarını aç"
 msgid "Turns off at midnight"
 msgstr "Gece yarısı kapanıyor"
 
+#, python-format
+msgid "Type the name exactly like this: %(name)s"
+msgstr "Adı tam olarak böyle yazın: %(name)s"
+
+msgid "Type the plant's name to confirm"
+msgstr "Onaylamak için santralin adını yazın"
+
 msgid "UEVÇB EIC"
 msgstr "UEVÇB EIC kodu"
 
@@ -6809,6 +6882,9 @@ msgstr "Güncellemeler durduruldu. Son güncelleme %(time)s."
 
 msgid "Uploaded"
 msgstr "Yüklendi"
+
+msgid "Uploaded files"
+msgstr "Yüklenen dosya"
 
 msgid "Use at most 500 characters for the reason."
 msgstr "Gerekçe en fazla 500 karakter olabilir."
@@ -6970,6 +7046,13 @@ msgstr "Yazmamızı istemiyor"
 
 msgid "We are talking"
 msgstr "Görüşüyoruz"
+
+msgid ""
+"We hold no weather data for this location. Use the location of a registered "
+"plant."
+msgstr ""
+"Bu konum için kayıtlı hava verisi yok. Kayıtlı bir santralin konumunu "
+"kullanın."
 
 msgid "We were closer than the KGÜP"
 msgstr "Üretime KGÜP’ten daha yakındık"

@@ -187,6 +187,11 @@ class Period:
         return self.months[-1].origin
 
     @property
+    def begins_metered(self) -> bool:
+        """A record with no month of enough output spans more months than it covers."""
+        return _metered_days(self.months[0]) >= DAYS_A_MONTH
+
+    @property
     def clock_doubted(self) -> bool:
         return any(hour.unusable == LeftOut.CLOCK for hour in self.hours)
 

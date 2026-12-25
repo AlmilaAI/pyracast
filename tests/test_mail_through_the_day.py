@@ -21,7 +21,14 @@ from tests.support.notifications import SLOT
 from tests.support.plant_operations import add_capacity_row
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
-from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version, on_record_days
+from tests.support.updated_forecast_mail import (
+    MINUTE,
+    YESTERDAY,
+    Morning,
+    lowered_version,
+    on_record_days,
+    worked_into,
+)
 from tests.support.updated_forecast_mail import morning as morning
 
 LATER = at("18:00", TOMORROW)
@@ -184,7 +191,7 @@ def test_hours_ahead_are_compared_also_after_a_day_without_a_total(morning: Morn
     stored_again(row)
     m.publish(SLOT - 20 * MINUTE)
 
-    left = day_of(m, steps={"13:00": lambda: today(m, at("13:00"), 40)})
+    left = day_of(m, steps={"13:00": lambda: today(m, at("13:00"), 39)})
 
     assert left == ["09:00", "13:15"]
     assert said(last())[2] == "Changed hours: today 14:00\u201317:00."
@@ -195,7 +202,7 @@ def test_a_new_forecast_of_today_alone_is_mailed_from_three_percent(morning: Mor
     begin(m)
     steps: dict[str, Step] = {
         "10:00": lambda: today(m, at("10:00"), 48),
-        "13:00": lambda: today(m, at("13:00"), 45),
+        "13:00": lambda: today(m, at("13:00"), 43),
     }
 
     assert day_of(m, steps=steps) == ["09:00", "13:15"]
@@ -213,6 +220,43 @@ def test_the_hours_ahead_are_measured_against_the_whole_day(morning: Morning) ->
 
     # Of 9 hours three are ahead: 7 % of each is 2.3 % of the day and under the hourly limit.
     assert day_of(m, steps={"12:35": lambda: today(m, at("12:35"), 46.5)}) == ["09:00"]
+
+
+@pytest.mark.parametrize(("power", "expected"), [(40, []), (39.99, ["14:15"])])
+def test_new_weather_alone_moves_an_hour_of_today_only_beyond_a_fifth(
+    morning: Morning, power: float, expected: list[str]
+) -> None:
+    m = morning
+    begin(m)
+
+    # One hour of nine is ahead: a fifth of it is 2.2 % of the day.
+    left = day_of(m, steps={"14:00": lambda: today(m, at("14:00"), power)})
+
+    assert left == ["09:00", *expected]
+
+
+@pytest.mark.parametrize(("until", "expected"), [(None, []), (at("00:00"), ["14:15"])])
+def test_a_tenth_of_an_hour_is_mailed_when_the_outage_changed_and_not_when_it_was_renamed(
+    morning: Morning, until: datetime | None, expected: list[str]
+) -> None:
+    m = morning
+    begin(m)
+    effect = "reduced_capacity"
+    outage = m.outage(at("08:45"), effect=effect, since=YESTERDAY)
+    worked_into(today(m, at("08:45")), outage)
+
+    def edited() -> None:
+        row = m.outage(
+            at("14:00"),
+            previous=outage,
+            effect=effect,
+            title="Feeder 2",
+            since=YESTERDAY,
+            until=until,
+        )
+        worked_into(today(m, at("14:00"), 45), row)
+
+    assert day_of(m, steps={"14:00": edited}) == ["09:00", *expected]
 
 
 def test_an_update_that_waits_for_the_day_stays_back_after_the_firm_ends_it(
@@ -517,10 +561,7 @@ def test_a_new_forecast_names_the_records_worked_into_it(morning: Morning) -> No
             inverter_station_count=28,
         )
         assert added.status_code == 200, added.content
-        row = m.publish(at("10:00"), 40)
-        pinned = {"incident_revision_ids": [partial.revisions.get().pk]}
-        stored_again(row, inputs={**row.inputs, **pinned})
-        Plant.objects.update(forecast_updates_dirty_since=None)
+        worked_into(m.publish(at("10:00"), 40), partial)
 
     assert day_of(m, steps={"10:00": renewed}) == ["09:00", "10:15"]
 

@@ -51,6 +51,11 @@ function periodOptions(
             ? [
                   {
                       label: "whole_record",
+                      // A longer record is cut to the year a range may span.
+                      text:
+                          recordStart === yearAgo
+                              ? "last_12_months"
+                              : "whole_record",
                       start: recordStart,
                       end: latest,
                   } as const,
@@ -212,18 +217,22 @@ export function ComparisonPeriod({
                         <option value="latest_compared_day">
                             {t("latest_compared_day")}
                         </option>
-                        {presets.map(({ label, start }) => (
-                            <option key={label} value={label}>
-                                {label === "daily_record"
-                                    ? t(label, {
+                        {presets.map((preset) => (
+                            <option key={preset.label} value={preset.label}>
+                                {preset.label === "daily_record"
+                                    ? t(preset.label, {
                                           // Within one year the day needs no year.
                                           date: format.shortDay(
-                                              start,
-                                              start,
+                                              preset.start,
+                                              preset.start,
                                               "short",
                                           ),
                                       })
-                                    : t(label)}
+                                    : t(
+                                          "text" in preset
+                                              ? preset.text
+                                              : preset.label,
+                                      )}
                             </option>
                         ))}
                         {customLabel && (
