@@ -765,10 +765,12 @@ def _delivery(page: PlantPage, now: datetime) -> dict[str, Any]:
 
 
 def _reset(page: PlantPage) -> dict[str, Any] | None:
-    target = page.plant
-    if target is None or not page.region.tenant.is_internal:
+    target, region = page.plant, page.region
+    offered = region.status == RegionStatus.APPROVED and region.tenant.is_internal
+    pressed = page.reset_form is not None and page.reset_form.is_bound
+    if target is None or not (offered or pressed):
         return None
-    target.region = page.region
+    target.region = region
     if refusal := reset_refusal(target):
         return {"refusal": refusal}
     return {"records": plant_records(target)}
@@ -953,7 +955,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             if approved or page.region.delivery_ends_at is not None
             else None,
             "delivery_form": page.delivery_form,
-            "reset": _reset(page) if approved else None,
+            "reset": _reset(page),
             "reset_form": page.reset_form,
         },
         status=400

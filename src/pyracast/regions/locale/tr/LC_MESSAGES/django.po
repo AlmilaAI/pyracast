@@ -3767,9 +3767,6 @@ msgstr "Yalnızca Pyracast"
 msgid "Only Pyracast can do this."
 msgstr "Bunu yalnızca Pyracast yapabilir."
 
-msgid "Only a plant of an internal workspace can be emptied."
-msgstr "Yalnızca dahili çalışma alanındaki bir santral boşaltılabilir."
-
 msgid ""
 "Only a plant that Pyracast did not approve can be sent for approval again."
 msgstr ""
@@ -3780,6 +3777,9 @@ msgstr "Yalnızca etkin üyeler seçilebilir."
 
 msgid "Only an accepted offer can end early."
 msgstr "Yalnız kabul edilmiş bir teklif erken bitebilir."
+
+msgid "Only an approved plant of an internal workspace can be emptied."
+msgstr "Yalnızca dahili çalışma alanındaki onaylı bir santral boşaltılabilir."
 
 msgid ""
 "Only at plants that nobody outside Pyracast sees, so no alarm email was "

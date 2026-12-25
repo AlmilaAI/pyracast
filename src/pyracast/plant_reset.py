@@ -19,6 +19,7 @@ from pyracast.notifications.recipients import recipient_keys, workspace
 from pyracast.outreach.models import COMMITTED, Offer, OutreachMail
 from pyracast.outreach.offers import regions_of
 from pyracast.plants.models import Plant
+from pyracast.regions.models import RegionStatus
 from pyracast.trash import empty_plant, plant_records
 
 RESET = "Emptied test plant: "
@@ -50,8 +51,8 @@ def _wrote_to_outsiders(plant: Plant) -> bool:
 
 
 def reset_refusal(plant: Plant) -> str:
-    if not plant.region.tenant.is_internal:
-        return _("Only a plant of an internal workspace can be emptied.")
+    if plant.region.status != RegionStatus.APPROVED or not plant.region.tenant.is_internal:
+        return _("Only an approved plant of an internal workspace can be emptied.")
     offers = Offer.objects.select_related("mail", "plant")
     if any(plant.region_id in regions_of(offer) for offer in offers):
         return _("There is an offer for this plant.")

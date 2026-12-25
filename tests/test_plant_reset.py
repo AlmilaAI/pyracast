@@ -36,6 +36,7 @@ from pyracast.outreach.models import (
 from pyracast.plant_reset import last_reset, reset_plant
 from pyracast.plants.models import MethodIssue, Plant, ProductionObservation
 from pyracast.plants.production_import_jobs import lock_job, upload
+from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import expired_admin, verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, make_system
@@ -329,6 +330,10 @@ def _ordinary(m: Morning) -> None:
     make_internal(m.facts.plant, internal=False)
 
 
+def _suspended(m: Morning) -> None:
+    Region.objects.filter(plant=m.facts.plant).update(status=RegionStatus.SUSPENDED)
+
+
 def _offered(m: Morning) -> None:
     sent_offer(m.facts.plant, m.system.admin, SLOT)
 
@@ -374,6 +379,7 @@ def _mailed_outside(m: Morning) -> None:
     ("prepare", "reason"),
     [
         (_ordinary, "internal workspace"),
+        (_suspended, "an approved plant"),
         (_offered, "an offer"),
         (_compared, "A comparison"),
         (_mailed_outside, "outside the workspace"),
@@ -472,6 +478,24 @@ def test_the_page_says_why_a_plant_cannot_be_emptied(morning: Morning) -> None:
     assert "reset_test_data" not in shown
     make_internal(plant, internal=False)
     assert "There is an offer for this plant." not in client.get(page).content.decode()
+
+
+def test_a_plant_suspended_after_the_page_opened_says_why_it_was_not_emptied(
+    morning: Morning,
+) -> None:
+    plant = filled(morning)
+    client, _ = verified_admin()
+    page = reverse("admin:workspace_plant", args=(plant.region_id,))
+    _suspended(morning)
+
+    assert "Reset the test data" not in client.get(page).content.decode()
+    refused = client.post(
+        page, {"action": "reset_test_data", "reset-seen_reset": 0, "reset-plant_name": "Site"}
+    )
+
+    assert refused.status_code == 400
+    assert "Only an approved plant of an internal workspace" in refused.content.decode()
+    assert MethodIssue.objects.filter(plant=plant).exists()
 
 
 def test_a_reset_needs_a_current_console_proof(morning: Morning) -> None:
