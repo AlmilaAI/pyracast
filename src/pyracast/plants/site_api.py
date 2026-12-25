@@ -178,7 +178,7 @@ class SitesView(GenericAPIView[Region]):
             context={
                 "reminders": reminders,
                 "forecast_reasons": reasons,
-                "include_commercial_terms": is_workspace_administrator(request._request),
+                "include_regime_warnings": is_workspace_administrator(request._request),
             },
         )
         return self.get_paginated_response(rows.data)

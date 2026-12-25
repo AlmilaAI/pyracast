@@ -532,8 +532,7 @@
         },
         "RegimeWarning": {
             "aggregator_before_ten_years": "Lisanssız bir santral, yalnızca 10 yıllık alım süresi bittikten sonra toplayıcı portföyüne girebilir.",
-            "aggregator_over_100_mw": "İşletmedeki elektriksel kurulu gücü 100 MW'ın üzerindeyse lisanslı bir santral toplayıcı portföyüne giremez.",
-            "aggregator_with_balance_group": "Bu santralin dengesizliği şirketinizin dengeden sorumlu grubunda değil, toplayıcı tarafından taşınır."
+            "aggregator_over_100_mw": "İşletmedeki elektriksel kurulu gücü 100 MW'ın üzerindeyse lisanslı bir santral toplayıcı portföyüne giremez."
         }
     }
 }

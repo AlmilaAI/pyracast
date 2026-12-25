@@ -1,7 +1,4 @@
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from decimal import Decimal
-from threading import Barrier
 from typing import Any
 
 import pytest
@@ -68,14 +65,6 @@ def _client_for(user: User) -> Client:
 
 def _regime_url(tenant_id: int, region_id: int, plant_id: int) -> str:
     return f"/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/regime/"
-
-
-def _participant_url(tenant_id: int) -> str:
-    return f"/api/tenants/{tenant_id}/market-participant/"
-
-
-def _balance_groups_url(tenant_id: int) -> str:
-    return f"/api/tenants/{tenant_id}/market-participant/balance-groups/"
 
 
 def _make_undeclared_plant(system: System, name: str = "Undeclared Plant") -> Plant:
@@ -170,7 +159,6 @@ def test_later_regime_row_replaces_earlier_from_its_first_day() -> None:
             "first_day": day2.isoformat(),
             "licence_kind": "licensed",
             "seller": "aggregator",
-            "aggregator_name": "Sun Aggregator",
         },
         content_type="application/json",
     )
@@ -188,373 +176,68 @@ def test_later_regime_row_replaces_earlier_from_its_first_day() -> None:
     assert after_row.seller == "aggregator"
 
 
-def test_database_refuses_overlapping_balance_group_memberships() -> None:
-    from pyracast.plants.models import BalanceGroupMembership, MarketParticipant
-
-    system = make_system()
-    participant = MarketParticipant.objects.create(
-        tenant=system.tenant,
-        organization_id=1001,
-        name="Solar Co",
-        revision=1,
-        field_sources={"organization_id": "declared", "name": "declared"},
-        updated_by=system.member,
-    )
-    first = BalanceGroupMembership.objects.create(
-        participant=participant,
-        tenant=system.tenant,
-        starts_on=date(2026, 1, 1),
-        ends_before=None,
-        group_name="Group A",
-        field_sources={"starts_on": "declared", "group_name": "declared"},
-        recorded_by=system.member,
-    )
-
-    with pytest.raises(IntegrityError) as raised, transaction.atomic():
-        BalanceGroupMembership.objects.create(
-            participant=participant,
-            tenant=system.tenant,
-            starts_on=date(2026, 3, 1),
-            ends_before=date(2026, 6, 1),
-            group_name="Group B",
-            field_sources={
-                "starts_on": "declared",
-                "ends_before": "declared",
-                "group_name": "declared",
-            },
-            recorded_by=system.member,
-        )
-    constraint = getattr(getattr(raised.value.__cause__, "diag", None), "constraint_name", None)
-    assert constraint == "balancegroupmembership_period_excl"
-
-    # Revoking frees the range; touching ranges [D1, D2) and [D2, None) succeed.
-    BalanceGroupMembership.objects.filter(pk=first.pk).update(
-        revoked_at=NOW,
-        revoked_by=system.member,
-    )
-    BalanceGroupMembership.objects.create(
-        participant=participant,
-        tenant=system.tenant,
-        starts_on=date(2026, 1, 1),
-        ends_before=date(2026, 4, 1),
-        group_name="Group A1",
-        field_sources={
-            "starts_on": "declared",
-            "ends_before": "declared",
-            "group_name": "declared",
-        },
-        recorded_by=system.member,
-    )
-    BalanceGroupMembership.objects.create(
-        participant=participant,
-        tenant=system.tenant,
-        starts_on=date(2026, 4, 1),
-        ends_before=date(2026, 7, 1),
-        group_name="Group A2",
-        field_sources={
-            "starts_on": "declared",
-            "ends_before": "declared",
-            "group_name": "declared",
-        },
-        recorded_by=system.member,
-    )
-
-    # Concurrent overlapping inserts: exactly one succeeds, one raises IntegrityError.
-    barrier = Barrier(2)
-
-    def insert_concurrent(label: str) -> str:
-        try:
-            barrier.wait(timeout=10)
-            with transaction.atomic():
-                BalanceGroupMembership.objects.create(
-                    participant=participant,
-                    tenant=system.tenant,
-                    starts_on=date(2026, 8, 1),
-                    ends_before=date(2026, 11, 1),
-                    group_name=label,
-                    field_sources={
-                        "starts_on": "declared",
-                        "ends_before": "declared",
-                        "group_name": "declared",
-                    },
-                    recorded_by=system.member,
-                )
-            return "ok"
-        except IntegrityError as error:
-            cname = getattr(getattr(error.__cause__, "diag", None), "constraint_name", None)
-            return f"err:{cname}"
-        finally:
-            connection.close()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        outcomes = sorted(pool.map(insert_concurrent, ("Race 1", "Race 2")))
-    assert outcomes == ["err:balancegroupmembership_period_excl", "ok"]
-
-
-def test_three_plant_archetypes_round_trip_with_null_zero_false_and_provenance() -> None:
+def test_a_row_keeps_zero_false_and_unknown_apart_with_their_sources() -> None:
     system = make_system()
     client = _client_for(system.member)
     day = (plant_today() - timedelta(days=30)).isoformat()
     later = (plant_today() - timedelta(days=5)).isoformat()
-
-    # 1. Licensed plant selling for itself in a balance group: damping_pct 0 vs null.
-    licensed_self = _create_site(
-        client,
-        system.tenant.pk,
-        name="Self Licensed",
-        latitude=38.1,
-        longitude=30.1,
-        licence_kind="licensed",
-        seller="self",
-        production_start=day,
-    )
-    assert "regime" not in licensed_self["plant"]["parameters"]
-    assert licensed_self["plant"]["regime"] is not None
-
-    saved_self = client.post(
-        _regime_url(system.tenant.pk, licensed_self["id"], licensed_self["plant"]["id"]),
-        {
-            "operation": "correct",
-            "revision": 1,
-            "entry": 1,
-            "first_day": day,
-            "licence_kind": "licensed",
-            "licence_power_mwe": 50.0,
-            "licence_power_mwm": 60.0,
-            "connection_power_mw": 50.0,
-            "seller": "self",
-            "scheme": "market",
-            "grid_level": "transmission",
-        },
-        content_type="application/json",
-    )
-    assert saved_self.status_code == 200, saved_self.content
-
-    saved_participant = client.put(
-        _participant_url(system.tenant.pk),
-        {"expected_revision": 0, "organization_id": "4242", "name": "Anatolia Power AS"},
-        content_type="application/json",
-    )
-    assert saved_participant.status_code == 200, saved_participant.content
-    bg_zero = client.post(
-        _balance_groups_url(system.tenant.pk),
-        {
-            "operation": "add",
-            "expected_revision": 1,
-            "starts_on": "2026-01-01",
-            "ends_before": "2026-07-01",
-            "group_name": "DSG Zero",
-            "group_code": "DSG-0",
-            "damping_pct": "0",
-        },
-        content_type="application/json",
-    )
-    assert bg_zero.status_code == 200, bg_zero.content
-    bg_null = client.post(
-        _balance_groups_url(system.tenant.pk),
-        {
-            "operation": "add",
-            "expected_revision": 2,
-            "starts_on": "2026-07-01",
-            "ends_before": None,
-            "group_name": "DSG Unknown",
-            "damping_pct": None,
-        },
-        content_type="application/json",
-    )
-    assert bg_null.status_code == 200, bg_null.content
-    participant_data = client.get(_participant_url(system.tenant.pk)).json()
-    groups = participant_data["balance_groups"]
-    assert groups[0]["damping_pct"] == "0.0000"
-    assert groups[0]["field_sources"]["damping_pct"] == "declared"
-    assert groups[1]["damping_pct"] is None
-    assert "damping_pct" not in groups[1]["field_sources"]
-
-    # 2. Licensed plant in an aggregator portfolio under YEKDEM: 0 terms vs null terms.
-    licensed_agg = _create_site(
-        client,
-        system.tenant.pk,
-        name="Aggregated YEKDEM",
-        latitude=38.2,
-        longitude=30.2,
-        licence_kind="licensed",
-        seller="aggregator",
-        production_start=day,
-    )
-    agg_zero = client.post(
-        _regime_url(system.tenant.pk, licensed_agg["id"], licensed_agg["plant"]["id"]),
-        {
-            "operation": "correct",
-            "revision": 1,
-            "entry": 1,
-            "first_day": day,
-            "licence_kind": "licensed",
-            "licence_power_mwe": 40.0,
-            "seller": "aggregator",
-            "aggregator_name": "Portfolio Co",
-            "aggregator_code": "AGG-40",
-            "imbalance_cost_share_pct": "0",
-            "seller_fee_per_mwh": "0",
-            "seller_fee_currency": "TRY",
-            "scheme": "yekdem",
-            "scheme_version": "CB7189",
-            "has_scheme_addition": True,
-            "scheme_addition": "Domestic panels",
-            "scheme_ends_on": "2034-12-31",
-            "grid_level": "distribution",
-        },
-        content_type="application/json",
-    )
-    assert agg_zero.status_code == 200, agg_zero.content
-    agg_null = client.post(
-        _regime_url(system.tenant.pk, licensed_agg["id"], licensed_agg["plant"]["id"]),
-        {
-            "operation": "add",
-            "revision": 2,
-            "first_day": later,
-            "licence_kind": "licensed",
-            "licence_power_mwe": 40.0,
-            "seller": "aggregator",
-            "aggregator_name": "Portfolio Co",
-            "imbalance_cost_share_pct": None,
-            "seller_fee_per_mwh": None,
-            "seller_fee_currency": None,
-            "scheme": "yekdem",
-            "has_scheme_addition": None,
-            "grid_level": "distribution",
-        },
-        content_type="application/json",
-    )
-    assert agg_null.status_code == 200, agg_null.content
-    agg_rows = agg_null.json()["regime"]["rows"]
-    # Newest-first in API output.
-    later_row, earlier_row = agg_rows[0], agg_rows[1]
-    assert earlier_row["imbalance_cost_share_pct"] == "0.0000"
-    assert earlier_row["seller_fee_per_mwh"] == "0.000000"
-    assert earlier_row["seller_fee_currency"] == "TRY"
-    assert earlier_row["has_scheme_addition"] is True
-    assert earlier_row["field_sources"]["imbalance_cost_share_pct"] == "declared"
-    assert earlier_row["field_sources"]["seller_fee_per_mwh"] == "declared"
-    assert later_row["imbalance_cost_share_pct"] is None
-    assert later_row["seller_fee_per_mwh"] is None
-    assert later_row["has_scheme_addition"] is None
-    assert "imbalance_cost_share_pct" not in later_row["field_sources"]
-
-    # 3. Unlicensed roof plant feeding a factory at the same point + off-site + unknown meter.
-    unlicensed = _create_site(
+    site = _create_site(
         client,
         system.tenant.pk,
         name="Factory Roof",
-        latitude=38.3,
-        longitude=30.3,
         licence_kind="unlicensed",
         seller="incumbent_supplier",
         feeds_consumer_at_connection_point=True,
         production_start=day,
     )
-    unlicensed_zero = client.post(
-        _regime_url(system.tenant.pk, unlicensed["id"], unlicensed["plant"]["id"]),
+    url = _regime_url(system.tenant.pk, site["id"], site["plant"]["id"])
+    unlicensed = {"licence_kind": "unlicensed", "seller": "incumbent_supplier"}
+    for body in (
         {
+            **unlicensed,
             "operation": "correct",
             "revision": 1,
             "entry": 1,
             "first_day": day,
-            "licence_kind": "unlicensed",
             "connection_power_mw": 0.0,
-            "seller": "incumbent_supplier",
             "scheme": "unlicensed_purchase",
-            "has_scheme_addition": False,
-            "call_letter_reference": "CM-2024-99",
-            "call_letter_date": "2024-03-01",
-            "connection_agreement_date": "2024-06-01",
-            "acceptance_date": "2024-11-01",
             "purchase_start": "2024-12-01",
-            "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [
-                {
-                    "name": "Main Factory",
-                    "contract_power_kw": 2500.0,
-                    "same_metering_point": True,
-                    "subscriber_group": "industrial",
-                    "voltage_level": "medium",
-                    "tariff_time_structure": "time_of_use",
-                    "meter_code": "M-1",
-                },
-                {
-                    "name": "Remote Warehouse",
-                    "contract_power_kw": 500.0,
-                    "same_metering_point": False,
-                    "subscriber_group": "public_private_services",
-                    "voltage_level": "low",
-                    "tariff_time_structure": "single_rate",
-                },
-                {
-                    "name": "Annex",
-                    "same_metering_point": None,
-                },
-            ],
         },
-        content_type="application/json",
-    )
-    assert unlicensed_zero.status_code == 200, unlicensed_zero.content
-    unlicensed_null = client.post(
-        _regime_url(system.tenant.pk, unlicensed["id"], unlicensed["plant"]["id"]),
         {
+            **unlicensed,
             "operation": "add",
             "revision": 2,
             "first_day": later,
-            "licence_kind": "unlicensed",
             "connection_power_mw": None,
-            "seller": "incumbent_supplier",
-            "scheme": "unlicensed_purchase",
-            "has_scheme_addition": None,
             "feeds_consumer_at_connection_point": False,
-            "consumption_sites": [],
         },
-        content_type="application/json",
-    )
-    assert unlicensed_null.status_code == 200, unlicensed_null.content
+    ):
+        saved = client.post(url, body, content_type="application/json")
+        assert saved.status_code == 200, saved.content
 
-    sites_body = client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"]
-    by_name = {row["name"]: row["plant"] for row in sites_body if row["plant"] is not None}
-    roof_rows = by_name["Factory Roof"]["regime"]["rows"]
-    roof_later, roof_earlier = roof_rows[0], roof_rows[1]
-    assert "regime" not in by_name["Factory Roof"]["parameters"]
-    assert roof_earlier["connection_power_mw"] == 0.0
-    assert roof_earlier["has_scheme_addition"] is False
-    assert roof_earlier["grid_level"] == "distribution"
-    assert roof_earlier["field_sources"]["grid_level"] == "assumed"
-    assert roof_earlier["field_sources"]["connection_power_mw"] == "declared"
-    assert roof_earlier["field_sources"]["has_scheme_addition"] == "declared"
-    assert roof_earlier["feeds_consumer_at_connection_point"] is True
-    assert roof_earlier["field_sources"]["feeds_consumer_at_connection_point"] == "declared"
-    assert [s["same_metering_point"] for s in roof_earlier["consumption_sites"]] == [
-        True,
-        False,
-        None,
-    ]
-    assert roof_earlier["consumption_sites"][0]["field_sources"]["same_metering_point"] == (
-        "declared"
-    )
-    assert roof_earlier["consumption_sites"][1]["field_sources"]["same_metering_point"] == (
-        "declared"
-    )
-    assert "same_metering_point" not in roof_earlier["consumption_sites"][2]["field_sources"]
-
-    assert roof_later["connection_power_mw"] is None
-    assert roof_later["has_scheme_addition"] is None
-    assert roof_later["feeds_consumer_at_connection_point"] is False
-    assert roof_later["field_sources"]["feeds_consumer_at_connection_point"] == "declared"
-    assert "connection_power_mw" not in roof_later["field_sources"]
-    assert "has_scheme_addition" not in roof_later["field_sources"]
+    sites = client.get(f"/api/tenants/{system.tenant.pk}/sites/").json()["results"]
+    (listed,) = (item for item in sites if item["id"] == site["id"])
+    assert "regime" not in listed["plant"]["parameters"]
+    unknown, zero = listed["plant"]["regime"]["rows"]
+    assert (zero["connection_power_mw"], zero["feeds_consumer_at_connection_point"]) == (0.0, True)
+    assert zero["purchase_start"] == "2024-12-01"
+    assert zero["field_sources"] == {
+        "connection_power_mw": "declared",
+        "feeds_consumer_at_connection_point": "declared",
+        "grid_level": "assumed",
+        "licence_kind": "declared",
+        "purchase_start": "declared",
+        "scheme": "declared",
+        "seller": "declared",
+    }
+    assert unknown["connection_power_mw"] is None
+    assert unknown["feeds_consumer_at_connection_point"] is False
+    assert "connection_power_mw" not in unknown["field_sources"]
+    assert unknown["field_sources"]["feeds_consumer_at_connection_point"] == "declared"
 
 
-def test_unchanged_regime_and_participant_saves_create_no_revision_or_event() -> None:
-    from pyracast.plants.models import (
-        BalanceGroupMembership,
-        MarketParticipant,
-        PlantRegime,
-    )
+def test_unchanged_regime_saves_create_no_revision_or_event() -> None:
+    from pyracast.plants.models import PlantRegime
 
     system = make_system()
     plant = _make_undeclared_plant(system)
@@ -571,7 +254,6 @@ def test_unchanged_regime_and_participant_saves_create_no_revision_or_event() ->
         "licence_kind": "unlicensed",
         "seller": "incumbent_supplier",
         "feeds_consumer_at_connection_point": True,
-        "consumption_sites": [{"name": "Mill", "same_metering_point": True}],
     }
     res1 = client.post(url, first_payload, content_type="application/json")
     assert res1.status_code == 200, res1.content
@@ -639,78 +321,7 @@ def test_unchanged_regime_and_participant_saves_create_no_revision_or_event() ->
     assert PlantRegime.objects.filter(plant=plant).count() == 3
     assert PlantEvent.objects.filter(plant=plant).count() == events_after_delete
 
-    # 5. Identical PUT /market-participant/.
-    p_url = _participant_url(system.tenant.pk)
-    put_body = {"expected_revision": 0, "organization_id": "555", "name": "Noop Co"}
-    p1 = client.put(p_url, put_body, content_type="application/json")
-    assert p1.status_code == 200, p1.content
-    assert p1.json()["revision"] == 1
-    p_repeat_pre = client.put(p_url, put_body, content_type="application/json")
-    assert p_repeat_pre.status_code == 200, p_repeat_pre.content
-    assert p_repeat_pre.json()["revision"] == 1
-    p_repeat_curr = client.put(
-        p_url, {**put_body, "expected_revision": 1}, content_type="application/json"
-    )
-    assert p_repeat_curr.status_code == 200, p_repeat_curr.content
-    assert p_repeat_curr.json()["revision"] == 1
-    assert MarketParticipant.objects.get(tenant=system.tenant).revision == 1
-
-    # Repeated balance-group add (pre-add and current revision), identical correct, repeated revoke.
-    bg_url = _balance_groups_url(system.tenant.pk)
-    bg_add = {
-        "operation": "add",
-        "expected_revision": 1,
-        "starts_on": "2026-02-01",
-        "ends_before": "2026-05-01",
-        "group_name": "DSG 1",
-        "group_code": "D1",
-        "damping_pct": "4.9",
-    }
-    b1 = client.post(bg_url, bg_add, content_type="application/json")
-    assert b1.status_code == 200, b1.content
-    assert b1.json()["revision"] == 2
-    membership_id = b1.json()["balance_groups"][0]["id"]
-    b_repeat_pre = client.post(bg_url, bg_add, content_type="application/json")
-    assert b_repeat_pre.status_code == 200, b_repeat_pre.content
-    assert b_repeat_pre.json()["revision"] == 2
-    b_repeat_curr = client.post(
-        bg_url, {**bg_add, "expected_revision": 2}, content_type="application/json"
-    )
-    assert b_repeat_curr.status_code == 200, b_repeat_curr.content
-    assert b_repeat_curr.json()["revision"] == 2
-    assert BalanceGroupMembership.objects.filter(tenant=system.tenant).count() == 1
-
-    b_correct_same = client.post(
-        bg_url,
-        {
-            "operation": "correct",
-            "expected_revision": 2,
-            "membership_id": membership_id,
-            "starts_on": "2026-02-01",
-            "ends_before": "2026-05-01",
-            "group_name": "DSG 1",
-            "group_code": "D1",
-            "damping_pct": "4.9000",
-        },
-        content_type="application/json",
-    )
-    assert b_correct_same.status_code == 200, b_correct_same.content
-    assert b_correct_same.json()["revision"] == 2
-    assert BalanceGroupMembership.objects.filter(tenant=system.tenant).count() == 1
-
-    revoke_body = {
-        "operation": "revoke",
-        "expected_revision": 2,
-        "membership_id": membership_id,
-    }
-    b_revoked = client.post(bg_url, revoke_body, content_type="application/json")
-    assert b_revoked.status_code == 200, b_revoked.content
-    assert b_revoked.json()["revision"] == 3
-    b_revoke_repeat = client.post(bg_url, revoke_body, content_type="application/json")
-    assert b_revoke_repeat.status_code == 200, b_revoke_repeat.content
-    assert b_revoke_repeat.json()["revision"] == 3
-
-    # 7. Identical console correct_unlicensed_grid_level writes no new revision or event.
+    # 5. Identical console correct_unlicensed_grid_level writes no new revision or event.
     admin_client, _ = verified_admin()
     review_url = reverse("admin:workspace_plant", args=(system.region.pk,))
     first_grid = admin_client.post(
@@ -742,10 +353,7 @@ def test_unchanged_regime_and_participant_saves_create_no_revision_or_event() ->
 
 def test_database_refuses_cross_tenant_links_structural_breaches_and_immutable_updates() -> None:
     from pyracast.plants.models import (
-        BalanceGroupMembership,
         LicenceKind,
-        MarketParticipant,
-        PlantConsumptionSite,
         PlantRegime,
         PlantRegimeEvidence,
         PlantRegimeRow,
@@ -800,75 +408,6 @@ def test_database_refuses_cross_tenant_links_structural_breaches_and_immutable_u
         seller=SellerKind.SELF,
         field_sources={"licence_kind": "declared", "seller": "declared"},
     )
-    unlicensed_yes = PlantRegimeRow.objects.create(
-        regime=regime_a,
-        plant=plant_a,
-        entry=2,
-        first_day=date(2026, 2, 1),
-        licence_kind=LicenceKind.UNLICENSED,
-        seller=SellerKind.INCUMBENT_SUPPLIER,
-        feeds_consumer_at_connection_point=True,
-        field_sources={
-            "licence_kind": "declared",
-            "seller": "declared",
-            "feeds_consumer_at_connection_point": "declared",
-        },
-    )
-    unlicensed_no = PlantRegimeRow.objects.create(
-        regime=regime_a,
-        plant=plant_a,
-        entry=3,
-        first_day=date(2026, 3, 1),
-        licence_kind=LicenceKind.UNLICENSED,
-        seller=SellerKind.INCUMBENT_SUPPLIER,
-        feeds_consumer_at_connection_point=False,
-        field_sources={
-            "licence_kind": "declared",
-            "seller": "declared",
-            "feeds_consumer_at_connection_point": "declared",
-        },
-    )
-    unlicensed_unknown = PlantRegimeRow.objects.create(
-        regime=regime_a,
-        plant=plant_a,
-        entry=4,
-        first_day=date(2026, 4, 1),
-        licence_kind=LicenceKind.UNLICENSED,
-        seller=SellerKind.INCUMBENT_SUPPLIER,
-        feeds_consumer_at_connection_point=None,
-        field_sources={"licence_kind": "declared", "seller": "declared"},
-    )
-
-    # Cross-plant composite FK on PlantConsumptionSite.
-    with pytest.raises(IntegrityError), transaction.atomic():
-        PlantConsumptionSite.objects.create(
-            regime_row=unlicensed_yes,
-            plant=plant_b,
-            position=1,
-            name="Foreign",
-            field_sources={"name": "declared"},
-        )
-
-    # Trigger refuses sites on licensed rows and unlicensed rows without feeds_consumer=True.
-    for bad_row in (licensed_row, unlicensed_no, unlicensed_unknown):
-        with pytest.raises(IntegrityError) as raised, transaction.atomic():
-            PlantConsumptionSite.objects.create(
-                regime_row=bad_row,
-                plant=plant_a,
-                position=1,
-                name="Disallowed Consumer",
-                field_sources={"name": "declared"},
-            )
-        assert isinstance(raised.value.__cause__, CheckViolation)
-
-    site_row = PlantConsumptionSite.objects.create(
-        regime_row=unlicensed_yes,
-        plant=plant_a,
-        position=1,
-        name="Valid Factory",
-        field_sources={"name": "declared"},
-    )
-
     # Structural CHECK breaches on PlantRegimeRow.
     bad_rows: list[dict[str, Any]] = [
         {"licence_kind": LicenceKind.LICENSED, "seller": SellerKind.INCUMBENT_SUPPLIER},
@@ -904,16 +443,6 @@ def test_database_refuses_cross_tenant_links_structural_breaches_and_immutable_u
             "seller": SellerKind.SELF,
             "feeds_consumer_at_connection_point": False,
         },
-        {
-            "licence_kind": LicenceKind.LICENSED,
-            "seller": SellerKind.SELF,
-            "imbalance_cost_share_pct": Decimal("10"),
-        },
-        {
-            "licence_kind": LicenceKind.LICENSED,
-            "seller": SellerKind.SELF,
-            "aggregator_code": "AGG-1",
-        },
     ]
     for idx, attrs in enumerate(bad_rows, start=10):
         with pytest.raises(IntegrityError) as raised, transaction.atomic():
@@ -927,32 +456,6 @@ def test_database_refuses_cross_tenant_links_structural_breaches_and_immutable_u
             )
         assert isinstance(raised.value.__cause__, CheckViolation)
 
-    # Cross-tenant composite FK on BalanceGroupMembership.
-    participant_a = MarketParticipant.objects.create(
-        tenant=system_a.tenant,
-        organization_id=101,
-        name="Tenant A Co",
-        revision=1,
-        field_sources={"organization_id": "declared", "name": "declared"},
-        updated_by=system_a.member,
-    )
-    with pytest.raises(IntegrityError), transaction.atomic():
-        BalanceGroupMembership.objects.create(
-            participant=participant_a,
-            tenant=tenant_b,
-            starts_on=date(2026, 1, 1),
-            field_sources={"starts_on": "declared"},
-            recorded_by=system_a.member,
-        )
-
-    membership = BalanceGroupMembership.objects.create(
-        participant=participant_a,
-        tenant=system_a.tenant,
-        starts_on=date(2026, 1, 1),
-        group_name="DSG A",
-        field_sources={"starts_on": "declared", "group_name": "declared"},
-        recorded_by=system_a.member,
-    )
     evidence = PlantRegimeEvidence.objects.create(
         plant=plant_a,
         kind=RegimeEvidenceKind.EPDK_LICENCE,
@@ -962,18 +465,13 @@ def test_database_refuses_cross_tenant_links_structural_breaches_and_immutable_u
         checked_at=NOW,
     )
 
-    # Immutable UPDATE triggers on all 4 immutable tables and non-revocation UPDATE on membership.
+    # Recorded rows and evidence never change.
     for sql, params in (
         ("UPDATE plants_plantregime SET revision = 99 WHERE id = %s", [regime_a.pk]),
         ("UPDATE plants_plantregimerow SET seller = 'other' WHERE id = %s", [licensed_row.pk]),
-        ("UPDATE plants_plantconsumptionsite SET name = 'Mutated' WHERE id = %s", [site_row.pk]),
         (
             "UPDATE plants_plantregimeevidence SET reference = 'Mutated' WHERE id = %s",
             [evidence.pk],
-        ),
-        (
-            "UPDATE plants_balancegroupmembership SET group_name = 'Mutated' WHERE id = %s",
-            [membership.pk],
         ),
     ):
         with (
@@ -1080,7 +578,7 @@ def test_structural_seller_and_scheme_choices_refused_with_plain_field_errors() 
     assert res_scheme_unlic.status_code == 400
     assert "scheme" in res_scheme_unlic.json()["fields"]
 
-    # Non-null feeds_consumer refused on licensed; sites without True refused on unlicensed.
+    # Whether its own site uses the energy first is asked of an unlicensed plant only.
     res_lic_consumer = client.post(
         url,
         {
@@ -1096,24 +594,6 @@ def test_structural_seller_and_scheme_choices_refused_with_plain_field_errors() 
     )
     assert res_lic_consumer.status_code == 400
     assert "feeds_consumer_at_connection_point" in res_lic_consumer.json()["fields"]
-
-    for feeds_value in (False, None):
-        res_sites_refused = client.post(
-            url,
-            {
-                "operation": "correct",
-                "revision": 1,
-                "entry": 1,
-                "first_day": day,
-                "licence_kind": "unlicensed",
-                "seller": "incumbent_supplier",
-                "feeds_consumer_at_connection_point": feeds_value,
-                "consumption_sites": [{"name": "Factory"}],
-            },
-            content_type="application/json",
-        )
-        assert res_sites_refused.status_code == 400
-        assert "consumption_sites" in res_sites_refused.json()["fields"]
 
 
 def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> None:
@@ -1181,24 +661,7 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
     assert after_ten.status_code == 200
     assert after_ten.json()["regime"]["rows"][0]["warnings"] == []
 
-    # 2. aggregator_over_100_mw + 3. aggregator_with_balance_group across every PlantOutput.
-    # Also verify unknown group name & unknown terms save cleanly.
-    bg_saved = client.post(
-        _balance_groups_url(system.tenant.pk),
-        {
-            "operation": "add",
-            "expected_revision": 0,
-            "starts_on": (day - timedelta(days=30)).isoformat(),
-            "ends_before": None,
-            "group_name": None,
-            "damping_pct": None,
-        },
-        content_type="application/json",
-    )
-    assert bg_saved.status_code == 200, bg_saved.content
-    assert bg_saved.json()["balance_groups"][0]["warnings"] == ["aggregator_with_balance_group"]
-
-    # POST /sites/ carries aggregator_with_balance_group immediately.
+    # 2. aggregator_over_100_mw across every PlantOutput.
     lic_site = _create_site(
         client,
         system.tenant.pk,
@@ -1209,31 +672,6 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
         seller="aggregator",
         production_start=day.isoformat(),
     )
-    assert lic_site["plant"]["regime"]["rows"][0]["warnings"] == ["aggregator_with_balance_group"]
-
-    # POST /regions/{id}/plants/ carries aggregator_with_balance_group immediately.
-    extra_region = submit_region(
-        Member(system.member), system.tenant.pk, name="Direct Plant", latitude=38.6, longitude=30.6
-    )
-    direct_plant = client.post(
-        f"/api/tenants/{system.tenant.pk}/regions/{extra_region.pk}/plants/",
-        {
-            "name": "Direct Plant",
-            "mount_card": "ground_fixed",
-            "direction": "south",
-            "dc_capacity_mw": 10.0,
-            "permitted_power_mw": 8.0,
-            "production_start": day.isoformat(),
-            "licence_choice": "licensed",
-            "seller": "aggregator",
-            "site_equipment": "none",
-        },
-        content_type="application/json",
-    )
-    assert direct_plant.status_code == 201, direct_plant.content
-    assert direct_plant.json()["regime"]["rows"][0]["warnings"] == ["aggregator_with_balance_group"]
-
-    # Set licence_power_mwe = 120 (> 100) with unknown terms -> both warnings!
     lic_url = _regime_url(system.tenant.pk, lic_site["id"], lic_site["plant"]["id"])
     over_100 = client.post(
         lic_url,
@@ -1245,14 +683,11 @@ def test_non_blocking_regulatory_warnings_appear_across_every_plant_output() -> 
             "licence_kind": "licensed",
             "licence_power_mwe": 120.0,
             "seller": "aggregator",
-            "imbalance_cost_share_pct": None,
-            "seller_fee_per_mwh": None,
-            "seller_fee_currency": None,
         },
         content_type="application/json",
     )
     assert over_100.status_code == 200, over_100.content
-    expected_warnings = ["aggregator_over_100_mw", "aggregator_with_balance_group"]
+    expected_warnings = ["aggregator_over_100_mw"]
     assert over_100.json()["regime"]["rows"][0]["warnings"] == expected_warnings
 
     # GET /sites/, GET /regions/{id}/plants/, PUT /plants/{id}/, POST /capacity/, and 409 current
@@ -1359,7 +794,7 @@ def test_unlicensed_grid_level_assumed_refused_and_preserved_across_correct_and_
     )
     assert corrected.status_code == 302
 
-    # Workspace correct (adding consumption sites) preserves transmission (declared).
+    # Workspace correct (own site uses the energy first) preserves transmission (declared).
     after_correct = client.post(
         url,
         {
@@ -1370,7 +805,6 @@ def test_unlicensed_grid_level_assumed_refused_and_preserved_across_correct_and_
             "licence_kind": "unlicensed",
             "seller": "incumbent_supplier",
             "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [{"name": "Mill 1"}],
         },
         content_type="application/json",
     )
@@ -1389,7 +823,6 @@ def test_unlicensed_grid_level_assumed_refused_and_preserved_across_correct_and_
             "licence_kind": "unlicensed",
             "seller": "incumbent_supplier",
             "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [{"name": "Mill 1"}, {"name": "Mill 2"}],
         },
         content_type="application/json",
     )
@@ -1401,7 +834,7 @@ def test_unlicensed_grid_level_assumed_refused_and_preserved_across_correct_and_
     assert rows_after_add[1]["field_sources"]["grid_level"] == "declared"
 
 
-def test_regime_and_participant_routes_enforce_isolation_roles_visits_and_suspended_block() -> None:
+def test_the_regime_route_enforces_isolation_roles_visits_and_suspended_block() -> None:
     system_a = make_system(approved=True)
     client_a = _client_for(system_a.member)
     day = (plant_today() - timedelta(days=5)).isoformat()
@@ -1431,21 +864,7 @@ def test_regime_and_participant_routes_enforce_isolation_roles_visits_and_suspen
         longitude=30.8,
         production_start=day,
     )
-    bg_b = client_b.post(
-        _balance_groups_url(tenant_b.pk),
-        {
-            "operation": "add",
-            "expected_revision": 0,
-            "starts_on": day,
-            "group_name": "Tenant B DSG",
-        },
-        content_type="application/json",
-    )
-    assert bg_b.status_code == 200
-    foreign_membership_id = bg_b.json()["balance_groups"][0]["id"]
-
-    # Cross-tenant reads/writes refused (403); foreign membership_id matches absent.
-    assert client_a.get(_participant_url(tenant_b.pk)).status_code == 403
+    # Another workspace's plant is refused.
     assert (
         client_a.post(
             _regime_url(tenant_b.pk, site_b["id"], site_b["plant"]["id"]),
@@ -1454,71 +873,32 @@ def test_regime_and_participant_routes_enforce_isolation_roles_visits_and_suspen
         ).status_code
         == 403
     )
-    foreign_revoke = client_a.post(
-        _balance_groups_url(system_a.tenant.pk),
-        {"operation": "revoke", "expected_revision": 0, "membership_id": foreign_membership_id},
-        content_type="application/json",
-    )
-    absent_revoke = client_a.post(
-        _balance_groups_url(system_a.tenant.pk),
-        {"operation": "revoke", "expected_revision": 0, "membership_id": 999999999},
-        content_type="application/json",
-    )
-    assert foreign_revoke.status_code == absent_revoke.status_code == 400
-    assert foreign_revoke.json() == absent_revoke.json()
+    correction = {
+        "operation": "correct",
+        "revision": 1,
+        "entry": 1,
+        "first_day": day,
+        "licence_kind": "licensed",
+        "seller": "aggregator",
+    }
+    url_a = _regime_url(system_a.tenant.pk, site_a["id"], site_a["plant"]["id"])
+    viewer_write = viewer_client.post(url_a, correction, content_type="application/json")
+    assert viewer_write.status_code == 403
+    assert viewer_write.json()["code"] == "workspace_admin_required"
 
-    # Viewer reads participant, refused 403 workspace_admin_required on every write.
-    assert viewer_client.get(_participant_url(system_a.tenant.pk)).status_code == 200
-    for method, target, body in (
-        (
-            "post",
-            _regime_url(system_a.tenant.pk, site_a["id"], site_a["plant"]["id"]),
-            {
-                "operation": "correct",
-                "revision": 1,
-                "entry": 1,
-                "first_day": day,
-                "licence_kind": "licensed",
-                "seller": "aggregator",
-            },
-        ),
-        (
-            "put",
-            _participant_url(system_a.tenant.pk),
-            {"expected_revision": 0, "name": "Viewer Attempt"},
-        ),
-        (
-            "post",
-            _balance_groups_url(system_a.tenant.pk),
-            {"operation": "add", "expected_revision": 0, "starts_on": day},
-        ),
-    ):
-        resp = getattr(viewer_client, method)(target, body, content_type="application/json")
-        assert resp.status_code == 403
-        assert resp.json()["code"] == "workspace_admin_required"
-
-    # Support visit: read allowed, write 403 when editing off, 200 when editing on.
+    # Support visit: a write is refused while editing is off and saved while it is on.
     operator_client, visit = operator_in_visit(system_a.tenant)
     headers = support_headers(operator_client, visit)
-    participant_get = operator_client.get(_participant_url(system_a.tenant.pk), headers=headers)
-    assert participant_get.status_code == 200
-    ro_put = operator_client.put(
-        _participant_url(system_a.tenant.pk),
-        {"expected_revision": 0, "name": "Support Co"},
-        content_type="application/json",
-        headers=headers,
+    read_only = operator_client.post(
+        url_a, correction, content_type="application/json", headers=headers
     )
-    assert ro_put.status_code == 403
-    assert ro_put.json()["code"] == "support_read_only"
-
+    assert read_only.status_code == 403
+    assert read_only.json()["code"] == "support_read_only"
     editing_on(operator_client, visit)
-    ed_put = operator_client.put(
-        _participant_url(system_a.tenant.pk),
-        {"expected_revision": 0, "name": "Support Co"},
-        content_type="application/json",
-        headers=headers,
+    edited = operator_client.post(
+        url_a, correction, content_type="application/json", headers=headers
     )
-    assert ed_put.status_code == 200, ed_put.content
+    assert edited.status_code == 200, edited.content
 
     # Suspended plant refuses POST .../regime/ with PLANT_EDIT_BLOCKED.
     approved_plant = _make_undeclared_plant(system_a, "Suspended Plant")
@@ -1543,167 +923,11 @@ def test_regime_and_participant_routes_enforce_isolation_roles_visits_and_suspen
     assert suspended_resp.json()["code"] == "plant_edit_blocked"
 
 
-def test_participant_get_redacts_warnings_for_viewer_while_keeping_details() -> None:
-    system = make_system()
-    admin_client = _client_for(system.member)
-    viewer = User.objects.create_user(username="participant-viewer")
-    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
-    viewer_client = _client_for(viewer)
-    day = (plant_today() - timedelta(days=5)).isoformat()
-
-    created = admin_client.post(
-        f"/api/tenants/{system.tenant.pk}/sites/",
-        _site_payload(licence_kind="licensed", seller="aggregator", production_start=day),
-        content_type="application/json",
-    )
-    assert created.status_code == 201, created.content
-    bg = admin_client.post(
-        _balance_groups_url(system.tenant.pk),
-        {
-            "operation": "add",
-            "expected_revision": 0,
-            "starts_on": day,
-            "ends_before": None,
-            "group_name": "Shared DSG",
-            "group_code": "DSG-7",
-            "damping_pct": "4.9000",
-        },
-        content_type="application/json",
-    )
-    assert bg.status_code == 200, bg.content
-
-    admin_data = admin_client.get(_participant_url(system.tenant.pk)).json()
-    assert admin_data["balance_groups"][0]["warnings"] == ["aggregator_with_balance_group"]
-    assert admin_data["balance_groups"][0]["group_name"] == "Shared DSG"
-    assert admin_data["balance_groups"][0]["group_code"] == "DSG-7"
-    assert admin_data["balance_groups"][0]["damping_pct"] == "4.9000"
-
-    viewer_data = viewer_client.get(_participant_url(system.tenant.pk)).json()
-    assert viewer_data["balance_groups"][0]["warnings"] == []
-    assert viewer_data["balance_groups"][0]["group_name"] == "Shared DSG"
-    assert viewer_data["balance_groups"][0]["group_code"] == "DSG-7"
-    assert viewer_data["balance_groups"][0]["damping_pct"] == "4.9000"
-
-    visit_client, visit = operator_in_visit(system.tenant)
-    visit_data = visit_client.get(
-        _participant_url(system.tenant.pk), headers=support_headers(visit_client, visit)
-    ).json()
-    assert visit_data["balance_groups"][0]["warnings"] == ["aggregator_with_balance_group"]
-
-
-def test_exact_retries_of_balance_group_and_console_grid_corrections_are_idempotent() -> None:
-    from pyracast.plants.models import BalanceGroupMembership, PlantRegime
+def test_an_exact_retry_of_a_console_grid_correction_is_idempotent() -> None:
+    from pyracast.plants.models import PlantRegime
 
     system = make_system()
     admin_client = _client_for(system.member)
-    bg_url = _balance_groups_url(system.tenant.pk)
-
-    added = admin_client.post(
-        bg_url,
-        {
-            "operation": "add",
-            "expected_revision": 0,
-            "starts_on": "2026-01-01",
-            "ends_before": "2026-06-01",
-            "group_name": "Alpha DSG",
-            "damping_pct": "3.0000",
-        },
-        content_type="application/json",
-    )
-    assert added.status_code == 200, added.content
-    orig_id = added.json()["balance_groups"][0]["id"]
-
-    # 1. Original balance-group correction commits (rev 1 -> 2, orig_id revoked, new_id inserted).
-    correct_payload = {
-        "operation": "correct",
-        "expected_revision": 1,
-        "membership_id": orig_id,
-        "starts_on": "2026-01-01",
-        "ends_before": "2026-07-01",
-        "group_name": "Alpha DSG",
-        "group_code": "DSG-1",
-        "damping_pct": "4.5000",
-    }
-    first = admin_client.post(bg_url, correct_payload, content_type="application/json")
-    assert first.status_code == 200, first.content
-    assert first.json()["revision"] == 2
-    new_id = first.json()["balance_groups"][0]["id"]
-    assert new_id != orig_id
-    rows_after_first = BalanceGroupMembership.objects.filter(tenant=system.tenant).count()
-
-    # Exact retry with original ID and revision returns 200 with no new revision or row.
-    retry = admin_client.post(bg_url, correct_payload, content_type="application/json")
-    assert retry.status_code == 200, retry.content
-    assert retry.json()["revision"] == 2
-    assert retry.json()["balance_groups"][0]["id"] == new_id
-    assert BalanceGroupMembership.objects.filter(tenant=system.tenant).count() == rows_after_first
-
-    # Retry with different values returns 409 conflict.
-    different = admin_client.post(
-        bg_url,
-        {**correct_payload, "damping_pct": "5.0000"},
-        content_type="application/json",
-    )
-    assert different.status_code == 409
-    assert different.json()["code"] == "participant_changed"
-
-    # Intervening genuine change makes the original retry return 409.
-    intervening = admin_client.post(
-        bg_url,
-        {
-            "operation": "correct",
-            "expected_revision": 2,
-            "membership_id": new_id,
-            "starts_on": "2026-01-01",
-            "ends_before": "2026-08-01",
-            "group_name": "Beta DSG",
-            "damping_pct": "4.5000",
-        },
-        content_type="application/json",
-    )
-    assert intervening.status_code == 200, intervening.content
-    stale_after_intervening = admin_client.post(
-        bg_url, correct_payload, content_type="application/json"
-    )
-    assert stale_after_intervening.status_code == 409
-
-    # Pre-existing sibling row is not mistaken for a correction replacement after revocation.
-    sibling = admin_client.post(
-        bg_url,
-        {
-            "operation": "add",
-            "expected_revision": 3,
-            "starts_on": "2026-10-01",
-            "ends_before": None,
-            "group_name": "Sibling DSG",
-            "damping_pct": "2.0000",
-        },
-        content_type="application/json",
-    )
-    assert sibling.status_code == 200, sibling.content
-    beta_id = intervening.json()["balance_groups"][0]["id"]
-    revoked = admin_client.post(
-        bg_url,
-        {"operation": "revoke", "expected_revision": 4, "membership_id": beta_id},
-        content_type="application/json",
-    )
-    assert revoked.status_code == 200, revoked.content
-    fake_retry = admin_client.post(
-        bg_url,
-        {
-            "operation": "correct",
-            "expected_revision": 4,
-            "membership_id": beta_id,
-            "starts_on": "2026-10-01",
-            "ends_before": None,
-            "group_name": "Sibling DSG",
-            "damping_pct": "2.0000",
-        },
-        content_type="application/json",
-    )
-    assert fake_retry.status_code == 409
-
-    # 2. Console grid-level correction exact retry with original revision succeeds idempotently.
     day = (plant_today() - timedelta(days=5)).isoformat()
     plant = _make_undeclared_plant(system, "Grid Retry Plant")
     created_regime = admin_client.post(
@@ -1762,65 +986,6 @@ def test_exact_retries_of_balance_group_and_console_grid_corrections_are_idempot
     assert stale_grid.status_code == 400
 
 
-def test_participant_snapshot_reads_revision_and_memberships_from_one_snapshot() -> None:
-    from django.db import connections
-
-    from pyracast.plants.participant import participant_snapshot, save_balance_group_membership
-
-    system = make_system()
-    initial = save_balance_group_membership(
-        Member(system.member),
-        system.tenant.pk,
-        expected_revision=0,
-        operation="add",
-        starts_on=date(2026, 1, 1),
-        ends_before=date(2026, 6, 1),
-        group_name="Alpha DSG",
-    )
-    assert initial.revision == 1
-    orig_id = initial.balance_groups[0].id
-    committed: list[int] = []
-
-    def commit_correction() -> None:
-        try:
-            updated = save_balance_group_membership(
-                Member(system.member),
-                system.tenant.pk,
-                expected_revision=1,
-                operation="correct",
-                membership_id=orig_id,
-                starts_on=date(2026, 1, 1),
-                ends_before=date(2026, 7, 1),
-                group_name="Beta DSG",
-            )
-            committed.append(updated.balance_groups[0].id)
-        finally:
-            connections.close_all()
-
-    interleaved = False
-
-    def interleave_after_participant_read(
-        execute: Any, sql: str, params: Any, many: bool, context: dict[str, Any]
-    ) -> Any:
-        nonlocal interleaved
-        result = execute(sql, params, many, context)
-        if not interleaved and "plants_marketparticipant" in sql:
-            interleaved = True
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(commit_correction).result(timeout=20)
-        return result
-
-    with connection.execute_wrapper(interleave_after_participant_read):
-        snap = participant_snapshot(system.tenant.pk)
-
-    assert interleaved
-    assert len(committed) == 1
-    new_id = committed[0]
-    assert new_id != orig_id
-    ids = tuple(group.id for group in snap.balance_groups)
-    assert (snap.revision, ids) in {(1, (orig_id,)), (2, (new_id,))}
-
-
 def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_passes() -> None:
     system = make_system()
     admin_client = Client()
@@ -1870,7 +1035,6 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
         "licence_kind": "unlicensed",
         "seller": "incumbent_supplier",
         "feeds_consumer_at_connection_point": True,
-        "consumption_sites": [{"name": "Factory"}],
     }
     stale_add = admin_client.post(url1, march_add, content_type="application/json")
     assert stale_add.status_code == 409, stale_add.content
@@ -2011,18 +1175,9 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
             "first_day": day1,
             "licence_kind": "licensed",
             "licence_power_mwe": 120.0,
-            "licence_power_mwm": 140.0,
             "connection_power_mw": 110.0,
             "seller": "aggregator",
-            "aggregator_name": "Portfolio Co",
-            "aggregator_code": "AGG-40",
-            "imbalance_cost_share_pct": "12.5",
-            "seller_fee_per_mwh": "4.25",
-            "seller_fee_currency": "EUR",
             "scheme": "yekdem",
-            "scheme_version": "CB7189",
-            "has_scheme_addition": True,
-            "scheme_addition": "Local panels",
             "scheme_ends_on": "2034-12-31",
             "grid_level": "transmission",
         },
@@ -2089,17 +1244,8 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
     assert added_row["grid_level"] == "distribution"
     for field in (
         "licence_power_mwe",
-        "licence_power_mwm",
         "connection_power_mw",
-        "aggregator_name",
-        "aggregator_code",
-        "imbalance_cost_share_pct",
-        "seller_fee_per_mwh",
-        "seller_fee_currency",
         "scheme",
-        "scheme_version",
-        "has_scheme_addition",
-        "scheme_addition",
         "scheme_ends_on",
         "warnings",
     ):
@@ -2110,7 +1256,7 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
     assert retried_add.status_code == 200, retried_add.content
     assert retried_add.json()["regime"]["revision"] == 4
 
-    # Explicit null clears named fields (and dependent currency) while keeping other omitted ones.
+    # An explicit null clears its field while the omitted ones stay.
     cleared = client.post(
         url,
         {
@@ -2119,20 +1265,16 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
             "entry": added_row["entry"],
             "first_day": day2,
             "licence_kind": "licensed",
+            "scheme_ends_on": None,
             "seller": "aggregator",
-            "aggregator_code": None,
-            "seller_fee_per_mwh": None,
             "grid_level": "distribution",
         },
         content_type="application/json",
     )
     assert cleared.status_code == 200, cleared.content
     rev5_row = cleared.json()["regime"]["rows"][0]
-    assert rev5_row["aggregator_code"] is None
-    assert rev5_row["seller_fee_per_mwh"] is None
-    assert rev5_row["seller_fee_currency"] is None
-    assert rev5_row["aggregator_name"] == "Portfolio Co"
-    assert rev5_row["imbalance_cost_share_pct"] == "12.5000"
+    assert rev5_row["scheme_ends_on"] is None
+    assert rev5_row["scheme"] == "yekdem"
 
     # A stale slim correction after a hidden field changed on the server conflicts (409).
     stale_after_hidden = client.post(
@@ -2150,7 +1292,7 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
     )
     assert stale_after_hidden.status_code == 409, stale_after_hidden.content
 
-    # Changing seller to self clears aggregator and commercial terms while keeping powers & scheme.
+    # Changing the seller keeps powers and scheme.
     self_seller = client.post(
         url,
         {
@@ -2159,6 +1301,7 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
             "entry": added_row["entry"],
             "first_day": day2,
             "licence_kind": "licensed",
+            "scheme_ends_on": "2034-12-31",
             "seller": "self",
             "grid_level": "distribution",
         },
@@ -2166,22 +1309,9 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
     )
     assert self_seller.status_code == 200, self_seller.content
     rev6_row = self_seller.json()["regime"]["rows"][0]
-    for cleared_field in (
-        "aggregator_name",
-        "aggregator_code",
-        "imbalance_cost_share_pct",
-        "seller_fee_per_mwh",
-        "seller_fee_currency",
-    ):
-        assert rev6_row[cleared_field] is None, cleared_field
     assert rev6_row["licence_power_mwe"] == 120.0
-    assert rev6_row["licence_power_mwm"] == 140.0
     assert rev6_row["connection_power_mw"] == 110.0
     assert rev6_row["scheme"] == "yekdem"
-    assert rev6_row["scheme_version"] == "CB7189"
-    assert rev6_row["has_scheme_addition"] is True
-    assert rev6_row["scheme_addition"] == "Local panels"
-    assert rev6_row["scheme_ends_on"] == "2034-12-31"
     assert rev6_row["grid_level"] == "distribution"
 
     # Changing licence_kind to unlicensed clears licensed powers & incompatible scheme,
@@ -2202,11 +1332,7 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
     rev7_row = switched.json()["regime"]["rows"][0]
     for cleared_field in (
         "licence_power_mwe",
-        "licence_power_mwm",
         "scheme",
-        "scheme_version",
-        "has_scheme_addition",
-        "scheme_addition",
         "scheme_ends_on",
     ):
         assert rev7_row[cleared_field] is None, cleared_field
@@ -2215,7 +1341,7 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
     assert rev7_row["field_sources"]["grid_level"] == "assumed"
 
 
-def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_change() -> None:
+def test_slim_unlicensed_regime_keeps_omitted_fields_and_clears_on_kind_change() -> None:
     system = make_system()
     client = _client_for(system.member)
     today = plant_today()
@@ -2241,7 +1367,6 @@ def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_c
     assert first.status_code == 200, first.content
     first_row = first.json()["regime"]["rows"][0]
     assert first_row["connection_power_mw"] is None
-    assert first_row["consumption_sites"] == []
     assert first_row["grid_level"] == "distribution"
     assert first_row["field_sources"]["grid_level"] == "assumed"
 
@@ -2256,38 +1381,15 @@ def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_c
             "connection_power_mw": 5.5,
             "seller": "incumbent_supplier",
             "scheme": "unlicensed_purchase",
-            "has_scheme_addition": False,
-            "call_letter_reference": "CM-2025-1",
-            "call_letter_date": "2024-03-01",
-            "connection_agreement_date": "2024-06-01",
-            "acceptance_date": "2024-11-01",
             "purchase_start": "2024-12-01",
             "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [
-                {
-                    "name": "Main Factory",
-                    "contract_power_kw": 2500.0,
-                    "same_metering_point": True,
-                    "subscriber_group": "other",
-                    "subscriber_group_other": "Freezone",
-                    "voltage_level": "medium",
-                    "tariff_time_structure": "time_of_use",
-                    "meter_code": "M-1",
-                },
-                {
-                    "name": "Warehouse",
-                    "contract_power_kw": 500.0,
-                    "same_metering_point": False,
-                    "subscriber_group": "industrial",
-                },
-            ],
         },
         content_type="application/json",
     )
     assert populated.status_code == 200, populated.content
     rev2_row = populated.json()["regime"]["rows"][0]
 
-    # Single-field slim correction keeps all unlicensed fields and nested consumption sites intact.
+    # Single-field slim correction keeps all unlicensed fields.
     corrected = client.post(
         url,
         {
@@ -2305,7 +1407,7 @@ def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_c
     rev3_row = corrected.json()["regime"]["rows"][0]
     assert rev3_row == {**rev2_row, "first_day": day1_fixed}
 
-    # New dated slim add inherits nested consumption sites and unlicensed paperwork.
+    # New dated slim add inherits the unlicensed fields.
     added = client.post(
         url,
         {
@@ -2321,13 +1423,10 @@ def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_c
     )
     assert added.status_code == 200, added.content
     rev4_row = added.json()["regime"]["rows"][0]
-    assert rev4_row["consumption_sites"] == rev3_row["consumption_sites"]
-    assert rev4_row["call_letter_reference"] == "CM-2025-1"
     assert rev4_row["purchase_start"] == "2024-12-01"
     assert rev4_row["scheme"] == "unlicensed_purchase"
 
-    # Setting feeds_consumer_at_connection_point to False clears consumption_sites
-    # while keeping other unlicensed fields.
+    # Another answer about its own consumer keeps the other unlicensed fields.
     no_consumer = client.post(
         url,
         {
@@ -2345,8 +1444,6 @@ def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_c
     assert no_consumer.status_code == 200, no_consumer.content
     rev5_row = no_consumer.json()["regime"]["rows"][0]
     assert rev5_row["feeds_consumer_at_connection_point"] is False
-    assert rev5_row["consumption_sites"] == []
-    assert rev5_row["call_letter_reference"] == "CM-2025-1"
     assert rev5_row["purchase_start"] == "2024-12-01"
 
     # Switching from unlicensed to licensed clears unlicensed fields and does not promote
@@ -2366,19 +1463,13 @@ def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_c
     assert to_licensed.status_code == 200, to_licensed.content
     rev6_row = to_licensed.json()["regime"]["rows"][0]
     for cleared_field in (
-        "call_letter_reference",
-        "call_letter_date",
-        "connection_agreement_date",
-        "acceptance_date",
         "purchase_start",
         "scheme",
-        "has_scheme_addition",
         "feeds_consumer_at_connection_point",
         "seller_other",
         "grid_level",
     ):
         assert rev6_row[cleared_field] is None, cleared_field
-    assert rev6_row["consumption_sites"] == []
     assert rev6_row["connection_power_mw"] == 5.5
 
 
@@ -2412,10 +1503,7 @@ def test_stale_regime_add_conflicts_when_in_force_row_changed_while_retries_stay
             "first_day": day1,
             "licence_kind": "licensed",
             "seller": "aggregator",
-            "aggregator_name": "Alpha Agg",
-            "aggregator_code": "A-1",
             "scheme": "yekdem",
-            "scheme_version": "CB7189",
             "grid_level": "transmission",
         },
         content_type="application/json",
@@ -2432,8 +1520,8 @@ def test_stale_regime_add_conflicts_when_in_force_row_changed_while_retries_stay
             "entry": 1,
             "first_day": day1,
             "licence_kind": "licensed",
+            "licence_power_mwe": 60.0,
             "seller": "aggregator",
-            "aggregator_code": "A-2",
             "grid_level": "transmission",
         },
         content_type="application/json",
@@ -2627,18 +1715,10 @@ def test_single_shown_field_change_preserves_rest_of_row_whole() -> None:
             "first_day": day1,
             "licence_kind": "licensed",
             "licence_power_mwe": 80.0,
-            "licence_power_mwm": 95.0,
             "connection_power_mw": 75.0,
             "seller": "other",
             "seller_other": "Bilateral Buyer A",
-            "imbalance_cost_share_pct": "15.0",
-            "seller_fee_per_mwh": "3.5",
-            "seller_fee_currency": "USD",
             "scheme": "other",
-            "scheme_other": "Custom PPA",
-            "scheme_version": "V3",
-            "has_scheme_addition": True,
-            "scheme_addition": "Local inverter",
             "scheme_ends_on": "2035-12-31",
             "grid_level": "transmission",
         },
@@ -2686,7 +1766,7 @@ def test_single_shown_field_change_preserves_rest_of_row_whole() -> None:
     assert rev4_row == {**rev3_row, "seller_other": "Bilateral Buyer B"}
 
 
-def test_scheme_other_and_details_survive_licence_kind_changes() -> None:
+def test_another_scheme_and_its_end_survive_licence_kind_changes() -> None:
     system = make_system()
     client = _client_for(system.member)
     today = plant_today()
@@ -2715,10 +1795,6 @@ def test_scheme_other_and_details_survive_licence_kind_changes() -> None:
             "connection_power_mw": 45.0,
             "seller": "self",
             "scheme": "other",
-            "scheme_other": "Special tariff",
-            "scheme_version": "V2",
-            "has_scheme_addition": True,
-            "scheme_addition": "Storage bonus",
             "scheme_ends_on": "2035-06-30",
             "grid_level": "transmission",
         },
@@ -2745,10 +1821,6 @@ def test_scheme_other_and_details_survive_licence_kind_changes() -> None:
     assert unlicensed_row["licence_power_mwe"] is None
     assert unlicensed_row["connection_power_mw"] == 45.0
     assert unlicensed_row["scheme"] == "other"
-    assert unlicensed_row["scheme_other"] == "Special tariff"
-    assert unlicensed_row["scheme_version"] == "V2"
-    assert unlicensed_row["has_scheme_addition"] is True
-    assert unlicensed_row["scheme_addition"] == "Storage bonus"
     assert unlicensed_row["scheme_ends_on"] == "2035-06-30"
 
     # Add unlicensed paperwork & site, then switch back to licensed: scheme="other" still survives.
@@ -2761,10 +1833,8 @@ def test_scheme_other_and_details_survive_licence_kind_changes() -> None:
             "first_day": day1,
             "licence_kind": "unlicensed",
             "seller": "incumbent_supplier",
-            "call_letter_reference": "CM-77",
             "purchase_start": "2024-06-01",
             "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [{"name": "Mill"}],
         },
         content_type="application/json",
     )
@@ -2784,122 +1854,24 @@ def test_scheme_other_and_details_survive_licence_kind_changes() -> None:
     )
     assert back_to_licensed.status_code == 200, back_to_licensed.content
     licensed_row = back_to_licensed.json()["regime"]["rows"][0]
-    assert licensed_row["call_letter_reference"] is None
     assert licensed_row["purchase_start"] is None
     assert licensed_row["feeds_consumer_at_connection_point"] is None
-    assert licensed_row["consumption_sites"] == []
     assert licensed_row["scheme"] == "other"
-    assert licensed_row["scheme_other"] == "Special tariff"
-    assert licensed_row["scheme_version"] == "V2"
-    assert licensed_row["has_scheme_addition"] is True
-    assert licensed_row["scheme_addition"] == "Storage bonus"
     assert licensed_row["scheme_ends_on"] == "2035-06-30"
 
-
-def test_explicit_consumption_sites_list_replaces_stored_sites_whole() -> None:
-    system = make_system()
-    client = _client_for(system.member)
-    today = plant_today()
-    day1 = (today - timedelta(days=30)).isoformat()
-    day2 = (today - timedelta(days=15)).isoformat()
-    day3 = (today - timedelta(days=5)).isoformat()
-    plant = _make_undeclared_plant(system, "Explicit Sites Plant")
-    url = _regime_url(system.tenant.pk, system.region.pk, plant.pk)
-
-    first = client.post(
-        url,
-        {
-            "operation": "add",
-            "revision": None,
-            "first_day": day1,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-            "scheme": "unlicensed_purchase",
-            "call_letter_reference": "CM-2025-9",
-            "purchase_start": "2024-06-01",
-            "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [
-                {"name": "Main Factory", "contract_power_kw": 2500.0},
-                {"name": "Warehouse", "contract_power_kw": 500.0},
-            ],
-        },
-        content_type="application/json",
-    )
-    assert first.status_code == 200, first.content
-    assert [s["name"] for s in first.json()["regime"]["rows"][0]["consumption_sites"]] == [
-        "Main Factory",
-        "Warehouse",
-    ]
-
-    # Explicit consumption_sites replaces stored sites whole while keeping omitted fields.
-    replaced = client.post(
+    # A scheme without an end drops the omitted end of the one before.
+    market = client.post(
         url,
         {
             "operation": "correct",
-            "revision": 1,
+            "revision": 5,
             "entry": 1,
             "first_day": day1,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-            "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [
-                {
-                    "name": "Cold Storage",
-                    "contract_power_kw": 750.0,
-                    "subscriber_group": "industrial",
-                }
-            ],
+            "licence_kind": "licensed",
+            "seller": "self",
+            "scheme": "market",
         },
         content_type="application/json",
     )
-    assert replaced.status_code == 200, replaced.content
-    rev2_row = replaced.json()["regime"]["rows"][0]
-    assert len(rev2_row["consumption_sites"]) == 1
-    assert rev2_row["consumption_sites"][0]["position"] == 1
-    assert rev2_row["consumption_sites"][0]["name"] == "Cold Storage"
-    assert rev2_row["consumption_sites"][0]["contract_power_kw"] == 750.0
-    assert rev2_row["consumption_sites"][0]["subscriber_group"] == "industrial"
-    assert rev2_row["call_letter_reference"] == "CM-2025-9"
-    assert rev2_row["purchase_start"] == "2024-06-01"
-    assert rev2_row["scheme"] == "unlicensed_purchase"
-
-    # Adding seller -> aggregator from day2 with feeds_consumer_at_connection_point=True and omitted
-    # consumption_sites preserves both the flag and every stored site.
-    added_agg = client.post(
-        url,
-        {
-            "operation": "add",
-            "revision": 2,
-            "first_day": day2,
-            "licence_kind": "unlicensed",
-            "seller": "aggregator",
-            "feeds_consumer_at_connection_point": True,
-        },
-        content_type="application/json",
-    )
-    assert added_agg.status_code == 200, added_agg.content
-    day2_row = next(row for row in added_agg.json()["regime"]["rows"] if row["first_day"] == day2)
-    assert day2_row["feeds_consumer_at_connection_point"] is True
-    assert day2_row["consumption_sites"] == rev2_row["consumption_sites"]
-
-    # Explicit empty consumption_sites clears sites while keeping consumer presence True.
-    cleared_sites = client.post(
-        url,
-        {
-            "operation": "add",
-            "revision": 3,
-            "first_day": day3,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-            "feeds_consumer_at_connection_point": True,
-            "consumption_sites": [],
-        },
-        content_type="application/json",
-    )
-    assert cleared_sites.status_code == 200, cleared_sites.content
-    day3_row = next(
-        row for row in cleared_sites.json()["regime"]["rows"] if row["first_day"] == day3
-    )
-    assert day3_row["feeds_consumer_at_connection_point"] is True
-    assert day3_row["consumption_sites"] == []
-    assert day3_row["call_letter_reference"] == "CM-2025-9"
+    assert market.status_code == 200, market.content
+    assert market.json()["regime"]["rows"][0]["scheme_ends_on"] is None

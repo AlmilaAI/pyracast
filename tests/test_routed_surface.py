@@ -43,8 +43,6 @@ API_ROUTES = sorted(
         (TENANT + "invitations/", ("GET", "POST")),
         (TENANT + "invitations/<int:invitation_id>/", ("DELETE",)),
         (TENANT + "invitations/<int:invitation_id>/resend/", ("POST",)),
-        (TENANT + "market-participant/", ("GET", "PUT")),
-        (TENANT + "market-participant/balance-groups/", ("POST",)),
         (TENANT + "members/", ("GET",)),
         (TENANT + "members/<int:user_id>/", ("DELETE",)),
         (TENANT + "registered-plants/", ("GET",)),

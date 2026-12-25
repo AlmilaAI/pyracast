@@ -336,16 +336,6 @@
           ]
         }
       ],
-      "/api/tenants/1/market-participant/": [
-        200,
-        {
-          "balance_groups": [],
-          "field_sources": {},
-          "name": null,
-          "organization_id": null,
-          "revision": 0
-        }
-      ],
       "/api/tenants/1/members/": [
         200,
         {
@@ -2878,16 +2868,6 @@
           "message": "Only the workspace administrator can do this."
         }
       ],
-      "/api/tenants/1/market-participant/": [
-        200,
-        {
-          "balance_groups": [],
-          "field_sources": {},
-          "name": null,
-          "organization_id": null,
-          "revision": 0
-        }
-      ],
       "/api/tenants/1/members/": [
         403,
         {
@@ -4898,17 +4878,6 @@
           "message": "This invitation is no longer valid. Ask the workspace administrator for a new one."
         }
       ],
-      "POST api/tenants/<int:tenant_id>/market-participant/balance-groups/": [
-        400,
-        {
-          "code": "invalid_request",
-          "fields": {
-            "expected_revision": "This field is required.",
-            "operation": "This field is required."
-          },
-          "message": "Check the highlighted values and try again."
-        }
-      ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/": [
         404,
         {
@@ -5227,16 +5196,6 @@
           "message": "Check the highlighted values and try again."
         }
       ],
-      "PUT api/tenants/<int:tenant_id>/market-participant/": [
-        400,
-        {
-          "code": "invalid_request",
-          "fields": {
-            "expected_revision": "This field is required."
-          },
-          "message": "Check the highlighted values and try again."
-        }
-      ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/": [
         400,
         {
@@ -5400,13 +5359,6 @@
         }
       ],
       "POST api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/resend/": [
-        403,
-        {
-          "code": "workspace_admin_required",
-          "message": "Only the workspace administrator can do this."
-        }
-      ],
-      "POST api/tenants/<int:tenant_id>/market-participant/balance-groups/": [
         403,
         {
           "code": "workspace_admin_required",
@@ -5639,13 +5591,6 @@
             "site_equipment": "Choose one."
           },
           "message": "Check the highlighted values and try again."
-        }
-      ],
-      "PUT api/tenants/<int:tenant_id>/market-participant/": [
-        403,
-        {
-          "code": "workspace_admin_required",
-          "message": "Only the workspace administrator can do this."
         }
       ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/": [

@@ -223,4 +223,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("connections", "0006_drop_provider_accounts"),
     ("incidents", "0019_drop_reference_scan"),
     ("orchestration", "0001_initial"),
+    ("plants", "0049_drop_unread_licence_fields"),
 )

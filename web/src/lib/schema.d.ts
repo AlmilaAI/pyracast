@@ -308,38 +308,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{tenant_id}/market-participant/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["tenants_market_participant_retrieve"];
-        put: operations["tenants_market_participant_update"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tenants/{tenant_id}/market-participant/balance-groups/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["tenants_market_participant_balance_groups_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/tenants/{tenant_id}/members/": {
         parameters: {
             query?: never;
@@ -1212,40 +1180,6 @@ export interface components {
             | "region_restored"
             | "reminder_schedule_updated";
         /**
-         * @description * `add` - add
-         *     * `correct` - correct
-         *     * `revoke` - revoke
-         * @enum {string}
-         */
-        BalanceGroupOperationEnum: "add" | "correct" | "revoke";
-        BalanceGroupOperationInput: {
-            operation: components["schemas"]["BalanceGroupOperationEnum"];
-            expected_revision: number;
-            membership_id?: number;
-            /** Format: date */
-            starts_on?: string;
-            /** Format: date */
-            ends_before?: string | null;
-            group_name?: string | null;
-            group_code?: string | null;
-            /** Format: decimal */
-            damping_pct?: string | null;
-        };
-        BalanceGroupOutput: {
-            id: number;
-            /** Format: date */
-            starts_on: string;
-            /** Format: date */
-            ends_before: string | null;
-            group_name: string | null;
-            group_code: string | null;
-            damping_pct: string | null;
-            field_sources: {
-                [key: string]: "declared" | "derived" | "assumed";
-            };
-            warnings: components["schemas"]["RegimeWarningEnum"][];
-        };
-        /**
          * @description * `manual` - Manual
          *     * `realtime_generation` - Real-time generation
          *     * `settlement_injection` - Settlement injection
@@ -1730,8 +1664,6 @@ export interface components {
          *     * `plant_code_changed` - Plant Code Changed
          *     * `capacity_entry_changed` - Capacity Entry Changed
          *     * `regime_entry_changed` - Regime Entry Changed
-         *     * `participant_changed` - Participant Changed
-         *     * `balance_group_overlap` - Balance Group Overlap
          *     * `plant_edit_blocked` - Plant Edit Blocked
          *     * `unapproved_workspace_limit` - Unapproved Workspace Limit
          *     * `outage_update_confirmation_required` - Outage Update Confirmation Required
@@ -1820,8 +1752,6 @@ export interface components {
             | "plant_code_changed"
             | "capacity_entry_changed"
             | "regime_entry_changed"
-            | "participant_changed"
-            | "balance_group_overlap"
             | "plant_edit_blocked"
             | "unapproved_workspace_limit"
             | "outage_update_confirmation_required";
@@ -2431,25 +2361,6 @@ export interface components {
         MarketCodeOutput: {
             code: string;
             registered_name: string;
-        };
-        MarketParticipantConflict: {
-            code: components["schemas"]["ErrorCode"];
-            message: string;
-            current: components["schemas"]["MarketParticipantOutput"];
-        };
-        MarketParticipantInput: {
-            expected_revision: number;
-            organization_id?: string | null;
-            name?: string | null;
-        };
-        MarketParticipantOutput: {
-            revision: number;
-            organization_id: string | null;
-            name: string | null;
-            field_sources: {
-                [key: string]: "declared" | "derived" | "assumed";
-            };
-            balance_groups: components["schemas"]["BalanceGroupOutput"][];
         };
         /**
          * @description * `net_export` - Energy delivered to the grid
@@ -3808,62 +3719,6 @@ export interface components {
          * @enum {string}
          */
         RecipientRoleEnum: "to" | "cc" | "bcc";
-        RegimeConsumptionSiteInput: {
-            name: string;
-            /** Format: double */
-            contract_power_kw?: number | null;
-            same_metering_point?: boolean | null;
-            subscriber_group?:
-                | (
-                      | components["schemas"]["SubscriberGroupEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            subscriber_group_other?: string | null;
-            voltage_level?:
-                | (
-                      | components["schemas"]["VoltageLevelEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            tariff_time_structure?:
-                | (
-                      | components["schemas"]["TariffTimeStructureEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            meter_code?: string | null;
-        };
-        RegimeConsumptionSiteOutput: {
-            position: number;
-            name: string;
-            /** Format: double */
-            contract_power_kw: number | null;
-            same_metering_point: boolean | null;
-            subscriber_group:
-                | (
-                      | components["schemas"]["SubscriberGroupEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            subscriber_group_other: string | null;
-            voltage_level:
-                | (
-                      | components["schemas"]["VoltageLevelEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            tariff_time_structure:
-                | (
-                      | components["schemas"]["TariffTimeStructureEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            meter_code: string | null;
-            field_sources: {
-                [key: string]: "declared" | "derived" | "assumed";
-            };
-        };
         RegimeOperationInput: {
             operation: components["schemas"]["DatedRowOperationEnum"];
             revision?: number | null;
@@ -3874,37 +3729,17 @@ export interface components {
             /** Format: double */
             licence_power_mwe?: number | null;
             /** Format: double */
-            licence_power_mwm?: number | null;
-            /** Format: double */
             connection_power_mw?: number | null;
             seller?: components["schemas"]["SellerKindEnum"];
-            aggregator_name?: string | null;
-            aggregator_code?: string | null;
             seller_other?: string | null;
-            /** Format: decimal */
-            imbalance_cost_share_pct?: string | null;
-            /** Format: decimal */
-            seller_fee_per_mwh?: string | null;
-            seller_fee_currency?: string | null;
             scheme?:
                 | (
                       | components["schemas"]["SchemeKindEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            scheme_other?: string | null;
-            scheme_version?: string | null;
-            has_scheme_addition?: boolean | null;
-            scheme_addition?: string | null;
             /** Format: date */
             scheme_ends_on?: string | null;
-            call_letter_reference?: string | null;
-            /** Format: date */
-            call_letter_date?: string | null;
-            /** Format: date */
-            connection_agreement_date?: string | null;
-            /** Format: date */
-            acceptance_date?: string | null;
             /** Format: date */
             purchase_start?: string | null;
             grid_level?:
@@ -3914,7 +3749,6 @@ export interface components {
                   )
                 | null;
             feeds_consumer_at_connection_point?: boolean | null;
-            consumption_sites?: components["schemas"]["RegimeConsumptionSiteInput"][];
         };
         RegimeOutput: {
             revision: number;
@@ -3929,35 +3763,17 @@ export interface components {
             /** Format: double */
             licence_power_mwe: number | null;
             /** Format: double */
-            licence_power_mwm: number | null;
-            /** Format: double */
             connection_power_mw: number | null;
             seller: components["schemas"]["SellerKindEnum"];
-            aggregator_name: string | null;
-            aggregator_code: string | null;
             seller_other: string | null;
-            imbalance_cost_share_pct: string | null;
-            seller_fee_per_mwh: string | null;
-            seller_fee_currency: string | null;
             scheme:
                 | (
                       | components["schemas"]["SchemeKindEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            scheme_other: string | null;
-            scheme_version: string | null;
-            has_scheme_addition: boolean | null;
-            scheme_addition: string | null;
             /** Format: date */
             scheme_ends_on: string | null;
-            call_letter_reference: string | null;
-            /** Format: date */
-            call_letter_date: string | null;
-            /** Format: date */
-            connection_agreement_date: string | null;
-            /** Format: date */
-            acceptance_date: string | null;
             /** Format: date */
             purchase_start: string | null;
             grid_level:
@@ -3967,7 +3783,6 @@ export interface components {
                   )
                 | null;
             feeds_consumer_at_connection_point: boolean | null;
-            consumption_sites: components["schemas"]["RegimeConsumptionSiteOutput"][];
             field_sources: {
                 [key: string]: "declared" | "derived" | "assumed";
             };
@@ -3976,13 +3791,10 @@ export interface components {
         /**
          * @description * `aggregator_before_ten_years` - An unlicensed plant can join an aggregator's portfolio only after its ten-year purchase period ends.
          *     * `aggregator_over_100_mw` - If more than 100 MW of electrical installed power is in operation, a licensed plant cannot join an aggregator's portfolio.
-         *     * `aggregator_with_balance_group` - This plant's imbalance is carried by the aggregator, not by your company's balance group.
          * @enum {string}
          */
         RegimeWarningEnum:
-            | "aggregator_before_ten_years"
-            | "aggregator_over_100_mw"
-            | "aggregator_with_balance_group";
+            "aggregator_before_ten_years" | "aggregator_over_100_mw";
         /** @description Reads `regions.review.with_review_outcome` annotations. */
         RegionOutput: {
             readonly id: number;
@@ -4616,31 +4428,9 @@ export interface components {
          * @enum {string}
          */
         StorageCouplingEnum: "ac" | "dc";
-        /**
-         * @description * `residential` - Residential
-         *     * `public_private_services` - Public and private services
-         *     * `industrial` - Industrial
-         *     * `agricultural` - Agricultural
-         *     * `lighting` - Lighting
-         *     * `other` - Other
-         * @enum {string}
-         */
-        SubscriberGroupEnum:
-            | "residential"
-            | "public_private_services"
-            | "industrial"
-            | "agricultural"
-            | "lighting"
-            | "other";
         SupportEditingInput: {
             editing: boolean;
         };
-        /**
-         * @description * `single_rate` - Single-rate
-         *     * `time_of_use` - Three-time
-         * @enum {string}
-         */
-        TariffTimeStructureEnum: "single_rate" | "time_of_use";
         TenantInput: {
             name: string;
         };
@@ -4715,13 +4505,6 @@ export interface components {
          * @enum {string}
          */
         ValueSourceEnum: "declared" | "derived" | "assumed";
-        /**
-         * @description * `low` - Low voltage
-         *     * `medium` - Medium voltage
-         *     * `high` - High voltage
-         * @enum {string}
-         */
-        VoltageLevelEnum: "low" | "medium" | "high";
         WorkspaceInvitationsOutput: {
             invitations: components["schemas"]["InvitationOutput"][];
         };
@@ -6095,210 +5878,6 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_market_participant_retrieve: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MarketParticipantOutput"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_market_participant_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MarketParticipantInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MarketParticipantOutput"];
-                };
-            };
-            /** @description The request input was refused. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MarketParticipantConflict"];
-                };
-            };
-            /** @description Use the content type specified for this request. */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_market_participant_balance_groups_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BalanceGroupOperationInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MarketParticipantOutput"];
-                };
-            };
-            /** @description The request input was refused. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MarketParticipantConflict"];
-                };
-            };
-            /** @description Use the content type specified for this request. */
-            415: {
                 headers: {
                     [name: string]: unknown;
                 };
