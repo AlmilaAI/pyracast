@@ -791,7 +791,7 @@ def test_a_short_record_asks_for_a_longer_file_where_no_meter_fills_it(
 ) -> None:
     counts = change.pop("counts", (3, 30))
     row = Row(1, HISTORY_FROM, 80, 90, inverter_capacity_mw=80, arrays=TRACKING_ARRAYS)
-    (reason,) = forecast_reasons_for_state(
+    reasons = forecast_reasons_for_state(
         PlantReadinessInput(
             **{
                 "timezone_name": "Europe/Istanbul",
@@ -808,7 +808,8 @@ def test_a_short_record_asks_for_a_longer_file_where_no_meter_fills_it(
             }
         )
     )
-    assert reason.code == "gathering_history"
+    assert [reason.code for reason in reasons] == ["gathering_history"]
+    reason = reasons[0]
     assert (reason.actor, reason.remedy) == (
         ("workspace_admin", "production_file") if asked else ("none", None)
     )
