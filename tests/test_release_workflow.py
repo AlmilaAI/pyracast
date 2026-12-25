@@ -3579,17 +3579,16 @@ def test_every_job_runs_to_the_end_on_a_push_to_main_that_nothing_proves() -> No
         assert "stop_after" not in str(job.get("needs", "")), job["name"]
 
 
-# A landing never cancels the run of an earlier one; any other ref keeps only its newest run.
-CI_GROUP = (
-    "ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}"
-)
+# Without a queue key GitHub keeps one waiting run for each group and cancels it for a newer one.
+ONE_RUN_FOR_EACH_REF = {
+    "group": "ci-${{ github.workflow }}-${{ github.ref }}",
+    "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}",
+}
 
 
-def test_new_runs_on_the_same_ref_supersede_except_landings_on_main() -> None:
+def test_a_new_run_replaces_the_one_of_its_ref_but_never_one_in_progress_on_main() -> None:
     document = workflow("ci.yml")
-    concurrency = document["concurrency"]
-    assert concurrency["group"] == CI_GROUP
-    assert concurrency["cancel-in-progress"] is True
+    assert document["concurrency"] == ONE_RUN_FOR_EACH_REF
     assert pull_request_trigger(document) == {
         "push": {"branches": ["main"]},
         "pull_request": {"types": PULL_REQUEST_TYPES},
@@ -3603,12 +3602,7 @@ QUEUE_REF_PREFIX = "refs/heads/gh-readonly-queue/"
 
 
 def test_a_merge_queue_run_shares_no_concurrency_group_with_a_push_or_a_pull_request() -> None:
-    concurrency = workflow("ci.yml")["concurrency"]
-
-    assert concurrency == {
-        "group": CI_GROUP,
-        "cancel-in-progress": True,
-    }
+    assert workflow("ci.yml")["concurrency"] == ONE_RUN_FOR_EACH_REF
     assert not "refs/heads/main".startswith(QUEUE_REF_PREFIX)
     assert not QUEUE_REF_PREFIX.startswith(("refs/heads/main", "refs/pull/"))
     assert "concurrency" not in workflow("codeql.yml") or "merge_group" not in triggers(
