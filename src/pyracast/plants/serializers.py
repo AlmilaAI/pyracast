@@ -1267,6 +1267,9 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     assumed_state = AssumedStateOutput(allow_null=True, default=None)
     provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
     production_by_upload = serializers.BooleanField(default=False)
+    has_confirmed_file = serializers.BooleanField(
+        default=False, help_text="True while a confirmed production file is still being saved."
+    )
     old_production_day = serializers.DateField(allow_null=True, default=None)
     readings_unavailable = serializers.BooleanField(
         default=False,

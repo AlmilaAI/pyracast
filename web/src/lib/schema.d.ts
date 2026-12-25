@@ -3287,6 +3287,11 @@ export interface components {
             provisional_record_days?: number | null;
             /** @default false */
             production_by_upload?: boolean;
+            /**
+             * @description True while a confirmed production file is still being saved.
+             * @default false
+             */
+            has_confirmed_file?: boolean;
             /** Format: date */
             old_production_day?: string | null;
             /**

@@ -23,9 +23,11 @@ function gatheringText(
         days: Math.min(progress.meter_days, progress.required_meter_days),
         requiredDays: progress.required_meter_days,
     };
-    if (remedy === "production_file" && days.days < days.requiredDays)
+    if (remedy === "production_file")
         return [
-            config("forecastNotice.gathering_history_file", days),
+            days.days < days.requiredDays
+                ? config("forecastNotice.gathering_history_file", days)
+                : config("forecastNotice.gathering_history_file_hours"),
             canWrite && config("forecastNotice.longer_file"),
         ]
             .filter(Boolean)

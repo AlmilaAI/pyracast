@@ -214,6 +214,7 @@
             "gathering_history": "İlk tahmin için geçmiş veriler toplanıyor.",
             "gathering_history_progress": "İlk tahmin için geçmiş veriler toplanıyor: {days, number}/{requiredDays, number} gün.",
             "gathering_history_file": "Tahmin için {requiredDays, number} günlük üretim gerekiyor, şu an {days, number} gün var.",
+            "gathering_history_file_hours": "Üretim kaydında tahmin için yeterli gündüz saati yok.",
             "longer_file": "En az son üç haftanın üretim dosyasını yükleyin.",
             "production_above_power": "Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin."
         },

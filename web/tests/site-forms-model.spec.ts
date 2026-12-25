@@ -787,7 +787,7 @@ test("readiness maps server actions without deriving them from capacity", () => 
     for (const [days, written] of [
         [0, "gathering_history_file"],
         [6, "gathering_history_file"],
-        [7, "gathering_history_progress"],
+        [7, "gathering_history_file_hours"],
     ] as const) {
         const reason = reasonFor("gathering_history", null, {
             remedy: "production_file",

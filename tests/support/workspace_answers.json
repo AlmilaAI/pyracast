@@ -247,6 +247,7 @@
         "updated_at": null
       },
       "freshness": "missing",
+      "has_confirmed_file": false,
       "issue": null,
       "old_production_day": null,
       "outage_scenario": null,
@@ -1525,6 +1526,7 @@
         "updated_at": null
       },
       "freshness": "missing",
+      "has_confirmed_file": false,
       "issue": null,
       "old_production_day": null,
       "outage_scenario": null,

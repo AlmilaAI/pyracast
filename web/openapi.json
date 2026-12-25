@@ -12899,6 +12899,11 @@
                         "type": "boolean",
                         "default": false
                     },
+                    "has_confirmed_file": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "True while a confirmed production file is still being saved."
+                    },
                     "old_production_day": {
                         "type": "string",
                         "format": "date",

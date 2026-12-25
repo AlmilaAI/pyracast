@@ -579,6 +579,12 @@ def _has_readiness(
     return all(hasattr(plant, "has_observations") for plant in plants)
 
 
+def confirmed_open_imports() -> QuerySet[ProductionImportJob]:
+    return ProductionImportJob.objects.filter(
+        status__in=OPEN_IMPORT_STATUSES, confirmed_at__isnull=False
+    )
+
+
 def with_readiness(
     plants: QuerySet[Plant], now: datetime
 ) -> QuerySet[WithAnnotations[Plant, _ReadinessFields]]:
@@ -605,11 +611,7 @@ def with_readiness(
             has_proposal=Exists(PlantCodeProposal.objects.open().filter(plant_id=OuterRef("pk"))),
             has_observations=Exists(ProductionObservation.objects.filter(plant_id=OuterRef("pk"))),
             has_confirmed_file=Exists(
-                ProductionImportJob.objects.filter(
-                    plant_id=OuterRef("pk"),
-                    status__in=OPEN_IMPORT_STATUSES,
-                    confirmed_at__isnull=False,
-                )
+                confirmed_open_imports().filter(plant_id=OuterRef("pk")),
             ),
         )
     )

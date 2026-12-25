@@ -214,6 +214,7 @@
             "gathering_history": "Gathering history before the first forecast.",
             "gathering_history_progress": "Gathering history for the first forecast: {days, number} of {requiredDays, plural, one {# day} other {# days}}.",
             "gathering_history_file": "The forecast needs {requiredDays, plural, one {# day} other {# days}} of production; there {days, plural, one {is # day} other {are # days}} so far.",
+            "gathering_history_file_hours": "The production record does not have enough daylight hours for a forecast.",
             "longer_file": "Upload a production file of at least the last three weeks.",
             "production_above_power": "The production records do not match the declared power. Check the plant's power."
         },

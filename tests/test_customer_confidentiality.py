@@ -105,6 +105,7 @@ CUSTOMER_FIELDS = {
     "latest_usable_production_day",
     "provisional_record_days",
     "production_by_upload",
+    "has_confirmed_file",
     "old_production_day",
     "readings_unavailable",
     "simulated",
