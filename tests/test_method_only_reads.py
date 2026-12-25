@@ -21,6 +21,7 @@ FORECAST_KEYS = {
     "production_by_upload",
     "has_confirmed_file",
     "old_production_day",
+    "forecasts_off_since",
     "readings_unavailable",
     "forecast_update",
     "forecast_reasons",

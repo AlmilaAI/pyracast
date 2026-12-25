@@ -168,7 +168,7 @@ def test_an_address_of_two_members_counts_once() -> None:
     assert administrator["addresses"]["recipients"] == ["shared@example.com"]
     assert administrator["deliveries"][0]["recipients"] == ["shared@example.com"]
     NotificationSettings.objects.update(max_recipients=2)
-    assert plants_at_recipient_limit(system.tenant.pk) == 0
+    assert plants_at_recipient_limit(system.tenant.pk, NOW) == 0
 
 
 def test_an_address_pinned_to_an_inactive_member_reaches_the_member_holding_it_now() -> None:

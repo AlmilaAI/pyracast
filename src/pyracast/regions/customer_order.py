@@ -4,10 +4,12 @@ from typing import Any
 
 from django.db.models import BooleanField, Case, F, Q, QuerySet, SmallIntegerField, Value, When
 from django.db.models.lookups import Exact
+from django.utils import timezone
 
 from pyracast.accounts.models import Membership
 from pyracast.errors import CONTACT_EMAIL
 
+from .delivery import delivery_on_at
 from .models import Region
 
 
@@ -33,6 +35,7 @@ def mailed_regions() -> QuerySet[Region]:
                 f"{member}user__emailaddress__email__iexact": F(f"{member}user__email"),
             }
         ),
+        delivery_on_at(timezone.now()),
         reminderschedule__enabled=True,
     )
 

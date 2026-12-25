@@ -84,8 +84,8 @@ class Command(BaseCommand):
         if schedule is None:
             raise CommandError("The plant has no forecast email schedule.")
         revision = schedule.region.approved_revision
-        if revision is None or not revision_can_notify(schedule.region_id, revision):
-            raise CommandError("The plant is not approved.")
+        if revision is None or not revision_can_notify(schedule.region_id, revision, now):
+            raise CommandError("The plant is not approved or its forecasts are off.")
         delivery = NotificationDelivery(
             schedule=schedule,
             region_revision=revision,

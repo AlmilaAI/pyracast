@@ -92,7 +92,7 @@ def skip_update(row: NotificationDelivery, reason: str, error: str = "") -> None
     row.save()
 
 
-def close_update(row: NotificationDelivery) -> None:
+def close_update(row: NotificationDelivery, now: datetime) -> None:
     if row.update_decision_reason in PARKED:
         skip_update(row, row.update_decision_reason)
         return
@@ -102,7 +102,7 @@ def close_update(row: NotificationDelivery) -> None:
     if (
         approved_at is None
         or cutoff < approved_at
-        or not region_can_notify(region, row.region_revision)
+        or not region_can_notify(region, row.region_revision, now)
     ):
         skip_update(row, "", Error.SCHEDULE_OR_AUTHORITY_CHANGED)
         return

@@ -1275,6 +1275,11 @@ class PlantForecastOutput(SelectedForecastEnvelope):
         default=False, help_text="True while a confirmed production file is still being saved."
     )
     old_production_day = serializers.DateField(allow_null=True, default=None)
+    forecasts_off_since = serializers.DateField(
+        allow_null=True,
+        default=None,
+        help_text="Set on a coming day that is not shown because the plant's forecasts are off.",
+    )
     readings_unavailable = serializers.BooleanField(
         default=False,
         help_text="True while the plant's readings cannot be read: what the page tells from them "

@@ -19,6 +19,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from pyracast.accounts.authorization import Platform
 from pyracast.outreach import offer_letters, offer_operations, operations
+from pyracast.outreach.forecast_delivery import stopped_plants_to_choose_from
 from pyracast.outreach.models import (
     TRANSMITTED,
     Offer,
@@ -259,6 +260,7 @@ def offer_response(
             "answered": answer_of(offer) != OfferAnswer.NONE,
             "file": mail.files.values_list("name", flat=True).first(),
             "letter": _letter(offer),
+            "stopped_plants": stopped_plants_to_choose_from(offer),
         },
         status=400 if request.method == "POST" else 200,
         template="email_offer_answer",

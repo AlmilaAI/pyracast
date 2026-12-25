@@ -230,4 +230,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0034_waiting_tasks_mail"),
     ("notifications", "0035_send_time_callable_default"),
     ("plants", "0049_open_blend_v7"),
+    ("regions", "0015_delivery_ends_at"),
 )

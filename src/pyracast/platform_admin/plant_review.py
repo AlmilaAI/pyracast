@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
@@ -59,6 +59,14 @@ from pyracast.method_forecasts.weather_extension_preview import (
 from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
 from pyracast.notifications.first_schedule import start_forecast_email
+from pyracast.outreach.forecast_delivery import (
+    back_again_letter,
+    first_email_at,
+    last_email_letter,
+    reaches_its_firm,
+    turn_off_tonight,
+    turn_on_again,
+)
 from pyracast.plants.approval import (
     DECLARATION_CHANGED,
     REGIME_EVIDENCE_REQUIRED,
@@ -100,6 +108,7 @@ from pyracast.plants.regime import (
 )
 from pyracast.platform_admin.forms import (
     ApprovalForm,
+    DeliveryEndForm,
     EpiasConnectionForm,
     EpiasContradictionResolutionForm,
     EpiasProposeForm,
@@ -111,6 +120,7 @@ from pyracast.platform_admin.forms import (
     add_refusal,
     form_data,
 )
+from pyracast.platform_admin.outreach import departure_text
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
 from pyracast.platform_admin.production_review import production_review
 from pyracast.platform_admin.read_models import (
@@ -126,7 +136,10 @@ from pyracast.platform_admin.weather_history import (
     preparation_context,
     weather_history_notices,
 )
+from pyracast.regions.delivery import delivery_is_on, forecasts_off_since
 from pyracast.regions.models import (
+    AuditAction,
+    AuditEvent,
     Region,
     RegionLocationChangeRequest,
     RegionStatus,
@@ -181,6 +194,7 @@ class PlantPage:
     facts_form: ForecastDetailsForm | None
     regime_evidence_form: RegimeEvidenceForm
     grid_level_form: UnlicensedGridLevelForm
+    delivery_form: DeliveryEndForm
 
     @property
     def forecast_details(self) -> ProposedFacts | None:
@@ -260,6 +274,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         *PRODUCTION_ACTIONS,
         "record_regime_evidence",
         "correct_unlicensed_grid_level",
+        "turn_off_tonight",
     ) and not (saves_facts and facts_form is not None)
     return PlantPage(
         region=region,
@@ -300,6 +315,9 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         grid_level_form=UnlicensedGridLevelForm(
             data if action == "correct_unlicensed_grid_level" else None,
             prefix="grid_level",
+        ),
+        delivery_form=DeliveryEndForm(
+            data if action == "turn_off_tonight" else None, prefix="delivery"
         ),
     )
 
@@ -600,6 +618,24 @@ def save_unlicensed_grid_level(request: HttpRequest, page: PlantPage) -> Notice 
     return messages.INFO, _("Nothing changed.")
 
 
+def end_delivery(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.delivery_form
+
+    def run() -> Notice:
+        turn_off_tonight(Platform(_actor(request)), page.region.pk, form.cleaned_data["asked_by"])
+        region = Region.objects.get(pk=page.region.pk)
+        if delivery_is_on(region, timezone.now()):
+            return messages.SUCCESS, _("The forecasts turn off at midnight.")
+        return messages.SUCCESS, _("The forecasts are off.")
+
+    return _applied(form, run)
+
+
+def resume_delivery(request: HttpRequest, page: PlantPage) -> Notice:
+    turn_on_again(Platform(_actor(request)), page.region.pk)
+    return messages.SUCCESS, _("The forecasts are on again.")
+
+
 ACTIONS: dict[str, Action] = {
     "approve": approve,
     "epias_propose": epias_propose,
@@ -613,6 +649,8 @@ ACTIONS: dict[str, Action] = {
     "save_forecast_details": save_forecast_details,
     "record_regime_evidence": save_regime_evidence,
     "correct_unlicensed_grid_level": save_unlicensed_grid_level,
+    "turn_off_tonight": end_delivery,
+    "turn_on_again": resume_delivery,
 }
 
 
@@ -721,6 +759,23 @@ def _console_regime_row(
             if row.licence_kind == LicenceKind.UNLICENSED
             else None
         ),
+    }
+
+
+def _delivery(page: PlantPage, now: datetime) -> dict[str, Any]:
+    region = page.region
+    if region.delivery_ends_at is None:
+        return {"offered": reaches_its_firm(region), "letter": back_again_letter(region, now)}
+    ended = AuditEvent.objects.filter(region=region, action=AuditAction.DELIVERY_ENDED)
+    off_since = forecasts_off_since(region, now)
+    name = region.name if page.plant is None else page.plant.name
+    first_email = first_email_at(region, now)
+    return {
+        "ends": True,
+        "off_since": off_since,
+        "asked_by": ended.latest("pk").details["asked_by"],
+        "letter": "" if off_since else last_email_letter(region, name),
+        "first_email": first_email and departure_text(first_email, now),
     }
 
 
@@ -913,6 +968,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "regime_evidences": regime_evidences,
             "regime_evidence_form": page.regime_evidence_form,
             "grid_level_form": page.grid_level_form,
+            "delivery": _delivery(page, now)
+            if approved or page.region.delivery_ends_at is not None
+            else None,
+            "delivery_form": page.delivery_form,
             "market_participant": participant,
             "market_participant_groups": market_participant_groups,
         },
@@ -998,6 +1057,7 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
                 else page.facts_form,
                 regime_evidence_form=submitted.regime_evidence_form,
                 grid_level_form=submitted.grid_level_form,
+                delivery_form=submitted.delivery_form,
             )
         return _render(request, site, page).render()
 

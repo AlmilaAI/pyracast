@@ -13,6 +13,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.outreach.forecast_delivery import turn_on_for_accepted
 from pyracast.outreach.invoices import valid_invoice
 from pyracast.outreach.models import (
     HOLDING,
@@ -230,8 +231,11 @@ def record_answer(
     note: str,
     open_until: date | None = None,
 ) -> None:
-    """Every answer ends a reminder that has not left."""
+    """Every answer ends a reminder that has not left, and a yes turns the forecasts on again."""
     operator = _operator(access)
+    if answer == OfferAnswer.ACCEPTED:
+        accepted = Offer.objects.select_related("mail", "plant").get(mail_id=mail_id)
+        turn_on_for_accepted(operator, accepted)
     lock_day()
     # Mails before their offer, as the worker locks them.
     mails = OutreachMail.objects.select_for_update(of=("self",)).order_by("pk")
@@ -247,10 +251,16 @@ def record_answer(
     last_day, confirmed = offer.last_day, _confirmed_facts(offer)
     state, mail.outcome = _RESULTS[answer]
     if state is not None:
-        if state != OfferState.ACCEPTED and valid_invoice(offer) is not None:
+        if state != OfferState.ACCEPTED and (invoice := valid_invoice(offer)) is not None:
             raise DomainError(
                 ErrorCode.INVALID_REQUEST,
-                _("An invoice stands for this offer. Cancel the invoice first."),
+                _("An invoice stands for this offer. Cancel the invoice first.")
+                if invoice.paid_on is None
+                else _(
+                    "This plant has an accepted offer until %(day)s and its invoice is paid. Ask "
+                    "us before you change the answer."
+                )
+                % {"day": formats.date_format(offer.ends_on, "j F Y")},
                 field="answer",
             )
         offer.state = state

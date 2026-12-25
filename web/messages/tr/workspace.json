@@ -361,6 +361,7 @@
         "saveReminders": "Kaydet",
         "enableForecastEmailsForThisPlant": "Bu santral için tahmin e-postası gönder",
         "recentDeliveries": "Tahmin e-postası geçmişi",
+        "offSince": "Tahmin e-postaları {day} gününden beri kapalı. Yeniden açmak için {contact} adresine yazın.",
         "noDeliveriesYet": "Henüz tahmin e-postası yok.",
         "sendTime": "Her gün saat {time}; tahmin değişirse yeniden.",
         "sendTimeOnly": "Her gün saat {time}",

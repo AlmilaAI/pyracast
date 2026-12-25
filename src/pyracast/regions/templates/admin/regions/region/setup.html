@@ -18,7 +18,7 @@
   </dl>
 {% endblock %}
 {% block content %}
-  {% if action_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors %}
+  {% if action_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors or delivery_form.errors %}
     <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
       <h2 id="errors-title">{% translate "Review the changes" %}</h2>
       {% if action_form.errors %}{% include "admin/workspace/form_errors.html" with form=action_form %}{% endif %}
@@ -37,6 +37,7 @@
       {% if epias_form.errors or epias_version_form.errors or epias_propose_form.errors %}<p><a href="#production-data-title">{% translate "Check the EPİAŞ identifiers and message below." %}</a></p>{% endif %}
       {% if regime_evidence_form.errors %}{% include "admin/workspace/form_errors.html" with form=regime_evidence_form %}{% endif %}
       {% if grid_level_form.errors %}{% include "admin/workspace/form_errors.html" with form=grid_level_form %}{% endif %}
+      {% if delivery_form.errors %}{% include "admin/workspace/form_errors.html" with form=delivery_form %}{% endif %}
     </section>
   {% endif %}
   {% if silent_record %}
@@ -59,6 +60,7 @@
 
   {% if region.status == "approved" %}{% include "admin/regions/region/outcomes.html" %}
   {% endif %}
+  {% if delivery %}{% include "admin/regions/region/delivery.html" %}{% endif %}
 
   <section class="panel" aria-labelledby="details-title">
     <div class="panel-head"><h2 id="details-title">{% translate "Plant" %}</h2>{% if can_edit_plant %}<a class="btn btn--quiet" href="{% url 'admin:workspace_plant_details' region.pk %}">{% translate "Edit plant" %}</a>{% endif %}</div>

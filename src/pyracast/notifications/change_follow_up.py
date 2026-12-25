@@ -20,6 +20,7 @@ from pyracast.notifications.send_window import (
 from pyracast.notifications.update_assessment import first_tradable_hour, last_email
 from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, MarketGate, gate_window
+from pyracast.regions.delivery import delivery_is_on
 
 DAY = timedelta(days=1)
 # A changed record is first calculated anew. Later than this before a window's last start the email
@@ -48,14 +49,14 @@ class ChangeFollowUp:
 def change_follow_up(
     plant: Plant, change: ChangeAhead | None, now: datetime
 ) -> ChangeFollowUp | None:
-    if change is None:
+    if change is None or not delivery_is_on(plant.region, now):
         return None
     files_plan = region_files_plan(plant.region, now)
     nothing = ChangeFollowUp(NextEmail.NONE, None, files_plan)
     schedule = (
         ReminderSchedule.objects.select_related("region").filter(region_id=plant.region_id).first()
     )
-    if schedule is None or not _is_sending(schedule):
+    if schedule is None or not _is_sending(schedule, now):
         return nothing
     zone = ZoneInfo(plant.region.timezone)
     slot = next_slot(schedule, now).astimezone(zone)
@@ -71,8 +72,9 @@ def change_follow_up(
     )
 
 
-def _is_sending(schedule: ReminderSchedule) -> bool:
-    (assessment,) = assess([schedule], workspace(schedule.region.tenant_id), recipient_limit())
+def _is_sending(schedule: ReminderSchedule, now: datetime) -> bool:
+    members = workspace(schedule.region.tenant_id)
+    (assessment,) = assess([schedule], members, recipient_limit(), now)
     return assessment.state == ReminderState.SENDING
 
 
