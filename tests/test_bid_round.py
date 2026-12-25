@@ -852,3 +852,35 @@ def test_bid_round_guard_and_commit_edge_cases(
     assert bid_context(plant.pk, morning, TOMORROW, plant.region, BID_TIME) == "no_morning_forecast"
     assert PlantCapacity.objects.filter(plant=plant).exists()
     assert PlantMethodFacts.objects.filter(plant=plant).exists()
+
+
+def test_lost_bid_lease_on_failure_leaves_other_workers_state_untouched(
+    owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, plant = owner_and_plant
+    _keep_bid(at=BID_TIME, share=0.15)
+    _dispatch_method(BID_TIME, monkeypatch)
+    (bid_job,) = _bid_jobs(plant)
+
+    real_compute = method_runtime._compute_bid
+    clock = [BID_TIME]
+    first_worker = True
+
+    def fail_after_other_worker_takes_over(*args: object, **kwargs: object) -> object:
+        nonlocal first_worker
+        if first_worker:
+            first_worker = False
+            clock[0] = BID_TIME + LEASE + MINUTE
+            assert deliver_method_issue(bid_job.pk)
+            raise OperationalError("stale_worker_timeout")
+        return real_compute(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    with patch.object(
+        method_runtime, "_compute_bid", side_effect=fail_after_other_worker_takes_over
+    ):
+        assert deliver_method_issue(bid_job.pk)
+
+    bid_job.refresh_from_db()
+    assert (bid_job.status, bid_job.last_error) == (SlotStatus.SUCCEEDED, "")
+    assert len(_tomorrow_issues(plant)) == 2

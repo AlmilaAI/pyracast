@@ -1243,14 +1243,8 @@ def _deliver_bid(lease: Lease, elapsed: Callable[[], float]) -> None:
             job, now = current
             job.attempts = max(0, job.attempts - 1)
             if row is not None:
-                if not MethodIssue.objects.filter(
-                    plant_id=job.plant_id,
-                    origin=MethodIssueOrigin.LIVE,
-                    slot_at=row.slot_at,
-                    target_date=tomorrow,
-                ).exists():
-                    MethodIssue.objects.bulk_create([row])
-                    _wake_forecast_updates_if_behind(job, lease, [row], now)
+                MethodIssue.objects.bulk_create([row])
+                _wake_forecast_updates_if_behind(job, lease, [row], now)
                 _end(job, SlotStatus.SUCCEEDED, now)
             else:
                 _end(job, SlotStatus.NO_NEW_RUN, now, reason or "no_new_run")
