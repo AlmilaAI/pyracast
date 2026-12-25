@@ -85,6 +85,7 @@
         "plant_plan": "First KGÜP",
         "pyracast_and_plan": "Pyracast and first KGÜP",
         "plan_same_as_pyracast": "The plan is the same as the Pyracast forecast.",
+        "plan_same_on_days": "The plan is the same as the Pyracast forecast on {copied, number} of {days, number} days.",
         "plan_same_as_other_forecast": "The plan is the same as our {time} forecast.",
         "same_as_forecast": "Same",
         "kgup": "KGÜP",
