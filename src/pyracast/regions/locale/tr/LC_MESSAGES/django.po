@@ -2202,6 +2202,10 @@ msgstr ""
 msgid "If you have one."
 msgstr "Varsa yazın."
 
+#, python-format
+msgid "If you told the company %(day)s, do not write an earlier day."
+msgstr "Firmaya %(day)s gününü yazdıysanız daha erken bir gün seçmeyin."
+
 msgid ""
 "In more than 2% of the hours at least 10% of the installed capacity, or a "
 "part of unknown size, was stopped or limited."

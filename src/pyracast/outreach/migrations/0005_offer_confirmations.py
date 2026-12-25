@@ -67,12 +67,7 @@ class Migration(migrations.Migration):
                         ("accepted_on__isnull", False),
                         ("state", "accepted"),
                         ("accepted_on__gte", models.F("issued_on")),
-                        (
-                            "accepted_on__lte",
-                            django.db.models.functions.comparison.Coalesce(
-                                "extended_until", "valid_until"
-                            ),
-                        ),
+                        ("accepted_on__lte", models.F("ends_on")),
                         models.Q(("accepted_by", ""), _negated=True),
                         models.Q(("accepted_role", ""), _negated=True),
                         models.Q(("acceptance", ""), _negated=True),

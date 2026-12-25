@@ -17,16 +17,17 @@ A platform administrator sends one person a numbered offer for one plant from Em
 - **Number.** Year and counter, taken with the draft and never used twice. An offer whose mail did not leave is a draft
   again under a new number.
 - **Last day.** The day on the paper, or a later one we promised (`Offer.last_day`); every rule asks this one.
-  "We are talking" may set a later day, up to the end of the period; the page then shows the text for the company. A
-  promised day is never taken back, also when an answer is corrected.
+  "We are talking" may set a later day, up to the end of the period; the page then shows the text for the company. It
+  stays when an answer is corrected. An earlier one is for our own typing error, before the company was told; it never
+  goes below the day on the paper.
 - **Binding.** An offer binds from the press to the end of its last day in Istanbul. The database refuses a second
   one for the same plant with a shared day while the first is open, under discussion or accepted; a mail that may have
   left counts as open. A plant offered by its typed name counts as the registered one when plant and company carry the
   same names in any letter case or spelling of the Turkish i (`name_key`); under other names only the list of binding
   offers shows it. Nothing sweeps ended offers: the date decides.
 - **Answer.** The administrator records it. An acceptance needs name, role, date and the sentence as written.
-  One after the last day extends the offer to its own day; only after the end of the period, or where another offer
-  holds the plant, is a new offer needed. A page opened before another answer, or before the
+  One after the last day counts too; only after the end of the period, or where another offer holds the plant, is a
+  new offer needed. A page opened before another answer, or before the
   person refused our mails by the link, saves none. A recorded answer can be corrected; saving a note leaves it alone.
 - **Confirmation.** The page of an accepted offer shows the text to send by hand as an answer to the acceptance, so the
   thread holds both sides; no code sends it. A late acceptance holds only once it is confirmed in writing. The

@@ -197,7 +197,8 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
         "note": mail.note,
     }
     note_only = request.POST.get("action") == "note"
-    form = OfferAnswerForm(None if note_only else form_data(request), initial=initial)
+    data = None if note_only else form_data(request)
+    form = OfferAnswerForm(data, promised=offer.extended_until, initial=initial)
     note = OfferNoteForm(request.POST) if note_only else form
 
     def record_note() -> HttpResponse:

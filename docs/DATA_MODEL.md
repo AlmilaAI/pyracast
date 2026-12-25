@@ -2136,7 +2136,7 @@ erDiagram
 
 #### `outreach_offer`
 
-- `offer_accepted_chk`: `CHECK ((("accepted_on" IS NOT NULL AND "state" = 'accepted' AND "accepted_on" >= ("issued_on") AND "accepted_on" <= (COALESCE("extended_until", "valid_until")) AND NOT ("accepted_by" = '') AND NOT ("accepted_role" = '') AND NOT ("acceptance" = '')) OR (NOT ("state" = 'accepted') AND "acceptance" = '' AND "accepted_on" IS NULL)))`
+- `offer_accepted_chk`: `CHECK ((("accepted_on" IS NOT NULL AND "state" = 'accepted' AND "accepted_on" >= ("issued_on") AND "accepted_on" <= ("ends_on") AND NOT ("accepted_by" = '') AND NOT ("accepted_role" = '') AND NOT ("acceptance" = '')) OR (NOT ("state" = 'accepted') AND "acceptance" = '' AND "accepted_on" IS NULL)))`
 - `offer_confirmed_chk`: `CHECK (("confirmed_on" IS NULL OR ("confirmed_on" >= ("accepted_on") AND "state" = 'accepted')))`
 - `offer_dates_chk`: `CHECK (("ends_on" > ("starts_on") AND "valid_until" <= ("ends_on")))`
 - `offer_extended_chk`: `CHECK (("extended_until" IS NULL OR ("extended_until" > ("valid_until") AND "extended_until" <= ("ends_on"))))`

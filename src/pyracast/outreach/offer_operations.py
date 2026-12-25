@@ -166,8 +166,12 @@ class Acceptance:
 
 
 def _keep_open(offer: Offer, until: date, today: date) -> None:
-    """A day the firm was promised is not taken back."""
+    """An earlier day than the promised one corrects a typing error of ours; the paper's day is
+    never taken back."""
     if until == offer.last_day:
+        return
+    if until == offer.valid_until:
+        offer.extended_until = None
         return
     if until > offer.ends_on:
         raise DomainError(
@@ -176,7 +180,7 @@ def _keep_open(offer: Offer, until: date, today: date) -> None:
             % {"day": formats.date_format(offer.ends_on, "j F Y")},
             field="open_until",
         )
-    if until < (first := max(offer.last_day, today)):
+    if until < (first := max(offer.valid_until, today)):
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
             _("Choose %(day)s or a later day.") % {"day": formats.date_format(first, "j F Y")},
@@ -199,8 +203,6 @@ def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
             _("The answer came between the day of the offer and today."),
             field="accepted_on",
         )
-    if acceptance.on > offer.last_day:
-        offer.extended_until = acceptance.on
     offer.accepted_by, offer.accepted_role = acceptance.by, acceptance.role
     offer.accepted_on, offer.acceptance = acceptance.on, acceptance.sentence
 

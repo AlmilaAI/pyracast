@@ -581,23 +581,50 @@ def test_an_acceptance_holds_the_plant_after_the_offer_would_have_ended(
         plan(operator, write_offer(operator, firm), later)
 
 
-@pytest.mark.parametrize(
-    ("on", "extended"), [(date(2026, 12, 29), None), (date(2026, 12, 30), date(2026, 12, 30))]
-)
-def test_an_acceptance_after_the_last_day_extends_the_offer_to_its_day(
-    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch, on: date, extended: date | None
+@pytest.mark.parametrize(("on", "late"), [(date(2026, 12, 29), False), (date(2026, 12, 30), True)])
+def test_an_acceptance_after_the_last_day_counts_and_says_so(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch, on: date, late: bool
 ) -> None:
     offer = sent_offer(operator, firm, valid_until=date(2026, 12, 29))
     at(monkeypatch, local("2026-12-30 11:00"))
     answer(operator, offer.mail, OfferAnswer.ACCEPTED, on)
     offer.refresh_from_db()
-    assert (offer.state, offer.accepted_on, offer.extended_until) == ("accepted", on, extended)
-    assert offer.valid_until == date(2026, 12, 29)
-    late = (
+    assert (offer.state, offer.accepted_on) == ("accepted", on)
+    extension = (
         "Kabulünüz 29 Aralık 2026 gününden sonra ulaştı; "  # noqa: RUF001 -- Turkish copy.
         "teklifi 30 Aralık 2026 gününe kadar uzattık."  # noqa: RUF001 -- Turkish copy.
     )
-    assert (late in confirmation(offer)) == (extended is not None)
+    assert (extension in confirmation(offer)) == late
+
+
+@pytest.mark.parametrize(
+    ("promised", "typed", "right", "open_until"),
+    [
+        (None, date(2027, 3, 15), date(2027, 2, 3), "3 Şubat 2027"),
+        (date(2027, 2, 10), date(2027, 2, 10), date(2027, 2, 3), "10 Şubat 2027"),
+        (date(2027, 2, 10), date(2027, 3, 15), date(2027, 2, 3), "10 Şubat 2027"),
+    ],
+)
+def test_a_mistyped_day_of_an_acceptance_leaves_with_its_correction(
+    operator: User,
+    firm: Firm,
+    monkeypatch: pytest.MonkeyPatch,
+    promised: date | None,
+    typed: date,
+    right: date,
+    open_until: str,
+) -> None:
+    offer = sent_offer(operator, firm)
+    if promised:
+        answer(operator, offer.mail, OfferAnswer.TALKING, open_until=promised)
+    at(monkeypatch, local("2027-03-20 11:00"))
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, typed)
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, right)
+    offer.refresh_from_db()
+    assert f"teklifi {open_until} gününe kadar uzattık." in confirmation(offer)  # noqa: RUF001 -- Turkish copy.
+    answer(operator, offer.mail, OfferAnswer.NONE)
+    offer.refresh_from_db()
+    assert offer.extended_until == promised
 
 
 def test_an_acceptance_after_the_period_needs_a_new_offer(
@@ -686,6 +713,19 @@ def test_the_last_day_moves_forward_and_not_past_the_period(
             answer(operator, offer.mail, OfferAnswer.TALKING, open_until=until)
     offer.refresh_from_db()
     assert offer.last_day == (until if refusal is None else date(2026, 12, 29))
+
+
+def test_a_mistyped_promise_is_corrected_down_to_the_day_on_the_paper(
+    operator: User, firm: Firm
+) -> None:
+    offer = sent_offer(operator, firm, valid_until=date(2026, 12, 29))
+    for until in (date(2027, 12, 10), date(2027, 1, 10), date(2026, 12, 29)):
+        answer(operator, offer.mail, OfferAnswer.TALKING, open_until=until)
+        offer.refresh_from_db()
+        assert offer.last_day == until
+    assert offer.extended_until is None
+    with pytest.raises(DomainError, match=r"Choose 29 December 2026 or a later day\."):
+        answer(operator, offer.mail, OfferAnswer.TALKING, open_until=date(2026, 12, 28))
 
 
 def test_talking_about_an_ended_offer_promises_no_day(
