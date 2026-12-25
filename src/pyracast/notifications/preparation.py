@@ -559,6 +559,22 @@ def limited_last_mail(delivery: NotificationDelivery, known: LastMailRead | None
     )
 
 
+def _last_mail_under_lock(
+    delivery: NotificationDelivery, production: ProductionDays | None
+) -> ProductionDays | None:
+    """An answer that held the plant's lock while the day was read before it is seen only here. A
+    look that fails or takes too long leaves what was read."""
+    if production is None or production.last_mail is None or not production.last_mail.read:
+        return production
+    try:
+        with limited_savepoint(LAST_MAIL_LIMIT):
+            last_mail = _read_last_mail(delivery)
+    except DatabaseError as error:
+        log_failure(logger, "last_mail_day_read_failed", error, delivery_id=delivery.pk)
+        return production
+    return replace(production, last_mail=last_mail)
+
+
 def _last_mail_context(
     delivery: NotificationDelivery, last_mail: LastMailRead | None
 ) -> dict[str, object]:
@@ -943,9 +959,13 @@ def _recompose(
     production: ProductionDays | None,
 ) -> None:
     minutes = _frozen_resolution_minutes(delivery.prepared_message)
+    frozen = cast(Mapping[str, Any], delivery.prepared_message or {}).get("report_context") or {}
     prepared = compose(
         delivery, now, plant=plant, resolution_minutes=minutes, production=production
     )
+    last_mail = production.last_mail if production else None
+    if last_mail is not None and not last_mail.read and "last_mail" in frozen:
+        prepared.context["last_mail"] = frozen["last_mail"]
     _freeze(delivery, prepared, now)
 
 
@@ -956,6 +976,7 @@ def revalidate_before_transmit(
     answered since; return whether the message is another one."""
     if not is_proven_unsent(delivery):
         return False
+    production = _last_mail_under_lock(delivery, production)
     plant = report_plant(delivery)
     if _message_matches_live(delivery, plant, now, production):
         return _drop_questions_just_answered(delivery, now)
