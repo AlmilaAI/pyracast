@@ -14,8 +14,7 @@ review plants and workspaces, change settings and read records.
   `/admin/` and `/app/` redirect to each other.
 
 ## Market collection
-- It shows official unit collections and shared meter feeds with their subscriptions, gaps, checks and
-  incidents.
+- It shows unit collections and shared meter feeds with subscriptions, gaps, checks and incidents.
 - Stop, Reopen and Check again are logged under the public identity and unavailable during support visits.
   Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions and keeps history
   and incidents.
@@ -28,12 +27,12 @@ review plants and workspaces, change settings and read records.
   factors, sessions and the former weather provider's rows stay excluded.
 - Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
 - Times are Türkiye time; weather pages stay in labelled UTC.
-- Overview, plant list and Operations are read-only without provider or mail calls, counting from
-  the [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations lists production imports without file names or contents
-  and open forecast updates of eligible workspaces.
+- Overview, plant list and Operations call no provider and send no mail; they count from the
+  [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations
+  lists production imports without file names or contents and open forecast updates.
 - Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
-  Several companies get one email per person: their own plant's comparison, sent only after each was opened,
+  Several companies get one email per person: their own plant's comparison, each opened before sending,
   or one text that names no customer. Whoever is left out is named with the reason.
 - "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first, then the
   others with the reason. The page reads one plant a request.
@@ -44,24 +43,20 @@ review plants and workspaces, change settings and read records.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. Support visits block that operator's sessions from reading or
   writing these pages.
-- `pyracast inspect_weather_grid_changes --json` reads transitions; dates filter the later UTC
-  initialisation.
+- `pyracast inspect_weather_grid_changes --json` reads transitions.
 
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
 - Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
-  (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page. Suggested are plants that
-  reach nobody of the company and that nobody there saved.
+  (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
 - Forms carry build-time values and refuse saves on concurrent change.
 - Approval and location review show initial calls and extra earlier weather at the requested point;
-  reload if the signed estimate no longer covers the work.
-  Settings shows shared stops and retries
+  reload if the signed estimate no longer covers the work. Settings shows shared stops and retries
   [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings
   takes verified terms, opening balances or exposure estimates and resolves incidents with dated
-  evidence; stale forms never clear new
-  refusals, and point retries need restored access. Plant changes leave [audit events](audit-trail.md).
+  evidence; point retries need restored access. Plant changes leave [audit events](audit-trail.md).
 - Only platform administrators may confirm a plant code failing only its check character (some registry codes
   fail it), waiving no other rule and recording it in history. The console handles that confirmation, lookup
   retries, disconnects and held-code removal for any plant; resolving review reasons, picking ambiguous
