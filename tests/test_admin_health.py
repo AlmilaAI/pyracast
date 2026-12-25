@@ -61,7 +61,6 @@ COUNTERS = [
     ("weather_centre_silent", "action", "weather_sources"),
     ("overdue_forecast_updates", "action", "plants"),
     ("failed_forecast_updates", "action", "plants"),
-    ("delayed_shadow_updates", "delay", "plants"),
 ]
 
 
