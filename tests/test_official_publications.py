@@ -69,6 +69,7 @@ from pyracast.metering.official_subscriptions import subscribe
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
+from pyracast.platform_admin.read_models import operations_context
 from tests.support.concurrency import (
     behind_open_transaction,
     row_locked_elsewhere,
@@ -560,18 +561,19 @@ def test_only_the_shared_catalogue_alarms_while_nobody_sees_the_plant_of_a_fault
     assert report.silent_counts[key] == 1
 
     unit = OfficialIncident.objects.get()
-    OfficialIncident.objects.create(
+    catalogue = OfficialIncident.objects.create(
         product="plant_list",
         target_date=TODAY,
         scope_key="c" * 64,
         kind=unit.kind,
-        opened_at=NOW,
-        last_seen_at=NOW,
+        opened_at=unit.last_seen_at - HOUR,
+        last_seen_at=unit.last_seen_at - HOUR,
         first_attempt=unit.first_attempt,
         last_attempt=unit.last_attempt,
         last_error=unit.last_error,
     )
     assert delivery_health(NOW).alarms[key] == 1
+    assert list(operations_context(key)["official_incidents"]) == [catalogue, unit]
 
 
 def test_stop_partitions_only_the_affected_incident_and_a_return_reopens_collection(

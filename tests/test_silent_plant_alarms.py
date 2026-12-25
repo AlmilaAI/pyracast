@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.metering.models import (
+    EpiasCollectionJob,
     LookupOutcome,
     MeterCollection,
     MeterIncident,
@@ -15,6 +16,7 @@ from pyracast.metering.models import (
 )
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
+from pyracast.platform_admin.read_models import operations_context
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
 from tests.support.customer_ranks import mail_to, only_pyracast_looks
@@ -27,6 +29,7 @@ from tests.support.weather_loads import weather_feed
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
 DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
 STEPS = "steps_waiting_for_platform_admin"
 
 
@@ -146,6 +149,25 @@ def test_the_console_keeps_a_silent_plants_trouble_for_review(
     assert {(item.category, item.recent, item.count) for item in (checks[STEPS], meter)} == {
         ("review", False, 1)
     }
+
+
+def test_operations_lists_a_customers_failed_reading_before_newer_silent_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    live, seen = make_plant(monkeypatch, label="live")
+    reading_failed(live, seen)
+    silent, unseen = make_plant(monkeypatch, label="unseen")
+    only_pyracast_looks(silent)
+    reading_failed(silent, unseen)
+    customers = EpiasCollectionJob.objects.get(plant=seen, status="failed")
+    newer = EpiasCollectionJob.objects.get(plant=unseen, status="failed")
+    EpiasCollectionJob.objects.filter(pk=customers.pk).update(scheduled_for=NOW - 2 * HOUR)
+    EpiasCollectionJob.objects.filter(pk=newer.pk).update(scheduled_for=NOW - HOUR)
+
+    page = operations_context("failed_metering")
+
+    assert [row["id"] for row in page["metering"]] == [customers.pk, newer.pk]
+    assert page["health_filter"].count == 2
 
 
 def test_a_strangers_registration_rings_and_our_own_does_not(

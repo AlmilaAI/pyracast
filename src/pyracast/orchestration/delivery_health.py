@@ -726,6 +726,13 @@ def listed(item: Check, window: Window) -> QuerySet[Any]:
     return TABLES[item.scope]().filter(item.condition(window), ~_internal(item.scope))
 
 
+def listed_customers_first(item: Check, window: Window, *newest: str) -> QuerySet[Any]:
+    rows = listed(item, window)
+    if not item.customers_only:
+        return rows.order_by(*newest)
+    return rows.order_by(Case(When(SILENT[item.scope](), then=1), default=0), *newest)
+
+
 def _internal(scope: Scope) -> Q:
     fields = {
         "plants": "tenant__is_internal",

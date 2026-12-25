@@ -69,6 +69,7 @@ from pyracast.orchestration.delivery_health import (
     check,
     delivery_health,
     listed,
+    listed_customers_first,
     read_broker,
 )
 from pyracast.orchestration.waiting_steps import (
@@ -98,7 +99,12 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.morning_work import SlotStatus, morning_phase
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
-from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
+from pyracast.platform_admin.health import (
+    PRESENTATION,
+    presented,
+    presented_with_silent,
+    summarize_health,
+)
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import all_records, region_records
 from pyracast.regions.customer_order import CustomerRank, region_rank
@@ -918,9 +924,10 @@ def _work_tables(
     region_id: int | None, selected: Check | None, window: Window
 ) -> dict[Scope, QuerySet[Any]]:
     def rows(scope: Scope) -> QuerySet[Any]:
+        newest = (f"-{WORK_ORDER[scope]}", "-pk")
         if selected is not None and selected.scope == scope:
-            return listed(selected, window)
-        return TABLES[scope]()
+            return listed_customers_first(selected, window, *newest)
+        return TABLES[scope]().order_by(*newest)
 
     tables: dict[Scope, QuerySet[Any]] = {
         "deliveries": rows("deliveries")
@@ -933,9 +940,7 @@ def _work_tables(
         "production_imports": rows("production_imports").select_related("plant__region__tenant"),
     }
     return {
-        scope: (
-            table if region_id is None else table.filter(**{WORK_REGION[scope]: region_id})
-        ).order_by(f"-{WORK_ORDER[scope]}", "-pk")
+        scope: table if region_id is None else table.filter(**{WORK_REGION[scope]: region_id})
         for scope, table in tables.items()
     }
 
@@ -1113,18 +1118,17 @@ def work_pages(
 
 
 def _official_operations(selected: Check | None, now: datetime, query: QueryDict) -> dict[str, Any]:
+    newest = ("-last_seen_at", "-pk")
     incidents = (
-        listed(selected, Window(now, DISPATCH_LAG))
+        listed_customers_first(selected, Window(now, DISPATCH_LAG), *newest)
         if selected
-        else TABLES["official_schedules"]().filter(status="open")
+        else TABLES["official_schedules"]().filter(status="open").order_by(*newest)
     )
     outstanding = OfficialRequest.objects.filter(
         scope_key=OuterRef("scope_key"), status__in=("pending", "running")
     )
-    incidents = (
-        incidents.select_related("last_attempt__request")
-        .annotate(rechecking=Exists(outstanding))
-        .order_by("-last_seen_at", "-pk")
+    incidents = incidents.select_related("last_attempt__request").annotate(
+        rechecking=Exists(outstanding)
     )
     resources = (
         OfficialResource.objects.select_related("stopped_by", "reopened_by")
@@ -1214,7 +1218,11 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         "internal_checks": [
             presented(key, count) for key, count in health.internal_counts.items() if count
         ],
-        "health_filter": presented(issue, health.counts[issue]) if selected else dispatch,
+        "health_filter": (
+            presented_with_silent(issue, health.counts[issue], health.silent_counts.get(issue, 0))
+            if selected
+            else dispatch
+        ),
         "forecast_updates": _forecast_updates_panel(now),
         "show_deliveries": not section or section == "deliveries",
         "show_metering": not section or section == "metering",
