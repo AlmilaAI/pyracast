@@ -20,8 +20,6 @@ from django.views.decorators.http import require_POST
 
 from pyracast.background.lease import holding
 from pyracast.errors import DomainError, ErrorCode, retryable_database_code
-from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
-from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.models import (
     RequestOrigin,
     RequestStatus,
@@ -32,6 +30,13 @@ from pyracast.method_forecasts.models import (
     UnitStatus,
 )
 from pyracast.method_forecasts.other_versions import other_version_days
+from pyracast.method_forecasts.renewal_inputs import (
+    Point,
+    days_with_a_forecast,
+    earlier_weather_is_in,
+    first_calculable_day,
+    weather_points,
+)
 from pyracast.method_forecasts.retrospective import (
     MAX_UNITS,
     Selection,
@@ -47,9 +52,7 @@ from pyracast.method_forecasts.retrospective_progress import (
     rounded_minutes,
     time_left,
 )
-from pyracast.method_forecasts.weather_history_state import active_feeds
 from pyracast.plants.models import (
-    MethodIssue,
     MethodIssueStatus,
     Plant,
     ProductionObservation,
@@ -116,7 +119,7 @@ class PlantDays:
         if self.block or selection is None:
             return {}
         history = first_day_with_history(selection.facts, selection.capacity)
-        calculable = _first_calculable_day(selection)
+        calculable = first_calculable_day(selection.facts, selection.capacity)
         return {
             day: "short_meter_history" if day < history else "too_few_members"
             for day in self.left
@@ -155,13 +158,6 @@ class PlantDays:
         if self.left:
             return self.renewable
         return frozenset() if self.waits else self.missing
-
-
-def _first_calculable_day(selection: Selection) -> date:
-    return max(
-        SINGLE_RUNS_FROM.date() + 2 * DAY,
-        first_day_with_history(selection.facts, selection.capacity),
-    )
 
 
 def _latest_runs(left: Mapping[int, frozenset[date]]) -> tuple[dict[int, Run], set[int]]:
@@ -225,14 +221,8 @@ def _empty_days(
     }
     if not refused:
         return {}
-    filled = set(
-        MethodIssue.objects.customer_visible()
-        .filter(
-            plant__in={plant for plant, _day in refused},
-            target_date__in={day for _plant, day in refused},
-            status=MethodIssueStatus.ISSUED,
-        )
-        .values_list("plant_id", "target_date")
+    filled = days_with_a_forecast(
+        {plant for plant, _day in refused}, {day for _plant, day in refused}
     )
     return {
         plant: {
@@ -244,22 +234,10 @@ def _empty_days(
     }
 
 
-def _weather() -> dict[tuple[object, object], bool]:
-    """The points with weather, and whether their earlier days are in."""
-    return {
-        (latitude, longitude): complete is not None
-        for latitude, longitude, complete in active_feeds().values_list(
-            "latitude", "longitude", "entry_complete_at"
-        )
-    }
-
-
-def _block(selection: Selection | None, weather: Mapping[tuple[object, object], bool]) -> str:
+def _block(selection: Selection | None, weather: Mapping[Point, bool]) -> str:
     if selection is None or selection.period is None:
         return "not_now"
-    region = selection.plant.region
-    point = (coordinate_decimal(region.latitude), coordinate_decimal(region.longitude))
-    if (complete := weather.get(point)) is None:
+    if (complete := earlier_weather_is_in(selection.plant.region, weather)) is None:
         return "no_weather"
     return "" if complete else "weather_arriving"
 
@@ -275,7 +253,7 @@ def all_plants(now: datetime) -> list[PlantDays]:
     left = other_version_days(ids)
     runs, busy = _latest_runs(left)
     empty = _empty_days(runs, left)
-    weather = _weather()
+    weather = weather_points()
     rows = []
     for plant in plants:
         if not left[plant.pk] and plant.pk not in runs:
@@ -317,7 +295,7 @@ def _missing_days(selection: Selection | None) -> frozenset[date]:
         *issued.values_list("target_date", flat=True),
         *impossible.values_list("target_date", flat=True),
     }
-    first = max(period.first, _first_calculable_day(selection))
+    first = max(period.first, first_calculable_day(selection.facts, selection.capacity))
     span = (period.last - first).days + 1
     return frozenset(first + offset * DAY for offset in range(span)) - taken
 
@@ -331,7 +309,7 @@ def one_plant(plant: Plant, selection: Selection | None) -> PlantDays:
         selection,
         runs.get(plant.pk),
         plant.pk in busy,
-        _block(selection, _weather()),
+        _block(selection, weather_points()),
         _missing_days(selection),
     )
 
