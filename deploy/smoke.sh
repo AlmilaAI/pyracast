@@ -610,6 +610,77 @@ PY
 for service in dispatcher worker background notifications; do
   [[ $(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")") == 0 ]]
 done
+# A release replaces api and web: what is sent in those seconds waits for them and arrives once.
+imports=$("${compose[@]}" exec -T api python - <<'PY'
+import django
+django.setup()
+from allauth.account.models import EmailAddress
+from django.contrib.auth.models import User
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.plants.models import Plant
+plant = Plant.objects.select_related('region').get()
+member = User.objects.create_user(username='release-smoke', email='release-smoke@example.com',
+                                  password='release-smoke-password')
+EmailAddress.objects.create(user=member, email=member.email, primary=True, verified=True)
+Membership.objects.create(user=member, tenant_id=plant.region.tenant_id, role=WorkspaceRole.ADMIN)
+print(f'https://localhost:18443/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}'
+      f'/plants/{plant.pk}/production/imports/')
+PY
+)
+member=(--cookie "$cookies" -H 'Origin: https://localhost:18443' --referer https://localhost:18443/app/)
+"${secure_curl[@]}" "${member[@]}" --cookie-jar "$cookies" -H "X-CSRFToken: $csrf_token" \
+  -H 'Content-Type: application/json' --output /dev/null \
+  --data '{"email":"release-smoke@example.com","password":"release-smoke-password"}' \
+  https://localhost:18443/api/auth/browser/v1/auth/login
+csrf_token=$("${secure_curl[@]}" "${member[@]}" --cookie-jar "$cookies" https://localhost:18443/api/session/ \
+  | jq -er .csrf_token)
+# The largest file the application takes, 7 MiB.
+awk 'BEGIN {
+  printf "%-255s\n", "Start,End,MW"
+  for (row = 1; row < 28672; row++) printf "%-255s\n", "2026-10-01 12:00,2026-10-01 13:00,0.5"
+}' > "$temporary/production.csv"
+send_import() {
+  "${tls_curl[@]}" "${member[@]}" -H "X-CSRFToken: $csrf_token" --form "file=@$temporary/production.csv" \
+    --output /dev/null --write-out '%{http_code}' "$imports"
+}
+"${compose[@]}" stop -t 30 api web
+"${secure_curl[@]}" --output /dev/null https://localhost:18443/app/ &
+held_page=$!
+"${secure_curl[@]}" "${member[@]}" --output /dev/null "$imports" &
+held_read=$!
+send_import > "$temporary/held-import" &
+held_import=$!
+# With their start, api and web are away for about 6 seconds.
+sleep 5
+"${compose[@]}" start api web
+wait "$held_page"
+wait "$held_read"
+wait "$held_import"
+[[ $(<"$temporary/held-import") == 201 ]]
+"${compose[@]}" exec -T api python -c '
+import sys
+import django
+django.setup()
+from pyracast.plants.models import ProductionImportJob
+assert bytes(ProductionImportJob.objects.get().file_bytes) == sys.stdin.buffer.read()
+' < "$temporary/production.csv"
+"${compose[@]}" stop -t 30 api
+[[ $("${tls_curl[@]}" --max-time 10 --output /dev/null --write-out '%{http_code}' \
+  https://localhost:18443/health/ready/) == 503 ]]
+# In place of api: takes the start of each request and breaks the connection.
+"${compose[@]}" run --detach --no-deps --use-aliases --name pyracast-smoke-breaking --entrypoint python api -c '
+import socket
+with socket.create_server(("", 8000)) as server:
+    while True:
+        connection, _ = server.accept()
+        with connection:
+            print(connection.recv(1024).split(b" ")[0].decode(), flush=True)
+'
+[[ $(send_import) == 503 ]]
+[[ $(docker logs pyracast-smoke-breaking | grep -cx POST) == 1 ]]
+docker rm --force pyracast-smoke-breaking
+"${compose[@]}" start api
+ready
 fi
 
 if [[ $part == recovery ]]; then
@@ -666,7 +737,7 @@ application_running() {
 "${reset_tool[@]}" prepare
 [[ -f "$temporary/release-blocked" ]]
 [[ -z $(application_running) ]]
-[[ $("${tls_curl[@]}" -H 'Accept: text/html' --dump-header "$temporary/notice.headers" \
+[[ $("${tls_curl[@]}" --max-time 10 -H 'Accept: text/html' --dump-header "$temporary/notice.headers" \
   --output "$temporary/notice.html" --write-out '%{http_code}' https://localhost:18443/app/) == 503 ]]
 grep -qi '^retry-after: 60' "$temporary/notice.headers"
 grep -qF '<title>Pyracast maintenance</title>' "$temporary/notice.html"
@@ -823,7 +894,7 @@ ready
 fi
 case $part in
   service)
-    echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, a restored backup, graceful idle shutdown with a clean exit, and Authenticated Origin Pulls with an accepted and a rejected authority passed.' ;;
+    echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, a restored backup, graceful idle shutdown with a clean exit, requests held while api and web are replaced, and Authenticated Origin Pulls with an accepted and a rejected authority passed.' ;;
   recovery)
     echo 'Database roles, a queued job taken by the worker, the maintenance notice, and database reset, first migration and restore passed.' ;;
 esac
