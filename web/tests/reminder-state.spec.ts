@@ -276,6 +276,14 @@ for (const state of schema.components.schemas.ReminderStateEnum.enum) {
                             : "Tahmin e-postaları 4 Şubat 2025 Salı gününden beri kapalı. Yeniden açmak için info@pyracast.app adresine yazın.",
                     ),
                 ).toHaveCount(state === "forecasts_off" ? 1 : 0);
+                if (role === "viewer")
+                    await expect(
+                        panel.getByText(/^(Every day at|Her gün saat) 09:00/),
+                    ).toHaveCount(
+                        state === "forecasts_off" || state === "paused_by_user"
+                            ? 0
+                            : 1,
+                    );
                 await expect(
                     panel.getByText(
                         /Forecast email paused|Tahmin e-postası duraklatıldı/i,

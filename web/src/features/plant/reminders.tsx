@@ -50,7 +50,7 @@ const START: Panel = { draft: EMPTY, outcome: "none", dropped: [] };
 
 function ReminderView({ answer }: { answer: Answer }) {
     const t = useTranslations("Reminders");
-    if (!answer.enabled) return null;
+    if (!answer.enabled || answer.forecasts_off_since) return null;
     const updated = updatesFollow(answer.updates, answer.send_time);
     return (
         <>
