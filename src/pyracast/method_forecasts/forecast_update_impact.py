@@ -355,9 +355,13 @@ def incident_forecast_impact(
 
 
 def incident_impact_for_write(
-    plant: Plant,
-    proposed: PlantIncident,
-    now: datetime,
+    plant: Plant, proposed: PlantIncident, now: datetime
+) -> ForecastUpdateImpact:
+    return incidents_impact_for_write(plant, (proposed,), now)
+
+
+def incidents_impact_for_write(
+    plant: Plant, proposed: Sequence[PlantIncident], now: datetime
 ) -> ForecastUpdateImpact:
     if not plant_is_update_eligible(plant):
         return ForecastUpdateImpact(0, None, None, 0, None, None)
@@ -365,7 +369,9 @@ def incident_impact_for_write(
     if cap is None:
         return ForecastUpdateImpact(0, None, None, 0, None, None)
     before = select_incidents(plant.pk, IMPACT_START, now + IMPACT_HORIZON, now)
-    after = _apply_hypothetical(before, proposed, now)
+    after = before
+    for row in proposed:
+        after = _apply_hypothetical(after, row, now)
     return incident_forecast_impact(plant, before, after, now)
 
 

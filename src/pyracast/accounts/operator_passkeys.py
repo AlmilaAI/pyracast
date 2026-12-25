@@ -21,7 +21,7 @@ from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import OutboundMailKind
 from pyracast.accounts.passkey_ceremony import bind_ceremony, invalid_passkey
 from pyracast.accounts.processes import credential_write_with_user, end_confirmations
-from pyracast.accounts.security import CONFIRMATION, has_mfa_evidence, latest_passkey_confirmation
+from pyracast.accounts.security import CONFIRMATION, has_mfa_evidence, latest_passkey_proof
 from pyracast.accounts.sessions import revoke_other_sessions
 
 
@@ -115,7 +115,7 @@ def remove_passkey(request: HttpRequest, key_id: int) -> Removal:
         key = keys.get(pk=key_id)
         if keys.count() == 1:
             return Removal.LAST_KEY
-        proof = latest_passkey_confirmation(request)
+        proof = latest_passkey_proof(request, within=CONFIRMATION)
         if proof is None or proof.authenticator_id == key_id:
             return Removal.NEEDS_KEPT_KEY
         delete_and_cleanup(request, key)

@@ -514,6 +514,7 @@ CUSTOMER_FIELDS = {
     "starts_at",
     "starts_on",
     "state",
+    "stations_back",
     "stations_out",
     "status",
     "subscriber_group",

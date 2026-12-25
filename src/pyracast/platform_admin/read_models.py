@@ -580,15 +580,16 @@ class ScheduleOverviewRow:
 
 
 def _schedule_overview_rows(now: datetime) -> list[ScheduleOverviewRow]:
-    candidates = (
+    candidates = list(
         plan_linked_plants()
         .filter(region__tenant__is_internal=False)
         .select_related("region__tenant")
         .order_by("name", "pk")
     )
+    steps_by_plant = schedule_steps([plant.pk for plant in candidates], now)
     rows = []
     for plant in candidates:
-        steps = schedule_steps(plant, now)
+        steps = steps_by_plant[plant.pk]
         if steps.review or steps.basis or steps.missed:
             rows.append(
                 ScheduleOverviewRow(

@@ -2,20 +2,46 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
-from pypdf import PdfReader
+from django.utils.html import strip_tags
+from pypdf import PageObject, PdfReader
 
+from pyracast.outreach.composition import Composed
 from pyracast.outreach.models import OutreachKind, OutreachMail
 from pyracast.outreach.offer_document import OfferDocument, lira, total_with_vat
 from pyracast.outreach.offer_mail import compose_offer
 from pyracast.outreach.offer_pdf import draw
 from tests.support.offers import OFFER
 
+# Points; about 7 mm.
+MARGIN = 20
+
+
+def read(offer: OfferDocument) -> list[PageObject]:
+    return list(PdfReader(BytesIO(draw(offer))).pages)
+
 
 def pages(offer: OfferDocument) -> list[str]:
-    reader = PdfReader(BytesIO(draw(offer)))
-    return [" ".join(page.extract_text().split()) for page in reader.pages]
+    return [" ".join(page.extract_text().split()) for page in read(offer)]
+
+
+def mail_of(offer: OfferDocument) -> Composed:
+    return compose_offer(OutreachMail(kind=OutreachKind.OFFER, subject=offer.subject), offer, None)
+
+
+def baselines(page: PageObject) -> list[tuple[float, str]]:
+    """How far each piece of text stands above the lower edge of the page, in the order drawn."""
+    found: list[tuple[float, str]] = []
+
+    def visit(text: str, _cm: Any, matrix: list[float], *_font: object) -> None:
+        if text.strip():
+            found.append((matrix[5], text))
+
+    page.extract_text(visitor_text=visit)
+    return found
 
 
 @pytest.mark.parametrize(
@@ -42,7 +68,7 @@ def test_an_amount_shows_kurus_only_when_it_has_any() -> None:
 
 def test_the_pdf_and_the_mail_say_the_same() -> None:
     first, second = pages(OFFER)
-    mail = compose_offer(OutreachMail(kind=OutreachKind.OFFER, subject=OFFER.subject), OFFER, None)
+    mail = mail_of(OFFER)
     for value in ("2026-13", "Örnek GES", "84.000 TL + KDV", "%20 KDV ile 100.800 TL"):
         assert value in first
         assert value in mail.text
@@ -52,12 +78,69 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
         assert value in second
         assert value in mail.text
     for text in (first, second, mail.text, mail.html):
-        assert "31 Ocak 2027 günü sonuna kadar" in text
+        assert "31 Ocak 2027 Pazar günü sonuna kadar" in text
         assert "2027 gününe kadar" not in text
+    for text in (first, mail.text, strip_tags(mail.html)):
+        assert "deniz@posta.example adresine" in text
+        assert "“2026-13 sayılı teklifi ve hizmet koşullarını kabul ediyoruz”" in text  # noqa: RUF001 -- Turkish copy.
     assert "yıllık bedel olan 84.000 TL’yi aşmaz" in second  # noqa: RUF001 -- Turkish copy.
     assert "sayfasındadır.\n\nSaygılarımla,\n" in mail.text  # noqa: RUF001 -- Turkish copy.
     assert "Deniz Örnek" in first
+    assert "Örnek Mah. No: 1" in first
     assert "Örnek Enerji Üretim A.Ş." in second
+
+
+@pytest.mark.parametrize("mailed", [True, False])
+def test_silence_ends_only_an_email_the_firm_receives(mailed: bool) -> None:
+    offer = replace(OFFER, mails_the_firm=mailed)
+    mail = mail_of(offer)
+    sentence = (
+        "Kabul gelmezse ücret doğmaz ve aldığınız tahmin e-postaları sona erer."  # noqa: RUF001 -- Turkish copy.
+        if mailed
+        else "Kabul gelmezse ücret doğmaz."
+    )
+    for text in (pages(offer)[0], mail.text, mail.html):
+        assert sentence in text
+        assert ("sona erer" in text) == mailed
+
+
+def test_the_link_opens_the_acceptance_ready_to_send() -> None:
+    # One, so its words stay on one line.
+    (link,) = [
+        note.get_object()["/A"]["/URI"]
+        for note in read(OFFER)[0].annotations or ()
+        if "/URI" in note.get_object()["/A"]
+    ]
+    assert link == OFFER.ready_email
+    assert f'href="{OFFER.ready_email.replace("&", "&amp;")}"' in mail_of(OFFER).html
+    opened = urlsplit(OFFER.ready_email)
+    assert (opened.scheme, unquote(opened.path)) == ("mailto", "deniz@posta.example")
+    assert "+" not in opened.query
+    assert parse_qs(opened.query, strict_parsing=True) == {
+        "subject": ["2026-13 sayılı teklifin kabulü"],  # noqa: RUF001 -- Turkish copy.
+        "body": [
+            "2026-13 sayılı teklifi ve hizmet koşullarını kabul ediyoruz. "  # noqa: RUF001 -- Turkish copy.
+            "Şirketi temsile yetkiliyim.\r\n"
+            "Ad soyad:\r\n"
+            "Görev:\r\n"
+            "Fatura unvanı ve adresi:\r\n"  # noqa: RUF001 -- Turkish copy.
+            "Vergi dairesi ve numarası:\r\n"  # noqa: RUF001 -- Turkish copy.
+            "Faturada yazacak sipariş numarası (varsa):\r\n"  # noqa: RUF001 -- Turkish copy.
+            "Ödeme gününüz (belliyse):\r\n"
+        ],
+    }
+
+
+def test_an_offer_of_the_first_terms_keeps_their_words() -> None:
+    offer = replace(OFFER, seller=replace(OFFER.seller, address=""), terms_version="2026-12")
+    first, second = pages(offer)
+    assert (
+        "Kabul için bir yanıt yeterli Şirketinizi temsile yetkili kişi, teklif e-postasını "  # noqa: RUF001 -- Turkish copy.
+        "“Teklifi ve hizmet koşullarını kabul ediyoruz” diye yanıtlar; adını ve görevini ekler. "  # noqa: RUF001 -- Turkish copy.
+        "Teklif 31 Ocak 2027 günü sonuna kadar geçerlidir. Sorumluluk"
+    ) in first
+    assert "31 Ocak 2027 günü sonuna kadar bize ulaşmalıdır. Yanıtlayan" in second  # noqa: RUF001 -- Turkish copy.
+    assert "31 Ocak 2027 günü sonuna kadar kabul gelmezse biter, ücret istemeyiz." in second
 
 
 def test_the_offer_promises_no_accuracy_and_names_no_invoicer() -> None:
@@ -72,6 +155,12 @@ def test_the_longest_names_and_price_stay_on_two_pages() -> None:
         OFFER,
         legal_name=("Örnek Güneş Enerjisi Üretim Sanayi ve Ticaret Anonim Şirketi " * 4)[:200],
         plant_name=("Uzun Adlı Güneş Enerjisi Santrali " * 6)[:200],  # noqa: RUF001 -- Turkish copy.
+        seller=replace(
+            OFFER.seller,
+            name=("Uzun Adlı Teklif Veren " * 4)[:80],  # noqa: RUF001 -- Turkish copy.
+            mailbox=f"{'uzun.adli.teklif.kutusu' * 2}@uzun-alan-adi.posta.example",
+            address=("Uzun Adlı Mahalle, Uzun Sokak No: 1, " * 6)[:200],  # noqa: RUF001 -- Turkish copy.
+        ),
         net_price=Decimal("9999999.99"),
         total_price=Decimal("11999999.99"),
         starts_on=date(2027, 9, 15),
@@ -79,7 +168,11 @@ def test_the_longest_names_and_price_stay_on_two_pages() -> None:
     )
     first, second = pages(offer)
     assert "9.999.999,99 TL + KDV" in first
-    assert "Teklifi veren" in first
+    drawn = baselines(read(offer)[0])
+    (seller,) = [at for at, (_, text) in enumerate(drawn) if "Teklifi veren" in text]
+    assert min(place for place, _ in drawn) > MARGIN
+    assert min(place for place, _ in drawn[:seller]) > drawn[seller][0] + MARGIN
+    assert min(place for place, _ in baselines(read(offer)[1])) > MARGIN
     assert "dönem bedeli olan 9.999.999,99 TL" in second
     assert second.endswith("yetkili mahkemeyi kanun belirler.")
     assert len(offer.subject) <= 120

@@ -32,25 +32,26 @@
 
 ## Landing a pull request
 
-- A draft pull request runs no CI and its required `CI result` fails; mark it ready to run the checks.
+- Before a push run only the static gate and single tests by name. Each push to a draft pull request runs
+  the static gate and the changed test modules and browser specs (`.github/workflows/draft.yml`).
+  `CI result` fails until the pull request is ready and runs in full.
 - The `main` ruleset on GitHub, which has no bypass, requires a pull request, `CI result` from GitHub
   Actions, linear history and a merge queue. It takes only a squash merge with the pull request title as
-  subject and no body. Auto-merge and strict checks (branch up to date) stay off: the queue tests the exact
-  commit that lands.
+  subject and no body. Auto-merge and strict checks stay off: the queue tests the exact commit that lands.
 - The squash queue requires every entry to pass its own checks (`ALLGREEN`), builds 5 entries concurrently
   and merges 1 to 5 without waiting. The longest chain of job limits plus 15 min for runner pickup must fit
   the 90 min check timeout, after which GitHub removes an entry.
 - One coordinator lands ready PRs whose `CI result` passed via GraphQL `enqueuePullRequest` with
   `expectedHeadOid` set to the reviewed head, without updating the branch first. The queue tests each entry
-  stacked on earlier ones, Sonar included while enabled.
+  stacked on earlier ones.
 - A tree is proven once, by a full pull request run, green at its first attempt and at most 12 hours old. A
   later run of that pull request on the same tree only checks the tree and runs Sonar. A queue group on it
   only builds and checks the release images, tests the shipped web and runs Sonar. A push of `main` reuses
   the queue run ([release-pipeline.md](release-pipeline.md)). What the queue and `main` run in full: a
   pipeline change and landings until its `main` run passes, a manual dispatch, a tree no run tested (`main`
   moved, or a group of several pull requests) and any doubtful proof.
-- A failed or cancelled queue run drops that entry, leaves `main` unchanged and rebuilds entries behind it.
-  Re-enqueue only after its PR run passes and Sonar re-scans its head (the queue scan replaced the PR's).
+- A failed or cancelled queue run drops that entry and rebuilds those behind it. Re-enqueue only after its
+  PR run passes and Sonar re-scans its head (the queue scan replaced the PR's).
 - A landing neither stops nor awaits an earlier entry's push run or Release, and a grouped commit deploys with
   the group's head ([release-pipeline.md](release-pipeline.md)). Enqueue a PR needing an earlier one deployed
   only after that release ends.
