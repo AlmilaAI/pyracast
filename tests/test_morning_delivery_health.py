@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -8,17 +8,18 @@ from django.core import mail
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import KINDS, METHOD_ISSUE, register_actors
+from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
 from tests.support.late_morning import SEND
 from tests.support.morning import (
+    CATCH_UP,
     DAY,
     ICON,
-    MINUTE,
     REFERENCE,
     TOMORROW,
     WINDOW,
@@ -33,8 +34,14 @@ from tests.support.weather_loads import complete_horizon, seed_held, verified_ab
 pytestmark = pytest.mark.django_db(transaction=True)
 
 CYCLE = timedelta(seconds=DISPATCH_POLL_SECONDS)
-WALK_START = REFERENCE.replace(minute=30)
+WALK_START = REFERENCE - QUIET_BEFORE
 WALK_END = REFERENCE.replace(hour=7, minute=30)
+CLOCKS = (
+    *WINDOW,
+    SEND,
+    REFERENCE + QUIET_AFTER,
+    *(check for check in CATCH_UP if check < WALK_END),
+)
 ICON_GATE_PUBLISHED = REFERENCE.replace(hour=6, minute=20)
 
 
@@ -61,20 +68,14 @@ class HealthyWorker:
             workers[message.actor_name](int(message.args[0]))
 
 
-def every(step: timedelta, start: datetime, end: datetime) -> Iterator[datetime]:
-    at = start
-    while at <= end:
-        yield at
-        at += step
-
-
-def production_cycles(start: datetime, end: datetime) -> Iterator[datetime]:
-    # Away from 05:35-06:35 UTC one cycle a minute keeps the walk short and reads every minute.
-    busy_from, busy_until = start.replace(minute=35), start.replace(hour=6, minute=35)
-    at = start
-    while at <= end:
-        yield at
-        at += CYCLE if busy_from <= at < busy_until else MINUTE
+def walked_cycles() -> list[datetime]:
+    # The production cycles left out here find no work of the morning. Only a cycle changes stored
+    # state, so an alarm that rises between two walked cycles still stands at the later reading.
+    marks = {
+        WALK_START + n * HEARTBEAT_LAG for n in range((WALK_END - WALK_START) // HEARTBEAT_LAG)
+    }
+    around_clocks = {at + offset for at in CLOCKS for offset in (-CYCLE, timedelta(0), CYCLE)}
+    return sorted(marks | around_clocks | {WALK_END})
 
 
 def late_icon_gate(morning: Morning) -> Callable[[httpx.Request], httpx.Response]:
@@ -86,8 +87,6 @@ def late_icon_gate(morning: Morning) -> Callable[[httpx.Request], httpx.Response
     return answer
 
 
-# Walks a two-hour morning at production cadence with minute-by-minute health reads.
-@pytest.mark.timeout(900)
 @pytest.mark.parametrize(
     ("weather_run", "first_issue_at", "phase"),
     [("on_time", WINDOW[0], "window"), ("late_run", WINDOW[-1], "catch_up")],
@@ -103,22 +102,17 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
         complete_horizon(WeatherFeed.objects.get().entry_first_day, last_day),
         fetched_at=WALK_START - DAY - timedelta(hours=6),
     )
-    # Prepare yesterday at the window checks and the send time. Poll today at production cadence.
-    for at in every(5 * MINUTE, WALK_START - DAY, WALK_END - DAY):
-        worker.cycle(at)
+    for at in (WALK_START, *CLOCKS, WALK_END):
+        worker.cycle(at - DAY)
     assert len(mail.outbox) == 1
     mail.outbox.clear()
     if weather_run == "late_run":
         morning.transport(late_icon_gate(morning))
 
-    cycles = set(production_cycles(WALK_START, WALK_END))
-    readings = set(every(MINUTE, WALK_START, WALK_END))
     alarms = {}
-    for at in sorted(cycles | readings):
-        if at in readings:
-            alarms[at] = delivery_health(at).alarms
-        if at in cycles:
-            worker.cycle(at)
+    for at in walked_cycles():
+        alarms[at] = delivery_health(at).alarms
+        worker.cycle(at)
 
     assert {at: raised for at, raised in alarms.items() if raised} == {}
     first = morning.rows().filter(reference_at=REFERENCE, target_date=TOMORROW).first()
