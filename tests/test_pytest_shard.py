@@ -1346,7 +1346,7 @@ def test_exact_multiple_of_mean_gets_exact_piece_count(tmp_path: Path) -> None:
 @pytest.fixture
 def hosted_shares(pytestconfig: pytest.Config) -> list[list[Unit]]:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 32
+    assert part_count == 40
     measured = measured_seconds(pytestconfig.rootpath / DURATIONS)
     return shared_out(suite_modules(pytestconfig), measured, part_count)
 
@@ -1713,13 +1713,13 @@ def test_the_closer_combines_the_hosted_parts_in_numeric_order_and_rejects_extra
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 32
-    assert parse_shard("32/32") == (32, 32)
-    for invalid in ("0/32", "33/32"):
+    assert part_count == 40
+    assert parse_shard("40/40") == (40, 40)
+    for invalid in ("0/40", "41/40"):
         with pytest.raises(ValueError, match="shard"):
             parse_shard(invalid)
 
-    modules = [f"tests/test_{index:02}.py" for index in range(40)]
+    modules = [f"tests/test_{index:02}.py" for index in range(50)]
     nodes = [f"{module}::test_example" for module in modules]
     parts = closer_checkout(tmp_path, monkeypatch, nodes=nodes)
     table = tmp_path / DURATIONS
@@ -1738,9 +1738,9 @@ def test_the_closer_combines_the_hosted_parts_in_numeric_order_and_rejects_extra
     assert re.findall(r"Part (\d+):", summary) == [str(i) for i in range(1, part_count + 1)]
     assert f"Not in the table: {modules[-1]}" in summary
 
-    (parts / "python-part-33").mkdir()
+    (parts / "python-part-41").mkdir()
     assert check.main(command) == 2
-    assert "Invalid test part artifact: python-part-33" in capsys.readouterr().err
+    assert "Invalid test part artifact: python-part-41" in capsys.readouterr().err
 
 
 def test_the_closer_reports_coverage_while_tests_failed(
