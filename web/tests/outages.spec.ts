@@ -2824,6 +2824,34 @@ test("a viewer's stations record is sent as a proposal with plant days", async (
     expect(state.incident()).toBeNull();
 });
 
+test("a first report of stations out takes an expected return day", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const form = page.getByRole("region", { name: "Report outage" });
+    await form
+        .getByLabel("Effect", { exact: true })
+        .selectOption("stations_out");
+    await form.getByLabel("Started on", { exact: true }).fill("2026-11-03");
+    await form.getByRole("checkbox", { name: "Station 4" }).check();
+    await form.getByText("Add an expected return", { exact: true }).click();
+    const expected = form.getByLabel("Expected return (optional)", {
+        exact: true,
+    });
+    await expect(expected).toHaveAttribute("min", "2026-11-04");
+    await expected.fill("2026-11-20");
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Expected return: 20 Nov 2026")).toBeVisible();
+    expect(state.incident()).toMatchObject({
+        stations_out: [4],
+        expected_return_on: "2026-11-20",
+    });
+});
+
 for (const language of ["en", "tr"] as const) {
     test(`expected return day appears only for open partial outages, renders on the card and clears on return in ${language}`, async ({
         page,
@@ -2881,8 +2909,8 @@ for (const language of ["en", "tr"] as const) {
             name: en ? "Save" : "Kaydet",
             exact: true,
         });
-        // The day is asked for once the record is edited.
-        await expect(expectedField).toHaveCount(0);
+        // A first entry only offers the day.
+        await expect(expectedField).toBeHidden();
         await save.click();
         await page
             .getByRole("button", {

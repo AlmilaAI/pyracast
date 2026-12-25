@@ -551,6 +551,9 @@ msgstr ""
 msgid "An offer goes to one person. Choose one."
 msgstr "Teklif tek kişiye gider. Birini seçin."
 
+msgid "An order form or “it is with purchasing” belongs here."
+msgstr "Sipariş formu ya da “satın almada” yanıtı buraya girer."
+
 msgid ""
 "An outage record states %(value)s %(unit)s of panels in service from "
 "%(date)s. Enter more panel capacity than that."
@@ -956,6 +959,10 @@ msgstr "%(date)s veya daha sonraki bir gün seçin."
 msgid "Choose %(date)s or an earlier day."
 msgstr "%(date)s veya daha önceki bir günü seçin."
 
+#, python-format
+msgid "Choose %(day)s or a later day."
+msgstr "%(day)s ya da daha geç bir gün seçin."
+
 msgid "Choose a CSV or Excel (.xlsx) file."
 msgstr "Bir CSV veya Excel (.xlsx) dosyası seçin."
 
@@ -1187,8 +1194,15 @@ msgstr "Geçiş anahtarınızla onaylayın, ardından ziyareti yeniden başlatı
 msgid "Confirm your identity to see progress."
 msgstr "İlerlemeyi görmek için kimliğinizi doğrulayın."
 
+msgid "Confirmation to send"
+msgstr "Gönderilecek teyit"
+
 msgid "Confirmed cause and remedy"
 msgstr "Doğrulanan neden ve çözüm"
+
+#, python-format
+msgid "Confirmed on %(day)s"
+msgstr "%(day)s günü teyit edildi"
 
 msgid "Confirmed with your authenticator."
 msgstr "Doğrulama uygulamanızla onaylandı."
@@ -1378,6 +1392,14 @@ msgstr "Tanı istekleri: %(calls)s çağrı · %(weight)s ağırlık"
 
 msgid "Did not arrive"
 msgstr "Adrese ulaşmadı"
+
+msgid ""
+"Did the yes come from the person who uses the forecast every day, from a "
+"private address or from another company? Then ask for the person who signs "
+"before you record it."
+msgstr ""
+"Kabul, tahmini her gün kullanan kişiden, özel bir adresten ya da başka bir "
+"firmadan mı geldi? Kaydetmeden önce imza yetkilisini sorun."
 
 msgid "Direction (° from north)"
 msgstr "Yön (kuzeyden °)"
@@ -2195,6 +2217,9 @@ msgstr "Gelen kutuma baktım, yanıt yok"
 msgid "I registered"
 msgstr "Kaydoldum"
 
+msgid "I sent the confirmation"
+msgstr "Teyidi gönderdim"
+
 msgid "If someone else files the plan, add their address too."
 msgstr "Planı başkası giriyorsa onun adresini de ekleyin."
 
@@ -2213,6 +2238,10 @@ msgstr ""
 
 msgid "If you have one."
 msgstr "Varsa yazın."
+
+#, python-format
+msgid "If you told the company %(day)s, do not write an earlier day."
+msgstr "Firmaya %(day)s gününü yazdıysanız daha erken bir gün seçmeyin."
 
 msgid ""
 "In more than 2% of the hours at least 10% of the installed capacity, or a "
@@ -4796,6 +4825,9 @@ msgstr "%(counter)s e-postayı gönder"
 msgid "Send invitation"
 msgstr "Davet gönder"
 
+msgid "Send it as an answer to their email."
+msgstr "E-postalarına yanıt olarak gönderin."
+
 msgid "Send it to me first"
 msgstr "Önce bana gönder"
 
@@ -5229,6 +5261,9 @@ msgstr "Teknik bilgiler kaydedildi"
 msgid "Tell the company by phone"
 msgstr "Firmaya telefonda söyleyin"
 
+msgid "Tell the company the new day"
+msgstr "Yeni günü firmaya yazın"
+
 msgid "The %(total)s day since %(first)s is received."
 msgid_plural "All %(total)s days since %(first)s received."
 msgstr[0] "%(first)s tarihinden bu yana %(total)s günün tamamı alındı."
@@ -5245,6 +5280,10 @@ msgstr "KGÜP ile tahminimiz, saat saat"
 
 msgid "The KGÜP was closer to the production than we were."
 msgstr "KGÜP üretime bizden yakındı."
+
+#, python-format
+msgid "The PDF says %(day)s"
+msgstr "PDF’te %(day)s yazıyor"
 
 msgid ""
 "The address is empty. The law asks for it in every promotional email; "
@@ -5482,10 +5521,6 @@ msgstr ""
 "İnverter istasyonu sayısı %(date)s günü değişiyor. Bu günden önceki günleri "
 "ve bu günden itibaren olan günleri ayrı kesintiler olarak kaydedin."
 
-#, python-format
-msgid "The offer ended on %(day)s, before this answer. Send a new offer."
-msgstr "Teklif bu yanıttan önce, %(day)s günü doldu. Yeni teklif gönderin."
-
 msgid "The offer ends before its period does."
 msgstr "Teklifin son günü dönemin bitişinden sonra olamaz."
 
@@ -5538,6 +5573,14 @@ msgstr "Nokta başına başlangıç sınırı, aylık sınırı aşamaz."
 
 msgid "The per-point monthly repair limit cannot exceed the monthly limit."
 msgstr "Nokta başına aylık onarım sınırı, aylık sınırı aşamaz."
+
+#, python-format
+msgid "The period ended on %(day)s, before this answer. Send a new offer."
+msgstr "Dönem bu yanıttan önce, %(day)s günü bitti. Yeni teklif gönderin."
+
+#, python-format
+msgid "The period ends on %(day)s; the offer cannot stay open longer."
+msgstr "Dönem %(day)s günü bitiyor; teklif daha uzun açık kalamaz."
 
 msgid "The person was deleted."
 msgstr "Kişi silindi."
@@ -6195,6 +6238,9 @@ msgstr "Belirtilmedi"
 msgid "Until it is connected, emails are prepared but not sent."
 msgstr "Bağlanana kadar e-posta hazırlanır ama gitmez."
 
+msgid "Until when do we keep the offer open?"
+msgstr "Teklifi hangi güne kadar açık tutuyoruz?"
+
 msgid "Until when is the offer valid?"
 msgstr "Teklif ne zamana kadar geçerli?"
 
@@ -6636,6 +6682,9 @@ msgstr "Çalışma alanı türü zaten %(kind)s."
 
 msgid "Workspaces"
 msgstr "Çalışma alanları"
+
+msgid "Write a later day if they need time."
+msgstr "Zaman gerekiyorsa daha geç bir gün yazın."
 
 msgid "Write an introduction without figures"
 msgstr "Rakamsız tanışma yazısı hazırla"

@@ -199,6 +199,7 @@ POST_ONLY = {
     "workspace_email_one_deletion",
     "workspace_email_contact_deletion",
     "workspace_email_contact_register",
+    "workspace_email_offer_confirmation",
     "workspace_email_reminder",
     "workspace_email_register",
     "workspace_email_table",

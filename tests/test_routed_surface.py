@@ -136,6 +136,7 @@ CONSOLE_ROUTES = sorted(
         "admin/confirm/",
         "admin/emails/",
         "admin/emails/<int:mail_id>/",
+        "admin/emails/<int:mail_id>/confirmation/",
         "admin/emails/<int:mail_id>/file/",
         "admin/emails/<int:mail_id>/offer/",
         "admin/emails/<int:mail_id>/preview/",

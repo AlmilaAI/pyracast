@@ -729,6 +729,16 @@ for (const language of ["en", "tr"] as const) {
             data.stopped = true;
             await page.reload();
             await expect(partial).toBeVisible();
+            data.state = { ...data.state, since: "2027-01-05" };
+            await page.reload();
+            await expect(
+                page.getByText(
+                    en
+                        ? "In service: 27/28 stations, 125.82 MWp"
+                        : "Devrede: 27/28 istasyon, 125,82 MWp",
+                    { exact: true },
+                ),
+            ).toBeVisible();
         },
     );
 

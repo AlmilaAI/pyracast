@@ -120,7 +120,13 @@ def answer(
     result: OfferAnswer,
     on: date | None = None,
     note: str = "",
+    *,
+    open_until: date | None = None,
+    revision: int | None = None,
 ) -> None:
     acceptance = Acceptance("Ayşe Gök", "Genel Müdür", on, SENTENCE) if on else None
-    revision = OutreachMail.objects.get(pk=mail.pk).revision
-    offer_operations.record_answer(Platform(operator), mail.pk, revision, result, acceptance, note)
+    if revision is None:
+        revision = OutreachMail.objects.get(pk=mail.pk).revision
+    offer_operations.record_answer(
+        Platform(operator), mail.pk, revision, result, acceptance, note, open_until
+    )
