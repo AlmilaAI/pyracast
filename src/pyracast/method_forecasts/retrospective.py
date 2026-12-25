@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
-from django.db.models import Case, Count, F, Q, QuerySet, When
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, When
 from django.db.models.functions import ExtractHour, ExtractMinute
 
 from pyracast.accounts.authorization import require_platform_admin
@@ -36,13 +36,15 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantMethodFacts,
     ProductionImportJob,
+    ProductionObservation,
     WithdrawalIssueImpact,
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
+from pyracast.plants.present_version import holding, of_another_version, reserve
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import update_start
-from pyracast.update_clock import MORNING_UTC, morning_clock
+from pyracast.update_clock import MORNING_UTC, morning_clock, past_days_rest
 
 from .gate import DAY
 from .inputs import automatic_retrospective_facts_queryset, latest_site_facts
@@ -69,6 +71,7 @@ if TYPE_CHECKING:
 MAX_UNITS = 1000
 PRODUCTION_DAYS_NEEDED = 60
 RESULT_PAGE = 50
+SHORT_RECORD = (MethodIssueStatus.SHORT_METER_HISTORY, MethodIssueStatus.SHORT_ANALOG_HISTORY)
 OPEN_REQUEST_CONSTRAINT = "retrospectiverequest_open_plant_uniq"
 
 
@@ -106,13 +109,9 @@ def first_morning_at(plant: Plant) -> datetime | None:
 
 
 def first_live_issue_day(plant: Plant) -> date | None:
+    """The first day that a live forecast of the present version holds."""
     return (
-        MethodIssue.objects.filter(
-            plant=plant,
-            origin=MethodIssueOrigin.LIVE,
-            status=MethodIssueStatus.ISSUED,
-            issued_at__lt=F("cutoff_at"),
-        )
+        holding(MethodIssue.objects.filter(plant=plant))
         .order_by("target_date")
         .values_list("target_date", flat=True)
         .first()
@@ -121,6 +120,20 @@ def first_live_issue_day(plant: Plant) -> date | None:
 
 def first_day_with_history(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
     return history_start(facts.history_from, capacity) + PRODUCTION_DAYS_NEEDED * DAY
+
+
+def _first_calculable_day(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
+    return max(SINGLE_RUNS_FROM.date() + 2 * DAY, first_day_with_history(facts, capacity))
+
+
+def _first_day_to_renew(plant: Plant, today: date) -> date:
+    first: date | None = (
+        MethodIssue.objects.filter(of_another_version() | reserve(), plant=plant)
+        .order_by("target_date")
+        .values_list("target_date", flat=True)
+        .first()
+    )
+    return today if first is None else first
 
 
 def _period(
@@ -137,15 +150,9 @@ def _period(
     if update_start(region) is None:
         return None
 
-    first = max(SINGLE_RUNS_FROM.date() + 2 * DAY, first_day_with_history(facts, capacity))
-    first_job = first_morning_at(plant)
-    boundary = facts.recorded_at if first_job is None else first_job
-    first_issue = first_live_issue_day(plant)
-    last = min(today - DAY, boundary.astimezone(zone).date() + DAY)
-    if first_issue is not None:
-        last = min(last, first_issue - DAY)
-    if day_ahead_slot(last).slot_at >= boundary:
-        last -= DAY
+    last = today - DAY
+    # A day that is too early to calculate can still show a forecast of another version.
+    first = min(_first_calculable_day(facts, capacity), _first_day_to_renew(plant, today))
     if last < first:
         return None
     return Period(first, last, (morning_clock(today, region.timezone),))
@@ -456,14 +463,23 @@ def refused_units(plant: Plant) -> QuerySet[RetrospectiveUnit]:
 
 
 def _refused_keys(selection: Selection, missing: list[SlotAssessment]) -> set[Slot]:
-    rows = refused_units(selection.plant).filter(
-        Q(
-            request__facts=selection.facts,
-            request__capacity=selection.capacity,
-            replaces_issue_id__isnull=True,
-            slot_at__in=[a.slot.slot_at for a in missing if a.state == SlotState.ABSENT],
+    changed_since = ProductionObservation.objects.filter(
+        plant=selection.plant,
+        is_current=True,
+        starts_at__lt=OuterRef("slot_at"),
+        created_at__gt=OuterRef("finished_at"),
+    )
+    rows = (
+        refused_units(selection.plant)
+        .filter(
+            Q(
+                request__facts=selection.facts,
+                request__capacity=selection.capacity,
+                slot_at__in=[a.slot.slot_at for a in missing if a.state == SlotState.ABSENT],
+            )
+            | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
         )
-        | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
+        .exclude(Exists(changed_since), reason__in=SHORT_RECORD)
     )
     return {Slot(day, slot) for day, slot in rows.values_list("target_date", "slot_at").distinct()}
 
@@ -543,7 +559,8 @@ class PlannedWork:
 
 
 def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
-    """The past days automatic work may add now, newest first."""
+    """The past days automatic work may add or renew now, newest first: those without a forecast,
+    then those that another version forecast since the plant's first day of the present one."""
     if plant.region.tenant.is_internal or not method_served_at_approved_location(
         plant, plant.region
     ):
@@ -556,15 +573,19 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     # planned again for ever.
     if latest_inputs(plant, now, automatic=True) != (facts, capacity):
         return None
-    missing = _missing_days(selection, selection.period)
-    if (
-        not missing
-        or not _weather_is_in(plant.region)
-        or _production_is_arriving(selection, missing[0].slot.target_date)
+    if not (days := _days_to_calculate(selection, selection.period)) or not _weather_is_in(
+        plant.region
     ):
         return None
-    work = _with_enough_production(selection, missing)[:MAX_UNITS]
-    return PlannedWork(facts, capacity, work) if work else None
+    missing = [item for item in days if item.state == SlotState.ABSENT]
+    for wanted in (missing, _days_to_renew(plant, days)):
+        if not wanted:
+            continue
+        if _production_is_arriving(selection, wanted[0].slot.target_date):
+            return None
+        if work := _with_enough_production(selection, wanted)[:MAX_UNITS]:
+            return PlannedWork(facts, capacity, work)
+    return None
 
 
 def edited_work(selection: Selection, estimates: tuple[SlotAssessment, ...]) -> PlannedWork | None:
@@ -584,14 +605,29 @@ def corrected_work(
     return PlannedWork(selection.facts, selection.capacity, work) if work else None
 
 
-def _missing_days(selection: Selection, period: Period) -> list[SlotAssessment]:
+def _days_to_calculate(selection: Selection, period: Period) -> list[SlotAssessment]:
     estimated = _estimated_days(selection, period)
-    slots = tuple(
-        slot for slot in reversed(_period_slots(period)) if slot.target_date not in estimated
-    )
-    missing = _work(selection, slots)
-    refused = _refused_keys(selection, missing) if missing else set()
-    return [item for item in missing if item.slot not in refused]
+    first = _first_calculable_day(selection.facts, selection.capacity)
+    slots = tuple(slot for slot in reversed(_period_slots(period)) if slot.target_date >= first)
+    days = [
+        item
+        for item in _work(selection, slots)
+        if item.state != SlotState.ABSENT or item.slot.target_date not in estimated
+    ]
+    refused = _refused_keys(selection, days) if days else set()
+    return [item for item in days if item.slot not in refused]
+
+
+def _days_to_renew(plant: Plant, days: list[SlotAssessment]) -> list[SlotAssessment]:
+    """A reserve goes as soon as its day is over; earlier days of another version wait for a
+    platform administrator."""
+    first = first_live_issue_day(plant)
+    return [
+        item
+        for item in days
+        if (item.state == SlotState.OTHER_VERSION or item.stands)
+        and (item.reserve or (first is not None and item.slot.target_date >= first))
+    ]
 
 
 def _weather_is_in(region: Region) -> bool:
@@ -688,6 +724,8 @@ def _requests(region_id: int) -> QuerySet[RetrospectiveRequest]:
 
 
 def due_units(now: datetime) -> QuerySet[RetrospectiveUnit]:
+    if past_days_rest(now):
+        return RetrospectiveUnit.objects.none()
     return RetrospectiveUnit.objects.filter(
         active_plant("request__plant__"),
         Q(status__in=(UnitStatus.PENDING, UnitStatus.RETRY), available_at__lte=now)

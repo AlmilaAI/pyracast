@@ -45,6 +45,7 @@ from pyracast.regions.customer_order import (
     mailed_regions,
     plant_rank,
     region_ids,
+    told_a_forecast,
     unseen_by_customers,
 )
 from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
@@ -252,7 +253,8 @@ def regions_with_stopped_forecasts(now: datetime) -> QuerySet[Plant, int]:
         Plant.objects.active()
         .filter(
             approved_at_current_revision("region__"),
-            Exists(ever_issued_live_paid(now)),
+            Exists(ever_issued_live_paid(now))
+            | Exists(told_a_forecast(now).filter(pk=OuterRef("region_id"))),
             ~Exists(issued_as_the_plant_is_now(now)),
             region__timezone__in=QUALIFIED_ZONES,
             region__approved_at__lte=missing_tomorrow_reference(now),
