@@ -2,11 +2,12 @@ from datetime import timedelta
 
 import httpx
 import pytest
+from django.conf import LazySettings
 
 from pyracast.background.deadlines import LEASE
-from pyracast.hosted_weather.models import HostedRun
-from pyracast.method_forecasts.models import SlotPhase
+from pyracast.hosted_weather.models import HostedRun, WeatherIncident
 from tests.support.morning import (
+    CATCH_UP,
     DAY,
     DAYS,
     GATE_ICON,
@@ -32,7 +33,7 @@ pytestmark = [
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_refused_key_finishes_from_held_weather_and_blocks_the_next_morning(
+def test_a_refused_key_forecasts_from_held_weather_and_asks_once_in_two_mornings(
     morning: Morning, status: int
 ) -> None:
     morning.hold_previous()
@@ -40,15 +41,12 @@ def test_a_refused_key_finishes_from_held_weather_and_blocks_the_next_morning(
     gfs = hold_run(GFS, GATE_ICON, REFERENCE - TICK, missing=33)
     morning_version(morning)
     morning.transport(lambda _: httpx.Response(status))
-    morning.cycle(REFERENCE + TICK)
+    for at in WINDOW:
+        assert not morning.rows().exists()
+        morning.cycle(at + TICK)
 
     job = morning.job()
-    assert (job.status, job.attempts, job.phase, job.key_refused) == (
-        "succeeded",
-        0,
-        SlotPhase.WINDOW,
-        True,
-    )
+    assert (job.status, job.attempts, job.available_at) == ("retry", 0, CATCH_UP[0])
     (request,) = morning.received
     assert is_gate(request, ICON)
     assert set(
@@ -72,13 +70,33 @@ def test_a_refused_key_finishes_from_held_weather_and_blocks_the_next_morning(
 
     morning.transport()
     new_reference = REFERENCE + DAY
-    morning.cycle(new_reference + TICK)
-    next_job = type(job).objects.get(plant=morning.plant, slot_at=new_reference)
-    assert (next_job.status, next_job.key_refused) == ("succeeded", True)
+    for at in WINDOW:
+        morning.cycle(at + DAY + TICK)
     assert len(morning.received) == 0
     next_rows = morning.rows().filter(reference_at=new_reference)
     assert next_rows.count() == 3
     assert all(row.inputs["provider_outcomes"]["access"] == code for row in next_rows)
+
+
+def test_a_development_run_without_a_key_says_once_that_the_free_service_refused(
+    morning: Morning, settings: LazySettings
+) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = ""
+    morning_version(morning)
+    morning.transport(lambda _: httpx.Response(403))
+    for at in WINDOW:
+        morning.cycle(at + TICK)
+
+    assert len(morning.received) == 1
+    incident = WeatherIncident.objects.get()
+    assert (incident.service.mode, incident.kind, incident.status) == (
+        "free",
+        "unknown_denial",
+        "open",
+    )
+    rows = list(morning.rows())
+    assert len(rows) == len(DAYS)
+    assert {row.inputs["provider_outcomes"]["access"] for row in rows} == {"provider_access_denied"}
 
 
 def test_redelivery_keeps_a_recorded_key_refusal_across_stages(morning: Morning) -> None:
@@ -97,9 +115,8 @@ def test_redelivery_keeps_a_recorded_key_refusal_across_stages(morning: Morning)
 
     morning.monkeypatch.setattr(issue, "forecast", interrupt_today)
     with pytest.raises(SystemExit):
-        morning.cycle(REFERENCE + TICK)
+        morning.cycle(WINDOW[-1] + TICK)
     assert len(morning.received) == 1
-    assert morning.job().key_refused
     assert morning.checks().count() == 0
     ahead = morning.rows().filter(target_date__gt=TODAY)
     assert ahead.count() == 2
@@ -109,21 +126,19 @@ def test_redelivery_keeps_a_recorded_key_refusal_across_stages(morning: Morning)
 
     morning.transport()
     morning_version(morning)
-    morning.cycle(REFERENCE + TICK + LEASE)
+    morning.cycle(WINDOW[-1] + TICK + LEASE)
     assert morning.received == []
     today = morning.rows().get(target_date=TODAY)
     assert today.status == "issued"
     assert today.inputs["provider_outcomes"]["access"] == "provider_access_denied"
-    assert (morning.job().status, morning.job().attempts) == ("succeeded", 1)
+    assert (morning.job().status, morning.job().attempts) == ("retry", 0)
 
 
 def test_a_refused_key_with_one_held_member_records_no_figures(morning: Morning) -> None:
     hold_run(ICON, GATE_ICON - DAY, REFERENCE - DAY)
     morning.transport(lambda _: httpx.Response(401))
-    morning.cycle(REFERENCE + TICK)
+    morning.cycle(WINDOW[-1] + TICK)
 
-    job = morning.job()
-    assert (job.status, job.attempts, job.key_refused) == ("succeeded", 0, True)
     assert len(morning.received) == 1
     rows = list(morning.rows())
     assert len(rows) == 3
@@ -154,7 +169,7 @@ def test_a_temporary_failure_sets_the_cooldown_without_spending_an_attempt(
 
 
 def test_a_refusal_during_catch_up_keeps_the_issued_days(morning: Morning) -> None:
-    from tests.support.morning import CATCH_UP, weather
+    from tests.support.morning import weather
 
     morning.hold_previous()
     morning_version(morning)
@@ -167,8 +182,8 @@ def test_a_refusal_during_catch_up_keeps_the_issued_days(morning: Morning) -> No
     assert len(original) == 3
 
     morning.transport(lambda _: httpx.Response(403))
-    morning.cycle(CATCH_UP[0] + TICK)
+    for at in CATCH_UP:
+        morning.cycle(at + TICK)
     assert len(morning.received) == 1
-    job = morning.job()
-    assert (job.status, job.key_refused) == ("succeeded", True)
+    assert morning.job().status == "succeeded"
     assert list(morning.rows().values_list("pk", flat=True)) == original

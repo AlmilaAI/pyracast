@@ -322,13 +322,8 @@ def test_morning_feedback_survives_the_first_plant(weather: WeatherScenario) -> 
         _remove(a, weather, "purge")
     job = _morning(weather, b)
     assert _sent(weather) == [GATE]
-    job.refresh_from_db()
-    assert job.key_refused
-    rows = list(MethodIssue.objects.filter(plant=b))
-    assert rows
-    assert all(
-        row.inputs["provider_outcomes"]["access"] == "provider_access_denied" for row in rows
-    )
+    runs = MethodCheck.objects.get(job=job).runs
+    assert "key_refused" in {run["outcome"] for run in runs}
 
 
 def test_morning_delay_survives_lease_loss(weather: WeatherScenario) -> None:

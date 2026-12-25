@@ -18,7 +18,6 @@ from pyracast.hosted_weather.capacity import ACCESS_CODES
 from pyracast.hosted_weather.models import (
     AttemptOutcome,
     AttemptStatus,
-    IncidentKind,
     MorningOpportunity,
     WeatherIncident,
     WeatherPurchaseAttempt,
@@ -27,7 +26,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.models import (
     MorningOpportunityStatus as Status,
 )
-from pyracast.hosted_weather.roads import denied_everywhere, open_road
+from pyracast.hosted_weather.roads import open_road
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.openmeteo.access import ROADS, Access, Mode, Road
 from pyracast.openmeteo.access import configured_access as configured_access
@@ -53,7 +52,6 @@ from .morning_schedule import (
     following,
     missed,
     open_check,
-    refused,
     same_morning,
     settled,
 )
@@ -102,7 +100,7 @@ def _claim(pk: int) -> OpportunityLease | None:
             row.save(update_fields=("status",))
             return None
         row.started_at = now
-        if settled(row) or refused(row):
+        if settled(row):
             return OpportunityLease(row, None, False)
     paid = not row.paid_budget_spent
     row.paid_budget_spent = True
@@ -153,9 +151,7 @@ def _restore_misses(
         if check.outcome == RunOutcome.PARTIAL:
             outcome = losses.get((check.member, check.run))
             if not outcome:
-                if row.key_refused:
-                    outcome = RunOutcome.KEY_REFUSED
-                elif row.blocked_until and row.blocked_until > cutoff:
+                if row.blocked_until and row.blocked_until > cutoff:
                     outcome = RunOutcome.BLOCKED
                 elif row.paid_budget_spent:
                     outcome = prior.get((check.member, check.run, check.day))
@@ -165,25 +161,17 @@ def _restore_misses(
     return tuple(restored)
 
 
-def _road_at(mode: Mode, cutoff: datetime) -> tuple[Road, str]:
-    """The road open at the cutoff, or the first one and its denial when none was."""
-    denials = []
-    for road in ROADS[mode]:
-        kind = (
-            WeatherIncident.objects.filter(
-                Q(resolved_at__isnull=True) | Q(resolved_at__gt=cutoff),
-                service__mode=road,
-                kind__in=ACCESS_CODES,
-                opened_at__lte=cutoff,
-            )
-            .order_by("generation")
-            .values_list("kind", flat=True)
-            .first()
-        )
-        if not kind:
-            return road, ""
-        denials.append(ACCESS_CODES[IncidentKind(kind)])
-    return ROADS[mode][0], denials[0]
+def _road_at(mode: Mode, cutoff: datetime) -> Road:
+    """The road that was open at the cutoff; the first one when a refusal closed them all."""
+    refused = set(
+        WeatherIncident.objects.filter(
+            Q(resolved_at__isnull=True) | Q(resolved_at__gt=cutoff),
+            service__mode__in=ROADS[mode],
+            kind__in=ACCESS_CODES,
+            opened_at__lte=cutoff,
+        ).values_list("service__mode", flat=True)
+    )
+    return next((road for road in ROADS[mode] if road not in refused), ROADS[mode][0])
 
 
 def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, clamped: bool) -> None:
@@ -191,8 +179,7 @@ def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, cla
     slot = row.reference_at
     if clamped:
         # Current feedback may already include a refusal from the next check.
-        road, denial = _road_at(mode, cutoff)
-        row.key_refused = bool(denial)
+        road = _road_at(mode, cutoff)
         replies = WeatherPurchaseAttempt.objects.filter(
             item__mode=mode,
             weatherreceipt__service__mode=road,
@@ -204,8 +191,7 @@ def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, cla
             until=Max("retry_after_until")
         )["until"]
     else:
-        road, denial = open_road(mode, Endpoint.SINGLE_RUNS), denied_everywhere(mode)
-        row.key_refused = bool(denial)
+        road = open_road(mode, Endpoint.SINGLE_RUNS)
         service = WeatherService.objects.get(mode=road)
         row.blocked_until = (
             service.rate_limited_until
@@ -223,8 +209,6 @@ def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, cla
     )
     if until:
         row.blocked_until = max(row.blocked_until or until, until)
-    if denial:
-        row.outcomes = {**(row.outcomes or {}), "access": denial}
 
 
 def _snapshot(row: MorningOpportunity, point: Point, checks: tuple[RunCheck, ...]) -> None:
@@ -264,12 +248,9 @@ def _snapshot(row: MorningOpportunity, point: Point, checks: tuple[RunCheck, ...
             for model, run in late:
                 if row.outcomes:
                     row.outcomes.pop(f"{model}/{run.isoformat()}", None)
-            if row.outcomes:
-                row.outcomes.pop("access", None)
             checks = tuple(
                 replace(check, outcome=RunOutcome.PARTIAL)
-                if (check.member, check.run) in late
-                or check.outcome in (RunOutcome.KEY_REFUSED, RunOutcome.BLOCKED)
+                if (check.member, check.run) in late or check.outcome == RunOutcome.BLOCKED
                 else check
                 for check in checks
             )
@@ -319,7 +300,6 @@ def _seal(lease: OpportunityLease) -> None:
         and "access" not in (row.outcomes or {})
         and not morning_day_over(row.reference_at, row.timezone, row.sealed_at)
         and admitted(row)
-        and not refused(row)
         and not settled(row)
     ):
         open_check(row, after)
@@ -366,7 +346,6 @@ def _execute(
             except LeaseLostError:
                 return None
             row.outcomes = fetches.outcomes
-            row.key_refused = fetches.key_refused
             row.blocked_until = fetches.blocked_until
     _snapshot(row, point, checks)
     _seal(lease)

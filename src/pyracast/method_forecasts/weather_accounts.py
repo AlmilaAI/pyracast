@@ -3,7 +3,6 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from functools import partial
 
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
@@ -44,7 +43,6 @@ from pyracast.openmeteo.access import Access, Road, configured_access
 from pyracast.openmeteo.client import ExchangeKind
 
 from .morning_weather import morning_weather
-from .slots import reopen_refused_morning
 from .weather_history_operations import _locked_platform
 
 logger = logging.getLogger(__name__)
@@ -298,7 +296,6 @@ def _close(
         incident.remedy_note = remedy_note
         incident.resolved_at = now
         incident.save()
-    transaction.on_commit(partial(reopen_refused_morning, now))
 
 
 @transaction.atomic

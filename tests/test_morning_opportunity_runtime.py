@@ -276,7 +276,6 @@ def test_a_late_refusal_cannot_change_an_earlier_check(morning: Morning, status:
     row.refresh_from_db()
     assert row.snapshot_at == WINDOW[1] - timedelta(microseconds=1)
     assert row.outcomes == {}
-    assert not row.key_refused
     assert row.blocked_until is None
     assert len(morning.received) == 1
     schedule_morning_opportunities(morning.now)
@@ -416,9 +415,8 @@ def test_reclaim_preserves_the_original_refusal_or_point_delay(
     assert row.runs
     actual = {(r["member"], r["outcome"]) for r in row.runs}
     if status == 403:
-        assert row.key_refused
-        assert row.outcomes == {"access": "provider_access_denied"}
-        assert {outcome for _, outcome in actual} == {"key_refused"}
+        assert (ICON, "key_refused") in actual
+        assert {outcome for member, outcome in actual if member != ICON} == {"transient"}
     else:
         assert row.blocked_until == attempt.retry_after_until
         assert (ICON, "transient") in actual
@@ -677,7 +675,6 @@ def test_clamping_keeps_model_failures_before_access_was_refused(morning: Mornin
     collection.deliver_morning_opportunity(row.pk)
     row.refresh_from_db()
     assert row.snapshot_at == WINDOW[1] - timedelta.resolution
-    assert row.key_refused
     ifs = gate_run(Member.IFS025, REFERENCE)
     assert row.outcomes == {
         f"{ICON.value}/{GATE_ICON.isoformat()}": "provider_request_failed",
