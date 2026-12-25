@@ -19,6 +19,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.plants.models import Plant
 from pyracast.regions.operations import submit_region
 from tests.database_teardown.management.commands.flush import emptied_tables, tables_with_storage
+from tests.support.prepared_rows import prepared, stored_rows
 from tests.support.shared_databases import drop_shared_databases, shared_database
 from tests.support.workspaces import administered_workspace
 
@@ -248,6 +249,35 @@ def test_a_teardown_flush_waits_for_a_transaction_another_connection_left_open()
     teardown_flush()
 
     assert tables_with_rows() == REFERENCE_TABLES
+
+
+def test_a_prepared_state_is_built_once_and_replaces_all_other_rows() -> None:
+    built: list[Plant] = []
+
+    def build() -> Plant:
+        store_workspace_rows()
+        built.append(Plant.objects.select_related("region__tenant").get())
+        return built[-1]
+
+    first = prepared("probe", build)
+    stored = stored_rows()
+    Plant.objects.update(name="Changed by a test")
+    teardown_flush()
+    store_workspace_rows()
+
+    second = prepared("probe", build)
+
+    assert len(built) == 1
+    assert stored_rows() == stored
+    assert second.region.tenant == first.region.tenant
+    assert Plant.objects.get().name == second.name == first.name
+
+
+def test_the_tests_reach_the_database_server_at_its_own_address() -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT host(inet_server_addr())")
+        (address,) = cursor.fetchone()
+    assert address in (None, connection.settings_dict["HOST"], "127.0.0.1", "::1")
 
 
 def test_a_shared_database_is_built_once_and_dropped_with_the_run(tmp_path: Path) -> None:

@@ -22,7 +22,8 @@
   moves the mocked web server off port 3100 for parallel checkouts.
 - Only a run that can be released tests the production web build with the mocked browser suite
   (`Shipped web tests`).
-- Workers copy one migrated database and plan nested loops only: no test proves a query plan.
+- Workers copy one migrated database, reach the server past Docker's published port and plan nested
+  loops in the written order only: no test proves a query plan.
 - A transactional teardown empties every table but keeps Django's original content types and
   permissions; other `post_migrate` receivers turn that off (`tests/database_teardown`).
 - Property tests run the reproducible `gate` profile; pin a counterexample found with `explore` by `@example`.

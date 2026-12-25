@@ -73,6 +73,9 @@ from tests.support.plan_link import (
     measured_noon,
     planned_noon,
 )
+from tests.support.plan_link import confirmed_world as confirmed_world
+from tests.support.plan_link import connected_world as connected_world
+from tests.support.plan_link import discovered_world as discovered_world
 from tests.support.plan_link import plan_link_world as plan_link_world
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 
@@ -131,10 +134,10 @@ def _collect_rest_and_read(world: PlanLinkWorld) -> None:
 
 
 def test_an_operator_disconnect_and_reconnect_keeps_the_plan_link_and_its_confirmed_basis(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     confirmed = _basis_rows(mapping)
     world.operator_reconnect()
     _collect_rest_and_read(world)
@@ -148,10 +151,10 @@ def test_an_operator_disconnect_and_reconnect_keeps_the_plan_link_and_its_confir
 
 
 def test_a_mistyped_code_corrected_before_it_connects_keeps_the_plan_link(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     confirmed = _basis_rows(mapping)
     world.clock.at(market_time(RECONNECT_DAY, 11))
     world.save_code(MISTYPED_CODE)
@@ -174,10 +177,10 @@ def test_a_mistyped_code_corrected_before_it_connects_keeps_the_plan_link(
 
 
 def test_a_new_realtime_id_for_the_same_plant_code_keeps_the_plan_link(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     confirmed = _basis_rows(mapping)
     world.meter_readings((FIRST_DAY,))
     replacement = REALTIME_ID + 2
@@ -216,12 +219,16 @@ def _catalogue_change(world: PlanLinkWorld, change: str) -> None:
 
 @pytest.mark.parametrize("change", KEPT + CHANGED)
 def test_only_a_changed_plan_identity_element_starts_a_new_plan_link(
-    plan_link_world: PlanLinkWorld, change: str
+    request: pytest.FixtureRequest, change: str
 ) -> None:
-    world = plan_link_world
+    world: PlanLinkWorld
     if change == "unit_removed":
-        world.server.plant_units(PLANT_CODE, (ORGANIZATION, *UNIT), (ORGANIZATION, *SECOND_UNIT))
-    mapping = world.confirmed_link()
+        world = request.getfixturevalue("plan_link_world")
+        world.add_unit()
+        mapping = world.confirmed_link()
+    else:
+        world = request.getfixturevalue("confirmed_world")
+        mapping = world.only_link()
     confirmed = _basis_rows(mapping)
     _catalogue_change(world, change)
     world.operator_reconnect()
@@ -244,10 +251,10 @@ def test_only_a_changed_plan_identity_element_starts_a_new_plan_link(
 
 
 def test_a_renumbered_unit_held_by_another_plant_of_the_workspace_goes_to_review(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     verified_schedule(
         world.system,
         FIRST_DAY - timedelta(days=30),
@@ -272,10 +279,10 @@ def test_a_renumbered_unit_held_by_another_plant_of_the_workspace_goes_to_review
 
 
 def test_daily_collection_uses_the_dated_organization_of_an_unchanged_unit(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     _catalogue_change(world, "organization")
     world.collect(RECONNECT_DAY)
 
@@ -299,10 +306,10 @@ def _assert_plan_kept_without_difference(world: PlanLinkWorld, member: User, day
 
 @pytest.mark.parametrize("discovered", [False, True], ids=["unchecked", "checked"])
 def test_a_switch_to_another_plant_and_back_asks_again_and_never_mixes_plants(
-    plan_link_world: PlanLinkWorld, discovered: bool
+    confirmed_world: PlanLinkWorld, discovered: bool
 ) -> None:
-    world = plan_link_world
-    first = world.confirmed_link()
+    world = confirmed_world
+    first = world.only_link()
     world.clock.at(market_time(RECONNECT_DAY, 11))
     world.save_code(OTHER_CODE)
     world.look_up()
@@ -345,10 +352,9 @@ def test_a_switch_to_another_plant_and_back_asks_again_and_never_mixes_plants(
 
 
 def test_a_plan_is_not_compared_with_production_entered_while_another_code_awaits_its_check(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.confirmed_link()
+    world = confirmed_world
     world.clock.at(market_time(RECONNECT_DAY, 11))
     _store_other_code_configuration_disconnected(world)
     assert not world.connection().enabled
@@ -413,10 +419,9 @@ def _reading_under_current_configuration(world: PlanLinkWorld, day: date) -> Non
 
 @pytest.mark.parametrize("connected", [False, True], ids=["awaiting_check", "connected"])
 def test_a_manual_plan_is_compared_only_with_production_of_the_plant_code_it_was_set_for(
-    plan_link_world: PlanLinkWorld, connected: bool
+    connected_world: PlanLinkWorld, connected: bool
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     world.clock.at(market_time(FIRST_DAY, 10))
     configure_official_schedule(
         world.plant.pk,
@@ -449,10 +454,9 @@ def test_a_manual_plan_is_compared_only_with_production_of_the_plant_code_it_was
 
 
 def test_a_manual_plan_whose_plant_code_was_never_recorded_is_not_compared(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     world.clock.at(market_time(FIRST_DAY, 10))
     legacy = OfficialScheduleMapping.objects.create(
         plant=world.plant,
@@ -472,12 +476,12 @@ def test_a_manual_plan_whose_plant_code_was_never_recorded_is_not_compared(
 @pytest.mark.parametrize("purge", ["before", "between", "after", "never"])
 @pytest.mark.parametrize("discovered", [False, True], ids=["unchecked", "checked"])
 def test_another_workspace_cannot_break_or_heal_a_plan_link(
-    plan_link_world: PlanLinkWorld, discovered: bool, purge: str
+    confirmed_world: PlanLinkWorld, discovered: bool, purge: str
 ) -> None:
     from pyracast.trash import purge_expired, trash_region
 
-    world = plan_link_world
-    first = world.confirmed_link()
+    world = confirmed_world
+    first = world.only_link()
     basis = _basis_rows(first)
     world.clock.at(market_time(RECONNECT_DAY, 11))
     world.remove_code()
@@ -514,12 +518,12 @@ def test_another_workspace_cannot_break_or_heal_a_plan_link(
 
 @pytest.mark.parametrize("interruption", ["backward", "tied", "gap"])
 def test_rediscovery_requires_an_unbroken_local_revision_range(
-    plan_link_world: PlanLinkWorld, interruption: str
+    confirmed_world: PlanLinkWorld, interruption: str
 ) -> None:
     from pyracast.metering.models import EpiasConnection
 
-    world = plan_link_world
-    first = world.confirmed_link()
+    world = confirmed_world
+    first = world.only_link()
     if interruption == "gap":
         world.remove_code()
         EpiasConnection.objects.filter(plant=world.plant).update(revision=2)
@@ -539,12 +543,12 @@ def test_rediscovery_requires_an_unbroken_local_revision_range(
 
 
 def test_simultaneous_readers_keep_separate_plan_hours_and_basis(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
     from pyracast.metering.operations import code_held_continuously
 
-    world = plan_link_world
-    first = world.confirmed_link()
+    world = confirmed_world
+    first = world.only_link()
     basis = _basis_rows(first)
     other = world.other_workspace_plant(PLANT_CODE)
     world.connect_verified(other, REALTIME_ID, PLANT_CODE)
@@ -584,11 +588,9 @@ def test_simultaneous_readers_keep_separate_plan_hours_and_basis(
 
 
 def test_a_removed_plan_link_stays_removed_across_a_reconnect(
-    plan_link_world: PlanLinkWorld,
+    discovered_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
-    world.discover()
+    world = discovered_world
     mapping = OfficialScheduleMapping.objects.get(plant=world.plant)
     assert revoke_official_schedule(mapping.pk, actor=world.operator)
     mapping.refresh_from_db()
@@ -613,11 +615,9 @@ def test_a_removed_plan_link_stays_removed_across_a_reconnect(
 
 
 def test_a_same_day_automatic_closure_does_not_veto_its_plan_identity(
-    plan_link_world: PlanLinkWorld,
+    discovered_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
-    world.discover()
+    world = discovered_world
     changed = (ORGANIZATION, UNIT[0], CHANGED_UNIT_CODE)
     for hour, units in ((11, changed), (13, (ORGANIZATION, *UNIT)), (15, changed)):
         world.server.plant_units(PLANT_CODE, units)
@@ -635,10 +635,10 @@ def test_a_same_day_automatic_closure_does_not_veto_its_plan_identity(
 
 
 def test_a_bounded_manual_override_leaves_the_automatic_basis_outside_its_dates(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     confirmed = _basis_rows(mapping)
     configure_official_schedule(
         world.plant.pk,
@@ -659,10 +659,10 @@ def test_a_bounded_manual_override_leaves_the_automatic_basis_outside_its_dates(
 
 @pytest.mark.parametrize("ending", ["expiry", "removal"])
 def test_an_override_covering_the_reconnect_day_defers_the_check_until_it_ends(
-    plan_link_world: PlanLinkWorld, ending: str
+    confirmed_world: PlanLinkWorld, ending: str
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     confirmed = _basis_rows(mapping)
     world.clock.at(market_time(RECONNECT_DAY, 10))
     manual = configure_official_schedule(
@@ -714,10 +714,10 @@ def test_an_override_covering_the_reconnect_day_defers_the_check_until_it_ends(
 
 @pytest.mark.parametrize("catalogue", ["restored", "changed"])
 def test_a_mapping_change_hold_survives_a_reconnect(
-    plan_link_world: PlanLinkWorld, catalogue: str
+    confirmed_world: PlanLinkWorld, catalogue: str
 ) -> None:
-    world = plan_link_world
-    mapping = world.confirmed_link()
+    world = confirmed_world
+    mapping = world.only_link()
     world.server.plant_units(PLANT_CODE, (ORGANIZATION, UNIT[0], CHANGED_UNIT_CODE))
     world.collect(RECONNECT_DAY)
     hold = ScheduleDiscoveryJob.objects.get(connection_revision=mapping.connection_revision)
@@ -785,11 +785,9 @@ def _revoke_then_fail(world: PlanLinkWorld, mapping: OfficialScheduleMapping) ->
 
 
 def test_each_plan_link_transition_records_one_event_in_its_transaction(
-    plan_link_world: PlanLinkWorld,
+    discovered_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
-    world.discover()
+    world = discovered_world
     first = OfficialScheduleMapping.objects.get()
     assert (
         discover_official_schedule_mapping(world.connection().pk, 1, now=world.clock.now) == first
@@ -932,10 +930,10 @@ CONSOLE_TEXTS = {
 
 
 def test_the_console_shows_plan_link_records_and_what_a_removal_stops_in_both_languages(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    first = world.confirmed_link()
+    world = confirmed_world
+    first = world.only_link()
     world.operator_reconnect()
     world.discover()
     world.server.plant_units(PLANT_CODE, (ORGANIZATION, UNIT[0], CHANGED_UNIT_CODE))
@@ -970,10 +968,9 @@ def test_the_console_shows_plan_link_records_and_what_a_removal_stops_in_both_la
 
 
 def test_plan_differences_stay_inside_their_workspace_and_support_visits_read_them(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.confirmed_link()
+    world = confirmed_world
     world.operator_reconnect()
     _collect_rest_and_read(world)
     outsider = world.other_workspace_plant(OTHER_CODE)
@@ -995,11 +992,9 @@ def test_plan_differences_stay_inside_their_workspace_and_support_visits_read_th
 
 
 def test_after_a_closure_a_confirmation_inside_the_reviewed_period_succeeds(
-    plan_link_world: PlanLinkWorld,
+    discovered_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
-    world.discover()
+    world = discovered_world
     ended = OfficialScheduleMapping.objects.get()
     world.server.plant_units(PLANT_CODE, (ORGANIZATION, UNIT[0], CHANGED_UNIT_CODE))
     world.operator_reconnect()
@@ -1024,7 +1019,6 @@ def test_after_a_closure_a_confirmation_inside_the_reviewed_period_succeeds(
 
 
 def _live_shape(world: PlanLinkWorld) -> tuple[OfficialScheduleMapping, OfficialScheduleMapping]:
-    world.connect()
     world.operator_reconnect(8, FIRST_DAY)
     first, second = EpiasConnectionRevision.objects.order_by("revision")
     mappings = []
@@ -1058,9 +1052,9 @@ def _live_shape(world: PlanLinkWorld) -> tuple[OfficialScheduleMapping, Official
 
 
 def test_removing_an_ended_plan_link_removes_every_period_of_its_market_units(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
+    world = connected_world
     ended, current = _live_shape(world)
     world.clock.at(market_time(FIRST_DAY, 12))
     world.collect(FIRST_DAY)
@@ -1087,9 +1081,9 @@ def test_removing_an_ended_plan_link_removes_every_period_of_its_market_units(
 
 
 def test_removing_a_manual_link_leaves_the_automatic_links(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
+    world = connected_world
     ended, current = _live_shape(world)
     manual = configure_official_schedule(
         world.plant.pk,
@@ -1111,11 +1105,9 @@ def _refused(update: Any) -> None:
 
 
 def test_the_plan_link_identity_guard_allows_only_a_later_check_of_the_same_plant_code(
-    plan_link_world: PlanLinkWorld,
+    discovered_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
-    world.discover()
+    world = discovered_world
     mapping = OfficialScheduleMapping.objects.get()
     world.operator_reconnect()
     world.clock.at(market_time(RECONNECT_DAY, 13))
@@ -1158,10 +1150,9 @@ def test_the_plan_link_identity_guard_allows_only_a_later_check_of_the_same_plan
 
 
 def test_p16_removed_code_keeps_plan_comparison_and_unconnected_manual_link_compares(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.confirmed_link()
+    world = confirmed_world
     world.clock.at(NOW)
     world.plant.refresh_from_db()
     assert world.plant.current_configuration_id is not None
@@ -1314,10 +1305,9 @@ def test_manual_plan_links_reject_malformed_plant_eic_even_when_revoked(
 
 
 def test_provenance_check_forbids_manual_connection_revision_and_automatic_contradiction(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     revision = EpiasConnectionRevision.objects.get()
     with pytest.raises(IntegrityError) as manual_refusal, transaction.atomic():
         OfficialScheduleMapping.objects.create(

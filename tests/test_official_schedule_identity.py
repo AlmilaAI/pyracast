@@ -109,7 +109,7 @@ from tests.support.plan_link import (
     UNIT as LINK_UNIT,
 )
 from tests.support.plan_link import (
-    plan_link_world as plan_link_world,
+    connected_world as connected_world,
 )
 from tests.support.plant_operations import make_plant
 from tests.support.provisional_measurements import acquisition
@@ -1572,10 +1572,9 @@ def test_manual_daily_read_checks_stored_plant_code_not_current_production_code(
 
 
 def test_manual_dual_reassignment_marks_link_and_hides_earlier_stored_official_plan(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     manual = configure_official_schedule(
         world.plant.pk,
         actor=world.operator,
@@ -1605,10 +1604,9 @@ def test_manual_dual_reassignment_marks_link_and_hides_earlier_stored_official_p
 
 
 def test_manual_organisation_only_mismatch_keeps_earlier_official_plan_visible(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     manual = configure_official_schedule(
         world.plant.pk,
         actor=world.operator,
@@ -2097,10 +2095,9 @@ def test_contradicted_manual_link_masks_shadowed_automatic_link_until_revoked(
 
 
 def test_uncontradicted_manual_link_with_mismatched_plant_code_keeps_plan_without_difference(
-    plan_link_world: PlanLinkWorld,
+    connected_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
-    world.connect()
+    world = connected_world
     configure_official_schedule(
         world.plant.pk,
         actor=world.operator,
