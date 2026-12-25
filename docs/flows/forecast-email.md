@@ -61,7 +61,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - One line names what is in service while part of the plant is out and any hour of tomorrow runs; in the
   body, loss questions replace it.
 - While stations are out or the plant stands and tomorrow counts on the recorded end, both emails and the
-  file say from when; no word on a stop for the price.
+  file say from when; no word where only the price stops it.
 - Unsent retries keep frozen bytes; prompts answered before sending are dropped. Changed figures or status
   rebuild with the frozen interval and `Message-ID`; an overdue retry, or one past the last update time,
   composes again. Address mismatches stop transmission.

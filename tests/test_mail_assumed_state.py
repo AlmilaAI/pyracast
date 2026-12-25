@@ -620,6 +620,24 @@ def test_the_mail_says_nothing_of_an_end_that_leaves_no_doubt_about_tomorrow(
     assert _said_of_an_end(mail.outbox[-1]) == ([], [])
 
 
+@pytest.mark.parametrize(
+    ("repaired_at", "lines"),
+    [
+        (SLOT + 3 * HOUR, ["The plant counts as running again from 15:00 today."]),
+        (SLOT - HOUR, []),
+    ],
+    ids=["fault-goes-on", "fault-is-over"],
+)
+def test_a_stop_for_the_price_hides_no_fault_that_must_end_before_it(
+    morning: Morning, repaired_at: datetime, lines: list[str]
+) -> None:
+    morning.outage(PUBLISHED - 11 * HOUR, since=TODAY, until=repaired_at)
+    morning.outage(PUBLISHED - 11 * HOUR, since=repaired_at, until=SLOT + 6 * HOUR, kind="price")
+    _publish(morning)
+    morning.sent()
+    assert _said_of_an_end(mail.outbox[-1])[0] == lines
+
+
 @pytest.mark.parametrize("longer", [False, True])
 def test_an_end_corrected_a_minute_before_the_mail_is_the_one_it_goes_by(
     morning: Morning, longer: bool

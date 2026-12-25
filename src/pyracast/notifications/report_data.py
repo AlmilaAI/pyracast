@@ -247,17 +247,16 @@ def _plant_back_at(
 ) -> datetime | None:
     """When the plant that stands at `known_at` counts as running again; None from `before` on. A
     stop for the price ends with its hours, so its end needs no second look."""
-    back_at, last = known_at, None
+    back_at, only_for_price = known_at, True
     for stop in sorted((row for row in overlays if row.stops_plant), key=lambda row: row.starts_at):
         if stop.starts_at > back_at:
             break
         if stop.ends_at is None:
             return None
-        if stop.ends_at > back_at:
-            back_at, last = stop.ends_at, stop
-    if last is None or last.kind == IncidentKind.PRICE or back_at >= before:
-        return None
-    return back_at
+        if stop.ends_at > known_at:
+            back_at = max(back_at, stop.ends_at)
+            only_for_price = only_for_price and stop.kind == IncidentKind.PRICE
+    return None if only_for_price or back_at >= before else back_at
 
 
 def report_context(
