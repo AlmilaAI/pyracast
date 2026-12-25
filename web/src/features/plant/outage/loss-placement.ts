@@ -33,6 +33,16 @@ type Placement = {
     };
 };
 
+// A job is asked about on the morning after its last day, when it has already ended.
+export function isAskedAbout(row: OutageRow): boolean {
+    return (
+        isCheckedLoss(row.effect) &&
+        (row.status === "active" ||
+            (row.status === "resolved" &&
+                row.open_loss_question === "expected_return"))
+    );
+}
+
 export function openLossPlacement(
     row: OutageRow,
     {
@@ -46,9 +56,7 @@ export function openLossPlacement(
     const general = propose ? row.pending_request_id : null;
     const link: ApprovalLink | null =
         general == null ? null : { requestId: general, purpose: "single" };
-    // A job is asked about on the morning after its last day, when it no longer counts.
-    const asked = row.status === "active" || row.open_loss_question !== null;
-    if (!asked || !isCheckedLoss(row.effect))
+    if (!isAskedAbout(row))
         return {
             upper: null,
             card: {

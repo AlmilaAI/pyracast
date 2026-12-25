@@ -44,6 +44,7 @@ import {
 import { staleVersion } from "./outage/change";
 import {
     classifyReturnChange,
+    isAskedAbout,
     openLossPlacement,
     type ReturnOutcome,
     type Proposal,
@@ -383,9 +384,8 @@ export function Outages({
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
                 onLossSlot={
-                    isCheckedLoss(outage.effect) &&
-                    (active ||
-                        outage.open_loss_question ||
+                    isAskedAbout(outage) ||
+                    (isCheckedLoss(outage.effect) &&
                         lossActivity.editingId === outage.id)
                         ? registerLossSlot
                         : undefined

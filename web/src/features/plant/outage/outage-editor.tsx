@@ -342,6 +342,7 @@ export function OutageFields({
                         />
                     </div>
                     {!ends &&
+                        !candidate &&
                         (outage ? (
                             expectedReturn
                         ) : (
