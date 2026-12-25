@@ -225,7 +225,7 @@ def pytest_stage(
     return Stage("pytest", [*command, *pytest_arguments], requires=(CATALOGS.name,))
 
 
-def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
+def collect_slice(output: Path, root: Path, environment: dict[str, str], number: str) -> int:
     command = [
         sys.executable,
         "-m",
@@ -240,21 +240,42 @@ def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
         "--no-cov",
     ]
     return run_stages(
-        [CATALOGS, Stage("collect tests", command, requires=(CATALOGS.name,))],
+        [Stage(f"collect tests {number}", command)],
         root,
-        environment | {"PYRACAST_TEST_INVENTORY": str(output.resolve())},
+        environment
+        | {"PYRACAST_TEST_INVENTORY": str(output), "PYRACAST_TEST_INVENTORY_SLICE": number},
     )
+
+
+def collect_tests(directory: Path, root: Path, environment: dict[str, str]) -> int:
+    """Write the tests of the whole suite, one file for each processor's slice of the modules."""
+    if result := run_stages([CATALOGS], root, environment):
+        return result
+    count = os.process_cpu_count() or 1
+    with ThreadPoolExecutor(count) as pool:
+        codes = pool.map(
+            lambda index: collect_slice(
+                directory / f"{index}.json", root, environment, f"{index}/{count}"
+            ),
+            range(1, count + 1),
+        )
+        return next(filter(None, codes), 0)
 
 
 def independent_inventory(root: Path, environment: dict[str, str]) -> list[str] | None:
     with tempfile.TemporaryDirectory() as temporary:
-        inventory = Path(temporary) / "inventory.json"
-        if collect_tests(inventory, root, environment):
+        directory = Path(temporary).resolve()
+        if collect_tests(directory, root, environment):
             return None
-        expected: object = json.loads(inventory.read_text(encoding="utf-8"))
-    if not isinstance(expected, list) or not all(isinstance(node, str) for node in expected):
-        raise ValueError("Invalid independent test collection")
-    return expected
+        slices: list[object] = [
+            json.loads(path.read_text(encoding="utf-8")) for path in directory.glob("*.json")
+        ]
+    expected: list[str] = []
+    for nodes in slices:
+        if not isinstance(nodes, list) or not all(isinstance(node, str) for node in nodes):
+            raise ValueError("Invalid independent test collection")
+        expected.extend(nodes)
+    return sorted(expected)
 
 
 def combine_stage(files: list[Path]) -> Stage:
