@@ -26,7 +26,7 @@ from pyracast.method_forecasts.runtime import (
 )
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
+from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.plants.capacity import CapacityArray
 from pyracast.plants.models import (
     ArrayPlacement,
@@ -43,6 +43,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.customer_ranks import mail_to
+from tests.support.delivery_health import health_count
 from tests.support.domain import System
 from tests.support.method_email import issue as seed_issue
 from tests.support.method_issues import (
@@ -260,7 +261,7 @@ def test_shadow_claim_guards_and_exhaustion(
     deliver_method_issue(late_job.pk)
     late_job.refresh_from_db()
     assert (late_job.status, late_job.last_error) == (SlotStatus.STALE, "superseded")
-    assert delivery_health(POST_MIDNIGHT_CHECK).counts["delayed_shadow_updates"] == 1
+    assert health_count("delayed_shadow_updates", POST_MIDNIGHT_CHECK) == 1
     late_job.delete()
     now = SHADOW_SLOT
 
@@ -272,7 +273,7 @@ def test_shadow_claim_guards_and_exhaustion(
     early_job.refresh_from_db()
     assert (early_job.status, early_job.last_error) == (SlotStatus.STALE, "region_changed")
     Region.objects.filter(pk=system.region.pk).update(approved_at=orig_approved)
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 0
     early_job.delete()
 
     # 6. Configuration region_revision mismatch (both revision and approved_revision bumped).
@@ -395,7 +396,7 @@ def test_shadow_claim_guards_and_exhaustion(
     deliver_method_issue(exh_job.pk)
     exh_job.refresh_from_db()
     assert (exh_job.status, exh_job.last_error) == (SlotStatus.FAILED, "attempts_exhausted")
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 1
     assert (
         MethodIssue.objects.filter(
             plant=plant,
@@ -426,7 +427,7 @@ def test_shadow_claim_guards_and_exhaustion(
         SlotStatus.FAILED,
         MethodIssueStatus.FACTS_INCOMPLETE,
     )
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 0
 
 
 def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
@@ -448,7 +449,7 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
         deliver_method_issue(err_job.pk)
     err_job.refresh_from_db()
     assert (err_job.status, err_job.last_error) == (SlotStatus.RETRY, "access_missing")
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 1
     err_job.delete()
 
     err_exh_job = _make_shadow_job(plant, attempts=METHOD_RETRY.max_attempts - 1)
@@ -461,7 +462,7 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
         deliver_method_issue(err_exh_job.pk)
     err_exh_job.refresh_from_db()
     assert (err_exh_job.status, err_exh_job.last_error) == (SlotStatus.FAILED, "access_missing")
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 1
     err_exh_job.delete()
 
     # 2. Refusal (no configuration as of slot_at) -> FAILED / no_configuration with shadow rows.
@@ -483,7 +484,7 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
         == 3
     )
     PlantConfiguration.objects.filter(plant=plant).update(created_at=MORNING_REF - 5 * DAY)
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 0
     MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).delete()
     ref_job.delete()
 
@@ -518,9 +519,9 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
         ).count()
         == 3
     )
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 0
     enrol_capacity(plant, system.admin, SHADOW_SLOT, FACTS)
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 0
     MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).delete()
     layout_job.delete()
 
@@ -648,7 +649,7 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
         deliver_method_issue(val_job.pk)
     val_job.refresh_from_db()
     assert (val_job.status, val_job.last_error) == (SlotStatus.RETRY, "method_error")
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 1
     val_job.delete()
 
     budget_job = _make_shadow_job(plant)
@@ -656,7 +657,7 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
     deliver_method_issue(budget_job.pk, monotonic=lambda: next(ticks))
     budget_job.refresh_from_db()
     assert (budget_job.status, budget_job.last_error) == (SlotStatus.RETRY, "compute_budget")
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 1
     budget_job.delete()
 
     exh_fail_job = _make_shadow_job(plant, attempts=METHOD_RETRY.max_attempts - 1)
@@ -664,7 +665,7 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
     deliver_method_issue(exh_fail_job.pk)
     exh_fail_job.refresh_from_db()
     assert (exh_fail_job.status, exh_fail_job.last_error) == (SlotStatus.FAILED, "method_error")
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 1
     MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).delete()
     exh_fail_job.delete()
 
@@ -730,7 +731,7 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
         SlotStatus.RETRY,
         "weather_withdrawn",
     )
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 1
     wc_twice_job.delete()
 
     # (c) WeatherChangedError with facts=None -> STALE / waiting_for_weather.
@@ -747,5 +748,5 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
         SlotStatus.STALE,
         "waiting_for_weather",
     )
-    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
+    assert health_count("delayed_shadow_updates", PAST_GRACE) == 0
     assert aifs_v2 > 0

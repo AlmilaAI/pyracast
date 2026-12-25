@@ -19,6 +19,7 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.metering import market_calendar, requirements
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.models import (
     EicVerification,
@@ -52,6 +53,17 @@ PROVIDER_PLANT = EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar")
 
 
 NEXT_NIGHT = NOW + timedelta(hours=11)
+
+
+def shorten_meter_history(patch: pytest.MonkeyPatch, *, days: int = 12, months: int = 3) -> None:
+    """A connected plant asks for its last days and months instead of a quarter and a year."""
+
+    def horizon(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
+        if settlement:
+            return market_calendar.completed_months(today, months)
+        return tuple((day, day) for day in market_calendar.recent_days(today, days))
+
+    patch.setattr(requirements, "horizon", horizon)
 
 
 class FixtureClient:

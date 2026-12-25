@@ -11,8 +11,8 @@ from pyracast.openmeteo.series import Model
 from pyracast.plants.models import Plant
 from tests.support.weather_loads import (
     DAY,
+    ENTRY_START,
     HOUR,
-    JUNE,
     SECOND,
     WeatherKey,
     WeatherScenario,
@@ -33,7 +33,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 MINUTE = 60 * SECOND
 
 
-def _advance(weather: WeatherScenario, until: datetime, step: int = 30) -> None:
+def _advance(weather: WeatherScenario, until: datetime, step: int = 60) -> None:
     while weather.clock.now < until:
         weather.reconcile()
         for message in weather.publish_weather():
@@ -42,7 +42,7 @@ def _advance(weather: WeatherScenario, until: datetime, step: int = 30) -> None:
 
 
 def _plant_missing_one_run(weather: WeatherScenario) -> Plant:
-    return missing_keys(weather, {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))})
+    return missing_keys(weather, {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))})
 
 
 def test_a_service_down_for_a_day_is_asked_seldom_and_finishes_after_its_return(
@@ -98,7 +98,7 @@ def test_ten_points_that_stopped_together_start_again_a_minute_apart(
 def test_an_answer_without_data_ends_the_trial_of_a_stopped_point(
     weather: WeatherScenario,
 ) -> None:
-    keys = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + n * DAY)) for n in range(21)}
+    keys = {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + n * DAY)) for n in range(21)}
     load = weather_feed(missing_keys(weather, keys), "stopped", failures=6)
     weather.answer = missing_weather
     weather.clock.advance(4 * HOUR)
@@ -127,7 +127,7 @@ def test_a_stop_that_does_not_pass_by_itself_waits_for_a_person(
     weather: WeatherScenario, reason: str
 ) -> None:
     load = weather_feed(_plant_missing_one_run(weather), "stopped", failures=6, stop_reason=reason)
-    _advance(weather, weather.clock.now + DAY, step=60)
+    _advance(weather, weather.clock.now + DAY)
     load.refresh_from_db()
     assert (load.status, load.stop_reason) == ("stopped", reason)
     assert not weather.requests
@@ -141,7 +141,7 @@ def test_a_refused_key_keeps_a_passing_stop_stopped(
         "pyracast.method_forecasts.weather_resumption.account_refusal",
         lambda _service: "provider_authentication_failed",
     )
-    _advance(weather, weather.clock.now + DAY, step=60)
+    _advance(weather, weather.clock.now + DAY)
     load.refresh_from_db()
     assert load.status == "stopped"
     assert not weather.requests
@@ -170,8 +170,8 @@ def test_the_alarm_and_the_console_keep_a_point_that_is_being_tried_again(
 def test_a_span_the_working_service_keeps_failing_on_does_not_block_the_others(
     weather: WeatherScenario,
 ) -> None:
-    faulty = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
-    sibling = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+    faulty = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + DAY))
+    sibling = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
     load = new_load(weather, missing_keys(weather, {faulty, sibling}))
     weather.answer = lambda request: (
         httpx.Response(503) if request_key(request) == faulty else weather_answer(request)
@@ -180,7 +180,7 @@ def test_a_span_the_working_service_keeps_failing_on_does_not_block_the_others(
     weather.clock.advance(MINUTE)
     elsewhere = weather.plant("Elsewhere", latitude=36.5, approved=False)
     seed_held(elsewhere, {sibling}, fetched_at=weather.clock.now)
-    _advance(weather, weather.clock.now + 8 * HOUR)
+    _advance(weather, weather.clock.now + 8 * HOUR, step=30)
     assert sibling in [request_key(request) for _, request in weather.requests]
     load.refresh_from_db()
     assert load.status == "active"
