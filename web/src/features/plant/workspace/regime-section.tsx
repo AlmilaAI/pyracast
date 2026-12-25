@@ -710,9 +710,8 @@ function RegimeEditor({
     const alertRef = useRef<HTMLDivElement>(null);
 
     useSubmissionGuard(savingSub);
-    useLeaveGuard(
-        !saving && (dirty || alert?.error instanceof UnconfirmedError),
-    );
+    const unsaved = dirty || alert?.error instanceof UnconfirmedError;
+    useLeaveGuard(!saving && unsaved);
 
     useEffect(() => {
         if (alert) alertRef.current?.focus();
@@ -722,14 +721,14 @@ function RegimeEditor({
         const node = editorRef.current;
         if (!node) return;
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Escape" && !saving) {
+            if (event.key === "Escape" && !saving && !unsaved) {
                 event.preventDefault();
                 onCancel();
             }
         };
         node.addEventListener("keydown", onKeyDown);
         return () => node.removeEventListener("keydown", onKeyDown);
-    }, [saving, onCancel]);
+    }, [saving, unsaved, onCancel]);
 
     function updateFirstDay(first_day: string) {
         setDirty(true);
