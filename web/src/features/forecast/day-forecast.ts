@@ -28,6 +28,13 @@ export function dayTotal(forecast: Forecast): DayTotal {
     return energy == null ? { kind: "incomplete" } : { kind: "total", energy };
 }
 
+/** Whether a provisional forecast stays one until its plant's administrator uploads a longer file. */
+export const needsLongerFile = (forecast: Forecast) =>
+    forecast.provisional_record_days != null &&
+    forecast.production_by_upload &&
+    !forecast.old_production_day &&
+    !forecast.has_confirmed_file;
+
 /** When the forecast of a day to come was made, and whether it is being updated. */
 export const comingVersion = (forecast: Forecast, retrying: boolean) =>
     displayedForecastVersion(forecast, {

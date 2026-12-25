@@ -29,6 +29,7 @@ import {
     type Outcome,
     type Panel,
 } from "./reminder-draft";
+import { FirstEmail } from "./first-email";
 import { ReminderOutcome } from "./reminder-line";
 import styles from "./reminders.module.css";
 type Delivery = Answer["deliveries"][number];
@@ -364,13 +365,17 @@ function ReminderPanel({
         : null;
     return (
         <>
-            {answer.deliveries[0] && (
-                <p className="fine" role="status">
-                    <ReminderOutcome
-                        outcome={answer.deliveries[0]}
-                        timezone={region.timezone}
-                    />
-                </p>
+            {answer.first_email ? (
+                <FirstEmail wait={answer.first_email} />
+            ) : (
+                answer.deliveries[0] && (
+                    <p className="fine" role="status">
+                        <ReminderOutcome
+                            outcome={answer.deliveries[0]}
+                            timezone={region.timezone}
+                        />
+                    </p>
+                )
             )}
             {addresses ? (
                 <ReminderEditor

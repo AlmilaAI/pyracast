@@ -379,7 +379,14 @@ for (const language of ["en", "tr"] as const)
             await expect(link).toHaveCount(0);
 
             const showViewer = await workspace(page, language, false, "viewer");
-            await showViewer([short], counted);
+            await showViewer(
+                [short],
+                `${counted} ${
+                    tr
+                        ? "Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor."
+                        : "The workspace administrator needs to upload a production file of at least the last three weeks."
+                }`,
+            );
             await expect(link).toHaveCount(0);
         });
         test(`a plant on files reads nothing about the market meter in ${language} at ${width}`, async ({

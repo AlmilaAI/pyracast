@@ -7,6 +7,11 @@ from django.db.models import F, Q, Subquery
 
 from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
+from pyracast.notifications.first_email import (
+    FirstEmailWait,
+    first_email_wait,
+    without_an_email_yet,
+)
 from pyracast.notifications.models import (
     ForecastUpdates,
     NotificationDelivery,
@@ -38,7 +43,7 @@ from pyracast.notifications.recipients import (
     workspace,
 )
 from pyracast.notifications.regular_plan import next_slot
-from pyracast.plants.models import PlantRegime, PlantRegimeRow
+from pyracast.plants.models import Plant, PlantRegime, PlantRegimeRow
 from pyracast.plants.plan_source import MARKET_ZONE, files_plan
 from pyracast.regions.delivery import delivery_is_on, forecasts_off_since
 from pyracast.regions.models import Region
@@ -127,6 +132,7 @@ class ReminderOverview:
     member_set: str | None
     deliveries: list[ReminderDelivery]
     forecasts_off_since: date | None
+    first_email: FirstEmailWait | None
     disclosure: str | None = None
 
 
@@ -295,6 +301,17 @@ def region_files_plan(region: Region, now: datetime) -> bool:
     return files_plan(region.timezone, row)
 
 
+def _first_email(assessment: Assessment, now: datetime) -> FirstEmailWait | None:
+    schedule = assessment.schedule
+    if (
+        assessment.state != ReminderState.SENDING
+        or not without_an_email_yet().filter(pk=schedule.pk).exists()
+    ):
+        return None
+    plant = Plant.objects.select_related("region").filter(region_id=schedule.region_id).first()
+    return first_email_wait(plant, now) if plant else None
+
+
 def reminder_overview(
     schedule: ReminderSchedule, now: datetime, *, administrator: bool
 ) -> ReminderOverview:
@@ -347,6 +364,7 @@ def reminder_overview(
             _delivery(delivery, now, administrator=administrator) for delivery in deliveries
         ],
         forecasts_off_since=forecasts_off_since(schedule.region, now),
+        first_email=_first_email(assessment, now),
         disclosure=disclosure,
     )
 

@@ -6960,6 +6960,10 @@ msgstr "Bekleme başlangıcı:"
 msgid "Waiting to retry."
 msgstr "Yeniden deneme bekleniyor."
 
+#, python-format
+msgid "Waits for the company: %(step)s. Step emails: %(days)s."
+msgstr "Firmadan bekleniyor: %(step)s. Adım e-postaları: %(days)s."
+
 msgid "Wants no emails"
 msgstr "Yazmamızı istemiyor"
 

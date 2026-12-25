@@ -7,7 +7,9 @@ from uuid import uuid4
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership
@@ -53,6 +55,7 @@ from tests.support.station_losses import plant_day_fixture as plant_day_fixture
 pytestmark = pytest.mark.django_db(transaction=True)
 
 TOMORROW = TODAY + DAY
+DAY_AFTER = TOMORROW + DAY
 
 
 def job(read: SeriesReads, first: date, last: date, *stations: int, **values: Any) -> PlantIncident:
@@ -263,6 +266,112 @@ def test_a_job_that_may_have_run_over_is_asked_about_once_and_reopened(
     assert stations_out(plant_day, TODAY + 3 * DAY) == {3, 4, 9}
     assert answer_not_yet(plant_day, PlantIncident(pk=row.pk, revision=1)).status_code == 409
     assert OpenLossAnswer.objects.count() == 1
+
+
+def counted_back(read: SeriesReads, at: datetime) -> list[int | None]:
+    """The stations that each line of the mail counts as in service again."""
+    prompts = open_loss_prompts_known_at(read.plant.pk, at, ZONE)
+    return [prompt.stations_out_count for prompt in prompts if prompt.question == "ran_over"]
+
+
+def asked_on_the_page(read: SeriesReads, monkeypatch: pytest.MonkeyPatch, at: datetime) -> set[int]:
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    listed = read.read("outages")["results"]
+    return {row["id"] for row in listed if row["open_loss_question"] == "ran_over"}
+
+
+@pytest.mark.parametrize(
+    ("other", "counted", "asked_jobs"),
+    [
+        pytest.param((TOMORROW, DAY_AFTER, 3, 4), [1], [0], id="holds-two"),
+        pytest.param((TOMORROW, DAY_AFTER, 3, 4, 9), [], [], id="holds-all"),
+        pytest.param((DAY_AFTER, DAY_AFTER, 3, 4, 9), [], [], id="begins-again"),
+        pytest.param((DAY_AFTER + DAY, DAY_AFTER + DAY, 3), [3], [0], id="begins-later"),
+        pytest.param((TOMORROW, TOMORROW, 9, 11), [3, 1], [0, 1], id="both-ended"),
+        pytest.param((TOMORROW, TOMORROW, 4, 9), [3], [0, 1], id="both-ended-same-stations"),
+    ],
+)
+def test_a_job_that_ended_counts_back_only_the_stations_no_other_record_holds(
+    plant_day: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    other: tuple[date, date, int],
+    counted: list[int],
+    asked_jobs: list[int],
+) -> None:
+    morning = ELEVEN + 2 * DAY
+    jobs = [job(plant_day, TOMORROW, TOMORROW, 3, 4, 9), job(plant_day, *other)]
+
+    assert counted_back(plant_day, morning) == counted
+    assert asked_on_the_page(plant_day, monkeypatch, morning) == {
+        jobs[index].pk for index in asked_jobs
+    }
+    in_forecast = stations_out(plant_day, TOMORROW) - stations_out(plant_day, DAY_AFTER)
+    assert sum(counted) == len(in_forecast)
+    assert answer_not_yet(plant_day, jobs[0]).status_code == (200 if counted else 400)
+
+
+def test_a_reported_return_does_not_hide_the_job_that_may_have_run_over(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reported = out(plant_day, TODAY - DAY, 4)
+    job(plant_day, TOMORROW, TOMORROW, 3, 4)
+    monkeypatch.setattr(timezone, "now", lambda: ELEVEN + DAY)
+    assert resolve(plant_day, reported, DAY_AFTER).status_code == 200
+
+    assert counted_back(plant_day, ELEVEN + 2 * DAY) == [2]
+
+
+def test_less_panel_capacity_holds_no_station(plant_day: SeriesReads) -> None:
+    out(plant_day, TODAY, effect="reduced_capacity", available_dc_mw=90.0)
+    job(plant_day, TOMORROW, TOMORROW, 3, 4)
+    assert counted_back(plant_day, ELEVEN + 2 * DAY) == [2]
+    assert stations_out(plant_day, DAY_AFTER) == set()
+
+
+@pytest.mark.parametrize(
+    ("stops", "counted"),
+    [
+        pytest.param([(-6, 24)], [], id="through-the-day"),
+        pytest.param([(0, 6), (6, 24)], [], id="two-in-a-row"),
+        pytest.param([(-6, 5)], [2], id="over-before-dawn"),
+        pytest.param([(8, 24)], [2], id="from-the-morning"),
+    ],
+)
+def test_no_station_is_back_while_the_plant_stands_since_the_night(
+    plant_day: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    stops: list[tuple[int, int]],
+    counted: list[int],
+) -> None:
+    ended = job(plant_day, TOMORROW, TOMORROW, 3, 4)
+    for first, last in stops:
+        out(
+            plant_day,
+            TOMORROW,
+            effect="plant_stopped",
+            starts_at=midnight(DAY_AFTER) + first * HOUR,
+            ends_at=midnight(DAY_AFTER) + last * HOUR,
+        )
+    morning = ELEVEN + 2 * DAY
+    assert counted_back(plant_day, morning) == counted
+    assert asked_on_the_page(plant_day, monkeypatch, morning) == ({ended.pk} if counted else set())
+
+
+def test_more_ended_jobs_take_no_more_queries(plant_day: SeriesReads) -> None:
+    morning = ELEVEN + 2 * DAY
+
+    def queries() -> int:
+        with CaptureQueriesContext(connection) as captured:
+            assert counted_back(plant_day, morning)
+        return len(captured)
+
+    job(plant_day, TOMORROW, TOMORROW, 1)
+    one = queries()
+    for station in range(2, 6):
+        job(plant_day, TOMORROW, TOMORROW, station)
+        job(plant_day, TOMORROW, DAY_AFTER, station + 10)
+
+    assert queries() == one
 
 
 def test_a_reopened_job_is_next_asked_about_a_week_later(
