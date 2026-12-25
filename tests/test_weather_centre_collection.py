@@ -533,7 +533,7 @@ def test_german_run_is_kept_at_the_points_of_the_plants(
     at(NIGHT.replace(hour=3, minute=10))
 
     for _ in range(2):
-        collection.deliver_centre_run(icon_run(DAY).job)
+        deliver(icon_run(DAY))
 
     assert asked.asked == [(Road.DWD, MOST_ICON_SECONDS, False)]
     assert asked.points == [(38.81, 29.94)]
@@ -547,11 +547,11 @@ def test_german_run_is_given_up_after_its_last_look_without_reading_it(
 ) -> None:
     asked = roads(dwd=failure)
     at(NIGHT.replace(hour=4))
-    collection.deliver_centre_run(icon_run(DAY).job)
+    deliver(icon_run(DAY))
     assert not CentreRun.objects.exists()
 
     at(NIGHT.replace(hour=7))
-    collection.deliver_centre_run(icon_run(DAY).job)
+    deliver(icon_run(DAY))
 
     assert len(asked.asked) == 1
     assert CentreRun.objects.get().gap == "missing"

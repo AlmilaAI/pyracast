@@ -16,15 +16,12 @@ from pyracast.forecast_method.contract import (
     FloatArray,
     HourlyWeather,
     Member,
-    MemberRun,
     MethodInput,
     MethodOutput,
     PanelArray,
     Site,
-    WeatherHour,
 )
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v4
-from pyracast.forecast_method.weather_selection import daylight_starts
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.correction_file import SharedCorrection
 from pyracast.shared_correction.hourly_inputs import weather_inputs
@@ -49,6 +46,7 @@ from tests.support.shared_correction import (
     local_day,
     midnight,
     with_facts,
+    with_german_run_by_day,
     with_stations_out,
     without_meter_days,
     without_runs,
@@ -143,21 +141,7 @@ def test_german_run_without_the_hours_of_night_gives_the_same_forecast(
 ) -> None:
     inputs = BASE_CASES["counted_300"]().inputs
 
-    def by_day(run: MemberRun) -> MemberRun:
-        if run.member != Member.ICON_GLOBAL:
-            return run
-        lit = daylight_starts(inputs.plant.site, tuple(hour.start for hour in run.hours))
-        return replace(
-            run,
-            hours=tuple(
-                hour if hour.start in lit else WeatherHour(hour.start, None, None, None, None, None)
-                for hour in run.hours
-            ),
-        )
-
-    without = replace(
-        inputs, runs=tuple(map(by_day, inputs.runs)), history=tuple(map(by_day, inputs.history))
-    )
+    without = with_german_run_by_day(inputs)
 
     assert without != inputs
     assert version(without) == version(inputs)
