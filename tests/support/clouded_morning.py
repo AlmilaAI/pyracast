@@ -1,4 +1,4 @@
-"""A plant under invented clouds, whose sky stays inside what `open-blend-v6` learnt."""
+"""A plant under invented clouds, whose sky stays inside what the versions learnt."""
 
 from datetime import timedelta
 from types import MappingProxyType
