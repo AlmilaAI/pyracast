@@ -88,7 +88,7 @@ def _net_only_inputs(record: BaseRecord, centre: CentreWeather, day: int) -> dic
     count, cap_mw = int(target.sum()), world.cap_mw[target]
     out: dict[str, FloatArray] = {}
     for name, member in WEATHER_MODELS.items():
-        run, level = record.weather.get(member), record.base.level(member)
+        run, level = record.weather.get(member), record.base.level(member, day)
         absent = np.full(count, np.nan)
         out[f"{name}_dni"] = absent if run is None else run.dni[target]
         out[f"{name}_dhi"] = absent if run is None else run.dhi[target]
@@ -149,8 +149,8 @@ def centre_forecast(
     the mean of what decision trees and a net, learnt from other solar plants, make of it."""
     fit, world = CENTRE_FITS[version], record.world
     index = world.days.index(day)
-    centres = CentreBase(record, centre, centre_net(version).direct_share)
-    if not centres.held_on(index):
+    centres = CentreBase(record, centre, centre_net(version).direct_share, index)
+    if not centres.rests_on_a_run:
         raise WithheldError("no_run_of_a_weather_centre")
     base = base_forecast(record, day, centres.base)
     if base.status != "issued":

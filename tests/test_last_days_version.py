@@ -6,7 +6,7 @@ from functools import cache
 import numpy as np
 import pytest
 
-from pyracast.forecast_method.contract import DayForecast, FloatArray, MethodInput
+from pyracast.forecast_method.contract import DayForecast, FloatArray, Member, MethodInput
 from pyracast.forecast_method.sun import daylight_hours
 from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.centre_base import CentreBase
@@ -18,7 +18,7 @@ from pyracast.shared_correction.centre_version import (
     centre_forecast,
     centre_net,
 )
-from pyracast.shared_correction.last_days import LastDays
+from pyracast.shared_correction.last_days import DAYS, LastDays
 from pyracast.shared_correction.version import NewBaseDiagnostics, base_forecast, plant_inputs
 from tests.support.centre_weather import centre_weather, cloud_of, weathernext_light
 from tests.support.last_days import CENTRE_CASES, TOMORROW, CentreCase
@@ -28,8 +28,11 @@ from tests.support.shared_correction import (
     LABORATORY,
     SITE,
     invented_plant,
+    local_day,
+    midnight,
     with_meter,
     without_meter_days,
+    without_runs,
 )
 
 REFERENCE = LABORATORY.with_name("last_days.npz")
@@ -55,7 +58,7 @@ def model(day: DayForecast) -> str | None:
 
 def told_of_the_last_days(case: CentreCase, record: BaseRecord) -> dict[str, FloatArray]:
     index = record.world.days.index(case.day)
-    base = CentreBase(record, case.centre, centre_net(OPEN_BLEND_V7).direct_share).base
+    base = CentreBase(record, case.centre, centre_net(OPEN_BLEND_V7).direct_share, index).base
     past_mw = base.past_mw(index, index)
     base_mw = powers(base_forecast(record, case.day, base))
     own = plant_inputs(record, record.weather_inputs, index, base_mw, past_mw)
@@ -225,6 +228,54 @@ def test_readings_and_runs_that_come_later_change_nothing(
         powers(centre_forecast(OPEN_BLEND_V7, BaseRecord(known), case.centre, TOMORROW)),
     )
     assert record.target_days == (TOMORROW,)
+
+
+@pytest.mark.parametrize("version", [OPEN_BLEND_V6, OPEN_BLEND_V7])
+def test_a_level_that_only_the_next_day_has_changes_nothing(version: str) -> None:
+    """The seventh counted day of ECMWF's single run is the day before tomorrow's forecast."""
+    case, _ = case_of("tracker")
+    inputs = invented_plant((TOMORROW, TOMORROW + DAY), 9)
+    lost = [TOMORROW - back * DAY for back in (8, 9, 10)]
+    inputs = without_runs(inputs, lambda run: run.member == Member.IFS025 and run.day in lost)
+    yesterday = [
+        replace(hour, start=hour.start + DAY)
+        for hour in inputs.meter
+        if local_day(inputs, hour.start) == TOMORROW - 2 * DAY
+    ]
+    both = replace(
+        inputs,
+        slot_at=midnight(inputs, TOMORROW),
+        meter=(*inputs.meter, *yesterday),
+    )
+    alone = replace(
+        without_runs(both, lambda run: run.day == TOMORROW + DAY), target_days=(TOMORROW,)
+    )
+
+    beside = BaseRecord(both)
+    day = centre_forecast(version, beside, case.centre, TOMORROW)
+
+    tomorrow = beside.world.days.index(TOMORROW)
+    assert beside.base.level(Member.IFS025, tomorrow) is None
+    assert beside.base.level(Member.IFS025, tomorrow + 1) is not None
+    expected = centre_forecast(version, BaseRecord(alone), case.centre, TOMORROW)
+    assert day.members_used == expected.members_used
+    np.testing.assert_allclose(powers(day), powers(expected), rtol=0, atol=1e-12)
+
+
+def test_a_night_of_the_record_is_known_also_before_the_first_level() -> None:
+    _, record = case_of("short_record")
+    index = record.world.days.index(TOMORROW)
+
+    last_days = LastDays.before(record, index, np.full(len(record.world.starts), np.nan))
+
+    recorded = [index - 2 - back for back in range(DAYS) if index - 2 - back >= 0]
+    assert len(record.base.levelled(recorded[-1])) < 2
+    for back, day in enumerate(recorded):
+        night = ~record.world.daylight[record.world.day_index == day]
+        hours = record.utc_hours(day)[night]
+        for grid in (last_days.read, last_days.expected, last_days.clear):
+            np.testing.assert_array_equal(grid[back, hours], 0)
+    assert np.isnan(last_days.clear[len(recorded) - 1]).any()
 
 
 def test_the_version_before_keeps_its_figures_beside_the_new_one() -> None:

@@ -245,10 +245,13 @@ def test_the_american_model_stays_on_days_without_the_other_run(
 ) -> None:
     gap = TOMORROW - 9 * DAY
     held = {day: run for day, run in centre.met_office.items() if day != gap}
-    base = CentreBase(
-        record, replace(centre, met_office=held), centre_net(OPEN_BLEND_V6).direct_share
-    ).base
     days = record.world.days
+    base = CentreBase(
+        record,
+        replace(centre, met_office=held),
+        centre_net(OPEN_BLEND_V6).direct_share,
+        days.index(TOMORROW),
+    ).base
 
     assert Member.GFS in base.levelled(days.index(gap))
     assert Member.GFS not in base.levelled(days.index(gap + DAY))
@@ -315,7 +318,12 @@ def test_days_that_only_one_source_holds_keep_their_own_sky(
     uneven = replace(centre, ensemble={d: run for d, run in centre.ensemble.items() if d != gap})
     days = np.array(sorted(uneven.ensemble), "datetime64[s]")
 
-    shared = CentreBase(record, uneven, centre_net(OPEN_BLEND_V6).direct_share)._sky_on(days)
+    shared = CentreBase(
+        record,
+        uneven,
+        centre_net(OPEN_BLEND_V6).direct_share,
+        record.world.days.index(TOMORROW),
+    )._sky_on(days)
 
     for name, values in vars(HourSky.over(SITE, days)).items():
         np.testing.assert_array_equal(getattr(shared, name), values, err_msg=name)

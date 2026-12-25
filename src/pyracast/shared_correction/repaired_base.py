@@ -239,10 +239,11 @@ class RepairedBase:
         clear: FloatArray = self._record(self.levelled(day)).clear_mw[self._world.day_index == day]
         return clear
 
-    def level(self, member: Member) -> FloatArray | None:
-        """By day; None where the model never has one."""
+    def level(self, member: Member, day: int) -> FloatArray | None:
+        """By day of the record; None where the model has none by `day`: one that comes later rests
+        on readings that `day` may not know."""
         level = self._levels.get(member)
-        return None if level is None or np.isnan(level).all() else level
+        return None if level is None or np.isnan(level[day]) else level
 
     def past_mw(self, first_target: int, last_target: int) -> FloatArray:
         """MW per hour of the record as the base gave them for the days the misses before the

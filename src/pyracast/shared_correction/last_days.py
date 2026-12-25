@@ -50,8 +50,9 @@ class LastDays:
             expected_there = past_mw[here] / cap_mw
             read[back, hours] = np.where(light, read_there, 0)
             expected[back, hours] = np.where(light, expected_there, 0)
-            if len(record.base.levelled(held)) >= MIN_MEMBERS:
-                clear[back, hours] = np.where(light, record.base.clear_mw(held) / cap_mw, 0)
+            known = len(record.base.levelled(held)) >= MIN_MEMBERS
+            clear_there = record.base.clear_mw(held) / cap_mw if known else np.nan
+            clear[back, hours] = np.where(light, clear_there, 0)
             missed[back] = (light & np.isfinite(read_there - expected_there)).any()
         return cls(read, expected, clear, missed)
 
