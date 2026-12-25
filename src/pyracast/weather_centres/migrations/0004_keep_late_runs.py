@@ -5,12 +5,14 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 from django.db.migrations.state import StateApps
 
+from pyracast.db import stored_rows
+
 GAPS = [("missing", "Missing"), ("unreadable", "Unreadable")]
 
 
 def forget_late_gaps(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     """They hold no values. A run without a row is read again."""
-    apps.get_model("weather_centres", "CentreRun").objects.filter(gap="late").delete()
+    stored_rows(apps, schema_editor, "weather_centres.CentreRun").filter(gap="late").delete()
 
 
 class Migration(migrations.Migration):
