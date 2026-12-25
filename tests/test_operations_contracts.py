@@ -356,7 +356,7 @@ def test_release_drains_every_application_service_within_its_stop_grace_period()
     )
     for timeout, group in drain + light:
         for name in group:
-            assert timeout >= seconds(services[name]["stop_grace_period"]), name
+            assert timeout == seconds(services[name]["stop_grace_period"]), name
 
 
 def test_host_service_stops_within_every_compose_stop_grace_period() -> None:
@@ -1181,7 +1181,16 @@ def test_release_drains_producers_and_workers_while_the_site_still_serves() -> N
     assert [group for _, group in stop_groups("release_in_full")] == [
         ("dispatcher",),
         ("worker", "background", "notifications"),
-        ("api", "web"),
+        ("web",),
+        ("api",),
+    ]
+
+
+def test_a_light_release_keeps_forecasts_and_mail_running_while_long_jobs_drain() -> None:
+    assert [group for _, group in stop_groups("release_lightly")] == [
+        ("background",),
+        ("worker",),
+        ("dispatcher", "notifications"),
     ]
 
 
@@ -1479,11 +1488,12 @@ def test_the_new_gateway_answers_with_the_notice_before_api_and_web_stop() -> No
     failure = function_body(installer(), "stop_application")
     edge = '"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway'
     drain = script.index('  "${compose[@]}" stop -t 660 worker background notifications\n')
-    stop = script.index('  "${compose[@]}" stop -t 100 api web\n')
-    cleanup = failure.index('"${compose[@]}" stop -t 100 api web || stopped=0')
+    stop = script.index('  "${compose[@]}" stop -t 30 web\n')
+    cleanup = failure.index('"${compose[@]}" stop -t 30 web || stopped=0')
 
     assert drain < script.index(f"  {edge}\n") < stop
     assert failure.index(f"{edge} || noticed=0") < cleanup
+    assert '"${old[@]}" stop -t 30' not in installer()
     assert '"${old[@]}" stop -t 100' not in installer()
 
 
@@ -1529,7 +1539,7 @@ def test_the_normal_path_switches_the_runtime_role_once_the_serving_api_and_web_
     body = full_release()
     switch = body.index("\nswitch_runtime\nswitched=1\nprobe_database api\n")
 
-    assert body.index('  "${compose[@]}" stop -t 100 api web\n') < switch
+    assert body.index('  "${compose[@]}" stop -t 100 api\n') < switch
     assert switch < body.index("\ndump_database\n")
     assert function_body(installer(), "switch_runtime").endswith(
         'switch-runtime "$release" "$secrets"'
@@ -2050,7 +2060,8 @@ def test_with_origin_pulls_required_the_site_answers_through_the_edge_before_it_
         "    edge_answers\n"
         "    gated=1\n"
         "  fi\n"
-        '  "${compose[@]}" stop -t 100 api web\n'
+        '  "${compose[@]}" stop -t 30 web\n'
+        '  "${compose[@]}" stop -t 100 api\n'
     )
     final = "\nready\nif (( gated == 0 )); then edge_answers; fi\n"
 

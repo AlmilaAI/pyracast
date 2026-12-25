@@ -786,7 +786,8 @@ PY
 # A release that fails after maintenance began leaves the application stopped; restore recovers it.
 "${compose[@]}" stop -t 660 dispatcher
 "${compose[@]}" stop -t 660 worker background notifications
-"${compose[@]}" stop -t 100 api web
+"${compose[@]}" stop -t 30 web
+"${compose[@]}" stop -t 100 api
 "${reset_tool[@]}" restore --confirm "$object"
 [[ ! -e "$temporary/release-blocked" ]]
 ready

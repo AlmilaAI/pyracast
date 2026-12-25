@@ -173,7 +173,8 @@ def stop_order(host: Host) -> list[list[str]]:
     return [
         [*compose, "stop", "-t", "660", "dispatcher"],
         [*compose, "stop", "-t", "660", "worker", "background", "notifications"],
-        [*compose, "stop", "-t", "100", "api", "web"],
+        [*compose, "stop", "-t", "30", "web"],
+        [*compose, "stop", "-t", "100", "api"],
         reset_database.status_command(host),
     ]
 
@@ -642,7 +643,7 @@ def test_a_cleanup_whose_stop_failed_is_stopped_again_until_nothing_runs(
     recovery.write_record(marker=recovery.marker_hash(), attempts=2, phase="stopped")
 
     def unready(_host: Host, attempts: int) -> bool:
-        commands.fail = "stop -t 100 api web"
+        commands.fail = "stop -t 100 api"
         return False
 
     monkeypatch.setattr(reset_database, "site_ready", unready)
@@ -652,14 +653,14 @@ def test_a_cleanup_whose_stop_failed_is_stopped_again_until_nothing_runs(
     assert recovery.blocked() == []
     assert recovery.record()["attempts"] == 3
     assert recovery.record()["phase"] == "starting"
-    assert {"api", "web"} <= commands.running
+    assert "api" in commands.running
 
     for _ in range(2):
         recovery.clear()
 
         assert recovery.run() == 0
 
-        assert shown(commands.calls) == [*assessment(host), *stop_order(host)[:3]]
+        assert shown(commands.calls) == [*assessment(host), *stop_order(host)[:4]]
         assert recovery.record()["phase"] == "starting"
         assert recovery.blocked() == [{"hours": 2.0, "recovery": "attempts_spent"}]
     commands.fail = None
