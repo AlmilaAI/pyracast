@@ -222,6 +222,14 @@ msgstr "Santralin tahminleri ve tahmin e-postaları durduruldu."
 
 #, python-format
 msgid ""
+"Forecasts return after %(required)s daylight hours of production (%(hours)s "
+"so far)."
+msgstr ""
+"Tahminler, gündüz saatlerinde %(required)s saatlik üretimden sonra yeniden "
+"başlar (şu ana kadar %(hours)s saat)."
+
+#, python-format
+msgid ""
 "Forecasts return after %(required)s days of production (%(days)s so far)."
 msgstr ""
 "Tahminler %(required)s günlük üretimden sonra yeniden başlar (şu ana kadar "
