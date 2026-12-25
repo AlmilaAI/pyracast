@@ -1,0 +1,199 @@
+"""WeatherNext from the open copy of Google's files: the values of the paid service, or none."""
+
+from collections.abc import Callable
+from compression import zstd
+from datetime import date
+
+import numpy as np
+import pytest
+
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.weather_centres.reading import roads, weathernext_files
+from pyracast.weather_centres.reading.content import Content
+from pyracast.weather_centres.runs import Road, bid_run
+from tests.support.public_store import StoredObject
+from tests.support.weathernext import LIGHT
+from tests.support.weathernext_files import (
+    NOTE,
+    WRITTEN_AT,
+    Cell,
+    WeatherNextFiles,
+    globe,
+    serve,
+)
+
+RUN = bid_run(date(2026, 12, 26))
+# Halfway between two cells, with the cell whose light the paid service gave on 25 December 2026.
+TIES: dict[tuple[float, float], Cell] = {
+    (38.27, 37.05): (1283, 371),
+    (40.65, 28.95): (1306, 290),
+    (37.55, 32.15): (1276, 322),
+}
+PLAIN = {(39.4, 33.8): (1294, 338)}
+CELL = PLAIN[39.4, 33.8]
+FAILED, UNREADABLE = "provider_request_failed", "invalid_provider_schema"
+
+
+@pytest.fixture
+def files(monkeypatch: pytest.MonkeyPatch) -> WeatherNextFiles:
+    # Several parts of an object, as of the real ones.
+    monkeypatch.setattr(weathernext_files, "PART_BYTES", 300)
+    return serve(monkeypatch, WeatherNextFiles(RUN, {CELL: LIGHT}))
+
+
+def _read(*points: tuple[float, float]) -> Content:
+    content, _bytes = roads.read_run(RUN, Road.GOOGLE, points or tuple(PLAIN), seconds=60)
+    return content
+
+
+def _failure() -> str:
+    with pytest.raises(OpenMeteoError) as caught:
+        _read()
+    return caught.value.code
+
+
+def test_every_point_has_the_cell_and_whole_watts_of_the_paid_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cells = {**TIES, **PLAIN}
+    light = {
+        cell: tuple(value + 10 * number + 0.5 if value > 2 else 0.4 for value in LIGHT)
+        for number, cell in enumerate(cells.values())
+    }
+    files = serve(monkeypatch, WeatherNextFiles(RUN, light))
+
+    content = _read(*cells)
+
+    # A half is rounded up.
+    assert content.values.tolist() == [
+        [value + 10 * number + 1 if value > 2 else 0 for value in LIGHT]
+        for number in range(len(cells))
+    ]
+    assert content.per_unit == 1
+    assert content.published_at == WRITTEN_AT
+    assert content.layout == {
+        "points": [list(point) for point in cells],
+        "hours_end_utc": list(range(1, 25)),
+    }
+    # The run's hours 25 to 48 are the next day's.
+    assert "20261225_00hr_01_preds" in files.hour(1)
+    assert files.hour(1).endswith("/c/24/0/0")
+    assert files.hour(24).endswith("/c/47/0/0")
+
+
+def test_an_hour_is_read_in_parts_of_one_version_no_further_than_the_point(
+    files: WeatherNextFiles,
+) -> None:
+    noon = files.hour(9)
+    joules = np.zeros((1801, 3600), "<f4")
+    joules[CELL] = LIGHT[8] * 3600
+    joules[1500:] = np.random.default_rng(1).random((301, 3600))
+    files.replace(noon, zstd.compress(joules.tobytes()))
+
+    assert _read().values[0].tolist() == list(LIGHT)
+
+    first, *parts = [request for request in files.requests if request.url.path == f"/{noon}"]
+    assert "If-Match" not in first.headers
+    assert {request.headers["If-Match"] for request in parts} == {'"written anew"'}
+    assert 1 < len(parts) < files.objects[noon].size / 100_000
+
+
+@pytest.mark.parametrize("end", [1, 12, 24])
+def test_a_run_that_lacks_an_hour_is_not_there_yet_and_no_hour_is_read(
+    files: WeatherNextFiles, end: int
+) -> None:
+    del files.objects[files.hour(end)]
+
+    assert _failure() == NOT_READY
+    hours = {f"/{files.hour(number)}" for number in range(1, 25)}
+    asked = [request for request in files.requests if request.url.path in hours]
+    assert len(asked) == end
+    assert not any("If-Match" in request.headers for request in asked)
+
+
+def test_a_run_that_has_not_begun_is_not_there_yet(files: WeatherNextFiles) -> None:
+    files.objects.clear()
+
+    assert _failure() == NOT_READY
+    assert len(files.requests) == 1
+
+
+def test_an_hour_replaced_between_two_reads_is_refused(files: WeatherNextFiles) -> None:
+    noon, asked = files.hour(9), []
+
+    def replaced(path: str) -> None:
+        if path == noon:
+            asked.append(path)
+            if len(asked) == 3:
+                files.replace(noon, globe({CELL: 500.0}))
+
+    files.before_answer = replaced
+
+    assert _failure() == FAILED
+    assert len(asked) == 3
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"shape": [360, 3601, 7200]},
+        {"data_type": "float64"},
+        {"codecs": NOTE["codecs"][:1]},
+        {"dimension_names": ["lead_time", "lon_0p1", "lat_0p1"]},
+        {"attributes": NOTE["attributes"] | {"units": "W m**-2"}},
+        {"attributes": NOTE["attributes"] | {"grid_degrees": 0.05}},
+        {"attributes": None},
+    ],
+)
+def test_a_changed_note_is_refused_before_any_hour_is_asked(
+    files: WeatherNextFiles, change: dict[str, object]
+) -> None:
+    files.write_note(NOTE | change)
+
+    assert _failure() == UNREADABLE
+    assert len(files.requests) == 1
+
+
+def test_hours_counted_from_another_start_are_refused(files: WeatherNextFiles) -> None:
+    files.replace(files.leads, zstd.compress(np.arange(360, dtype="<i8").tobytes()))
+
+    assert _failure() == UNREADABLE
+
+
+def _start_of(held: StoredObject, count: int) -> bytes:
+    return held.read(0, count)
+
+
+BODIES: dict[str, Callable[[StoredObject], bytes]] = {
+    "another shape": lambda _: zstd.compress(bytes(4 * 1801 * 1800)),
+    "cut short": lambda held: _start_of(held, held.size // 2),
+    "damaged": lambda held: _start_of(held, 64) + b"\xff" * (held.size - 64),
+    "no archive": lambda _: b"<html>" * 100,
+    "no number": lambda _: globe({CELL: float("nan")}),
+    "more than the sun gives": lambda _: globe({CELL: 1501.0}),
+    "below nothing": lambda _: globe({CELL: -2.0}),
+    "dark at noon": lambda _: globe({}),
+}
+
+
+@pytest.mark.parametrize("body", BODIES)
+def test_one_hour_that_cannot_be_light_refuses_the_run(files: WeatherNextFiles, body: str) -> None:
+    noon = files.hour(9)
+    files.replace(noon, BODIES[body](files.objects[noon]))
+
+    assert _failure() == UNREADABLE
+
+
+def test_light_in_the_night_tells_of_another_place_or_hour(files: WeatherNextFiles) -> None:
+    files.replace(files.hour(20), globe({CELL: 1.4}))
+    assert _read().values[0, 19] == 1
+
+    files.replace(files.hour(20), globe({CELL: 40.0}))
+    assert _failure() == UNREADABLE
+
+
+def test_a_store_that_does_not_say_when_it_wrote_is_refused(files: WeatherNextFiles) -> None:
+    files.says_when = False
+
+    assert _failure() == UNREADABLE
