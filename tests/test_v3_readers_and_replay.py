@@ -147,7 +147,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
 
     options = issue_options(
         morning.plant.pk, (TODAY, TOMORROW, AFTER), known_by=known_at, today=TODAY
-    )
+    ).by_day
     assert set(options) == {TODAY, TOMORROW, AFTER}
     chosen = chosen_days(morning.plant, TODAY, AFTER, now=known_at)
     assert all(
@@ -316,7 +316,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     assert mixed_issued[TOMORROW].issue.version == "open-blend-v4"
     mixed_options = issue_options(
         mixed_plant.pk, (yesterday, TOMORROW), known_by=REFERENCE + HOUR, today=TODAY
-    )
+    ).by_day
     assert {yesterday, TOMORROW} <= set(mixed_options)
     mixed_da = day_ahead_issues(
         mixed_plant.pk,
@@ -467,7 +467,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
 
     options = issue_options(
         morning.plant.pk, (TODAY, TOMORROW, AFTER), known_by=known_at, today=TODAY
-    )
+    ).by_day
     assert set(options) == {TODAY, TOMORROW, AFTER}
     chosen = chosen_days(morning.plant, TODAY, AFTER, now=known_at)
     assert all(
@@ -597,7 +597,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     mixed_issued = issued_days(mixed_plant.pk, day_v2, day_v4, known_by=REFERENCE + HOUR)
     mixed_options = issue_options(
         mixed_plant.pk, (day_v2, day_v3, day_v4), known_by=REFERENCE + HOUR, today=TODAY
-    )
+    ).by_day
     da = day_ahead_issues(
         mixed_plant.pk,
         {day: expected.cutoff_at for day, expected in expected_rows},
