@@ -13,6 +13,7 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
+import { needsLongerFile } from "../day-forecast";
 import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
@@ -208,11 +209,7 @@ export function ForecastSummary({
                     forecast.date === plantDay(plant.timezone, 1) &&
                     !forecast.forecast_update?.showing_as_issued
                 }
-                needsLongerFile={
-                    forecast.production_by_upload &&
-                    !forecast.old_production_day &&
-                    !forecast.has_confirmed_file
-                }
+                needsLongerFile={needsLongerFile(forecast)}
             />
             {version.time.kind === "warning" && (
                 <Notice warning>

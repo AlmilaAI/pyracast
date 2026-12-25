@@ -14,14 +14,16 @@ export function FirstEmail({
     const label = useLabel();
     return (
         <>
-            <p className="fine" role="status">
-                {wait.starts_on
-                    ? t("startsOn", { day: format.day(wait.starts_on) })
-                    : label(
-                          "NotificationDeliveryError",
-                          "provisional_forecast",
-                      )}
-            </p>
+            {(wait.starts_on || !wait.reasons.length) && (
+                <p className="fine" role="status">
+                    {wait.starts_on
+                        ? t("startsOn", { day: format.day(wait.starts_on) })
+                        : label(
+                              "NotificationDeliveryError",
+                              "provisional_forecast",
+                          )}
+                </p>
+            )}
             <ForecastWait reasons={wait.reasons} />
         </>
     );

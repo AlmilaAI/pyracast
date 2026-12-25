@@ -95,6 +95,7 @@ async function reminders(
         },
     ],
     firstEmail: FirstEmail | null = null,
+    nextSendAt: string | null = null,
 ) {
     await page.route("**/reminders/", (route) =>
         route.fulfill({
@@ -126,7 +127,7 @@ async function reminders(
                 recipient_limit_exceeded: false,
                 send_time: "09:00",
                 updates: "plan",
-                next_send_at: null,
+                next_send_at: nextSendAt,
                 files_plan: true,
                 deliveries,
                 first_email: firstEmail,
@@ -370,10 +371,6 @@ const reason = (
     after_approval: null,
     progress: null,
 });
-const afterFourteenDays = {
-    en: "The forecast email starts after 14 days of production.",
-    tr: "Tahmin e-postası 14 günlük üretimden sonra başlar.",
-};
 const settings = `/app/w/1/plants/${region.id}/settings/`;
 
 for (const { wait, startsOn, line, sentence, readonly, link, href } of [
@@ -461,10 +458,14 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
                     state: "sending",
                     last_delivery: null,
                 });
-                await reminders(page, "sending", role === "admin", [], {
-                    reasons: [line],
-                    starts_on: startsOn,
-                });
+                await reminders(
+                    page,
+                    "sending",
+                    role === "admin",
+                    [],
+                    { reasons: [line], starts_on: startsOn },
+                    "2027-01-01T06:00:00Z",
+                );
                 await page.goto(`${settings}?view=reminders`);
 
                 const panel = page.getByRole("region", {
@@ -475,11 +476,13 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
                 });
                 await expect(panel.getByRole("status")).toHaveText(
                     startsOn
-                        ? {
-                              en: "The daily email starts on 4 Jan 2027 at the earliest.",
-                              tr: "Günlük e-posta en erken 4 Ocak 2027 günü başlar.",
-                          }[language]
-                        : afterFourteenDays[language],
+                        ? [
+                              {
+                                  en: "The daily email starts on 4 Jan 2027 at the earliest.",
+                                  tr: "Günlük e-posta en erken 4 Ocak 2027 günü başlar.",
+                              }[language],
+                          ]
+                        : [],
                 );
                 await expect(
                     panel.getByText(
@@ -487,12 +490,29 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
                         { exact: true },
                     ),
                 ).toBeVisible();
+                await expect(
+                    panel.getByText(/Next email:|Sıradaki e-posta:/),
+                ).toHaveCount(0);
                 const links = panel.getByRole("link");
                 if (link && role === "admin") {
                     await expect(links).toHaveText(link[language]);
                     await expect(links).toHaveAttribute("href", href);
                 } else await expect(links).toHaveCount(0);
             });
+
+test("the settings say that the first forecast email waits for 14 days of production", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await plantList(page, { state: "sending", last_delivery: null });
+    await reminders(page, "sending", true, [], {
+        reasons: [],
+        starts_on: null,
+    });
+    await expect((await openEmail(page)).getByRole("status")).toHaveText(
+        "The forecast email starts after 14 days of production.",
+    );
+});
 
 test("a plant whose forecast email was never saved shows no forecast email line", async ({
     page,
