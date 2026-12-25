@@ -7,12 +7,17 @@ import styles from "./public-site.module.css";
 function AskLink({ language }: { language: PublicLanguage }) {
     const { ask, askSubject, askBody } = homeCopy[language];
     return (
-        <p className={styles.ask}>
-            <ContactEmail
-                label={ask}
-                draft={{ subject: askSubject, body: askBody }}
-            />
-        </p>
+        <div className={styles.ask}>
+            <p className={styles.askButton}>
+                <ContactEmail
+                    label={ask}
+                    draft={{ subject: askSubject, body: askBody }}
+                />
+            </p>
+            <p className={styles.askAddress}>
+                <ContactEmail />
+            </p>
+        </div>
     );
 }
 
@@ -65,9 +70,7 @@ export function HomePage({ language }: { language: PublicLanguage }) {
                     <div className={styles.startInner}>
                         <h2 id="ask-title">{copy.askTitle}</h2>
                         <div>
-                            <p>
-                                {copy.askText} <ContactEmail />
-                            </p>
+                            <p>{copy.askText}</p>
                             <AskLink language={language} />
                         </div>
                     </div>

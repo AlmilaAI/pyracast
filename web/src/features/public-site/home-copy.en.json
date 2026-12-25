@@ -24,7 +24,7 @@
         }
     ],
     "askTitle": "See it on your own plant first.",
-    "askText": "Write us the name of your plant and we will show you its past months:",
+    "askText": "Write us the name of your plant and we will show you its past months.",
     "ask": "Write us your plant's name",
     "askSubject": "The past months of my plant",
     "askBody": "Name of the plant: \nLicensed or unlicensed: \n",

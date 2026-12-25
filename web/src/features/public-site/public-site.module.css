@@ -153,10 +153,14 @@
     margin-top: var(--space-6);
     max-width: 31rem;
 }
-.site .ask {
+.ask {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-6);
     margin-top: var(--space-6);
 }
-.site .ask a {
+.site .askButton a {
     display: inline-flex;
     align-items: center;
     min-height: 52px;
@@ -166,8 +170,15 @@
     color: var(--white);
     background: var(--accent);
 }
-.site .ask a:hover {
+.site .askButton a:hover {
     background: var(--teal-802);
+}
+.site .askAddress a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 .mail {
     grid-column: 2;

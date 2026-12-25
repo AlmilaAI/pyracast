@@ -285,6 +285,14 @@ for (const [path, language, plant] of [
         expect(draft.searchParams.get("body")).toMatch(
             /^[^\r\n]+: \r\n[^\r\n]*(licensed|lisans)[^\r\n]*: \r\n$/i,
         );
+        const address = page
+            .locator("main")
+            .getByRole("link", { name: "info@pyracast.app", exact: true });
+        await expect(address).toHaveCount(2);
+        await expect(
+            address.first(),
+            "a reader without a mail program sees where to write",
+        ).toBeInViewport({ ratio: 1 });
         await expect(
             page.locator('main a[href]:not([href^="mailto:"])'),
         ).toHaveCount(0);
