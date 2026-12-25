@@ -392,4 +392,5 @@ REPLACED: tuple[MigrationKey, ...] = (
     ("weather_centres", "0001_initial"),
     ("weather_centres", "0002_weathernext"),
     ("weather_centres", "0003_icon_run"),
+    ("weather_centres", "0004_keep_late_runs"),
 )

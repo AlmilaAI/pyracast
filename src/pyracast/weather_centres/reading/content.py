@@ -12,14 +12,6 @@ MOST_LIGHT = 1500
 LEAST_LIGHT = -1
 
 
-class LateRunError(Exception):
-    """The run came to the source after the last look it was meant for."""
-
-    def __init__(self, published_at: datetime) -> None:
-        super().__init__(published_at)
-        self.published_at = published_at
-
-
 @dataclass(frozen=True, slots=True)
 class Content:
     values: npt.NDArray[np.floating]

@@ -37,11 +37,7 @@ class Migration(migrations.Migration):
                     "gap",
                     models.CharField(
                         blank=True,
-                        choices=[
-                            ("late", "Late"),
-                            ("missing", "Missing"),
-                            ("unreadable", "Unreadable"),
-                        ],
+                        choices=[("missing", "Missing"), ("unreadable", "Unreadable")],
                         default="",
                         max_length=10,
                     ),
@@ -83,7 +79,7 @@ class Migration(migrations.Migration):
                         name="centrerun_source_chk",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(("gap__in", ["", "late", "missing", "unreadable"])),
+                        condition=models.Q(("gap__in", ["", "missing", "unreadable"])),
                         name="centrerun_gap_chk",
                     ),
                     models.CheckConstraint(
