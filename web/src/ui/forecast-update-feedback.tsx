@@ -3,7 +3,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
 import { ApiError } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
-import { dayAfter, type StopTomorrow } from "@/lib/outage-days";
+import { dayAfter } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 import { routes } from "@/lib/routes";
 import { AppLink } from "./app-link";
@@ -16,21 +16,20 @@ type Schemas = components["schemas"];
 export type ForecastUpdateReceipt = {
     update: Schemas["ForecastUpdateImpactOutput"] | null;
     followUp: Schemas["ChangeFollowUpOutput"] | null;
-    // What a full stop that is going on leaves of tomorrow's forecast.
-    tomorrow: StopTomorrow | null;
+    tomorrow: Schemas["TomorrowForecastEnum"] | null;
     settingsHref: string;
 };
 
 export function forecastUpdateReceipt(
     saved: Pick<
         Schemas["IncidentOutput"],
-        "forecast_update" | "change_follow_up"
+        "forecast_update" | "change_follow_up" | "tomorrow_forecast"
     >,
     { tenant_id, region_id }: { tenant_id: number; region_id: number },
-    tomorrow: StopTomorrow | null = null,
 ): ForecastUpdateReceipt | null {
     const update = saved.forecast_update ?? null;
     const followUp = saved.change_follow_up ?? null;
+    const tomorrow = saved.tomorrow_forecast ?? null;
     return update || followUp || tomorrow === "unaffected"
         ? {
               update,
@@ -80,7 +79,11 @@ function updatedDay(
     );
 }
 
-function TomorrowText({ tomorrow }: { tomorrow: StopTomorrow }) {
+function TomorrowText({
+    tomorrow,
+}: {
+    tomorrow: Schemas["TomorrowForecastEnum"];
+}) {
     const t = useTranslations("ForecastUpdates");
     const units = usePlantUnits();
     return tomorrow === "zero"

@@ -30,7 +30,7 @@ import type { Loaded } from "@/lib/api/query";
 import { plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useAttempt } from "@/lib/idempotency";
-import { returnOpen, stopTomorrow } from "@/lib/outage-days";
+import { returnOpen } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 import { ActionForm, useWriteErrorMessage, type Submitted } from "@/ui/form";
 import { routes } from "@/lib/routes";
@@ -128,12 +128,7 @@ function ReturnForm({
             const { proposal, forecastUpdate } = await submitOutageChange(
                 scope,
                 change,
-                {
-                    direct,
-                    key: sent.key,
-                    timezone,
-                    confirmLargeUpdate: !!largeUpdate,
-                },
+                { direct, key: sent.key, confirmLargeUpdate: !!largeUpdate },
             );
             attempt.settle(sent);
             setLargeUpdate(null);
@@ -639,11 +634,7 @@ export function OpenLossCheck({
                     outage: saved,
                     answerId: saved.open_loss_answer_id,
                     nextAskOn,
-                    forecastUpdate: forecastUpdateReceipt(
-                        saved,
-                        scope,
-                        stopTomorrow(saved, timezone),
-                    ),
+                    forecastUpdate: forecastUpdateReceipt(saved, scope),
                     priorData,
                 });
             setActivity(idle);

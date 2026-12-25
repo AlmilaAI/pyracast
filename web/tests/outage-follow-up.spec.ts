@@ -149,6 +149,7 @@ for (const { name, language, update, followUp, lines, link } of [
                                 }
                               : null,
                           change_follow_up: followUp,
+                          tomorrow_forecast: "zero",
                       },
                   })
                 : route.fallback(),

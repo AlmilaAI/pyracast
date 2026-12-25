@@ -1,7 +1,5 @@
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
-import { stopTomorrow } from "@/lib/outage-days";
-import type { components } from "@/lib/schema";
 import {
     forecastUpdateReceipt,
     type ForecastUpdateReceipt,
@@ -30,14 +28,8 @@ export async function submitOutageChange(
     {
         key,
         direct,
-        timezone,
         confirmLargeUpdate = false,
-    }: {
-        key: string;
-        direct: boolean;
-        timezone: string;
-        confirmLargeUpdate?: boolean;
-    },
+    }: { key: string; direct: boolean; confirmLargeUpdate?: boolean },
 ): Promise<SubmitOutageResult> {
     const confirm = confirmLargeUpdate ? { confirm_large_update: true } : {};
     if (!direct) {
@@ -54,8 +46,6 @@ export async function submitOutageChange(
         );
         return { proposal, forecastUpdate: null };
     }
-    const receiptOf = (saved: components["schemas"]["IncidentOutput"]) =>
-        forecastUpdateReceipt(saved, scope, stopTomorrow(saved, timezone));
     if (change.action === "create") {
         const incident = await api.post(
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
@@ -73,7 +63,7 @@ export async function submitOutageChange(
         );
         return {
             proposal: null,
-            forecastUpdate: receiptOf(incident),
+            forecastUpdate: forecastUpdateReceipt(incident, scope),
         };
     }
     const path = { ...scope, incident_id: change.outage.id };
@@ -88,7 +78,7 @@ export async function submitOutageChange(
         );
         return {
             proposal: null,
-            forecastUpdate: receiptOf(incident),
+            forecastUpdate: forecastUpdateReceipt(incident, scope),
         };
     }
     if (change.action === "resolve") {
@@ -106,7 +96,7 @@ export async function submitOutageChange(
         );
         return {
             proposal: null,
-            forecastUpdate: receiptOf(incident),
+            forecastUpdate: forecastUpdateReceipt(incident, scope),
         };
     }
     const incident = await api.post(
@@ -118,6 +108,6 @@ export async function submitOutageChange(
     );
     return {
         proposal: null,
-        forecastUpdate: receiptOf(incident),
+        forecastUpdate: forecastUpdateReceipt(incident, scope),
     };
 }

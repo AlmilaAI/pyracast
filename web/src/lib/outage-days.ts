@@ -44,23 +44,6 @@ export function endsAhead(
     );
 }
 
-export type StopTomorrow = "zero" | "unaffected";
-
-// What a full stop that is going on does to tomorrow's forecast; null where it ends in the course of a later day.
-export function stopTomorrow(
-    outage: Pick<Outage, "effect" | "ends_at" | "status">,
-    timezone: string,
-): StopTomorrow | null {
-    if (outage.status !== "active" || outage.effect !== "plant_stopped")
-        return null;
-    if (!outage.ends_at) return "zero";
-    const lastDay = toPlantInput(
-        Date.parse(outage.ends_at) - 1,
-        timezone,
-    ).slice(0, 10);
-    return lastDay <= plantDay(timezone) ? "unaffected" : null;
-}
-
 // The whole plant days from a start to an end; without either, tomorrow alone.
 export function plannedDays(
     outage: Pick<Outage, "starts_at" | "ends_at"> | undefined,

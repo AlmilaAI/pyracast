@@ -230,7 +230,6 @@ export function Outages({
             const result = await submitOutageChange(scope, change, {
                 key,
                 direct,
-                timezone,
                 confirmLargeUpdate: !!largeUpdate,
             });
             proposal = result.proposal;

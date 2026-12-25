@@ -32,9 +32,11 @@ from pyracast.incidents.open_losses import (
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
     ForecastUpdateImpact,
+    TomorrowForecast,
     created_incidents_impact,
     incident_impact_for_write,
     incidents_impact_for_write,
+    tomorrow_forecast,
 )
 from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView
@@ -66,6 +68,17 @@ def change_receipts(plant: Plant, impacts: Sequence[ForecastUpdateImpact]) -> di
     return {
         "forecast_update": impact.receipt(),
         "change_follow_up": change_follow_up(plant, impact.ahead, timezone.now()),
+    }
+
+
+def outage_receipts(
+    plant: Plant, row: PlantIncident, impacts: Sequence[ForecastUpdateImpact]
+) -> dict[str, Any]:
+    """The outage is read again: readings may have ended an open stop right after it was saved."""
+    current = PlantIncident.objects.get(pk=row.pk)
+    return {
+        **change_receipts(plant, impacts),
+        "tomorrow_forecast": tomorrow_forecast(plant, current, timezone.now()),
     }
 
 
@@ -171,7 +184,16 @@ class _OptionalChangeFollowUpField(serializers.Field[Any, Any, Any, Any]):
         return ChangeFollowUpOutput(value).data
 
 
-RECEIPT_FIELDS = ("forecast_update", "change_follow_up")
+@extend_schema_field(serializers.ChoiceField(choices=TomorrowForecast.choices, allow_null=True))
+class _OptionalTomorrowForecastField(serializers.Field[Any, Any, Any, Any]):
+    def get_attribute(self, instance: Any) -> Any:
+        return self.context.get("tomorrow_forecast")
+
+    def to_representation(self, value: TomorrowForecast) -> str:
+        return value.value
+
+
+RECEIPT_FIELDS = ("forecast_update", "change_follow_up", "tomorrow_forecast")
 
 
 class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
@@ -180,6 +202,7 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
     status = serializers.SerializerMethodField()
     forecast_update = _OptionalForecastUpdateField(required=False, allow_null=True)
     change_follow_up = _OptionalChangeFollowUpField(required=False, allow_null=True)
+    tomorrow_forecast = _OptionalTomorrowForecastField(required=False, allow_null=True)
 
     @extend_schema_field(serializers.DateField(allow_null=True))
     def get_expected_return_on(self, obj: PlantIncident) -> str | None:
@@ -423,7 +446,8 @@ class IncidentsView(ScopedView[PlantIncident]):
             # A repeated request: its first answer may never have reached the person.
             impacts.append(created_incidents_impact(plant, rows, timezone.now()))
         return Response(
-            IncidentOutput(rows[0], context=change_receipts(plant, impacts)).data, status=201
+            IncidentOutput(rows[0], context=outage_receipts(plant, rows[0], impacts)).data,
+            status=201,
         )
 
 
@@ -447,7 +471,9 @@ class IncidentView(ScopedView[PlantIncident]):
                 ),
                 **values,
             )
-        return Response(IncidentOutput(row, context=change_receipts(self.plant(), impacts)).data)
+        return Response(
+            IncidentOutput(row, context=outage_receipts(self.plant(), row, impacts)).data
+        )
 
 
 class ResolveView(ScopedView[PlantIncident]):
@@ -482,7 +508,9 @@ class ResolveView(ScopedView[PlantIncident]):
                     ),
                     **values,
                 )
-        return Response(IncidentOutput(row, context=change_receipts(self.plant(), impacts)).data)
+        return Response(
+            IncidentOutput(row, context=outage_receipts(self.plant(), row, impacts)).data
+        )
 
 
 class CancelView(ScopedView[PlantIncident]):
@@ -506,7 +534,9 @@ class CancelView(ScopedView[PlantIncident]):
                 ),
                 **values,
             )
-        return Response(IncidentOutput(row, context=change_receipts(self.plant(), impacts)).data)
+        return Response(
+            IncidentOutput(row, context=outage_receipts(self.plant(), row, impacts)).data
+        )
 
 
 class StillOpenView(ScopedView[PlantIncident]):
@@ -541,6 +571,6 @@ class StillOpenView(ScopedView[PlantIncident]):
                 plant,
                 [recorded.incident],
                 open_loss_states={recorded.incident.pk: recorded.state},
-                receipts=change_receipts(plant, impacts),
+                receipts=outage_receipts(plant, recorded.incident, impacts),
             )[0]
         )
