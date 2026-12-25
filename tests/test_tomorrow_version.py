@@ -844,6 +844,28 @@ def test_a_recorded_run_of_weathernext_that_is_damaged_stops_only_the_version_th
     assert (mismatch.inputs_equal, mismatch.output_equal) == (True, False)
 
 
+@pytest.mark.parametrize("damage", [{"content": b"damaged"}, {"layout": {"points": None}}])
+def test_an_update_whose_recorded_run_is_damaged_takes_the_version_of_the_days_record(
+    plant: Plant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    damage: dict[str, Any],
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    _keep_weathernext(5)
+    run_morning_schedule(plant, monkeypatch)
+    row = _tomorrow(plant)
+    assert row.version == NEW
+    CentreRun.objects.filter(source=Source.WEATHERNEXT, day=TOMORROW).update(**damage)
+
+    again = updated([row], row.capacity)[row.pk]
+
+    assert f"forecast_update_withheld version={NEW}" in caplog.text
+    payloads = again.values["payloads"]
+    assert isinstance(payloads, dict)
+    assert payloads["60"]["model_version"] == SHARED
+
+
 def test_a_damaged_run_of_weathernext_leaves_tomorrow_to_the_version_that_does_not_read_it(
     plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
