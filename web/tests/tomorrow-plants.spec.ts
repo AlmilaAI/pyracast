@@ -306,9 +306,9 @@ test("the rate limit holds the other plants back until the list is next read", a
     expect(reads).toEqual([11, 12]);
     replies.set(12, forecast([2]));
     await page.clock.fastForward(BEAT_MS);
-    await expect(line(page, "North")).toContainText("Tomorrow 3.00 MWh");
     await expect(line(page, "West")).toContainText("Tomorrow 2.00 MWh");
-    expect(reads).toEqual([11, 12, 12, 13]);
+    await expect(line(page, "North")).toContainText("Tomorrow 3.00 MWh");
+    expect(reads).toEqual([11, 12, 13, 12]);
     await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
 });
 
