@@ -5,6 +5,7 @@ from uuid import UUID
 
 import httpx
 from django.db import transaction
+from django.utils import timezone
 
 from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.accounting import (
@@ -158,6 +159,12 @@ def fetch_outage_light(
             if onward is None:
                 raise
             road = onward
+
+
+def centre_run_meter(access: Access) -> DatabaseExchangeMeter:
+    # Low priority would yield to the morning's work, which can last through the only hours in
+    # which a run is there.
+    return DatabaseExchangeMeter(access, Usage.MORNING, timezone.now, purpose="centre_run")
 
 
 def diagnostic_meter(access: Access, clock: Callable[[], datetime]) -> DatabaseExchangeMeter:

@@ -1,0 +1,382 @@
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import httpx
+import pytest
+from django.conf import LazySettings
+from django.utils import timezone
+
+from pyracast.hosted_weather.models import (
+    Usage,
+    WeatherIncident,
+    WeatherReceipt,
+    WeatherService,
+    WeatherUsage,
+)
+from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter, centre_run_meter
+from pyracast.openmeteo.access import configured_access
+from pyracast.openmeteo.client import (
+    Endpoint,
+    ExchangeKind,
+    ExchangeOutcome,
+    ExchangeSpec,
+    OpenMeteoError,
+    get_json,
+    open_client,
+)
+from pyracast.weather_centres import collection
+from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.runs import Run, Source, last_look, weathernext_runs
+from pyracast.weather_centres.values import unpacked
+from tests.support.method_issues import open_point_feed
+from tests.support.weather_accounts import UNKNOWN_KEY, deny_access
+from tests.support.weather_centres import deliver
+from tests.support.weathernext import (
+    ARRIVES_AFTER,
+    LIGHT,
+    MODEL,
+    Answer,
+    WeatherNextService,
+    note_of,
+    serve,
+)
+
+pytestmark = pytest.mark.django_db
+
+DAY = date(2026, 12, 26)
+DAWN_RUN, EVENING_RUN = weathernext_runs(DAY)
+LATER_RUN = Run(Source.WEATHERNEXT, DAWN_RUN.starts_at + timedelta(hours=6))
+EVENING = datetime(2026, 12, 24, 22, 10, tzinfo=UTC)
+DAWN = datetime(2026, 12, 25, 4, 10, tzinfo=UTC)
+MINUTE = timedelta(minutes=1)
+QUOTA = {"error": True, "reason": "Your API key is over quota."}
+OTHER_LIGHT = tuple(value + 5 if value else 0 for value in LIGHT)
+
+
+@pytest.fixture(autouse=True)
+def key(settings: LazySettings) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-only-WEATHER"
+
+
+@pytest.fixture
+def at(monkeypatch: pytest.MonkeyPatch) -> Callable[[datetime], None]:
+    """Moves one clock, so that a reading under way sees the time pass."""
+    clock = [DAWN]
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    return lambda moment: clock.__setitem__(0, moment)
+
+
+@pytest.fixture(autouse=True)
+def feed(at: Callable[[datetime], None]) -> None:
+    at(DAWN)
+    open_point_feed(39.05, 35.05, "Europe/Istanbul", DAWN)
+
+
+@pytest.fixture
+def service(monkeypatch: pytest.MonkeyPatch) -> WeatherNextService:
+    return serve(monkeypatch, WeatherNextService([note_of(DAWN_RUN)]))
+
+
+def values(row: CentreRun) -> list[list[float]]:
+    held: list[list[float]] = unpacked(
+        bytes(row.content or b""), row.layout["shape"], row.layout["per_unit"]
+    ).tolist()
+    return held
+
+
+def test_the_run_of_the_evening_stays_beside_the_one_of_dawn_and_a_new_point_joins(
+    service: WeatherNextService, at: Callable[[datetime], None]
+) -> None:
+    at(EVENING)
+    service.notes = [note_of(EVENING_RUN)]
+    deliver(EVENING_RUN)
+    [asked] = [request for request in service.requests if request.url.path == "/v1/ensemble"]
+    at(DAWN)
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    service.notes = [note_of(DAWN_RUN)]
+    service.light = {"39.05": OTHER_LIGHT}
+    deliver(DAWN_RUN)
+
+    evening, dawn = CentreRun.objects.order_by("starts_at")
+    assert dict(asked.url.params) == {
+        "latitude": "39.05",
+        "longitude": "35.05",
+        "models": MODEL,
+        "hourly": "shortwave_radiation",
+        "timezone": "GMT",
+        "cell_selection": "nearest",
+        "start_hour": "2026-12-26T01:00",
+        "end_hour": "2026-12-27T00:00",
+        "apikey": "test-only-WEATHER",
+    }
+    assert (evening.starts_at, evening.layout["points"], values(evening)) == (
+        datetime(2026, 12, 24, 12, tzinfo=UTC),
+        [[39.05, 35.05]],
+        [list(LIGHT)],
+    )
+    assert (dawn.source, dawn.day, dawn.road, dawn.gap) == (5, DAY, "paid", "")
+    assert (dawn.published_at, dawn.first_seen_at) == (DAWN_RUN.starts_at + ARRIVES_AFTER, DAWN)
+    assert dawn.layout == {
+        "points": [[39.05, 35.05], [41.27, 32.68]],
+        "hours_end_utc": list(range(1, 25)),
+        "shape": [2, 24],
+        "per_unit": 1,
+    }
+    assert values(dawn) == [list(OTHER_LIGHT), list(LIGHT)]
+    receipts = WeatherReceipt.objects.filter(exchange_kind="ensemble").order_by("pk")
+    assert [receipt.reported_weight for receipt in receipts] == [1, 2]
+    assert [receipt.estimated_weight for receipt in receipts] == [1, 2]
+    assert set(
+        WeatherReceipt.objects.values_list("usage_class", "purpose", "endpoint", "outcome")
+    ) == {("morning", "centre_run", "ensemble", "success")}
+
+
+@pytest.mark.parametrize(
+    ("notes", "gap", "requests"),
+    [
+        ([note_of(EVENING_RUN)], None, 1),
+        ([note_of(DAWN_RUN, there_at=DAWN - 9 * MINUTE)], None, 1),
+        ([note_of(LATER_RUN)], "missing", 1),
+        ([note_of(DAWN_RUN), note_of(LATER_RUN)], "missing", 3),
+        ([note_of(DAWN_RUN), note_of(EVENING_RUN)], None, 3),
+        ([note_of(DAWN_RUN), note_of(DAWN_RUN, there_at=DAWN)], None, 3),
+        ([note_of(DAWN_RUN, there_at=DAWN - 10 * MINUTE)], "", 3),
+    ],
+)
+def test_run_is_kept_only_when_the_note_names_it_before_and_after(
+    service: WeatherNextService, notes: list[Answer], gap: str | None, requests: int
+) -> None:
+    service.notes = list(notes)
+
+    deliver(DAWN_RUN)
+
+    assert [row.gap for row in CentreRun.objects.all()] == ([] if gap is None else [gap])
+    assert len(service.requests) == requests
+
+
+@pytest.mark.parametrize(
+    ("answer_takes", "stamped_anew_at", "requests"),
+    [
+        # Settled by the time of the last note, but not when the light was asked.
+        (timedelta(seconds=15), DAWN - 10 * MINUTE + timedelta(seconds=15), 3),
+        # The last request could end inside the update window.
+        (timedelta(seconds=51), DAWN_RUN.starts_at + ARRIVES_AFTER, 2),
+    ],
+)
+def test_a_run_read_too_early_or_too_slowly_is_asked_again(
+    service: WeatherNextService,
+    at: Callable[[datetime], None],
+    answer_takes: timedelta,
+    stamped_anew_at: datetime,
+    requests: int,
+) -> None:
+    service.notes = [note_of(DAWN_RUN), note_of(DAWN_RUN, there_at=stamped_anew_at)]
+    service.before_answer = lambda: at(DAWN + len(service.requests) * answer_takes)
+
+    deliver(DAWN_RUN)
+
+    assert not CentreRun.objects.exists()
+    assert len(service.requests) == requests
+
+
+def test_numbers_of_the_evening_under_the_name_of_dawn_are_asked_again(
+    service: WeatherNextService, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    service.notes = [note_of(EVENING_RUN)]
+    deliver(EVENING_RUN)
+    service.notes = [note_of(DAWN_RUN)]
+    deliver(DAWN_RUN)
+    assert [row.starts_at for row in CentreRun.objects.all()] == [EVENING_RUN.starts_at]
+    assert "source=WEATHERNEXT" in pyracast_logs.text
+    assert "code=provider_run_not_ready" in pyracast_logs.text
+
+    service.light = {"39.05": OTHER_LIGHT}
+    deliver(DAWN_RUN)
+
+    assert CentreRun.objects.get(starts_at=DAWN_RUN.starts_at).gap == ""
+
+
+def test_after_the_last_look_a_run_is_a_gap_and_nothing_is_asked(
+    service: WeatherNextService, at: Callable[[datetime], None]
+) -> None:
+    at(last_look(DAY) + timedelta(hours=1))
+
+    deliver(DAWN_RUN)
+
+    assert CentreRun.objects.get().gap == "missing"
+    assert service.requests == []
+
+
+def test_runs_are_wanted_from_their_usual_hour_and_for_no_past_day() -> None:
+    def wanted(now: datetime) -> list[Run]:
+        found: list[Run] = []
+        while run := collection.next_run(now, without=tuple(run.job for run in found)):
+            found.append(run)
+        return [run for run in found if run.source == Source.WEATHERNEXT]
+
+    past = list(weathernext_runs(DAY - timedelta(days=1)))
+    assert wanted(datetime(2026, 12, 25, 3, 14, tzinfo=UTC)) == [EVENING_RUN, *past]
+    assert wanted(datetime(2026, 12, 25, 3, 15, tzinfo=UTC)) == [DAWN_RUN, EVENING_RUN, *past]
+
+
+@pytest.mark.parametrize("wrong", [None, -1, 1501, 1601, "40"])
+def test_a_point_without_a_whole_possible_day_is_left_out(
+    service: WeatherNextService, wrong: object
+) -> None:
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    service.light = {"39.05": (*LIGHT[:9], wrong, *LIGHT[10:])}
+    deliver(DAWN_RUN)
+    row = CentreRun.objects.get()
+    assert (row.layout["points"], row.layout["shape"]) == ([[41.27, 32.68]], [1, 24])
+
+    row.delete()
+    service.light["41.27"] = service.light["39.05"]
+    deliver(DAWN_RUN)
+    assert not CentreRun.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"utc_offset_seconds": 10800},
+        {"latitude": 41.31},
+        {"longitude": 32.64},
+        {"hourly_units": {"time": "iso8601", "shortwave_radiation": "kWh/m²"}},
+        {"hourly": {"time": ["2026-12-26T00:00"], "shortwave_radiation": [0]}},
+    ],
+)
+def test_an_answer_for_another_place_hour_or_unit_is_refused_whole(
+    service: WeatherNextService, damage: Answer, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    service.damage = damage
+
+    deliver(DAWN_RUN)
+
+    assert not CentreRun.objects.exists()
+    assert "code=invalid_provider_schema" in pyracast_logs.text
+
+
+@pytest.mark.parametrize("there_at", [None, 0])
+def test_an_answer_or_a_note_that_lacks_a_part_is_refused(
+    service: WeatherNextService, there_at: int | None
+) -> None:
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    service.lost_answers = 1
+    deliver(DAWN_RUN)
+    service.lost_answers = 0
+    service.notes = [note_of(DAWN_RUN) | {"last_run_availability_time": there_at}]
+    deliver(DAWN_RUN)
+
+    assert not CentreRun.objects.exists()
+
+
+REFUSALS = [
+    (httpx.Response(401, json={}), "provider_authentication_failed"),
+    (httpx.Response(400, json=UNKNOWN_KEY), "provider_authentication_failed"),
+    (httpx.Response(402, json={}), "provider_access_denied"),
+    (httpx.Response(403, json={}), "provider_access_denied"),
+    (httpx.Response(403, json=QUOTA), "provider_quota_exceeded"),
+    (httpx.Response(400, json={"error": True, "reason": "Bad window"}), "provider_refused"),
+    (httpx.Response(429, json={}, headers={"Retry-After": "3600"}), "provider_request_failed"),
+]
+
+
+def _ask_the_forecast_address(answer: httpx.Response) -> object:
+    """As the morning asks for its own weather."""
+    access = configured_access()
+    meter = DatabaseExchangeMeter(access, Usage.MORNING, timezone.now)
+    spec = ExchangeSpec(
+        access.mode, Endpoint.SINGLE_RUNS, ExchangeKind.SINGLE_RUNS, "/v1/forecast", 5, 73
+    )
+    with open_client(httpx.MockTransport(lambda _: answer), meter=meter) as client:
+        return get_json(
+            client, access, spec.endpoint, spec.path, (), timezone.now, meter=meter, spec=spec
+        )[0]
+
+
+def _paused() -> bool:
+    return WeatherService.objects.get(mode="paid").rate_limited_until is not None
+
+
+@pytest.mark.parametrize(("refusal", "code"), REFUSALS)
+def test_a_refusal_of_this_address_leaves_the_road_of_the_morning_open(
+    service: WeatherNextService,
+    refusal: httpx.Response,
+    code: str,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    service.refusal = refusal
+
+    deliver(DAWN_RUN)
+
+    assert not CentreRun.objects.exists()
+    assert pyracast_logs.text.count("centre_run_not_read") == 1
+    assert f"code={code}" in pyracast_logs.text
+    receipt = WeatherReceipt.objects.get()
+    assert (receipt.outcome, receipt.http_status) == (code, refusal.status_code)
+    assert not WeatherIncident.objects.exists()
+    assert not _paused()
+    assert _ask_the_forecast_address(httpx.Response(200, json={"open": True})) == {"open": True}
+
+
+@pytest.mark.parametrize(("refusal", "code"), REFUSALS)
+def test_the_same_refusal_of_another_address_still_counts(
+    refusal: httpx.Response, code: str
+) -> None:
+    with pytest.raises(OpenMeteoError, match=code):
+        _ask_the_forecast_address(refusal)
+
+    assert WeatherIncident.objects.filter(status="open").exists() != _paused()
+
+
+def test_a_higher_price_is_charged_and_blocks_nobody() -> None:
+    access = configured_access()
+    spec = ExchangeSpec(
+        access.mode, Endpoint.ENSEMBLE, ExchangeKind.ENSEMBLE, "/v1/ensemble", 1, 24
+    )
+    handle = centre_run_meter(access).prepare(spec, DAWN)
+    handle.before_send()
+    handle.finish(ExchangeOutcome(200, Decimal(7)), DAWN)
+
+    assert WeatherUsage.objects.get().billed_weight == 7
+    assert not WeatherIncident.objects.exists()
+
+
+def _deny() -> None:
+    deny_access(DAWN)
+
+
+def _pause_requests() -> None:
+    WeatherService.objects.filter(mode="paid").update(rate_limited_until=DAWN + MINUTE)
+
+
+def _pause_the_account() -> None:
+    WeatherService.objects.filter(mode="paid").update(admission_paused=True)
+
+
+@pytest.mark.parametrize("close", [_deny, _pause_requests, _pause_the_account])
+def test_a_closed_account_is_not_asked(
+    service: WeatherNextService, close: Callable[[], None]
+) -> None:
+    close()
+
+    deliver(DAWN_RUN)
+
+    assert service.requests == []
+    assert not CentreRun.objects.exists()
+
+
+@pytest.mark.parametrize("debug", [True, False])
+def test_nothing_is_asked_without_a_key(
+    service: WeatherNextService, settings: LazySettings, debug: Any
+) -> None:
+    settings.DEBUG = debug
+    settings.PYRACAST_OPENMETEO_API_KEY = ""
+
+    deliver(DAWN_RUN)
+
+    assert service.requests == []
+    assert not CentreRun.objects.exists()

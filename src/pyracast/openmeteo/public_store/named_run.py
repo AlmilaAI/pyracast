@@ -38,6 +38,12 @@ _DECIMALS = {"W/m²": 1, "°C": 1, "m/s": 2, "%": 0}
 
 
 @dataclass(frozen=True, slots=True)
+class Place:
+    site: Site
+    cell: Cell
+
+
+@dataclass(frozen=True, slots=True)
 class _Light:
     total: Floats
     direct: Floats
@@ -169,18 +175,31 @@ def read_named_run(
                 ),
                 names,
             )
-            site = read_site(objects, point.latitude, point.longitude)
-            cell = domain.grid.cell(objects, domain.heights_path, site)
+            place = read_place(objects, model, point)
             complete.result()
-            steps = pool.map(lambda file: _steps(file, domain, run, hours, cell), files)
+            steps = pool.map(lambda file: _steps(file, domain, run, hours, place.cell), files)
             series = dict(zip(names, steps, strict=True))
         except ObjectMissingError:
             raise _not_ready() from None
+    return run_answer(model, run, hours, place, series)
+
+
+def read_place(objects: StoreObjects, model: Model, point: Point) -> Place:
+    domain = _DOMAINS[model]
+    site = read_site(objects, point.latitude, point.longitude)
+    return Place(site, domain.grid.cell(objects, domain.heights_path, site))
+
+
+def run_answer(
+    model: Model, run: datetime, hours: int, place: Place, series: Mapping[str, Floats]
+) -> dict[str, object]:
+    """The service's answer from the model's own steps, which start at the run."""
+    site, cell = place.site, place.cell
     for name, held in series.items():
         low, high = _STATE_LIMITS.get(name, _LIGHT_LIMITS)
         if (held < low).any() or (held > high).any():
             raise unreadable()
-    reading = _Reading(domain, run, hours, cell, series)
+    reading = _Reading(_DOMAINS[model], run, hours, cell, series)
     values = _values(reading, site)
     units = {str(name): name.unit for name in VARIABLES}
     columns = {str(name): _column(values[name], _DECIMALS[name.unit]) for name in VARIABLES}

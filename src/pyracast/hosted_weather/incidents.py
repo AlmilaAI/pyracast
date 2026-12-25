@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from django.db.models import OuterRef, QuerySet
 
-from pyracast.openmeteo.client import ExchangeOutcome
+from pyracast.openmeteo.client import Endpoint, ExchangeOutcome
 from pyracast.provider_retry import rate_limit_retry_after
 
 from .capacity import ACCESS_CODES
@@ -93,6 +93,10 @@ def observe_exchange(
     now: datetime,
     item: HostedRunRecheck | None,
 ) -> None:
+    # Nothing waits for this address. The morning's own requests meet a refusal of the account; here
+    # it could only close the road that brings the morning's weather.
+    if receipt.endpoint == Endpoint.ENSEMBLE:
+        return
     if receipt.reported_cost_status == "exceeded_estimate":
         _open(service, receipt, IncidentKind.PRICE, now, observed=receipt.reported_weight)
     if result.status_code == 429:

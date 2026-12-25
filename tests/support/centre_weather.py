@@ -102,6 +102,9 @@ def stored_run(site: Site, run: Run, share: float) -> CentreRun:
             "instants_utc": instants,
         }
         return _row(run, np.full((1, 3, len(instants)), 40.0), layout, 1)
+    if run.source == Source.WEATHERNEXT:
+        layout = {"points": [[site.latitude, site.longitude]], "hours_end_utc": list(range(1, 25))}
+        return _row(run, _clear_day(site, run.day)[None] * share, layout, 1)
     if run.source == Source.ENSEMBLE:
         values, layout = _over_the_box(ensemble_light(site, run.day, share))
         return _row(run, values, layout, 16)
