@@ -39,7 +39,9 @@ SENTENCE = "Teklifi ve hizmet koşullarını kabul ediyoruz."  # noqa: RUF001 --
 OFFER = OfferDocument(
     number="2026-13",
     issued_on=date(2026, 12, 24),
-    seller=Seller("Deniz Örnek", "0500 000 00 00", "deniz@posta.example", "Örnek VD 123"),
+    seller=Seller(
+        "Deniz Örnek", "0500 000 00 00", "deniz@posta.example", "Örnek VD 123", "Örnek Mah. No: 1"
+    ),
     legal_name="Örnek Enerji Üretim A.Ş.",
     plant_name="Örnek GES",
     net_price=Decimal("84000.00"),
@@ -50,6 +52,7 @@ OFFER = OfferDocument(
     valid_until=date(2027, 1, 31),
     terms_version=TERMS_VERSION,
     reads_plan=True,
+    mails_the_firm=True,
 )
 
 
