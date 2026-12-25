@@ -24,23 +24,24 @@ review plants and workspaces, change settings and read records.
 ## Records and pages
 - Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (forecast
   issues show metadata and weather runs, never forecast or meter values); accounts, addresses, second
-  factors, sessions and the rows of the former weather provider stay excluded.
-- Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
+  factors, sessions and the former weather provider's rows stay excluded.
+- Plant-location models need trash filters to hide trashed rows.
 - Times are Türkiye time; the weather grid, weather runs and weather account stay in labelled UTC.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from
   the [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations lists production imports without file names or contents
   and open forecast updates of eligible workspaces.
 - A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight, refused while an
   accepted offer covers the days after, and on at once. A plant that reaches only ourselves offers no button.
-  Who asked stays in its history.
 - Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their own plant's comparison, sent only after each was opened,
   or one text that names no customer.
+- "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first, then the
+  others with the reason.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
-  first hour starts the window and run time is unknown. Plant links show current matches.
+  first hour starts the window and run time is unknown.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. Support visits block that operator's sessions from reading or
   writing these pages.
@@ -56,8 +57,7 @@ review plants and workspaces, change settings and read records.
   [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings
   takes verified terms, opening balances or exposure estimates and resolves incidents with dated
-  evidence; stale forms never clear new
-  refusals, and point retries need restored access. Plant changes leave [audit events](audit-trail.md).
+  evidence; point retries need restored access. Plant changes leave [audit events](audit-trail.md).
 - Only platform administrators may confirm a plant code failing only its check character (some registry codes
   fail it), waiving no other rule and recording it in history. The console handles that confirmation, lookup
   retries, disconnects and held-code removal for any plant; resolving review reasons, picking ambiguous
