@@ -215,35 +215,32 @@ def _prepare_workspace_operation(
                 ),
             )
         return Add(row)
-    if isinstance(operation, Correct):
-        target = next((row for row in before if row.entry == operation.row.entry), None)
-        base_target = next((row for row in base if row.entry == operation.row.entry), None)
-        if target is not None:
-            _check_export_limit(
-                operation.row.export_limit_mw,
-                [row.export_limit_mw for row in (target, base_target) if row is not None],
-                clearable=clearable,
+    correction = operation.row
+    target = next((row for row in before if row.entry == correction.entry), None)
+    base_target = next((row for row in base if row.entry == correction.entry), None)
+    if target is None:
+        return operation
+    _check_export_limit(
+        correction.export_limit_mw,
+        [row.export_limit_mw for row in (target, base_target) if row is not None],
+        clearable=clearable,
+    )
+    if not correction.arrays:
+        return Correct(
+            _keeping_layout(
+                correction, target, target.stations, agreement_power_mw=agreement_power_mw
             )
-            if not operation.row.arrays:
-                return Correct(
-                    _keeping_layout(
-                        operation.row,
-                        target,
-                        target.stations,
-                        agreement_power_mw=agreement_power_mw,
-                    )
-                )
-            return Correct(
-                replace(
-                    operation.row,
-                    stations=_synced_stations(
-                        operation.row.stations,
-                        operation.row.inverter_station_count,
-                        operation.row.inverter_capacity_mw,
-                    ),
-                )
-            )
-    return operation
+        )
+    return Correct(
+        replace(
+            correction,
+            stations=_synced_stations(
+                correction.stations,
+                correction.inverter_station_count,
+                correction.inverter_capacity_mw,
+            ),
+        )
+    )
 
 
 def save_capacity(
