@@ -561,3 +561,17 @@ def test_refused_download_uses_the_readers_language(monkeypatch: pytest.MonkeyPa
             ("CSV", 2, "2026-11-01 11:00", "=1+1", formula),
             ("CSV", 3, "2026-11-01 12:00", "?", unreadable),
         ]
+
+
+def test_the_refused_rows_have_a_download_limit_of_their_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, root = open_files(monkeypatch)
+    job = send(client, root, b"Start,End,MW\n2026-11-01 11:00,2026-11-01 12:00,?\n")
+    deliver(job["id"])
+    url = f"{root}{job['id']}/refused.xlsx"
+
+    statuses = [client.get(url).status_code for _ in range(21)]
+
+    assert statuses == [200] * 20 + [429]
+    assert client.get(root).status_code == 200
