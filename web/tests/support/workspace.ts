@@ -254,6 +254,44 @@ export const plant = {
     forecast_interval_minutes: 60,
     display_units: defaultDisplayUnits,
 } satisfies Mock<Schemas["PlantOutput"]>;
+export const ownSiteRegime: Mock<Schemas["PlantOutput"]>["regime"] = {
+    revision: 1,
+    rows: [
+        {
+            entry: 1,
+            first_day: "2026-01-01",
+            state: "current",
+            licence_kind: "unlicensed",
+            licence_power_mwe: null,
+            licence_power_mwm: null,
+            connection_power_mw: 0.6,
+            seller: "incumbent_supplier",
+            aggregator_name: null,
+            aggregator_code: null,
+            seller_other: null,
+            imbalance_cost_share_pct: null,
+            seller_fee_per_mwh: null,
+            seller_fee_currency: null,
+            scheme: "unlicensed_purchase",
+            scheme_other: null,
+            scheme_version: null,
+            has_scheme_addition: null,
+            scheme_addition: null,
+            scheme_ends_on: null,
+            call_letter_reference: null,
+            call_letter_date: null,
+            connection_agreement_date: null,
+            acceptance_date: null,
+            purchase_start: "2026-01-01",
+            grid_level: "distribution",
+            feeds_consumer_at_connection_point: true,
+            consumption_sites: [],
+            field_sources: { grid_level: "assumed" },
+            warnings: [],
+        },
+    ],
+};
+
 export const user = {
     id: 1,
     username: "solar.user",
@@ -477,11 +515,9 @@ export async function mockApi(
                 const isOwnSite = body.licence_choice === "unlicensed_own_site";
                 const permitted = body.permitted_power_mw ?? null;
                 const exportLimit = isOwnSite
-                    ? body.surplus_to_grid === "no"
+                    ? body.zero_export_device === "yes"
                         ? 0
-                        : body.surplus_to_grid === "yes"
-                          ? permitted
-                          : null
+                        : null
                     : permitted;
                 const inverterCapacity = isOwnSite ? permitted : null;
                 const created = {
@@ -565,24 +601,13 @@ export async function mockApi(
                 inverter_capacity_source:
                     isOwnSite && permitted !== null ? "assumed" : null,
                 export_limit_mw: isOwnSite
-                    ? body.surplus_to_grid === "no"
+                    ? body.zero_export_device === "yes"
                         ? 0
-                        : body.surplus_to_grid === "yes"
-                          ? permitted
-                          : null
+                        : null
                     : permitted,
-                export_limit_source: isOwnSite
-                    ? body.surplus_to_grid === "no"
-                        ? "declared"
-                        : body.surplus_to_grid === "yes" && permitted !== null
-                          ? "assumed"
-                          : null
-                    : permitted !== null
-                      ? "declared"
-                      : null,
                 seller: isLicensed
                     ? (body.seller ?? "self")
-                    : isOwnSite && body.surplus_to_grid === "no"
+                    : isOwnSite && body.zero_export_device === "yes"
                       ? "none"
                       : "incumbent_supplier",
                 seller_source: isLicensed ? "declared" : "assumed",

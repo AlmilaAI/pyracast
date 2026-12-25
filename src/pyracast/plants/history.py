@@ -30,7 +30,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
-from pyracast.plants.regime import plant_regime, with_latest_regime
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.delivery import forecasts_off_since, last_shown_day
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError, log_fault, stored_data
@@ -62,6 +62,7 @@ class OutlookReadings:
     unavailable: bool = False
     latest_usable_day: date | None = None
     production_by_upload: bool = False
+    has_confirmed_file: bool = False
     old_production_day: date | None = None
     forecast_reasons: Sequence[object] = ()
 
@@ -172,11 +173,6 @@ def plant_outlook(
             )
         plant = plants.get()
         plant.region = region
-        regime_rows = (
-            (() if (loaded := plant_regime(plant)) is None else loaded[1])
-            if target_date < today
-            else None
-        )
         if resolution_minutes is not None:
             require_resolution(resolution_minutes)
         requested = plant_forecast_interval(plant, resolution_minutes)
@@ -214,7 +210,6 @@ def plant_outlook(
                 mode=mode,
                 forecast_id=forecast_id,
                 official_plan_read=official_plan_read,
-                regime_rows=regime_rows,
                 extra_pending_calls=lazy_pending,
                 has_incidents_out=has_incidents,
             )
@@ -261,7 +256,6 @@ def plant_outlook(
                     target_date,
                     now=now,
                     official_plan_read=official_plan_read,
-                    regime_rows=regime_rows,
                 )
                 if issue is not None:
                     try:
@@ -309,6 +303,7 @@ def _add_readings(outlook: dict[str, Any], readings: OutlookReadings) -> None:
     outlook.update(
         readings_unavailable=readings.unavailable,
         production_by_upload=readings.production_by_upload,
+        has_confirmed_file=readings.has_confirmed_file,
         old_production_day=readings.old_production_day,
         forecast_reasons=readings.forecast_reasons,
     )

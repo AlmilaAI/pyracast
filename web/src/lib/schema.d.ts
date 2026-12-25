@@ -2598,15 +2598,13 @@ export interface components {
          *     * `agreement_power` - Agreement Power
          *     * `export_limit` - Export Limit
          *     * `inverter_capacity` - Inverter Capacity
-         *     * `agreement_and_export_limit` - Agreement And Export Limit
          * @enum {string}
          */
         MissingPowerFieldEnum:
             | "licence_power"
             | "agreement_power"
             | "export_limit"
-            | "inverter_capacity"
-            | "agreement_and_export_limit";
+            | "inverter_capacity";
         /**
          * @description * `roof` - On a roof
          *     * `ground_fixed` - On land, fixed
@@ -3299,6 +3297,11 @@ export interface components {
             provisional_record_days?: number | null;
             /** @default false */
             production_by_upload?: boolean;
+            /**
+             * @description True while a confirmed production file is still being saved.
+             * @default false
+             */
+            has_confirmed_file?: boolean;
             /** Format: date */
             old_production_day?: string | null;
             /**
@@ -3412,9 +3415,9 @@ export interface components {
             permitted_power_mw?: number | null;
             /** Format: double */
             inverter_capacity_mw?: number | null;
-            surplus_to_grid?:
+            zero_export_device?:
                 | (
-                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["ZeroExportDeviceEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
@@ -4051,12 +4054,6 @@ export interface components {
                 | null;
             /** Format: double */
             export_limit_mw: number | null;
-            export_limit_source:
-                | (
-                      | components["schemas"]["ValueSourceEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
             seller: components["schemas"]["SellerKindEnum"];
             seller_source: components["schemas"]["ValueSourceEnum"];
             grid_level:
@@ -4539,9 +4536,9 @@ export interface components {
             permitted_power_mw?: number | null;
             /** Format: double */
             inverter_capacity_mw?: number | null;
-            surplus_to_grid?:
+            zero_export_device?:
                 | (
-                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["ZeroExportDeviceEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
@@ -4582,9 +4579,9 @@ export interface components {
             permitted_power_mw?: number | null;
             /** Format: double */
             inverter_capacity_mw?: number | null;
-            surplus_to_grid?:
+            zero_export_device?:
                 | (
-                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["ZeroExportDeviceEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
@@ -4640,13 +4637,6 @@ export interface components {
         SupportEditingInput: {
             editing: boolean;
         };
-        /**
-         * @description * `yes` - Yes
-         *     * `no` - No
-         *     * `not_sure` - Not sure
-         * @enum {string}
-         */
-        SurplusToGridEnum: "yes" | "no" | "not_sure";
         /**
          * @description * `single_rate` - Single-rate
          *     * `time_of_use` - Three-time
@@ -4753,6 +4743,13 @@ export interface components {
          * @enum {string}
          */
         WorkspaceRoleEnum: "admin" | "viewer";
+        /**
+         * @description * `no` - No
+         *     * `yes` - Yes, nothing goes to the grid
+         *     * `not_sure` - Not sure
+         * @enum {string}
+         */
+        ZeroExportDeviceEnum: "no" | "yes" | "not_sure";
         ZeroPriceHoursOutput: {
             periods: components["schemas"]["PeriodInput"][];
             /** Format: double */

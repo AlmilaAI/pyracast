@@ -19,7 +19,7 @@
         "ProductionImport": 13271,
         "ForecastPerformance": 25211,
         "ReminderEditor": 15259,
-        "SettingsSection": 38838,
+        "SettingsSection": 39975,
         "PlantCode": 10132,
         "RegimeSection": 13211,
         "MarketParticipantSection": 9061,
@@ -27,8 +27,8 @@
         "NewWorkspaceDialog": 5233,
         "workbookBlob": 89732,
         "copyState": 7452,
-        "english": 84103,
-        "turkish": 89552
+        "english": 86816,
+        "turkish": 92289
     },
     "otherOnDemand": 117629
 }

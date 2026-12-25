@@ -109,6 +109,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         recent=False,
     ),
+    "forecast_version_failed": Presentation(
+        gettext_lazy("Forecasts by the earlier method"),
+        gettext_lazy(
+            "The newest method failed, so the one before it made the forecast; the email is not "
+            "affected. Look for method_version_failed in the worker's log on the server."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
     "regular_mail_not_planned": Presentation(
         gettext_lazy("Daily email not planned"),
         gettext_lazy(

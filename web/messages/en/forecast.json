@@ -38,7 +38,7 @@
         "oldProductionRecordAdvice": "Upload a new file to keep the forecast close.",
         "latestUsableProductionImport": "Upload production file",
         "provisionalForecast": "Provisional forecast, based on {days} days of the plant's production.",
-        "forecastEmailLater": "The forecast email starts after 14 days.",
+        "forecastEmailLater": "The forecast email starts with 14 days of production.",
         "inService": "In service: {state}",
         "stateSince": "{state} (since {day})",
         "inServiceWithStations": "{working}/{count} {count, plural, one {station} other {stations}}, {panels}",

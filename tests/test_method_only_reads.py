@@ -42,6 +42,7 @@ FORECAST_KEYS = {
     "assumed_state",
     "provisional_record_days",
     "production_by_upload",
+    "has_confirmed_file",
     "old_production_day",
     "forecasts_off_since",
     "readings_unavailable",

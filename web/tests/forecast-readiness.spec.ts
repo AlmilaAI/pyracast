@@ -28,8 +28,12 @@ const heldNotice = (tr: boolean) =>
         : "Pyracast stopped the EIC code connection. Write to Pyracast to connect it again.";
 const fileLength = (tr: boolean) =>
     tr
-        ? "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
-        : "The last 14 days of hourly production are enough for a forecast. A file of three months or longer also shows your past days in Comparison.";
+        ? "Dosyada en az son üç haftanın saatlik üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
+        : "The file should cover at least the last three weeks of hourly production. A file of three months or longer also shows your past days in Comparison.";
+const waitsForMeter = (tr: boolean) =>
+    tr
+        ? "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
+        : "The first forecast needs at least 7 days of market meter readings; past days count too.";
 const upload = (tr: boolean) =>
     tr ? "Üretim dosyası yükle" : "Upload production file";
 const review = { code: "in_review", actor: "platform_admin" };
@@ -337,6 +341,59 @@ for (const language of ["en", "tr"] as const)
                 ).not.toContainText(/\d/);
             }
         });
+        test(`a file of three days asks for a longer one in ${language} at ${width}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 844 });
+            const counted = tr
+                ? "Tahmin için 7 günlük üretim gerekiyor, şu an 3 gün var."
+                : "Production so far: 3 of the 7 days a forecast needs.";
+            const longer = tr
+                ? "En az son üç haftanın üretim dosyasını yükleyin."
+                : "Upload a production file of at least the last three weeks.";
+            const short = {
+                code: "gathering_history",
+                actor: "workspace_admin",
+                remedy: "production_file",
+                progress: { ...progress, meter_days: 3 },
+            };
+            const link = page
+                .locator("section.panel")
+                .getByRole("link", { name: upload(tr) });
+
+            const show = await workspace(page, language, false);
+            await show([short], `${counted} ${longer}`);
+            await expect(link).toHaveAttribute(
+                "href",
+                "/app/w/1/plants/11/production/#production-import",
+            );
+            await expect(page.getByText(waitsForMeter(tr))).toHaveCount(0);
+            expect(await accessibilityViolations(page, "main")).toEqual([]);
+
+            await show(
+                [{ ...short, actor: "none", remedy: undefined }],
+                tr
+                    ? "İlk tahmin için geçmiş veriler toplanıyor: 3/7 gün."
+                    : "Gathering history for the first forecast: 3 of 7 days.",
+            );
+            await expect(link).toHaveCount(0);
+
+            const showViewer = await workspace(page, language, false, "viewer");
+            await showViewer([short], counted);
+            await expect(link).toHaveCount(0);
+        });
+        test(`a plant on files reads nothing about the market meter in ${language} at ${width}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 844 });
+            const show = await workspace(page, language, false);
+            await show(
+                [production("production_file")],
+                tr ? "Henüz üretim verisi yok." : "No production data yet.",
+            );
+            await expect(page.getByText(fileLength(tr))).toBeVisible();
+            await expect(page.getByText(waitsForMeter(tr))).toHaveCount(0);
+        });
         test(`viewers see who can reconnect a stopped code in ${language} at ${width}`, async ({
             page,
         }) => {
@@ -435,12 +492,7 @@ for (const language of ["en", "tr"] as const)
                     tr ? "EIC kodunu kontrol et" : "Check EIC code",
                 ],
             ] as const) {
-                await show(
-                    [production(remedy)],
-                    tr
-                        ? "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
-                        : "The first forecast needs at least 7 days of market meter readings; past days count too.",
-                );
+                await show([production(remedy)], waitsForMeter(tr));
                 await expect(
                     page.getByRole("link", { name: link }),
                 ).toHaveAttribute("href", codePage);

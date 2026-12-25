@@ -36,6 +36,7 @@ TOOLING = frozenset(
         "test_capacity_measurement",
         "test_ci_artifacts",
         "test_ci_images",
+        "test_ci_ports",
         "test_ci_result",
         "test_container_log_lines",
         "test_database_dead_peer",

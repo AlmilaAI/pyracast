@@ -27,7 +27,7 @@ from pyracast.plants.production import (
     native_production_days,
     production_timezone,
 )
-from pyracast.plants.regime import plant_regime, with_latest_regime
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.delivery import last_shown_day
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError, log_fault, stored_data
@@ -148,8 +148,6 @@ def plant_days(
         if (shown_through := last_shown_day(region, now)) is not None:
             last = min(last, shown_through)
         production, native_by_day = _production_days(plant, today, now)
-        loaded_regime = plant_regime(plant)
-        regime_rows = () if loaded_regime is None else loaded_regime[1]
         days_range = tuple(
             first + timedelta(days=offset) for offset in range((last - first).days + 1)
         )
@@ -167,7 +165,6 @@ def plant_days(
             now=now,
             preloaded_production=native_by_day,
             official_plan_read=official_plan_read,
-            regime_rows=regime_rows,
             extra_pending_calls=lazy_pending,
             has_incidents_out=has_incidents,
         )
