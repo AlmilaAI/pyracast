@@ -41,7 +41,6 @@ from pyracast.background.lease import claimable
 from pyracast.background.retry_policy import MAIL
 from pyracast.epias import TIMEZONE
 from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, RestoreHold
-from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
@@ -217,7 +216,7 @@ SILENT: Mapping[Scope, Callable[[], Q]] = {
     "metering": lambda: silent_by("plant__region", region_ids),
     "market_incidents": lambda: silent_by("collection", meters_of),
     "official_schedules": lambda: silent_by("resource", plan_units_of),
-    "weather": lambda: silent_points(WeatherFeed.objects.all()),
+    "weather": silent_points,
 }
 
 

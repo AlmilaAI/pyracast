@@ -3,6 +3,7 @@ from typing import Any
 
 from django.db.models import Case, Exists, OuterRef, Q, QuerySet
 
+from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.regions.customer_order import rank_by, silent_by
 from pyracast.regions.models import Region
@@ -21,5 +22,5 @@ def point_rank(points: QuerySet[Any]) -> Case:
     return rank_by("pk", partial(_points_of, points=points))
 
 
-def silent_points(points: QuerySet[Any]) -> Q:
-    return silent_by("pk", partial(_points_of, points=points))
+def silent_points() -> Q:
+    return silent_by("pk", partial(_points_of, points=WeatherFeed.objects.all()))
