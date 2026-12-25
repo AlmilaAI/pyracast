@@ -45,7 +45,8 @@ class Weights:
 
     @property
     def layers(self) -> int:
-        return sum(name.endswith(".series_rope.signal") for name in self._tensors)
+        blocks = (name for name in self._tensors if name.startswith("encoder.block."))
+        return len({name.split(".")[2] for name in blocks})
 
     def __call__(self, name: str) -> Floats:
         stored = self._read(name)

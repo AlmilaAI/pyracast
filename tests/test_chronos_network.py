@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -65,4 +66,15 @@ def test_a_file_of_another_type_shape_or_build_is_refused(path: Path) -> None:
     del held["frame.mlp.hidden_layer.bias"]
     chronos_model.write(path, held)
     with pytest.raises(WeightsError, match=r"no frame\.mlp\.hidden_layer\.bias"):
+        median_ahead(Weights(path), chronos_model.series())
+
+
+@pytest.mark.parametrize("name", ["1.series_rope.signal", "2.mlp.wo.weight"])
+def test_a_file_whose_last_layer_is_incomplete_is_refused(name: str, path: Path) -> None:
+    held = chronos_model.tensors()
+    name = f"encoder.block.{chronos_model.LAYERS - 1}.layer.{name}"
+    held[f"{name}?"] = held.pop(name)
+    chronos_model.write(path, held)
+
+    with pytest.raises(WeightsError, match=f"no {re.escape(name)}"):
         median_ahead(Weights(path), chronos_model.series())
