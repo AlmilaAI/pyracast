@@ -6,8 +6,9 @@ from enum import IntEnum, StrEnum
 
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
-# A run counts for a day when it lay at the source at the last look of the morning before.
+# A run is in time for a day when it lay at the source at the last look of the morning before.
 LAST_LOOK_UTC = time(5, 50)
+LAST_LOOK_BEFORE_DAY = DAY - timedelta(hours=LAST_LOOK_UTC.hour, minutes=LAST_LOOK_UTC.minute)
 
 
 class Source(IntEnum):
@@ -38,7 +39,7 @@ ROADS = {
 
 
 def last_look(day: date) -> datetime:
-    return datetime.combine(day - DAY, LAST_LOOK_UTC, UTC)
+    return datetime.combine(day, time(), UTC) - LAST_LOOK_BEFORE_DAY
 
 
 def last_day_looked_for(now: datetime) -> date:

@@ -2,7 +2,6 @@
 
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import datetime
 from functools import partial
 from time import sleep
 
@@ -23,7 +22,7 @@ from pyracast.outbound import TIMEOUT
 
 from ..runs import Road, Run, Source
 from .cloud_layers import read_cloud_layers
-from .content import LEAST_LIGHT, MOST_LIGHT, Content, LateRunError
+from .content import LEAST_LIGHT, MOST_LIGHT, Content
 from .ensemble import read_ensemble
 from .icon import read_icon
 from .met_office import read_met_office
@@ -80,9 +79,9 @@ def _public_token() -> httpx.QueryParams:
 
 
 def read_run(
-    run: Run, road: Road, points: Sequence[tuple[float, float]], *, by: datetime, seconds: float
+    run: Run, road: Road, points: Sequence[tuple[float, float]], *, seconds: float
 ) -> tuple[Content, int]:
-    """The run's values and the bytes read for them; refused if it was published after `by`."""
+    """The run's values and the bytes read for them."""
     token = _public_token() if road == Road.AZURE else None
     with store_client(ADDRESSES[run.source, road], token) as client:
         objects = StoreObjects(client, _limits_for(run, seconds))
@@ -91,7 +90,7 @@ def read_run(
                 case Source.ENSEMBLE:
                     content = read_ensemble(objects, run)
                 case Source.MET_OFFICE:
-                    content = read_met_office(objects, run, MET_OFFICE_FOLDERS[road], by)
+                    content = read_met_office(objects, run, MET_OFFICE_FOLDERS[road])
                 case Source.ICON:
                     with store_client(ADDRESSES[Source.CLOUD_LAYERS, Road.AWS]) as store:
                         places = StoreObjects(store, _limits_for(run, seconds))
@@ -103,6 +102,4 @@ def read_run(
     values = content.values
     if content.published_at is None or not ((values >= LEAST_LIGHT) & (values <= MOST_LIGHT)).all():
         raise unreadable()
-    if content.published_at > by:
-        raise LateRunError(content.published_at)
     return replace(content, values=np.maximum(values, 0)), objects.bytes

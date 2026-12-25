@@ -25,7 +25,7 @@ from pyracast.update_clock import update_windows
 from .models import CentreRun, Gap
 from .reading.child import MOST_SECONDS, ReadRun, most_seconds, read_apart
 from .reading.weathernext import RunReplacedError, read_weathernext
-from .reads import same_at_every_shared_point
+from .reads import CAME_IN_TIME, same_at_every_shared_point
 from .runs import (
     DAY,
     ROADS,
@@ -110,7 +110,7 @@ def _old(run: Run, now: datetime) -> bool:
     return run.starts_at < now - GAP_AFTER
 
 
-def _wanted(now: datetime, gaps: Mapping[Run, str]) -> Iterator[Run]:
+def _wanted(now: datetime, in_time: Collection[Run]) -> Iterator[Run]:
     """The runs that a forecast could read, newest day first."""
     newest = now.astimezone(UTC).date() + 2 * DAY
     for back in range(HISTORY_DAYS + 2):
@@ -118,8 +118,8 @@ def _wanted(now: datetime, gaps: Mapping[Run, str]) -> Iterator[Run]:
         morning = morning_run(day)
         yield morning
         yield ensemble_run(day)
-        # The run of the evening stands in until the later one is kept.
-        if now < last_look(day) or gaps.get(morning) != "":
+        # The run of the evening stands in unless the later one came in time.
+        if now < last_look(day) or morning not in in_time:
             yield evening_run(day)
         if back <= POINT_HISTORY_DAYS + 1:
             yield cloud_run(day)
@@ -134,12 +134,16 @@ def next_run(
     if not WeatherFeed.objects.filter(mode=Mode.PAID).exists():
         return None
     tried = tries or {}
-    # Every run on record with its gap, which is empty for one that is kept.
-    gaps = {
-        Run(Source(source), starts_at): gap
-        for source, starts_at, gap in CentreRun.objects.values_list("source", "starts_at", "gap")
+    on_record = {
+        Run(Source(source), starts_at): in_time
+        for source, starts_at, in_time in CentreRun.objects.annotate(
+            in_time=CAME_IN_TIME
+        ).values_list("source", "starts_at", "in_time")
     }
-    absent = [run for run in _wanted(now, gaps) if run not in gaps and run.job not in without]
+    in_time = {run for run, came in on_record.items() if came}
+    absent = [
+        run for run in _wanted(now, in_time) if run not in on_record and run.job not in without
+    ]
     absent.sort(key=lambda run: 1 + tried.get(run.job, 0) if _old(run, now) else 0)
     return next((run for run in absent if _seconds_for(run, now)), None)
 
@@ -247,14 +251,12 @@ def _read(run: Run, now: datetime, seconds: float) -> CentreRun | None:
     until = monotonic() + seconds
     points = _points(run)
     gaps: list[Gap] = []
-    published_at = None
     for left, road in zip(range(len(roads), 0, -1), roads, strict=True):
         try:
             answer = read_apart(
                 run,
                 road,
                 points,
-                by=last_look(run.day),
                 seconds=(until - monotonic()) / left,
                 wait=waiting,
             )
@@ -263,16 +265,10 @@ def _read(run: Run, now: datetime, seconds: float) -> CentreRun | None:
             if error.code in _FAILURES:
                 gaps.append(_FAILURES[error.code])
             continue
-        if isinstance(answer, ReadRun):
-            return _row(run, road, answer)
-        gaps.append(Gap.LATE)
-        published_at = published_at or answer.published_at
-    if len(gaps) < len(ROADS[run.source]) or (
-        set(gaps) != {Gap.LATE} and now < run.starts_at + GAP_AFTER
-    ):
+        return _row(run, road, answer)
+    if len(gaps) < len(ROADS[run.source]) or now < run.starts_at + GAP_AFTER:
         return None
-    gap = next(gap for gap in Gap if gap in gaps)
-    return _gap(run, gap, published_at)
+    return _gap(run, next(gap for gap in Gap if gap in gaps))
 
 
 def _read_weathernext(run: Run, now: datetime, paid_meter: PaidMeter) -> CentreRun | None:
@@ -306,10 +302,8 @@ def _log_not_read(run: Run, road: Road, code: str) -> None:
     )
 
 
-def _gap(run: Run, gap: Gap, published_at: datetime | None = None) -> CentreRun:
-    return CentreRun(
-        source=run.source, starts_at=run.starts_at, day=run.day, gap=gap, published_at=published_at
-    )
+def _gap(run: Run, gap: Gap) -> CentreRun:
+    return CentreRun(source=run.source, starts_at=run.starts_at, day=run.day, gap=gap)
 
 
 def _row(run: Run, road: Road, answer: ReadRun) -> CentreRun:
