@@ -31,6 +31,11 @@ def long_day(day: date) -> str:
     return date_format(day, pgettext("forecast mail sentence day", "l j F Y"))
 
 
+def nearby_day(day: date) -> str:
+    """For a day at most a few months ahead."""
+    return date_format(day, pgettext("forecast mail sentence day without year", "l j F"))
+
+
 def moment_text(moment: datetime) -> str:
     return date_format(moment, pgettext("forecast mail time", "j M Y, H:i"))
 

@@ -40,6 +40,7 @@ from pyracast.plants.report_identity import mail_plant_name
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 logger = logging.getLogger(__name__)
+LAST_MAIL_FAILED = "notification_last_mail_line_failed"
 OPEN_LOSS_PROMPT_FAILED = "notification_open_loss_prompt_failed"
 PREVIOUS_TOTAL_FAILED = "notification_previous_total_failed"
 UPDATE_DETAILS_FAILED = "notification_update_details_failed"

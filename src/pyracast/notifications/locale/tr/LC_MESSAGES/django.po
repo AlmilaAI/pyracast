@@ -401,6 +401,10 @@ msgid "The forecast email is switched on for the person who added the plant."
 msgstr "Tahmin e-postası santrali ekleyen kişiye açıldı."
 
 #, python-format
+msgid "The forecast emails go on after %(day)s."
+msgstr "Tahmin e-postaları %(day)s gününden sonra da sürüyor."
+
+#, python-format
 msgctxt "forecast mail update lead"
 msgid ""
 "The forecast for %(day)s was updated and replaces the %(previous_time)s "
@@ -437,6 +441,15 @@ msgid ""
 msgstr ""
 "Tahmin güncellendi. %(previous_time)s e-postası size ulaştıysa onun yerine "
 "bunu kullanın."
+
+#, python-format
+msgid ""
+"The last forecast email comes on %(day)s and covers %(next_day)s. From then "
+"on you need a forecast of your own. Questions: %(contact)s"
+msgstr ""
+"Son tahmin e-postası %(day)s günü gelir ve %(next_day)s gününü kapsar. "
+"Sonraki günlerin tahminini sizin hazırlamanız gerekir. Sorularınız için: "
+"%(contact)s"
 
 msgid ""
 "The last production record is from %(day)s. Upload a new file to keep the "
@@ -620,6 +633,10 @@ msgstr "j F Y, H:i"
 msgctxt "forecast mail update short time"
 msgid "j M, H:i"
 msgstr "j F, H:i"
+
+msgctxt "forecast mail sentence day without year"
+msgid "l j F"
+msgstr "j F l"
 
 msgctxt "forecast mail sentence day"
 msgid "l j F Y"

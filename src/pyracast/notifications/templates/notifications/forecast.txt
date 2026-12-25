@@ -4,6 +4,8 @@
 {% endif %}{% if heading %}{{ heading }}
 {{ workspace }}
 
+{% endif %}{% if last_mail %}{{ last_mail }}
+
 {% endif %}{% if no_data %}{{ no_data }}{% if step.link %}
 {{ step.link_label }}:
 {{ step.link }}{% endif %}

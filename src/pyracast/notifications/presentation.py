@@ -86,6 +86,7 @@ class ForecastReport(MailIdentity):
     today_provisional: bool = False
     outages_unchecked_since: datetime | None = None
     missing_forecast: Step | None = None
+    last_mail: str = ""
 
     @property
     def mailed_days(self) -> tuple[ReportDay, ...]:
@@ -505,6 +506,9 @@ def present_report(
         outages_unchecked_since=datetime.fromisoformat(unchecked)
         if isinstance(unchecked := context.get(OUTAGES_UNCHECKED_SINCE), str)
         else None,
+        last_mail=last_mail["text"]
+        if isinstance(last_mail := context.get("last_mail"), dict)
+        else "",
         missing_forecast=Step(**step)
         if isinstance(step := context.get("missing_forecast"), dict)
         else None,

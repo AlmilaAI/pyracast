@@ -56,6 +56,7 @@ from pyracast.notifications.preparation import (
     delivery_record,
     discard_freeze,
     freeze_outdated,
+    limited_last_mail,
     precompute_production,
     prepare_delivery,
     revalidate_before_transmit,
@@ -561,7 +562,10 @@ def _claim_assessed(
 def _read_before_locks(
     delivery: NotificationDelivery, now: datetime, known: ProductionDays
 ) -> ProductionDays:
-    production = precompute_production(delivery, now, known)
+    production = replace(
+        precompute_production(delivery, now, known),
+        last_mail=limited_last_mail(delivery, known.last_mail),
+    )
     if not delivery.is_update:
         return production
     return replace(production, update_causes=limited_update_causes(delivery, now))
