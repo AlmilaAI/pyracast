@@ -237,10 +237,16 @@ WEATHER_WAITS: dict[ForecastWaitCode, StrPromise] = {
 def _collecting(reason: ForecastReason) -> str:
     if (progress := reason.progress) is None:
         return str(WEATHER_WAITS.get(reason.code, ""))
-    returning = _("Forecasts return after %(required)s days of production (%(days)s so far).") % {
-        "required": progress.required_meter_days,
-        "days": min(progress.meter_days, progress.required_meter_days),
-    }
+    if progress.meter_days < progress.required_meter_days:
+        returning = _(
+            "Forecasts return after %(required)s days of production (%(days)s so far)."
+        ) % {"required": progress.required_meter_days, "days": progress.meter_days}
+    elif progress.meter_hours < progress.required_meter_hours:
+        returning = _(
+            "Forecasts return after %(required)s daylight hours of production (%(hours)s so far)."
+        ) % {"required": progress.required_meter_hours, "hours": progress.meter_hours}
+    else:
+        return ""
     settled = _("This email carries them again after %(days)s days.") % {
         "days": SETTLED_RECORD_DAYS
     }
