@@ -48,7 +48,6 @@ import {
     ForecastUpdatingReceipt,
     LargeUpdateConfirmNotice,
     largeUpdateConfirmation,
-    receiptForecastDate,
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
 import { hasPendingChange, staleVersion } from "./outage/change";
@@ -340,7 +339,7 @@ function useReturnReceipt(
     canAttach: (id: number) => boolean,
 ) {
     const announce = useAnnounce();
-    const receipt = useReceipt();
+    const receipt = useReceipt({ outage: true });
     const t = useTranslations("OpenLosses");
     const titleOf = useOutageTitle();
     const receiptRef = useRef<HTMLParagraphElement>(null);
@@ -464,7 +463,7 @@ export function OpenLossCheck({
     const units = usePlantUnits();
     const { manage: direct, propose } = useWorkspaceCapabilities();
     const announce = useAnnounce();
-    const receipt = useReceipt();
+    const receipt = useReceipt({ outage: true });
     const message = useWriteErrorMessage();
     const heading = useId();
     const [activity, setActivity] = useState<LossActivity>(idle);
@@ -912,19 +911,18 @@ export function OpenLossCheck({
             {forecastUpdate && !resource.denied && (
                 <ForecastUpdatingReceipt
                     receipt={forecastUpdate}
-                    forecastHref={
+                    forecast={
                         surface === "outages"
-                            ? routes.plant(
-                                  scope.tenant_id,
-                                  scope.region_id,
-                                  "forecast",
-                                  {
-                                      date: receiptForecastDate(
-                                          forecastUpdate,
-                                          today,
+                            ? {
+                                  today,
+                                  href: (date) =>
+                                      routes.plant(
+                                          scope.tenant_id,
+                                          scope.region_id,
+                                          "forecast",
+                                          { date },
                                       ),
-                                  },
-                              )
+                              }
                             : undefined
                     }
                 />

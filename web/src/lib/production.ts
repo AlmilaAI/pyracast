@@ -158,19 +158,8 @@ export function mergedRevertOutcome(
 
 type SourcedReading = Pick<Interval, "observation" | "effective">;
 
-// The source saved with an entered value; one from before the plant's market code has no entry to correct.
-export function storedSource({
-    observation,
-    effective,
-}: SourcedReading): string | undefined {
-    if (observation != null) return observation.source;
-    return effective?.source_kind === "manual" && !effective.aggregated
-        ? effective.source
-        : undefined;
-}
-
 export function productionSource(row: SourcedReading): ProductionSource {
-    const stored = storedSource(row);
+    const stored = row.observation?.source;
     if (stored !== undefined)
         return stored === "operator" ? "manual" : "uploaded";
     if (row.effective?.source_kind === "settlement_injection")
