@@ -341,6 +341,27 @@ test("a plant new in the list waits for the read that is under way", async ({
     expect(busy.most).toBe(1);
 });
 
+test("a file saved just after midnight carries the day of its figures", async ({
+    page,
+}) => {
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map<number, Reply>([
+            [11, forecast([1])],
+            [12, forecast([2])],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
+    await page.clock.setSystemTime("2026-11-10T21:00:05Z");
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    expect((await download).suggestedFilename()).toBe(
+        `pyracast-w1-sunfield-energy-${TOMORROW}-all-plants.xlsx`,
+    );
+});
+
 test("without a line the last figure stays with its age, and an answer over five minutes old is read again", async ({
     page,
 }) => {
