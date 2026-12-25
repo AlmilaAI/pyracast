@@ -195,7 +195,7 @@ def _psycopg_error(error: BaseException) -> psycopg.Error | None:
 
 def _format_database_error(error: DatabaseError | psycopg.Error) -> str:
     pg_error = _psycopg_error(error)
-    parts: list[str] = []
+    parts = [type(pg_error or error).__name__]
     if pg_error is not None:
         diag = pg_error.diag
         fields = (
@@ -205,10 +205,9 @@ def _format_database_error(error: DatabaseError | psycopg.Error) -> str:
             ("column", diag.column_name),
             ("constraint", diag.constraint_name),
         )
-        parts = [f"{label}={value}" for label, value in fields if value]
-    detail = f" ({', '.join(parts)})" if parts else ""
+        parts += [f"{label}={value}" for label, value in fields if value]
     return (
-        f"Database error during migration{detail}. "
+        f"Database error during migration ({', '.join(parts)}). "
         "Row values are omitted; inspect the PostgreSQL container log on the host for details."
     )
 
