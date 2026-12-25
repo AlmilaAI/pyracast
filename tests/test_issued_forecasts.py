@@ -578,4 +578,3 @@ def test_issue_options_reads_quarter_versions_and_skips_off_day_plan_candidates(
     assert (ready.forecast_id, ready.version_id) == (issue_d1.pk, ver.pk)
     assert ready.quarter_intervals is not None
     assert len(ready.quarter_intervals) == 96
-# Run once beside this change.

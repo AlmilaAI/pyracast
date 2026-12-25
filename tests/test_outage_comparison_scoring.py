@@ -659,4 +659,3 @@ def test_outage_hour_and_missing_value_day_agreement_and_full_outage_reason(
     [comp3] = read.compare(-4, -4)
     assert comp3["reason"] == "full_outage"
     assert comp3["compared_intervals"] == 0
-# Run once beside this change.

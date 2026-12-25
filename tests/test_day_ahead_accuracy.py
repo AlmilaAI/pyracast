@@ -412,4 +412,3 @@ def test_the_command_refuses_what_it_cannot_score(series_reads: SeriesReads) -> 
     assert str(refusal(*span_arguments(read, yesterday, yesterday))) == (
         f"Active plant {read.plant.pk} not found."
     )
-# Run once beside this change.

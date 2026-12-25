@@ -661,4 +661,3 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
             == expected_day_mwh
         )
         assert entry["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"] == 420.0
-# Run once beside this change.

@@ -190,4 +190,3 @@ def test_out_of_range_horizon_refuses_only_its_own_call(
     reconcile_forecast_updates(now)
     assert MethodIssueRefusal.objects.get(issue=row).reason == "inputs_mismatched"
     assert ForecastUpdateState.objects.get(plant=rp.plant, call_scope="today").status == "pending"
-# Run once beside this change.

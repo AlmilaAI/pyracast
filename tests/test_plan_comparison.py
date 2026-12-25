@@ -932,4 +932,3 @@ def test_plan_is_not_the_same_as_an_incomplete_or_coarser_forecast(
         match_plan_to_forecast(plan, dict.fromkeys(keys, Decimal(9)), (earlier,), MARKET_ZONE)
         is None
     )
-# Run once beside this change.

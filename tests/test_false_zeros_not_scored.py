@@ -407,4 +407,3 @@ def test_a_report_that_leaves_no_hour_out_says_nothing_of_it(
     _issued(series_reads, -1, time(9, 50))
     assert "left out" not in _report(series_reads, command, local_day(-1))
     assert "hours_left_out" not in _report(series_reads, command, local_day(-1), "--json")
-# Run once beside this change.

@@ -445,4 +445,3 @@ def test_two_scans_and_a_manual_start_share_one_request_for_missing_days(site: M
     with ThreadPoolExecutor(3) as pool:
         list(pool.map(start, [True, True, False]))
     assert RetrospectiveRequest.objects.filter(status="open").count() == 1
-# Run once beside this change.

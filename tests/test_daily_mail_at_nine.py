@@ -755,4 +755,3 @@ def _shown_everywhere(plant: Plant, now: datetime) -> set[int]:
         issue_keys(plant).filter(target_date=TOMORROW).order_by(*newest_first)[0].pk,
         ready.get(pk=plant.pk).newest,
     }
-# Run once beside this change.

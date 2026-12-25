@@ -1603,4 +1603,3 @@ def test_forecast_assumptions_and_open_outage_filter_have_a_public_contract() ->
     path = next(path for path in schema["paths"] if path.endswith("/plants/{plant_id}/outages/"))
     params = schema["paths"][path]["get"]["parameters"]
     assert "scope" in {item["name"] for item in params}
-# Run once beside this change.

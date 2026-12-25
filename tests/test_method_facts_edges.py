@@ -572,4 +572,3 @@ def test_method_facts_provenance_constraints_and_run_protection() -> None:
     with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("DELETE FROM hosted_weather_hostedrun WHERE id = %s", [run.pk])
     assert Plant.objects.filter(pk=plant.pk).exists()
-# Run once beside this change.

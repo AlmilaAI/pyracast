@@ -328,4 +328,3 @@ def test_a_plant_whose_production_is_not_public_says_so_on_its_company(
     plant = judged.add("Private", figures())
     judged.private.add(plant.pk)
     assert "Only people of the team may get it." in text(console.get(url("email_plant", plant.pk)))
-# Run once beside this change.

@@ -83,4 +83,3 @@ def test_the_email_sends_the_update_figure(
     (message,) = mail.outbox
     assert "140.00 MWh" in message.body
     assert attached_sheet(message)["C7"].value == 140
-# Run once beside this change.

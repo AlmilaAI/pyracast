@@ -379,4 +379,3 @@ def test_retrospective_uses_its_original_capacity_after_a_correction(
     issued = MethodIssue.objects.get(plant=site.plant, target_date=day)
     assert issued.capacity_id == request.capacity_id == capacity.pk
     assert calls[0].plant.facts_by_date[-1].dc_mw == 130.48
-# Run once beside this change.

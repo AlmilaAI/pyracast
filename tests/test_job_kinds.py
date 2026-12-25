@@ -228,4 +228,3 @@ def test_a_method_job_after_a_database_error_starts_on_a_usable_connection() -> 
     assert connection.connection.closed
 
     register_actors(StubBroker())["issue_method_forecast"].fn(-1)
-# Run once beside this change.

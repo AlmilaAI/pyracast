@@ -750,4 +750,3 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
     )
     assert health_count("delayed_shadow_updates", PAST_GRACE) == 0
     assert aifs_v2 > 0
-# Run once beside this change.

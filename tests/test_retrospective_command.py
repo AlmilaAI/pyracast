@@ -409,4 +409,3 @@ def test_trial_requires_a_plant_facts_revision(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(CommandError) as error:
         list(retrospective_lines(plant, (Slot(DAY, SLOT),), stored=False, now=NOW))
     assert (error.value.returncode, str(error.value)) == (2, "The plant has no method facts.")
-# Run once beside this change.

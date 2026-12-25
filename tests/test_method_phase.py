@@ -500,4 +500,3 @@ def test_method_work_due_and_history_allowed_isolate_shadow_jobs_in_both_directi
     )
     assert method_work_due(catch_up_at, catch_up_at) is True
     assert history_allowed(catch_up_at) is False
-# Run once beside this change.

@@ -417,4 +417,3 @@ def test_retrospective_read_falls_back_from_15_to_60_without_logging_damage(
         assert len(retro["intervals"]) == 24
         assert retro["energy_mwh"] == pytest.approx(22)
         assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
-# Run once beside this change.

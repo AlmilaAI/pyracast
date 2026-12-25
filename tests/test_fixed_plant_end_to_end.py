@@ -364,4 +364,3 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         entry.issue is not None and entry.issue.version == "open-blend-v5-shared"
         for entry in chosen.values()
     )
-# Run once beside this change.

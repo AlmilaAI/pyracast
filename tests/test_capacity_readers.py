@@ -228,4 +228,3 @@ def test_rules_for_a_missing_capacity_pin() -> None:
         refusal(tracking, None, PlantMethodFacts(), Region(), MORNING.date())
         == MethodIssueStatus.FACTS_INCOMPLETE
     )
-# Run once beside this change.

@@ -1559,4 +1559,3 @@ def test_location_change_and_meter_replacement_stay_independent_in_both_orders(
             == meter_revision
         )
         assert capacity_of(plant) == capacity
-# Run once beside this change.

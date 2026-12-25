@@ -526,4 +526,3 @@ def test_one_station_of_ten_is_a_tenth_and_a_limit_has_no_size() -> None:
 
 def test_the_plants_day_has_a_noon() -> None:
     assert output(12) == max(map(output, range(24)))
-# Run once beside this change.

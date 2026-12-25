@@ -647,4 +647,3 @@ def test_the_entropy_guard_catches_hidden_sources_and_boundary_bypasses() -> Non
     )
     assert benign_calls == []
     assert benign_violations == []
-# Run once beside this change.

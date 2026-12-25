@@ -1493,4 +1493,3 @@ def test_purge_removes_every_meter_edition_and_reversal_without_changing_a_neigh
     start, end = local_day_bounds(DAY, kept.current_configuration.timezone)
     rows, ids = select_measurements(kept.current_configuration, start, end, NOW)
     assert (ids, [r.energy_mwh for r in rows]) == ([complete.pk], [26] * 24)
-# Run once beside this change.

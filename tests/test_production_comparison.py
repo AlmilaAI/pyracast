@@ -496,4 +496,3 @@ def test_removed_plan_mode_and_plan_source_query_params_are_rejected(
         "plan_comparison",
     ):
         assert retired_day not in answer["days"][0]
-# Run once beside this change.

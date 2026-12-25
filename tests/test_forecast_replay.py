@@ -1833,4 +1833,3 @@ def test_an_issued_partial_meter_selection_replays_after_the_full_day_arrives(
     rows, _ = select_plant_meter(replay.plant, start, start + DAY, LIVE_SLOT)
     assert len(rows) == 24
     assert all(r.snapshot == full for r in rows)
-# Run once beside this change.

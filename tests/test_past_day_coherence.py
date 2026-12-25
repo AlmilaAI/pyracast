@@ -472,4 +472,3 @@ def test_dirty_past_day_with_prior_versions_keeps_coherent_versions_while_new_up
         extra_pending_calls=lambda: pending,
     ).by_day[target]
     assert {option.forecast_id: option.version_id for option in options} == v1_by_issue
-# Run once beside this change.

@@ -1748,4 +1748,3 @@ def test_an_outage_of_a_station_added_since_the_issue_dates_the_change(
     call = call_key_for_issue(issue, ZONE)
     (due,) = assess_plant_calls(rp.plant, out_at, call_keys=(call,)).due
     assert due.due_since == out_at
-# Run once beside this change.

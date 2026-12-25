@@ -371,4 +371,3 @@ def test_replaced_estimates_contribute_to_the_remaining_time(
     assert snapshot is not None
     assert snapshot.progress.completed == 11
     assert snapshot.minutes_left == 2
-# Run once beside this change.

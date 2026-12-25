@@ -24,4 +24,3 @@ def test_issue_selection_for_the_saved_range_uses_two_queries(
     assert selections[local_day(0)].issue is None
     with django_assert_num_queries(0):
         assert chosen_days(series_reads.plant, local_day(2), local_day(-7), now=NOW) == {}
-# Run once beside this change.

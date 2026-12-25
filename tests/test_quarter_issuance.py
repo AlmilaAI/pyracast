@@ -713,4 +713,3 @@ def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
     until_noon = quarter_powers(InverterAcInService(start, 5.0), InverterAcInService(noon, None))
     assert max(until_noon[:48]) <= 5.0
     assert until_noon[48:] == whole[48:]
-# Run once beside this change.

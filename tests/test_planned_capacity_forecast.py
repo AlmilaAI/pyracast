@@ -400,4 +400,3 @@ def test_the_query_and_the_rule_agree_on_which_dated_rows_count(
         assert plants.filter(layout_filters().computable).exists() is served, (basis, fault)
         assert plants.filter(layout_filters().refusal).exists() is not served, (basis, fault)
         assert not_forecast_yet_plants(JUST_AFTER_MIDNIGHT).filter(pk=plant.pk).exists()
-# Run once beside this change.

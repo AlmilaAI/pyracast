@@ -1224,4 +1224,3 @@ def test_round_energy_helpers_match_half_away_from_zero_and_normalize_negative_z
     assert not kwh_30kw.fits_hourly_step(Decimal("1.2340004"))
     assert kwh_5kw.fits_hourly_step(Decimal("0.00001"))
     assert not kwh_5kw.fits_hourly_step(Decimal("0.000001"))
-# Run once beside this change.

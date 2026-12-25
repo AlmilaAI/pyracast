@@ -1355,4 +1355,3 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     foreign.force_login(other_user)
     assert foreign.get(read.path("performance"), query).status_code in (403, 404)
     assert foreign.get(read.path("performance/export"), query).status_code in (403, 404)
-# Run once beside this change.

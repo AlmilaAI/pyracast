@@ -461,4 +461,3 @@ def test_site_free_plant_has_a_missing_forecast_alert_and_schedule_link(
     assert response.status_code == 200
     schedule = reverse("admin:workspace_official_schedules", args=(site_free.region.pk,))
     assert f'href="{schedule}">Plant schedule (KGÜP)</a>' in response.content.decode()
-# Run once beside this change.

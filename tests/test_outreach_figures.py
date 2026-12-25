@@ -430,4 +430,3 @@ def test_the_table_also_names_the_method_of_a_later_release() -> None:
 
     summary = load_workbook(BytesIO(table))["Özet"].iter_rows(max_col=2, values_only=True)
     assert ("Yöntem", "Open Blend v6, open-blend-v99") in list(summary)
-# Run once beside this change.

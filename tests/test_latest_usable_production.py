@@ -462,4 +462,3 @@ def test_saved_days_read_bounds_queries_and_rows_with_year_of_quarter_hour_produ
     # (2,880 rows) stays far below even one full-year scan (35,040 rows; 177,504 before bounding).
     assert observation_rows <= 4_500
     assert weather_rows <= 250
-# Run once beside this change.
