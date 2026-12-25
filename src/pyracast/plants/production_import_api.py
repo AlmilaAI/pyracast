@@ -1,7 +1,11 @@
+from collections import OrderedDict
+from hashlib import sha256
+from threading import Lock
 from typing import Any, cast
 
 from django.db.models import BooleanField, Case, QuerySet, Value, When
 from django.http import Http404, HttpResponse
+from django.utils import translation
 from django.utils.translation import gettext
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_field
@@ -234,6 +238,39 @@ def refusal_reasons() -> dict[str, str]:
     }
 
 
+_REFUSED_CACHE_LIMIT = 16 * 1024 * 1024
+_refused_cache_lock = Lock()
+_refused_cache: OrderedDict[tuple[int, int, str, str], bytes] = OrderedDict()
+_refused_cache_bytes = 0
+
+
+def _cached_refused_workbook(plant_id: int, job_id: int, raw: bytes) -> bytes:
+    global _refused_cache_bytes
+    key = (plant_id, job_id, sha256(raw).hexdigest(), translation.get_language() or "en")
+    with _refused_cache_lock:
+        if cached := _refused_cache.get(key):
+            _refused_cache.move_to_end(key)
+            return cached
+    header = [
+        gettext("Sheet"),
+        gettext("Row"),
+        gettext("Time"),
+        gettext("Raw value"),
+        gettext("Reason"),
+    ]
+    built = refused_rows_workbook(raw, header, refusal_reasons())
+    if len(built) <= _REFUSED_CACHE_LIMIT // 2:
+        with _refused_cache_lock:
+            previous = _refused_cache.pop(key, b"")
+            _refused_cache_bytes -= len(previous)
+            while _refused_cache and _refused_cache_bytes + len(built) > _REFUSED_CACHE_LIMIT:
+                _, evicted = _refused_cache.popitem(last=False)
+                _refused_cache_bytes -= len(evicted)
+            _refused_cache[key] = built
+            _refused_cache_bytes += len(built)
+    return built
+
+
 class RefusedRowsView(ImportView):
     content_negotiation_class = WorkbookNegotiation
 
@@ -245,15 +282,8 @@ class RefusedRowsView(ImportView):
         )
         if not job.refused_csv_gz:
             raise Http404
-        header = [
-            gettext("Sheet"),
-            gettext("Row"),
-            gettext("Time"),
-            gettext("Raw value"),
-            gettext("Reason"),
-        ]
         return HttpResponse(
-            refused_rows_workbook(bytes(job.refused_csv_gz), header, refusal_reasons()),
+            _cached_refused_workbook(plant.pk, job.pk, bytes(job.refused_csv_gz)),
             content_type=XLSX_MIME,
             headers={
                 "Cache-Control": "private, no-store",

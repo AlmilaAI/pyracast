@@ -295,9 +295,10 @@ def test_only_import_mutations_consume_the_write_budget() -> None:
     root = PLANT + "production/imports/"
     detail = root + "<int:job_id>/"
     write_policy = Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)
+    download_policy = Policy(Access.ADMIN, Throttle.REFUSED_ROWS)
     assert ROUTE_POLICIES.get(root) == {"GET": ADMIN, "POST": write_policy}
-    for path in ("", "refused.xlsx"):
-        assert ROUTE_POLICIES[detail + path] == {"GET": ADMIN}
+    assert ROUTE_POLICIES[detail] == {"GET": ADMIN}
+    assert ROUTE_POLICIES[detail + "refused.xlsx"] == {"GET": download_policy}
     for path in ("answers/", "confirm/", "cancel/"):
         assert ROUTE_POLICIES[detail + path] == {"POST": write_policy}
 

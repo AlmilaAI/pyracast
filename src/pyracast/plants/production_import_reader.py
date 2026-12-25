@@ -1,36 +1,52 @@
 import csv
+import json
+import logging
 import re
+import signal
+import subprocess
 import unicodedata
 import zlib
 from codecs import BOM_UTF16_BE, BOM_UTF16_LE
-from collections.abc import Generator, Iterable, Iterator, Sequence
-from contextlib import closing
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from io import BytesIO, StringIO
 from itertools import chain, islice
 from math import isfinite
-from typing import Any
-from zipfile import BadZipFile, ZipFile
+from typing import Any, cast
+from zipfile import BadZipFile
 from zoneinfo import ZoneInfo
 
-from openpyxl import load_workbook
-
+from pyracast.background.child import LIMIT_EXIT, run_child
 from pyracast.plants.production_import_review import RefusalCode
+from pyracast.plants.production_import_workbook import (
+    MAX_XLSX_CELL_STYLES,
+    MAX_XLSX_COMPRESSION_RATIO,
+    MAX_XLSX_MEMBERS,
+    MAX_XLSX_UNCOMPRESSED_BYTES,
+    PROGRAM,
+    WORKBOOK_WALL_SECONDS,
+    WorkbookReaderLostError,
+)
+
+__all__ = [
+    "MAX_XLSX_CELL_STYLES",
+    "MAX_XLSX_COMPRESSION_RATIO",
+    "MAX_XLSX_MEMBERS",
+    "MAX_XLSX_UNCOMPRESSED_BYTES",
+    "WorkbookReaderLostError",
+]
+
+logger = logging.getLogger(__name__)
 
 MAX_PRODUCTION_IMPORT_BYTES = 7 * 1024 * 1024
 MAX_IMPORT_ROWS = 100_000
 MAX_IMPORT_COLUMNS = 64
 MAX_CELL_CHARS = 512
-MAX_XLSX_MEMBERS = 100
-MAX_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
-MAX_XLSX_COMPRESSION_RATIO = 100
 CSV_SEPARATORS = (",", ";", "\t")
 # How far a CSV is read under a separator to see whether it fits.
 SEPARATOR_PROBE_ROWS = 20
-# About what Excel itself allows; each one costs the reader a kilobyte of memory.
-MAX_XLSX_CELL_STYLES = 65_536
 
 # Headings and words are compared as `plain` text.
 HEADERS = {
@@ -91,7 +107,6 @@ _UNCLEAR_SEPARATOR = re.compile(r"[+-]?[1-9]\d{0,2}[.,]\d{3}")
 _DATE_CELL = re.compile(
     r"(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\.\d{1,2}\.\d{4})(?:[ T][\d:.+ -]*Z?)?", re.ASCII
 )
-_CELL_STYLE = re.compile(rb"<(?:\w+:)?xf[\s/>]")
 
 
 class FileRefusedError(ValueError):
@@ -248,26 +263,12 @@ def timestamp(value: str, zone: ZoneInfo) -> datetime:
     return local.astimezone(UTC)
 
 
-def _workbook_value(cell: Any) -> Any:
-    # Our downloads tell a repeated or changing hour apart only by the offset in its number format.
-    value = cell.value
-    if isinstance(value, datetime) and (
-        offset := re.search(r"\(UTC([+-]\d\d:\d\d)\)", cell.number_format)
-    ):
-        return datetime.fromisoformat(f"{value.isoformat()}{offset[1]}")
-    return value
-
-
 def _checked_rows(rows: Iterable[tuple[int, Iterable[Any]]], sheet: str) -> Iterator[Record]:
     for n, row in rows:
         if n > MAX_IMPORT_ROWS + 1:
             raise FileRefused("file_limits")
         cells: list[Cell] = []
         for cell in row:
-            if isinstance(cell, datetime):
-                rounded = (cell + timedelta(seconds=30)).replace(second=0, microsecond=0)
-                if abs(rounded - cell) <= timedelta(seconds=1):
-                    cell = rounded
             value = "" if cell is None else str(cell)
             if len(cells) >= MAX_IMPORT_COLUMNS or len(value) > MAX_CELL_CHARS:
                 raise FileRefused("file_limits")
@@ -286,39 +287,32 @@ def _csv_rows(text: str, delimiter: str) -> Iterator[tuple[int, list[str]]]:
         line = reader.line_num + 1
 
 
-def _workbook(data: bytes) -> Generator[Iterator[Record]]:
-    with ZipFile(BytesIO(data)) as archive:
-        entries = archive.infolist()
-        if len(entries) > MAX_XLSX_MEMBERS or len(set(archive.namelist())) != len(entries):
-            raise FileRefused("file_limits")
-        remaining = MAX_XLSX_UNCOMPRESSED_BYTES
-        styles = 0
-        for entry in entries:
-            if entry.file_size > min(remaining, entry.compress_size * MAX_XLSX_COMPRESSION_RATIO):
-                raise FileRefused("file_limits")
-            with archive.open(entry) as stream:
-                tail = b""
-                while chunk := stream.read(65536):
-                    remaining -= len(chunk)
-                    block = tail + chunk.replace(b"\x00", b"")
-                    if remaining < 0 or b"<!DOCTYPE" in block or b"<!ENTITY" in block:
-                        raise FileRefused("file_limits")
-                    if entry.filename == "xl/styles.xml":
-                        styles += len(_CELL_STYLE.findall(block)) - len(_CELL_STYLE.findall(tail))
-                        if styles > MAX_XLSX_CELL_STYLES:
-                            raise FileRefused("file_limits")
-                    tail = block[-16:]
-    # Cached formula results would make formula cells indistinguishable from measurements.
-    with closing(
-        load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
-    ) as book:
-        for sheet in book.worksheets:
-            if sheet.sheet_state != "visible":
-                continue
-            # Formatting can inflate the declared range, and some writers understate it.
-            sheet.reset_dimensions()
-            rows = ([_workbook_value(cell) for cell in row] for row in sheet.iter_rows())
-            yield _checked_rows(enumerate(rows, 1), sheet.title)
+def _workbook(data: bytes) -> list[Iterator[Record]]:
+    command = (*PROGRAM, str(MAX_IMPORT_ROWS), str(MAX_IMPORT_COLUMNS), str(MAX_CELL_CHARS))
+    try:
+        completed = run_child(command, data, WORKBOOK_WALL_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise FileRefused("file_limits") from None
+    except OSError as error:
+        logger.warning("production_import_workbook_reader_lost reason=%s", type(error).__name__)
+        raise WorkbookReaderLostError(type(error).__name__) from None
+    if completed.returncode in (LIMIT_EXIT, -signal.SIGXCPU):
+        raise FileRefused("file_limits")
+    if completed.returncode != 0:
+        logger.warning("production_import_workbook_reader_lost status=%s", completed.returncode)
+        raise WorkbookReaderLostError(f"status={completed.returncode}")
+    sheets: list[list[Record]] = []
+    sheet_name = ""
+    for line in BytesIO(completed.stdout):
+        tag, payload = json.loads(line)
+        if tag == "s":
+            sheet_name = payload
+            sheets.append([])
+        elif tag == "e":
+            raise FileRefused(cast(RefusalCode, payload))
+        else:
+            sheets[-1].extend(Record(sheet_name, number, tuple(cells)) for number, cells in payload)
+    return [iter(sheet) for sheet in sheets]
 
 
 def _headings(sheet: Iterator[Record]) -> Record | None:
@@ -411,8 +405,7 @@ def read_file(data: bytes, file_format: str) -> Table:
                 [_checked_rows(_csv_rows(text, delimiter), "CSV")],
                 download_decimal_comma={",": False, ";": True}.get(delimiter),
             )
-        with closing(_workbook(data)) as sheets:
-            return _combine(sheets, download_decimal_comma=True)
+        return _combine(_workbook(data), download_decimal_comma=True)
     except FileRefused:
         raise
     except (

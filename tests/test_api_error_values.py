@@ -200,8 +200,9 @@ def test_framework_refusals_preserve_existing_transport_headers() -> None:
         (b'{"energy": 1e99999999999999999999}', InvalidOperation),
         (b'{"energy": NaN}', ValueError),
         (b"\xff", UnicodeDecodeError),
+        (b"[" * 100_000, RecursionError),
     ],
-    ids=["malformed", "exponent-overflow", "bare-nan", "invalid-utf8"],
+    ids=["malformed", "exponent-overflow", "bare-nan", "invalid-utf8", "deeply-nested"],
 )
 def test_decimal_json_parser_raises_fixed_parse_error_with_chained_cause(
     raw_body: bytes,
@@ -235,3 +236,43 @@ def test_decimal_json_parser_raises_fixed_parse_error_with_chained_cause(
         "ValueError",
     ):
         assert leaked not in detail
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("path", ["preview/", ""])
+def test_deeply_nested_json_bodies_return_400_without_server_error(
+    path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    from django.test import Client
+
+    client = Client(raise_request_exception=False)
+    caplog.clear()
+    answer = client.post(
+        "/api/email-refusals/" + path,
+        b"[" * 100_000,
+        content_type="application/json",
+    )
+    assert answer.status_code == 400
+    assert answer.json()["code"] == "bad_request"
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_deeply_nested_json_body_on_decimal_route_returns_400(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test import Client
+
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    client = Client(raise_request_exception=False)
+    client.force_login(system.member)
+    answer = client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/production/changes/",
+        b"[" * 100_000,
+        content_type="application/json",
+    )
+    assert answer.status_code == 400
+    assert answer.json()["code"] == "bad_request"

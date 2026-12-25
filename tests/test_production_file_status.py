@@ -561,3 +561,85 @@ def test_refused_download_uses_the_readers_language(monkeypatch: pytest.MonkeyPa
             ("CSV", 2, "2026-11-01 11:00", "=1+1", formula),
             ("CSV", 3, "2026-11-01 12:00", "?", unreadable),
         ]
+
+
+def test_refused_rows_download_is_fast_cached_and_throttled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import csv
+    import gzip
+    from datetime import datetime
+    from io import StringIO
+    from time import thread_time
+
+    from pyracast.plants import production_import_api, refused_rows_workbook
+
+    client, root = open_files(monkeypatch)
+    start = datetime(2024, 1, 1)
+    rows = "".join(
+        f"{start + timedelta(minutes=15 * i)},{start + timedelta(minutes=15 * i + 15)},unreadable\n"
+        for i in range(90_000)
+    )
+    good = "2026-10-01 12:00,2026-10-01 13:00,20\n"
+    job = send(client, root, ("Start,End,MW\n" + good + rows).encode())
+    deliver(job["id"])
+    url = f"{root}{job['id']}/refused.xlsx"
+
+    spent = thread_time()
+    first: Any = client.get(url)
+    spent = thread_time() - spent
+    assert first.status_code == 200
+    assert "no-store" in first["Cache-Control"]
+    assert spent < 1.5
+
+    # A repeat download for the same job and language serves the cached workbook without rebuilding.
+    built: list[int] = []
+    real_builder = refused_rows_workbook.refused_rows_workbook
+
+    def counted(*args: Any, **kwargs: Any) -> bytes:
+        built.append(1)
+        return real_builder(*args, **kwargs)
+
+    monkeypatch.setattr(production_import_api, "refused_rows_workbook", counted)
+    second: Any = client.get(url)
+    assert second.status_code == 200
+    assert second.content == first.content
+    assert built == []
+
+    # Reaching the per-user download limit answers 429 without touching the upload budget.
+    statuses = [client.get(url).status_code for _ in range(25)]
+    assert 429 in statuses
+
+    # Cache eviction and uncached oversized entries keep memory bounded.
+    monkeypatch.setattr(production_import_api, "_refused_cache_bytes", 0)
+    production_import_api._refused_cache.clear()
+    with monkeypatch.context() as small:
+        small.setattr(production_import_api, "_REFUSED_CACHE_LIMIT", 10)
+        small.setattr(production_import_api, "refused_rows_workbook", lambda *_: b"1234")
+        assert production_import_api._cached_refused_workbook(1, 1, b"a") == b"1234"
+        assert production_import_api._cached_refused_workbook(1, 2, b"b") == b"1234"
+        assert production_import_api._cached_refused_workbook(1, 3, b"c") == b"1234"
+        assert len(production_import_api._refused_cache) == 2
+        small.setattr(production_import_api, "refused_rows_workbook", lambda *_: b"12345678")
+        assert production_import_api._cached_refused_workbook(1, 4, b"d") == b"12345678"
+        assert len(production_import_api._refused_cache) == 2
+
+    # Streaming workbook writer preserves empty, padded and XML-special values across flushes.
+    buf = StringIO(newline="")
+    writer = csv.writer(buf)
+    writer.writerow(("Sheet 1", 2, "2026-11-01 11:00", "  padded & <tag>  ", "unreadable_value"))
+    writer.writerow(("CSV", 3, "2026-11-01 12:00", "", "unreadable_value"))
+    gz = gzip.compress(buf.getvalue().encode("utf-8"))
+    with monkeypatch.context() as flush:
+        flush.setattr(refused_rows_workbook, "_FLUSH_ROWS", 2)
+        built_bytes = refused_rows_workbook.refused_rows_workbook(
+            gz,
+            ["Sheet", "Row", "Time", "Raw value", "Reason"],
+            {"unreadable_value": "Unreadable value"},
+        )
+    sheet = load_workbook(BytesIO(built_bytes)).worksheets[0]
+    assert list(sheet.iter_rows(values_only=True)) == [
+        ("Sheet", "Row", "Time", "Raw value", "Reason"),
+        ("Sheet 1", 2, "2026-11-01 11:00", "  padded & <tag>  ", "Unreadable value"),
+        ("CSV", 3, "2026-11-01 12:00", None, "Unreadable value"),
+    ]
