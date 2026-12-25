@@ -41,8 +41,8 @@ msgstr[0] "%(count)d inverter istasyonu devre dışı"
 msgstr[1] "%(count)d inverter istasyonu devre dışı"
 
 #, python-format
-msgid "%(count)s plants: one step each is left before the forecast email"
-msgstr "%(count)s santral: tahmin e-postası için birer adım kaldı"
+msgid "%(count)s plants: the forecast email needs one step each from you"
+msgstr "%(count)s santral: tahmin e-postası için sizden birer adım bekliyoruz"
 
 #, python-format
 msgid "%(date)s: an outage of unknown effect is not included."
@@ -89,8 +89,8 @@ msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s tahmini henüz yok · %(workspace)s"
 
 #, python-format
-msgid "%(plant)s: one step is left before the forecast email"
-msgstr "%(plant)s: tahmin e-postası için bir adım kaldı"
+msgid "%(plant)s: the forecast email needs one step from you"
+msgstr "%(plant)s: tahmin e-postası için sizden bir adım bekliyoruz"
 
 #, python-format
 msgctxt "forecast mail update subject"

@@ -449,9 +449,9 @@ def _first_email_step(mail: OutboundMail) -> EventMessage | None:
         for name, step in waiting
     )
     title = (
-        _("%(plant)s: one step is left before the forecast email") % {"plant": waiting[0][0]}
+        _("%(plant)s: the forecast email needs one step from you") % {"plant": waiting[0][0]}
         if len(waiting) == 1
-        else _("%(count)s plants: one step each is left before the forecast email")
+        else _("%(count)s plants: the forecast email needs one step each from you")
         % {"count": len(waiting)}
     )
     return EventMessage(
