@@ -135,6 +135,7 @@ test("a stop reported with its return tomorrow is no planned outage and ends in 
     await signIn(page);
     await serveOutageWrites(page, answers());
     const form = await reportStop(page);
+    await form.getByLabel("Start", { exact: true }).fill("2026-11-10T09:00");
     await form.getByRole("radio", { name: texts.en.no }).check();
     await form.getByRole("button", { name: "Save", exact: true }).click();
 
