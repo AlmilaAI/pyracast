@@ -158,6 +158,9 @@ msgstr ""
 msgid "%(hours)s %(minutes)s"
 msgstr "%(hours)s %(minutes)s"
 
+msgid "%(lead)s MWh less error"
+msgstr "%(lead)s MWh daha az hata"
+
 #, python-format
 msgid "%(left)s of the day's %(daily_mails)s places are free"
 msgstr "O gün giden en çok %(daily_mails)s e-postadan %(left)s yer kaldı"
@@ -494,6 +497,9 @@ msgstr "Tümü"
 
 msgid "All operations"
 msgstr "Tüm işlemler"
+
+msgid "All plants are read."
+msgstr "Bütün santraller okundu."
 
 msgid "All plants in review"
 msgstr "İncelemedeki tüm santraller"
@@ -2019,6 +2025,12 @@ msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 msgid "Forecasts by the earlier method"
 msgstr "Önceki yöntemle yapılan tahminler"
 
+msgid "Forecasts calculated afterwards"
+msgstr "Tahminler sonradan hesaplandı"
+
+msgid "Forecasts issued in advance"
+msgstr "Tahminler önceden verildi"
+
 msgid "Forecasts stopped after a change"
 msgstr "Değişiklikten sonra duran tahminler"
 
@@ -2392,6 +2404,9 @@ msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
 msgid "Its recipients see each other. Change it in the plant's settings."
 msgstr "Alıcıları birbirini görüyor. Santralin ayarlarından değiştirin."
 
+msgid "KGÜP %(plan)s, we %(ours)s MWh"
+msgstr "KGÜP %(plan)s, biz %(ours)s MWh"
+
 msgid "Kind"
 msgstr "Tür"
 
@@ -2504,6 +2519,9 @@ msgstr "Gidiyor"
 
 msgid "Left"
 msgstr "Ayrıldı"
+
+msgid "Left out because they said no: %(companies)s"
+msgstr "Hayır dedikleri için listede yok: %(companies)s"
 
 msgid "Legacy (before receipt tracking)"
 msgstr "Eski kayıt (teslim zamanı öncesi)"
@@ -2946,6 +2964,9 @@ msgstr "Henüz tahmin yok."
 msgid "No invitation is open."
 msgstr "Açık davet yok."
 
+msgid "No lead to show"
+msgstr "Gösterilecek bir fark yok"
+
 msgid "No live forecast for today or later used this observation."
 msgstr "Bugün veya sonrası için bu gözlemi kullanan canlı tahmin yok."
 
@@ -3009,6 +3030,9 @@ msgstr "Bekleyen davet yok. Kişileri Üyeler bölümünden davet edin."
 msgid "No period of this plant can be sent now."
 msgstr "Bu santralin şimdi gönderilebilecek dönemi yok."
 
+msgid "No plant can be compared yet."
+msgstr "Henüz karşılaştırılabilecek santral yok."
+
 msgid "No plant has been submitted for this location."
 msgstr "Bu konum için santral başvurusu yapılmamış."
 
@@ -3017,6 +3041,9 @@ msgstr "Sınırı aşan santral yok."
 
 msgid "No plant of this company can be compared."
 msgstr "Bu firmanın karşılaştırılabilecek santrali yok."
+
+msgid "No plant this time."
+msgstr "Bu sefer santral yok."
 
 msgid "No plants currently match this check."
 msgstr "Bu kontrole şu anda uyan santral yok."
@@ -3212,6 +3239,9 @@ msgstr "Gerekmiyor"
 
 msgid "Not on interval grid"
 msgstr "Aralık düzenine uymuyor"
+
+msgid "Not read yet"
+msgstr "Henüz okunmadı"
 
 msgid "Not scheduled"
 msgstr "Planlanmadı"
@@ -3549,6 +3579,9 @@ msgstr "%(days)s günün %(gap)s gününde tahminimiz eksik."
 msgid "Our forecasts began within this month."
 msgstr "Tahminlerimiz bu ayın içinde başladı."
 
+msgid "Our mean hourly error in daylight beside the first KGÜP."
+msgstr "Gündüz saatlerindeki ortalama saatlik hatamız, ilk KGÜP’ün yanında."
+
 msgid "Outage added"
 msgstr "Kesinti eklendi"
 
@@ -3867,6 +3900,9 @@ msgstr "Henüz tahmin edilmeyen santraller"
 msgid "Plants over the limit"
 msgstr "Sınırı aşan santraller"
 
+msgid "Plants read"
+msgstr "Okunan santraller"
+
 msgid "Platform administrator accounts cannot join a workspace."
 msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
 
@@ -4142,8 +4178,16 @@ msgstr "Kota tükendi"
 msgid "Raw value"
 msgstr "Ham değer"
 
+msgid "Reading %(counter)s plant, about a second each."
+msgid_plural "Reading %(counter)s plants, about a second each."
+msgstr[0] "%(counter)s santral okunuyor, her biri yaklaşık bir saniye."
+msgstr[1] "%(counter)s santral okunuyor, her biri yaklaşık bir saniye."
+
 msgid "Reading all companies took too long. Choose fewer."
 msgstr "Bütün firmaları okumak çok uzun sürdü. Daha az firma seçin."
+
+msgid "Reading stopped. Reload the page to go on."
+msgstr "Okuma durdu. Devam etmek için sayfayı yenileyin."
 
 msgid "Reading this plant took too long. Try again."
 msgstr "Bu santralin verisini okumak çok uzun sürdü. Yeniden deneyin."
@@ -4954,6 +4998,9 @@ msgstr "Bazı eski günler için veri alınamıyor."
 
 msgid "Some hours could not be calculated"
 msgstr "Bazı saatler hesaplanamadı"
+
+msgid "Some plants could not be read."
+msgstr "Bazı santraller okunamadı."
 
 msgid "Some requests must wait to protect capacity for operations."
 msgstr "İşletme kapasitesini korumak için bazı istekler bekleyecek."
@@ -5961,6 +6008,9 @@ msgstr ""
 "Bu sayfayı açtıktan sonra santral değişti. Güncel bilgileri görmek için "
 "sayfayı yeniden yükleyin."
 
+msgid "This plant could not be read. Open it to try again."
+msgstr "Bu santral okunamadı. Yeniden denemek için açın."
+
 msgid "This plant has no current technical details."
 msgstr "Bu santralin geçerli teknik bilgileri yok."
 
@@ -6211,6 +6261,9 @@ msgstr "Tahmin e-postasında kullanılıyor"
 msgid "Used this month: %(used)s of %(limit)s"
 msgstr "Bu ay kullanılan: %(used)s / %(limit)s"
 
+msgid "Uses us already"
+msgstr "Bizi zaten kullanıyor"
+
 msgctxt "offer"
 msgid "Valid until"
 msgstr "Son geçerli gün"
@@ -6322,6 +6375,9 @@ msgstr "Yazmamızı istemiyor"
 
 msgid "We are talking"
 msgstr "Görüşüyoruz"
+
+msgid "We were closer than the KGÜP"
+msgstr "Üretime KGÜP’ten daha yakındık"
 
 msgid "Weather access refused (cause unconfirmed)"
 msgstr "Hava verisi erişimi reddedildi (neden doğrulanmadı)"
@@ -6469,6 +6525,9 @@ msgstr "Ne zaman gitsin?"
 
 msgid "Where did you get the address?"
 msgstr "Adresi nereden aldınız?"
+
+msgid "Which company first?"
+msgstr "Önce hangi firma?"
 
 msgid "Who accepted?"
 msgstr "Kabul eden"
@@ -6686,6 +6745,9 @@ msgstr "tahmin yok: %(missing)s"
 
 msgid "of"
 msgstr "/"
+
+msgid "opens in a new tab"
+msgstr "yeni sekmede açılır"
 
 msgid "our error beside the first KGÜP"
 msgstr "ilk KGÜP’e göre hatamız"

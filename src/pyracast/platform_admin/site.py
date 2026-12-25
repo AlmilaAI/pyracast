@@ -34,6 +34,7 @@ from pyracast.platform_admin import (
     market_collection,
     outreach,
     outreach_comparison,
+    outreach_leads,
     outreach_offers,
     outreach_several,
     pages,
@@ -306,6 +307,7 @@ class PlatformAdminSite(admin.AdminSite):
             *outreach.routes(
                 self,
                 outreach_comparison.pages(self),
+                outreach_leads.pages(self),
                 outreach_offers.pages(self),
                 outreach_several.pages(self),
             ),

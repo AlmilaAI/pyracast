@@ -15,7 +15,7 @@ review plants and workspaces, change settings and read records.
 
 ## Market collection
 - It shows official unit collections and shared meter feeds with their subscriptions, gaps, checks and
-  incidents. Plant schedules show active capacity refusals.
+  incidents.
 - Stop, Reopen and Check again are logged under the public identity and unavailable during support visits.
   Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions and keeps history
   and incidents.
@@ -25,9 +25,9 @@ review plants and workspaces, change settings and read records.
 ## Records and pages
 - Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (forecast
   issues show metadata and weather runs, never forecast or meter values); accounts, addresses, second
-  factors, sessions and the rows of the former weather provider stay excluded.
+  factors, sessions and the former weather provider's rows stay excluded.
 - Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
-- Times are Türkiye time; the weather grid, weather runs and weather account stay in labelled UTC.
+- Times are Türkiye time; weather pages stay in labelled UTC.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from
   the [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations lists production imports without file names or contents
   and open forecast updates of eligible workspaces.
@@ -35,10 +35,12 @@ review plants and workspaces, change settings and read records.
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their own plant's comparison, sent only after each was opened,
   or one text that names no customer. Whoever is left out is named with the reason.
+- "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first, then the
+  others with the reason. The page reads one plant a request.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
-  first hour starts the window and run time is unknown. Plant links show current matches.
+  first hour starts the window and run time is unknown.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. Support visits block that operator's sessions from reading or
   writing these pages.
@@ -48,9 +50,9 @@ review plants and workspaces, change settings and read records.
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
-- Forecast emails, on an ordinary workspace's page, turns on the daily email of the ticked plants for the chosen
-  members (`src/pyracast/platform_admin/firm_mail.py`), saving each as its settings page would. It suggests
-  plants whose email reaches nobody of the company and was never saved by one of them.
+- Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
+  (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page. Suggested are plants that
+  reach nobody of the company and that nobody there saved.
 - Forms carry build-time values and refuse saves on concurrent change.
 - Approval and location review show initial calls and extra earlier weather at the requested point;
   reload if the signed estimate no longer covers the work.
