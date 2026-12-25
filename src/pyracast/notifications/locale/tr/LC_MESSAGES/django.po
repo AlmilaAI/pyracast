@@ -8,6 +8,12 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#, python-format
+msgid "%(count)d inverter station"
+msgid_plural "%(count)d inverter stations"
+msgstr[0] "%(count)d inverter istasyonu"
+msgstr[1] "%(count)d inverter istasyonu"
+
 msgid ""
 "%(count)d inverter station counts as in service again from today. Still out?"
 msgid_plural ""
@@ -33,12 +39,6 @@ msgid "%(count)d inverter station counts as in service again."
 msgid_plural "%(count)d inverter stations count as in service again."
 msgstr[0] "%(count)d inverter istasyonu yeniden devrede sayılıyor."
 msgstr[1] "%(count)d inverter istasyonu yeniden devrede sayılıyor."
-
-#, python-format
-msgid "%(count)d inverter station out"
-msgid_plural "%(count)d inverter stations out"
-msgstr[0] "%(count)d inverter istasyonu devre dışı"
-msgstr[1] "%(count)d inverter istasyonu devre dışı"
 
 #, python-format
 msgid "%(count)s plants: the forecast email needs one step each from you"
@@ -121,6 +121,41 @@ msgid ""
 msgstr ""
 "%(day)s tarihinden beri %(state)s; beklenen dönüş %(expected_day)s. Normale "
 "döndü mü?"
+
+#, python-format
+msgid "%(stations)s out"
+msgstr "%(stations)s devre dışı"
+
+#, python-format
+msgid ""
+"%(stations)s out since %(day)s, counted as out for tomorrow. Still out?"
+msgstr ""
+"%(stations)s %(day)s tarihinden beri devre dışı; yarının tahmininde de devre"
+" dışı sayılıyor. Hâlâ devre dışı mı?"
+
+#, python-format
+msgid ""
+"%(stations)s out since %(day)s, counted as out for tomorrow; expected return"
+" %(expected_day)s. Back to normal?"
+msgstr ""
+"%(stations)s %(day)s tarihinden beri devre dışı (beklenen dönüş "
+"%(expected_day)s); yarının tahmininde de devre dışı sayılıyor. Normale döndü"
+" mü?"
+
+#, python-format
+msgid ""
+"%(stations)s out since %(day)s, not counted as out for tomorrow. Still out?"
+msgstr ""
+"%(stations)s %(day)s tarihinden beri devre dışı; yarının tahmininde devrede "
+"sayılıyor. Hâlâ devre dışı mı?"
+
+#, python-format
+msgid ""
+"%(stations)s out since %(day)s, not counted as out for tomorrow; expected "
+"return %(expected_day)s. Back to normal?"
+msgstr ""
+"%(stations)s %(day)s tarihinden beri devre dışı (beklenen dönüş "
+"%(expected_day)s); yarının tahmininde devrede sayılıyor. Normale döndü mü?"
 
 #, python-format
 msgid "%(working)d/%(count)d stations, %(panels)s"
@@ -317,6 +352,26 @@ msgstr "Planlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
 #, python-format
 msgid "Includes the recorded full outage. Without it: %(energy)s."
 msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
+
+#, python-format
+msgid "Inverter station %(numbers)s"
+msgid_plural "Inverter stations %(numbers)s"
+msgstr[0] "%(numbers)s numaralı inverter istasyonu"
+msgstr[1] "%(numbers)s numaralı inverter istasyonları"
+
+#, python-format
+msgid ""
+"Inverter station %(numbers)s counts as in service again from today. Still "
+"out?"
+msgid_plural ""
+"Inverter stations %(numbers)s count as in service again from today. Still "
+"out?"
+msgstr[0] ""
+"%(numbers)s numaralı inverter istasyonu bugünden itibaren yeniden devrede "
+"sayılıyor. Hâlâ devre dışı mı?"
+msgstr[1] ""
+"%(numbers)s numaralı inverter istasyonları bugünden itibaren yeniden devrede"
+" sayılıyor. Hâlâ devre dışı mı?"
 
 #, python-format
 msgid "Last update: %(time)s"

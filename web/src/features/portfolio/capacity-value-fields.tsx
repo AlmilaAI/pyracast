@@ -3,6 +3,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
     ambiguousThousandsDot,
+    type ExistingPlantUnit,
     type ThousandsDotIssue,
 } from "@/lib/format/number";
 import { contactEmail } from "@/lib/public-metadata";
@@ -21,22 +22,27 @@ export type CapacityValues = {
     export_limit_mw: string;
 };
 
+export function exportLimitUnit(units: DisplayUnits): ExistingPlantUnit {
+    return units.regime === "licensed" ? "MWe" : units.power;
+}
+
 function PositiveExportLimitField({
     value,
-    unit,
+    label,
+    positiveError,
     hint,
     warningHint,
     allowEmpty,
     onChange,
 }: {
     value: string;
-    unit: string;
+    label: string;
+    positiveError: string;
     hint: string | undefined;
     warningHint: boolean;
     allowEmpty: boolean;
     onChange: (value: string) => void;
 }) {
-    const t = useTranslations("PlantConfiguration");
     const input = useRef<HTMLInputElement>(null);
     const [blocked, setBlocked] = useState(false);
     const parsed = decimalValue(value);
@@ -44,14 +50,14 @@ function PositiveExportLimitField({
         allowEmpty && parsed === undefined
             ? ""
             : parsed === undefined || Number.isNaN(parsed) || parsed <= 0
-              ? t("positiveExportLimit")
+              ? positiveError
               : "";
     useLayoutEffect(() => input.current?.setCustomValidity(refusal), [refusal]);
     return (
         <Field
             ref={input}
             name="export_limit_mw"
-            label={t("exportLimitLabel", { unit })}
+            label={label}
             inputMode="decimal"
             value={value}
             hint={hint}
@@ -91,6 +97,10 @@ export function CapacityValueFields({
 }) {
     const t = useTranslations("PlantConfiguration");
     const locale = useLocale();
+    const limitUnit = exportLimitUnit(units);
+    const limitLabel = t("exportLimitLabel", { unit: limitUnit });
+    const licensedHint =
+        units.regime === "licensed" ? t("licensedExportLimitHint") : undefined;
     const panels = decimalValue(values.dc_capacity_mw);
     const limit = decimalValue(values.export_limit_mw);
     const dcDotPending = ambiguousThousandsDot(
@@ -114,7 +124,7 @@ export function CapacityValueFields({
     );
     const exportEquivalent = useEquivalentHint(
         limit,
-        units.power,
+        limitUnit,
         exportDotPending !== null,
     );
     const effectivePanels = dcDotPending === null ? panels : undefined;
@@ -126,6 +136,11 @@ export function CapacityValueFields({
             ? t("limitAbovePanels")
             : undefined;
     const exportWarningHint = limitAboveHint ?? exportLimitHint;
+    const exportHint = exportWarningHint ?? exportEquivalent ?? licensedHint;
+    const extraExportHints = [
+        exportWarningHint ? exportEquivalent : undefined,
+        exportHint !== licensedHint ? licensedHint : undefined,
+    ].filter((value): value is string => Boolean(value));
     const thousandsWarning = (field: keyof CapacityValues, unit: string) => {
         const issue = dotIssues[field];
         return (
@@ -143,9 +158,7 @@ export function CapacityValueFields({
         <>
             {exportLimitReadOnly !== undefined ? (
                 <div className="field">
-                    <span className="field-label">
-                        {t("exportLimitLabel", { unit: units.power })}
-                    </span>
+                    <span className="field-label">{limitLabel}</span>
                     <p className="field-static">{exportLimitReadOnly}</p>
                     <span className="field-hint">
                         {t("exportLimitSetByPyracast", {
@@ -157,16 +170,19 @@ export function CapacityValueFields({
                 <div>
                     <PositiveExportLimitField
                         value={values.export_limit_mw}
-                        unit={units.power}
-                        hint={exportWarningHint ?? exportEquivalent}
+                        label={limitLabel}
+                        positiveError={t("positiveExportLimit")}
+                        hint={exportHint}
                         warningHint={!!exportWarningHint && limit !== undefined}
                         allowEmpty={!!exportLimitHint}
                         onChange={(value) => onChange("export_limit_mw", value)}
                     />
-                    {exportWarningHint && exportEquivalent && (
-                        <p className="field-hint">{exportEquivalent}</p>
-                    )}
-                    {thousandsWarning("export_limit_mw", units.power)}
+                    {extraExportHints.map((hint) => (
+                        <p key={hint} className="field-hint">
+                            {hint}
+                        </p>
+                    ))}
+                    {thousandsWarning("export_limit_mw", limitUnit)}
                 </div>
             )}
             <div>

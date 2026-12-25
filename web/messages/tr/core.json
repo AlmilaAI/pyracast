@@ -250,7 +250,10 @@
         "tomorrowIncomplete": "Yarının tahmininde bazı saatler eksik.",
         "tomorrowReading": "Yarının tahmini yükleniyor…",
         "tomorrowUnreadable": "Yarının tahmini şu an okunamıyor.",
-        "tomorrowAllPlants": "Yarın, tüm santraller (Excel)"
+        "tomorrowAllPlants": "Yarın, tüm santraller (Excel)",
+        "stationsInService": "{working}/{count} istasyon devrede",
+        "panelsInService": "{panels} devrede",
+        "needsReply": "yanıt bekliyor"
     },
     "Session": {
         "signingOut": "Çıkış yapılıyor…",

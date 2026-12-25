@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ApiError, DisplayError } from "@/lib/api/errors";
 import {
     fromPlantDay,
@@ -13,7 +13,13 @@ import { serverTrim } from "@/lib/idempotency";
 import { dayAfter, PLANNING_DAYS, plannedDays } from "@/lib/outage-days";
 import { clockPeriods } from "@/lib/outages";
 import type { components } from "@/lib/schema";
-import { Field, Select, TextAreaField, formText } from "@/ui/form";
+import {
+    Field,
+    Select,
+    TextAreaField,
+    formText,
+    useFieldError,
+} from "@/ui/form";
 import { RadioGroup } from "@/ui/radio-group";
 import type { DisplayUnits } from "@/ui/plant-units";
 import { useLabel } from "@/ui/vocabulary";
@@ -37,11 +43,18 @@ const PLANNED_REASONS = [
     "other",
 ] as const satisfies readonly Reason[];
 const MOST_PERIODS = 12;
-const WHOLE_HOUR = "3600";
 const HOUR_MS = 3_600_000;
+const HOURS = Array.from(
+    { length: 24 },
+    (_, hour) => `${String(hour).padStart(2, "0")}:00`,
+);
+const MIDNIGHT_ONLY = ["00:00"] as const;
 
 const hourInput = (value: string | number, timezone: string) =>
     `${toPlantInput(value, timezone).slice(0, 13)}:00`;
+
+const joinHour = (day: string, hour: string) =>
+    day || hour ? `${day}T${hour}` : "";
 
 function hourLater(value: string, timezone: string): string {
     const at = fromPlantInput(value, timezone);
@@ -66,20 +79,140 @@ const settled = (period: Draft, timezone: string): Draft => ({
     length: period.length ?? lengthOf(period.starts, period.ends, timezone),
 });
 
-function withStart(period: Draft, starts: string, timezone: string): Draft {
+function withStart(
+    period: Draft,
+    starts: string,
+    timezone: string,
+    endMaxMs: number,
+): Draft {
+    const [oldDay = ""] = period.starts.split("T");
+    const [newDay = ""] = starts.split("T");
+    const base =
+        period.length === null &&
+        fromPlantInput(period.starts, timezone) &&
+        newDay &&
+        newDay !== oldDay
+            ? settled(period, timezone)
+            : period;
     const at = fromPlantInput(starts, timezone);
     // The end follows a complete start only, and never one it was itself entered before.
-    if (
-        !at ||
-        (period.length === null && lengthOf(starts, period.ends, timezone))
-    )
-        return { ...period, starts };
-    const length = period.length ?? HOUR_MS;
+    if (!at || (base.length === null && lengthOf(starts, base.ends, timezone)))
+        return { ...base, starts };
+    const startMs = Date.parse(at);
+    const length = base.length ?? HOUR_MS;
+    const nextEndMs = Math.min(startMs + length, endMaxMs);
+    if (!(nextEndMs > startMs)) return { ...base, starts };
     return {
         starts,
-        ends: hourInput(Date.parse(at) + length, timezone),
+        ends: hourInput(nextEndMs, timezone),
         length,
     };
+}
+
+function PlanHourField({
+    label,
+    hourLabel,
+    dateName,
+    hourName,
+    value,
+    minDay,
+    maxDay,
+    minHour,
+    midnightMax = false,
+    onChange,
+    onBlurGroup,
+}: {
+    label: string;
+    hourLabel: string;
+    dateName: string;
+    hourName: string;
+    value: string;
+    minDay: string;
+    maxDay: string;
+    minHour?: string;
+    midnightMax?: boolean;
+    onChange: (next: string) => void;
+    onBlurGroup?: () => void;
+}) {
+    const t = useTranslations("Outages");
+    const dateId = useId();
+    const hourId = useId();
+    const error = useFieldError(dateName);
+    const [day = "", rawHour = ""] = value.split("T");
+    const hour = rawHour.length >= 5 ? `${rawHour.slice(0, 2)}:00` : "";
+    const allHours = midnightMax && day === maxDay ? MIDNIGHT_ONLY : HOURS;
+    const hours =
+        minHour && day === minDay
+            ? allHours.filter((option) => option >= minHour)
+            : allHours;
+    const invalid = error ? true : undefined;
+    const describedBy = error ? `${dateId}-error` : undefined;
+    return (
+        <div
+            className="field"
+            onBlur={
+                onBlurGroup &&
+                ((event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget))
+                        onBlurGroup();
+                })
+            }
+        >
+            <label htmlFor={dateId}>{label}</label>
+            <div className={styles.dateHour}>
+                <input
+                    id={dateId}
+                    name={dateName}
+                    type="date"
+                    min={minDay}
+                    max={maxDay}
+                    value={day}
+                    aria-invalid={invalid}
+                    aria-describedby={describedBy}
+                    required
+                    onChange={(event) => {
+                        const nextDay = event.currentTarget.value;
+                        const nextHour =
+                            midnightMax && nextDay === maxDay
+                                ? "00:00"
+                                : minHour &&
+                                    nextDay === minDay &&
+                                    hour &&
+                                    hour < minHour
+                                  ? ""
+                                  : hour;
+                        onChange(joinHour(nextDay, nextHour));
+                    }}
+                />
+                <label htmlFor={hourId} className="sr-only">
+                    {hourLabel}
+                </label>
+                <select
+                    id={hourId}
+                    name={hourName}
+                    value={hour}
+                    aria-invalid={invalid}
+                    aria-describedby={describedBy}
+                    required
+                    onChange={(event) =>
+                        onChange(joinHour(day, event.currentTarget.value))
+                    }
+                >
+                    {!hour && <option value="">{t("hour")}</option>}
+                    {hours.map((option) => (
+                        <option key={option} value={option}>
+                            {option}
+                        </option>
+                    ))}
+                </select>
+            </div>
+            {error && (
+                <span className="field-error" id={`${dateId}-error`}>
+                    {error}
+                </span>
+            )}
+        </div>
+    );
 }
 
 function PlanHours({
@@ -107,60 +240,88 @@ function PlanHours({
             ),
         ),
     );
-    const [bounds] = useState(() => ({
-        min: hourInput(Date.now(), timezone),
-        max: `${plantDay(timezone, PLANNING_DAYS + 1)}T00:00`,
-    }));
+    const [bounds] = useState(() => {
+        const nowHour = hourInput(Date.now(), timezone);
+        const [today = "", currentHour = "00:00"] = nowHour.split("T");
+        const [endToday = today, nextEndHour = "00:00"] = hourLater(
+            nowHour,
+            timezone,
+        ).split("T");
+        const startMaxDay = plantDay(timezone, PLANNING_DAYS);
+        const endMaxDay = plantDay(timezone, PLANNING_DAYS + 1);
+        const firstDay = periods[0]?.starts.slice(0, 10) ?? "";
+        const minDay = firstDay && firstDay < today ? firstDay : today;
+        const limit = fromPlantInput(`${endMaxDay}T00:00`, timezone);
+        return {
+            minDay,
+            endMinDay: outage ? minDay : endToday,
+            minStartHour: outage ? undefined : currentHour,
+            minEndHour: outage ? undefined : nextEndHour,
+            startMaxDay,
+            endMaxDay,
+            endMaxMs: limit ? Date.parse(limit) : Number.POSITIVE_INFINITY,
+        };
+    });
     const change = (changed: number, next: (period: Draft) => Draft) =>
         setPeriods((current) =>
             current.map((period, index) =>
                 index === changed ? next(period) : period,
             ),
         );
-    // A start is entered once its field is left, or tapped again: a phone's picker leaves the focus in it.
     const settle = (index: number) =>
         change(index, (current) => settled(current, timezone));
     const last = periods[periods.length - 1];
     const next = last?.ends ? hourLater(last.ends, timezone) : "";
+    const nextEnd = next ? hourLater(next, timezone) : "";
+    const canAdd =
+        Boolean(next && nextEnd) &&
+        next <= `${bounds.startMaxDay}T23:00` &&
+        nextEnd <= `${bounds.endMaxDay}T00:00` &&
+        periods.length < MOST_PERIODS;
     return (
         <>
             {periods.map((period, index) => (
                 <div className={`form-grid ${styles.period}`} key={index}>
-                    <Field
+                    <PlanHourField
                         label={t("startedAt")}
-                        name={index ? `starts_at_${index}` : "starts_at"}
-                        type="datetime-local"
-                        step={WHOLE_HOUR}
-                        {...bounds}
+                        hourLabel={t("startHour")}
+                        dateName={index ? `starts_at_${index}` : "starts_at"}
+                        hourName={index ? `start_hour_${index}` : "start_hour"}
                         value={period.starts}
-                        onBlur={() => settle(index)}
-                        onClick={() => settle(index)}
-                        onChange={(event) => {
-                            const starts = event.currentTarget.value;
+                        minDay={bounds.minDay}
+                        maxDay={bounds.startMaxDay}
+                        minHour={bounds.minStartHour}
+                        onBlurGroup={() => settle(index)}
+                        onChange={(starts) =>
                             change(index, (current) =>
-                                withStart(current, starts, timezone),
-                            );
-                        }}
-                        required
+                                withStart(
+                                    current,
+                                    starts,
+                                    timezone,
+                                    bounds.endMaxMs,
+                                ),
+                            )
+                        }
                     />
-                    <Field
+                    <PlanHourField
                         label={t("resolvedAt")}
-                        name={index ? `ends_at_${index}` : "ends_at"}
-                        type="datetime-local"
-                        step={WHOLE_HOUR}
-                        {...bounds}
+                        hourLabel={t("endHour")}
+                        dateName={index ? `ends_at_${index}` : "ends_at"}
+                        hourName={index ? `end_hour_${index}` : "end_hour"}
                         value={period.ends}
-                        onChange={(event) => {
-                            const ends = event.currentTarget.value;
+                        minDay={bounds.endMinDay}
+                        maxDay={bounds.endMaxDay}
+                        minHour={bounds.minEndHour}
+                        midnightMax
+                        onChange={(ends) =>
                             change(index, (current) => ({
                                 ...current,
                                 ends,
                                 length:
                                     lengthOf(current.starts, ends, timezone) ??
                                     current.length,
-                            }));
-                        }}
-                        required
+                            }))
+                        }
                     />
                 </div>
             ))}
@@ -175,18 +336,14 @@ function PlanHours({
             )}
             {several && (
                 <div className={`button-group ${styles.periods}`}>
-                    {next && periods.length < MOST_PERIODS && (
+                    {canAdd && (
                         <button
                             className="button secondary"
                             type="button"
                             onClick={() =>
                                 setPeriods([
                                     ...periods,
-                                    drafted(
-                                        next,
-                                        hourLater(next, timezone),
-                                        timezone,
-                                    ),
+                                    drafted(next, nextEnd, timezone),
                                 ])
                             }
                         >
@@ -385,8 +542,11 @@ export function plannedValues(
         if (!moment) throw new DisplayError(t("nonexistentTime"));
         return moment;
     };
-    const at = (name: string, saved?: string | null) => {
-        const value = formText(data, name);
+    const at = (dateName: string, hourName: string, saved?: string | null) => {
+        const value = joinHour(
+            formText(data, dateName),
+            formText(data, hourName),
+        );
         // Only the saved instant tells which of two repeated hours is meant.
         if (saved && value === toPlantInput(saved, timezone)) return saved;
         const moment = fromPlantInput(value, timezone);
@@ -394,7 +554,7 @@ export function plannedValues(
         return moment;
     };
     const suffixes = [...data.keys()]
-        .filter((name) => name.startsWith("starts_at"))
+        .filter((name) => /^starts_at(?:_\d+)?$/.test(name))
         .map((name) => name.slice("starts_at".length));
     const periods = stations
         ? [
@@ -404,8 +564,16 @@ export function plannedValues(
               },
           ]
         : suffixes.map((suffix) => ({
-              starts_at: at(`starts_at${suffix}`, outage?.starts_at),
-              ends_at: at(`ends_at${suffix}`, outage?.ends_at),
+              starts_at: at(
+                  `starts_at${suffix}`,
+                  `start_hour${suffix}`,
+                  outage?.starts_at,
+              ),
+              ends_at: at(
+                  `ends_at${suffix}`,
+                  `end_hour${suffix}`,
+                  outage?.ends_at,
+              ),
           }));
     if (
         periods.some(

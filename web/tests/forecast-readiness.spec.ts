@@ -487,7 +487,8 @@ for (const language of ["en", "tr"] as const)
                 ) + 1,
             );
             expect(await accessibilityViolations(page, "main")).toEqual([]);
-            const codePage = "/app/w/1/plants/11/settings/?view=configuration";
+            const codePage =
+                "/app/w/1/plants/11/settings/?view=configuration#plant-code";
             for (const [remedy, link] of [
                 ["market_code", tr ? "EIC kodunu ekle" : "Add EIC code"],
                 [

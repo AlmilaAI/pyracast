@@ -29,6 +29,7 @@ export function ForecastWait({
     const detailsPage = routes.plant(tenantId, regionId, "settings", {
         view: "configuration",
     });
+    const codePage = `${detailsPage}#plant-code`;
     const filePage = `${routes.plant(tenantId, regionId, "production")}#production-import`;
     return reasonsToShow(reasons).map((reason) => (
         <Fragment key={reason.code}>
@@ -57,7 +58,11 @@ export function ForecastWait({
                             href={
                                 action === "upload_file"
                                     ? filePage
-                                    : detailsPage
+                                    : action === "add_code" ||
+                                        action === "confirm_code" ||
+                                        action === "check_code"
+                                      ? codePage
+                                      : detailsPage
                             }
                         >
                             {config(`forecastNotice.${action}`)}

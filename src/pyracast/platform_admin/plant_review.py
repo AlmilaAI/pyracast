@@ -713,6 +713,7 @@ def _console_regime_row(
         "connection_power_mw": row.connection_power_mw,
         "seller": row.seller,
         "seller_label": str(SellerKind(row.seller).label),
+        "seller_assumed": row.field_sources.get("seller") == ValueSource.ASSUMED,
         "seller_other": row.seller_other,
         "scheme": row.scheme,
         "scheme_label": str(SchemeKind(row.scheme).label) if row.scheme else None,

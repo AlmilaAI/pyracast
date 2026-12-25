@@ -6,19 +6,26 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import psycopg
 import pytest
 from django.apps import apps
+from django.core.exceptions import ObjectDoesNotExist
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.core.management.commands.migrate import Command as DjangoMigrateCommand
 from django.db import DatabaseError, connection, transaction
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+from django.db.migrations import Migration
 from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.operations.base import Operation
+from django.db.migrations.state import StateApps
 from django.db.models.signals import pre_migrate
 
 from pyracast.accounts.management.commands.migrate import MIGRATION_LOCK, migration_session
+from pyracast.accounts.models import Tenant
+from pyracast.db import Precondition
 from pyracast.migration_history import HISTORY
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -53,12 +60,9 @@ def test_the_project_migrations_on_disk_are_the_recorded_history_in_chain_order(
     loader = MigrationLoader(None)
     disk = loader.disk_migrations
     configs = [config for config in apps.get_app_configs() if config.name.startswith("pyracast.")]
-    emptied = {"connections", "forecasts"}
-    project = {config.label for config in configs if any(config.get_models())} | emptied
+    project = {config.label for config in configs if any(config.get_models())}
     assert {label for label, _ in disk} & {config.label for config in configs} == project
     baseline = {app: {"0001_initial"} for app in project}
-    # Regions and connections reference each other; Django breaks that cycle in a second file.
-    baseline["connections"].add("0002_initial")
     assert {
         app: {
             name for (label, name), migration in disk.items() if label == app and migration.initial
@@ -113,6 +117,39 @@ def test_migrate_refuses_a_ledger_that_names_project_migrations_missing_from_dis
     assert started == []
     assert_migration_lock_released_after_close()
     call_command("migrate", check_unapplied=True, verbosity=0)
+
+
+def test_the_plan_asks_a_precondition_once_every_earlier_migration_ran(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(stored: StateApps, _: BaseDatabaseSchemaEditor) -> None:
+        stored.get_model("accounts", "Tenant").objects.get()
+
+    class Refusing(Migration):
+        dependencies: ClassVar[list[tuple[str, str]]] = [("accounts", "0001_initial")]
+        operations: ClassVar[list[Operation]] = [Precondition(refuse)]
+
+    class Later(Migration):
+        dependencies: ClassVar[list[tuple[str, str]]] = [("accounts", "0002_refusing")]
+        operations: ClassVar[list[Operation]] = [Precondition(lambda *_: pytest.fail("asked"))]
+
+    load_disk = MigrationLoader.load_disk
+
+    def with_pending(loader: MigrationLoader) -> None:
+        load_disk(loader)
+        for migration in (
+            Refusing("0002_refusing", "accounts"),
+            Later("0003_later", "accounts"),
+        ):
+            loader.disk_migrations["accounts", migration.name] = migration
+
+    monkeypatch.setattr(MigrationLoader, "load_disk", with_pending)
+    with pytest.raises(ObjectDoesNotExist):
+        call_command("migrate", plan=True, verbosity=0)
+    assert_migration_lock_released_after_close()
+
+    Tenant.objects.create(name="Solar Company")
+    call_command("migrate", plan=True, verbosity=0)
 
 
 def test_migrate_ignores_ledger_rows_of_other_apps_missing_from_disk() -> None:
@@ -321,13 +358,13 @@ def test_migrate_command_takes_an_idle_transaction_bound() -> None:
 
 def test_migrate_command_accepts_leaf_and_delegates_invalid_targets_to_django() -> None:
     call_command("migrate", "accounts", plan=True, verbosity=0)
-    call_command("migrate", "plants", "0046", plan=True, verbosity=0)
+    call_command("migrate", "plants", "0001", plan=True, verbosity=0)
     with pytest.raises(CommandError):
         call_command("migrate", "staticfiles", "0001", plan=True, verbosity=0)
     with pytest.raises(CommandError):
         call_command("migrate", "plants", "9999", plan=True, verbosity=0)
     with pytest.raises(CommandError):
-        call_command("migrate", "plants", "00", plan=True, verbosity=0)
+        call_command("migrate", "auth", "00", plan=True, verbosity=0)
 
 
 MIGRATION_DIAG_VALUE = "contact@plant.example"

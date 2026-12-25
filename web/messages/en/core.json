@@ -250,7 +250,10 @@
         "tomorrowIncomplete": "Tomorrow's forecast lacks some hours.",
         "tomorrowReading": "Loading tomorrow's forecast…",
         "tomorrowUnreadable": "Tomorrow's forecast cannot be read right now.",
-        "tomorrowAllPlants": "Tomorrow, all plants (Excel)"
+        "tomorrowAllPlants": "Tomorrow, all plants (Excel)",
+        "stationsInService": "{working}/{count} stations in service",
+        "panelsInService": "{panels} in service",
+        "needsReply": "needs reply"
     },
     "Session": {
         "signingOut": "Signing out…",

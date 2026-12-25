@@ -4,8 +4,7 @@ import pytest
 from django.apps import apps
 from django.db import connection, models
 
-from pyracast.schema_objects import CompositeForeignKey, ConstraintTrigger
-from tests.support.living_schema import LIVING_OBJECTS
+from pyracast.schema_objects import SCHEMA_OBJECTS, CompositeForeignKey, ConstraintTrigger
 
 KINDS = {"chk", "uniq", "excl", "idx", "fk"}
 # Names PostgreSQL or Django give objects no model declares: primary keys, unique and positive
@@ -29,7 +28,7 @@ def declared_names() -> dict[str, tuple[str, str]]:
             names[str(item.name)] = (model._meta.model_name or "", "constraint")
         for index in model._meta.indexes:
             names[str(index.name)] = (model._meta.model_name or "", "index")
-    for schema_object in LIVING_OBJECTS:
+    for schema_object in SCHEMA_OBJECTS:
         if isinstance(schema_object, (CompositeForeignKey, ConstraintTrigger)):
             model = tables[schema_object.table]
             names[schema_object.name] = (model._meta.model_name or "", "constraint")

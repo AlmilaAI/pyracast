@@ -112,6 +112,7 @@ export function CandidateReview({
     timezone,
     outages,
     ceilings,
+    inServiceDcMw = null,
     permitted,
     onClose,
     onCurrent,
@@ -125,6 +126,7 @@ export function CandidateReview({
     timezone: string;
     outages?: readonly OutageRow[];
     ceilings?: Ceilings;
+    inServiceDcMw?: number | null;
     permitted: boolean;
     onClose: () => void;
     onCurrent: (candidate: Candidate) => void;
@@ -364,6 +366,7 @@ export function CandidateReview({
                                 timezone={timezone}
                                 outages={outages ?? []}
                                 ceilings={ceilings}
+                                inServiceDcMw={inServiceDcMw}
                                 inputUnits={inputUnits}
                                 dotIssue={dotIssue}
                                 onPanelsChange={() => {

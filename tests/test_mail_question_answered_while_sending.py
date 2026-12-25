@@ -45,7 +45,9 @@ ANSWERS = "incidents_openlossanswer"
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 PUBLISHED = SLOT - HOUR
-STATIONS_QUESTION = "2 inverter stations out since 8 Nov 2026. Still out?"
+STATIONS_QUESTION = (
+    "Inverter stations 4, 17 out since 8 Nov 2026, counted as out for tomorrow. Still out?"
+)
 PANELS_QUESTION = "Only 80 MWp of panel capacity in service since 6 Nov 2026"
 IN_SERVICE = "In service: 26/28 stations, 92.86 MWp (since 8 November)"
 

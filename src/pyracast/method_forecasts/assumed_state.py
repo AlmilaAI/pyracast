@@ -46,11 +46,15 @@ class CountedLoss:
     since: date
     stations_out_count: int | None
     panels_mwp: float | None
+    stations_out: tuple[int, ...] = ()
 
     @classmethod
     def from_outage(cls, outage: PartialOutage, zone: str) -> Self:
         return cls(
-            local_day(outage.starts_at, zone), len(outage.stations) or None, outage.panels_mw
+            local_day(outage.starts_at, zone),
+            len(outage.stations) or None,
+            outage.panels_mw,
+            tuple(sorted(outage.stations)),
         )
 
 
@@ -69,7 +73,15 @@ class AssumedState:
         return {
             **asdict(self),
             "since": self.since.isoformat() if self.since else None,
-            "losses": [{**asdict(loss), "since": loss.since.isoformat()} for loss in self.losses],
+            "losses": [
+                {
+                    "since": loss.since.isoformat(),
+                    "stations_out_count": loss.stations_out_count,
+                    "panels_mwp": loss.panels_mwp,
+                    **({"stations_out": list(loss.stations_out)} if loss.stations_out else {}),
+                }
+                for loss in self.losses
+            ],
         }
 
     @classmethod
@@ -79,19 +91,64 @@ class AssumedState:
                 **stored,
                 "since": decode_optional_day(stored["since"]),
                 "losses": tuple(
-                    CountedLoss(**{**loss, "since": date.fromisoformat(loss["since"])})
+                    CountedLoss(
+                        since=date.fromisoformat(loss["since"]),
+                        stations_out_count=loss["stations_out_count"],
+                        panels_mwp=loss["panels_mwp"],
+                        stations_out=tuple(loss.get("stations_out") or ()),
+                    )
                     for loss in stored["losses"]
                 ),
             }
         )
 
+    def _counted_stations(self) -> frozenset[int] | None:
+        if any(
+            loss.stations_out_count is not None and not loss.stations_out for loss in self.losses
+        ):
+            return None
+        return frozenset(station for loss in self.losses for station in loss.stations_out)
+
+    def counts_loss(self, prompt: OpenLossPrompt) -> bool | None:
+        """Whether tomorrow's forecast counted this station prompt as out; None when unknown."""
+        if prompt.question == OpenLossQuestionKind.RAN_OVER or not prompt.stations_out:
+            return None
+        counted = self._counted_stations()
+        if counted is None:
+            return None
+        asked = frozenset(prompt.stations_out)
+        if asked <= counted:
+            return True
+        if asked.isdisjoint(counted):
+            return False
+        return None
+
     def asked_about_in_full(self, prompts: Iterable[OpenLossPrompt]) -> bool:
-        asked = Counter(
-            CountedLoss(prompt.since, prompt.stations_out_count, prompt.panels_mwp)
-            for prompt in prompts
-            if prompt.question != OpenLossQuestionKind.RAN_OVER
+        open_prompts = [
+            prompt for prompt in prompts if prompt.question != OpenLossQuestionKind.RAN_OVER
+        ]
+        counted_stations = self._counted_stations()
+        if counted_stations is None:
+            return False
+        asked_stations = frozenset(
+            station
+            for prompt in open_prompts
+            if self.counts_loss(prompt) is True
+            for station in prompt.stations_out
         )
-        return Counter(self.losses) <= asked
+        if not (counted_stations <= asked_stations):
+            return False
+        counted_panels = Counter(
+            (loss.since, loss.panels_mwp)
+            for loss in self.losses
+            if loss.panels_mwp is not None and loss.stations_out_count is None
+        )
+        asked_panels = Counter(
+            (prompt.since, prompt.panels_mwp)
+            for prompt in open_prompts
+            if prompt.panels_mwp is not None and prompt.stations_out_count is None
+        )
+        return counted_panels <= asked_panels
 
 
 def _is_revision_id(key: object) -> bool:

@@ -1260,6 +1260,7 @@ class ForecastUpdateOutput(serializers.Serializer[dict[str, Any]]):
     updated_at = serializers.DateTimeField(allow_null=True)
     as_issued_available = serializers.BooleanField()
     showing_as_issued = serializers.BooleanField()
+    late = serializers.BooleanField(default=False)
 
 
 class LastMailOutput(serializers.Serializer[dict[str, Any]]):

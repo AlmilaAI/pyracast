@@ -162,7 +162,8 @@ def test_a_failed_approval_leaves_no_schedule(monkeypatch: pytest.MonkeyPatch) -
 
 
 ASKED = ForecastReasonActor.WORKSPACE_ADMIN
-CODE_PAGE = "settings/?view=configuration"
+DETAILS_PAGE = "settings/?view=configuration"
+CODE_PAGE = f"{DETAILS_PAGE}#plant-code"
 
 
 def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
@@ -248,7 +249,7 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
             "en",
             "Enter the grid export limit; the forecast is waiting for it.",
             "Enter the grid export limit",
-            CODE_PAGE,
+            DETAILS_PAGE,
         ),
         (
             (

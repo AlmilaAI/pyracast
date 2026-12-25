@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from time import monotonic
@@ -14,8 +14,6 @@ from django.db import (
     transaction,
 )
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
-from django.db.migrations.operations.base import Operation
-from django.db.migrations.state import ProjectState
 from django.db.transaction import TransactionManagementError
 
 
@@ -31,147 +29,12 @@ def stored_rows(
     return rows
 
 
-def forget_content_types(
-    apps: Apps, schema_editor: BaseDatabaseSchemaEditor, dropped: models.Q
-) -> None:
-    """Deletes the content types of models a migration drops, with their permissions. The
-    migration depends on the `admin` app, whose log entries then lose their type."""
-    stored_rows(apps, schema_editor, "contenttypes.ContentType").filter(dropped).delete()
-
-
-def check_deferred_constraints(schema_editor: BaseDatabaseSchemaEditor) -> None:
-    """PostgreSQL refuses ALTER TABLE while a changed row still waits for a deferred check."""
-    schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-
-
 class Precondition(migrations.RunPython):
     """Raises when the stored rows forbid the migration it opens. `migrate --plan` asks it too, so
     a release is refused while the site still serves."""
 
     def __init__(self, check: Callable[[Any, BaseDatabaseSchemaEditor], None]) -> None:
         super().__init__(check, migrations.RunPython.noop)
-
-
-class RenameInPlace(Operation):
-    """Rename a model constraint or index with ALTER ... RENAME: nothing is dropped, rebuilt or
-    validated again. `item` is the object as the model now declares it; it differs from the
-    stored one only in its name and in columns an earlier RenameField renamed, which
-    PostgreSQL follows by itself."""
-
-    reduces_to_sql = True
-
-    def __init__(
-        self, model_name: str, old_name: str, item: models.Index | models.BaseConstraint
-    ) -> None:
-        self.model_name = model_name
-        self.old_name = old_name
-        self.item = item
-
-    def state_forwards(self, app_label: str, state: ProjectState) -> None:
-        model = state.models[app_label, self.model_name.lower()]
-        option = "indexes" if isinstance(self.item, models.Index) else "constraints"
-        items = list(model.options[option])
-        position = next(index for index, item in enumerate(items) if item.name == self.old_name)
-        items[position] = self.item
-        model.options[option] = items
-        state.reload_model(app_label, self.model_name.lower(), delay=True)
-
-    def database_forwards(
-        self,
-        app_label: str,
-        schema_editor: BaseDatabaseSchemaEditor,
-        from_state: ProjectState,
-        to_state: ProjectState,
-    ) -> None:
-        model = to_state.apps.get_model(app_label, self.model_name)
-        self.rename(schema_editor, model, self.old_name, self.item.name)
-
-    def database_backwards(
-        self,
-        app_label: str,
-        schema_editor: BaseDatabaseSchemaEditor,
-        from_state: ProjectState,
-        to_state: ProjectState,
-    ) -> None:
-        model = to_state.apps.get_model(app_label, self.model_name)
-        self.rename(schema_editor, model, self.item.name, self.old_name)
-
-    def rename(
-        self,
-        schema_editor: BaseDatabaseSchemaEditor,
-        model: type[models.Model],
-        old: str,
-        new: str,
-    ) -> None:
-        # Locked first, so autovacuum cannot hold the table while it waits for this transaction.
-        schema_editor.execute(_lock_sql(schema_editor, model))
-        schema_editor.execute(self.rename_sql(schema_editor, model, old, new))
-
-    def rename_sql(
-        self,
-        schema_editor: BaseDatabaseSchemaEditor,
-        model: type[models.Model],
-        old: str,
-        new: str,
-    ) -> str:
-        quote = schema_editor.quote_name
-        item = self.item
-        # Django builds these as indexes, which have no row in pg_constraint.
-        if isinstance(item, models.Index) or (
-            isinstance(item, models.UniqueConstraint)
-            and (item.condition is not None or item.contains_expressions)
-        ):
-            return f"ALTER INDEX {quote(old)} RENAME TO {quote(new)}"
-        table = quote(model._meta.db_table)
-        return f"ALTER TABLE {table} RENAME CONSTRAINT {quote(old)} TO {quote(new)}"
-
-    def describe(self) -> str:
-        return f"Rename {self.old_name} on {self.model_name} to {self.item.name}"
-
-
-class RenameModelWithGeneratedNames(migrations.RenameModel):
-    """Rename a model's table together with the names PostgreSQL derived from the table name:
-    the constraint `<table>_<suffix>` for each of `generated` and the sequence of the
-    generated integer key. RenameModel reverses through database_forwards with the names
-    swapped, so the reverse renames them back."""
-
-    def __init__(self, old_name: str, new_name: str, generated: Sequence[str]) -> None:
-        super().__init__(old_name, new_name)
-        self.generated = tuple(generated)
-
-    def deconstruct(self) -> tuple[str, Sequence[Any], dict[str, Any]]:
-        name, args, kwargs = super().deconstruct()
-        return name, args, {**kwargs, "generated": self.generated}
-
-    def database_forwards(
-        self,
-        app_label: str,
-        schema_editor: BaseDatabaseSchemaEditor,
-        from_state: ProjectState,
-        to_state: ProjectState,
-    ) -> None:
-        target = to_state.apps.get_model(app_label, self.new_name)
-        if not self.allow_migrate_model(schema_editor.connection.alias, target):
-            return
-        source = from_state.apps.get_model(app_label, self.old_name)
-        super().database_forwards(app_label, schema_editor, from_state, to_state)
-
-        old, new = source._meta.db_table, target._meta.db_table
-        quote = schema_editor.quote_name
-        for suffix in self.generated:
-            schema_editor.execute(
-                f"ALTER TABLE {quote(new)} RENAME CONSTRAINT {quote(f'{old}_{suffix}')} "
-                f"TO {quote(f'{new}_{suffix}')}"
-            )
-        sequence = f"{target._meta.pk.column}_seq"
-        schema_editor.execute(
-            f"ALTER SEQUENCE {quote(f'{old}_{sequence}')} RENAME TO {quote(f'{new}_{sequence}')}"
-        )
-
-
-def _lock_sql(schema_editor: BaseDatabaseSchemaEditor, model: type[models.Model]) -> str:
-    table = schema_editor.quote_name(model._meta.db_table)
-    return f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"
 
 
 def _lease_rule(leased: Collection[str], kept: Collection[str]) -> models.Q:

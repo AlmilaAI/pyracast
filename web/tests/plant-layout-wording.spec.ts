@@ -245,7 +245,10 @@ for (const language of ["en", "tr"] as const) {
         });
         await page.goto(settingsPath);
 
-        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
+        const capacity = sectionByHeading(
+            page,
+            tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
+        );
         const layout = capacity.locator(".capacity-layout");
 
         await expect(layout.locator(".capacity-layout-heading")).toHaveText(
@@ -336,7 +339,10 @@ for (const language of ["en", "tr"] as const) {
             page,
             tr ? "Teknik bilgiler" : "Technical details",
         );
-        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
+        const capacity = sectionByHeading(
+            page,
+            tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
+        );
         const layout = capacity.locator(".capacity-layout");
         const noticeText = tr
             ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
@@ -404,7 +410,10 @@ for (const language of ["en", "tr"] as const) {
         });
         await page.goto(settingsPath);
 
-        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
+        const capacity = sectionByHeading(
+            page,
+            tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
+        );
         await capacity.getByRole("button", { name: /MWp/ }).click();
         await expect(
             capacity.getByText(
@@ -453,7 +462,10 @@ for (const language of ["en", "tr"] as const) {
             page,
             tr ? "Teknik bilgiler" : "Technical details",
         );
-        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
+        const capacity = sectionByHeading(
+            page,
+            tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
+        );
         const acInput = detailsPanel.getByLabel(
             tr
                 ? "İnverter gücü (MW AC, isteğe bağlı)"
@@ -536,7 +548,10 @@ for (const language of ["en", "tr"] as const) {
         });
         await page.goto(settingsPath);
 
-        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
+        const capacity = sectionByHeading(
+            page,
+            tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
+        );
         const layout = capacity.locator(".capacity-layout");
         const emptyLine = layout.getByText(
             tr

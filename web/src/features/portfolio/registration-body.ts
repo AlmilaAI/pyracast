@@ -45,7 +45,10 @@ export function buildPlantBody(
         licence_choice: answers.licence_choice,
         ...(answers.licence_choice === "licensed"
             ? {
-                  seller: answers.seller || null,
+                  seller:
+                      answers.seller && answers.seller !== "not_sure"
+                          ? answers.seller
+                          : null,
                   ...(answers.seller === "other"
                       ? { seller_other: answers.seller_other.trim() }
                       : {}),

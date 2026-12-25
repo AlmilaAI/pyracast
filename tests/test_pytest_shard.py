@@ -1401,8 +1401,7 @@ def test_migration_modules_stay_within_five_percent_of_suite_weight(
     assert migration_weight * 20 <= total_weight, (
         f"Migration test modules weigh {float(migration_weight):.3f}s of "
         f"{float(total_weight):.3f}s ({share_percent:.2f}% > 5.00%). "
-        "Retire applied migration data code (marking retired_data = True) and tests that only "
-        "re-run applied migrations."
+        "Delete tests that only re-run applied migrations."
     )
 
 
@@ -1491,13 +1490,11 @@ def test_migration_modules_get_their_own_time_limit(tmp_path: Path) -> None:
     assert config["faulthandler_timeout"] > MIGRATION_TIMEOUT_SECONDS
     assert config["timeout_method"] == "thread"
 
-    retired = "tests/test_retired_history_migrations.py"
     ordinary = "tests/test_update_clock.py"
-    markers = collected_timeouts(tmp_path, LEDGER, retired, ordinary)
+    markers = collected_timeouts(tmp_path, LEDGER, ordinary)
     assert {
         f"{LEDGER}::test_every_other_migration_is_applied_as_django_applies_it[fake]",
         f"{LEDGER}::test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_runs",
-        f"{retired}::test_backward_plans_unapplying_retired_data_migrations_are_refused",
     } <= markers.keys()
     for node, timeouts in markers.items():
         assert timeouts == ([] if node.startswith(f"{ordinary}::") else [[[900], {}]]), node

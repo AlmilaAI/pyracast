@@ -23,6 +23,7 @@ import type { components } from "@/lib/schema";
 import {
     CapacityValueFields,
     decimalValue,
+    exportLimitUnit,
     type CapacityValues,
 } from "@/features/portfolio/capacity-value-fields";
 import { ConfirmAction } from "@/ui/action";
@@ -262,6 +263,7 @@ function CapacityLine({
     const t = useTranslations("PlantCapacity");
     const format = useFormat();
     const units = usePlantUnits();
+    const limitUnit = exportLimitUnit(units);
     const date = format.longDay(row.first_day);
     const figures = {
         limit:
@@ -269,7 +271,7 @@ function CapacityLine({
                 ? t("notKnown")
                 : format.recordedQuantityScaled(
                       row.export_limit_mw,
-                      units.power,
+                      limitUnit,
                       units.scale,
                   ),
         panels: format.recordedQuantityScaled(
@@ -701,7 +703,9 @@ function CapacityEditor({
                       ["first_day", t("day")],
                       [
                           "export_limit_mw",
-                          labels("exportLimitLabel", { unit: liveUnits.power }),
+                          labels("exportLimitLabel", {
+                              unit: exportLimitUnit(liveUnits),
+                          }),
                       ],
                       [
                           "dc_capacity_mw",
@@ -992,7 +996,7 @@ function DeleteResult({ base, row }: { base: Capacity; row: CapacityRow }) {
                 ? t("notKnown")
                 : format.recordedQuantityScaled(
                       result.exportLimit,
-                      units.power,
+                      exportLimitUnit(units),
                       units.scale,
                   ),
         panels: format.recordedQuantityScaled(

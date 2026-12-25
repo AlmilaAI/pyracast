@@ -207,6 +207,7 @@ export function OutageCandidates({
     locked,
     outages,
     ceilings,
+    inServiceDcMw = null,
     reviewId,
     onReview,
     onReport,
@@ -220,6 +221,7 @@ export function OutageCandidates({
     locked: boolean;
     outages?: readonly OutageRow[];
     ceilings?: Ceilings;
+    inServiceDcMw?: number | null;
     reviewId: number | null;
     onReview: (id: number | null) => void;
     // Opens the outage form with a full stop, for a member who may propose one.
@@ -434,6 +436,7 @@ export function OutageCandidates({
                                             timezone={timezone}
                                             outages={outages}
                                             ceilings={ceilings}
+                                            inServiceDcMw={inServiceDcMw}
                                             permitted={
                                                 direct && !resource.denied
                                             }

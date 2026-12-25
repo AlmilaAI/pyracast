@@ -8,7 +8,7 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   recycle bin do not hold it. Another plant's pending move blocks only another move there, not a new site.
 - Registration follows a five-screen flow (`where` → `mount` → `licence` → `size` → `review`; a stored site
   without a plant starts on `mount` with `name` first). Server rules (`src/pyracast/plants/registration_rules.py`)
-  derive panel arrays, tilt/azimuth defaults, measurement basis, export/inverter capacities, unlicensed seller
+  derive panel arrays, tilt/azimuth defaults, measurement basis, export/inverter capacities, assumed seller
   and unlicensed distribution grid level; `POST /api/tenants/<id>/sites/preview/` previews those derived values
   and forecast eligibility before submission (`array_overrides` apply only to roof and fixed-ground arrays;
   tracker assumptions stay read-only and are corrected through support).

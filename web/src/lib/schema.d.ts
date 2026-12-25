@@ -1910,6 +1910,8 @@ export interface components {
             updated_at: string | null;
             as_issued_available: boolean;
             showing_as_issued: boolean;
+            /** @default false */
+            late?: boolean;
         };
         /**
          * @description * `none` - none
@@ -2192,6 +2194,11 @@ export interface components {
             previous: string | null;
             can_propose: boolean;
             proposal_unavailable_reason: string | null;
+            /** Format: double */
+            in_service_dc_mw?: number | null;
+            other_in_service_dc_mw?: {
+                [key: string]: number | null;
+            };
             zero_price_hours?: components["schemas"]["ZeroPriceHoursOutput"];
             results: components["schemas"]["IncidentListOutput"][];
         };
@@ -4338,6 +4345,7 @@ export interface components {
                 | null;
             readonly reminder:
                 components["schemas"]["ReminderSummaryOutput"] | null;
+            readonly has_open_question: boolean;
         };
         SitePreviewInput: {
             /** Format: double */

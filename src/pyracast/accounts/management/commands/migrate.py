@@ -16,9 +16,9 @@ from django.db.migrations.migration import Migration
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.migrations.state import ProjectState
 
-from pyracast.accounts.management.commands._retired_history import (
-    refuse_backward_retired_migrations,
-    refuse_unapplied_retired_history,
+from pyracast.accounts.management.commands._replaced_history import (
+    adopt_new_history,
+    holds_replaced_history,
 )
 from pyracast.db import Precondition
 
@@ -212,6 +212,15 @@ def _format_database_error(error: DatabaseError | psycopg.Error) -> str:
     )
 
 
+@contextmanager
+def row_values_omitted() -> Iterator[None]:
+    """PostgreSQL names the values of the refused row; they must not reach the release log."""
+    try:
+        yield
+    except (DatabaseError, psycopg.Error) as error:
+        raise CommandError(_format_database_error(error)) from None
+
+
 class Command(DjangoMigrateCommand):
     def add_arguments(self, parser: CommandParser) -> None:
         super().add_arguments(parser)
@@ -221,24 +230,32 @@ class Command(DjangoMigrateCommand):
 
     def handle(self, *args: Any, **options: Any) -> str | None:
         connection = connections[options["database"]]
-        try:
-            with migration_session(
+        with (
+            row_values_omitted(),
+            migration_session(
                 connection,
                 lock_timeout=options["lock_timeout_seconds"],
                 statement_timeout=options["statement_timeout_seconds"],
                 idle_in_transaction_timeout=options["idle_in_transaction_timeout_seconds"],
-            ):
-                refuse_replaced_history(connection)
-                refuse_unapplied_retired_history(connection)
-                refuse_backward_retired_migrations(
-                    connection,
-                    app_label=options["app_label"],
-                    migration_name=options["migration_name"],
-                )
-                with ledgered_executor():
-                    result = super().handle(*args, **options)
+            ),
+        ):
+            if holds_replaced_history(connection):
+                if options["check_unapplied"]:
+                    raise CommandError(
+                        "This database holds the replaced migrations; migrate adopts the new ones."
+                    )
+                if options["app_label"] or options["fake"] or options["fake_initial"]:
+                    raise CommandError(
+                        "This database holds the replaced migrations. Nothing was changed; run "
+                        "migrate without an app and without --fake to adopt the new ones."
+                    )
+                adopt_new_history(connection, write=not options["plan"])
                 if options["plan"]:
-                    ask_pending_preconditions(connection)
-                return result
-        except (DatabaseError, psycopg.Error) as error:
-            raise CommandError(_format_database_error(error)) from None
+                    self.stdout.write("Planned: replace the migration history by the new one.")
+                    return None
+            refuse_replaced_history(connection)
+            with ledgered_executor():
+                result = super().handle(*args, **options)
+            if options["plan"]:
+                ask_pending_preconditions(connection)
+            return result

@@ -407,7 +407,7 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
             tr: "EIC kodu bulundu. Çalışma alanı yöneticisinin kodu onaylaması gerekiyor.",
         },
         link: { en: "Confirm EIC code", tr: "EIC kodunu onayla" },
-        href: `${settings}?view=configuration`,
+        href: `${settings}?view=configuration#plant-code`,
     },
     {
         wait: "a power to correct",
