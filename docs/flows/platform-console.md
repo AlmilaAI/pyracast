@@ -24,41 +24,38 @@ review plants and workspaces, change settings and read records.
 - Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (forecast
   issues show metadata and weather runs, never forecast or meter values); accounts, addresses, second
   factors, sessions and the former weather provider's rows stay excluded.
-- Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
+- Plant-location lists need trash filters to hide trashed rows.
 - Times are Türkiye time; weather grid, runs and account stay in labelled UTC.
 - Overview, plant list and Operations open without provider or mail calls, counting from the
   [health report](delivery-health-check.md): action first, then delays, waiting work and reviews.
   Operations lists production imports without file names or contents.
 - Plant lists lead with mailed plants, then those a customer can open, then the rest
   (`src/pyracast/regions/customer_order.py`).
-- Overview names a mailed plant's old production file, without alarm: the remedy is a call.
+- Overview names a mailed plant's old production file, without alarm.
 - Overview begins with [what waits for us](company-offers.md) and the plants we send a forecast without
   an accepted offer.
 - Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their plant's comparison, sent only after each was opened,
-  or one text naming no customer. Anyone left out is named with the reason.
+  or one text naming no customer.
 - "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first, then the
-  others with the reason, reading one plant a request.
+  others with the reason.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
   first hour starts the window and run time is unknown.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
-  disposition, actor and time are permanent. A support visit closes these pages to
-  its operator.
-- `pyracast inspect_weather_grid_changes --json` reads transitions; its dates filter the later UTC run.
+  disposition, actor and time are permanent. A support visit closes these pages to its operator.
+- `pyracast inspect_weather_grid_changes --json` reads transitions.
 
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
 - Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
-  (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
+  (`src/pyracast/platform_admin/firm_mail.py`).
 - Forms carry build-time values and refuse saves on concurrent change.
-- Approval and location review show initial calls and extra earlier weather at the requested point;
-  reload when the signed estimate falls short.
-  Settings shows shared stops and retries
-  [earlier history](weather-extensions.md).
+- Approval and location review show initial calls and extra earlier weather at the requested point.
+  Settings shows shared stops and retries [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings
   takes verified terms, opening balances or exposure estimates and resolves incidents with dated
   evidence; stale forms never clear new
