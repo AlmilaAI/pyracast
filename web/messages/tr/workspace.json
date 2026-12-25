@@ -180,7 +180,7 @@
             "unsupported_site_equipment": "Bu ölçüm noktasında depolama veya başka üretim bulunurken henüz tahmin yapılmıyor.",
             "datedStepPrefix": "{date} tarihinden itibaren: {message}",
             "export_limit_below_inverter_capacity": "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor.",
-            "export_limit_below_inverter_capacity_settings": "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor. Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin.",
+            "clear_export_limit": "Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin.",
             "export_limit_zero": "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor.",
             "in_review": "Pyracast bu santrali incelerken tahminler bekler.",
             "no_production_data": "Henüz üretim verisi yok.",

@@ -495,7 +495,9 @@ test("forecast notices follow server facts, role and the date of the refusal", (
             }),
             options,
         ),
-    ).toBe("forecastNotice.export_limit_below_inverter_capacity_settings");
+    ).toBe(
+        "forecastNotice.export_limit_below_inverter_capacity forecastNotice.clear_export_limit",
+    );
     expect(
         formatForecastReason(
             config,
@@ -768,7 +770,7 @@ test("readiness maps server actions without deriving them from capacity", () => 
         ],
         [
             "export_limit_below_inverter_capacity",
-            "export_limit_below_inverter_capacity_settings",
+            "export_limit_below_inverter_capacity forecastNotice.clear_export_limit",
             "export_limit_below_inverter_capacity",
         ],
         ["export_limit_zero", "export_limit_zero", "export_limit_zero"],

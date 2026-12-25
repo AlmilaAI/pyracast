@@ -135,11 +135,14 @@ function reasonText(
                 return onboarding("zeroExportLimitForecastNotice");
             break;
         case "export_limit_below_inverter_capacity":
-            return config(
-                canWrite && reason.actor === "workspace_admin"
-                    ? "forecastNotice.export_limit_below_inverter_capacity_settings"
-                    : "forecastNotice.export_limit_below_inverter_capacity",
-            );
+            return [
+                config(`forecastNotice.${reason.code}`),
+                canWrite &&
+                    reason.actor === "workspace_admin" &&
+                    config("forecastNotice.clear_export_limit"),
+            ]
+                .filter(Boolean)
+                .join(" ");
     }
     return config(`forecastNotice.${reason.code}`);
 }

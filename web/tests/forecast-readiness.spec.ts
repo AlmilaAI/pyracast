@@ -347,7 +347,7 @@ for (const language of ["en", "tr"] as const)
             await page.setViewportSize({ width, height: 844 });
             const counted = tr
                 ? "Tahmin için 7 günlük üretim gerekiyor, şu an 3 gün var."
-                : "The forecast needs 7 days of production; there are 3 days so far.";
+                : "Production so far: 3 of the 7 days a forecast needs.";
             const longer = tr
                 ? "En az son üç haftanın üretim dosyasını yükleyin."
                 : "Upload a production file of at least the last three weeks.";
