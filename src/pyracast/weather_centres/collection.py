@@ -23,7 +23,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.update_clock import update_windows
 
 from .models import CentreRun, Gap
-from .reading.child import MOST_SECONDS, ReadRun, read_apart
+from .reading.child import MOST_SECONDS, ReadRun, most_seconds, read_apart
 from .reading.weathernext import RunReplacedError, read_weathernext
 from .reads import same_at_every_shared_point
 from .runs import (
@@ -35,6 +35,7 @@ from .runs import (
     cloud_run,
     ensemble_run,
     evening_run,
+    icon_run,
     last_look,
     morning_run,
     weathernext_runs,
@@ -44,13 +45,14 @@ from .values import digest
 logger = logging.getLogger(__name__)
 # What a forecast reads back: similar hours of a whole year, so also those of a plant's first day.
 HISTORY_DAYS = 365
-# The clouds and WeatherNext are only read for the day ahead.
+# The clouds, the German run and WeatherNext are only read for the day ahead.
 POINT_HISTORY_DAYS = 1
 # From a run's start until its files have been there, as measured in December 2026.
 USUAL_DELAY = {
     Source.ENSEMBLE: timedelta(hours=6, minutes=45),
     Source.MET_OFFICE: timedelta(hours=5, minutes=45),
     Source.CLOUD_LAYERS: timedelta(hours=8, minutes=30),
+    Source.ICON: timedelta(hours=3, minutes=5),
     Source.WEATHERNEXT: timedelta(hours=9, minutes=15),
 }
 # From 05:46 until the last look, the only reading of the morning.
@@ -58,7 +60,8 @@ MORNING_WAIT = timedelta(minutes=4)
 LEAST_SECONDS = 20
 # Sources publish late by hours, never by days.
 GAP_AFTER = timedelta(days=2)
-RETRY_AFTER = timedelta(minutes=5)
+# From the latest end of a reading: old runs have their turn, and the source its rest.
+RETRY_AFTER = timedelta(minutes=3)
 RETRY_OLD_AFTER = timedelta(hours=1)
 # Of one question of the dispatcher, whose next work is the mail.
 QUERY_LIMIT = timedelta(seconds=1)
@@ -82,24 +85,25 @@ def _waited_for(run: Run, now: datetime) -> bool:
     )
 
 
-def _in_update_window(now: datetime) -> bool:
-    return bool(update_windows(now, timedelta(seconds=MOST_SECONDS)))
+def _in_update_window(now: datetime, seconds: float) -> bool:
+    return bool(update_windows(now, timedelta(seconds=seconds)))
 
 
 def _seconds_for(run: Run, now: datetime) -> float:
     """How long a reading may take that starts now; 0 when it may not start."""
+    most = most_seconds(run.source)
     if _waited_for(run, now):
-        left = min((last_look(run.day) - now).total_seconds(), MOST_SECONDS)
+        left = min((last_look(run.day) - now).total_seconds(), most)
         return left if left >= LEAST_SECONDS else 0
-    if now < run.starts_at + USUAL_DELAY[run.source] or _in_update_window(now):
+    if now < run.starts_at + USUAL_DELAY[run.source] or _in_update_window(now, most):
         return 0
-    return MOST_SECONDS
+    return most
 
 
 def _none_may_start(now: datetime) -> bool:
     """Whether every run has to wait, whatever is stored."""
     awaited = morning_run(now.astimezone(UTC).date() + DAY)
-    return _in_update_window(now) and not _seconds_for(awaited, now)
+    return _in_update_window(now, MOST_SECONDS) and not _seconds_for(awaited, now)
 
 
 def _old(run: Run, now: datetime) -> bool:
@@ -119,6 +123,7 @@ def _wanted(now: datetime, gaps: Mapping[Run, str]) -> Iterator[Run]:
             yield evening_run(day)
         if back <= POINT_HISTORY_DAYS + 1:
             yield cloud_run(day)
+            yield icon_run(day)
             yield from weathernext_runs(day)
 
 
@@ -176,7 +181,7 @@ def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
         _tries[run.job] += 1
         _deferred.defer(run.job, now, until=now + RETRY_OLD_AFTER)
     elif not _waited_for(run, now):
-        _deferred.defer(run.job, now)
+        _deferred.defer(run.job, now + timedelta(seconds=most_seconds(run.source)))
     actor.send(run.job)
     return 1
 
@@ -218,7 +223,7 @@ def _held(run: Run) -> bool:
 
 
 def _points(run: Run) -> list[tuple[float, float]]:
-    if run.source not in (Source.CLOUD_LAYERS, Source.WEATHERNEXT):
+    if run.source not in (Source.CLOUD_LAYERS, Source.ICON, Source.WEATHERNEXT):
         return []
     feeds = WeatherFeed.objects.filter(mode=Mode.PAID).order_by("latitude", "longitude")
     return [
@@ -234,6 +239,9 @@ def _roads(run: Run, *, waiting: bool) -> tuple[Road, ...]:
 
 def _read(run: Run, now: datetime, seconds: float) -> CentreRun | None:
     """The run over the first road that has it, or its gap once no road will have it."""
+    if run.source == Source.ICON and now >= last_look(run.day):
+        # Nothing reads it any more, so its files are left alone.
+        return _gap(run, Gap.MISSING)
     waiting = _waited_for(run, now)
     roads = _roads(run, waiting=waiting)
     until = monotonic() + seconds

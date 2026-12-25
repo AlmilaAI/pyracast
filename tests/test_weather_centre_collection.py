@@ -19,7 +19,12 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, reads
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reading import content
-from pyracast.weather_centres.reading.child import MOST_SECONDS, LateRun, ReadRun
+from pyracast.weather_centres.reading.child import (
+    MOST_ICON_SECONDS,
+    MOST_SECONDS,
+    LateRun,
+    ReadRun,
+)
 from pyracast.weather_centres.runs import (
     Road,
     Run,
@@ -27,6 +32,7 @@ from pyracast.weather_centres.runs import (
     cloud_run,
     ensemble_run,
     evening_run,
+    icon_run,
     last_look,
     morning_run,
     weathernext_runs,
@@ -483,6 +489,72 @@ def test_clouds_are_read_at_the_points_of_the_plants(
 
     assert asked.points == [(38.81, 29.94)]
     assert CentreRun.objects.get().source == Source.CLOUD_LAYERS
+
+
+@pytest.mark.usefixtures("feed")
+@pytest.mark.parametrize(
+    ("clock", "expected"),
+    [
+        ("03:04", False),
+        ("03:05", True),
+        ("05:22", True),
+        ("05:23:30", False),
+        ("05:48", False),
+    ],
+)
+def test_german_run_is_read_before_the_update_window(clock: str, expected: bool) -> None:
+    found = runs_from(datetime.combine(MORNING, time.fromisoformat(clock), UTC))
+
+    assert (icon_run(DAY) in found) is expected
+
+
+@pytest.mark.usefixtures("feed")
+def test_german_run_comes_before_the_days_before_and_rests_after_each_reading() -> None:
+    for run in (ensemble_run(DAY), evening_run(DAY), cloud_run(DAY)):
+        keep(run)
+
+    sent = []
+    for minute in range(25):
+        actor = MagicMock()
+        now = NIGHT.replace(hour=3, minute=10) + timedelta(minutes=minute)
+        collection.dispatch_centre_run(actor, now=now)
+        if [Run.of_job(call.args[0]) for call in actor.send.call_args_list] == [icon_run(DAY)]:
+            sent.append(minute)
+
+    # A reading may take seven minutes.
+    assert sent == [0, 10, 20]
+
+
+@pytest.mark.usefixtures("feed")
+def test_german_run_is_kept_at_the_points_of_the_plants(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    asked = roads(dwd=answer(icon_run(DAY)))
+    at(NIGHT.replace(hour=3, minute=10))
+
+    for _ in range(2):
+        deliver(icon_run(DAY))
+
+    assert asked.asked == [(Road.DWD, MOST_ICON_SECONDS, False)]
+    assert asked.points == [(38.81, 29.94)]
+    row = CentreRun.objects.get()
+    assert (row.source, row.road, row.starts_at) == (Source.ICON, "dwd", icon_run(DAY).starts_at)
+
+
+@pytest.mark.parametrize("failure", [NOT_READY, "invalid_provider_schema"])
+def test_german_run_is_given_up_after_its_last_look_without_reading_it(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], failure: str
+) -> None:
+    asked = roads(dwd=failure)
+    at(NIGHT.replace(hour=4))
+    deliver(icon_run(DAY))
+    assert not CentreRun.objects.exists()
+
+    at(NIGHT.replace(hour=7))
+    deliver(icon_run(DAY))
+
+    assert len(asked.asked) == 1
+    assert CentreRun.objects.get().gap == "missing"
 
 
 @pytest.fixture

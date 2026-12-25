@@ -20,6 +20,10 @@ SHADOW_CYCLES = {
     Member.IFS025: (0, 18),
 }
 PREVIOUS_CYCLE = {Member.ICON_GLOBAL: 18}
+# From this morning on the run of the evening before stands in for tomorrow too, and for GFS;
+# an earlier morning is replayed by the rule that it was issued under.
+EVENING_STANDS_IN_FROM = date(2026, 12, 28)
+EVENING_CYCLE = {**PREVIOUS_CYCLE, Member.GFS: 18}
 
 
 @dataclass(frozen=True)
@@ -52,8 +56,12 @@ def run_relation(run: datetime, target: date) -> tuple[int, int]:
     return utc_run.hour, (target - utc_run.date()).days
 
 
+def _evening_stands_in(slot: datetime) -> bool:
+    return is_morning(slot) and slot.astimezone(UTC).date() >= EVENING_STANDS_IN_FROM
+
+
 def previous_run(member: Member, slot: datetime) -> datetime | None:
-    cycle = PREVIOUS_CYCLE.get(member)
+    cycle = (EVENING_CYCLE if _evening_stands_in(slot) else PREVIOUS_CYCLE).get(member)
     return None if cycle is None else cycle_at(gate_run(member, slot).date() - DAY, cycle)
 
 
@@ -90,7 +98,8 @@ def target_candidates(member: Member, slot: datetime, target: date) -> TargetRun
         for cycle in reversed(CYCLES[member])
         if floor < (run := cycle_at(floor.date() + offset * DAY, cycle)) < gate
     )
-    return TargetRuns(gate, (*earlier, floor))
+    evening = previous_run(member, slot) if _evening_stands_in(slot) else None
+    return TargetRuns(gate, (*((evening,) if evening else ()), *earlier, floor))
 
 
 def history_candidates(

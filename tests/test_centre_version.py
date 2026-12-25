@@ -50,6 +50,7 @@ from tests.support.shared_correction import (
     TARGETS,
     invented_plant,
     midnight,
+    with_german_run_by_day,
     with_stations_out,
     without_runs,
 )
@@ -109,6 +110,14 @@ def test_the_run_of_the_met_office_takes_the_place_of_the_american_model(
     assert models(record, centre) == FOUR - {"gfs_global"} | {"ecmwf_ensemble", "ukmo_global"}
     assert models(record, without("met_office")(centre)) == FOUR | {"ecmwf_ensemble"}
     assert models(record, without("ensemble")(centre)) == FOUR - {"gfs_global"} | {"ukmo_global"}
+
+
+def test_german_run_without_the_hours_of_night_gives_the_same_forecast(
+    inputs: MethodInput, record: BaseRecord, centre: CentreWeather
+) -> None:
+    without_night = BaseRecord(with_german_run_by_day(inputs))
+
+    assert open_blend_v6(without_night, centre, TOMORROW) == open_blend_v6(record, centre, TOMORROW)
 
 
 @pytest.mark.parametrize("source", ["met_office", "ensemble", "clouds"])

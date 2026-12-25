@@ -45,6 +45,7 @@ HOSTS: Mapping[tuple[Road, Endpoint], str] = {
     (Road.FREE, Endpoint.SINGLE_RUNS): "single-runs-api.open-meteo.com",
     (Road.FREE, Endpoint.SATELLITE): "satellite-api.open-meteo.com",
     (Road.STORE, Endpoint.SINGLE_RUNS): "openmeteo.s3.amazonaws.com",
+    (Road.DWD, Endpoint.SINGLE_RUNS): "opendata.dwd.de",
     (Road.PAID, Endpoint.SATELLITE): "customer-satellite-api.open-meteo.com",
     (Road.PAID, Endpoint.FORECAST): "customer-api.open-meteo.com",
     (Road.PAID, Endpoint.PREVIOUS_RUNS): "customer-previous-runs-api.open-meteo.com",

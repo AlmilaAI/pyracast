@@ -169,6 +169,14 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await checkPage(page, testInfo, "console-plant-details-desktop");
 
     await page.goto(`/admin/workspaces/${process.env.BROWSER_OTHER_TENANT!}/`);
+    await page.getByRole("link", { name: /^Off for \d+ of \d+$/ }).click();
+    await page.setViewportSize({ width: 320, height: 800 });
+    await expect(
+        page.getByRole("group", { name: "People to add" }),
+    ).toBeVisible();
+    await checkPage(page, testInfo, "console-forecast-emails-mobile");
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByRole("link", { name: "Cancel", exact: true }).click();
     await page.getByRole("link", { name: "Invite member" }).click();
     await page.getByLabel(/^Email address/).fill("browser-viewer@example.test");
     await page.getByRole("button", { name: "Send invitation" }).click();

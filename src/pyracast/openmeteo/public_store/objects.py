@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -12,7 +13,11 @@ import numpy as np
 import numpy.typing as npt
 from omfiles import OmFileReader
 
-from pyracast.background.deadlines import HTTP_BODY_SECONDS
+from pyracast.background.deadlines import (
+    HTTP_BODY_SECONDS,
+    HTTP_CONNECT_SECONDS,
+    HTTP_READ_SECONDS,
+)
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
 
 from ..access import Road
@@ -62,6 +67,11 @@ class Limits:
     seconds: float
     # A pause before a busy store is asked again, while the time lasts; without it a refusal stands.
     pause: Callable[[], None] | None = None
+    # For a store whose connections can sink to a trickle: the time of one part, before it is
+    # asked for again on a new connection. Each further try of the part has as much more.
+    stalled_after_seconds: float | None = None
+    # How long one part is asked for again, so that a store that is down does not take all the time.
+    part_seconds: float = math.inf
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +135,10 @@ class StoreObjects:
         self._held[path] = part
         return part.size, part.body
 
+    def release(self, path: str) -> None:
+        """Forgets an object that is read, whose first part would stay in memory."""
+        self._held.pop(path, None)
+
     def part(self, path: str, start: int, count: int) -> bytes:
         if start < 0 or not 0 < count <= self._limits.part_bytes:
             raise unreadable()
@@ -143,15 +157,28 @@ class StoreObjects:
         return part.body
 
     def _read(self, path: str, span: str, version: str = "") -> _Part:
+        attempt = 0
+        asked = monotonic()
         while True:
+            attempt += 1
+            self._count_request()
             try:
-                return self._read_once(path, span, version)
+                return self._read_once(path, span, version, attempt)
             except OpenMeteoError as error:
-                if self._limits.pause is None or (error.status_code or 0) < 500:
+                if (
+                    self._limits.pause is None
+                    or not self._may_pass(error)
+                    or monotonic() - asked > self._limits.part_seconds
+                ):
                     raise
             self._limits.pause()
 
-    def _read_once(self, path: str, span: str, version: str) -> _Part:
+    def _may_pass(self, error: OpenMeteoError) -> bool:
+        if error.status_code is None:
+            return error.retryable and self._limits.stalled_after_seconds is not None
+        return error.status_code >= 500
+
+    def _count_request(self) -> None:
         with self._counting:
             if (
                 self._requests >= self._limits.requests
@@ -160,19 +187,28 @@ class StoreObjects:
             ):
                 raise _unreachable()
             self._requests += 1
+
+    def _read_once(self, path: str, span: str, version: str, attempt: int) -> _Part:
+        until, timeout = self._started + self._limits.seconds, TIMEOUT
+        if self._limits.stalled_after_seconds is not None:
+            patience = self._limits.stalled_after_seconds * attempt
+            until = min(until, monotonic() + patience)
+            timeout = httpx.Timeout(min(patience, HTTP_READ_SECONDS), connect=HTTP_CONNECT_SECONDS)
         headers = {"Range": f"bytes={span}"}
         if version:
             # An object replaced between two reads answers 412 instead of mixing both versions.
             headers["If-Match"] = version
         try:
-            with self._client.stream("GET", f"/{path}", headers=headers) as response:
+            with self._client.stream(
+                "GET", f"/{path}", headers=headers, timeout=timeout
+            ) as response:
                 if response.status_code == 404:
                     raise ObjectMissingError(path)
                 if response.status_code != 206:
                     raise _unreachable(response.status_code)
                 body = read_bounded(
                     response,
-                    self._started + self._limits.seconds - HTTP_BODY_SECONDS,
+                    until - HTTP_BODY_SECONDS,
                     limit=self._limits.part_bytes,
                 )
         except httpx.HTTPError, UnboundedResponseError:

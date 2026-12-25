@@ -224,5 +224,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("incidents", "0019_drop_reference_scan"),
     ("orchestration", "0001_initial"),
     ("weather_centres", "0002_weathernext"),
+    ("hosted_weather", "0020_weather_centre_road"),
+    ("weather_centres", "0003_icon_run"),
     ("plants", "0049_open_blend_v7"),
 )
