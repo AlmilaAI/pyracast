@@ -1,0 +1,233 @@
+.page {
+    max-width: 1240px;
+    container-type: inline-size;
+    padding: 0 var(--space-5) var(--space-16);
+    margin: 0 auto;
+    overflow-wrap: anywhere;
+}
+.bar {
+    position: relative;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    border-block: 1px solid var(--rule);
+    font-size: 0.875rem;
+    background: var(--paper);
+    z-index: 2;
+}
+.bar > a,
+.bar summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: inherit;
+    padding: var(--space-2) 0;
+    color: var(--ink);
+}
+.bar details {
+    margin: 0;
+    border: 0;
+}
+.bar summary::after {
+    content: "＋";
+    margin-left: var(--space-1);
+}
+.bar details[open] summary::after {
+    content: "−";
+}
+.bar > span,
+.contents {
+    display: none;
+}
+.bar ol {
+    position: absolute;
+    inset: 100% 0 auto;
+    z-index: 1;
+    background: var(--paper);
+    max-height: 60dvh;
+    overflow-y: auto;
+    border-bottom: 1px solid var(--rule);
+}
+.bar ol a:focus-visible {
+    outline-offset: -3px;
+}
+@media (scripting: enabled) and (min-height: 30rem) {
+    .bar {
+        position: sticky;
+        top: 0;
+    }
+    .page.page section[id],
+    .page :is(input, summary, a) {
+        scroll-margin-top: var(--space-20);
+    }
+}
+.bar ol,
+.contents ol {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+.bar ol a,
+.contents a {
+    display: block;
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--rule);
+}
+.page nav a:hover,
+.page summary:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+.lead {
+    display: grid;
+    align-items: start;
+    gap: var(--space-5);
+    padding-block: var(--space-6);
+}
+.lead header,
+.lead section,
+.reading article {
+    min-width: 0;
+}
+.lead header p {
+    margin-top: var(--space-4);
+    font-size: 1.08rem;
+    line-height: 1.55;
+    color: var(--ink);
+}
+.lead figure {
+    margin-bottom: 0;
+}
+.page .date,
+.bar > span {
+    font-size: 0.82rem;
+    color: var(--muted);
+}
+.page .date {
+    margin-bottom: var(--space-6);
+}
+.reading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+}
+.reading article > section,
+.end {
+    border-top: 1px solid var(--rule);
+    padding-block: var(--space-8);
+    container-type: inline-size;
+}
+.reading article > section > h2 {
+    font-size: clamp(1.5rem, 3vw, 2rem);
+    letter-spacing: -0.04em;
+    margin-bottom: var(--space-5);
+}
+.reading article p {
+    color: var(--ink);
+}
+.reading section > p,
+.end p {
+    margin-block: var(--space-4);
+}
+.page details > summary {
+    color: var(--ink);
+}
+.page .compare {
+    margin-block: var(--space-3);
+    border-block: 1px solid var(--rule);
+}
+.compare > summary {
+    font-size: 1rem;
+}
+.note {
+    border-left: 4px solid var(--amber);
+    padding-left: var(--space-4);
+    font-weight: 600;
+    font-size: 1.2rem;
+    line-height: 1.45;
+}
+.end p {
+    font-size: 0.9rem;
+}
+.end.end a {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+.end > a {
+    display: inline-block;
+    padding: var(--space-4) 0;
+    font-weight: 600;
+    font-size: 1.15rem;
+}
+@media (max-width: 57.99rem) {
+    .page {
+        max-width: 44rem;
+    }
+}
+@media (min-width: 58rem) {
+    .page {
+        padding-inline: var(--space-12);
+    }
+}
+@container (min-width: 50rem) {
+    .bar {
+        position: relative;
+    }
+    .bar > span {
+        display: inline;
+    }
+    .bar details,
+    .date {
+        display: none;
+    }
+    .lead {
+        grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+        padding-block: var(--space-12);
+        gap: var(--space-16);
+    }
+    .lead header p {
+        margin-top: var(--space-6);
+        font-size: 1.2rem;
+    }
+    .lead figure {
+        margin-top: var(--space-8);
+    }
+    .reading {
+        grid-template-columns: minmax(0, 16rem) minmax(0, 42rem);
+        gap: var(--space-20);
+    }
+    .contents {
+        display: block;
+        align-self: start;
+        position: sticky;
+        top: var(--space-8);
+        font-size: 0.94rem;
+    }
+    .contents strong {
+        display: block;
+        margin-bottom: var(--space-4);
+    }
+    .reading article > section {
+        padding-block: var(--space-12);
+        font-size: 1.08rem;
+    }
+}
+@container (width < 17rem) {
+    .bar {
+        display: block;
+        position: relative;
+    }
+    .page .lead h1 {
+        font-size: 1.5rem;
+    }
+    .reading article > section > h2 {
+        font-size: 1.22rem;
+    }
+    .lead form,
+    .reading form {
+        padding: var(--space-3);
+    }
+    .page form h2 {
+        font-size: 1.15rem;
+    }
+}

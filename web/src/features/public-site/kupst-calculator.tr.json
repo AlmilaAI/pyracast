@@ -1,0 +1,67 @@
+{
+    "intro": "Lisanslı, depolamalı ya da lisanssız GES için planınızı, üretiminizi ve piyasa fiyatlarını girin. Dengeleme birimi olan toplayıcı topluluklarını kapsamaz. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
+    "notAdvice": "EPİAŞ nihai uzlaştırma bildirimini izleyen ayın on beşinde, hafta sonu veya resmî tatilse sonraki iş günü duyurur. Dayanak, Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
+    "exampleNotice": "Örnek hesap. Değerleri değiştirmek için JavaScript gerekir.",
+    "interactiveNotice": "Değerleri değiştirebilirsiniz.",
+    "compareNote": "İlk örneği kullanır. Yukarıdaki değişiklikleri taşımaz.",
+    "form": "KÜPST hesaplama bilgileri",
+    "kind": "Santral türü",
+    "kinds": {
+        "licensed": {
+            "name": "Lisanslı GES",
+            "note": "Santralinize bütünleşik depolama kurduysanız da bu seçeneği kullanın, lisanslı GES toleransı değişmez."
+        },
+        "storage": {
+            "name": "Depolamalı GES",
+            "note": "Depolama taahhüdüyle kurulan santraller içindir. Mevcut santrale depolama şartıyla kapasite artışı yapıldıysa sadece yeni ünitelerin plan ve üretimini girin."
+        },
+        "unlicensedTransmission": {
+            "name": "Lisanssız GES, iletimden bağlı",
+            "note": "Ürettiği elektriğin tamamını şebekeye vermeden aynı ölçüm noktasında kullanan GES'ler (Lisanssız Elektrik Üretim Yönetmeliği madde 5/1 (ç)) ile aynı maddenin (d) ve (e) bentlerindeki tesisler muaftır."
+        },
+        "unlicensedDistribution": {
+            "name": "Lisanssız GES, dağıtımdan bağlı",
+            "note": "Tek santral için hesaplanmaz. Görevli tedarik şirketinin ya da toplayıcının portföyündeki dağıtımdan bağlı lisanssızların toplam plan ve üretimini girin."
+        }
+    },
+    "manyFaults": "Piyasa sistemine birim bazında o ay en az {rule:kupst.manyFaults} arıza kaydı girildi",
+    "belowFaults": "O ay {rule:kupst.manyFaults} arıza kaydının altında",
+    "day": "Tarih",
+    "span": "Dönem",
+    "oneHour": "Tek saat",
+    "wholeDay": "Tüm gün",
+    "fields": {
+        "planMwh": "Beklenen üretim (MWh)",
+        "netMwh": "Net üretim (MWh)",
+        "producedMwh": "Üretim (MWh)",
+        "dayAheadPrice": "PTF (TL/MWh)",
+        "systemMarginalPrice": "SMF (TL/MWh)"
+    },
+    "planHint": "Güncel KGÜP'e (Kesinleşmiş gün öncesi üretim/tüketim programı) yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Santraliniz katılıyorsa sekonder frekans (SRDM) ve sınırlı frekans hassasiyet modu (SFHM) miktarlarını da ekleyin.",
+    "paste": "Saatlik veriler",
+    "pasteHint": "Excel'den dört sütun yapıştırın: beklenen üretim, gerçekleşen üretim (lisanslı ve depolamalıda net), PTF, SMF. Her satır bir saattir.",
+    "problems": {
+        "missing": "Değer girin.",
+        "notANumber": "Sayı girin.",
+        "dotUnclear": "Nokta binlik mi ondalık mı belli değil. Binlik ayırıcı koymadan, ondalığı virgülle yazın.",
+        "negativePlan": "Net çekiş planlanan (sıfırdan küçük) saatleri bu hesaplayıcı kapsamaz.",
+        "negativeProduction": "Üretim sıfırdan küçük olamaz.",
+        "fourColumns": "Her satırda dört sütun olmalı: beklenen üretim, gerçekleşen üretim (lisanslı ve depolamalıda net), PTF, SMF.",
+        "tooManyRows": "Tek bir günün saatlik verilerini yapıştırın, en fazla yirmi dört satır girilebilir."
+    },
+    "noRule": "Hesaplayıcı {from:kupst.tolerance.licensed} – {before:balancing.quarterHour} arasındaki günleri kapsar. Seçtiğiniz tarih bu aralığın dışında.",
+    "result": "KÜPST",
+    "dayResult": "Günlük toplam KÜPST",
+    "partialDayResult": "Ara toplam",
+    "hoursUnit": "saat",
+    "stepsHeading": "Hesap adımları",
+    "steps": {
+        "deviation": "Sapma",
+        "tolerance": "Tolerans",
+        "beyond": "Toleransı aşan kısım",
+        "within": "tolerans içinde kaldı",
+        "price": "Fiyat",
+        "highest": "taban fiyat, PTF ve SMF arasından en yükseği",
+        "amount": "KÜPST"
+    }
+}
