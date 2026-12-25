@@ -18,3 +18,7 @@ class Command(BaseCommand):
         if held.inherited:
             self.stdout.write("The archive already held a hold; it stands with a new recovery id.")
         self.stdout.write("\n".join(describe_hold(held.hold)))
+        if held.turned_on:
+            self.stdout.write("Plants whose forecasts were off and are on again (id, name):")
+            for region in held.turned_on:
+                self.stdout.write(f"  {region.pk} {region.tenant.name}: {region.name}")

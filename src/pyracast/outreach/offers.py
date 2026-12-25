@@ -21,6 +21,8 @@ from pyracast.outreach.models import (
 from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.wording import name_key
+from pyracast.plants.models import Plant
+from pyracast.regions.models import Region, active_region
 
 # The last number given by hand before the console gave them.
 _GIVEN_BY_HAND = {2026: 12}
@@ -93,6 +95,38 @@ def _concern_one_plant(one: Offer, other: Offer) -> bool:
         (one.plant_id is not None and one.plant_id == other.plant_id)
         or name_key(one.legal_name) == name_key(other.legal_name)
         or name_key(one.mail.firm_name) == name_key(other.mail.firm_name)
+    )
+
+
+def _concerns_registered(offer: Offer, plant: Plant) -> bool:
+    """`_concern_one_plant` for an offer whose plant was typed and a plant that has its name."""
+    tenant = plant.region.tenant
+    of_the_plant = Offer.objects.filter(plant=plant).select_related("mail")
+    return (
+        offer.mail.tenant_id == tenant.pk
+        or name_key(tenant.name) in (name_key(offer.legal_name), name_key(offer.mail.firm_name))
+        or any(_concern_one_plant(offer, other) for other in of_the_plant)
+    )
+
+
+def regions_of(offer: Offer) -> list[int]:
+    if offer.plant is not None:
+        return [offer.plant.region_id]
+    plants = Plant.objects.filter(active_region("region__")).select_related("region__tenant")
+    return [
+        plant.region_id
+        for plant in plants
+        if name_key(plant.name) == offer.plant_key and _concerns_registered(offer, plant)
+    ]
+
+
+def accepted_offer_from(region: Region, day: date) -> Offer | None:
+    """The accepted offer that covers `day` or starts later: its days must be delivered."""
+    accepted = Offer.objects.filter(state=OfferState.ACCEPTED, ends_on__gte=day).select_related(
+        "mail", "plant"
+    )
+    return next(
+        (offer for offer in accepted.order_by("pk") if region.pk in regions_of(offer)), None
     )
 
 

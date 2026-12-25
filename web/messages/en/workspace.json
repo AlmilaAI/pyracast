@@ -357,6 +357,7 @@
         "saveReminders": "Save",
         "enableForecastEmailsForThisPlant": "Send forecast email for this plant",
         "recentDeliveries": "Forecast email history",
+        "offSince": "Forecast emails have been off since {day}. To turn them on again, write to {contact}.",
         "noDeliveriesYet": "No forecast emails yet.",
         "sendTime": "Every day at {time}; again if the forecast changes.",
         "sendTimeOnly": "Every day at {time}",

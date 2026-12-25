@@ -12,6 +12,7 @@ from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, latest_capacity
 from pyracast.plants.models import Plant, plant_is_update_eligible
+from pyracast.regions.delivery import last_shown_day
 from pyracast.solar import daylight_window
 
 from .forecast_update_scope import (
@@ -343,6 +344,9 @@ def incident_forecast_impact(
         if call_direct or call_tail:
             updating.update(call_days)
 
+    if (shown_through := last_shown_day(plant.region, now)) is not None:
+        direct_changed = {day for day in direct_changed if day <= shown_through}
+        updating = {day for day in updating if day <= shown_through}
     return ForecastUpdateImpact(
         changed_days=len(direct_changed),
         first_date=min(direct_changed) if direct_changed else None,

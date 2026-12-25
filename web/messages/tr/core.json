@@ -471,6 +471,7 @@
         },
         "ReminderState": {
             "sending": "Açık",
+            "forecasts_off": "Tahminler kapalı",
             "paused_by_user": "Kapalı",
             "waiting_for_approval": "Pyracast onayı bekleniyor",
             "no_recipients": "Alıcı yok",
@@ -492,7 +493,8 @@
         "SiteAttention": {
             "setup_incomplete": "Santralin eklenmesi tamamlanmadı.",
             "review_rejected": "Pyracast bu santrali onaylamadı.",
-            "suspended": "Bu santralin tahminleri durduruldu. Pyracast'e yazın: {contact}"
+            "suspended": "Bu santralin tahminleri durduruldu. Pyracast'e yazın: {contact}",
+            "forecasts_off": "Tahminler kapalı"
         },
         "PlantEditBlock": {
             "suspended": "Santral askıya alındığı için teknik bilgileri değiştirilemez. Pyracast'e yazın: {contact}"

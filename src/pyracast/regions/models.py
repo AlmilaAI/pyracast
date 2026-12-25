@@ -70,6 +70,8 @@ class AuditAction(models.TextChoices):
         "reminder_schedule_updated",
         gettext_lazy("Forecast email updated"),
     )
+    DELIVERY_ENDED = "delivery_ended", gettext_lazy("Forecast delivery turned off")
+    DELIVERY_RESUMED = "delivery_resumed", gettext_lazy("Forecast delivery turned on again")
     HISTORICAL_REFERENCE_IMPORTED = (
         "historical_reference_imported",
         gettext_lazy("Historical reference imported"),
@@ -131,6 +133,9 @@ class Region(models.Model):
         "connections.SiteBinding", on_delete=models.PROTECT, null=True, related_name="approvals"
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # From this midnight of the plant on no forecast leaves and coming days stay closed; only the
+    # operator sets it. Null: delivered.
+    delivery_ends_at = models.DateTimeField(null=True)
     deleted_at = models.DateTimeField(null=True, db_index=True)
     # Set by the first purge transaction; such a region can no longer be restored.
     purge_started_at = models.DateTimeField(null=True)

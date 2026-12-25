@@ -1,0 +1,22 @@
+{% load i18n %}
+{% if delivery.ends or delivery.offered %}
+<section class="panel" aria-labelledby="delivery-title">
+  <div class="panel-head"><h2 id="delivery-title">{% translate "Forecast delivery" %}</h2>{% if delivery.off_since %}<span class="badge badge--suspended">{% blocktranslate with day=delivery.off_since|date:"j F Y" %}Off since {{ day }}{% endblocktranslate %}</span>{% elif delivery.ends %}<span class="badge badge--pending">{% translate "Turns off at midnight" %}</span>{% endif %}</div>
+  {% if delivery.ends %}
+    <p>{{ delivery.asked_by }}</p>
+    {% if delivery.letter %}<div class="field"><textarea class="ready-letter" rows="6" readonly aria-label="{% translate "Answer to send" %}">{{ delivery.letter }}</textarea></div>{% endif %}
+    <form method="post" class="form-actions">{% csrf_token %}<button type="submit" class="btn btn--primary" name="action" value="turn_on_again">{% translate "Turn on again" %}</button></form>
+  {% else %}
+    <details class="disclosure"{% if delivery_form.errors %} open{% endif %}>
+      <summary>{% translate "Turn off tonight" %}</summary>
+      <form method="post" class="form">
+        {% csrf_token %}
+        <p>{% translate "After midnight no email leaves and coming days are hidden. Past days, files and the calculation go on." %}</p>
+        {% include "admin/workspace/field.html" with field=delivery_form.asked_by %}
+        {% include "admin/workspace/field.html" with field=delivery_form.inbox_checked %}
+        <div class="form-actions"><button type="submit" class="btn" name="action" value="turn_off_tonight">{% translate "Turn off tonight" %}</button></div>
+      </form>
+    </details>
+  {% endif %}
+</section>
+{% endif %}

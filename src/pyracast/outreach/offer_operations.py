@@ -13,6 +13,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.outreach.forecast_delivery import turn_on_for_accepted
 from pyracast.outreach.models import (
     HOLDING,
     TRANSMITTED,
@@ -193,8 +194,11 @@ def record_answer(
     acceptance: Acceptance | None,
     note: str,
 ) -> None:
-    """Every answer ends a reminder that has not left."""
+    """Every answer ends a reminder that has not left, and a yes turns the forecasts on again."""
     operator = _operator(access)
+    if answer == OfferAnswer.ACCEPTED:
+        accepted = Offer.objects.select_related("mail", "plant").get(mail_id=mail_id)
+        turn_on_for_accepted(operator, accepted)
     lock_day()
     # Mails before their offer, as the worker locks them.
     mails = OutreachMail.objects.select_for_update(of=("self",)).order_by("pk")

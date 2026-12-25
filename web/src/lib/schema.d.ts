@@ -1198,6 +1198,8 @@ export interface components {
          *     * `region_restored` - Plant restored
          *     * `collection_schedule_updated` - Forecast update times changed
          *     * `reminder_schedule_updated` - Forecast email updated
+         *     * `delivery_ended` - Forecast delivery turned off
+         *     * `delivery_resumed` - Forecast delivery turned on again
          *     * `historical_reference_imported` - Historical reference imported
          *     * `reference_capacity_normalized` - Reference capacity normalized
          *     * `provider_account_created` - Provider account created
@@ -1224,6 +1226,8 @@ export interface components {
             | "region_restored"
             | "collection_schedule_updated"
             | "reminder_schedule_updated"
+            | "delivery_ended"
+            | "delivery_resumed"
             | "historical_reference_imported"
             | "reference_capacity_normalized"
             | "provider_account_created"
@@ -3298,6 +3302,11 @@ export interface components {
             /** Format: date */
             old_production_day?: string | null;
             /**
+             * Format: date
+             * @description Set on a coming day that is not shown because the plant's forecasts are off.
+             */
+            forecasts_off_since?: string | null;
+            /**
              * @description True while the plant's readings cannot be read: what the page tells from them (old production, latest usable day, reasons for the wait) is unknown.
              * @default false
              */
@@ -4157,6 +4166,8 @@ export interface components {
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
             member_set: string | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
+            /** Format: date */
+            forecasts_off_since: string | null;
         };
         ReminderPreviewOutput: {
             enabled: boolean;
@@ -4177,10 +4188,13 @@ export interface components {
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
             member_set: string | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
+            /** Format: date */
+            forecasts_off_since: string | null;
             disclosure: string;
         };
         /**
          * @description * `sending` - Sending
+         *     * `forecasts_off` - Off until the operator turns the forecasts on again
          *     * `paused_by_user` - Paused
          *     * `waiting_for_approval` - Waiting for approval
          *     * `no_recipients` - No recipients
@@ -4190,6 +4204,7 @@ export interface components {
          */
         ReminderStateEnum:
             | "sending"
+            | "forecasts_off"
             | "paused_by_user"
             | "waiting_for_approval"
             | "no_recipients"
@@ -4433,9 +4448,14 @@ export interface components {
          * @description * `setup_incomplete` - Setup Incomplete
          *     * `review_rejected` - Review Rejected
          *     * `suspended` - Suspended
+         *     * `forecasts_off` - Forecasts Off
          * @enum {string}
          */
-        SiteAttentionEnum: "setup_incomplete" | "review_rejected" | "suspended";
+        SiteAttentionEnum:
+            | "setup_incomplete"
+            | "review_rejected"
+            | "suspended"
+            | "forecasts_off";
         /**
          * @description * `none` - No
          *     * `storage` - A battery
@@ -4465,6 +4485,7 @@ export interface components {
              *     * `setup_incomplete` - Setup Incomplete
              *     * `review_rejected` - Review Rejected
              *     * `suspended` - Suspended
+             *     * `forecasts_off` - Forecasts Off
              */
             readonly attention:
                 | (

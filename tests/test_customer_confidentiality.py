@@ -106,6 +106,7 @@ CUSTOMER_FIELDS = {
     "provisional_record_days",
     "production_by_upload",
     "old_production_day",
+    "forecasts_off_since",
     "readings_unavailable",
     "simulated",
     "configuration_assumed",

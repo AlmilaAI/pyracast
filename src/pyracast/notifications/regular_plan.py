@@ -26,13 +26,13 @@ def _local_slot(schedule: ReminderSchedule, now: datetime, send_time: time) -> d
     return regular_slot(now.astimezone(ZoneInfo(timezone)).date(), timezone, send_time)
 
 
-def sending_since(schedule: ReminderSchedule) -> datetime | None:
-    """From when the schedule's regular emails are due; `None` while it may send none."""
+def sending_since(schedule: ReminderSchedule, now: datetime) -> datetime | None:
+    """From when the schedule's regular emails are due; `None` while it may send none at `now`."""
     region = schedule.region
     if (
         region.approved_revision is None
         or region.approved_at is None
-        or not region_can_notify(region, region.approved_revision)
+        or not region_can_notify(region, region.approved_revision, now)
     ):
         return None
     return max(schedule.effective_from, region.approved_at)
@@ -40,7 +40,7 @@ def sending_since(schedule: ReminderSchedule) -> datetime | None:
 
 def due_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:
     """The schedule's slots of local yesterday and today up to now."""
-    opens = sending_since(schedule)
+    opens = sending_since(schedule, now)
     if opens is None:
         return []
     timezone = schedule.region.timezone
@@ -53,7 +53,7 @@ def due_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:
 
 
 def time_is_over(schedule: ReminderSchedule, now: datetime) -> bool:
-    opens = sending_since(schedule)
+    opens = sending_since(schedule, now)
     return (
         opens is not None and opens <= now and _local_slot(schedule, now, schedule.send_time) <= now
     )
@@ -104,7 +104,7 @@ def plan_regular(
 
 def leaves_at_change(schedule: ReminderSchedule, previous: time, now: datetime) -> bool:
     """Whether today's email was still to come at its `previous` time while its new one is over."""
-    opens = sending_since(schedule)
+    opens = sending_since(schedule, now)
     slot = _local_slot(schedule, now, schedule.send_time)
     return (
         opens is not None

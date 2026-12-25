@@ -1153,7 +1153,7 @@ def test_console_history_and_health_distinguish_reversions_from_missed_mail(
     )
     assert delivery_health(SALE + SECOND).counts["missed_notifications"] == 0
     region = m.system.region
-    summary = reminder_summaries(region.tenant_id, [region.pk])[region.pk]
+    summary = reminder_summaries(region.tenant_id, [region.pk], DUE)[region.pk]
     assert summary.last_delivery
     assert summary.last_delivery.scheduled_for == SLOT
     client, _ = verified_admin()

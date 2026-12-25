@@ -33,6 +33,7 @@ ENVELOPE = {
     "provisional_record_days",
     "production_by_upload",
     "old_production_day",
+    "forecasts_off_since",
     "readings_unavailable",
     "forecast_update",
     "forecast_reasons",

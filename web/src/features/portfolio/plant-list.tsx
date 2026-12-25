@@ -40,7 +40,10 @@ function useProblem() {
     const canManage = useCanManageWorkspace();
     const emailProblem = useEmailProblem();
     return (site: Site): string | null => {
-        if (site.attention === "suspended")
+        if (
+            site.attention === "suspended" ||
+            site.attention === "forecasts_off"
+        )
             return label("SiteAttention", site.attention);
         if (!site.plant && !site.edit_blocked_reason)
             return t(canManage ? "completeSetup" : "awaitingSetup");

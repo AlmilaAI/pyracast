@@ -466,6 +466,13 @@ msgstr "Etkilenen geçmiş gün tahminleri"
 msgid "After"
 msgstr "Sonra"
 
+msgid ""
+"After midnight no email leaves and coming days are hidden. Past days, files "
+"and the calculation go on."
+msgstr ""
+"Gece yarısından sonra e-posta gitmez, gelecek günler görünmez. Geçmiş "
+"günler, dosyalar ve hesaplama sürer."
+
 msgid "After this, your authenticator app and recovery codes no longer work."
 msgstr "Bundan sonra doğrulama uygulamanız ve kurtarma kodlarınız çalışmaz."
 
@@ -568,6 +575,9 @@ msgstr "Yanıt"
 
 msgid "Answer about a stop taken back"
 msgstr "Duruş yanıtı geri alındı"
+
+msgid "Answer to send"
+msgstr "Gönderilecek yanıt"
 
 msgid "Answered"
 msgstr "Yanıt geldi"
@@ -1923,6 +1933,15 @@ msgstr "Tahmin ve e-posta işleri durdu. Sunucuda rabbitmq servisine bakın."
 msgid "Forecast check"
 msgstr "Tahmin kontrolü"
 
+msgid "Forecast delivery"
+msgstr "Tahmin teslimi"
+
+msgid "Forecast delivery turned off"
+msgstr "Tahmin teslimi kapatıldı"
+
+msgid "Forecast delivery turned on again"
+msgstr "Tahmin teslimi yeniden açıldı"
+
 msgid "Forecast details"
 msgstr "Tahmin bilgileri"
 
@@ -2157,6 +2176,9 @@ msgstr ""
 
 msgid "I looked in my inbox; there is no answer"
 msgstr "Gelen kutuma baktım, yanıt yok"
+
+msgid "I looked in the inbox today"
+msgstr "Bugün gelen kutusuna baktım"
 
 msgid "I registered"
 msgstr "Kaydoldum"
@@ -3278,6 +3300,10 @@ msgstr "Şimdi: %(day)s · %(clock)s"
 msgid "Observation ID"
 msgstr "Gözlem numarası"
 
+#, python-format
+msgid "Off since %(day)s"
+msgstr "%(day)s gününden beri kapalı"
+
 msgid "Offer"
 msgstr "Teklif"
 
@@ -3292,6 +3318,12 @@ msgid ""
 msgstr ""
 "Bu santral için aynı dönemde %(number)s No’lu teklif açık. Önce onun "
 "sonucunu kaydedin."
+
+#, python-format
+msgid "Offer %(number)s is accepted until %(day)s. Record its end first."
+msgstr ""
+"%(number)s sayılı teklif %(day)s gününe kadar kabul edilmiş. Önce bittiğini "
+"kaydedin."
 
 #, python-format
 msgid "Offer %(number)s: record the answer there"
@@ -5236,6 +5268,12 @@ msgstr ""
 "Önümüzdeki bir günün tahmininde bir kesinti veya kurulu güç değişikliği "
 "eksik. Güncelleme her saat yeniden denenir; çalışanın günlüklerine bakın."
 
+msgid "The forecasts are on again."
+msgstr "Tahminler yeniden açıldı."
+
+msgid "The forecasts turn off at midnight."
+msgstr "Tahminler gece yarısı kapanacak."
+
 msgid "The hourly table (Excel)"
 msgstr "Saatlik tablo (Excel)"
 
@@ -5615,6 +5653,9 @@ msgstr "Bu firmalara gidecek"
 msgid "These days are not tried again automatically."
 msgstr "Bu günler kendiliğinden yeniden denenmez."
 
+msgid "These forecasts reach nobody of the firm."
+msgstr "Bu tahminler firmadan kimseye ulaşmıyor."
+
 msgid "These forecasts were recalculated later; the email says so."
 msgstr "Bu tahminler sonradan hesaplandı, e-posta bunu söyler."
 
@@ -5980,6 +6021,15 @@ msgstr[1] "%(count)s günü yeniden dene"
 msgid "Trying the weather service again"
 msgstr "Hava servisi yeniden deneniyor"
 
+msgid "Turn off tonight"
+msgstr "Bu gece kapat"
+
+msgid "Turn on again"
+msgstr "Yeniden aç"
+
+msgid "Turns off at midnight"
+msgstr "Gece yarısı kapanıyor"
+
 msgid "UEVÇB EIC"
 msgstr "UEVÇB EIC kodu"
 
@@ -5997,6 +6047,16 @@ msgstr "Belirsiz"
 
 msgid "Uncertain transmissions: %(calls)s calls · %(weight)s weight"
 msgstr "Belirsiz gönderimler: %(calls)s çağrı · %(weight)s ağırlık"
+
+#, python-format
+msgid ""
+"Understood, thank you. The last forecast email for %(plant)s comes on "
+"%(day)s. Your sign-in, past days and files stay open; no data is deleted. If"
+" you want to start again, just write."
+msgstr ""
+"Anladık, teşekkür ederiz. %(plant)s için son tahmin e-postası %(day)s günü "
+"gelir. Girişiniz, geçmiş günleriniz ve dosyalarınız açık kalır; hiçbir veri "
+"silinmez. Yeniden başlamak isterseniz yazmanız yeterli."
 
 msgid "Unit check"
 msgstr "Birim kontrolü"
@@ -6361,6 +6421,9 @@ msgstr "Adresi nereden aldınız?"
 
 msgid "Who accepted?"
 msgstr "Kabul eden"
+
+msgid "Who asked for it, and when? Only you see it."
+msgstr "Kim, ne zaman istedi? Yalnız siz görürsünüz."
 
 msgid "Whole period (%(first)s – %(last)s)"
 msgstr "Tüm dönem (%(first)s – %(last)s)"

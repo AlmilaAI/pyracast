@@ -114,14 +114,14 @@ logger = logging.getLogger(__name__)
 _unread_outages = UnreadOutages()
 
 
-def _authority_refusal(delivery: NotificationDelivery) -> str:
+def _authority_refusal(delivery: NotificationDelivery, now: datetime) -> str:
     schedule = delivery.schedule
     region = schedule.region
     approved_at = region.approved_at
     if (
         approved_at is None
         or (delivery.cutoff_at or delivery.scheduled_for) < approved_at
-        or not revision_can_notify(region.pk, delivery.region_revision)
+        or not revision_can_notify(region.pk, delivery.region_revision, now)
     ):
         return NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
     if not schedule.enabled:
@@ -130,10 +130,10 @@ def _authority_refusal(delivery: NotificationDelivery) -> str:
 
 
 def _authorize(
-    delivery: NotificationDelivery, limit: int, *, check_authority: bool = True
+    delivery: NotificationDelivery, limit: int, now: datetime, *, check_authority: bool = True
 ) -> tuple[Resolved | None, str]:
     """What permits the delivery, its addresses narrowed in the database, or the skip reason."""
-    if check_authority and (refusal := _authority_refusal(delivery)):
+    if check_authority and (refusal := _authority_refusal(delivery, now)):
         return None, refusal
     schedule = delivery.schedule
     region = schedule.region
@@ -294,7 +294,7 @@ def _mark_transmit(
         check_now = clock.now()
         if delivery.is_update and _stopped(delivery, check_now):
             return False
-        if delivery.is_update and (refusal := _authority_refusal(delivery)):
+        if delivery.is_update and (refusal := _authority_refusal(delivery, check_now)):
             _stopped(delivery, clock.now(), refusal)
             return False
         try:
@@ -302,7 +302,9 @@ def _mark_transmit(
                 delivery, peers, assessment, check_now, limit
             ):
                 return False
-            resolved, reason = _authorize(delivery, limit, check_authority=not delivery.is_update)
+            resolved, reason = _authorize(
+                delivery, limit, check_now, check_authority=not delivery.is_update
+            )
             if _stopped(delivery, check_now := clock.now(), reason) or resolved is None:
                 return False
             if _only_on_page(delivery, check_now):
@@ -473,7 +475,7 @@ def _postpone_update(delivery_id: int, clock: Clock) -> None:
     with transaction.atomic():
         for delivery in locked_deliveries(Q(pk=delivery_id, status__in=WAITING)):
             if delivery_closed(delivery, now := clock.now()):
-                close_update(delivery)
+                close_update(delivery, now)
             else:
                 _defer_unprepared(delivery, now)
 
@@ -494,7 +496,7 @@ def _claim_assessed(
                 _recover_interrupted(delivery, now)
             return None
         if delivery.is_update and delivery.status in WAITING and delivery_closed(delivery, now):
-            close_update(delivery)
+            close_update(delivery, now)
             return None
         if delivery.status not in WAITING or delivery.available_at > now:
             return None
@@ -503,12 +505,12 @@ def _claim_assessed(
         if internal and (protected_mail_due(now) or reminders(now, internal=False).exists()):
             return None
         if delivery.is_update:
-            if refusal := _authority_refusal(delivery):
+            if refusal := _authority_refusal(delivery, now):
                 _skip(delivery, refusal)
                 return None
             if not _verified_update(delivery, peers, assessment, now, limit):
                 return None
-        resolved, reason = _authorize(delivery, limit, check_authority=not delivery.is_update)
+        resolved, reason = _authorize(delivery, limit, now, check_authority=not delivery.is_update)
         if resolved is None:
             _skip(delivery, reason)
             return None

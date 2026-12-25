@@ -344,7 +344,7 @@ def test_the_members_warning_reads_one_statement_when_no_plant_includes_the_memb
     save(system, recipients=["ops@example.com"])
 
     with CaptureQueriesContext(connection) as captured:
-        assert plants_at_recipient_limit(system.tenant.pk) == 0
+        assert plants_at_recipient_limit(system.tenant.pk, NOW) == 0
 
     assert len(captured) == 1
 

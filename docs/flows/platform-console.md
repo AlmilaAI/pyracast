@@ -15,7 +15,7 @@ review plants and workspaces, change settings and read records.
 
 ## Market collection
 - It shows official unit collections and shared meter feeds with their subscriptions, gaps, checks and
-  incidents. Plant schedules show active capacity refusals.
+  incidents.
 - Stop, Reopen and Check again are logged under the public identity and unavailable during support visits.
   Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions, keeps history and incidents and leaves other feeds, plans and email untouched.
 - Rechecking a stopped unit keeps daily collection stopped; returning subscribers reopen it. Check again on
@@ -30,10 +30,13 @@ review plants and workspaces, change settings and read records.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from
   the [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations lists production imports without file names or contents
   and open forecast updates of eligible workspaces.
+- A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight, refused while an
+  accepted offer covers the days after, and on at once. A plant that reaches only ourselves offers no button.
+  Who asked stays in its history.
 - Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their own plant's comparison, sent only after each was opened,
-  or one text that names no customer. Whoever is left out is named with the reason.
+  or one text that names no customer.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
@@ -41,8 +44,7 @@ review plants and workspaces, change settings and read records.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. Support visits block that operator's sessions from reading or
   writing these pages.
-- Run `pyracast inspect_weather_grid_changes --json` for read-only transition inspection. Date
-  filters apply to the later UTC initialisation. Late inserts may change the neighbours.
+- Run `pyracast inspect_weather_grid_changes --json` for read-only transition inspection.
 
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
@@ -63,8 +65,7 @@ review plants and workspaces, change settings and read records.
   (blocked by open non-platform proposals for another code; platform proposals retire) require a current
   approved configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant
   use an editing support visit ([support-visit](support-visit.md)).
-- Production data shows paused settlement reads, contradictions and only this plant's connection; approval summaries never identify another plant. “Reconnection pending” means the
-  prior enabled connection awaits checks after restoration. Outside support visits, verify pairs
+- Production data shows paused settlement reads, contradictions and only this plant's connection; approval summaries never identify another plant. Outside support visits, verify pairs
   against both directories; mismatches refresh choices and keep the hold. After workspace code removal, verification closes the hold without
   reconnecting only if current revision evidence matches; otherwise history may need repair first. See
   [plant-onboarding-and-approval](plant-onboarding-and-approval.md),

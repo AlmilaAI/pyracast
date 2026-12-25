@@ -676,6 +676,41 @@ for (const language of ["en", "tr"])
             await expect(page.locator(".pending-plant-summary")).toHaveCount(0);
         });
 
+for (const language of ["en", "tr"] as const)
+    test(`a coming day of a plant whose forecasts are off says since when and how to come back (${language})`, async ({
+        page,
+    }) => {
+        await workspace(page, language, false);
+        await page.route("**/plants/21/forecast/**", (route) =>
+            route.fulfill({
+                json: {
+                    date: "2026-12-15",
+                    timezone: region.timezone,
+                    freshness: "missing",
+                    result: null,
+                    retrospective: null,
+                    configuration_id: 31,
+                    unavailable_reason: "forecast_unavailable",
+                    forecast_reasons: [],
+                    forecasts_off_since: "2026-12-08",
+                },
+            }),
+        );
+
+        await page.goto(`${forecast}?date=2026-12-15`);
+        const panel = page.locator("section.panel");
+        await expect(
+            panel.getByText(
+                language === "en"
+                    ? "Forecasts have been off since Tuesday 8 December. Your past days, Comparison and files stay open. To turn them on again, write to info@pyracast.app."
+                    : "Tahminler 8 Aralık Salı gününden beri kapalı. Geçmiş günleriniz, Karşılaştırma ve dosyalarınız açık. Yeniden açmak için info@pyracast.app adresine yazın.",
+            ),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("link", { name: "info@pyracast.app" }),
+        ).toHaveAttribute("href", "mailto:info@pyracast.app");
+    });
+
 test("forecast tab renders measured progress, either-source, connecting and unsupported-mounting notices together", async ({
     page,
 }) => {

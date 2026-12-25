@@ -472,7 +472,7 @@ def test_site_free_forecast_and_mail_paths_do_not_read_provider_tables(
         with transaction.atomic():
             locked = _locked_delivery(delivery.pk)
             assert locked is not None
-            resolved, reason = _authorize(locked, recipient_limit())
+            resolved, reason = _authorize(locked, recipient_limit(), REMINDER_TICK)
             assert resolved is not None
             assert reason == ""
 

@@ -93,6 +93,9 @@ AUDIT_DETAILS: Mapping[str, DetailShape] = {
         "visible_recipients": INTEGER,
         "visible_outside": INTEGER,
     },
+    # Who asked for it is written for the operator; no workspace screen may show it.
+    AuditAction.DELIVERY_ENDED: {"asked_by": TEXT},
+    AuditAction.DELIVERY_RESUMED: {},
     AuditAction.HISTORICAL_REFERENCE_IMPORTED: {},
     AuditAction.REFERENCE_CAPACITY_NORMALIZED: {},
     AuditAction.PROVIDER_ACCOUNT_CREATED: {},
