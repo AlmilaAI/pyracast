@@ -93,6 +93,7 @@ class ForecastReport(MailIdentity):
     today_provisional: bool = False
     outages_unchecked_since: datetime | None = None
     missing_forecast: Step | None = None
+    details_to_check: Step | None = None
     last_mail: LastMailNote | None = None
 
     @property
@@ -545,5 +546,8 @@ def present_report(
         else None,
         missing_forecast=Step(**step)
         if isinstance(step := context.get("missing_forecast"), dict)
+        else None,
+        details_to_check=Step(**to_check)
+        if isinstance(to_check := context.get("details_to_check"), dict)
         else None,
     )

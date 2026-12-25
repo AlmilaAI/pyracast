@@ -469,21 +469,21 @@ def render_no_forecast(
     }
 
 
-def _production_warning(report: ForecastReport, mail: ForecastMail) -> dict[str, object]:
+def _production_warning(report: ForecastReport, mail: ForecastMail) -> Step | None:
     today, tomorrow = (day.day for day in report.days)
     if old := report.old_production_day:
-        return {
-            "production_warning": _(
+        return Step(
+            _(
                 "The last production record is from %(day)s. Upload a new file to keep the "
                 "forecast close."
             )
             % {"day": recorded_day(old, today)},
-            "production_upload_label": _("Upload production file"),
-            "production_upload_url": mail.production_upload_url,
-        }
+            _("Upload production file"),
+            mail.production_upload_url,
+        )
     latest = report.latest_usable_production_day
     if latest is None or not latest_usable_production_is_behind(tomorrow, latest):
-        return {}
+        return None
     line = pgettext("forecast mail latest production", "Latest usable production: %(day)s") % {
         "day": assumed_day(latest)
     }
@@ -491,7 +491,7 @@ def _production_warning(report: ForecastReport, mail: ForecastMail) -> dict[str,
         "The forecast is corrected with production up to that day. "
         "Until newer data arrives, it can become less accurate."
     )
-    return {"production_warning": f"{line}. {explanation}"}
+    return Step(f"{line}. {explanation}", "", "")
 
 
 def _unasked_state_line(report: ForecastReport) -> str:
@@ -578,7 +578,11 @@ def _render_report_bodies(
         **_zero_price_question(report, mail),
         "update_lead": report.update_lead,
         "update_details": report.update_details,
-        **_production_warning(report, mail),
+        "warnings": [
+            warning
+            for warning in (report.details_to_check, _production_warning(report, mail))
+            if warning
+        ],
         "subject": resolved_subject,
         "preheader": _preheader(tomorrow_shown, str(days[0]["value"]), report.unit),
         "heading": text_heading(label),

@@ -72,6 +72,7 @@ COUNTERS = (
     "paused_notifications",
     "delayed_shadow_updates",
     "failed_forecast_updates",
+    "production_above_power",
 )
 
 

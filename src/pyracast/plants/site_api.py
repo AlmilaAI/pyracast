@@ -25,7 +25,7 @@ from pyracast.metering.plant_codes import plant_code_state, propose_code, worksp
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
-    plants_forecast_reasons,
+    plants_notices,
     with_readiness,
 )
 from pyracast.notifications.overview import reminder_summaries
@@ -150,7 +150,7 @@ def _with_forecast_reasons(regions: Sequence[Region], now: datetime) -> SitesWit
     loaded = [s.plant for s in records if s.plant]
     return (
         records,
-        plants_forecast_reasons(loaded, now=now),
+        plants_notices(loaded, now=now),
         plants_with_open_question(loaded, now),
     )
 

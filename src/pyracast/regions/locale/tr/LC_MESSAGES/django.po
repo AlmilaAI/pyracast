@@ -4427,6 +4427,9 @@ msgstr "Bedel, dönem ve koşullar; PDF ekli"
 msgid "Processing slots"
 msgstr "Eşzamanlı işlem sayısı"
 
+msgid "Production above the plant's details"
+msgstr "Santral bilgilerini aşan üretim"
+
 msgid "Production collection pages"
 msgstr "Üretim toplama sayfaları"
 
@@ -6207,6 +6210,15 @@ msgstr "Santral incelemede başlar."
 
 msgid "The plant will need approval again at its new location."
 msgstr "Santralin yeni konumunda yeniden onaylanması gerekir."
+
+msgid ""
+"The plant's details do not fit its production. Above level 1.20 its forecast"
+" carries a warning; from 1.55 it gets none. Ask the workspace administrator "
+"to check them."
+msgstr ""
+"Santralin bilgileri üretimine uymuyor. Seviye 1,20'yi aşınca tahmini "
+"uyarıyla verilir, 1,55'ten itibaren tahmin verilmez. Çalışma alanı "
+"yöneticisinden bilgileri kontrol etmesini isteyin."
 
 msgid ""
 "The plant's latest forecast email has not left with this day in it. Try "
