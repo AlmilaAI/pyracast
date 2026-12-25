@@ -200,9 +200,8 @@ def test_framework_refusals_preserve_existing_transport_headers() -> None:
         (b'{"energy": 1e99999999999999999999}', InvalidOperation),
         (b'{"energy": NaN}', ValueError),
         (b"\xff", UnicodeDecodeError),
-        (b"[" * 100_000, RecursionError),
     ],
-    ids=["malformed", "exponent-overflow", "bare-nan", "invalid-utf8", "deeply-nested"],
+    ids=["malformed", "exponent-overflow", "bare-nan", "invalid-utf8"],
 )
 def test_decimal_json_parser_raises_fixed_parse_error_with_chained_cause(
     raw_body: bytes,
@@ -236,6 +235,24 @@ def test_decimal_json_parser_raises_fixed_parse_error_with_chained_cause(
         "ValueError",
     ):
         assert leaked not in detail
+
+
+@pytest.mark.parametrize("name", ["JSONParser", "DecimalJSONParser"])
+def test_a_body_nested_beyond_the_stack_is_malformed(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rest_framework.exceptions import ParseError
+
+    from pyracast.api import parsers
+
+    # How deep the decoder gets depends on the stack of the machine.
+    def too_deep(*_args: object, **_kwargs: object) -> None:
+        raise RecursionError
+
+    monkeypatch.setattr(json, "load", too_deep)
+
+    with pytest.raises(ParseError, match="Malformed JSON"):
+        getattr(parsers, name)().parse(BytesIO(b"[]"))
 
 
 @pytest.mark.django_db(transaction=True)

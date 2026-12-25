@@ -273,13 +273,6 @@ def test_workbook_reader_process_handles_limits_and_unexpected_exits(
     assert score_file.read_text().strip() == "500"
     child_process._raise_oom_score(500, tmp_path / "missing")
 
-    exited: list[int] = []
-    monkeypatch.setattr(os, "_exit", exited.append)
-    child_process._end_with_parent(os.getppid())
-    assert exited == []
-    child_process._end_with_parent(os.getppid() + 999_999)
-    assert exited == [1]
-
 
 def test_workbook_child_module_applies_limits_and_streams_rows(
     monkeypatch: pytest.MonkeyPatch,
@@ -307,12 +300,9 @@ def test_workbook_child_module_applies_limits_and_streams_rows(
     limits: dict[int, tuple[int, int]] = {}
     niceness: list[int] = []
     oom_scores: list[int] = []
-    parent_pids: list[int] = []
     monkeypatch.setattr(resource, "setrlimit", lambda kind, limit: limits.update({kind: limit}))
     monkeypatch.setattr(os, "nice", niceness.append)
     monkeypatch.setattr(child_process, "_raise_oom_score", oom_scores.append)
-    monkeypatch.setattr(child_process, "_end_with_parent", parent_pids.append)
-    monkeypatch.setenv(child_process.PARENT_PID_ENV, str(os.getppid()))
     monkeypatch.setattr(workbook_child, "_FLUSH_ROWS", 2)
     monkeypatch.setattr(sys, "argv", ["workbook", "10", "10", "512"])
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(BytesIO(workbook_bytes)))
@@ -323,7 +313,6 @@ def test_workbook_child_module_applies_limits_and_streams_rows(
     assert set(limits) == {resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_CORE}
     assert niceness == [19]
     assert oom_scores == [workbook_child.WORKBOOK_OOM_SCORE_ADJ]
-    assert parent_pids == [os.getppid()]
     assert lines[0] == ["s", "Meter"]
     rows = [row for tag, chunk in lines if tag == "r" for row in chunk]
     assert rows[1] == [2, ["2026-10-25 02:00:00+02:00", 10.5]]

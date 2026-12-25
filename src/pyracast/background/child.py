@@ -1,29 +1,19 @@
-import ctypes
 import os
 import resource
-import signal
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 ENVIRONMENT = {"OPENBLAS_NUM_THREADS": "1", "MALLOC_ARENA_MAX": "2"}
-PARENT_PID_ENV = "PYRACAST_CHILD_PARENT_PID"
 # Zero-allocation exit status when a child catches MemoryError under RLIMIT_AS.
 LIMIT_EXIT = 65
-_PR_SET_PDEATHSIG = 1
 _OOM_SCORE_ADJ = Path("/proc/self/oom_score_adj")
 
 
 def program(module: str) -> tuple[str, ...]:
     """Isolated invocation: neither the environment nor the working directory changes what runs."""
     return (sys.executable, "-I", "-m", module)
-
-
-def _end_with_parent(parent_pid: int) -> None:
-    ctypes.CDLL(None).prctl(_PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
-    if os.getppid() != parent_pid:
-        os._exit(1)
 
 
 def _raise_oom_score(score: int, path: Path = _OOM_SCORE_ADJ) -> None:
@@ -42,8 +32,6 @@ def limit_child(
     oom_score_adj: int | None = None,
 ) -> None:
     """Bound a reader child before it reads untrusted input."""
-    if parent := os.environ.get(PARENT_PID_ENV):
-        _end_with_parent(int(parent))
     if oom_score_adj is not None:
         _raise_oom_score(oom_score_adj)
     if nice:
@@ -65,7 +53,7 @@ def run_child(
         input=payload,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        env={**ENVIRONMENT, PARENT_PID_ENV: str(os.getpid())},
+        env=ENVIRONMENT,
         timeout=seconds,
         check=False,
     )
