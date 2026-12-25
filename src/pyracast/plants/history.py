@@ -1,6 +1,6 @@
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Protocol, cast
 from zoneinfo import ZoneInfo
 
@@ -36,11 +36,13 @@ from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError, log_fault, stored_data
 
 FORECAST_DAYS = range(-366, 3)
+UPDATE_LATE_AFTER = timedelta(seconds=60)
 NO_FORECAST_UPDATE: dict[str, object] = {
     "state": "none",
     "updated_at": None,
     "as_issued_available": False,
     "showing_as_issued": False,
+    "late": False,
 }
 
 
@@ -77,6 +79,7 @@ def _forecast_update_payload(
     plant: Plant,
     chosen: Chosen,
     *,
+    now: datetime,
     target_date: date,
     today: date,
     resolution_minutes: int,
@@ -97,6 +100,7 @@ def _forecast_update_payload(
         chosen.version.committed_at if as_issued_available and chosen.version is not None else None
     )
     retry_at = None
+    waiting_since: datetime | None = None
     if target_date < today:
         state = "updated" if as_issued_available else "none"
     else:
@@ -114,6 +118,12 @@ def _forecast_update_payload(
             ForecastUpdateStatus.RUNNING,
         ):
             state = "updating"
+            waiting_since = (
+                stored[2]
+                if stored
+                and stored[0] in (ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RUNNING)
+                else plant.forecast_updates_dirty_since
+            )
         elif status == ForecastUpdateStatus.RETRY and stored:
             retry_at = stored[1]
             state = "failed"
@@ -133,12 +143,18 @@ def _forecast_update_payload(
             if chosen.version and not as_issued
             else chosen.issue.issued_at
         )
+    late = (
+        state == "updating"
+        and waiting_since is not None
+        and now - waiting_since >= UPDATE_LATE_AFTER
+    )
     return {
         "state": state,
         "retry_at": retry_at,
         "updated_at": updated_at,
         "as_issued_available": as_issued_available,
         "showing_as_issued": bool(as_issued),
+        "late": late,
     }
 
 
@@ -235,6 +251,7 @@ def plant_outlook(
                 forecast_update=_forecast_update_payload(
                     plant,
                     chosen,
+                    now=now,
                     target_date=target_date,
                     today=today,
                     resolution_minutes=requested,

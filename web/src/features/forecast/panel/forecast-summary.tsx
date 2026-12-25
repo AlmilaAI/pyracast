@@ -1,22 +1,8 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import {
-    useEffect,
-    useState,
-    useSyncExternalStore,
-    type ReactNode,
-} from "react";
+import { useState, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
-import {
-    clearUpdateWait,
-    getUpdateWaitRevision,
-    markUpdateWaitOverdue,
-    readUpdateWait,
-    subscribeUpdateWait,
-    syncUpdateWait,
-    unlockUpdateWait,
-} from "@/lib/forecast-update-wait";
 import { AppLink } from "@/ui/app-link";
 import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
@@ -128,36 +114,13 @@ export function ForecastSummary({
     });
     const waitingForUpdate =
         version.updating && !forecast.forecast_update?.showing_as_issued;
-    const waitEpisode = `${forecast.issue?.slot_at ?? ""}|${forecast.forecast_update?.updated_at ?? ""}`;
-    useSyncExternalStore(subscribeUpdateWait, getUpdateWaitRevision, () => 0);
-    const waitStatus = waitingForUpdate
-        ? readUpdateWait(forecast.plant_id, forecast.date, waitEpisode)
-        : { overdue: false, unlocked: false };
-    useEffect(() => {
-        if (!waitingForUpdate) {
-            clearUpdateWait(forecast.plant_id, forecast.date);
-            return;
-        }
-        const remaining = syncUpdateWait(
-            forecast.plant_id,
-            forecast.date,
-            waitEpisode,
-        );
-        if (remaining === null) return;
-        const timer = window.setTimeout(
-            () =>
-                markUpdateWaitOverdue(
-                    forecast.plant_id,
-                    forecast.date,
-                    waitEpisode,
-                ),
-            remaining,
-        );
-        return () => window.clearTimeout(timer);
-    }, [waitingForUpdate, forecast.plant_id, forecast.date, waitEpisode]);
+    const waitEpisode = `${forecast.plant_id}|${forecast.date}|${forecast.issue?.slot_at ?? ""}|${forecast.forecast_update?.updated_at ?? ""}`;
+    const [unlockedEpisode, setUnlockedEpisode] = useState<string | null>(null);
+    const unlocked = waitingForUpdate && unlockedEpisode === waitEpisode;
+    const late = Boolean(waitingForUpdate && forecast.forecast_update?.late);
     const exportsWaiting =
         Boolean(refreshing && !waitingForUpdate) ||
-        (waitingForUpdate && !waitStatus.unlocked);
+        (waitingForUpdate && !unlocked);
     const formatWhen = (at: string) =>
         format.updateTime(at, plant.timezone, today);
     const previousAt =
@@ -272,7 +235,7 @@ export function ForecastSummary({
                 {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
             </DayTotals>
             {waitingForUpdate &&
-                (waitStatus.unlocked ? (
+                (unlocked ? (
                     <Notice warning>
                         {previousWhen
                             ? t("usingPreviousForecastAt", {
@@ -280,7 +243,7 @@ export function ForecastSummary({
                               })
                             : t("usingPreviousForecast")}
                     </Notice>
-                ) : waitStatus.overdue ? (
+                ) : late ? (
                     <Notice warning>
                         <p>
                             {previousWhen
@@ -293,13 +256,7 @@ export function ForecastSummary({
                             <button
                                 type="button"
                                 className="button secondary"
-                                onClick={() =>
-                                    unlockUpdateWait(
-                                        forecast.plant_id,
-                                        forecast.date,
-                                        waitEpisode,
-                                    )
-                                }
+                                onClick={() => setUnlockedEpisode(waitEpisode)}
                             >
                                 {t("usePreviousForecast")}
                             </button>

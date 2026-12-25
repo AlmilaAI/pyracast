@@ -759,43 +759,16 @@ test("fixed-price plants hide low-price stops and planned hours accept whole hou
     page,
 }) => {
     await signIn(page, { language: "tr" });
-    const yekdemPlant = {
-        ...plant,
-        regime: {
-            revision: 1,
-            rows: [
-                {
-                    entry: 1,
-                    first_day: "2025-01-01",
-                    state: "current",
-                    licence_kind: "licensed",
-                    licence_power_mwe: 50,
-                    connection_power_mw: 50,
-                    seller: "self",
-                    seller_other: null,
-                    scheme: "yekdem",
-                    scheme_ends_on: "2026-11-20",
-                    purchase_start: null,
-                    grid_level: "transmission",
-                    feeds_consumer_at_connection_point: null,
-                    field_sources: {},
-                    warnings: [],
-                },
-            ],
-        },
-    } as unknown as typeof plant;
-    await page.route("**/api/tenants/1/sites/", (route) =>
+    await page.route("**/plants/21/outages/", (route) =>
         route.fulfill({
-            json: answer(
-                "PaginatedSiteOutputList",
-                paged([{ ...region, plant: yekdemPlant }]),
-            ),
+            json: answer("IncidentPage", {
+                ...paged([]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+                paid_market_price: false,
+            }),
         }),
     );
-    await page.route("**/regions/11/plants/", (route) =>
-        route.fulfill({ json: paged([yekdemPlant]) }),
-    );
-    await serveOutageWrites(page, answers());
     await page.setViewportSize({ width: 390, height: 844 });
     await openPlant(page, "Kesintiler");
 
@@ -823,10 +796,8 @@ test("fixed-price plants hide low-price stops and planned hours accept whole hou
     expect(await endHour.locator("option").allTextContents()).toEqual([
         "00:00",
     ]);
-    // After YEKDEM ends (2026-11-24 > 2026-11-20), low-price stops become available again.
-    await expect(reason.locator('option[value="price"]')).toHaveCount(1);
 
-    // Report outage also hides low-price stops while YEKDEM is in force.
+    // Report outage also hides low-price stops when the server says paid_market_price is false.
     await page.getByRole("button", { name: "Vazgeç", exact: true }).click();
     await page
         .getByRole("button", { name: "Kesinti bildir", exact: true })

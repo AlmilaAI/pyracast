@@ -1136,6 +1136,7 @@
           ],
           "forecast_update": {
             "as_issued_available": false,
+            "late": false,
             "showing_as_issued": false,
             "state": "none",
             "updated_at": null
@@ -1197,7 +1198,9 @@
         {
           "can_propose": false,
           "count": 1,
+          "in_service_dc_mw": null,
           "next": null,
+          "paid_market_price": null,
           "previous": null,
           "proposal_unavailable_reason": "admin_edits_directly",
           "results": [
@@ -3655,6 +3658,7 @@
           ],
           "forecast_update": {
             "as_issued_available": false,
+            "late": false,
             "showing_as_issued": false,
             "state": "none",
             "updated_at": null
@@ -3716,7 +3720,9 @@
         {
           "can_propose": true,
           "count": 1,
+          "in_service_dc_mw": null,
           "next": null,
+          "paid_market_price": null,
           "previous": null,
           "proposal_unavailable_reason": null,
           "results": [

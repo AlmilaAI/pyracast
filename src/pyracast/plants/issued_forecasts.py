@@ -157,7 +157,7 @@ def call_key_tuple(issue: MethodIssue, zone: str) -> tuple[datetime, datetime, s
 
 def call_update_status(
     plant_id: int, call_key: tuple[datetime, datetime, str]
-) -> tuple[str, datetime] | None:
+) -> tuple[str, datetime, datetime] | None:
     reference_at, slot_at, call_scope = call_key
     return (
         ForecastUpdateState.objects.filter(
@@ -166,7 +166,7 @@ def call_update_status(
             slot_at=slot_at,
             call_scope=call_scope,
         )
-        .values_list("status", "available_at")
+        .values_list("status", "available_at", "due_since")
         .first()
     )
 

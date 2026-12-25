@@ -55,6 +55,14 @@ def test_forecast_api_as_issued_toggle_qp_interval_display_changed_and_saved_day
     ahead_updating = _client_get(rp, "forecast/", {"date": FIRST.isoformat()})
     assert "forecast_update" in ahead_updating, "forecast_update missing from PlantForecastOutput"
     assert ahead_updating["forecast_update"]["state"] == "updating"
+    assert ahead_updating["forecast_update"]["late"] is False
+
+    # Past 60 seconds without finishing, the server marks the update as late.
+    rp.at(save_at + timedelta(seconds=65))
+    ahead_late = _client_get(rp, "forecast/", {"date": FIRST.isoformat()})
+    assert ahead_late["forecast_update"]["state"] == "updating"
+    assert ahead_late["forecast_update"]["late"] is True
+    rp.at(save_at + timedelta(seconds=5))
 
     # Saved offline pages (GET .../days/) must NEVER expose "updating", only committed updated_at.
     saved = _client_get(rp, "days/")

@@ -1,7 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
-import type { Plant } from "@/lib/api";
 import { ApiError, DisplayError } from "@/lib/api/errors";
 import {
     ambiguousThousandsDot,
@@ -65,12 +64,7 @@ import {
     OutageWorkflowForm,
     type OutageFormState,
 } from "./outage-workflow-form";
-import {
-    hasFixedPrice,
-    inServiceDcMw,
-    openStationStarts,
-    openStop,
-} from "./open-records";
+import { openStationStarts, openStop } from "./open-records";
 import {
     sizesRecorded,
     StationChoice,
@@ -258,7 +252,9 @@ export function OutageFields({
     outages,
     onShowRecord,
     ceilings,
-    regime,
+    allowPriceStop = true,
+    inServiceDcMw = null,
+    otherInServiceDcMw,
     inputUnits,
     dotIssue,
     onPanelsChange,
@@ -276,7 +272,9 @@ export function OutageFields({
     // Left out where the form cannot give way to a record.
     onShowRecord?: (id: number) => void;
     ceilings?: Ceilings;
-    regime?: Plant["regime"];
+    allowPriceStop?: boolean;
+    inServiceDcMw?: number | null;
+    otherInServiceDcMw?: Record<string, number | null>;
     inputUnits: DisplayUnits;
     dotIssue?: ThousandsDotIssue | null;
     onPanelsChange?: () => void;
@@ -335,9 +333,8 @@ export function OutageFields({
         `${name} ${edited[name]?.openedWith ?? found[name]}`;
     const startDay = toPlantInput(starts, timezone).slice(0, 10);
     const today = plantDay(timezone);
-    const fixedPrice = hasFixedPrice(regime, startDay || today);
     const kinds =
-        fixedPrice && opened.kind !== "price"
+        !allowPriceStop && opened.kind !== "price"
             ? INCIDENT_KINDS.filter((item) => item !== "price")
             : INCIDENT_KINDS;
     const rawKind =
@@ -359,12 +356,16 @@ export function OutageFields({
     const todayCapacity = ceilings
         ? capacityOn(ceilings.rows, today)
         : undefined;
+    const otherInService =
+        outage && otherInServiceDcMw && String(outage.id) in otherInServiceDcMw
+            ? (otherInServiceDcMw[String(outage.id)] ?? null)
+            : inServiceDcMw;
     const inServiceNow =
         !ends &&
         capacity &&
         todayCapacity &&
         capacity.entry === todayCapacity.entry
-            ? inServiceDcMw(todayCapacity, outages, outage?.id)
+            ? otherInService
             : null;
     const repeats = (since: string) =>
         !ends || Date.parse(ends) > Date.parse(since);
@@ -608,7 +609,9 @@ export function OutageEditor({
     outages,
     onShowRecord,
     ceilings,
-    regime,
+    allowPriceStop = true,
+    inServiceDcMw = null,
+    otherInServiceDcMw,
     onSubmit,
     onClose,
     ...form
@@ -621,7 +624,9 @@ export function OutageEditor({
     outages: readonly OutageRow[];
     onShowRecord: (id: number) => void;
     ceilings?: Ceilings;
-    regime?: Plant["regime"];
+    allowPriceStop?: boolean;
+    inServiceDcMw?: number | null;
+    otherInServiceDcMw?: Record<string, number | null>;
     onSubmit: (change: OutageChange) => Promise<Submitted>;
     onClose: () => void;
 }) {
@@ -718,7 +723,7 @@ export function OutageEditor({
                         stopHours={stopHours}
                         outages={outages}
                         ceilings={ceilings}
-                        regime={regime}
+                        allowPriceStop={allowPriceStop}
                         inputUnits={inputUnits}
                     />
                 ) : (
@@ -735,7 +740,9 @@ export function OutageEditor({
                         outages={outages}
                         onShowRecord={onShowRecord}
                         ceilings={ceilings}
-                        regime={regime}
+                        allowPriceStop={allowPriceStop}
+                        inServiceDcMw={inServiceDcMw}
+                        otherInServiceDcMw={otherInServiceDcMw}
                         inputUnits={inputUnits}
                         dotIssue={dotIssue}
                         onPanelsChange={() => {

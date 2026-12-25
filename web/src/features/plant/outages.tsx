@@ -99,14 +99,12 @@ export function Outages({
     onChanged,
     configuration,
     capacity,
-    regime,
 }: {
     scope: PlantScope;
     timezone: string;
     onChanged: () => Promise<unknown>;
     configuration?: Configuration | null;
     capacity: Plant["capacity"];
-    regime?: Plant["regime"];
 }) {
     const t = useTranslations("Outages");
     const losses = useTranslations("OpenLosses");
@@ -498,7 +496,9 @@ export function Outages({
                     outages={offer?.results ?? []}
                     onShowRecord={showRecord}
                     ceilings={ceilings}
-                    regime={regime}
+                    allowPriceStop={offer?.paid_market_price !== false}
+                    inServiceDcMw={offer?.in_service_dc_mw ?? null}
+                    otherInServiceDcMw={offer?.other_in_service_dc_mw}
                     direct={direct}
                     controls={derived}
                     hold={hold}
@@ -537,7 +537,8 @@ export function Outages({
                     locked={!!workflow || !!lost || locked}
                     outages={resource.data?.results}
                     ceilings={ceilings}
-                    regime={regime}
+                    allowPriceStop={offer?.paid_market_price !== false}
+                    inServiceDcMw={offer?.in_service_dc_mw ?? null}
                     reviewId={reviewId}
                     onReview={setReviewId}
                     onReport={

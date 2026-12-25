@@ -1,8 +1,9 @@
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 
+from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
@@ -17,8 +18,10 @@ from pyracast.change_requests.queries import OwnPendingOutage, outage_proposal, 
 from pyracast.change_requests.zero_price_hours import zero_price_hours
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents import operations
+from pyracast.incidents.capacity_timeline import CapacityInService, PartialOutage
 from pyracast.incidents.models import (
     OPEN_LOSS_EFFECTS,
+    PARTIAL_EFFECTS,
     IncidentKind,
     IncidentStatus,
     OutageEffect,
@@ -29,6 +32,7 @@ from pyracast.incidents.open_losses import (
     OpenLossQuestionState,
     open_loss_states_for_incidents,
 )
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
@@ -41,7 +45,9 @@ from pyracast.method_forecasts.forecast_update_impact import (
 )
 from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView
+from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
+from pyracast.plants.regime import paid_market_price, plant_regime
 from pyracast.plants.serializers import AwareDateTime
 
 # A day holds at most twelve separate spells of whole hours.
@@ -354,6 +360,46 @@ class IncidentConflict(serializers.Serializer[dict[str, Any]]):
     last_date = serializers.DateField(required=False)
 
 
+def _reduced_dc_mw(today: date, row: Row, losses: Sequence[PartialOutage]) -> float | None:
+    if not losses:
+        return None
+    dc_mw = CapacityInService(today, row, tuple(losses)).dc_mw
+    return dc_mw if dc_mw < row.dc_capacity_mw - 1e-9 else None
+
+
+def _active_in_service(plant: Plant, now: datetime) -> tuple[float | None, dict[str, float | None]]:
+    today = local_day(now, plant.region.timezone)
+    day_start, day_end = local_day_bounds(today, plant.region.timezone)
+    row = in_force(plant_capacity(plant)[1], today)
+    if row is None:
+        return None, {}
+    active = [
+        (item.pk, operations.partial_outage(item))
+        for item in PlantIncident.objects.filter(
+            plant=plant,
+            cancelled_at__isnull=True,
+            effect__in=PARTIAL_EFFECTS,
+            starts_at__lte=day_start,
+        ).filter(Q(ends_at__isnull=True) | Q(ends_at__gte=day_end))
+    ]
+    if not active:
+        return None, {}
+    total = _reduced_dc_mw(today, row, [loss for _, loss in active])
+    without_each = {
+        str(pk): _reduced_dc_mw(today, row, [loss for other_pk, loss in active if other_pk != pk])
+        for pk, _ in active
+    }
+    return total, without_each
+
+
+def _paid_market_price(plant: Plant, now: datetime) -> bool | None:
+    loaded = plant_regime(plant)
+    if loaded is None:
+        return None
+    tomorrow = local_day(now, plant.region.timezone) + timedelta(days=1)
+    return paid_market_price(loaded[1], tomorrow)
+
+
 def outage_rows(
     authority: Authority,
     plant: Plant,
@@ -402,6 +448,11 @@ class IncidentPage(serializers.Serializer[dict[str, Any]]):
     previous = serializers.URLField(allow_null=True)
     can_propose = serializers.BooleanField()
     proposal_unavailable_reason = serializers.CharField(allow_null=True)
+    in_service_dc_mw = serializers.FloatField(allow_null=True, required=False)
+    other_in_service_dc_mw = serializers.DictField(
+        child=serializers.FloatField(allow_null=True), required=False
+    )
+    paid_market_price = serializers.BooleanField(allow_null=True, required=False)
     zero_price_hours = ZeroPriceHoursOutput(required=False)
     results = IncidentListOutput(many=True)
 
@@ -419,6 +470,7 @@ class IncidentsView(ScopedView[PlantIncident]):
         authority = authorize(access_of(request._request), self.kwargs["tenant_id"])
         query = IncidentListQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
+        now = timezone.now()
         rows = (
             PlantIncident.objects.filter(plant=plant)
             .select_related("created_by")
@@ -431,7 +483,13 @@ class IncidentsView(ScopedView[PlantIncident]):
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
         response = self.get_paginated_response(outage_rows(authority, plant, page))
         response.data.update(outage_proposal(authority, plant))
-        if question := zero_price_hours(plant, timezone.now()):
+        if query.validated_data["scope"] == "all":
+            in_service_dc_mw, other_in_service = _active_in_service(plant, now)
+            response.data["in_service_dc_mw"] = in_service_dc_mw
+            if other_in_service:
+                response.data["other_in_service_dc_mw"] = other_in_service
+            response.data["paid_market_price"] = _paid_market_price(plant, now)
+        if question := zero_price_hours(plant, now):
             response.data["zero_price_hours"] = ZeroPriceHoursOutput(question.as_dict()).data
         return response
 

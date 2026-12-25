@@ -641,21 +641,39 @@ test("panel power left shows in-service power now and persistence note while oth
             export_limit_mw: 50,
         },
     ]);
-    await serveOutageWrites(page, answers(), [
-        {
-            ...activeOutage,
-            id: 61,
-            title: "İstasyon arızası",
-            effect: "stations_out",
-            stations_out: [4, 5, 6, 7],
-            starts_at: "2026-11-08T21:00:00Z",
-        },
-    ]);
+    await page.route("**/plants/21/outages/", (route) =>
+        route.fulfill({
+            json: answer("IncidentPage", {
+                ...paged([
+                    {
+                        ...activeOutage,
+                        id: 61,
+                        title: "İstasyon arızası",
+                        effect: "stations_out",
+                        stations_out: [4, 5, 6, 7],
+                        starts_at: "2026-11-08T21:00:00Z",
+                    },
+                    {
+                        ...activeOutage,
+                        id: 62,
+                        title: "Dizi arızası",
+                        effect: "reduced_capacity",
+                        available_dc_mw: 45,
+                        starts_at: "2026-11-09T21:00:00Z",
+                    },
+                ]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+                in_service_dc_mw: 45,
+                other_in_service_dc_mw: { "61": null, "62": 48 },
+            }),
+        }),
+    );
     await openPlant(page, "Kesintiler");
     await reportOutage(page, "Panellerin bir kısmı devre dışı");
 
     await expect(
-        page.getByText("Kurulu: 60 MWp · Şu an devrede: 48\u00a0MWp", {
+        page.getByText("Kurulu: 60 MWp · Şu an devrede: 45\u00a0MWp", {
             exact: true,
         }),
     ).toBeVisible();
@@ -672,6 +690,19 @@ test("panel power left shows in-service power now and persistence note while oth
         .fill("2026-11-11");
     await expect(
         page.getByText("Kurulu: 60 MWp", { exact: true }),
+    ).toBeVisible();
+
+    // Editing an existing panel outage shows what OTHER losses leave in service (48 MWp, not its own 45 MWp).
+    await page.getByRole("button", { name: "Vazgeç", exact: true }).click();
+    await page
+        .getByRole("article")
+        .filter({ hasText: "Dizi arızası" })
+        .getByRole("button", { name: "Kesintiyi düzenle", exact: true })
+        .click();
+    await expect(
+        page.getByText("Kurulu: 60 MWp · Şu an devrede: 48\u00a0MWp", {
+            exact: true,
+        }),
     ).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
 });

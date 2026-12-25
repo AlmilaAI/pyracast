@@ -9700,6 +9700,10 @@
                     },
                     "showing_as_issued": {
                         "type": "boolean"
+                    },
+                    "late": {
+                        "type": "boolean",
+                        "default": false
                     }
                 },
                 "required": [
@@ -10440,6 +10444,23 @@
                     },
                     "proposal_unavailable_reason": {
                         "type": "string",
+                        "nullable": true
+                    },
+                    "in_service_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "other_in_service_dc_mw": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "number",
+                            "format": "double",
+                            "nullable": true
+                        }
+                    },
+                    "paid_market_price": {
+                        "type": "boolean",
                         "nullable": true
                     },
                     "zero_price_hours": {

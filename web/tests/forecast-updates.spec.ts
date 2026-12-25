@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
-import { UPDATE_WAIT_UNLOCK_MS } from "@/lib/forecast-update-wait";
 import type { components } from "@/lib/schema";
 import { expect, test } from "./support/test";
 import {
@@ -1421,6 +1420,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             energy: number,
             state: "updating" | "updated",
             updatedAt: string | null,
+            late = false,
         ) =>
             answer("PlantForecastOutput", {
                 date: "2026-11-12",
@@ -1436,6 +1436,7 @@ test.describe("Forecast update copy and offline contracts", () => {
                     updated_at: updatedAt,
                     as_issued_available: state === "updated",
                     showing_as_issued: false,
+                    late,
                 },
                 result: {
                     start: new Date(start).toISOString(),
@@ -1462,13 +1463,13 @@ test.describe("Forecast update copy and offline contracts", () => {
                 },
                 retrospective: null,
             });
-        let phase: "updating" | "updated" = "updating";
+        let phase: "updating" | "late" | "updated" = "updating";
         await page.route("**/api/**/plants/*/forecast/**", (route) =>
             route.fulfill({
                 json:
-                    phase === "updating"
-                        ? fullDay(50, "updating", null)
-                        : fullDay(40, "updated", "2026-11-11T12:01:10Z"),
+                    phase === "updated"
+                        ? fullDay(40, "updated", "2026-11-11T12:01:10Z")
+                        : fullDay(50, "updating", null, phase === "late"),
             }),
         );
 
@@ -1491,8 +1492,9 @@ test.describe("Forecast update copy and offline contracts", () => {
             ),
         ).toBeVisible();
 
-        // If the renewal hangs past 60s, the engineer can explicitly unlock the previous figure.
-        await page.clock.fastForward(UPDATE_WAIT_UNLOCK_MS);
+        // Once the server marks the update as late, the 10s poll brings the explicit unlock control.
+        phase = "late";
+        await page.clock.fastForward(10_000);
         const unlockBtn = page.getByRole("button", {
             name: "Önceki tahmini yine de kullan",
             exact: true,

@@ -272,6 +272,71 @@ def test_total_inverter_power_is_saved_when_station_count_is_already_recorded(
     assert recorded(site) == [(STEP, 28, 112), (TODAY, 30, None)]
 
 
+def test_outage_list_reports_in_service_power_excluding_each_row_and_market_price_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import (
+        LicenceKind,
+        PlantRegime,
+        PlantRegimeRow,
+        RegimeOrigin,
+        SchemeKind,
+        SellerKind,
+    )
+
+    site = make_capacity_site(monkeypatch, [period(STEP, 50, 60, 20)])
+    empty = site.client.get(f"{site.plant_url}outages/").json()
+    assert empty["in_service_dc_mw"] is None
+    assert empty["paid_market_price"] is None
+
+    station_row = report(
+        site, TODAY - DAY, 4, 5, 6, 7, stations={"inverter_station_count": 20}
+    ).json()
+    one_open = site.client.get(f"{site.plant_url}outages/").json()
+    assert one_open["in_service_dc_mw"] == pytest.approx(48.0)
+    assert one_open["other_in_service_dc_mw"] == {str(station_row["id"]): None}
+
+    panel_row = site.client.post(
+        f"{site.plant_url}outages/",
+        {
+            "kind": "panels",
+            "title": "",
+            "effect": "reduced_capacity",
+            "available_dc_mw": 45.0,
+            "starts_at": midnight(TODAY - DAY).isoformat(),
+        },
+        content_type="application/json",
+    ).json()
+    listed = site.client.get(f"{site.plant_url}outages/").json()
+    assert listed["in_service_dc_mw"] == pytest.approx(45.0)
+    assert listed["other_in_service_dc_mw"][str(panel_row["id"])] == pytest.approx(48.0)
+    assert listed["other_in_service_dc_mw"][str(station_row["id"])] == pytest.approx(45.0)
+
+    regime = PlantRegime.objects.create(
+        plant=site.plant,
+        revision=1,
+        recorded_at=MORNING,
+        actor=site.system.admin,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    PlantRegimeRow.objects.create(
+        regime=regime,
+        plant=site.plant,
+        entry=1,
+        first_day=STEP,
+        licence_kind=LicenceKind.LICENSED,
+        seller=SellerKind.SELF,
+        scheme=SchemeKind.YEKDEM,
+    )
+    yekdem = site.client.get(f"{site.plant_url}outages/").json()
+    assert yekdem["paid_market_price"] is False
+
+    monkeypatch.setattr("django.utils.timezone.now", lambda: midnight(STEP - DAY))
+    before_start = site.client.get(f"{site.plant_url}outages/").json()
+    assert before_start["in_service_dc_mw"] is None
+    assert "other_in_service_dc_mw" not in before_start
+
+
 def test_a_found_stop_of_one_station_takes_the_answer(site: CapacitySite) -> None:
     found = outage_card(site.plant, (MORNING - DAY, MORNING - DAY + timedelta(hours=3)))
     StopDecision.objects.create(

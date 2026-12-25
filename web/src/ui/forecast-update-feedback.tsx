@@ -2,7 +2,6 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
 import { ApiError } from "@/lib/api/errors";
-import { markForecastUpdating } from "@/lib/forecast-update-wait";
 import { useFormat } from "@/lib/format/use-format";
 import { dayAfter } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
@@ -26,15 +25,9 @@ export function forecastUpdateReceipt(
         Schemas["IncidentOutput"],
         "forecast_update" | "change_follow_up" | "tomorrow_forecast"
     >,
-    {
-        tenant_id,
-        region_id,
-        plant_id,
-    }: { tenant_id: number; region_id: number; plant_id?: number },
+    { tenant_id, region_id }: { tenant_id: number; region_id: number },
 ): ForecastUpdateReceipt | null {
     const update = saved.forecast_update ?? null;
-    if (update && plant_id !== undefined)
-        markForecastUpdating(plant_id, update.first_date, update.last_date);
     const followUp = saved.change_follow_up ?? null;
     const tomorrow = saved.tomorrow_forecast ?? null;
     return update || followUp || tomorrow === "unaffected"
