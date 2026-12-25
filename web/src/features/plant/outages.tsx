@@ -1,5 +1,4 @@
 "use client";
-import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import {
     useCallback,
@@ -14,7 +13,7 @@ import { useApiList } from "@/lib/api/query";
 import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
-import { focusFragmentTarget, sectionUnavailable } from "@/lib/on-demand";
+import { focusFragmentTarget } from "@/lib/on-demand";
 import { isCheckedLoss, isPartial, stopHoursFragment } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
@@ -53,21 +52,9 @@ import {
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
 import { LossQuestions } from "./loss-questions";
+import { OutageCandidates } from "./outage/outage-candidates";
+import { OutageCard } from "./outage/outage-card";
 import { OutageEditor, type Ceilings } from "./outage/outage-editor";
-
-const OutageCard = dynamic(() =>
-    import("./outage/outage-card").then(
-        (module) => module.OutageCard,
-        sectionUnavailable,
-    ),
-);
-
-const OutageCandidates = dynamic(() =>
-    import("./outage/outage-candidates").then(
-        (module) => module.OutageCandidates,
-        sectionUnavailable,
-    ),
-);
 
 type Configuration = NonNullable<Plant["current_configuration"]>;
 
