@@ -2,7 +2,7 @@ import type { Request } from "@playwright/test";
 import { expect, type Page } from "./test";
 
 // Call before the page opens. The page asks nothing new while a read is under way, so each poll
-// first waits for the earlier reads to end. The jump stays below the 95 s request timeout, which
+// first waits for the earlier reads to end. The jump stays below the 105 s request timeout, which
 // would abort a read that starts at that moment.
 export function sitesPoll(page: Page) {
     const underWay = new Set<Request>();

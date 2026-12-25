@@ -1388,17 +1388,31 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     assert "env_file" not in services["maintenance"]
 
 
-def test_a_held_request_ends_before_the_uptime_check_gives_up_and_is_never_sent_twice() -> None:
+def test_a_held_request_outlasts_a_release_and_ends_before_its_client_gives_up() -> None:
     retry = middleware("hold-request")["retry"]
+    gateway = gateway_environment()
+    forwarding = "TRAEFIK_SERVERSTRANSPORT_FORWARDINGTIMEOUTS_"
     uptime = re.search(r'^  timeout += "(\d+)s"$', text(TERRAFORM / "monitoring.tf"), re.M)
+    browser = re.search(
+        r"^const TIMEOUT_MS = (\d+)_000;$", text(ROOT / "web/src/lib/api/lane.ts"), re.M
+    )
     assert uptime
+    assert browser
     held = seconds(retry["timeout"])
     first_pause = int(retry["initialInterval"].removesuffix("ms")) / 1000
+    dial = int(gateway[f"{forwarding}DIALTIMEOUT"].removesuffix("ms")) / 1000
+    # Traefik doubles the pause over all attempts, varies each by half and then dials once more.
+    longest = held + 1.5 * 2 * first_pause + dial
 
-    # Traefik doubles the pause over all attempts and varies each by half.
-    assert held + 1.5 * 2 * first_pause < int(uptime[1])
+    assert held >= 7
     assert (retry["attempts"] - 1) * first_pause > held
-    assert set(retry) == {"attempts", "initialInterval", "timeout"}
+    assert longest < int(uptime[1])
+    assert longest + seconds(gateway[f"{forwarding}RESPONSEHEADERTIMEOUT"]) < int(browser[1])
+
+
+def test_a_request_that_reached_the_application_is_never_sent_twice() -> None:
+    # Any further field, `status` above all, would also repeat a request the application has seen.
+    assert set(middleware("hold-request")["retry"]) == {"attempts", "initialInterval", "timeout"}
 
 
 @pytest.mark.parametrize(("path", "status"), [("/health", 0), ("/page", 1)])
