@@ -1,10 +1,11 @@
 import logging
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Mapping
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db import OperationalError, transaction
-from django.db.models import Exists, F, OuterRef, Q, QuerySet
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
@@ -19,6 +20,7 @@ from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.coordination import sweep_expired_weather_claims as sweep
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
+    HostedRun,
     HostedRunRecheck,
     MorningOpportunity,
     MorningOpportunityStatus,
@@ -27,6 +29,7 @@ from pyracast.hosted_weather.models import (
     WeatherExtensionDayStatus,
     WeatherFeed,
     WeatherFeedStatus,
+    WeatherHistorySettings,
     WeatherPointSpend,
     WeatherService,
 )
@@ -36,6 +39,7 @@ from pyracast.hosted_weather.plan import (
     NAMED_RUN_LOOKBACK,
     SINGLE_RUNS_FROM,
     forward_boundary,
+    forward_published_items,
 )
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.hosted_weather.selection import active_contracts
@@ -67,10 +71,16 @@ BATCH = 20
 # Progress reads a feed's whole history, and mails wait for the cycle; a delivery refreshes its own
 # feed.
 PROGRESS_BATCH = 5
+# A morning buys the runs of its own day and of the day before.
+RECENT_RUNS = 3 * DAY
 
 
 def reconcile_weather_availability(*, clock: Callable[[], datetime] | None = None) -> int:
-    return reconcile_pending_availability(clock=clock)
+    published = reconcile_pending_availability(clock=clock)
+    if published:
+        # These runs may be of any age, and `_unchanged_feeds` watches the recent ones.
+        _reckoned.clear()
+    return published
 
 
 def sweep_expired_weather_claims() -> None:
@@ -107,19 +117,10 @@ def _served_candidates(batch: list[int]) -> set[int]:
     return set(served_plant_ids(_eligible_plants().filter(pk__in=batch)))
 
 
-def _pending(now: datetime) -> QuerySet[WeatherFeed]:
-    reference = morning_of(now)
-    last_gate = max(published_at(member, gate_run(member, reference)) for member in Member)
-    collected = MorningOpportunity.objects.filter(
-        latitude=OuterRef("latitude"),
-        longitude=OuterRef("longitude"),
-        mode=OuterRef("mode"),
-        feed_contract_sha256=OuterRef("contract_sha256"),
-        reference_at=reference,
-        status=MorningOpportunityStatus.SEALED,
-    )
+def _due_rechecks(now: datetime) -> QuerySet[HostedRunRecheck]:
+    """The rechecks of the feed in the outer query whose time has come."""
     # A fixed UTC day also serves the following local day in the qualified zone.
-    rechecks = HostedRunRecheck.objects.alias(day=TruncDate("first_hour", tzinfo=UTC)).filter(
+    return HostedRunRecheck.objects.alias(day=TruncDate("first_hour", tzinfo=UTC)).filter(
         active_contracts(Mode.PAID, ""),
         Q(kind__in=FIXED_PURCHASE_KINDS, day__gte=OuterRef("entry_first_day") - DAY)
         | Q(
@@ -132,28 +133,47 @@ def _pending(now: datetime) -> QuerySet[WeatherFeed]:
         mode=Mode.PAID,
         due_at__lte=now,
     )
+
+
+def _earlier_days_wait(now: datetime) -> Exists:
     unsettled = WeatherExtensionDay.objects.filter(
         latitude=OuterRef("latitude"), longitude=OuterRef("longitude"), mode=OuterRef("mode")
     ).exclude(
         status__in=(WeatherExtensionDayStatus.RESOLVED, WeatherExtensionDayStatus.PERMANENT_GAP)
     )
-    extensions = WeatherPointSpend.objects.filter(
-        Q(extension_next_work_at__lte=now)
-        | Q(extension_limit_reached=True)
-        | Q(extension_monthly_blocked_month__isnull=False)
-        | Q(extension_repair_limit_month__isnull=False)
-        | Exists(unsettled),
+    return Exists(
+        WeatherPointSpend.objects.filter(
+            Q(extension_next_work_at__lte=now)
+            | Q(extension_limit_reached=True)
+            | Q(extension_monthly_blocked_month__isnull=False)
+            | Q(extension_repair_limit_month__isnull=False)
+            | Exists(unsettled),
+            latitude=OuterRef("latitude"),
+            longitude=OuterRef("longitude"),
+            mode=OuterRef("mode"),
+            extension_revision__gt=0,
+            extension_complete_at__isnull=True,
+        )
+    )
+
+
+def _pending(now: datetime) -> QuerySet[WeatherFeed]:
+    reference = morning_of(now)
+    last_gate = max(published_at(member, gate_run(member, reference)) for member in Member)
+    collected = MorningOpportunity.objects.filter(
         latitude=OuterRef("latitude"),
         longitude=OuterRef("longitude"),
         mode=OuterRef("mode"),
-        extension_revision__gt=0,
-        extension_complete_at__isnull=True,
+        feed_contract_sha256=OuterRef("contract_sha256"),
+        reference_at=reference,
+        status=MorningOpportunityStatus.SEALED,
     )
+    rechecks = _due_rechecks(now)
     return (
         active_feeds()
         .exclude(holding(WeatherFeedStatus.COLLECTING, now))
         .filter(
-            Exists(extensions)
+            _earlier_days_wait(now)
             | Q(entry_complete_at__isnull=True)
             | Q(recent_entry_complete_at__isnull=True)
             | Q(entry_limit_reached=True)
@@ -175,6 +195,57 @@ def _pending(now: datetime) -> QuerySet[WeatherFeed]:
             )
         )
     )
+
+
+type Basis = tuple[datetime, date, Mapping[str, object]]
+# What the progress of each feed was last reckoned from, while its next work lies ahead.
+# Process-local: after a restart every feed is reckoned once more.
+_reckoned: dict[int, Basis] = {}
+
+
+def _bases(now: datetime) -> dict[int, Basis]:
+    """All that can move the progress of a pending feed before its next work is due: its own row,
+    the call limits, a named run published or a month begun, a recheck come due, and a run that a
+    morning bought at its point."""
+    limits = WeatherHistorySettings.objects.filter(pk=1)
+    bought = HostedRun.objects.filter(
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        mode=OuterRef("mode"),
+        first_hour__gte=now - RECENT_RUNS,
+        availability__available_at__lte=now,
+    )
+    rows = (
+        _pending(now)
+        .filter(
+            ~_earlier_days_wait(now),
+            Q(next_work_at__gt=now) | Q(next_work_at__isnull=True),
+            pending_attempt_token__isnull=True,
+        )
+        .annotate(
+            entry_calls_limit=Subquery(limits.values("calls_per_point_entry")),
+            repair_calls_limit=Subquery(limits.values("calls_per_point_repair_month")),
+            due_rechecks=ArraySubquery(_due_rechecks(now).order_by("pk").values("pk")),
+            bought_runs=ArraySubquery(bought.order_by("pk").values("pk")),
+        )
+        .values()
+    )
+    published = forward_published_items(now - DAY, now)[-1][0]
+    return {row["id"]: (published, month_start(now), row) for row in rows}
+
+
+def _refresh_pending(now: datetime, is_quiet: QuietCheck) -> None:
+    bases = _bases(now)
+    for pk in _reckoned.keys() - bases.keys():
+        del _reckoned[pk]
+    unchanged = [pk for pk, basis in bases.items() if _reckoned.get(pk) == basis]
+
+    def progress(pk: int, sampled: datetime) -> None:
+        _progress(pk, sampled)
+        if pk in bases:
+            _reckoned[pk] = bases[pk]
+
+    _progress_checks.visit(_pending(now).exclude(pk__in=unchanged), progress, now, is_quiet)
 
 
 @transaction.atomic
@@ -355,7 +426,7 @@ def reconcile_weather_feeds(
                     is_quiet,
                 ),
             ),
-            ("progress", partial(_progress_checks.visit, _pending(now), _progress, now, is_quiet)),
+            ("progress", partial(_refresh_pending, now, is_quiet)),
         ),
         logger=logger,
         phase="weather_feeds",
