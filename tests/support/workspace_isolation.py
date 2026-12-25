@@ -470,10 +470,10 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
             actor=screens.admin,
             origin="workspace",
         )
-        for entry, day, seller in (
-            (1, date(2025, 1, 1), "self"),
-            (2, date(2026, 12, 1), "aggregator"),
-            (3, date(2026, 12, 31), "other"),
+        for entry, day, seller, seller_other in (
+            (1, date(2025, 1, 1), "self", None),
+            (2, date(2026, 12, 1), "aggregator", None),
+            (3, date(2026, 12, 31), "other", labelled("Sister company", canary)),
         ):
             PlantRegimeRow.objects.create(
                 regime=extra_regime,
@@ -482,7 +482,12 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
                 first_day=day,
                 licence_kind="licensed",
                 seller=seller,
-                field_sources={"licence_kind": "declared", "seller": "declared"},
+                seller_other=seller_other,
+                field_sources={
+                    "licence_kind": "declared",
+                    "seller": "declared",
+                    **({"seller_other": "declared"} if seller_other else {}),
+                },
             )
     partial_incident, open_loss_answer = _open_partial_loss(monkeypatch, screens, canary)
     return WorkspaceObjects(

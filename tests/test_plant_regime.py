@@ -1292,8 +1292,7 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
     )
     assert stale_after_hidden.status_code == 409, stale_after_hidden.content
 
-    # Changing the seller keeps powers and scheme.
-    self_seller = client.post(
+    dated_again = client.post(
         url,
         {
             "operation": "correct",
@@ -1302,17 +1301,35 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
             "first_day": day2,
             "licence_kind": "licensed",
             "scheme_ends_on": "2034-12-31",
+            "seller": "aggregator",
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert dated_again.status_code == 200, dated_again.content
+
+    # Changing only the seller keeps powers, scheme and its end date.
+    self_seller = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 6,
+            "entry": added_row["entry"],
+            "first_day": day2,
+            "licence_kind": "licensed",
             "seller": "self",
             "grid_level": "distribution",
         },
         content_type="application/json",
     )
     assert self_seller.status_code == 200, self_seller.content
-    rev6_row = self_seller.json()["regime"]["rows"][0]
-    assert rev6_row["licence_power_mwe"] == 120.0
-    assert rev6_row["connection_power_mw"] == 110.0
-    assert rev6_row["scheme"] == "yekdem"
-    assert rev6_row["grid_level"] == "distribution"
+    rev7_row = self_seller.json()["regime"]["rows"][0]
+    assert rev7_row["seller"] == "self"
+    assert rev7_row["licence_power_mwe"] == 120.0
+    assert rev7_row["connection_power_mw"] == 110.0
+    assert rev7_row["scheme"] == "yekdem"
+    assert rev7_row["scheme_ends_on"] == "2034-12-31"
+    assert rev7_row["grid_level"] == "distribution"
 
     # Changing licence_kind to unlicensed clears licensed powers & incompatible scheme,
     # while keeping connection_power_mw.
@@ -1320,7 +1337,7 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
         url,
         {
             "operation": "correct",
-            "revision": 6,
+            "revision": 7,
             "entry": added_row["entry"],
             "first_day": day2,
             "licence_kind": "unlicensed",
@@ -1329,16 +1346,16 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
         content_type="application/json",
     )
     assert switched.status_code == 200, switched.content
-    rev7_row = switched.json()["regime"]["rows"][0]
+    rev8_row = switched.json()["regime"]["rows"][0]
     for cleared_field in (
         "licence_power_mwe",
         "scheme",
         "scheme_ends_on",
     ):
-        assert rev7_row[cleared_field] is None, cleared_field
-    assert rev7_row["connection_power_mw"] == 110.0
-    assert rev7_row["grid_level"] == "distribution"
-    assert rev7_row["field_sources"]["grid_level"] == "assumed"
+        assert rev8_row[cleared_field] is None, cleared_field
+    assert rev8_row["connection_power_mw"] == 110.0
+    assert rev8_row["grid_level"] == "distribution"
+    assert rev8_row["field_sources"]["grid_level"] == "assumed"
 
 
 def test_slim_unlicensed_regime_keeps_omitted_fields_and_clears_on_kind_change() -> None:
