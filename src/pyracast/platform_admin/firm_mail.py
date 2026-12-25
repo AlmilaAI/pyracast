@@ -98,6 +98,8 @@ class PlantMail:
 
     @property
     def obstacle(self) -> str:
+        if self.schedule.region.delivery_ends_at is not None:
+            return _("Its forecasts are off or end tonight. Turn them on from the plant's page.")
         if not self.approved:
             return _("Not approved yet.")
         if not self.schedule.hide_recipients:
@@ -320,7 +322,7 @@ def _report(
     on: dict[tuple[str, str], list[str]] = {}
     for region_id, name in _names(tenant, press.shown).items():
         row = rows.get(region_id)
-        if row is not None and row.sending and row.reaches(press.people):
+        if row and row.sending and row.reaches(press.people) and not row.obstacle:
             answer = _next_email(row, press.people, now), _recipients(row, members)
             on.setdefault(answer, []).append(name)
         elif row is not None and region_id not in refused:

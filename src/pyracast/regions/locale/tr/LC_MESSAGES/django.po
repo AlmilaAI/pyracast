@@ -2545,6 +2545,12 @@ msgstr ""
 msgid "It runs in the background; you can close this page."
 msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
 
+msgid ""
+"Its forecasts are off or end tonight. Turn them on from the plant's page."
+msgstr ""
+"Tahminleri kapalı ya da bu gece bitiyor. Santralin sayfasından "
+"açabilirsiniz."
+
 msgid "Its recipients see each other. Change it in the plant's settings."
 msgstr "Alıcıları birbirini görüyor. Santralin ayarlarından değiştirin."
 
@@ -3548,12 +3554,6 @@ msgid ""
 msgstr ""
 "Bu santral için aynı dönemde %(number)s No’lu teklif açık. Önce onun "
 "sonucunu kaydedin."
-
-#, python-format
-msgid "Offer %(number)s is accepted until %(day)s. Record its end first."
-msgstr ""
-"%(number)s sayılı teklif %(day)s gününe kadar kabul edilmiş. Önce bittiğini "
-"kaydedin."
 
 #, python-format
 msgid "Offer %(number)s: record the answer there"
@@ -5552,6 +5552,20 @@ msgstr "Tahminler kapandı."
 msgid "The forecasts are on again."
 msgstr "Tahminler yeniden açıldı."
 
+#, python-format
+msgid ""
+"The forecasts of %(count)s plant had been turned off and are on again. Turn "
+"them off if the company still wants none:"
+msgid_plural ""
+"The forecasts of %(count)s plants had been turned off and are on again. Turn"
+" them off where the company still wants none:"
+msgstr[0] ""
+"%(count)s santralin tahminleri kapatılmıştı, yeniden açıldı. Firma hâlâ "
+"istemiyorsa yeniden kapatın:"
+msgstr[1] ""
+"%(count)s santralin tahminleri kapatılmıştı, yeniden açıldı. Firma hâlâ "
+"istemiyorsa yeniden kapatın:"
+
 msgid "The forecasts turn off at midnight."
 msgstr "Tahminler gece yarısı kapanacak."
 
@@ -6247,6 +6261,22 @@ msgstr ""
 
 msgid "This plant could not be read. Open it to try again."
 msgstr "Bu santral okunamadı. Yeniden denemek için açın."
+
+#, python-format
+msgid ""
+"This plant has an accepted offer until %(day)s (%(number)s). Ask us before "
+"you turn its forecasts off."
+msgstr ""
+"Bu santralin %(day)s gününe kadar kabul edilmiş teklifi var (%(number)s). "
+"Tahminlerini kapatmadan önce bize sorun."
+
+#, python-format
+msgid ""
+"This plant has an accepted offer until %(day)s and its invoice is paid. Ask "
+"us before you change the answer."
+msgstr ""
+"Bu santralin %(day)s gününe kadar kabul edilmiş teklifi var ve faturası "
+"ödenmiş. Yanıtı değiştirmeden önce bize sorun."
 
 msgid "This plant has no current technical details."
 msgstr "Bu santralin geçerli teknik bilgileri yok."
