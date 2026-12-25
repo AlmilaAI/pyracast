@@ -10,6 +10,8 @@ from django.core.mail import EmailMultiAlternatives
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.models import Tenant
+from pyracast.method_forecasts.power_level import WARNED_LEVEL
 from pyracast.method_forecasts.readiness import plants_notices
 from pyracast.notifications.jobs import process_notification
 from pyracast.plants.capacity import Row
@@ -125,10 +127,14 @@ def test_a_sound_level_says_nothing(morning: Morning) -> None:
     assert health_count("production_above_power", timezone.now()) == 0
 
 
-def test_a_stopped_plant_names_its_level_in_the_console(morning: Morning) -> None:
+def _forecast_for_today_only(morning: Morning) -> None:
     rows = (Row(1, HISTORY_FROM, 100, 100, 28, arrays=TRACKING_ARRAYS),)
     enrol_capacity(morning.facts.plant, morning.system.admin, SLOT - 2 * DAY, rows)
     issue(morning.facts, TODAY, SLOT - DAY, 50, diagnostics=_at_level(1.0))
+
+
+def test_a_stopped_plant_names_its_level_in_the_console(morning: Morning) -> None:
+    _forecast_for_today_only(morning)
     issue(
         morning.facts,
         TOMORROW,
@@ -148,14 +154,42 @@ def test_a_stopped_plant_names_its_level_in_the_console(morning: Morning) -> Non
         assert "level 1.58" in _console(listing)
 
 
-@pytest.mark.parametrize(("level_after", "left"), [(1.0, False), (1.3, True)])
-def test_a_corrected_power_ends_the_warning_once_it_fits(
-    morning: Morning, level_after: float, left: bool
-) -> None:
-    row = _forecast(morning, 1.4)
+def test_the_console_names_no_level_of_another_day_for_tomorrow(morning: Morning) -> None:
+    _forecast_for_today_only(morning)
+    issue(morning.facts, TOMORROW, SLOT - HOUR, 50, status="too_few_members")
+    refused = _at_level(1.58)
+    after = TOMORROW + DAY
+    issue(morning.facts, after, SLOT - HOUR, 50, status="facts_incomplete", diagnostics=refused)
     morning.at(SLOT)
-    assert _on_forecast(morning)
-    assert _on_technical_details(morning)
+
+    assert "level 1.58" in _console("production_above_power")
+    missing = _console("tomorrow_missing")
+    assert "No new forecast for" in missing
+    assert "level 1.58" not in missing
+
+
+def test_the_console_lists_the_plants_it_counts(morning: Morning) -> None:
+    _forecast(morning, 1.3)
+    morning.at(SLOT)
+    assert "level 1.30" in _console("production_above_power")
+
+    Tenant.objects.filter(pk=morning.system.tenant.pk).update(is_internal=True)
+
+    assert health_count("production_above_power", timezone.now()) == 0
+    assert "level 1.30" not in _console("production_above_power")
+
+
+@pytest.mark.parametrize(
+    ("level_before", "level_after", "left"),
+    [(1.4, 1.0, False), (1.4, 1.3, True), (1.0, 1.3, True)],
+)
+def test_the_warning_follows_a_corrected_power(
+    morning: Morning, level_before: float, level_after: float, left: bool
+) -> None:
+    row = _forecast(morning, level_before)
+    morning.at(SLOT)
+    warned = level_before > WARNED_LEVEL
+    assert _on_forecast(morning) == _on_technical_details(morning) == warned
 
     corrected = enrol_capacity(
         row.plant, morning.system.admin, SLOT, (Row(1, HISTORY_FROM, 100, 130, 28),)
