@@ -82,6 +82,7 @@ from tests.support.method_issues import (
     enroll,
     fake_version,
     neutral_plant,
+    present_version,
     recorded_access,
     weather_transport,
 )
@@ -107,6 +108,7 @@ RUN_00Z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
 
 def _make_read(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> SeriesReads:
     system, plant = neutral_plant(monkeypatch, label=label)
+    present_version(monkeypatch, METHOD)
     facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=ROWS)
     client = Client()
     client.force_login(system.member)

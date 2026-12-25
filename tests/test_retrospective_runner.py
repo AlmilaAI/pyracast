@@ -421,12 +421,11 @@ def test_only_a_held_past_day_lease_prevents_another_unit_from_being_sent(
     [
         ("08:29:59", True),
         ("08:30:00", False),
-        ("09:10:00", False),
-        ("09:10:01", True),
-        ("09:25:00", True),
+        ("09:59:59", False),
+        ("10:00:00", True),
     ],
 )
-def test_the_phase_skips_the_inclusive_morning_window(
+def test_past_days_rest_from_half_past_eight_until_ten(
     monkeypatch: pytest.MonkeyPatch,
     site: tuple[System, Plant, PlantMethodFacts],
     clock: str,
