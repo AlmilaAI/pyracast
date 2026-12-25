@@ -1382,7 +1382,7 @@ for (const [passing, pass] of [
     test(`a portfolio page answered after ${passing} with the screens hidden does not lead to the next page`, async ({
         page,
     }) => {
-        // The page's fetch times out 95 s after it was sent, so the visit is shorter than that.
+        // The page's fetch times out 105 s after it was sent, so the visit is shorter than that.
         const session = await visitPage(page, "en", 1);
         await trackReads(page, portfolioPath);
         const queries = portfolioQueries(page);
@@ -1479,7 +1479,7 @@ test("a retry pending after a busy answer is not sent once an ended answer arriv
     await readsApplied(page, forecastPath);
     await pauseClock(page);
     // The forecast polls every 30 s and the plant list every 120 s; the held forecast poll times
-    // out 95 s after it was sent, long after the busy retry is due.
+    // out 105 s after it was sent, long after the busy retry is due.
     await page.clock.fastForward(60_000);
     await readsApplied(page, forecastPath);
     holdForecast = true;
@@ -1695,7 +1695,7 @@ function tenantAnswersCached() {
 test("the deadline clears the cached workspace answers while the screens are hidden", async ({
     page,
 }) => {
-    // A visit shorter than the confirming read's 95 s fetch timeout keeps that read held.
+    // A visit shorter than the confirming read's 105 s fetch timeout keeps that read held.
     await visitPage(page, "en", 1);
     await page.goto(workspace);
     await expect(

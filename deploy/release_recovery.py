@@ -300,7 +300,7 @@ def run_attempt(host: Host, progress: Progress, attempt: Attempt) -> int:
     return 0
 
 
-def serve_previous_release(host: Host, progress: Progress, revision: str | None) -> int:
+def restart_current_release(host: Host, progress: Progress, revision: str | None) -> int:
     """The caller holds the release lock and assessed the database unchanged."""
     try:
         reset_database.require_unchanged_database(host)
@@ -329,8 +329,8 @@ def serve_previous_release(host: Host, progress: Progress, revision: str | None)
             revision=revision,
             recovered=RecoveryState.DATABASE_UNCHANGED,
             outcome=(
-                "Release recovery: the previous release serves again on its unchanged database; "
-                "the marker is removed."
+                f"Release recovery: release {host.release_name} serves again on its unchanged "
+                "database; the marker is removed."
             ),
         ),
     )
@@ -454,7 +454,7 @@ def recover_marker(host: Host, content: bytes, boot: str) -> int:
         # The release that moved current, not an earlier one of this maintenance the marker names.
         return finish_promotion(host, progress, host.release_name[:40])
     revision = installer_revision(content.decode(errors="replace").strip())
-    return serve_previous_release(host, progress, revision)
+    return restart_current_release(host, progress, revision)
 
 
 def recover(host: Host, *, lock_held: bool = False) -> int:
@@ -523,7 +523,7 @@ def open_broker(host: Host, image: str) -> int:
 
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Serve the previous release again after an interrupted release, or alarm."
+        description="Serve the release in current again after an interrupted release, or alarm."
     )
     parser.add_argument("host_config", type=Path)
     parser.add_argument(

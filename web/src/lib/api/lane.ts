@@ -30,8 +30,9 @@ type SupportVisit = {
     readOnly: (message: string) => void;
 };
 
-// Above the 90 s Gunicorn worker timeout, so the server answers or fails first.
-const TIMEOUT_MS = 95_000;
+// Above the 90 s Gunicorn worker timeout and the 10 s the gateway may hold a request during a release, so the
+// server answers or fails first.
+const TIMEOUT_MS = 105_000;
 // session_busy is refused before any view runs, so one retry is safe for every method.
 const MAX_RETRY_SECONDS = 2;
 const SESSION_READ = "/api/session/";
