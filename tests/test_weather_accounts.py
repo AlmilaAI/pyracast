@@ -34,7 +34,7 @@ from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import expired_admin, verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
-from tests.support.morning import DAY, REFERENCE, TICK, Morning, morning_version
+from tests.support.morning import DAY, REFERENCE, TICK, WINDOW, Morning, morning_version
 from tests.support.morning import morning as morning
 from tests.support.plant_operations import make_plant
 from tests.support.weather_accounts import UNKNOWN_KEY
@@ -150,7 +150,8 @@ def _refused(morning: Morning) -> None:
     morning.hold_previous()
     morning_version(morning)
     morning.transport(lambda _: httpx.Response(401))
-    morning.cycle(REFERENCE + TICK)
+    for at in WINDOW:
+        morning.cycle(at + TICK)
     assert len(morning.received) == 1
     assert morning.rows().filter(status="issued").exists()
 
@@ -160,7 +161,8 @@ def test_unresolved_denial_survives_next_morning_and_requires_matching_evidence(
 ) -> None:
     _refused(morning)
     morning.transport()
-    morning.cycle(REFERENCE + DAY + TICK)
+    for at in WINDOW:
+        morning.cycle(at + DAY + TICK)
     assert not morning.received
     assert morning.rows().filter(reference_at=REFERENCE + DAY).count() == 3
 

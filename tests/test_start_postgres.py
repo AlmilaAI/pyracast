@@ -30,6 +30,7 @@ def record_commands(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
         commands.append(args)
 
     monkeypatch.setattr(start_postgres, "run", run)
+    monkeypatch.setattr(start_postgres, "pull", lambda image: None)
     monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: nullcontext())
     monkeypatch.setenv("PGPORT", "55432")
     return commands
@@ -165,6 +166,7 @@ def fake_docker(
 
     monkeypatch.setattr(start_postgres, "execute", execute)
     monkeypatch.setattr(start_postgres, "run", lambda *args, env=None: commands.append(args))
+    monkeypatch.setattr(start_postgres, "pull", lambda image: None)
     monkeypatch.setattr(start_postgres, "wait_for_container", lambda *args: None)
     return commands
 
@@ -420,6 +422,24 @@ def test_every_docker_cluster_runs_the_production_postgresql_image(
 
     for command in commands:
         assert start_postgres.production_image() in command
+
+
+def test_a_new_cluster_fetches_its_image_before_it_starts_the_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands: list[tuple[str, ...]] = []
+    monkeypatch.setattr(start_postgres, "inspect_container", lambda *args: None)
+    monkeypatch.setattr(start_postgres, "run", lambda *args, env=None: commands.append(args))
+    monkeypatch.setattr(start_postgres, "wait_for_container", lambda *args: None)
+
+    start_postgres.provision_docker("docker", "55432", (), volume=None)
+
+    fetch, start = commands
+    assert fetch[0] == "bash"
+    assert Path(fetch[1]).is_file()
+    assert Path(fetch[1]).name == "pull_image.sh"
+    assert fetch[2] == start_postgres.production_image()
+    assert start[:2] == ("docker", "run")
 
 
 @pytest.mark.parametrize("running", [False, True])

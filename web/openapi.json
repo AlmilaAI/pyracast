@@ -13732,11 +13732,481 @@
                     },
                     "review": {
                         "type": "object",
-                        "additionalProperties": {}
+                        "properties": {
+                            "refusal_code": {
+                                "enum": [
+                                    "column_without_heading",
+                                    "empty_file",
+                                    "file_limits",
+                                    "formula_column",
+                                    "no_production_column",
+                                    "no_times",
+                                    "no_unit_fits",
+                                    "no_valid_rows",
+                                    "repeated_heading",
+                                    "sheets_differ",
+                                    "sun_offset_exceeded",
+                                    "unreadable_file",
+                                    "unsupported_interval",
+                                    "wrong_meter_basis",
+                                    "zero_power_ceiling"
+                                ],
+                                "type": "string"
+                            },
+                            "mixed_days": {
+                                "type": "object",
+                                "properties": {
+                                    "count": {
+                                        "type": "integer"
+                                    },
+                                    "days": {
+                                        "type": "integer"
+                                    },
+                                    "first_days": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
+                                },
+                                "required": ["count", "days", "first_days"]
+                            },
+                            "file_basis": {
+                                "enum": ["net_export", "ac_generation"],
+                                "type": "string",
+                                "description": "* `net_export` - Energy delivered to the grid\n* `ac_generation` - Inverter output"
+                            },
+                            "interval_minutes": {
+                                "type": "integer",
+                                "nullable": true
+                            },
+                            "interval_lengths": {
+                                "type": "array",
+                                "items": {
+                                    "type": "integer"
+                                }
+                            },
+                            "period": {
+                                "type": "object",
+                                "properties": {
+                                    "first_day": {
+                                        "type": "string"
+                                    },
+                                    "last_day": {
+                                        "type": "string"
+                                    },
+                                    "days": {
+                                        "type": "integer"
+                                    }
+                                },
+                                "required": ["days", "first_day", "last_day"]
+                            },
+                            "timezone": {
+                                "type": "string"
+                            },
+                            "measurement_basis": {
+                                "type": "string"
+                            },
+                            "questions": {
+                                "type": "array",
+                                "items": {
+                                    "enum": [
+                                        "column",
+                                        "light_column",
+                                        "timestamp_edge",
+                                        "unit"
+                                    ],
+                                    "type": "string"
+                                }
+                            },
+                            "column_options": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "column": {
+                                            "type": "string"
+                                        },
+                                        "non_empty": {
+                                            "type": "integer"
+                                        },
+                                        "samples": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "example_producing_row": {
+                                            "type": "object",
+                                            "properties": {
+                                                "raw": {
+                                                    "type": "string"
+                                                },
+                                                "start": {
+                                                    "type": "string"
+                                                },
+                                                "end": {
+                                                    "type": "string"
+                                                },
+                                                "value": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "inferred_unit": {
+                                            "oneOf": [
+                                                {
+                                                    "enum": [
+                                                        "kW",
+                                                        "MW",
+                                                        "kWh",
+                                                        "MWh"
+                                                    ],
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "enum": [""],
+                                                    "type": "string"
+                                                }
+                                            ]
+                                        },
+                                        "unit_choices": {
+                                            "type": "array",
+                                            "items": {
+                                                "enum": [
+                                                    "kW",
+                                                    "MW",
+                                                    "kWh",
+                                                    "MWh"
+                                                ],
+                                                "type": "string"
+                                            }
+                                        },
+                                        "fits_capacity": {
+                                            "type": "boolean"
+                                        },
+                                        "refusal_code": {
+                                            "enum": [
+                                                "formula_column",
+                                                "no_unit_fits"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "column",
+                                        "example_producing_row",
+                                        "fits_capacity",
+                                        "inferred_unit",
+                                        "non_empty",
+                                        "samples",
+                                        "unit_choices"
+                                    ]
+                                }
+                            },
+                            "light_options": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "column": {
+                                "type": "string"
+                            },
+                            "file_unit": {
+                                "type": "string"
+                            },
+                            "timestamp_edge": {
+                                "type": "string"
+                            },
+                            "offset_minutes": {
+                                "type": "integer"
+                            },
+                            "offset_periods": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "first_day": {
+                                            "type": "string"
+                                        },
+                                        "last_day": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": ["first_day", "last_day"]
+                                }
+                            },
+                            "findings": {
+                                "type": "object",
+                                "properties": {
+                                    "above_capacity": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    },
+                                    "spike": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    },
+                                    "frozen": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    },
+                                    "night_output": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    },
+                                    "no_production": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    }
+                                }
+                            },
+                            "standing_still": {
+                                "type": "integer"
+                            },
+                            "sensors": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "quantity": {
+                                            "enum": [
+                                                "light",
+                                                "panel_temperature"
+                                            ],
+                                            "type": "string",
+                                            "description": "* `light` - Light\n* `panel_temperature` - Panel Temperature"
+                                        },
+                                        "plane": {
+                                            "type": "string"
+                                        },
+                                        "column": {
+                                            "type": "string"
+                                        },
+                                        "interval_minutes": {
+                                            "type": "integer",
+                                            "nullable": true
+                                        },
+                                        "first_day": {
+                                            "type": "string"
+                                        },
+                                        "last_day": {
+                                            "type": "string"
+                                        },
+                                        "coverage_percent": {
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "required": [
+                                        "column",
+                                        "coverage_percent",
+                                        "first_day",
+                                        "interval_minutes",
+                                        "last_day",
+                                        "plane",
+                                        "quantity"
+                                    ]
+                                }
+                            },
+                            "samples": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "raw": {
+                                            "type": "string"
+                                        },
+                                        "start": {
+                                            "type": "string"
+                                        },
+                                        "end": {
+                                            "type": "string"
+                                        },
+                                        "energy_mwh": {
+                                            "type": "number",
+                                            "format": "double"
+                                        }
+                                    },
+                                    "required": [
+                                        "end",
+                                        "energy_mwh",
+                                        "raw",
+                                        "start"
+                                    ]
+                                }
+                            },
+                            "duplicates": {
+                                "type": "integer"
+                            },
+                            "gap_intervals": {
+                                "type": "integer"
+                            },
+                            "incomplete_hours": {
+                                "type": "integer"
+                            },
+                            "refused": {
+                                "type": "integer"
+                            },
+                            "refused_by_reason": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "integer"
+                                }
+                            },
+                            "writable": {
+                                "type": "integer"
+                            },
+                            "unchanged": {
+                                "type": "integer"
+                            },
+                            "displaced_typed": {
+                                "type": "integer"
+                            },
+                            "displaced_imported": {
+                                "type": "integer"
+                            },
+                            "displaced_earlier_entered": {
+                                "type": "integer"
+                            },
+                            "displaced_meter": {
+                                "type": "integer"
+                            },
+                            "warnings": {
+                                "type": "array",
+                                "items": {
+                                    "enum": [
+                                        "sun_offset_warning",
+                                        "timestamp_edge_sun_mismatch"
+                                    ],
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "readOnly": true
                     },
                     "progress": {
                         "type": "object",
-                        "additionalProperties": {}
+                        "properties": {
+                            "days_total": {
+                                "type": "integer"
+                            },
+                            "days_done": {
+                                "type": "integer"
+                            },
+                            "written": {
+                                "type": "integer"
+                            },
+                            "unchanged": {
+                                "type": "integer"
+                            },
+                            "refused": {
+                                "type": "integer"
+                            },
+                            "refused_by_reason": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "integer"
+                                }
+                            },
+                            "gap_intervals": {
+                                "type": "integer"
+                            },
+                            "sensor_readings": {
+                                "type": "integer"
+                            }
+                        },
+                        "readOnly": true
                     },
                     "has_refused_rows": {
                         "type": "boolean"
