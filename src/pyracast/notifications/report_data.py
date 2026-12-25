@@ -1,6 +1,7 @@
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
+from itertools import chain
 from typing import NotRequired, TypedDict, cast
 
 from django.db import DatabaseError
@@ -8,6 +9,7 @@ from django.utils import translation
 
 from pyracast.background.failures import log_failure
 from pyracast.incidents.evidence import IncidentEvidence
+from pyracast.incidents.models import IncidentKind
 from pyracast.incidents.open_losses import (
     OpenLossPrompt,
     StopQuestionKind,
@@ -134,6 +136,7 @@ class ReportContext(TypedDict):
     display_units: DisplayUnitsPayload
     days: list[ReportDay]
     open_losses: list[OpenLossPromptData]
+    plant_back_at: NotRequired[str]
 
 
 def report_plant(delivery: NotificationDelivery) -> Plant | None:
@@ -239,6 +242,24 @@ def _recorded_overlays(
     }
 
 
+def _plant_back_at(
+    overlays: Iterable[IncidentEvidence], known_at: datetime, before: datetime
+) -> datetime | None:
+    """When the plant that stands at `known_at` counts as running again; None from `before` on. A
+    stop for the price ends with its hours, so its end needs no second look."""
+    back_at, last = known_at, None
+    for stop in sorted((row for row in overlays if row.stops_plant), key=lambda row: row.starts_at):
+        if stop.starts_at > back_at:
+            break
+        if stop.ends_at is None:
+            return None
+        if stop.ends_at > back_at:
+            back_at, last = stop.ends_at, stop
+    if last is None or last.kind == IncidentKind.PRICE or back_at >= before:
+        return None
+    return back_at
+
+
 def report_context(
     delivery: NotificationDelivery,
     days: Mapping[date, Chosen | Issued],
@@ -272,7 +293,9 @@ def report_context(
     if outages_read and issues:
         overlays_by_day = _recorded_overlays(
             plant.pk if plant is not None else next(iter(issues.values())).plant_id,
-            {
+            # Today also without a forecast: a stop that ends in the course of it says when.
+            {today: timezone}
+            | {
                 day: cast(PlantConfiguration, issue.configuration).timezone
                 for day, issue in issues.items()
             },
@@ -306,4 +329,12 @@ def report_context(
             for day in (today, tomorrow)
         ],
     )
+    if outages_read and tomorrow in issues:
+        back_at = _plant_back_at(
+            chain.from_iterable(overlays_by_day.values()),
+            known_at,
+            local_day_bounds(tomorrow, timezone)[1],
+        )
+        if back_at is not None:
+            context["plant_back_at"] = back_at.isoformat()
     return cast(dict[str, object], context)

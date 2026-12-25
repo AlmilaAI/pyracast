@@ -22,6 +22,7 @@ from pyracast.notifications.presentation import Figure, figure, interval_value, 
 from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
+    back_in_service_notes,
     stale_notice,
     unchecked_outages_line,
     update_status_line,
@@ -146,6 +147,7 @@ def _notes(
     if state := report.state_in_service:
         line = assumed_state_line(state, report)
         notes.append(f"{day_text(tomorrow)}: {line.replace(NBSP, ' ')}")
+    notes.extend(back_in_service_notes(report))
     if unchecked := unchecked_outages_line(report):
         notes.append(unchecked)
     updates = [update_status_line(day, timezone=report.timezone, today=today) for day in days]

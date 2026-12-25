@@ -161,6 +161,7 @@ class Morning:
         title: str = "Private breaker",
         since: date | datetime = TODAY,
         until: datetime | None = None,
+        kind: str = "grid",
     ) -> PlantIncident:
         self.at(at)
         return save_incident(
@@ -168,7 +169,7 @@ class Morning:
             self.system.tenant.pk,
             self.system.region.pk,
             self.facts.plant_id,
-            kind="grid",
+            kind=kind,
             title=title,
             notes="Private notes",
             starts_at=since

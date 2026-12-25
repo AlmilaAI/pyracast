@@ -62,6 +62,8 @@ class AssumedState:
     whole_plant: bool
     since: date | None = None
     losses: tuple[CountedLoss, ...] = ()
+    # Out on the day before.
+    stations_back: int = 0
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -159,6 +161,7 @@ class _RecordedCapacity:
         state = replace(
             _uninterrupted_state(self.timeline, self.start, day),
             losses=tuple(CountedLoss.from_outage(loss, self.zone) for loss in in_force),
+            stations_back=self._stations_back_on(day),
         )
         if (
             not state.whole_plant
@@ -171,6 +174,11 @@ class _RecordedCapacity:
         ):
             return replace(state, since=None)
         return state
+
+    def _stations_back_on(self, day: date) -> int:
+        if day == self.start:
+            return 0
+        return len(self.timeline.on(day - DAY).stations_out - self.timeline.on(day).stations_out)
 
 
 def _recorded_capacity(
