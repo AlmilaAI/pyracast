@@ -46,7 +46,9 @@ export function openLossPlacement(
     const general = propose ? row.pending_request_id : null;
     const link: ApprovalLink | null =
         general == null ? null : { requestId: general, purpose: "single" };
-    if (row.status !== "active" || !isCheckedLoss(row.effect))
+    // A job is asked about on the morning after its last day, when it no longer counts.
+    const asked = row.status === "active" || row.open_loss_question !== null;
+    if (!asked || !isCheckedLoss(row.effect))
         return {
             upper: null,
             card: {

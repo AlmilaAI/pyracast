@@ -390,6 +390,7 @@ function lossState(
 
 function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped") return "resumedQuestion";
+    if (row.ends_at) return "countedBackQuestion";
     if (question === "expected_return") return "isItBackQuestion";
     return row.effect === "stations_out"
         ? "stillOutQuestion"
@@ -398,6 +399,7 @@ function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
 
 function stillLabel(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped") return "stillStopped";
+    if (row.ends_at) return "stillOut";
     if (question === "expected_return") return "notYet";
     return row.effect === "stations_out" ? "stillOut" : "stillSo";
 }
