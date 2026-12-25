@@ -108,6 +108,12 @@ def test_a_long_list_of_modules_is_split_by_its_measured_time(
     assert draft_tests.draft_tests(checkout, modules).python_parts == parts
 
 
+def test_a_module_measured_at_no_time_still_gets_a_part() -> None:
+    measured = {"tests/test_skipped.py": 0.0, "tests/test_quick.py": 100.0}
+
+    assert draft_tests.python_parts(["tests/test_skipped.py"], measured) == 1
+
+
 @pytest.mark.parametrize(("specs", "parts"), [(1, 1), (20, 1), (21, 2)])
 def test_a_long_list_of_specs_is_split_by_its_length(
     checkout: Path, specs: int, parts: int

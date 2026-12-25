@@ -52,9 +52,11 @@ def module_seconds(table: Path) -> dict[str, float]:
 
 
 def python_parts(modules: list[str], measured: dict[str, float]) -> int:
+    if not modules:
+        return 0
     typical = sum(measured.values()) / len(measured)
     seconds = sum(measured.get(module, typical) for module in modules)
-    return min(ceil(seconds / PART_SECONDS), MOST_PARTS)
+    return min(max(1, ceil(seconds / PART_SECONDS)), MOST_PARTS)
 
 
 def scenario_modules(root: Path, changed: list[str]) -> list[str]:
