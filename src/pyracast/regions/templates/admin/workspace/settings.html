@@ -117,16 +117,17 @@
       {% if not weather_hold and not extension_attention %}<li>{% translate "No weather collection point needs attention." %}</li>{% endif %}
     {% endfor %}
     </ul>
-    {% if set_aside_items %}
+    {% if set_aside_rows %}
       <h3>{% translate "Set aside after bad answers" %} <span class="muted">{{ set_aside_count }}</span></h3>
-      <ul class="plain-list">{% for row in set_aside_items %}
+      <p>{% translate "Each is asked for again once the wait shown is over. The plant has nothing to do." %}</p>
+      <ul class="plain-list">{% for row in set_aside_rows %}
         <li>
           <strong>{{ row.item.latitude|unlocalize }}, {{ row.item.longitude|unlocalize }}</strong> · {{ row.item.model }} · {{ row.item.first_hour|date:"j M Y, H:i T" }}
-          <p class="row-meta">{{ row.reason }} · {% blocktranslate with when=row.item.due_at|date:"j M Y, H:i T" %}Next attempt: {{ when }}{% endblocktranslate %}</p>
+          <p class="row-meta">{{ row.reason }} · {{ row.wait }}</p>
         </li>
       {% endfor %}</ul>
     {% endif %}
-    <h3>{% translate "Read from the weather centres" %}</h3>
+    <h3>{% translate "Weather sources" %}</h3>
     <ul class="plain-list">{% for item in collected_sources %}
       <li>
         <strong>{{ item.name }}</strong>

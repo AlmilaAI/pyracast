@@ -3,7 +3,6 @@ from datetime import UTC, date, datetime, timedelta
 from itertools import chain, repeat
 from pathlib import Path
 from threading import Barrier, Event
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -20,9 +19,8 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import ACTORS
-from pyracast.connections.models import ProviderAccount
 from pyracast.db import read_snapshot, violated_constraint
-from pyracast.forecasts.models import CollectionJob, DispatcherStatus
+from pyracast.forecasts.models import DispatcherStatus
 from pyracast.metering.market_priority import (
     DIRECTORY,
     DISCOVERY,
@@ -60,7 +58,7 @@ from pyracast.plants.models import MethodIssue, MountingType
 from pyracast.trash import trash_region
 from pyracast.update_clock import update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
-from tests.support.domain import System, with_provider_site
+from tests.support.domain import System
 from tests.support.job_states import (
     complete_meter_requirement,
     complete_meter_requirements,
@@ -236,49 +234,6 @@ def test_the_phase_yields_to_due_or_running_live_forecasts(
     assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
 
 
-def test_a_due_method_slot_keeps_priority_while_its_collection_is_waiting(
-    site: tuple[System, Plant, PlantMethodFacts],
-) -> None:
-    system, plant, facts = site
-    request_days(system, facts)
-    job = pending_slot(plant, NOW)
-    provider = with_provider_site(system)
-    CollectionJob.objects.update(status="succeeded")
-    CollectionJob.objects.create(
-        binding=provider.binding,
-        endpoint="forecasts",
-        scheduled_for=job.slot_at,
-        available_at=NOW + STEP,
-        target_date=job.slot_at.date(),
-        status="pending",
-    )
-    actor = MagicMock()
-
-    assert publish_background(actor) == 0
-    actor.send.assert_not_called()
-
-
-@pytest.mark.parametrize(("endpoint", "block"), [("forecasts", True), ("estimated_actuals", False)])
-def test_only_live_forecast_collection_blocks_past_day_work(
-    site: tuple[System, Plant, PlantMethodFacts], endpoint: str, block: bool
-) -> None:
-    system, _, facts = site
-    system = with_provider_site(system)
-    CollectionJob.objects.update(status="succeeded")
-    unit = request_days(system, facts).units.get()
-    CollectionJob.objects.create(
-        binding=system.binding,
-        endpoint=endpoint,
-        scheduled_for=NOW,
-        available_at=NOW,
-        target_date=NOW.date(),
-    )
-    actor = MagicMock()
-
-    assert publish_background(actor) == int(not block)
-    assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
-
-
 @pytest.mark.parametrize("state", ["due", "expiring", "future", "expired"])
 def test_past_days_run_beside_live_metering(
     site: tuple[System, Plant, PlantMethodFacts], state: str
@@ -360,20 +315,7 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
 
 
 def make_live_retry(system: System, plant: Plant, kind: str, due: datetime) -> None:
-    if kind == "forecasts":
-        provider = with_provider_site(system)
-        CollectionJob.objects.update(status="succeeded")
-        ProviderAccount.objects.filter(pk=provider.account.pk).update(request_blocked_until=due)
-        CollectionJob.objects.create(
-            binding=provider.binding,
-            endpoint="forecasts",
-            scheduled_for=due - timedelta(hours=1),
-            available_at=due,
-            target_date=due.date(),
-            status="retry",
-            last_error="provider_throttled",
-        )
-    elif kind == "method":
+    if kind == "method":
         slot = pending_slot(plant, NOW)
         type(slot).objects.filter(pk=slot.pk).update(status="retry", available_at=due)
     else:
@@ -412,7 +354,7 @@ live_retry_delays = pytest.mark.parametrize(
 )
 
 
-@pytest.mark.parametrize("kind", ["forecasts", "method", "epias"])
+@pytest.mark.parametrize("kind", ["method", "epias"])
 @live_retry_delays
 def test_dispatch_respects_the_live_retry_lookahead(
     site: tuple[System, Plant, PlantMethodFacts], kind: str, delay: timedelta, blocks: bool
@@ -429,7 +371,7 @@ def test_dispatch_respects_the_live_retry_lookahead(
     assert unit.dispatched_at == (None if blocks else NOW)
 
 
-@pytest.mark.parametrize("kind", ["forecasts", "method", "epias"])
+@pytest.mark.parametrize("kind", ["method", "epias"])
 @live_retry_delays
 def test_claim_respects_the_live_retry_lookahead(
     site: tuple[System, Plant, PlantMethodFacts], kind: str, delay: timedelta, blocks: bool
@@ -985,7 +927,6 @@ def test_a_cycle_publishes_one_market_request_beside_a_past_day(
     assert not EpiasCollectionJob.objects.exists()
     now = local_clock("2026-12-02T00:00:00")
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr("pyracast.forecasts.runtime.datetime", SimpleNamespace(now=lambda _: now))
     broker = StubBroker()
     monkeypatch.setattr(dispatcher, "make_broker", lambda: broker)
     heartbeat = tmp_path / "dispatcher-heartbeat"
@@ -1007,7 +948,6 @@ def test_a_cycle_publishes_one_market_request_beside_a_past_day(
         (METER_ACQUISITION.actor, (daily.requirement_id,))
     ]
     assert discovery.dispatched_at is None
-    assert queued(broker, "default") == []
     assert DispatcherStatus.objects.get(phase="background").published == 1
     assert queued(broker, "retrospective") == [unit.pk]
 

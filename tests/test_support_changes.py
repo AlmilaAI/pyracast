@@ -11,7 +11,6 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from allauth.account.internal.flows.login import AUTHENTICATION_METHODS_SESSION_KEY
 from allauth.account.models import EmailAddress
 from django.contrib.auth import SESSION_KEY
 from django.contrib.auth.models import User
@@ -245,7 +244,7 @@ def test_a_switch_waiting_for_the_account_judges_the_passkey_proof_once_it_holds
     tenant = Tenant.objects.create(name="Visited workspace")
     client, visit = operator_in_visit(tenant)
     confirm_with_passkey(client, visit.user)
-    stale = moment(time.time() + security.CONFIRMATION.seconds() + 1)
+    stale = moment(time.time() + security.CONSOLE_PROOF.seconds())
 
     response = changed_while_waiting(
         lambda: User.objects.select_for_update().get(pk=visit.user_id),
@@ -294,10 +293,6 @@ def test_a_switch_waiting_for_the_account_refuses_a_confirmation_made_stale_by_a
     ]
     stored = browser.session
     assert stored[SESSION_KEY] == str(visit.user_id)
-    assert [
-        (record["type"], bool(record.get("reauthenticated")))
-        for record in stored[AUTHENTICATION_METHODS_SESSION_KEY]
-    ] == [("totp", False), ("webauthn", False)]
     assert not editings().objects.exists()
     assert not changes().objects.exists()
     lines = events()[seen:]

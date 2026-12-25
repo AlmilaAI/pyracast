@@ -9,7 +9,6 @@
     --success-soft: #eaf3ed;
     --success-line: #b9d6c6;
     --line: #dfe6df;
-    --step-line: #b7c4bb;
     --field-line: #9fb0a6;
     --danger: #9b2c20;
     --danger-soft: #fbecea;
@@ -593,7 +592,6 @@ a.stat:hover {
 .badge--waiting,
 .badge--delay,
 .badge--awaiting_publication,
-.badge--needs-validation,
 .badge--retry,
 .badge--running,
 .badge--sending {
@@ -602,20 +600,16 @@ a.stat:hover {
     color: var(--amber-755);
 }
 .badge--suspended,
-.badge--provider-delay,
 .badge--needs-attention,
 .badge--uncertain,
-.badge--stale,
 .badge--unavailable {
     border-color: var(--amber-684);
     background: var(--amber-65);
     color: var(--amber-755);
 }
 .badge--suspended::before,
-.badge--provider-delay::before,
 .badge--needs-attention::before,
 .badge--uncertain::before,
-.badge--stale::before,
 .badge--unavailable::before {
     border-radius: 1px;
     background: currentColor;
@@ -749,42 +743,6 @@ a.stat:hover {
     .support-entry > .btn {
         margin-top: calc(1lh + 6px);
     }
-}
-
-.steps {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    counter-reset: step;
-}
-.step {
-    display: grid;
-    gap: 2px;
-    padding: 12px 14px;
-    border: 1px dashed var(--step-line);
-    border-radius: 12px;
-    background: var(--surface);
-    counter-increment: step;
-}
-.step--done {
-    border: 1px solid var(--success-line);
-    background: var(--success-soft);
-}
-.step-state {
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-}
-.step--done .step-state {
-    color: var(--success);
-}
-.step-name::before {
-    content: counter(step) ". ";
-}
-.step-name {
-    font-weight: 600;
 }
 
 .table-wrap {
@@ -1016,24 +974,6 @@ a.stat:hover {
     font-size: 17px;
     font-weight: 700;
 }
-.subgroup {
-    display: grid;
-    gap: 12px;
-    padding: 16px;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--white);
-}
-.subgroup .callout {
-    margin-bottom: 0;
-}
-.subgroup-title {
-    color: var(--teal-824);
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-}
 .field-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1126,7 +1066,8 @@ a.stat:hover {
     font-weight: 600;
     overflow-wrap: anywhere;
 }
-[data-coordinate-error]:empty {
+[data-coordinate-error]:empty,
+[data-reading]:empty {
     position: absolute;
 }
 [data-coordinate-error][aria-hidden="true"] {
@@ -1297,9 +1238,6 @@ a.stat:hover {
     .group {
         padding: 14px;
     }
-    .subgroup {
-        padding: 12px;
-    }
     .filters,
     .field-grid,
     .facts {
@@ -1312,9 +1250,6 @@ a.stat:hover {
     .facts--compact dd {
         justify-content: flex-start;
         text-align: left;
-    }
-    .steps {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .stats {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1332,9 +1267,6 @@ a.stat:hover {
     .table--stack th,
     .table--stack td {
         display: block;
-    }
-    .table--stack .cell-empty {
-        display: none;
     }
     .table--stack thead {
         position: absolute;
@@ -1409,9 +1341,6 @@ a.stat:hover {
     }
 }
 @media (max-width: 420px) {
-    .steps {
-        grid-template-columns: minmax(0, 1fr);
-    }
     .form-actions .btn,
     .form-actions form,
     .filters-actions .btn,
@@ -1460,6 +1389,11 @@ a.stat:hover {
     padding-top: 0;
     border-top: 0;
 }
-.form:not(:has([name="answer"][value="accepted"]:checked)) .offer-acceptance {
+.form:not(:has([name="answer"][value="accepted"]:checked)) .offer-acceptance,
+.form:not(:has([name="answer"][value="talking"]:checked)) .offer-open-until {
     display: none;
+}
+.ready-letter {
+    margin-top: 12px;
+    field-sizing: content;
 }

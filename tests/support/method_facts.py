@@ -100,7 +100,7 @@ def make_site(
         Values(80, 100, capacity_start or first_day, mounting_type=mounting_type),
     )
     if approved:
-        approve_region(admin, region.pk, None, approved_at, verified_market_code=False)
+        approve_region(admin, region.pk, approved_at, verified_market_code=False)
         region.refresh_from_db()
         plant.refresh_from_db()
     if fixed_declared:

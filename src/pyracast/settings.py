@@ -35,7 +35,6 @@ SECRET_KEY = os.environ.get("PYRACAST_SECRET_KEY", "")
 SECRET_KEY_FALLBACKS = os.environ.get("PYRACAST_SECRET_KEY_FALLBACKS", "").split()
 DEBUG = os.environ.get("PYRACAST_DEBUG") == "1"
 # The synthetic provider answers outside development only where a deployment opts in (the smoke).
-PYRACAST_FIXTURE_PROVIDER = DEBUG or os.environ.get("PYRACAST_FIXTURE_PROVIDER") == "1"
 ALLOWED_HOSTS = os.environ.get("PYRACAST_HOSTS", "localhost,127.0.0.1").split(",")
 CSRF_TRUSTED_ORIGINS = os.environ.get("PYRACAST_CSRF_ORIGINS", "").split()
 ROOT_URLCONF = "pyracast.urls"
@@ -172,7 +171,7 @@ ACCOUNT_PREVENT_ENUMERATION = True
 ACCOUNT_EMAIL_NOTIFICATIONS = True
 ACCOUNT_REAUTHENTICATION_REQUIRED = True
 ACCOUNT_REAUTHENTICATION_TIMEOUT = 300
-PYRACAST_CONSOLE_PROOF_SECONDS = 60 * 60
+PYRACAST_CONSOLE_PROOF_SECONDS = 2 * 60 * 60
 ACCOUNT_REAUTHENTICATION_METHODS = {"password", "code", "mfa"}
 SOCIALACCOUNT_ADAPTER = "pyracast.accounts.social.SocialAccountAdapter"
 SOCIALACCOUNT_AUTO_SIGNUP = False
@@ -315,7 +314,7 @@ SPECTACULAR_SETTINGS = {
         "RegistrationLicenceChoiceEnum": (
             "pyracast.plants.registration_rules.RegistrationLicenceChoice"
         ),
-        "SurplusToGridEnum": "pyracast.plants.registration_rules.SurplusToGrid",
+        "ZeroExportDeviceEnum": "pyracast.plants.registration_rules.ZeroExportDevice",
         "SiteEquipmentChoiceEnum": "pyracast.plants.registration_rules.SiteEquipmentChoice",
         "RegistrationNotKnownEnum": "pyracast.plants.registration_rules.RegistrationNotKnown",
         "RegistrationWarningEnum": "pyracast.plants.registration_rules.RegistrationWarning",

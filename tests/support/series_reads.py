@@ -91,10 +91,12 @@ def company_plan(
     return plan
 
 
-def official_mapping(read: SeriesReads, basis: MeasurementBasis | None) -> OfficialScheduleMapping:
+def official_mapping(
+    read: SeriesReads, basis: MeasurementBasis | None, *, first_offset: int = -30
+) -> OfficialScheduleMapping:
     mapping = OfficialScheduleMapping.objects.create(
         plant=read.plant,
-        starts_on=local_day(-30),
+        starts_on=local_day(first_offset),
         measurement_basis=basis,
         plant_eic=production_plant_code(read.plant.pk),
     )

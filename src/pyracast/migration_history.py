@@ -212,6 +212,11 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("outreach", "0002_comparisons"),
     ("outreach", "0003_offers"),
     ("weather_centres", "0001_initial"),
+    ("forecasts", "0015_remove_collection_phase"),
+    ("outreach", "0004_several_firms"),
+    ("plants", "0047_open_blend_v6"),
+    ("outreach", "0005_offer_confirmations"),
+    ("weather_centres", "0002_weathernext"),
     ("hosted_weather", "0020_weather_centre_road"),
-    ("weather_centres", "0002_icon_run"),
+    ("weather_centres", "0003_icon_run"),
 )

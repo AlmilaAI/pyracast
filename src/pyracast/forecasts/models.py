@@ -10,7 +10,6 @@ from pyracast.db import choices_check, lease_check
 
 
 class DispatcherPhase(models.TextChoices):
-    COLLECTION = "collection", gettext_lazy("Collection")
     METHOD = "method", gettext_lazy("Shadow forecasts")
     RECONCILE = "reconcile", gettext_lazy("Plant preparation")
     BACKGROUND = "background", gettext_lazy("Background work")
@@ -54,12 +53,6 @@ class RequestOutcome(models.TextChoices):
 class SnapshotSourceKind(models.TextChoices):
     FORECAST = "forecast", "Forecast"
     ESTIMATED_ACTUALS = "estimated_actuals", "Estimated actuals"
-
-
-class CollectionInactiveReason(models.TextChoices):
-    NOT_APPROVED = "not_approved", "Not approved"
-    NOT_VALIDATED = "not_validated", "Not validated"
-    BINDING_NOT_CURRENT = "binding_not_current", "Binding not current"
 
 
 class CollectionJobError(models.TextChoices):

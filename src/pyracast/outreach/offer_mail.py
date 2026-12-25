@@ -8,23 +8,28 @@ from pyracast.outreach.composition import AttachedFile, Composed, compose
 from pyracast.outreach.models import Offer, OutreachKind, OutreachMail, SenderDetails
 from pyracast.outreach.offer_document import OfferDocument, Seller, day
 from pyracast.outreach.offer_pdf import draw
-from pyracast.outreach.offers import istanbul_day
-from pyracast.outreach.people import greeting
+from pyracast.outreach.offer_terms import TERMS_VERSION
+from pyracast.outreach.offers import istanbul_day, offer_to_replace
+from pyracast.outreach.people import greeting, regions_mailing_their_firm
 from pyracast.outreach.plans import reads_plan
 
 
 def seller_of(sender: SenderDetails | None) -> Seller:
     if sender is None:
         return Seller("", "", mailbox.address())
-    return Seller(sender.name, sender.phone, mailbox.address(), sender.registration_number)
+    return Seller(
+        sender.name, sender.phone, mailbox.address(), sender.registration_number, sender.address
+    )
 
 
 def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> OfferDocument:
     """A draft as it would be sent now; an issued offer as it was sent."""
     if offer.issued_on is None:
-        issued_on, seller = istanbul_day(now), seller_of(sender)
+        issued_on, seller, terms_version = istanbul_day(now), seller_of(sender), TERMS_VERSION
+        replaced = offer_to_replace(offer)
     else:
-        issued_on = offer.issued_on
+        issued_on, terms_version = offer.issued_on, offer.terms_version
+        replaced = offer.replaces
         seller = Seller(
             offer.seller_name,
             offer.seller_phone,
@@ -43,8 +48,11 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
         starts_on=offer.starts_on,
         ends_on=offer.ends_on,
         valid_until=offer.valid_until,
-        terms_version=offer.terms_version,
+        terms_version=terms_version,
         reads_plan=reads_plan(offer.plant, offer.starts_on),
+        mails_the_firm=offer.plant is not None
+        and offer.plant.region_id in regions_mailing_their_firm([offer.plant.region_id]),
+        replaces=replaced.number if replaced else "",
     )
 
 
@@ -60,7 +68,7 @@ def _compose_reminder(mail: OutreachMail, sender: SenderDetails | None, now: dat
     assert offer.mail.finished_at is not None  # noqa: S101 -- only a sent offer is reminded of.
     facts = {
         "greeting": greeting(mail.recipient_name, mail.contact),
-        "offer": document_of(offer, sender, now),
+        "offer": replace(document_of(offer, sender, now), valid_until=offer.last_day),
         "sent_on": day(istanbul_day(offer.mail.finished_at)),
     }
     composed = compose(mail, sender, template="offer_reminder", facts=facts)

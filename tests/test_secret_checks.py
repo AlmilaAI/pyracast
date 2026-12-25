@@ -12,12 +12,8 @@ from django.db.migrations.operations.base import Operation
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import override_settings
 
-from pyracast.accounts.management.commands import reencrypt_secrets
 from pyracast.accounts.mfa import MFAAdapter
-from pyracast.connections.models import ProviderAccount
-from pyracast.connections.secrets import KEY_CONTEXT, PREFIX, encrypt_secret
-from pyracast.encryption import secret_cipher
-from tests.support.domain import ProviderSystem, make_system, with_provider_site
+from tests.support.domain import System, make_system
 
 pytestmark = pytest.mark.django_db
 OLD_KEY = "test-only-" + "old-master-key"
@@ -35,13 +31,11 @@ MALFORMED = [
 ]
 
 
-def stored(key: str, value: str = "provider-key") -> tuple[ProviderSystem, Authenticator]:
-    system = with_provider_site(make_system())
+def stored(key: str, plaintext: str = "totp-seed") -> tuple[System, Authenticator]:
+    system = make_system()
     with override_settings(SECRET_KEY=key, SECRET_KEY_FALLBACKS=[]):
-        system.account.encrypted_api_key = encrypt_secret(value)
-        system.account.save(update_fields=["encrypted_api_key"])
         totp = Authenticator.objects.create(
-            user=system.admin, type="totp", data={"secret": MFAAdapter().encrypt("totp-seed")}
+            user=system.admin, type="totp", data={"secret": MFAAdapter().encrypt(plaintext)}
         )
     return system, totp
 
@@ -55,11 +49,8 @@ def check(*arguments: str) -> tuple[int, str]:
     return 0, output.getvalue()
 
 
-def rows() -> dict[str, Any]:
-    return {
-        "providers": list(ProviderAccount.objects.values_list("pk", "encrypted_api_key")),
-        "authenticators": list(Authenticator.objects.values_list("pk", "data")),
-    }
+def rows() -> list[tuple[int, Any]]:
+    return list(Authenticator.objects.values_list("pk", "data"))
 
 
 def test_check_secrets_passes_when_every_secret_decrypts_with_the_primary_key() -> None:
@@ -68,7 +59,6 @@ def test_check_secrets_passes_when_every_secret_decrypts_with_the_primary_key() 
     with override_settings(**ROTATING):
         assert check() == (
             0,
-            "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n"
             "mfa_authenticator: 1 primary, 0 fallback, 0 unreadable\n",
         )
         assert check("--require-primary")[0] == 0
@@ -82,22 +72,20 @@ def test_check_secrets_counts_fallback_secrets_and_refuses_them_when_primary_is_
         status, output = check("--require-primary")
 
     assert status == 2
-    assert "connections_provideraccount: 0 primary, 1 fallback, 0 unreadable" in output
+    assert "mfa_authenticator: 0 primary, 1 fallback, 0 unreadable" in output
     assert "re-encrypt" in output
 
 
 def test_check_secrets_names_unreadable_rows_without_their_values() -> None:
-    system, totp = stored(OTHER_KEY, value="provider-plaintext")
-    account = system.account
+    _, totp = stored(OTHER_KEY, plaintext="authenticator-plaintext")
 
     with override_settings(**ROTATING):
         status, output = check()
 
     assert status == 1
-    assert f"Unreadable: connections_provideraccount {account.pk}" in output
     assert f"Unreadable: mfa_authenticator {totp.pk}" in output
-    assert "provider-plaintext" not in output
-    assert account.encrypted_api_key not in output
+    assert "authenticator-plaintext" not in output
+    assert totp.data["secret"] not in output
 
 
 @pytest.mark.parametrize(("kind", "data"), MALFORMED)
@@ -122,10 +110,8 @@ def test_check_secrets_reads_only_and_ignores_empty_and_other_authenticators() -
     assert rows() == before
 
 
-CREATORS = {
-    "connections_provideraccount": ("connections", "0001_initial"),
-    "mfa_authenticator": ("mfa", "0001_initial"),
-}
+TABLE = "mfa_authenticator"
+CREATOR = ("mfa", "0001_initial")
 
 
 def dropped(*tables: str) -> None:
@@ -136,85 +122,44 @@ def dropped(*tables: str) -> None:
             cursor.execute(f"DROP TABLE {connection.ops.quote_name(table)} CASCADE")
 
 
-def unrecorded(*tables: str) -> None:
+def unrecorded() -> None:
     with connection.cursor() as cursor:
-        cursor.executemany(
-            "DELETE FROM django_migrations WHERE app = %s AND name = %s",
-            [CREATORS[table] for table in tables],
-        )
+        cursor.execute("DELETE FROM django_migrations WHERE app = %s AND name = %s", CREATOR)
 
 
-def test_check_secrets_on_a_database_without_the_tables_has_nothing_to_check() -> None:
-    dropped(*CREATORS)
-    unrecorded(*CREATORS)
+def test_check_secrets_on_a_database_without_the_table_has_nothing_to_check() -> None:
+    dropped(TABLE)
+    unrecorded()
 
-    assert check() == (0, "No stored secrets: the tables do not exist yet.\n")
-
-
-def test_check_secrets_refuses_both_tables_missing_once_their_migrations_are_recorded() -> None:
-    dropped(*CREATORS)
-
-    status, output = check()
-
-    assert status == 1
-    assert "connections_provideraccount, mfa_authenticator does not exist" in output
-
-
-def test_check_secrets_reads_the_secrets_of_a_schema_still_being_created() -> None:
-    stored(NEW_KEY)
-    dropped("mfa_authenticator")
-    unrecorded("mfa_authenticator")
-
-    with override_settings(**ROTATING):
-        assert check() == (0, "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n")
-
-
-def test_check_secrets_reads_the_authenticators_before_the_provider_table_is_created() -> None:
-    stored(NEW_KEY)
-    dropped("connections_provideraccount")
-    unrecorded("connections_provideraccount")
-
-    with override_settings(**ROTATING):
-        assert check() == (0, "mfa_authenticator: 1 primary, 0 fallback, 0 unreadable\n")
+    assert check() == (0, "No stored secrets: the table does not exist yet.\n")
 
 
 def test_check_secrets_refuses_a_secret_table_its_recorded_migration_created() -> None:
     stored(NEW_KEY)
-    dropped("mfa_authenticator")
+    dropped(TABLE)
 
     assert check() == (1, "mfa_authenticator does not exist; the schema is incomplete.")
 
 
-def test_check_secrets_still_refuses_an_unreadable_secret_beside_a_table_not_created_yet() -> None:
-    system, _ = stored(OTHER_KEY)
-    dropped("mfa_authenticator")
-    unrecorded("mfa_authenticator")
-
-    status, output = check()
-
-    assert status == 1
-    assert f"Unreadable: connections_provideraccount {system.account.pk}" in output
-
-
 def test_check_secrets_without_a_migration_ledger_counts_a_missing_table_as_not_created() -> None:
     stored(NEW_KEY)
-    dropped("mfa_authenticator", "django_migrations")
+    dropped(TABLE, "django_migrations")
 
     with override_settings(**ROTATING):
-        assert check() == (0, "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n")
+        assert check() == (0, "No stored secrets: the table does not exist yet.\n")
 
 
 def test_check_secrets_refuses_a_missing_table_whose_creating_migration_it_cannot_find(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stored(NEW_KEY)
-    dropped("mfa_authenticator")
-    unrecorded("mfa_authenticator")
+    dropped(TABLE)
+    unrecorded()
     load_disk = MigrationLoader.load_disk
 
     def without_the_creator(loader: MigrationLoader) -> None:
         load_disk(loader)
-        del loader.disk_migrations[CREATORS["mfa_authenticator"]]
+        del loader.disk_migrations[CREATOR]
 
     monkeypatch.setattr(MigrationLoader, "load_disk", without_the_creator)
 
@@ -225,7 +170,7 @@ def test_check_secrets_refuses_a_missing_table_once_any_of_its_creating_migratio
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stored(NEW_KEY)
-    dropped("mfa_authenticator")
+    dropped(TABLE)
     load_disk = MigrationLoader.load_disk
 
     class Squash(Migration):
@@ -241,7 +186,7 @@ def test_check_secrets_refuses_a_missing_table_once_any_of_its_creating_migratio
     assert check() == (1, "mfa_authenticator does not exist; the schema is incomplete.")
 
 
-def test_check_secrets_reads_no_migration_history_while_every_secret_table_exists(
+def test_check_secrets_reads_no_migration_history_while_the_table_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stored(NEW_KEY)
@@ -255,23 +200,8 @@ def test_check_secrets_reads_no_migration_history_while_every_secret_table_exist
     with override_settings(**ROTATING):
         assert check() == (
             0,
-            "connections_provideraccount: 1 primary, 0 fallback, 0 unreadable\n"
             "mfa_authenticator: 1 primary, 0 fallback, 0 unreadable\n",
         )
-
-
-@pytest.mark.parametrize("missing", ["connections_provideraccount", "mfa_authenticator"])
-def test_check_secrets_refuses_a_schema_that_holds_only_one_secret_table(
-    monkeypatch: pytest.MonkeyPatch, missing: str
-) -> None:
-    stored(OTHER_KEY)
-    present = [name for name in connection.introspection.table_names() if name != missing]
-    monkeypatch.setattr(connection.introspection, "table_names", lambda *args, **kwargs: present)
-
-    status, output = check()
-
-    assert status == 1
-    assert f"{missing} does not exist" in output
 
 
 @pytest.mark.parametrize(("kind", "data"), MALFORMED)
@@ -298,7 +228,7 @@ def test_verified_reencryption_leaves_every_secret_readable_with_the_primary_key
         assert check("--require-primary")[0] == 0
 
     assert output.getvalue() == (
-        "Re-encrypted 1 provider credentials and 1 MFA authenticators.\n"
+        "Re-encrypted 1 MFA authenticators.\n"
         "Verified: every stored secret decrypts with the primary key alone.\n"
     )
 
@@ -306,32 +236,13 @@ def test_verified_reencryption_leaves_every_secret_readable_with_the_primary_key
 def test_verification_failure_rolls_back_the_reencryption(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = stored(OLD_KEY)
-    account = system.account
+    _, totp = stored(OLD_KEY)
     before = rows()
-    monkeypatch.setattr(reencrypt_secrets, "encrypt_secret", lambda _raw: account.encrypted_api_key)
+    monkeypatch.setattr(MFAAdapter, "encrypt", lambda _self, _raw: totp.data["secret"])
 
     with override_settings(**ROTATING), pytest.raises(CommandError) as error:
         call_command("reencrypt_secrets", "--verify", stdout=StringIO())
 
     assert error.value.returncode == 2
-    assert f"connections_provideraccount {account.pk}" in str(error.value)
-    assert rows() == before
-
-
-def test_reencryption_refuses_a_stored_key_it_could_no_longer_write() -> None:
-    system = with_provider_site(make_system())
-    with override_settings(SECRET_KEY=OLD_KEY, SECRET_KEY_FALLBACKS=[]):
-        system.account.encrypted_api_key = PREFIX + secret_cipher(KEY_CONTEXT).encrypt(
-            b"key with spaces"
-        ).decode("ascii")
-        system.account.save(update_fields=["encrypted_api_key"])
-    before = rows()
-
-    with override_settings(**ROTATING), pytest.raises(CommandError) as error:
-        call_command("reencrypt_secrets", stdout=StringIO())
-
-    assert error.value.returncode == 1
-    assert f"connections_provideraccount {system.account.pk}" in str(error.value)
-    assert "key with spaces" not in str(error.value)
+    assert f"mfa_authenticator {totp.pk}" in str(error.value)
     assert rows() == before

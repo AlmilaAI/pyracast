@@ -20,15 +20,13 @@ COUNTERS = [
     ("invalid_reminder_recipients", "action", "plants"),
     ("tomorrow_missing", "action", "plants"),
     ("forecasts_stopped", "action", "plants"),
+    ("forecast_version_failed", "action", "plants"),
     ("regular_mail_not_planned", "action", "plants"),
     ("full_stops_not_checked", "action", "plants"),
     ("meter_days_missing", "action", "plants"),
     ("morning_weather_late", "review", "plants"),
     ("weather_unreadable", "review", "plants"),
     ("weather_grid_cell_changed", "review", "grid"),
-    ("unvalidated_provider_credentials", "action", "plants"),
-    ("blocked_provider_credentials", "action", "plants"),
-    ("weather_key_refused", "action", "plants"),
     ("market_response_changed", "action", "plants"),
     ("open_market_incidents", "action", "market"),
     ("paused_market_incidents", "review", "market"),
@@ -38,14 +36,9 @@ COUNTERS = [
     ("official_schedule_incidents", "action", "official_schedules"),
     ("stopped_official_schedule_incidents", "review", "official_schedules"),
     ("official_schedule_capacity_refused", "action", "plants"),
-    ("regions_without_recent_forecasts", "action", "plants"),
     ("overdue_method_jobs", "action", "plants"),
     ("interrupted_method_jobs", "action", "plants"),
     ("failed_method_jobs", "action", "plants"),
-    ("provider_cooldowns", "delay", "plants"),
-    ("overdue_collections", "action", "collections"),
-    ("interrupted_collections", "action", "collections"),
-    ("failed_collections", "review", "collections"),
     ("overdue_notifications", "action", "deliveries"),
     ("interrupted_notifications", "action", "deliveries"),
     ("failed_notifications", "review", "deliveries"),
@@ -81,7 +74,6 @@ def healthy_report(**counts: int) -> HealthReport:
             "saved_forecast_notifications": 9,
             **counts,
         },
-        requests=(),
     )
 
 
@@ -162,7 +154,7 @@ def test_dispatcher_reason_names_affected_phases_and_links_to_their_status() -> 
     report = replace(
         report,
         phases=tuple(
-            replace(state, healthy=state.phase not in {"collection", "metering"})
+            replace(state, healthy=state.phase not in {"notifications", "metering"})
             for state in report.phases
         ),
     )
@@ -173,7 +165,7 @@ def test_dispatcher_reason_names_affected_phases_and_links_to_their_status() -> 
     check = summary.checks[0]
     assert (check.key, check.count, check.category) == ("dispatch", 2, "action")
     assert check.help == (
-        "Check the dispatcher process and its last successful run: Collection, Metering."
+        "Check the dispatcher process and its last successful run: Notifications, Metering."
     )
     assert check.action_url == f"{reverse('admin:workspace_operations')}#dispatch-title"
 
@@ -182,11 +174,10 @@ def test_dispatcher_reason_names_affected_phases_and_links_to_their_status() -> 
     ("raised", "tone", "title"),
     [
         (("failed_metering", "partial_forecasts"), "review", "Outcomes need review"),
-        (("failed_metering", "provider_cooldowns"), "delay", "Provider delay"),
+        (("failed_metering", "overdue_market_acquisitions"), "delay", "Work is late"),
         (("overdue_market_acquisitions",), "delay", "Work is late"),
-        (("provider_cooldowns", "overdue_market_acquisitions"), "delay", "Work is late"),
         (
-            ("provider_cooldowns", "overdue_notifications", "partial_forecasts"),
+            ("overdue_market_acquisitions", "overdue_notifications", "partial_forecasts"),
             "attention",
             "Action needed",
         ),
@@ -230,17 +221,17 @@ def test_prepared_notification_reason_does_not_claim_the_message_was_sent() -> N
         ),
         (
             "en",
-            {"steps_waiting_for_platform_admin": 1, "provider_cooldowns": 1},
+            {"steps_waiting_for_platform_admin": 1, "overdue_market_acquisitions": 1},
             ["delay", "waiting"],
             "delay",
-            "Provider delay",
+            "Work is late",
         ),
         (
             "en",
             {
                 "weather_unreadable": 1,
                 "steps_waiting_for_platform_admin": 1,
-                "provider_cooldowns": 1,
+                "overdue_market_acquisitions": 1,
                 "failed_method_jobs": 1,
             },
             ["action", "delay", "waiting", "review"],
@@ -273,7 +264,7 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
             morning_weather_late=1,
             weather_unreadable=1,
             weather_grid_cell_changed=1,
-            provider_cooldowns=1,
+            overdue_market_acquisitions=1,
             overdue_notifications=1,
         )
     )
@@ -281,7 +272,7 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
     assert [check.key for check in summary.checks] == [
         "tomorrow_missing",
         "overdue_notifications",
-        "provider_cooldowns",
+        "overdue_market_acquisitions",
         "morning_weather_late",
         "weather_unreadable",
         "weather_grid_cell_changed",

@@ -49,8 +49,6 @@ class Presentation:
 
 
 PLANTS = gettext_lazy("Review affected plants")
-CONNECTIONS = gettext_lazy("Review provider connections")
-COLLECTIONS = gettext_lazy("Review collections")
 EMAILS = gettext_lazy("Review forecast emails")
 OUTBOUND = gettext_lazy("Review outbound emails")
 METERING = gettext_lazy("Review production collection")
@@ -106,6 +104,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy(
             "The plant had forecasts, but none since its location or meter point changed. "
             "The list says what is missing."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
+    "forecast_version_failed": Presentation(
+        gettext_lazy("Forecasts by the earlier method"),
+        gettext_lazy(
+            "The newest method failed, so the one before it made the forecast; the email is not "
+            "affected. Look for method_version_failed in the worker's log on the server."
         ),
         PLANTS,
         "action",
@@ -188,8 +196,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_without_access": Presentation(
         gettext_lazy("Paid and free weather access refused"),
         gettext_lazy(
-            "Only the morning forecasts can still get new weather; past days and satellite light "
-            "wait. Check the payment or the key now."
+            "Past days and satellite light wait; the morning forecasts have only the public "
+            "store left. Settings shows whether they have new weather. Check the payment or the "
+            "key now."
         ),
         gettext_lazy("Review weather collection"),
         "action",
@@ -197,10 +206,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_history_stopped": Presentation(
         gettext_lazy("Weather access refused or collection stopped"),
         gettext_lazy(
-            "Settings shows the reason. While the paid access is refused, weather comes from the "
-            "free access and forecasts go on. Check the payment or the key; the paid access "
-            "returns by itself once the service accepts the same key. Confirm a changed key or "
-            "any other incident in Settings."
+            "Settings shows which source brought the last weather, whether the morning forecasts "
+            "have it and what to do."
         ),
         gettext_lazy("Review weather collection"),
         "action",
@@ -228,18 +235,6 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Review grid changes"),
         "review",
         recent=False,
-    ),
-    "unvalidated_provider_credentials": Presentation(
-        gettext_lazy("Provider keys awaiting validation"),
-        gettext_lazy("Validate the current private key before collections resume."),
-        CONNECTIONS,
-        "action",
-    ),
-    "blocked_provider_credentials": Presentation(
-        gettext_lazy("Provider keys needing attention"),
-        gettext_lazy("Review the provider key and validate the connection after correcting it."),
-        CONNECTIONS,
-        "action",
     ),
     "open_market_incidents": Presentation(
         gettext_lazy("Open market collection incidents"),
@@ -312,47 +307,6 @@ PRESENTATION: Mapping[str, Presentation] = {
         ),
         METERING,
         "action",
-    ),
-    "weather_key_refused": Presentation(
-        gettext_lazy("Weather data key refused"),
-        gettext_lazy(
-            "The free access did not help either, so forecasts use the weather data already "
-            "stored. Check the payment or the key; access opens by itself once the service "
-            "accepts the same key. Confirm a changed key in Settings."
-        ),
-        PLANTS,
-        "action",
-    ),
-    "regions_without_recent_forecasts": Presentation(
-        gettext_lazy("Plants without recent forecasts"),
-        gettext_lazy("Check the connection, daily quota and recent collections."),
-        PLANTS,
-        "action",
-    ),
-    "provider_cooldowns": Presentation(
-        gettext_lazy("Provider request delays"),
-        gettext_lazy(
-            "Requests resume automatically after the provider delay. Preserve the shared quota."
-        ),
-        CONNECTIONS,
-        "delay",
-    ),
-    "overdue_collections": Presentation(
-        gettext_lazy("Delayed collections"),
-        gettext_lazy("Check the collection dispatcher and worker."),
-        COLLECTIONS,
-        "action",
-    ),
-    "interrupted_collections": Presentation(
-        gettext_lazy("Interrupted collections"), RECOVERS, COLLECTIONS, "action"
-    ),
-    "failed_collections": Presentation(
-        gettext_lazy("Failed collections"),
-        gettext_lazy(
-            "Review the recorded error and the plant connection before changing settings."
-        ),
-        COLLECTIONS,
-        "review",
     ),
     "overdue_notifications": Presentation(
         gettext_lazy("Delayed forecast emails"),
@@ -428,7 +382,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "unavailable_forecasts": Presentation(
         gettext_lazy("Forecast emails prepared without saved forecasts"),
-        gettext_lazy("Review the plant collection history and approved connection."),
+        gettext_lazy("Open the plant; its page says why no forecast was saved."),
         EMAILS,
         "review",
     ),
@@ -642,10 +596,8 @@ def summarize_health(report: HealthReport) -> HealthSummary:
     categories = {item.category for item in checks}
     if "action" in categories:
         return HealthSummary(_("Action needed"), "attention", tuple(checks), report.checked_at)
-    delays = {item.key for item in checks if item.category == "delay"}
-    if delays:
-        title = _("Provider delay") if delays == {"provider_cooldowns"} else _("Work is late")
-        return HealthSummary(title, "delay", tuple(checks), report.checked_at)
+    if "delay" in categories:
+        return HealthSummary(_("Work is late"), "delay", tuple(checks), report.checked_at)
     if "waiting" in categories:
         title = _("Work is waiting for you")
         return HealthSummary(title, "waiting", tuple(checks), report.checked_at)

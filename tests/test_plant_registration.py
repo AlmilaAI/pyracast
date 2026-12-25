@@ -131,7 +131,7 @@ def test_registration_is_one_atomic_transaction(monkeypatch: pytest.MonkeyPatch)
             {
                 "licence_choice": "unlicensed_own_site",
                 "seller": None,
-                "surplus_to_grid": "yes",
+                "zero_export_device": "no",
                 "eic": "48W0000000001234",
             },
             "eic",
@@ -274,7 +274,6 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
     approve_region(
         morning.system.admin,
         region.pk,
-        None,
         REFERENCE - HOUR,
         verified_market_code=False,
     )
@@ -314,7 +313,7 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
     )
 
 
-def test_registration_power_surplus_basis_seller_and_equipment_matrix(
+def test_registration_power_device_basis_seller_and_equipment_matrix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -322,18 +321,17 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
     preview_url = f"/api/tenants/{tenant.pk}/sites/preview/"
     sites_url = f"/api/tenants/{tenant.pk}/sites/"
 
-    # All licence/power/surplus combinations on a declared-direction roof plant.
+    # All licence/power/device combinations on a declared-direction roof plant.
     matrix: list[dict[str, Any]] = [
         {
             "licence_choice": "licensed",
             "seller": "self",
             "permitted_power_mw": 5.0,
-            "surplus_to_grid": None,
+            "zero_export_device": None,
             "basis": "net_export",
             "ac": None,
             "ac_assumed": False,
             "limit": 5.0,
-            "limit_assumed": False,
             "consumer": None,
             "stored_seller": "self",
             "seller_source": "declared",
@@ -343,12 +341,11 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
             "licence_choice": "licensed",
             "seller": "self",
             "permitted_power_mw": None,
-            "surplus_to_grid": None,
+            "zero_export_device": None,
             "basis": "net_export",
             "ac": None,
             "ac_assumed": False,
             "limit": None,
-            "limit_assumed": False,
             "consumer": None,
             "stored_seller": "self",
             "seller_source": "declared",
@@ -358,12 +355,11 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
             "licence_choice": "unlicensed_all_grid",
             "seller": None,
             "permitted_power_mw": 5.0,
-            "surplus_to_grid": None,
+            "zero_export_device": None,
             "basis": "net_export",
             "ac": None,
             "ac_assumed": False,
             "limit": 5.0,
-            "limit_assumed": False,
             "consumer": False,
             "stored_seller": "incumbent_supplier",
             "seller_source": "assumed",
@@ -373,12 +369,11 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
             "licence_choice": "unlicensed_all_grid",
             "seller": None,
             "permitted_power_mw": None,
-            "surplus_to_grid": None,
+            "zero_export_device": None,
             "basis": "net_export",
             "ac": None,
             "ac_assumed": False,
             "limit": None,
-            "limit_assumed": False,
             "consumer": False,
             "stored_seller": "incumbent_supplier",
             "seller_source": "assumed",
@@ -388,12 +383,11 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
             "licence_choice": "unlicensed_own_site",
             "seller": None,
             "permitted_power_mw": 2.0,
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
             "basis": "ac_generation",
             "ac": 2.0,
             "ac_assumed": True,
-            "limit": 2.0,
-            "limit_assumed": True,
+            "limit": None,
             "consumer": True,
             "stored_seller": "incumbent_supplier",
             "seller_source": "assumed",
@@ -403,12 +397,11 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
             "licence_choice": "unlicensed_own_site",
             "seller": None,
             "permitted_power_mw": 2.0,
-            "surplus_to_grid": "no",
+            "zero_export_device": "yes",
             "basis": "ac_generation",
             "ac": 2.0,
             "ac_assumed": True,
             "limit": 0.0,
-            "limit_assumed": False,
             "consumer": True,
             "stored_seller": "none",
             "seller_source": "assumed",
@@ -418,42 +411,39 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
             "licence_choice": "unlicensed_own_site",
             "seller": None,
             "permitted_power_mw": 2.0,
-            "surplus_to_grid": "not_sure",
+            "zero_export_device": "not_sure",
             "basis": "ac_generation",
             "ac": 2.0,
             "ac_assumed": True,
             "limit": None,
-            "limit_assumed": False,
             "consumer": True,
             "stored_seller": "incumbent_supplier",
             "seller_source": "assumed",
-            "not_known": ["export_limit"],
+            "not_known": [],
         },
         {
             "licence_choice": "unlicensed_own_site",
             "seller": None,
             "permitted_power_mw": None,
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
             "basis": "ac_generation",
             "ac": None,
             "ac_assumed": False,
             "limit": None,
-            "limit_assumed": False,
             "consumer": True,
             "stored_seller": "incumbent_supplier",
             "seller_source": "assumed",
-            "not_known": ["inverter_capacity", "export_limit"],
+            "not_known": ["inverter_capacity"],
         },
         {
             "licence_choice": "unlicensed_own_site",
             "seller": None,
             "permitted_power_mw": None,
-            "surplus_to_grid": "no",
+            "zero_export_device": "yes",
             "basis": "ac_generation",
             "ac": None,
             "ac_assumed": False,
             "limit": 0.0,
-            "limit_assumed": False,
             "consumer": True,
             "stored_seller": "none",
             "seller_source": "assumed",
@@ -463,16 +453,15 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
             "licence_choice": "unlicensed_own_site",
             "seller": None,
             "permitted_power_mw": None,
-            "surplus_to_grid": "not_sure",
+            "zero_export_device": "not_sure",
             "basis": "ac_generation",
             "ac": None,
             "ac_assumed": False,
             "limit": None,
-            "limit_assumed": False,
             "consumer": True,
             "stored_seller": "incumbent_supplier",
             "seller_source": "assumed",
-            "not_known": ["inverter_capacity", "export_limit"],
+            "not_known": ["inverter_capacity"],
         },
     ]
 
@@ -487,7 +476,7 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
             seller=case["seller"],
             dc_capacity_mw=6.0,
             permitted_power_mw=case["permitted_power_mw"],
-            surplus_to_grid=case["surplus_to_grid"],
+            zero_export_device=case["zero_export_device"],
             site_equipment="none",
         )
         preview = client.post(preview_url, json.dumps(payload), content_type="application/json")
@@ -532,7 +521,7 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
         assert row.inverter_capacity_mw == case["ac"]
         assert (row.provenance.get("inverter_capacity_mw") == "assumed") is case["ac_assumed"]
         assert row.export_limit_mw == case["limit"]
-        assert (row.provenance.get("export_limit_mw") == "assumed") is case["limit_assumed"]
+        assert "export_limit_mw" not in row.provenance
 
         regime = plant_regime(plant)
         assert regime is not None
@@ -640,7 +629,7 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
                     licence_choice="unlicensed_own_site",
                     seller=None,
                     permitted_power_mw=2.0,
-                    surplus_to_grid="yes",
+                    zero_export_device="no",
                     site_equipment=equip,
                 )
             ),
@@ -708,7 +697,7 @@ def test_registration_power_surplus_basis_seller_and_equipment_matrix(
         checked_by=operator,
         checked_at=NOW,
     )
-    approve_region(operator, om_body["id"], None, NOW, verified_market_code=False)
+    approve_region(operator, om_body["id"], NOW, verified_market_code=False)
     report = delivery_health(NOW)
     assert report.counts["plants_not_forecast_yet"] >= 1
     listing = admin_client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"})
@@ -858,7 +847,7 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
         )
         assert refused.status_code == 400, (bad_limit, refused.content)
 
-    # (b) Correcting assumed export_limit_mw or inverter_capacity_mw drops that key from provenance.
+    # (b) A limit typed for an own site stands beside the inverter power assumed from the agreement.
     own_site = client.post(
         sites_url,
         json.dumps(
@@ -872,7 +861,7 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
                 seller=None,
                 dc_capacity_mw=1.5,
                 permitted_power_mw=1.2,
-                surplus_to_grid="yes",
+                zero_export_device="no",
                 site_equipment="none",
             )
         ),
@@ -884,9 +873,8 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
     os_region_id = os_body["id"]
     assert layout_codes(os_body["plant"]["parameters"]) == []
     row0 = os_body["plant"]["capacity"]["rows"][0]
-    assert row0["export_limit_mw"] == 1.2
+    assert row0["export_limit_mw"] is None
     assert row0["inverter_capacity_mw"] == 1.2
-    assert row0["field_sources"]["export_limit_mw"] == "assumed"
     assert row0["field_sources"]["inverter_capacity_mw"] == "assumed"
 
     os_cap_url = f"/api/tenants/{tenant.pk}/regions/{os_region_id}/plants/{os_plant_id}/capacity/"
@@ -907,8 +895,8 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
     )
     assert lowered.status_code == 200, lowered.content
     l_body = lowered.json()
-    assert layout_codes(l_body["parameters"]) == []
-    assert l_body["capacity"]["rows"][0]["inverter_capacity_mw"] == 1.0
+    assert layout_codes(l_body["parameters"]) == ["export_limit_below_inverter_capacity"]
+    assert l_body["capacity"]["rows"][0]["inverter_capacity_mw"] == 1.2
     assert "export_limit_mw" not in l_body["capacity"]["rows"][0]["field_sources"]
     assert l_body["capacity"]["rows"][0]["field_sources"]["inverter_capacity_mw"] == "assumed"
 
@@ -1011,3 +999,222 @@ def test_seller_other_over_200_characters_is_refused_without_writing() -> None:
     )
     assert ok_created.status_code == 201
     assert ok_created.json()["plant"]["regime"]["rows"][0]["seller_other"] == "x" * 200
+
+
+@pytest.mark.parametrize(
+    ("answers", "limit_mw", "agreement_mw"),
+    [
+        (
+            {"permitted_power_mw": 5.0},
+            5.0,
+            None,
+        ),
+        (
+            {
+                "licence_choice": "unlicensed_own_site",
+                "seller": None,
+                "permitted_power_mw": 8.0,
+                "zero_export_device": "no",
+            },
+            None,
+            8.0,
+        ),
+        (
+            {
+                "licence_choice": "unlicensed_own_site",
+                "seller": None,
+                "permitted_power_mw": 5.0,
+                "zero_export_device": "no",
+            },
+            None,
+            5.0,
+        ),
+        (
+            {
+                "licence_choice": "unlicensed_own_site",
+                "seller": None,
+                "permitted_power_mw": None,
+                "zero_export_device": "not_sure",
+            },
+            None,
+            None,
+        ),
+    ],
+)
+def test_registration_records_the_inverter_power_the_plant_gives(
+    monkeypatch: pytest.MonkeyPatch,
+    answers: dict[str, Any],
+    limit_mw: float | None,
+    agreement_mw: float | None,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    tenant, _, client, _, _ = _tenant_clients("inverter")
+    payload = json.dumps(
+        _registration_payload(dc_capacity_mw=9.0, inverter_capacity_mw=6.0, **answers)
+    )
+
+    preview = client.post(
+        f"/api/tenants/{tenant.pk}/sites/preview/", payload, content_type="application/json"
+    ).json()
+    assert preview["inverter_capacity_mw"] == 6.0
+    assert preview["inverter_capacity_source"] == "declared"
+    assert "inverter_capacity" not in preview["not_known"]
+    assert layout_codes(preview) == []
+
+    created = client.post(
+        f"/api/tenants/{tenant.pk}/sites/", payload, content_type="application/json"
+    )
+    assert created.status_code == 201, created.content
+    plant = Plant.objects.get(region_id=created.json()["id"])
+    row = capacity_rows(current_capacity(plant.pk))[0]
+    assert row.inverter_capacity_mw == 6.0
+    assert "inverter_capacity_mw" not in row.provenance
+    assert row.export_limit_mw == limit_mw
+    regime = plant_regime(plant)
+    assert regime is not None
+    assert regime[1][0].connection_power_mw == agreement_mw
+
+
+FACTORY_ROOF: dict[str, Any] = {
+    "name": "Factory roof",
+    "mount_card": "roof",
+    "direction": "south",
+    "licence_choice": "unlicensed_own_site",
+    "seller": None,
+    "dc_capacity_mw": 14.6,
+    "permitted_power_mw": 11.0,
+}
+
+
+@pytest.mark.parametrize("answer", ["no", "not_sure"])
+@pytest.mark.parametrize("corrected_in", ["registration", "settings"])
+def test_a_roof_with_more_inverter_power_than_its_agreement_can_be_forecast(
+    monkeypatch: pytest.MonkeyPatch, answer: str, corrected_in: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    tenant, _, client, _, _ = _tenant_clients("roof")
+    answers = {**FACTORY_ROOF, "zero_export_device": answer}
+    if corrected_in == "registration":
+        answers["inverter_capacity_mw"] = 11.304
+    created = client.post(
+        f"/api/tenants/{tenant.pk}/sites/",
+        json.dumps(_registration_payload(**answers)),
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    region_id, plant_id = created.json()["id"], created.json()["plant"]["id"]
+    if corrected_in == "settings":
+        corrected = client.put(
+            f"/api/tenants/{tenant.pk}/regions/{region_id}/plants/{plant_id}/",
+            json.dumps(
+                {
+                    "name": "Factory roof",
+                    "production_start": "2025-10-01",
+                    "measurement_basis": "ac_generation",
+                    "inverter_capacity_mw": 11.304,
+                    "expected_revision": created.json()["plant"]["parameters_revision"],
+                }
+            ),
+            content_type="application/json",
+        )
+        assert corrected.status_code == 200, corrected.content
+
+    plant = Plant.objects.get(pk=plant_id)
+    rows = capacity_rows(current_capacity(plant.pk))
+    assert [(row.inverter_capacity_mw, row.export_limit_mw) for row in rows] == [(11.304, None)]
+    assert layout_refusal(rows, "ac_generation") is None
+    regime = plant_regime(plant)
+    assert regime is not None
+    assert regime[1][0].connection_power_mw == 11.0
+
+
+def test_only_a_factory_can_clear_a_grid_limit_that_no_device_applies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    tenant, _, client, _, _ = _tenant_clients("limit")
+
+    def registered(**answers: Any) -> dict[str, Any]:
+        created = client.post(
+            f"/api/tenants/{tenant.pk}/sites/",
+            json.dumps(_registration_payload(**answers)),
+            content_type="application/json",
+        )
+        assert created.status_code == 201, created.content
+        return dict(created.json())
+
+    def limited(site: dict[str, Any], limit: float | None, revision: int) -> Any:
+        return client.post(
+            f"/api/tenants/{tenant.pk}/regions/{site['id']}/plants/{site['plant']['id']}/capacity/",
+            json.dumps(
+                {
+                    "operation": "correct",
+                    "revision": revision,
+                    "entry": 1,
+                    "first_day": "2025-10-01",
+                    "dc_capacity_mw": 14.6,
+                    "export_limit_mw": limit,
+                    "inverter_station_count": None,
+                }
+            ),
+            content_type="application/json",
+        )
+
+    factory = registered(**FACTORY_ROOF, zero_export_device="no", inverter_capacity_mw=11.304)
+    stated = limited(factory, 9.0, 1)
+    assert layout_codes(stated.json()["parameters"]) == ["export_limit_below_inverter_capacity"]
+    assert stated.json()["parameters"]["forecast_reasons"][0]["actor"] == "workspace_admin"
+    assert limited(factory, 0.0, 2).status_code == 400
+    cleared = limited(factory, None, 2)
+    assert cleared.status_code == 200, cleared.content
+    assert cleared.json()["capacity"]["rows"][0]["export_limit_mw"] is None
+    assert layout_codes(cleared.json()["parameters"]) == []
+
+    blocked = registered(
+        **{**FACTORY_ROOF, "name": "Blocked roof", "latitude": 38.7}, zero_export_device="yes"
+    )
+    for limit in (None, 9.0):
+        assert limited(blocked, limit, 1).status_code == 400
+
+    unsure = registered(
+        **{**FACTORY_ROOF, "name": "Unsure roof", "latitude": 38.9}, zero_export_device="no"
+    )
+    raised = limited(unsure, 12.0, 1).json()["capacity"]["rows"][0]
+    assert raised["inverter_capacity_mw"] == 12.0
+    lowered = limited(unsure, None, 2).json()["capacity"]["rows"][0]
+    assert (lowered["inverter_capacity_mw"], lowered["export_limit_mw"]) == (11.0, None)
+    assert lowered["field_sources"]["inverter_capacity_mw"] == "assumed"
+
+    licensed = registered(
+        name="Licensed plant", latitude=39.1, dc_capacity_mw=14.6, inverter_capacity_mw=11.304
+    )
+    plant = licensed["plant"]
+    moved = client.put(
+        f"/api/tenants/{tenant.pk}/regions/{licensed['id']}/plants/{plant['id']}/",
+        json.dumps(
+            {
+                "name": "Licensed plant",
+                "production_start": "2025-10-01",
+                "measurement_basis": "ac_generation",
+                "expected_revision": plant["parameters_revision"],
+            }
+        ),
+        content_type="application/json",
+    )
+    assert moved.status_code == 200, moved.content
+    (below,) = [r for r in moved.json()["parameters"]["forecast_reasons"] if r["first_day"]]
+    assert (below["code"], below["actor"]) == ("export_limit_below_inverter_capacity", "none")
+    metered_at_grid = registered(name="Licensed", latitude=39.3)
+    for site in (licensed, metered_at_grid):
+        assert limited(site, None, 1).status_code == 400
+
+
+def test_registration_refuses_an_inverter_power_of_zero() -> None:
+    tenant, _, client, _, _ = _tenant_clients("inverter-zero")
+    refused = client.post(
+        f"/api/tenants/{tenant.pk}/sites/preview/",
+        json.dumps(_registration_payload(inverter_capacity_mw=0)),
+        content_type="application/json",
+    )
+    assert refused.status_code == 400
+    assert "inverter_capacity_mw" in refused.json()["fields"]

@@ -448,7 +448,7 @@ def test_reapproval_quotes_production_at_the_reviewed_point(weather: WeatherScen
     assert (quote.first_day, quote.planned) == (ANNUAL_FLOOR, 1984)
     assert not weather.feeds(plant).exists()
     assert weather.requests == []
-    approve_region(weather.admin, plant.region_id, None, AS_OF, verified_market_code=False)
+    approve_region(weather.admin, plant.region_id, AS_OF, verified_market_code=False)
     plant.refresh_from_db()
     load = new_load(weather, plant)
     assert (load.entry_first_day, len(delivery_items(load, weather.clock.now))) == (

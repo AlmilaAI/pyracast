@@ -50,7 +50,6 @@ from pyracast.method_forecasts.retrospective_freshness import (
 )
 from pyracast.method_forecasts.retrospective_runtime import RetrospectiveResult, UnitLease
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
@@ -73,6 +72,7 @@ from pyracast.plants.models import (
     Plant,
 )
 from pyracast.regions.models import Region
+from tests.support.customer_ranks import mail_to
 from tests.support.domain import NOW
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
@@ -217,7 +217,7 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
         known_by=known_by,
         today=local_day(0),
         include_retrospective=True,
-    )
+    ).by_day
     option_ids = {opt.forecast_id for opts in options.values() for opt in opts}
     assert {live_y.pk, live_t.pk} <= option_ids
     assert not ({shadow_y.pk, shadow_t.pk, shadow_only.pk} & option_ids)
@@ -244,7 +244,7 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
         today=local_day(0),
         include_retrospective=True,
         retrospective_only=True,
-    )
+    ).by_day
     assert day_only_shadow not in retro_options
     retro_ids = {opt.forecast_id for opts in retro_options.values() for opt in opts}
     assert not ({shadow_y.pk, shadow_only.pk} & retro_ids)
@@ -529,28 +529,6 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
         origin=MethodIssueOrigin.RETROSPECTIVE,
     ).exists()
 
-    # regions_with_weather_key_refusal: morning key_refused + later shadow succeeded still alarms.
-    MethodSlotJob.objects.filter(plant=read.plant).delete()
-    MethodSlotJob.objects.create(
-        plant=read.plant,
-        slot_at=MORNING_REF,
-        phase=SlotPhase.WINDOW,
-        available_at=MORNING_REF,
-        status=SlotStatus.FAILED,
-        key_refused=True,
-        finished_at=MORNING_REF + 20 * MINUTE,
-    )
-    MethodSlotJob.objects.create(
-        plant=read.plant,
-        slot_at=SHADOW_SLOT,
-        phase=SlotPhase.SHADOW,
-        available_at=SHADOW_SLOT,
-        status=SlotStatus.SUCCEEDED,
-        key_refused=False,
-        finished_at=SHADOW_SLOT + 5 * MINUTE,
-    )
-    assert read.system.region.pk in set(regions_with_weather_key_refusal(MORNING_REF - HOUR))
-
 
 def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
@@ -735,6 +713,7 @@ def test_weather_withdrawal_preview_digest_is_unchanged_by_shadow_issues(
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
+    mail_to(plant)
     recorded_access(monkeypatch, settings)
     now = MORNING_REF
     monkeypatch.setattr(timezone, "now", lambda: now)

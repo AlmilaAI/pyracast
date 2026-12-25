@@ -29,20 +29,19 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
     official_schedule_spans,
 )
-from pyracast.method_forecasts.assumed_state import assumed_state_payload
+from pyracast.method_forecasts.assumed_state import assumed_state_payload, reduced_states
 from pyracast.method_forecasts.capacity_save import (
     UNSET,
     revise_plant_declaration,
     save_capacity,
 )
 from pyracast.method_forecasts.forecast_update_scope import due_call_keys
-from pyracast.method_forecasts.issue_basis import forecast_basis_with_latest_production
-from pyracast.method_forecasts.production_record import production_record_payload
-from pyracast.method_forecasts.readiness import (
-    forecast_wait_reasons,
-    plants_forecast_reasons,
-    with_readiness,
+from pyracast.method_forecasts.issue_basis import (
+    forecast_basis_payload,
+    forecast_basis_with_latest_production,
 )
+from pyracast.method_forecasts.outlook_readings import outlook_readings
+from pyracast.method_forecasts.readiness import plants_forecast_reasons, with_readiness
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError
 from pyracast.plants.comparison_workbook import (
@@ -100,7 +99,7 @@ class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
         )
         return (
             Plant.objects.filter(region=region)
-            .select_related("current_configuration", "submission", "region", "epiasconnection")
+            .select_related("current_configuration", "submission", "region")
             .order_by("id")
         )
 
@@ -283,6 +282,7 @@ class PerformanceView(ScopedView[Plant]):
             *scope,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
+            reduced_states=reduced_states,
             **data.validated_data,
         )
         return Response(PerformanceOutput(comparison_payload(result)).data)
@@ -333,10 +333,8 @@ class PlantForecastView(ScopedView[Plant]):
         result = plant_outlook(
             *scope,
             assumed_state=assumed_state_payload,
-            forecast_basis=forecast_basis_with_latest_production(),
-            production_record=production_record_payload,
-            readiness=forecast_wait_reasons,
-            prepare=with_readiness,
+            forecast_basis=forecast_basis_payload,
+            readings=outlook_readings,
             pending_calls=due_call_keys,
             official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],

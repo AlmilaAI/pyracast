@@ -170,7 +170,7 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
             "permitted_power_mw": 100,
             "production_start": plant_today(),
             "licence_choice": "unlicensed_own_site",
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
             "site_equipment": "none",
         },
         content_type="application/json",
@@ -181,7 +181,7 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
     assert plant["capacity"]["rows"][0]["dc_capacity_mw"] == 130
     assert plant["parameters"]["inverter_capacity_mw"] == 100
     assert plant["capacity"]["rows"][0]["inverter_capacity_mw"] == 100
-    assert plant["capacity"]["rows"][0]["export_limit_mw"] == 100
+    assert plant["capacity"]["rows"][0]["export_limit_mw"] is None
     detail = f"{base}{plant['id']}/forecast/"
     today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "15"})
     assert today.status_code == 200, today.content
@@ -373,18 +373,18 @@ def test_plant_creation_requires_regime_answers_and_accepts_optional_feeds_consu
     assert mismatched.status_code == 400
     assert "seller" in mismatched.json()["fields"]
 
-    licensed_surplus = client.post(
+    licensed_with_device = client.post(
         base,
         {
             **payload,
             "licence_choice": "licensed",
             "seller": "self",
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
         },
         content_type="application/json",
     )
-    assert licensed_surplus.status_code == 400
-    assert "surplus_to_grid" in licensed_surplus.json()["fields"]
+    assert licensed_with_device.status_code == 400
+    assert "zero_export_device" in licensed_with_device.json()["fields"]
 
     created = client.post(
         base,

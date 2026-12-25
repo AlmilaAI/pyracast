@@ -14,7 +14,6 @@ from rest_framework.serializers import ListSerializer
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob
-from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
@@ -22,21 +21,13 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.sites import site_queryset, sites
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import (
-    configure_binding,
+    approve_location_change,
     request_location_change,
     submit_region,
 )
 from pyracast.trash import purge_expired, restore_region, trash_region
 from tests.support.approvals import approve_region
-from tests.support.domain import (
-    NOW,
-    FakeAdapter,
-    System,
-    declared_start,
-    make_system,
-    plant_today,
-    with_provider_site,
-)
+from tests.support.domain import NOW, System, declared_start, make_system, plant_today
 from tests.support.errors import raises_code
 from tests.support.sites import submit_site
 
@@ -288,7 +279,7 @@ def test_site_list_prepares_plants_without_per_row_queries(django_assert_num_que
 
 
 def test_approval_materializes_submission_once_and_preserves_customer_declaration() -> None:
-    system = with_provider_site(make_system())
+    system = make_system()
     plant = pending_plant(system)
     submission = PlantSubmission.objects.get(plant=plant)
     revise_plant(
@@ -302,20 +293,12 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
             measurement_basis="ac_generation",
         ),
     )
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    job = approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    ).job
-    repeated_job = approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    ).job
-    assert job is not None
-    assert repeated_job is not None
-    assert repeated_job.pk == job.pk
+    assert approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
+    assert not approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.measurement_basis == "ac_generation"
-    assert plant.current_configuration.binding_id == system.binding.pk
+    assert plant.current_configuration.binding_id is None
     assert PlantConfiguration.objects.count() == 1
     submission.refresh_from_db()
     assert submission.measurement_basis == "ac_generation"
@@ -335,26 +318,10 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
     assert PlantConfiguration.objects.count() == 2
 
 
-def test_invalid_approval_keeps_submission_and_creates_no_configuration() -> None:
-    system = with_provider_site(make_system())
+def test_reapproval_after_a_move_renews_technical_parameters_without_rewriting_history() -> None:
+    system = make_system()
     plant = pending_plant(system)
-    with pytest.raises(ValidationError, match="Validate the current setup"):
-        approve_region(
-            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-        )
-    plant.refresh_from_db()
-    assert plant.current_configuration_id is None
-    assert not PlantConfiguration.objects.exists()
-    assert not CollectionJob.objects.exists()
-
-
-def test_reapproval_rebinds_current_technical_parameters_without_rewriting_history() -> None:
-    system = with_provider_site(make_system())
-    plant = pending_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     plant = revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -368,44 +335,40 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
     )
     previous = plant.current_configuration
     assert previous is not None
-    replacement = configure_binding(
-        system.admin,
+    move = request_location_change(
+        Member(system.member),
         system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="replacement",
-        capacity_kw=2,
-        capacity_semantics_verified=True,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        latitude=41,
+        longitude=30,
     )
-    validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, system.region.pk, replacement.pk, NOW, verified_market_code=False)
+    approve_location_change(system.admin, move.pk, expected_revision=system.region.revision)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     previous.refresh_from_db()
     assert plant.current_configuration is not None
     assert plant.current_configuration.revision == 3
-    assert plant.current_configuration.binding_id == replacement.pk
+    assert (plant.current_configuration.latitude, plant.current_configuration.longitude) == (41, 30)
     assert plant.current_configuration.measurement_basis == "ac_generation"
-    assert previous.binding_id == system.binding.pk
+    assert (previous.latitude, previous.longitude) == (40, 29)
     assert PlantSubmission.objects.get(plant=plant).measurement_basis == "net_export"
     system.region.refresh_from_db()
     system.region.status = "suspended"
     system.region.save(update_fields=("status",))
-    approve_region(system.admin, system.region.pk, replacement.pk, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     assert PlantConfiguration.objects.count() == 3
 
 
 def test_approval_rejects_missing_technical_declaration_atomically() -> None:
-    system = with_provider_site(make_system())
+    system = make_system()
     Plant.objects.create(region=system.region, name="Incomplete legacy plant")
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     with raises_code("plant_submission_required"):
-        approve_region(
-            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-        )
+        approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
     system.region.refresh_from_db()
     assert system.region.status == "pending"
-    assert system.region.approved_binding_id is None
+    assert system.region.approved_at is None
     assert not PlantConfiguration.objects.exists()
-    assert not CollectionJob.objects.exists()
 
 
 def test_duplicate_locations_use_six_decimal_tenant_scoped_identity() -> None:
@@ -537,25 +500,25 @@ def test_site_creation_requires_regime_answers_and_accepts_optional_feeds_consum
     assert mismatched.status_code == 400
     assert "seller" in mismatched.json()["fields"]
 
-    licensed_with_surplus = client.post(
+    licensed_with_device = client.post(
         base,
         {
             **payload,
             "licence_choice": "licensed",
             "seller": "self",
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
         },
         content_type="application/json",
     )
-    assert licensed_with_surplus.status_code == 400
-    assert "surplus_to_grid" in licensed_with_surplus.json()["fields"]
+    assert licensed_with_device.status_code == 400
+    assert "zero_export_device" in licensed_with_device.json()["fields"]
 
     created = client.post(
         base,
         {
             **payload,
             "licence_choice": "unlicensed_own_site",
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
         },
         content_type="application/json",
     )

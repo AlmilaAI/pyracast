@@ -28,10 +28,11 @@ class BackoffPolicy(Backoff, RetryPolicy):
     pass
 
 
-# Collection and EPIAS jobs take their delays from the provider's answer and their windows.
+# EPIAS jobs take their delays from the provider's answer and their windows.
 PROVIDER_JOB = RetryPolicy(max_attempts=3)
 METHOD_ISSUE = RetryPolicy(max_attempts=5)
 PRODUCTION_IMPORT = RetryPolicy(max_attempts=5)
+METER_DELIVERY = RetryPolicy(max_attempts=5)
 RETROSPECTIVE_UNIT = RetryPolicy(max_attempts=3)
 MAIL = BackoffPolicy(max_attempts=8, longest_delay=timedelta(minutes=30))
 # Tried until its delivery window closes, often enough to leave before the next market gate.

@@ -151,10 +151,16 @@ def test_an_acceptance_without_its_evidence_is_not_saved(console: Client, firm: 
     assert offer.state == OfferState.OPEN
 
 
-def test_a_late_acceptance_is_told_at_its_field(
+def test_an_acceptance_after_the_period_is_told_at_its_field(
     console: Client, firm: Firm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    offer = sent(console, firm, valid_until=date(2026, 12, 25))
+    offer = sent(
+        console,
+        firm,
+        starts_on=date(2026, 12, 24),
+        ends_on=date(2026, 12, 30),
+        valid_until=date(2026, 12, 25),
+    )
     monkeypatch.setattr(timezone, "now", lambda: WEEK_LATER)
     data = {
         "revision": offer.mail.revision,
@@ -166,7 +172,7 @@ def test_a_late_acceptance_is_told_at_its_field(
     }
     page = url("email_offer_answer", offer.mail_id)
     response = console.post(page, data, headers=TURKISH)
-    assert "Teklif bu yanıttan önce, 25 Aralık 2026 günü doldu. Yeni teklif gönderin." in text(  # noqa: RUF001 -- Turkish copy.
+    assert "Dönem bu yanıttan önce, 30 Aralık 2026 günü bitti. Yeni teklif gönderin." in text(  # noqa: RUF001 -- Turkish copy.
         response, 400
     )
     assert "Süresi doldu" in text(console.get(page, headers=TURKISH))
@@ -174,6 +180,60 @@ def test_a_late_acceptance_is_told_at_its_field(
     query = {"firm": str(firm.tenant_id), "to": team(firm)[0].key}
     initial = console.get(url("email_offer"), query).context["form"].initial
     assert initial["valid_until"] == date(2027, 1, 30)
+
+
+def test_an_offer_is_kept_open_to_a_later_day(console: Client, firm: Firm) -> None:
+    offer = sent(console, firm)
+    page = url("email_offer_answer", offer.mail_id)
+    opened = text(console.get(page, headers=TURKISH))
+    assert "Teklifi hangi güne kadar açık tutuyoruz?" in opened  # noqa: RUF001 -- Turkish copy.
+    assert "Sipariş formu ya da “satın almada” yanıtı buraya girer." in opened  # noqa: RUF001 -- Turkish copy.
+    assert "Kaydetmeden önce imza yetkilisini sorun." in opened
+    assert console.get(page).context["form"]["open_until"].value() == date(2027, 1, 31)
+    revision = offer.mail.revision
+    talking = {"revision": revision, "answer": "talking", "open_until": "2027-01-31"}
+    console.post(page, talking)
+    unpromised = text(console.get(page, headers=TURKISH))
+    assert "Yeni günü firmaya yazın" not in unpromised  # noqa: RUF001 -- Turkish copy.
+    assert "daha erken bir gün seçmeyin" not in unpromised
+    refused = console.post(page, talking | {"revision": revision + 1, "open_until": "2027-01-30"})
+    assert "Choose 31 January 2027 or a later day." in text(refused, 400)
+    console.post(page, talking | {"revision": revision + 1, "open_until": "2027-02-28"})
+    after = text(console.get(page, headers=TURKISH))
+    assert "Yeni günü firmaya yazın" in after  # noqa: RUF001 -- Turkish copy.
+    assert (
+        "2026-13 sayılı teklifimizi 28 Şubat 2027 Pazar günü sonuna kadar uzattık. Bedel ve "  # noqa: RUF001 -- Turkish copy.
+        "koşullar aynı." in after  # noqa: RUF001 -- Turkish copy.
+    )
+    assert "PDF’te 31 Ocak 2027 yazıyor" in after  # noqa: RUF001 -- Turkish copy.
+    assert "Firmaya 28 Şubat 2027 gününü yazdıysanız daha erken bir gün seçmeyin." in after  # noqa: RUF001 -- Turkish copy.
+    assert "28 Şubat 2027 gününe kadar geçerli" in text(console.get(url("emails"), headers=TURKISH))
+
+
+def test_an_acceptance_is_confirmed_by_hand(console: Client, firm: Firm) -> None:
+    offer = sent(console, firm)
+    page = url("email_offer_answer", offer.mail_id)
+    press = url("email_offer_confirmation", offer.mail_id)
+    accepted = {
+        "revision": offer.mail.revision,
+        "answer": "accepted",
+        "accepted_by": "Mehmet Kaya",
+        "accepted_role": "Genel Müdür",
+        "accepted_on": "2026-12-24",
+        "acceptance": SENTENCE,
+    }
+    console.post(page, accepted)
+    waiting = text(console.get(page, headers=TURKISH))
+    assert "Gönderilecek teyit" in waiting
+    assert "Sayın Mehmet Kaya, Kabulünüzü aldık, teşekkür ederiz." in waiting  # noqa: RUF001 -- Turkish copy.
+    # It goes to who accepted and to whom we wrote.
+    assert "<span>Mehmet Kaya</span><span>Ayşe Gök</span>" in waiting
+    old = console.post(press, {"revision": offer.mail.revision}, follow=True, headers=TURKISH)
+    assert "Bu sayfayı açtıktan sonra yanıt değişti." in text(old)  # noqa: RUF001 -- Turkish copy.
+    assert "Teyidi gönderdim" in text(old)
+    done = console.post(press, {"revision": offer.mail.revision + 1}, follow=True, headers=TURKISH)
+    assert "24 Aralık 2026 günü teyit edildi" in text(done)  # noqa: RUF001 -- Turkish copy.
+    assert "Teyidi gönderdim" not in text(done)
 
 
 def test_an_offer_that_may_have_left_is_told_apart_until_its_answer(
@@ -276,6 +336,7 @@ def test_a_draft_offer_is_changed_on_its_own_page(console: Client, firm: Firm) -
     submission = OutreachMail.objects.get().submission
     assert console.get(url("email_edit", submission)).status_code == 404
     page = console.get(url("email_offer_edit", submission))
+    assert "Step 2 of 3 · Ayşe Gök · Örnek Enerji" in text(page)
     assert 'value="84.000"' in text(page)
     plant = page.context["form"].initial["plant"]
     console.post(
@@ -283,6 +344,12 @@ def test_a_draft_offer_is_changed_on_its_own_page(console: Client, firm: Firm) -
         FORM | {"submission": submission, "plant": getattr(plant, "pk", plant), "price": "90.000"},
     )
     assert Offer.objects.get().total_price == Decimal(108000)
+
+
+def test_the_offer_page_names_the_person_and_the_company(console: Client, firm: Firm) -> None:
+    query = {"firm": str(firm.tenant_id), "to": team(firm)[0].key}
+    page = text(console.get(url("email_offer"), query))
+    assert "Step 2 of 3 · Ayşe Gök · Örnek Enerji" in page
 
 
 def test_an_offer_goes_to_one_person(console: Client, firm: Firm) -> None:

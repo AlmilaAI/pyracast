@@ -16,8 +16,6 @@ from django.db.models.functions import Least
 from pyracast.accounts.authorization import is_platform_admin, lock_platform_operator
 from pyracast.accounts.models import OPEN_MAIL, OutboundMail
 from pyracast.accounts.support import end_open_visits
-from pyracast.connections.models import ProviderAccount
-from pyracast.forecasts.budget import collecting_bindings
 from pyracast.forecasts.models import DispatcherPhase, RestoreHold
 from pyracast.notifications.jobs import settle_archive_deliveries
 from pyracast.notifications.models import ReminderSchedule
@@ -129,13 +127,6 @@ def preview(hold: RestoreHold, suppress_through: datetime, now: datetime) -> lis
     lines.append(
         "Dispatcher phases that resume: " + ", ".join(str(p.label) for p in DispatcherPhase)
     )
-    lines.append("Provider accounts in use, whose requests since the dump are unknown:")
-    for account_id, provider in (
-        ProviderAccount.objects.filter(pk__in=collecting_bindings().values("provider_account"))
-        .order_by("pk")
-        .values_list("pk", "provider")
-    ):
-        lines.append(f"  {account_id} {provider}")
     return lines
 
 

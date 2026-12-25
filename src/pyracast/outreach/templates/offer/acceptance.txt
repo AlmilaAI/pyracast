@@ -1,2 +1,0 @@
-Şirketinizi temsile yetkili kişi, teklif e-postasını **“Teklifi ve hizmet koşullarını kabul ediyoruz”** diye yanıtlar; adını ve görevini ekler.
-Teklif **{{ offer.valid }}** günü sonuna kadar geçerlidir. Sorumluluk sınırı ve iade kuralları dâhil hizmet koşulları 2. sayfadadır ve teklifin parçasıdır.

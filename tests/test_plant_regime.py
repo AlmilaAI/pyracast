@@ -53,7 +53,7 @@ def _site_payload(
         payload["seller"] = seller
     elif consumer:
         payload["licence_choice"] = "unlicensed_own_site"
-        payload["surplus_to_grid"] = "no" if seller == "none" else "yes"
+        payload["zero_export_device"] = "yes" if seller == "none" else "no"
     else:
         payload["licence_choice"] = "unlicensed_all_grid"
     payload.update(extra)

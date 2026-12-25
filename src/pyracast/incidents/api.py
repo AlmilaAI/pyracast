@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, cast
@@ -9,6 +9,7 @@ from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.authorization import Authority, WorkspaceAccess, access_of, authorize
 from pyracast.api import errors
 from pyracast.api.serializers import FiniteFloat, InputSerializer
@@ -33,7 +34,9 @@ from pyracast.method_forecasts.forecast_update_impact import (
     ForecastUpdateImpact,
     created_incidents_impact,
     incident_impact_for_write,
+    incidents_impact_for_write,
 )
+from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
 from pyracast.plants.serializers import AwareDateTime
@@ -48,11 +51,29 @@ class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
     last_date = serializers.DateField()
 
 
+class ChangeFollowUpOutput(serializers.Serializer[dict[str, Any]]):
+    email = serializers.ChoiceField(choices=NextEmail.choices)
+    leaves_at = serializers.TimeField(format="%H:%M", allow_null=True)
+    files_plan = serializers.BooleanField()
+    all_day_reaches = serializers.BooleanField()
+
+
+def change_receipts(plant: Plant, impacts: Sequence[ForecastUpdateImpact]) -> dict[str, Any]:
+    """What a saved change does to the forecast and who hears of it, once it is committed."""
+    if not impacts:
+        return {}
+    (impact,) = impacts
+    return {
+        "forecast_update": impact.receipt(),
+        "change_follow_up": change_follow_up(plant, impact.ahead, timezone.now()),
+    }
+
+
 def impact_checker[T: (PlantIncident, Sequence[PlantIncident])](
     impact_of: Callable[[Plant, T, datetime], ForecastUpdateImpact],
     *,
     confirm_large_update: bool,
-    holder: list[dict[str, object] | None],
+    holder: list[ForecastUpdateImpact],
 ) -> Callable[[Plant, T], None]:
     def check(plant: Plant, change: T) -> None:
         impact = impact_of(plant, change, timezone.now())
@@ -61,7 +82,7 @@ def impact_checker[T: (PlantIncident, Sequence[PlantIncident])](
                 ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED,
                 details=impact.confirmation_details(),
             )
-        holder.append(impact.receipt())
+        holder.append(impact)
 
     return check
 
@@ -115,6 +136,16 @@ class CancelInput(RevisionInput):
 
 class ResolveInput(CancelInput):
     ends_at = AwareDateTime()
+    # Left out when everything the record names is back.
+    stations_back = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=MOST_INVERTER_STATIONS),
+        min_length=1,
+        max_length=MOST_INVERTER_STATIONS,
+        required=False,
+    )
+
+    def validate_stations_back(self, value: list[int]) -> list[int]:
+        return sorted(set(value))
 
 
 class StillOpenInput(RevisionInput):
@@ -131,11 +162,24 @@ class _OptionalForecastUpdateField(serializers.Field[Any, Any, Any, Any]):
         return ForecastUpdateImpactOutput(value).data
 
 
+@extend_schema_field(ChangeFollowUpOutput(allow_null=True))
+class _OptionalChangeFollowUpField(serializers.Field[Any, Any, Any, Any]):
+    def get_attribute(self, instance: Any) -> Any:
+        return self.context.get("change_follow_up")
+
+    def to_representation(self, value: Any) -> dict[str, Any] | None:
+        return ChangeFollowUpOutput(value).data
+
+
+RECEIPT_FIELDS = ("forecast_update", "change_follow_up")
+
+
 class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
     declared_configuration_id = serializers.IntegerField()
     expected_return_on = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     forecast_update = _OptionalForecastUpdateField(required=False, allow_null=True)
+    change_follow_up = _OptionalChangeFollowUpField(required=False, allow_null=True)
 
     @extend_schema_field(serializers.DateField(allow_null=True))
     def get_expected_return_on(self, obj: PlantIncident) -> str | None:
@@ -179,9 +223,9 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "status",
             "created_at",
             "updated_at",
-            "forecast_update",
+            *RECEIPT_FIELDS,
         )
-        read_only_fields = tuple(f for f in fields if f != "forecast_update")
+        read_only_fields = tuple(f for f in fields if f not in RECEIPT_FIELDS)
 
 
 class IncidentListOutput(IncidentOutput):
@@ -190,6 +234,8 @@ class IncidentListOutput(IncidentOutput):
     open_loss_question = serializers.SerializerMethodField()
     open_loss_next_ask_on = serializers.SerializerMethodField()
     open_loss_answer_id = serializers.SerializerMethodField()
+    open_loss_recorded_by = serializers.SerializerMethodField()
+    open_loss_confirmed_on = serializers.SerializerMethodField()
 
     def _pending(self, obj: PlantIncident) -> OwnPendingOutage:
         pending: dict[int, OwnPendingOutage] = self.context["pending"]
@@ -226,16 +272,36 @@ class IncidentListOutput(IncidentOutput):
         state = self._open_loss(obj)
         return None if state is None else state.latest_answer_id
 
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_open_loss_recorded_by(self, obj: PlantIncident) -> str | None:
+        return None if self._open_loss(obj) is None else shown_actor(obj.created_by)
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_open_loss_confirmed_on(self, obj: PlantIncident) -> str | None:
+        state = self._open_loss(obj)
+        return (
+            None
+            if state is None or state.latest_answer_on is None
+            else state.latest_answer_on.isoformat()
+        )
+
     class Meta(IncidentOutput.Meta):
         fields = (
-            *(f for f in IncidentOutput.Meta.fields if f != "forecast_update"),
+            *(f for f in IncidentOutput.Meta.fields if f not in RECEIPT_FIELDS),
             "pending_request_id",
             "pending_return_request_id",
             "open_loss_question",
             "open_loss_next_ask_on",
             "open_loss_answer_id",
+            "open_loss_recorded_by",
+            "open_loss_confirmed_on",
         )
         read_only_fields = fields
+
+
+class StillOpenOutput(IncidentListOutput):
+    class Meta(IncidentListOutput.Meta):
+        fields = (*IncidentListOutput.Meta.fields, *RECEIPT_FIELDS)
 
 
 class IncidentConflict(serializers.Serializer[dict[str, Any]]):
@@ -253,14 +319,15 @@ def outage_rows(
     rows: list[PlantIncident],
     *,
     open_loss_states: dict[int, OpenLossQuestionState] | None = None,
+    receipts: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     pending = own_pending_outages(authority, plant.pk, [row.pk for row in rows])
     if open_loss_states is None:
         open_loss_states = open_loss_states_for_incidents(plant, rows, timezone.now())
     output = serializers.ListSerializer(
         rows,
-        child=IncidentListOutput(),
-        context={"pending": pending, "open_loss_states": open_loss_states},
+        child=IncidentListOutput() if receipts is None else StillOpenOutput(),
+        context={"pending": pending, "open_loss_states": open_loss_states, **(receipts or {})},
     )
     return output.data
 
@@ -311,7 +378,11 @@ class IncidentsView(ScopedView[PlantIncident]):
         authority = authorize(access_of(request._request), self.kwargs["tenant_id"])
         query = IncidentListQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
-        rows = PlantIncident.objects.filter(plant=plant).order_by("-starts_at", "-id")
+        rows = (
+            PlantIncident.objects.filter(plant=plant)
+            .select_related("created_by")
+            .order_by("-starts_at", "-id")
+        )
         if query.validated_data["scope"] == "open_loss":
             rows = rows.filter(
                 cancelled_at__isnull=True, ends_at__isnull=True, effect__in=OPEN_LOSS_EFFECTS
@@ -338,20 +409,21 @@ class IncidentsView(ScopedView[PlantIncident]):
             (period["starts_at"], period["ends_at"])
             for period in (first, *values.pop("further_periods"))
         ]
-        receipts: list[dict[str, object] | None] = []
-        row, *_further = operations.create_incidents(
+        impacts: list[ForecastUpdateImpact] = []
+        rows = operations.create_incidents(
             *scope,
             periods=periods,
             check_impact=impact_checker(
-                created_incidents_impact, confirm_large_update=confirm, holder=receipts
+                created_incidents_impact, confirm_large_update=confirm, holder=impacts
             ),
             **values,
         )
+        plant = self.plant()
+        if not impacts:
+            # A repeated request: its first answer may never have reached the person.
+            impacts.append(created_incidents_impact(plant, rows, timezone.now()))
         return Response(
-            IncidentOutput(
-                row, context={"forecast_update": receipts[0] if receipts else None}
-            ).data,
-            status=201,
+            IncidentOutput(rows[0], context=change_receipts(plant, impacts)).data, status=201
         )
 
 
@@ -365,19 +437,17 @@ class IncidentView(ScopedView[PlantIncident]):
         data.is_valid(raise_exception=True)
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
-        receipts: list[dict[str, object] | None] = []
+        impacts: list[ForecastUpdateImpact] = []
         with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
             row = operations.save_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
                 check_impact=impact_checker(
-                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
+                    incident_impact_for_write, confirm_large_update=confirm, holder=impacts
                 ),
                 **values,
             )
-        return Response(
-            IncidentOutput(row, context={"forecast_update": receipts[0] if receipts else None}).data
-        )
+        return Response(IncidentOutput(row, context=change_receipts(self.plant(), impacts)).data)
 
 
 class ResolveView(ScopedView[PlantIncident]):
@@ -390,19 +460,29 @@ class ResolveView(ScopedView[PlantIncident]):
         data.is_valid(raise_exception=True)
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
-        receipts: list[dict[str, object] | None] = []
+        impacts: list[ForecastUpdateImpact] = []
+        stations_back = values.pop("stations_back", None)
         with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
-            row = operations.finish_incident(
-                *scope,
-                incident_id=kwargs["incident_id"],
-                check_impact=impact_checker(
-                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
-                ),
-                **values,
-            )
-        return Response(
-            IncidentOutput(row, context={"forecast_update": receipts[0] if receipts else None}).data
-        )
+            if stations_back is not None:
+                row = operations.return_stations(
+                    *scope,
+                    incident_id=kwargs["incident_id"],
+                    stations_back=stations_back,
+                    check_impact=impact_checker(
+                        incidents_impact_for_write, confirm_large_update=confirm, holder=impacts
+                    ),
+                    **values,
+                )
+            else:
+                row = operations.finish_incident(
+                    *scope,
+                    incident_id=kwargs["incident_id"],
+                    check_impact=impact_checker(
+                        incident_impact_for_write, confirm_large_update=confirm, holder=impacts
+                    ),
+                    **values,
+                )
+        return Response(IncidentOutput(row, context=change_receipts(self.plant(), impacts)).data)
 
 
 class CancelView(ScopedView[PlantIncident]):
@@ -415,34 +495,33 @@ class CancelView(ScopedView[PlantIncident]):
         data.is_valid(raise_exception=True)
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
-        receipts: list[dict[str, object] | None] = []
+        impacts: list[ForecastUpdateImpact] = []
         with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
             row = operations.finish_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
                 cancel=True,
                 check_impact=impact_checker(
-                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
+                    incident_impact_for_write, confirm_large_update=confirm, holder=impacts
                 ),
                 **values,
             )
-        return Response(
-            IncidentOutput(row, context={"forecast_update": receipts[0] if receipts else None}).data
-        )
+        return Response(IncidentOutput(row, context=change_receipts(self.plant(), impacts)).data)
 
 
 class StillOpenView(ScopedView[PlantIncident]):
-    serializer_class = IncidentListOutput
+    serializer_class = StillOpenOutput
 
     @extend_schema(
         request=StillOpenInput,
-        responses={200: IncidentListOutput, 409: IncidentConflict},
+        responses={200: StillOpenOutput, 409: IncidentConflict},
     )
     def post(self, request: Request, **kwargs: Any) -> Response:
         plant = self.plant()
         access = access_of(request._request)
         data = StillOpenInput(data=request.data)
         data.is_valid(raise_exception=True)
+        impacts: list[ForecastUpdateImpact] = []
         with current_on_conflict(access, kwargs["tenant_id"]):
             recorded = operations.record_open_loss_answer(
                 access,
@@ -450,6 +529,9 @@ class StillOpenView(ScopedView[PlantIncident]):
                 kwargs["region_id"],
                 plant.pk,
                 incident_id=kwargs["incident_id"],
+                check_impact=lambda plant, row: impacts.append(
+                    incident_impact_for_write(plant, row, timezone.now())
+                ),
                 **data.validated_data,
             )
         authority = authorize(access, kwargs["tenant_id"])
@@ -459,5 +541,6 @@ class StillOpenView(ScopedView[PlantIncident]):
                 plant,
                 [recorded.incident],
                 open_loss_states={recorded.incident.pk: recorded.state},
+                receipts=change_receipts(plant, impacts),
             )[0]
         )

@@ -34,7 +34,6 @@ from tests.support.notifications import (
     SLOT,
     attached_sheet,
     prepare_without_wait,
-    reminder_schedule_payload,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -178,7 +177,7 @@ def test_email_shows_both_days_from_the_latest_update(
         "yesterdays-issue-after-the-morning",
     ],
 )
-def test_email_and_history_mark_an_issue_current_only_in_its_own_morning(
+def test_email_marks_an_issue_current_only_in_its_own_morning(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     reference: datetime,
     composed: datetime,
@@ -208,9 +207,6 @@ def test_email_and_history_mark_an_issue_current_only_in_its_own_morning(
         )
         is stale
     )
-    history = reminder_schedule_payload(delivery.schedule, composed)["deliveries"]
-    assert isinstance(history, list)
-    assert history[0]["stale"] is stale
 
 
 @pytest.mark.parametrize("earlier", [timedelta(hours=1), timedelta(days=1)])
@@ -729,13 +725,17 @@ def test_rendered_mail_matrix_en_and_tr(
                     assert text.count(link) == text.count(label) == int(bool(prompts))
                     if len(prompts) == 2:
                         assert text.index(station) < text.index(panels) < text.index(label)
-        with pytest.raises(ValueError, match="Invalid open-loss prompt"):
-            render_message(
-                delivery,
-                {**context, "open_losses": [{**station_prompt, "stations_out_count": None}]},
-                prepared_at=SLOT,
-                stale=False,
-            )
+        for invalid in (
+            {**station_prompt, "stations_out_count": None},
+            {**panel_prompt, "question": "ran_over"},
+        ):
+            with pytest.raises(ValueError, match=r"Invalid .*open-loss prompt"):
+                render_message(
+                    delivery,
+                    {**context, "open_losses": [invalid]},
+                    prepared_at=SLOT,
+                    stale=False,
+                )
 
 
 def _pin_issue_with_losses(row: Any, zone: str, *records: Any, keep_inputs: bool = False) -> Any:
@@ -1573,13 +1573,6 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
         effect="reduced_capacity",
         stations_out=[],
         available_dc_mw=110.0,
-    )
-    record_open_loss_answer(
-        *scope,
-        incident_id=deferred_loss.pk,
-        expected_revision=1,
-        question=OpenLossQuestionKind.STILL_SO,
-        previous_answer_id=None,
     )
     _pin_issue_with_losses(
         issue(facts, TODAY, MORNING - timedelta(days=1), 55),

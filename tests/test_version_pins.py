@@ -222,6 +222,7 @@ PINNED_IMAGE_READ = re.compile(
 IMAGE_CONSUMERS = {
     (".github/workflows/ci.yml", "", "Dockerfile python --stage base"): 2,
     (".github/workflows/ci.yml", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
+    (".github/workflows/draft.yml", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
     ("deploy/scan-images.sh", '"$root/', '"$root/Dockerfile" python --stage base'): 1,
     ("README.md", "", "deploy/rabbitmq/Dockerfile rabbitmq"): 1,
 }

@@ -1,0 +1,2 @@
+{% load i18n %}{% if hints.promises %}<p class="callout">{% blocktranslate with words=hints.promises|join:", " %}Check these words: {{ words }}. Promise only what we keep.{% endblocktranslate %}</p>{% endif %}
+  {% if hints.long %}<p class="callout">{% blocktranslate with words=hints.words long_text=hints.most_words %}{{ words }} words. An email of up to {{ long_text }} words is read more often.{% endblocktranslate %}</p>{% endif %}

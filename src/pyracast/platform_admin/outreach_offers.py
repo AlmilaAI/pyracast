@@ -16,22 +16,25 @@ from django.utils.translation import gettext as _
 from django.views.decorators.csp import csp_override
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from pyracast.outreach import offer_operations, operations
+from pyracast.outreach import offer_letters, offer_operations, operations
 from pyracast.outreach.models import (
     TRANSMITTED,
     Offer,
+    OfferState,
     OutreachFile,
     OutreachKind,
     OutreachStatus,
 )
 from pyracast.outreach.offer_document import VAT_RATE, lira
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of, plants_of
-from pyracast.outreach.people import Firm, firm_of
+from pyracast.outreach.offers import istanbul_day
+from pyracast.outreach.people import Firm, Person, firm_of, person_of
 from pyracast.platform_admin import outreach as emails
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.platform_admin.offer_rows import OfferRow
 from pyracast.platform_admin.outreach_offer_forms import (
     OfferAnswerForm,
+    OfferConfirmationForm,
     OfferForm,
     OfferNoteForm,
 )
@@ -79,8 +82,7 @@ def _page(
     request: HttpRequest,
     site: PlatformAdminSite,
     form: OfferForm,
-    firm: Firm,
-    name: str,
+    person: Person,
     back: str,
     kinds: list[emails.KindChoice],
 ) -> HttpResponse:
@@ -91,8 +93,7 @@ def _page(
         _("What do we send?"),
         {
             "form": form,
-            "firm": firm,
-            "names": [name],
+            "written_to": emails._written_to([person]),
             "back": back,
             "kinds": kinds,
             "vat_rate": f"{VAT_RATE:f}",
@@ -103,13 +104,13 @@ def _page(
 
 @require_http_methods(["GET", "POST"])
 def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    firm = emails._chosen_firm(request)
-    addressees = emails._addressees(request, firm)
-    whom = f"{reverse('admin:workspace_email_people')}?{emails.firm_query(firm)}"
-    if len(addressees) != 1:
+    everyone = emails._everyone_chosen(request)
+    whom = emails._first_step(request)
+    if len(everyone) != 1:
         messages.error(request, _("An offer goes to one person. Choose one."))
         return redirect(whom)
-    (person,) = addressees
+    (person,) = everyone
+    firm = person.firm
     form = OfferForm(firm, form_data(request), initial=_initial(firm, timezone.localdate()))
 
     def write() -> HttpResponse:
@@ -117,10 +118,8 @@ def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         offer_operations.write_offer(emails._platform(request), submission, person, form.terms())
         return redirect("admin:workspace_email_look", submission=submission)
 
-    kinds = emails.kind_choices(request, firm, OutreachKind.OFFER, len(addressees))
-    return submitted(request, form, write) or _page(
-        request, site, form, firm, person.label, whom, kinds
-    )
+    kinds = emails.kind_choices(request, everyone, OutreachKind.OFFER)
+    return submitted(request, form, write) or _page(request, site, form, person, whom, kinds)
 
 
 @require_http_methods(["GET", "POST"])
@@ -146,8 +145,9 @@ def edit_offer(
         return redirect("admin:workspace_email_look", submission=submission)
 
     look = reverse("admin:workspace_email_look", args=(submission,))
-    name = mail.recipient_name or mail.address
-    return submitted(request, form, rewrite) or _page(request, site, form, firm, name, look, [])
+    return submitted(request, form, rewrite) or _page(
+        request, site, form, person_of(mail), look, []
+    )
 
 
 @csp_override(FILE_POLICY)
@@ -174,6 +174,15 @@ def mail_file(request: HttpRequest, mail_id: int) -> HttpResponse:
     return _file(request, file.name, bytes(file.content))
 
 
+def _letter(offer: Offer) -> str:
+    if offer.state == OfferState.ACCEPTED:
+        return offer_letters.confirmation(offer)
+    talking = offer.state == OfferState.TALKING and offer.extended_until is not None
+    if talking and offer.binds(istanbul_day(timezone.now())):
+        return offer_letters.extension(offer)
+    return ""
+
+
 @require_http_methods(["GET", "POST"])
 def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     offer = get_object_or_404(Offer.objects.select_related("mail", "reminder"), mail_id=mail_id)
@@ -184,10 +193,12 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
     initial = {field: getattr(offer, field) for field in fields} | {
         "revision": mail.revision,
         "answer": answer_of(offer),
+        "open_until": offer.last_day,
         "note": mail.note,
     }
     note_only = request.POST.get("action") == "note"
-    form = OfferAnswerForm(None if note_only else form_data(request), initial=initial)
+    data = None if note_only else form_data(request)
+    form = OfferAnswerForm(data, promised=offer.extended_until, initial=initial)
     note = OfferNoteForm(request.POST) if note_only else form
 
     def record_note() -> HttpResponse:
@@ -203,6 +214,7 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
             form.recorded(),
             form.accepted(),
             form.cleaned_data["note"],
+            form.cleaned_data["open_until"],
         )
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)
@@ -223,6 +235,7 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
             "note": note,
             "answered": answer_of(offer) != OfferAnswer.NONE,
             "file": mail.files.values_list("name", flat=True).first(),
+            "letter": _letter(offer),
         },
         status=400 if request.method == "POST" else 200,
         template="email_offer_answer",
@@ -240,6 +253,26 @@ def reminder(request: HttpRequest, mail_id: int) -> HttpResponse:
     return redirect("admin:workspace_email_look", submission=submission)
 
 
+@require_POST
+def confirmation(request: HttpRequest, mail_id: int) -> HttpResponse:
+    get_object_or_404(Offer, mail_id=mail_id)
+    form = OfferConfirmationForm(request.POST)
+    page = redirect("admin:workspace_email_offer_answer", mail_id=mail_id)
+
+    def confirm() -> HttpResponse:
+        revision = form.cleaned_data["revision"]
+        offer_operations.record_confirmation(emails._platform(request), mail_id, revision)
+        messages.success(request, _("Saved."))
+        return page
+
+    if response := submitted(request, form, confirm):
+        return response
+    messages.error(
+        request, " ".join(str(error) for errors in form.errors.values() for error in errors)
+    )
+    return page
+
+
 def pages(site: PlatformAdminSite) -> emails.Pages:
     draft = "emails/drafts/<uuid:submission>/"
     mail = "emails/<int:mail_id>/"
@@ -249,5 +282,6 @@ def pages(site: PlatformAdminSite) -> emails.Pages:
         (f"{draft}file/", draft_file, "workspace_email_draft_file"),
         (f"{mail}file/", mail_file, "workspace_email_file"),
         (f"{mail}offer/", partial(offer_page, site=site), "workspace_email_offer_answer"),
+        (f"{mail}confirmation/", confirmation, "workspace_email_offer_confirmation"),
         (f"{mail}reminder/", reminder, "workspace_email_reminder"),
     )

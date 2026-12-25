@@ -120,6 +120,16 @@ def test_a_stored_figure_that_is_not_finite_is_refused(value: float) -> None:
         stored_figure(value)
 
 
+def test_damage_found_inside_another_record_keeps_its_own_name() -> None:
+    with (
+        pytest.raises(DamagedStoredDataError) as damage,
+        decoding("method_issue", 3),
+        decoding("incident_revision", 7),
+    ):
+        raise KeyError("starts_at")
+    assert (damage.value.kind, damage.value.identity) == ("incident_revision", 7)
+
+
 def test_a_damage_traceback_does_not_quote_the_stored_value() -> None:
     with pytest.raises(DamagedStoredDataError) as damage, decoding("incident_revision", 7):
         datetime.fromisoformat("09.11.2026 09:15")

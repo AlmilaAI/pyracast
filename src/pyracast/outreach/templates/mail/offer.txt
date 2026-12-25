@@ -2,7 +2,7 @@
 
 {% if message %}{{ message }}
 
-{% endif %}{{ offer.plant_name }} için {{ offer.years }} üretim tahmini hizmeti teklifimizi (No {{ offer.number }}) ekte sunuyoruz.
+{% endif %}{{ offer.plant_name }} için {{ offer.years }} üretim tahmini hizmeti teklifimizi (No {{ offer.number }}) ekte sunuyoruz{% if offer.replaces %}; {{ offer.replaces }} sayılı teklifin yerini alır{% endif %}.
 
 {{ offer.price_label }} {{ offer.net }} + KDV
 Bugünkü {{ offer.vat }} KDV ile {{ offer.total }}
@@ -10,7 +10,7 @@ Bugünkü {{ offer.vat }} KDV ile {{ offer.total }}
 
 Ertesi günün saatlik üretim tahminini, belirlediğiniz saatte her gün e-postayla göndeririz. Tahmin {% if offer.reads_plan %}KGÜP bildirim saatine{% else %}saat 15.30’a{% endif %} kadar belirgin biçimde değişirse yenisini göndeririz.
 
-Uygunsa, şirketinizi temsile yetkili kişinin bu e-postayı “Teklifi ve hizmet koşullarını kabul ediyoruz” diye yanıtlaması, adını ve görevini eklemesi yeterlidir.
+Uygunsa, şirketinizi temsile yetkili kişinin {{ offer.seller.mailbox }} adresine “{{ offer.acceptance }}” yazması, adını ve görevini eklemesi yeterlidir. Bu e-postayı yanıtlayabilir. Onayı başkası veriyorsa bu e-postayı ona iletin.
 
-Teklif {{ offer.valid }} günü sonuna kadar geçerlidir; kabul tarihi bedeli ve dönemi değiştirmez. Sorumluluk sınırı ve iade kuralları dâhil hizmet koşulları, ekteki teklifin 2. sayfasındadır.
+Teklif {{ offer.last_day }} günü sonuna kadar geçerlidir; kabul tarihi bedeli ve dönemi değiştirmez. Kabul gelmezse ücret doğmaz{% if offer.mails_the_firm %} ve aldığınız tahmin e-postaları sona erer{% endif %}. Sorumluluk sınırı ve iade kuralları dâhil hizmet koşulları, ekteki teklifin 2. sayfasındadır.
 {% endblock %}

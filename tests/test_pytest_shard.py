@@ -6,12 +6,14 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from collections.abc import Mapping
 from fractions import Fraction
 from html import unescape
-from math import ceil
+from importlib import import_module
+from itertools import chain
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import Mock
 
 import pytest
@@ -22,12 +24,18 @@ from scripts.check_stages import run_command
 from scripts.ci_summary import plain_text
 from scripts.pytest_shard import (
     DURATIONS,
+    PartSelection,
+    Unit,
     finish_shard,
+    measured_seconds,
+    module_of,
     parse_shard,
     pytest_configure,
     read_manifest,
     run_identity,
-    selected_nodes,
+    selected_seconds,
+    shared_out,
+    suite_modules,
     validate_shards,
 )
 from tests.support.workflows import ci_jobs
@@ -79,41 +87,110 @@ def test_coverage_xml_resolves_each_package_initializer_to_one_source(tmp_path: 
     assert set.union(*resolved) == {(tmp_path / name).resolve() for name in files}
 
 
-@pytest.mark.parametrize("value", ["0/2", "3/2", "1/1", "one/two", "1/2/3"])
+def controller_config(root: Path, manager: pytest.PytestPluginManager) -> Mock:
+    return Mock(
+        spec=pytest.Config,
+        pluginmanager=manager,
+        rootpath=root,
+        args=[],
+        getini=Mock(side_effect={"testpaths": [], "python_files": ["test_*.py"]}.__getitem__),
+        hook=Mock(),
+    )
+
+
+def placed_tests(nodes: list[str], count: int, durations: Path) -> list[list[str]]:
+    measured = measured_seconds(durations)
+    shares = shared_out(sorted(set(map(module_of, nodes))), measured, count)
+    return [sorted(selected_seconds(nodes, units, measured)) for units in shares]
+
+
+def write_table(root: Path, table: Mapping[str, float]) -> Path:
+    durations = root / DURATIONS
+    durations.parent.mkdir(parents=True, exist_ok=True)
+    durations.write_text(json.dumps(table), encoding="utf-8")
+    return durations
+
+
+@pytest.mark.parametrize("value", ["0/2", "3/2", "0/0", "one/two", "1/2/3"])
 def test_invalid_shard_configuration_is_rejected(value: str) -> None:
     with pytest.raises(ValueError, match=r"shard|literal|unpack"):
         parse_shard(value)
 
 
-def test_partition_is_complete_deterministic_and_keeps_modules_together(tmp_path: Path) -> None:
+def test_partition_is_complete_deterministic_and_keeps_measured_modules_together(
+    tmp_path: Path,
+) -> None:
     nodes = [f"tests/{file}.py::test_{index}" for file in "abcd" for index in range(3)]
-    durations = tmp_path / DURATIONS
-    first = selected_nodes(nodes, 1, 2, durations=durations)
-    second = selected_nodes(list(reversed(nodes)), 2, 2, durations=durations)
-    assert not set(first) & set(second)
+    durations = write_table(tmp_path, {f"tests/{file}.py": 1.0 for file in "abcd"})
+
+    first, second = placed_tests(nodes, 2, durations)
+
+    assert [first, second] == placed_tests(nodes[::-1], 2, durations)
     assert sorted(first + second) == sorted(nodes)
-    assert first == selected_nodes(list(reversed(nodes)), 1, 2, durations=durations)
     assert len(first) == len(second)
-    for file in "abcd":
-        assert (
-            sum(
-                any(node.startswith(f"tests/{file}.py::") for node in shard)
-                for shard in (first, second)
-            )
-            == 1
-        )
+    assert not set(map(module_of, first)) & set(map(module_of, second))
 
 
-def test_tracked_durations_contain_only_module_weights() -> None:
+def test_every_part_takes_a_share_of_a_module_nobody_measured(tmp_path: Path) -> None:
+    modules = [f"tests/test_new_{letter}.py" for letter in "abc"]
+    nodes = [f"{module}::test_{index}" for module in modules for index in range(6)]
+    durations = write_table(tmp_path, {"tests/test_known.py": 3.0})
+
+    parts = placed_tests([*nodes, "tests/test_known.py::test_only"], 3, durations)
+
+    for module in modules:
+        assert [sum(module_of(node) == module for node in part) for part in parts] == [2, 2, 2]
+
+
+def test_short_new_modules_do_not_all_fall_to_the_first_part(tmp_path: Path) -> None:
+    nodes = [f"tests/test_{letter}.py::test_only" for letter in "abcd"]
+
+    parts = placed_tests(nodes, 4, tmp_path / DURATIONS)
+
+    assert [len(part) for part in parts] == [1, 1, 1, 1]
+
+
+def test_a_slow_test_is_placed_by_its_own_time_and_leaves_its_module_whole(tmp_path: Path) -> None:
+    slow = [f"tests/test_a.py::test_case[{index}]" for index in range(3)]
+    quick = [f"tests/test_a.py::test_quick_{index}" for index in range(4)]
+    table = {"tests/test_a.py": 10.0, "tests/test_b.py": 40.0, "tests/test_c.py": 5.0}
+    durations = write_table(tmp_path, table | dict.fromkeys(slow, 45.0))
+    nodes = [*slow, *quick, "tests/test_b.py::test_only", "tests/test_c.py::test_only"]
+
+    parts = placed_tests(nodes, 4, durations)
+
+    assert sorted(node for part in parts for node in part) == sorted(nodes)
+    assert [len(set(part) & set(slow)) for part in parts] == [1, 1, 1, 0]
+    assert sum(not set(part).isdisjoint(quick) for part in parts) == 1
+
+
+def test_a_slow_test_that_no_longer_exists_costs_no_other_test_its_place(tmp_path: Path) -> None:
+    durations = write_table(
+        tmp_path,
+        {
+            "tests/test_a.py": 10.0,
+            "tests/test_a.py::test_renamed": 50.0,
+            "tests/test_gone.py::test_slow": 90.0,
+        },
+    )
+    nodes = [f"tests/test_a.py::test_{index}" for index in range(5)]
+
+    parts = placed_tests(nodes, 2, durations)
+
+    assert sorted(node for part in parts for node in part) == nodes
+
+
+def test_tracked_durations_weigh_modules_and_their_slow_tests() -> None:
     root = Path(__file__).resolve().parents[1]
     durations = read_manifest(root / DURATIONS)
 
     assert durations
-    assert all(name.startswith("tests/") and name.endswith(".py") for name in durations)
+    assert all(name.startswith("tests/") for name in durations)
+    assert {name for name in map(module_of, durations) if name.endswith(".py")} <= durations.keys()
     assert all(type(seconds) in {int, float} for seconds in durations.values())
 
 
-def test_shard_inventory_excludes_browser_modules(tmp_path: Path) -> None:
+def test_shard_inventory_takes_every_test_file_but_the_browser_scenarios(tmp_path: Path) -> None:
     project = Path(__file__).resolve().parents[1]
     (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = browser\n", encoding="utf-8")
     (tmp_path / "conftest.py").write_text(
@@ -123,8 +200,11 @@ def test_shard_inventory_excludes_browser_modules(tmp_path: Path) -> None:
         '            item.add_marker("browser")\n',
         encoding="utf-8",
     )
-    for name in ("alpha", "beta", "browser"):
-        (tmp_path / f"test_{name}.py").write_text("def test_example(): pass\n", encoding="utf-8")
+    for name in ("beta_test", "test_alpha", "test_browser"):
+        (tmp_path / f"{name}.py").write_text("def test_example(): pass\n", encoding="utf-8")
+    scenario = tmp_path / "tests/e2e/test_scenario.py"
+    scenario.parent.mkdir(parents=True)
+    scenario.write_text("raise RuntimeError\n", encoding="utf-8")
 
     result = subprocess.run(
         [
@@ -154,37 +234,27 @@ def test_shard_inventory_excludes_browser_modules(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     finish_shard(tmp_path)
-    assert read_manifest(tmp_path / "manifest.json")["collected"] == [
-        "test_alpha.py::test_example",
-        "test_beta.py::test_example",
+    manifest = read_manifest(tmp_path / "manifest.json")
+    assert manifest["modules"] == ["beta_test.py", "test_alpha.py", "test_browser.py"]
+    assert manifest["collected"] == ["beta_test.py::test_example", "test_alpha.py::test_example"]
+
+
+def test_partition_balances_measured_modules(tmp_path: Path) -> None:
+    table = {
+        f"tests/{file}.py": int(seconds)
+        for file, seconds in zip("abcdef", (40, 38, 35, 30, 20, 17), strict=True)
+    }
+    nodes = [f"{module}::test_{index}" for module in table for index in range(2)]
+
+    parts = placed_tests(nodes, 2, write_table(tmp_path, {**table, "tests/deleted.py": 900}))
+
+    assert [{module_of(node) for node in part} for part in parts] == [
+        {"tests/a.py", "tests/d.py", "tests/e.py"},
+        {"tests/b.py", "tests/c.py", "tests/f.py"},
     ]
 
 
-def test_partition_balances_file_durations_and_estimates_unmeasured_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    DURATIONS.parent.mkdir(parents=True)
-    durations = {"tests/a.py": 60, "tests/b.py": 55, "tests/c.py": 35, "tests/d.py": 20}
-    DURATIONS.write_text(json.dumps(durations), encoding="utf-8")
-    nodes = [f"tests/{file}.py::test_{index}" for file in "abcd" for index in range(2)]
-    nodes += [f"tests/e.py::test_{index}" for index in range(4)]
-
-    parts = [selected_nodes(nodes, index, 2) for index in (1, 2)]
-
-    assert sorted(parts[0] + parts[1]) == nodes
-    assert parts == [selected_nodes(nodes[::-1], index, 2) for index in (1, 2)]
-    files = [{node.split("::", 1)[0] for node in part} for part in parts]
-    assert files == [{"tests/c.py", "tests/e.py"}, {"tests/a.py", "tests/b.py", "tests/d.py"}]
-    estimate = 4 * sum(durations.values()) / 8
-    loads = [sum(durations.get(file, estimate) for file in part) for part in files]
-    assert loads == [120, 135]
-    assert abs(loads[0] - loads[1]) <= max(*durations.values(), estimate)
-
-
 def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_half_a_part(tmp_path: Path) -> None:
-    durations = tmp_path / DURATIONS
-    durations.parent.mkdir(parents=True)
     table = {
         "tests/heavy.py": 250.0,
         "tests/exact.py": 100.0,
@@ -192,141 +262,148 @@ def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_half_a_part(tmp_p
         "tests/small.py": 70.0,
         **{f"tests/filler_{index}.py": 100.0 for index in range(5)},
     }
-    durations.write_text(json.dumps(table), encoding="utf-8")
-    heavy_nodes = [
-        *[f"tests/heavy.py::test_case[{index}]" for index in range(6)],
-        *[f"tests/heavy.py::test_extra_{index}" for index in range(3)],
-    ]
-    nodes = [
-        *heavy_nodes,
-        *[
-            f"{module}::test_{index}"
-            for module in table
-            if module != "tests/heavy.py"
-            for index in range(2)
-        ],
-    ]
-    count = 5
-    mean = sum(table.values()) / count
-
-    parts = [
-        selected_nodes(nodes, index, count, durations=durations) for index in range(1, count + 1)
-    ]
-
-    assert parts == [
-        selected_nodes(list(reversed(nodes)), index, count, durations=durations)
-        for index in range(1, count + 1)
-    ]
-    assigned = [node for part in parts for node in part]
-    assert len(assigned) == len(nodes)
-    assert sorted(assigned) == sorted(nodes)
-
-    heavy_pieces = [
-        [node for node in part if node.startswith("tests/heavy.py::")] for part in parts
-    ]
-    populated_heavy = [piece for piece in heavy_pieces if piece]
-    assert len(populated_heavy) == 3
-    assert sorted(len(piece) for piece in populated_heavy) == [3, 3, 3]
-    parametrized_parts = [
-        index
-        for index, piece in enumerate(heavy_pieces)
-        if any("::test_case[" in node for node in piece)
-    ]
-    assert len(parametrized_parts) == 3
-
-    for whole in table.keys() - {"tests/heavy.py"}:
-        assert sum(any(node.startswith(f"{whole}::") for node in part) for part in parts) == 1, (
-            whole
-        )
-
-    piece_counts = {
-        module: sum(any(node.startswith(f"{module}::") for node in part) for part in parts)
+    durations = write_table(tmp_path, table)
+    cases = [f"tests/heavy.py::test_case[{index}]" for index in range(6)]
+    extra = [f"tests/heavy.py::test_extra_{index}" for index in range(3)]
+    whole = [
+        f"{module}::test_{index}"
         for module in table
-    }
-    loads = [
-        sum(
-            table[module] / piece_counts[module]
-            for module in table
-            if any(node.startswith(f"{module}::") for node in part)
-        )
-        for part in parts
+        if module != "tests/heavy.py"
+        for index in range(2)
     ]
-    max_undivided = max(table[module] for module in table.keys() - {"tests/heavy.py"})
-    assert max(loads) <= mean + max_undivided
 
-    extended = [
-        *nodes,
-        "tests/small.py::test_added",
-        "tests/unmeasured.py::test_new_0",
-        "tests/unmeasured.py::test_new_1",
-    ]
-    extended_parts = [
-        selected_nodes(extended, index, count, durations=durations) for index in range(1, count + 1)
-    ]
-    extended_heavy = [
-        piece
-        for piece in (
-            [node for node in part if node.startswith("tests/heavy.py::")]
-            for part in extended_parts
-        )
-        if piece
-    ]
-    assert sorted(extended_heavy) == sorted(populated_heavy)
+    parts = placed_tests([*cases, *extra, *whole], 5, durations)
+
+    assert sorted(node for part in parts for node in part) == sorted([*cases, *extra, *whole])
+    heavy = [len(set(part) & {*cases, *extra}) for part in parts]
+    assert sorted(heavy) == [0, 0, 3, 3, 3]
+    assert sum(not set(part).isdisjoint(cases) for part in parts) == 3
+    for module in table.keys() - {"tests/heavy.py"}:
+        assert sum(module in set(map(module_of, part)) for part in parts) == 1, module
 
 
-def test_splitting_handles_test_count_caps_unmeasured_modules_and_any_part_count(
-    tmp_path: Path,
-) -> None:
-    durations = tmp_path / DURATIONS
-    durations.parent.mkdir(parents=True)
-    table = {
-        "tests/single.py": 250.0,
-        "tests/pair.py": 250.0,
-        "tests/heavy.py": 250.0,
-        "tests/light.py": 50.0,
-    }
-    durations.write_text(json.dumps(table), encoding="utf-8")
+def test_any_part_count_and_a_table_of_zeros_place_every_test_once(tmp_path: Path) -> None:
+    table = {"tests/single.py": 250.0, "tests/pair.py": 250.0, "tests/light.py": 50.0}
     nodes = [
         "tests/single.py::test_only",
-        "tests/pair.py::test_0",
-        "tests/pair.py::test_1",
-        *[f"tests/heavy.py::test_{index}" for index in range(7)],
+        *[f"tests/pair.py::test_{index}" for index in range(2)],
         *[f"tests/light.py::test_{index}" for index in range(2)],
         *[f"tests/unmeasured.py::test_{index}" for index in range(12)],
     ]
+    for measured in (table, dict.fromkeys(table, 0.0)):
+        durations = write_table(tmp_path, measured)
+        for count in range(2, 14):
+            parts = placed_tests(nodes, count, durations)
+            assert sorted(node for part in parts for node in part) == sorted(nodes)
 
-    parts = [selected_nodes(nodes, index, 13, durations=durations) for index in range(1, 14)]
-    assert sum(any(node.startswith("tests/single.py::") for node in part) for part in parts) == 1
-    assert sum(any(node.startswith("tests/pair.py::") for node in part) for part in parts) == 2
-    assert sum(any(node.startswith("tests/heavy.py::") for node in part) for part in parts) == 5
-    assert (
-        sum(any(node.startswith("tests/unmeasured.py::") for node in part) for part in parts) == 1
+
+def run_part(root: Path) -> dict[str, dict[str, object]]:
+    output = root / "part"
+    output.mkdir()
+    result = run_command(
+        [sys.executable, "-m", "pytest", "-p", "scripts.pytest_shard", "-q"],
+        root,
+        isolated_pytest_environment(
+            Path(__file__).resolve().parents[1],
+            PYRACAST_TEST_SHARD="1/2",
+            PYRACAST_TEST_SHARD_OUTPUT=str(output),
+        ),
+        capture=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    finish_shard(output)
+    results: dict[str, dict[str, object]] = json.loads((output / "results.json").read_text())
+    return results
+
+
+def test_a_part_imports_only_the_modules_it_runs(tmp_path: Path) -> None:
+    write_table(tmp_path, {f"test_{letter}.py": 1.0 for letter in "abcd"})
+    for letter, body in zip(
+        "abcd", ["def test_only(): pass", "raise RuntimeError"] * 2, strict=True
+    ):
+        (tmp_path / f"test_{letter}.py").write_text(f"{body}\n", encoding="utf-8")
+
+    assert run_part(tmp_path).keys() == {"test_a.py::test_only", "test_c.py::test_only"}
+
+
+def test_a_tests_time_names_its_wait_for_the_shared_database(tmp_path: Path) -> None:
+    (tmp_path / "conftest.py").write_text(
+        "import time\nimport pytest\n"
+        "@pytest.fixture(scope='session')\n"
+        "def django_db_setup():\n    time.sleep(1)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_first.py").write_text(
+        "import time\ndef test_only(django_db_setup):\n    time.sleep(0.1)\n", encoding="utf-8"
     )
 
-    eight_parts = [selected_nodes(nodes, index, 8, durations=durations) for index in range(1, 9)]
-    assert (
-        sum(any(node.startswith("tests/heavy.py::") for node in part) for part in eight_parts) == 3
+    result = run_part(tmp_path)["test_first.py::test_only"]
+
+    seconds, preparation = result["seconds"], result["shared_preparation_seconds"]
+    assert isinstance(seconds, float)
+    assert isinstance(preparation, float)
+    assert preparation >= 1
+    assert 0.1 <= seconds - preparation < 1
+
+
+def handed_out(names: list[str], count: int) -> list[list[str]]:
+    scheduler = import_module("xdist.scheduler").WorkStealingScheduling(
+        Mock(getvalue=Mock(return_value=["popen"] * count))
     )
+    workers = [Mock(shutting_down=False) for _ in range(count)]
+    for worker in workers:
+        scheduler.add_node(worker)
+        scheduler.add_node_collection(worker, names)
+    scheduler.schedule()
+    return [[names[index] for index in scheduler.node2pending[worker]] for worker in workers]
 
-    for count in range(2, 12):
-        by_part = [
-            selected_nodes(nodes, index, count, durations=durations)
-            for index in range(1, count + 1)
-        ]
-        assert by_part == [
-            selected_nodes(list(reversed(nodes)), index, count, durations=durations)
-            for index in range(1, count + 1)
-        ]
-        assigned = [node for part in by_part for node in part]
-        assert len(assigned) == len(nodes)
-        assert sorted(assigned) == sorted(nodes)
 
-    zero_durations = tmp_path / "zero.json"
-    zero_durations.write_text(json.dumps(dict.fromkeys(table, 0.0)), encoding="utf-8")
-    zero_parts = [
-        selected_nodes(nodes, index, 4, durations=zero_durations) for index in range(1, 5)
+@pytest.mark.parametrize(
+    ("workers", "expected"),
+    [
+        pytest.param(2, [["b1", "a2", "b2"], ["a1", "a0", "b0"]], id="even"),
+        pytest.param(4, [["a2"], ["a0"], ["b1", "b2"], ["a1", "b0"]], id="uneven"),
+    ],
+)
+def test_every_worker_starts_with_slow_tests_and_ends_with_quick_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int, expected: list[list[str]]
+) -> None:
+    slow = {"test_a.py::test_1": 90.0, "test_b.py::test_1": 80.0}
+    write_table(tmp_path, {"test_a.py": 4.0, "test_b.py": 2.0} | slow)
+    for letter in "ab":
+        (tmp_path / f"test_{letter}.py").touch()
+    monkeypatch.setenv("PYRACAST_TEST_SHARD_OUTPUT", str(tmp_path))
+    config = controller_config(tmp_path, pytest.PytestPluginManager())
+    config.workerinput = {"workerid": "gw0", "workercount": workers}
+    selection = PartSelection("1/2", config)
+    selection.units = [
+        unit
+        for part in shared_out(["test_a.py", "test_b.py"], selection.measured, 2)
+        for unit in part
     ]
-    assert sorted(node for part in zero_parts for node in part) == sorted(nodes)
+    items: list[pytest.Item] = [
+        Mock(spec=pytest.Item, nodeid=f"test_{letter}.py::test_{index}")
+        for letter in "ba"
+        for index in range(3)
+    ]
+
+    selection.pytest_collection_modifyitems(config, items)
+
+    names = [item.nodeid.removeprefix("test_").replace(".py::test_", "") for item in items]
+    assert handed_out(names, workers) == expected
+
+
+def result_of(
+    state: str, seconds: float = 1.0, *, reason: str | None = None, preparation: float = 0.0
+) -> dict[str, object]:
+    return {
+        "outcome": state,
+        "reason": reason,
+        "seconds": seconds,
+        "shared_preparation_seconds": preparation,
+    }
 
 
 def write_shard(
@@ -340,21 +417,22 @@ def write_shard(
 ) -> Path:
     output = root / f"python-part-{index}"
     output.mkdir(parents=True)
-    selected = selected_nodes(nodes, index, count, durations=durations or root / DURATIONS)
+    measured = measured_seconds(durations or root / DURATIONS)
+    modules = sorted(set(map(module_of, nodes)))
+    units = pytest_shard.shared_out(modules, measured, count)[index - 1]
+    own_modules = {unit.module for unit in units}
+    selected = sorted(selected_seconds(nodes, units, measured))
     manifest = {
         "index": index,
         "count": count,
         "identity": run_identity(),
-        "collected": nodes,
+        "modules": modules,
+        "collected": [node for node in nodes if module_of(node) in own_modules],
         "selected": selected,
     }
     (output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (output / "results.json").write_text(
-        json.dumps(
-            {node: {"outcome": "passed", "reason": None, "seconds": 1.0} for node in selected}
-            if results is None
-            else results
-        ),
+        json.dumps(dict.fromkeys(selected, result_of("passed")) if results is None else results),
         encoding="utf-8",
     )
     data = CoverageData(basename=str(output / "coverage.dat"))
@@ -368,11 +446,27 @@ def indexed(outputs: list[Path]) -> dict[int, Path]:
     return dict(enumerate(outputs, start=1))
 
 
+def test_a_slow_test_the_sharing_forgets_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nodes = ["tests/a.py::test_quick", "tests/a.py::test_slow", "tests/b.py::test_quick"]
+    write_table(tmp_path, {"tests/a.py": 5.0, "tests/b.py": 5.0, nodes[1]: 45.0})
+
+    def forgetful(*arguments: Any) -> list[list[Unit]]:
+        return [[unit for unit in part if not unit.slow_test] for part in shared_out(*arguments)]
+
+    monkeypatch.setattr(pytest_shard, "shared_out", forgetful)
+    outputs = [write_shard(tmp_path, index, nodes) for index in (1, 2)]
+
+    with pytest.raises(ValueError, match=r"No shard ran \['tests/a\.py::test_slow'\]"):
+        validate_shards(indexed(outputs), 2, durations=tmp_path / DURATIONS, inventory=nodes)
+
+
 def test_combining_checks_each_executed_test_against_its_selection(tmp_path: Path) -> None:
     nodes = ["tests/a.py::test_first", "tests/b.py::test_second"]
     outputs = [write_shard(tmp_path, index, nodes) for index in (1, 2)]
-    passed = {"outcome": "passed", "reason": None, "seconds": 1.0}
-    skipped = {"outcome": "skipped", "reason": "environment unavailable", "seconds": 0.1}
+    passed = result_of("passed")
+    skipped = result_of("skipped", 0.1, reason="environment unavailable")
     (outputs[0] / "results.json").write_text(json.dumps({nodes[0]: passed}), encoding="utf-8")
     second = outputs[1] / "results.json"
     second.write_text(json.dumps({nodes[1]: skipped}), encoding="utf-8")
@@ -388,7 +482,7 @@ def test_combining_rejects_a_test_run_twice_or_outside_its_selection(
 ) -> None:
     nodes = ["tests/a.py::test_first", "tests/b.py::test_second"]
     outputs = [write_shard(tmp_path, index, nodes) for index in (1, 2)]
-    passed = {"outcome": "passed", "reason": None, "seconds": 1.0}
+    passed = result_of("passed")
     (outputs[0] / "results.json").write_text(json.dumps({nodes[0]: passed}), encoding="utf-8")
     results = {
         "duplicate": {nodes[0]: passed, nodes[1]: passed},
@@ -468,15 +562,15 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
     first, second = (write_shard(parts, index, nodes) for index in (1, 2))
     monkeypatch.setattr(check, "__file__", str(tmp_path / "scripts/check.py"))
     (tmp_path / "pyproject.toml").write_text("[tool.coverage.report]\nfail_under = 100\n")
-    (first / "results.json").write_text(
-        json.dumps(
-            {
-                nodes[0]: {"outcome": "passed", "reason": None, "seconds": 0.1234},
-                nodes[1]: {"outcome": "skipped", "reason": "fixture", "seconds": 0.2345},
-            }
-        ),
-        encoding="utf-8",
-    )
+    executed = {
+        first: {nodes[0]: result_of("passed", 20.1234, preparation=20)},
+        second: {
+            nodes[1]: result_of("skipped", 0.2345, reason="fixture"),
+            nodes[2]: result_of("passed", 45),
+        },
+    }
+    for output, results in executed.items():
+        (output / "results.json").write_text(json.dumps(results), encoding="utf-8")
     expected = [*nodes, "tests/c.py::test_third"] if defect == "different inventory" else nodes
     if defect == "missing part":
         second.rename(tmp_path / "undelivered")
@@ -503,6 +597,7 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
         }.get(defect or "")
         return subprocess.CompletedProcess(command, 2 if failure in command else 0)
 
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 1)
     monkeypatch.setattr(subprocess, "run", record)
     code = check.main(["--combine-shards", str(parts), "--parts", "2"])
 
@@ -514,7 +609,8 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
         assert set(read_manifest(tmp_path / "test-results.json")) == set(nodes)
         assert list(read_manifest(tmp_path / "test-durations.json").items()) == [
             ("tests/a.py", 0.358),
-            ("tests/b.py", 1),
+            ("tests/b.py", 0),
+            ("tests/b.py::test_second", 45),
         ]
     elif defect in {"failed collection", "failed combination", "failed floor"}:
         assert code == 2
@@ -539,7 +635,7 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
         assert code == 2
         assert not any("combine" in command for command in commands)
         expected_message = {
-            "different inventory": "tests/c.py::test_third",
+            "different inventory": "No shard was given the tests of ['tests/c.py']",
             "malformed": "Invalid test part artifact: python-part-2-1",
             "mismatch": "Invalid test part artifact: python-part-3",
         }[defect]
@@ -593,7 +689,7 @@ def test_recorder_reports_failures_immediately_and_writes_final_outcomes(
     monkeypatch.setenv("PYRACAST_TEST_SHARD", "1/2")
     monkeypatch.setenv("PYRACAST_TEST_SHARD_OUTPUT", str(tmp_path))
     manager = pytest.PytestPluginManager()
-    pytest_configure(Mock(spec=pytest.Config, pluginmanager=manager))
+    pytest_configure(controller_config(tmp_path, manager))
     node = "tests/test_example.py::test_example"
     location = ("tests/test_example.py", 1, "test_example")
     with pytest.raises(AssertionError, match="Unexpected sample") as failure:
@@ -633,7 +729,7 @@ def test_recorder_reports_failures_immediately_and_writes_final_outcomes(
         session=Mock(spec=pytest.Session), exitstatus=pytest.ExitCode.OK
     )
     assert read_manifest(tmp_path / "results.json") == {
-        node: {"outcome": outcome, "reason": reason, "seconds": 0.25 * len(phases)}
+        node: result_of(outcome, 0.25 * len(phases), reason=reason)
     }
 
 
@@ -664,7 +760,7 @@ def test_a_worker_crash_uses_the_log_when_the_step_summary_is_full(
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.delenv("PYRACAST_TEST_SHARD", raising=False)
     manager = pytest.PytestPluginManager()
-    pytest_configure(Mock(spec=pytest.Config, pluginmanager=manager))
+    pytest_configure(controller_config(tmp_path, manager))
     node = "tests/e2e/test_worker.py::test_crash"
     error = "Worker crashed: " + "x" * 200
     manager.hook.pytest_runtest_logreport(
@@ -709,7 +805,7 @@ def test_failure_without_crash_metadata_reports_a_meaningful_line(
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.delenv("PYRACAST_TEST_SHARD", raising=False)
     manager = pytest.PytestPluginManager()
-    pytest_configure(Mock(spec=pytest.Config, pluginmanager=manager))
+    pytest_configure(controller_config(tmp_path, manager))
     node = "tests/e2e/test_report.py::test_sample"
 
     manager.hook.pytest_runtest_logreport(
@@ -867,7 +963,10 @@ def test_passed():
     }
     if not browser:
         output.mkdir()
-        environment.update(PYRACAST_TEST_SHARD="1/2", PYRACAST_TEST_SHARD_OUTPUT=str(output))
+        environment.update(PYRACAST_TEST_SHARD="2/2", PYRACAST_TEST_SHARD_OUTPUT=str(output))
+        modules = (f"tests/test_{name}.py" for name in ("a_evidence", "import", "z_unselected"))
+        unselected = {"tests/test_z_unselected.py::test_unselected": 60.0}
+        write_table(tmp_path, dict.fromkeys(modules, 0.0) | unselected)
 
     selection = [suite, "-m", "browser"] if browser else ["-m", "not browser"]
     result = run_command(
@@ -919,7 +1018,7 @@ def test_passed():
         }
     summary_text = summary.read_text(encoding="utf-8") if summary.is_file() else ""
     assert "Failed tests (2):" in summary_text
-    assert ("Browser scenarios" if browser else "Python part 1/2") in summary_text
+    assert ("Browser scenarios" if browser else "Python part 2/2") in summary_text
     details = unescape(summary_text)
     call = details.index(f"{node}::test_dual [call]: AssertionError: ç<&|\x60")
     teardown = details.index(f"{node}::test_dual [teardown]: RuntimeError: teardown failed")
@@ -1101,6 +1200,7 @@ def isolated_pytest_environment(project: Path, **variables: str) -> dict[str, st
 def test_a_hung_test_ends_its_worker_and_is_named_while_the_part_finishes(tmp_path: Path) -> None:
     project = Path(__file__).resolve().parents[1]
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    write_table(tmp_path, {"test_part.py": 0.0})
     (tmp_path / "test_part.py").write_text(
         "import threading\n"
         "def test_before():\n    pass\n"
@@ -1167,7 +1267,7 @@ def test_a_crash_report_is_recorded_as_a_crashed_test(
     monkeypatch.setenv("PYRACAST_TEST_SHARD", "1/2")
     monkeypatch.setenv("PYRACAST_TEST_SHARD_OUTPUT", str(tmp_path))
     manager = pytest.PytestPluginManager()
-    pytest_configure(Mock(spec=pytest.Config, pluginmanager=manager))
+    pytest_configure(controller_config(tmp_path, manager))
     node = "tests/test_example.py::test_hangs"
     manager.hook.pytest_runtest_logreport(
         report=pytest.TestReport(
@@ -1192,6 +1292,7 @@ def test_a_crash_report_is_recorded_as_a_crashed_test(
             failed=True,
             skipped=False,
             duration=0.0,
+            user_properties=[],
             longrepr=f"worker 'gw0' crashed while running '{node}'",
         )
     )
@@ -1199,9 +1300,7 @@ def test_a_crash_report_is_recorded_as_a_crashed_test(
         session=Mock(spec=pytest.Session), exitstatus=pytest.ExitCode.TESTS_FAILED
     )
 
-    assert read_manifest(tmp_path / "results.json") == {
-        node: {"outcome": "crashed", "reason": None, "seconds": 0.5}
-    }
+    assert read_manifest(tmp_path / "results.json") == {node: result_of("crashed", 0.5)}
     details = unescape(summary.read_text(encoding="utf-8"))
     assert "Failed tests (1):" in details
     assert f"- {node} [worker ended]: {WORKER_ENDED}\n" in details
@@ -1233,265 +1332,44 @@ def collection_environment(project: Path) -> dict[str, str]:
     return environment
 
 
-@pytest.fixture(scope="module")
-def collected_repository_inventory(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
-    project = Path(__file__).resolve().parents[1]
-    inventory = tmp_path_factory.mktemp("inventory") / "inventory.json"
-    environment = collection_environment(project)
-    environment["PYRACAST_TEST_INVENTORY"] = str(inventory)
-    result = run_command(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-p",
-            "scripts.pytest_inventory",
-            "--collect-only",
-            # Cold collection needlessly rewrites every test assertion for failure reports.
-            "--assert=plain",
-            "-n",
-            "0",
-            "--no-cov",
-        ],
-        project,
-        environment,
-        capture=True,
-        encoding="utf-8",
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    collected: list[str] = json.loads(inventory.read_text(encoding="utf-8"))
-    assert collected
-    return collected
-
-
-def expected_module_weights(
-    collected: list[str], durations: Path
-) -> tuple[dict[str, Fraction], set[str], dict[str, int]]:
-    raw: dict[str, object] = (
-        json.loads(durations.read_text(encoding="utf-8"), parse_float=Fraction, parse_int=Fraction)
-        if durations.is_file()
-        else {}
-    )
-    table = {name: seconds for name, seconds in raw.items() if isinstance(seconds, Fraction)}
-    module_totals: dict[str, int] = {}
-    for node in collected:
-        module = node.partition("::")[0]
-        module_totals[module] = module_totals.get(module, 0) + 1
-    measured = {module for module in module_totals if module in table}
-    measured_total = sum((table[module] for module in measured), Fraction(0))
-    measured_tests = sum(module_totals[module] for module in measured)
-    seconds_per_test = measured_total / measured_tests if measured_tests else Fraction(1)
-    weights = {
-        module: table[module] if module in measured else module_totals[module] * seconds_per_test
-        for module in module_totals
-    }
-    return weights, measured, module_totals
-
-
-def partition_and_check_rule(
-    collected: list[str], part_count: int, durations: Path
-) -> tuple[list[list[str]], dict[str, int], Fraction]:
-    weights, measured, module_totals = expected_module_weights(collected, durations)
-    total = sum(weights.values(), Fraction(0))
-    mean = total / part_count
-    parts: list[list[str]] = []
-    assigned: list[str] = []
-    module_parts: dict[str, int] = {}
-    for index in range(1, part_count + 1):
-        part = selected_nodes(collected, index, part_count, durations=durations)
-        assert part
-        assert part == selected_nodes(collected[::-1], index, part_count, durations=durations)
-        parts.append(part)
-        for module in {node.partition("::")[0] for node in part}:
-            module_parts[module] = module_parts.get(module, 0) + 1
-        assigned.extend(part)
-    assert len(assigned) == len(collected)
-    assert sorted(assigned) == sorted(collected)
-    for module, parts_holding in module_parts.items():
-        if (
-            module not in measured
-            or total <= 0
-            or weights[module] * part_count * 2 <= total
-            or module_totals[module] == 1
-        ):
-            assert parts_holding == 1, module
-        else:
-            expected_pieces = min(
-                module_totals[module], ceil(weights[module] * part_count * 2 / total)
-            )
-            assert parts_holding == expected_pieces, module
-    return parts, module_parts, mean
-
-
-def expected_part_loads(
-    collected: list[str], parts: list[list[str]], durations: Path
-) -> tuple[list[Fraction], list[Fraction], dict[str, int], Fraction]:
-    weights, _, module_totals = expected_module_weights(collected, durations)
-    mean = sum(weights.values(), Fraction(0)) / len(parts)
-    piece_counts: dict[str, int] = {}
-    for part in parts:
-        for module in {node.partition("::")[0] for node in part}:
-            piece_counts[module] = piece_counts.get(module, 0) + 1
-    equal_shares: list[Fraction] = []
-    proportionals: list[Fraction] = []
-    for part in parts:
-        by_module: dict[str, int] = {}
-        for node in part:
-            module = node.partition("::")[0]
-            by_module[module] = by_module.get(module, 0) + 1
-        equal_shares.append(
-            sum((weights[module] / piece_counts[module] for module in by_module), Fraction(0))
-        )
-        proportionals.append(
-            sum(
-                (
-                    weights[module] * count / module_totals[module]
-                    for module, count in by_module.items()
-                ),
-                Fraction(0),
-            )
-        )
-    return equal_shares, proportionals, piece_counts, mean
-
-
-def test_uncollected_heavy_module_in_table_counts_nowhere(tmp_path: Path) -> None:
-    durations = tmp_path / DURATIONS
-    durations.parent.mkdir(parents=True)
-    table = {
-        "tests/deleted_heavy.py": 1000.0,
-        "tests/borderline.py": 180.0,
-        "tests/exact.py": 100.0,
-        "tests/small_a.py": 60.0,
-        "tests/small_b.py": 60.0,
-        **{f"tests/filler_{index}.py": 100.0 for index in range(4)},
-    }
-    durations.write_text(json.dumps(table), encoding="utf-8")
-    collected = [
-        *[f"tests/borderline.py::test_{index}" for index in range(4)],
-        *[f"tests/exact.py::test_{index}" for index in range(2)],
-        *[f"tests/small_a.py::test_{index}" for index in range(2)],
-        *[f"tests/small_b.py::test_{index}" for index in range(2)],
-        *[f"tests/filler_{index}.py::test_0" for index in range(4)],
-    ]
-
-    parts, module_parts, mean = partition_and_check_rule(collected, 4, durations)
-    equal_shares, proportionals, piece_counts, load_mean = expected_part_loads(
-        collected, parts, durations
-    )
-
-    assert mean == Fraction(200)
-    assert load_mean == mean
-    assert module_parts == {
-        "tests/borderline.py": 2,
-        "tests/exact.py": 1,
-        "tests/small_a.py": 1,
-        "tests/small_b.py": 1,
-        **{f"tests/filler_{index}.py": 1 for index in range(4)},
-    }
-    assert piece_counts == module_parts
-    assert equal_shares == [Fraction(200), Fraction(190), Fraction(190), Fraction(220)]
-    assert proportionals == equal_shares
-    assert sum(equal_shares) == Fraction(800)
-
-
-def test_unmeasured_module_estimate_counts_in_mean_and_part_loads(tmp_path: Path) -> None:
-    durations = tmp_path / DURATIONS
-    durations.parent.mkdir(parents=True)
-    table = {
-        "tests/heavy.py": 200.0,
-        "tests/mid.py": 100.0,
-        "tests/small.py": 60.0,
-    }
-    durations.write_text(json.dumps(table), encoding="utf-8")
-    collected = [
-        *[f"tests/heavy.py::test_{index}" for index in range(6)],
-        *[f"tests/mid.py::test_{index}" for index in range(4)],
-        *[f"tests/small.py::test_{index}" for index in range(2)],
-        *[f"tests/unmeasured.py::test_{index}" for index in range(6)],
-    ]
-
-    parts, module_parts, mean = partition_and_check_rule(collected, 4, durations)
-    equal_shares, proportionals, piece_counts, load_mean = expected_part_loads(
-        collected, parts, durations
-    )
-
-    assert mean == Fraction(135)
-    assert load_mean == mean
-    assert module_parts == {
-        "tests/heavy.py": 3,
-        "tests/mid.py": 2,
-        "tests/small.py": 1,
-        "tests/unmeasured.py": 1,
-    }
-    assert piece_counts == module_parts
-    assert equal_shares == [Fraction(180), Fraction(380, 3), Fraction(350, 3), Fraction(350, 3)]
-    assert proportionals == equal_shares
-    assert sum(equal_shares) == Fraction(540)
-
-
 def test_exact_multiple_of_mean_gets_exact_piece_count(tmp_path: Path) -> None:
-    durations = tmp_path / DURATIONS
-    durations.parent.mkdir(parents=True)
-    durations.write_text(
-        json.dumps({"tests/first.py": 1000.0, "tests/second.py": 1000.0}),
-        encoding="utf-8",
-    )
-    collected = [
-        *[f"tests/first.py::test_{index}" for index in range(12)],
-        *[f"tests/second.py::test_{index}" for index in range(12)],
-    ]
+    durations = write_table(tmp_path, {"tests/first.py": 1000.0, "tests/second.py": 1000.0})
+    nodes = [f"tests/{file}.py::test_{i}" for file in ("first", "second") for i in range(12)]
+    assert [len(part) for part in placed_tests(nodes, 6, durations)] == [4] * 6
 
-    parts, module_parts, mean = partition_and_check_rule(collected, 6, durations)
-
-    assert mean == Fraction(1000, 3)
-    assert module_parts == {"tests/first.py": 6, "tests/second.py": 6}
-    assert [len(part) for part in parts] == [4, 4, 4, 4, 4, 4]
-
-    decimal_durations = tmp_path / "decimal.json"
-    decimal_durations.write_text(
-        json.dumps({"tests/heavy.py": 0.2, "tests/other.py": 0.3, "tests/rest.py": 0.5}),
-        encoding="utf-8",
-    )
-    decimal_nodes = [
-        *[f"tests/heavy.py::test_{index}" for index in range(6)],
-        *[f"tests/other.py::test_{index}" for index in range(6)],
-        *[f"tests/rest.py::test_{index}" for index in range(5)],
-    ]
-
-    _, decimal_parts, decimal_mean = partition_and_check_rule(decimal_nodes, 5, decimal_durations)
-
-    assert decimal_mean == Fraction(1, 5)
-    assert decimal_parts == {"tests/heavy.py": 2, "tests/other.py": 3, "tests/rest.py": 5}
+    modules = ["tests/heavy.py", "tests/other.py", "tests/rest.py"]
+    decimals = write_table(tmp_path, dict(zip(modules, (0.2, 0.3, 0.5), strict=True)))
+    units = chain.from_iterable(shared_out(modules, measured_seconds(decimals), 5))
+    assert Counter(unit.module for unit in units) == dict(zip(modules, (2, 3, 5), strict=True))
 
 
-def test_the_hosted_parts_assign_every_collected_test_exactly_once(
-    collected_repository_inventory: list[str],
-) -> None:
+@pytest.fixture
+def hosted_shares(pytestconfig: pytest.Config) -> list[list[Unit]]:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 14
-    project = Path(__file__).resolve().parents[1]
-    partition_and_check_rule(collected_repository_inventory, part_count, project / DURATIONS)
+    assert part_count == 40
+    measured = measured_seconds(pytestconfig.rootpath / DURATIONS)
+    return shared_out(suite_modules(pytestconfig), measured, part_count)
 
 
-def test_committed_durations_balance_the_hosted_parts_within_fifteen_percent(
-    collected_repository_inventory: list[str],
+def test_the_hosted_parts_hold_every_slice_of_every_module_exactly_once(
+    hosted_shares: list[list[Unit]],
 ) -> None:
-    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    project = Path(__file__).resolve().parents[1]
-    collected = collected_repository_inventory
-    durations = project / DURATIONS
-    parts = [
-        selected_nodes(collected, index, part_count, durations=durations)
-        for index in range(1, part_count + 1)
-    ]
-    equal_shares, proportionals, _, mean = expected_part_loads(collected, parts, durations)
-    ceiling = mean * Fraction(115, 100)
-    for index, (equal_share_load, proportional_load) in enumerate(
-        zip(equal_shares, proportionals, strict=True), start=1
-    ):
-        assert equal_share_load <= ceiling, (index, equal_share_load, mean)
-        assert proportional_load <= ceiling, (index, proportional_load, mean)
+    slices: dict[str, list[tuple[int, int]]] = {}
+    for unit in chain.from_iterable(hosted_shares):
+        if not unit.slow_test:
+            slices.setdefault(unit.module, []).append((unit.slot, unit.pieces))
+
+    assert "tests/test_pytest_shard.py" in slices
+    assert not any(module.startswith("tests/e2e/") for module in slices)
+    for module, held in slices.items():
+        assert sorted(held) == [(slot, len(held)) for slot in range(len(held))], module
+
+
+def test_committed_durations_balance_the_hosted_parts_within_five_percent(
+    hosted_shares: list[list[Unit]],
+) -> None:
+    loads = [sum(unit.seconds for unit in units) for units in hosted_shares]
+    assert max(loads) * len(loads) * 100 <= sum(loads) * 105, list(map(float, loads))
 
 
 def migration_weight_share(weights: Mapping[str, Fraction]) -> tuple[Fraction, Fraction]:
@@ -1508,10 +1386,11 @@ def migration_weight_share(weights: Mapping[str, Fraction]) -> tuple[Fraction, F
 
 
 def test_migration_modules_stay_within_five_percent_of_suite_weight(
-    collected_repository_inventory: list[str],
+    hosted_shares: list[list[Unit]],
 ) -> None:
-    project = Path(__file__).resolve().parents[1]
-    weights, _, _ = expected_module_weights(collected_repository_inventory, project / DURATIONS)
+    weights: dict[str, Fraction] = {}
+    for unit in chain.from_iterable(hosted_shares):
+        weights[unit.module] = weights.get(unit.module, Fraction(0)) + unit.seconds
     migration_weight, total_weight = migration_weight_share(weights)
     assert total_weight > 0
     share_percent = float(migration_weight * 100 / total_weight)
@@ -1750,12 +1629,48 @@ def test_a_part_stopped_at_its_session_limit_still_writes_its_evidence_and_is_in
     assert not (tmp_path / "coverage.xml").exists()
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_independent_collection_finds_every_test_with_all_processors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, broken: bool
+) -> None:
+    modules = [
+        tmp_path / "tests" / folder / f"test_{letter}.py"
+        for folder in ("", "deep")
+        for letter in "abcdefgh"
+    ]
+    for module in modules:
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.write_text(
+            "def test_one():\n    pass\ndef test_two():\n    pass\n", encoding="utf-8"
+        )
+    if broken:
+        modules[-1].write_text("import missing_module\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest]\ntestpaths = ["tests"]\naddopts = ["--import-mode=importlib"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/translations.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 3)
+    environment = {
+        "PATH": os.environ["PATH"],
+        "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_PLUGINS": "pytest_cov,xdist.plugin",
+    }
+
+    found = check.independent_inventory(tmp_path, environment)
+
+    expected = sorted(
+        f"{module.relative_to(tmp_path).as_posix()}::{name}"
+        for module in modules
+        for name in ("test_one", "test_two")
+    )
+    assert found == (None if broken else expected)
+
+
 CLOSER_NODES = ["tests/a.py::test_first", "tests/b.py::test_second"]
 TEST_LIMIT = '[tool.pytest]\ntimeout = "360"\n'
-
-
-def result_of(state: str, seconds: float = 1.0) -> dict[str, object]:
-    return {"outcome": state, "reason": None, "seconds": seconds}
 
 
 def closer_checkout(
@@ -1774,8 +1689,9 @@ def closer_checkout(
     )
     (tmp_path / "sample.py").write_text(source, encoding="utf-8")
 
-    def collect(out: Path, root: Path, env: dict[str, str]) -> int:
-        out.write_text(json.dumps(nodes), encoding="utf-8")
+    def collect(directory: Path, root: Path, env: dict[str, str]) -> int:
+        for index in (1, 2):
+            (directory / f"{index}.json").write_text(json.dumps(nodes[index - 1 :: 2]))
         return 0
 
     monkeypatch.setattr(check, "collect_tests", collect)
@@ -1797,13 +1713,13 @@ def test_the_closer_combines_the_hosted_parts_in_numeric_order_and_rejects_extra
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 14
-    assert parse_shard("14/14") == (14, 14)
-    for invalid in ("0/14", "15/14"):
+    assert part_count == 40
+    assert parse_shard("40/40") == (40, 40)
+    for invalid in ("0/40", "41/40"):
         with pytest.raises(ValueError, match="shard"):
             parse_shard(invalid)
 
-    modules = [f"tests/test_{index:02}.py" for index in range(25)]
+    modules = [f"tests/test_{index:02}.py" for index in range(50)]
     nodes = [f"{module}::test_example" for module in modules]
     parts = closer_checkout(tmp_path, monkeypatch, nodes=nodes)
     table = tmp_path / DURATIONS
@@ -1822,9 +1738,9 @@ def test_the_closer_combines_the_hosted_parts_in_numeric_order_and_rejects_extra
     assert re.findall(r"Part (\d+):", summary) == [str(i) for i in range(1, part_count + 1)]
     assert f"Not in the table: {modules[-1]}" in summary
 
-    (parts / "python-part-15").mkdir()
+    (parts / "python-part-41").mkdir()
     assert check.main(command) == 2
-    assert "Invalid test part artifact: python-part-15" in capsys.readouterr().err
+    assert "Invalid test part artifact: python-part-41" in capsys.readouterr().err
 
 
 def test_the_closer_reports_coverage_while_tests_failed(
@@ -1961,12 +1877,13 @@ def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
     measured = {"tests/a.py": 1.0} | ({"tests/b.py": 1.0} if case == "balanced" else {})
     table.write_text(json.dumps(measured), encoding="utf-8")
     first, second = (200.0, 190.0) if case == "balanced" else (250.0, 200.0)
+    preparation = 20.0
     write_shard(
         parts,
         1,
         CLOSER_NODES,
         durations=table,
-        results={CLOSER_NODES[0]: result_of("passed", first)},
+        results={CLOSER_NODES[0]: result_of("passed", first, preparation=preparation)},
     )
     write_shard(
         parts,
@@ -1979,7 +1896,7 @@ def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
     assert close_parts(tmp_path) == (1 if case == "red" else 0)
 
     summary = step_file(tmp_path, "summary.md")
-    assert f"Part 1: {first:.0f} s" in summary
+    assert f"Part 1: {first - preparation:.0f} s" in summary
     assert f"Part 2: {second:.0f} s" in summary
     refresh = "Refresh tests/support/test-durations.json from this run's test-durations artifact."
     unbalanced = case == "unbalanced" or case in UNBOUNDED_TABLES

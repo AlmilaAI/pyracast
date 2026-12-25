@@ -322,5 +322,4 @@ def workspace_context(tenant: Tenant) -> dict[str, Any]:
         "plants": [
             {"summary": summary, "capacity_mw": capacities.get(summary.id)} for summary in summaries
         ],
-        "shows_connection": any(summary.connection for summary in summaries),
     }

@@ -10,6 +10,7 @@ from allauth.account.models import EmailAddress
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError
 from django.test import Client
 from django.utils import timezone
@@ -27,10 +28,12 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, ProductionObservation
+from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.version import NewBaseDiagnostics, open_blend_v5
 from tests.support.api import verified_admin
 from tests.support.forecast_replay import prepare_recorded_issue
+from tests.support.meter_periods import meter_source
 from tests.support.method_issues import TRACKING_ARRAYS, enrol_capacity
 from tests.support.morning_history import (
     AFTER,
@@ -339,6 +342,73 @@ def test_readings_withdrawn_later_leave_the_stored_days(
     assert _forecast(member, plant, TOMORROW)["provisional_record_days"] == 8
 
 
+@pytest.mark.parametrize("metered", [False, True])
+@pytest.mark.parametrize("days", [3, 9, 13])
+def test_only_a_plant_fed_by_files_is_told_its_file_is_short(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch, days: int, metered: bool
+) -> None:
+    member, _, plant = seeded(days)
+    _weather_history_downloaded()
+    if metered:
+        meter_source(plant, member)
+    run_morning_schedule(plant, monkeypatch)
+
+    answer = _forecast(member, plant, TOMORROW)
+
+    if days < 7:
+        (reason,) = answer["forecast_reasons"]
+        assert reason["progress"]["meter_days"] == days
+        assert reason["progress"]["required_meter_days"] == 7
+        assert (reason["code"], reason["actor"], reason["remedy"]) == (
+            ("gathering_history", "none", None)
+            if metered
+            else ("gathering_history", "workspace_admin", "production_file")
+        )
+    else:
+        assert answer["provisional_record_days"] == days
+        assert answer["production_by_upload"] is not metered
+
+
+def test_a_confirmed_longer_file_is_known_until_it_is_saved(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, _, plant = seeded(9)
+    run_morning_schedule(plant, monkeypatch)
+    client = Client()
+    client.force_login(member)
+    url = (
+        f"/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}/"
+        f"plants/{plant.pk}/production/imports/"
+    )
+    data = b"Start,End,MW\n2026-11-20 12:00,2026-11-20 13:00,10\n"
+    upload = client.post(url, {"file": SimpleUploadedFile("meter.csv", data)})
+    assert upload.status_code == 201, upload.content
+    detail = f"{url}{upload.json()['id']}/"
+
+    def deliver() -> dict[str, Any]:
+        deliver_production_import(
+            upload.json()["id"], admit_background=lambda *_: True, mark_served=lambda *_: None
+        )
+        return dict(client.get(detail).json())
+
+    def known() -> bool:
+        answer = _forecast(member, plant, TOMORROW)
+        assert answer["provisional_record_days"] == 9
+        return bool(answer["has_confirmed_file"])
+
+    review = deliver()
+    assert not known()
+    confirmed = client.post(
+        f"{detail}confirm/",
+        {"review_version": review["review_version"]},
+        content_type="application/json",
+    )
+    assert confirmed.json()["status"] == "queued"
+    assert known()
+    assert deliver()["status"] == "succeeded"
+    assert not known()
+
+
 def test_a_plant_that_loses_its_long_record_returns_to_the_short_one(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -426,8 +496,8 @@ def _levelled(level_on: Callable[[date], float]) -> Callable[..., MethodOutput]:
         levels = dict.fromkeys(known.levels, level_on(day.day))
         return replace(day, diagnostics=replace(known, levels=levels))
 
-    def forecast(record: BaseRecord) -> MethodOutput:
-        output = open_blend_v5(record)
+    def forecast(record: BaseRecord, days: tuple[date, ...] | None = None) -> MethodOutput:
+        output = open_blend_v5(record, days)
         return replace(output, days=tuple(map(at_level, output.days)))
 
     return forecast

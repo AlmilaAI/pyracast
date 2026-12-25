@@ -43,9 +43,6 @@
           <li><a href="{% url 'admin:workspace_emails' %}"{% if workspace_section == "emails" %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path d="M2.5 4.5h15v11h-15zM3 5l7 6 7-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
             {% translate "Emails" %}</a></li>
-          <li><a href="{% url 'admin:workspace_provider_accounts' %}"{% if workspace_section == "provider_accounts" %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><circle cx="6.5" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 10h8M15 10v3M18 10v2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-            {% translate "Provider accounts" %}</a></li>
           <li><a href="{% url 'admin:workspace_operations' %}"{% if workspace_section == "operations" %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path d="M2 10h4l2-5 4 10 2-5h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
             {% translate "Operations" %}</a></li>
@@ -67,7 +64,6 @@
               <li><a href="{% url 'admin:workspace_plants' %}"{% if workspace_section == "plants" %} aria-current="page"{% endif %}>{% translate "Plants" %}</a></li>
               <li><a href="{% url 'admin:workspace_tenants' %}"{% if workspace_section == "tenants" or workspace_section == "tenant" %} aria-current="page"{% endif %}>{% translate "Workspaces" %}</a></li>
               <li><a href="{% url 'admin:workspace_emails' %}"{% if workspace_section == "emails" %} aria-current="page"{% endif %}>{% translate "Emails" %}</a></li>
-              <li><a href="{% url 'admin:workspace_provider_accounts' %}"{% if workspace_section == "provider_accounts" %} aria-current="page"{% endif %}>{% translate "Provider accounts" %}</a></li>
               <li><a href="{% url 'admin:workspace_operations' %}"{% if workspace_section == "operations" %} aria-current="page"{% endif %}>{% translate "Operations" %}</a></li>
               <li><a href="{% url 'admin:workspace_settings' %}"{% if workspace_section == "settings" %} aria-current="page"{% endif %}>{% translate "Settings" %}</a></li>
             </ul>
@@ -90,9 +86,6 @@
       </header>
       <div class="notices" data-console-notices>
         {% include "admin/workspace/notices.html" with notices=messages excluded=weather_history_notices only %}
-        {% if confirmation_needed and workspace_section != "confirm" %}
-          <p class="notice notice--warning" role="status">{% if passkey %}{% translate "Changes need a recent confirmation with your passkey." %}{% else %}{% translate "Changes need a recent confirmation with your authenticator." %}{% endif %} <a href="{% url 'admin:workspace_confirm' %}?next={{ confirmation_next|default:request.get_full_path|urlencode:'' }}" data-console-confirm>{% if passkey %}{% translate "Confirm with your passkey" %}{% else %}{% translate "Confirm with your authenticator" %}{% endif %}</a></p>
-        {% endif %}
         {% include "admin/workspace/passkey_bridge.html" %}
       </div>
       {% if has_permission and passkey and workspace_section != "confirm" and workspace_section != "passkeys" %}

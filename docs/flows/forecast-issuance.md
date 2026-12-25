@@ -20,21 +20,21 @@ per plant for today and the following two days.
 - Fewer than seven counted days add no requests, write refusals at window end and keep catch-ups.
   Reads show a refusal's counts only when it matches current configuration, capacity and facts.
 - `src/pyracast/method_forecasts/issue.py` picks each target day's version
-  [by its record](../FORECAST_METHOD.md#by-the-record). `open-blend-v4` stands in where one fails
-  (`method_version_failed`) or withholds a long record's day (`method_version_withheld`), and for a
-  short record's past days. A short record's level above the declared power is stored as `facts_incomplete`.
+  [by its record](../FORECAST_METHOD.md#by-the-record). The next version stands in where one fails
+  (`method_version_failed`) or withholds a long record's day (`method_version_withheld`), `open-blend-v4`
+  last and for a short record's past days. A short record's level above the declared power is stored as `facts_incomplete`.
   One customer-visible and one shadow row per plant, slot and day (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py`
   ([mailed plants first](background-processing.md), window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight). The window's last look, at 08:50 local,
   issues with the weather there is, ahead of the [email](forecast-email.md#the-daily-email); catch-up
-  looks for late runs half-hourly from 09:25.
-- `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at
-  `10:15 UTC` reading held `00 UTC` runs; without a newer run or same-day baseline it ends `no_new_run`
-  (`no_baseline`).
+  runs half-hourly from 09:25.
+- `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one `phase='shadow'` job at `10:15 UTC`
+  for each plant with a daily email. It reads held `00 UTC` runs only; without a newer run or same-day
+  baseline it ends `no_new_run` (`no_baseline`).
 - Every customer reader calls `MethodIssue.objects.customer_visible()`, and a PostgreSQL trigger on
-  `notifications_notificationdelivery` forbids linking `origin='shadow'` issues to email.
+  `notifications_notificationdelivery` refuses email links to `origin='shadow'` issues.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
   held weather). Private jobs share its weather and cutoff and reuse saved attempts.
 - Attempts count per phase: a spent window hands over to catch-up. A refused key ends the job;

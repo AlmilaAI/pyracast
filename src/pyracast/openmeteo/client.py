@@ -36,6 +36,7 @@ class Endpoint(StrEnum):
     PREVIOUS_RUNS = "previous_runs"
     SINGLE_RUNS = "single_runs"
     SATELLITE = "satellite"
+    ENSEMBLE = "ensemble"
 
 
 HOSTS: Mapping[tuple[Road, Endpoint], str] = {
@@ -49,6 +50,7 @@ HOSTS: Mapping[tuple[Road, Endpoint], str] = {
     (Road.PAID, Endpoint.FORECAST): "customer-api.open-meteo.com",
     (Road.PAID, Endpoint.PREVIOUS_RUNS): "customer-previous-runs-api.open-meteo.com",
     (Road.PAID, Endpoint.SINGLE_RUNS): "customer-single-runs-api.open-meteo.com",
+    (Road.PAID, Endpoint.ENSEMBLE): "customer-ensemble-api.open-meteo.com",
 }
 
 
@@ -58,6 +60,7 @@ class ExchangeKind(StrEnum):
     SINGLE_RUNS = "single_runs"
     METADATA = "metadata"
     SATELLITE = "satellite"
+    ENSEMBLE = "ensemble"
 
 
 @dataclass(frozen=True)

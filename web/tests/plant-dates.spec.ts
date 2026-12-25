@@ -173,7 +173,6 @@ test("mounting starts unselected and fixed panels with unknown direction show a 
                 inverter_capacity_mw: null,
                 inverter_capacity_source: null,
                 export_limit_mw: 100,
-                export_limit_source: "declared",
                 seller: "self",
                 seller_source: "declared",
                 grid_level: null,

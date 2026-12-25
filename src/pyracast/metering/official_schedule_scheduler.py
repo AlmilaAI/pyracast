@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import date, datetime, time, timedelta
 from functools import reduce
 from operator import or_
@@ -348,18 +348,18 @@ def _missed_job() -> Q:
 
 
 def settled_collection_jobs(
-    days: dict[date, OfficialScheduleMapping],
-) -> Iterable[tuple[date, str, bool]]:
+    mapping_ids: Collection[int], first: date, last: date
+) -> Iterable[tuple[int, date, str, bool]]:
     resumable = _resumable_jobs(OfficialScheduleJob.objects.filter(pk=OuterRef("pk")))
     return (
-        _jobs_for_collection_days(days)
-        .filter(
+        OfficialScheduleJob.objects.filter(
             Q(status__in=MISSED_STATUSES)
-            | (Q(status=EpiasJobStatus.SUPERSEDED) & ~Exists(resumable))
+            | (Q(status=EpiasJobStatus.SUPERSEDED) & ~Exists(resumable)),
+            mapping_id__in=mapping_ids,
+            target_date__range=(first, last),
         )
         .annotate(missed=_missed_job())
-        .order_by("-target_date")
-        .values_list("target_date", "status", "missed")
+        .values_list("mapping_id", "target_date", "status", "missed")
     )
 
 

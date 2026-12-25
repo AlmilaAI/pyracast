@@ -180,7 +180,7 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
     assert (delivery.status, delivery.forecast_kind) == ("sent", "unavailable")
     assert (
         "Tomorrow's forecast is not ready yet. Upload your past production file. "
-        "The last 14 days of hourly production are enough for a forecast."
+        "It should cover at least the last three weeks of hourly production."
     ) in body
     assert f"/plants/{served.plant.region_id}/production/" in body
     assert "If it becomes ready" not in body
@@ -193,6 +193,7 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
         "Tomorrow's forecast is not ready yet. Forecasts return after 7 days of production "
         "(3 so far). This email carries them again after 14 days."
     ) in body
+    assert f"/plants/{served.plant.region_id}/production/" in body
     assert served.reasons(third + DAY) == ["gathering_history"]
     assert served.health() == (1, 0)
 
@@ -266,7 +267,7 @@ def test_a_moved_plant_without_a_forecast_alarms_from_the_next_morning(
         longitude=35.0,
         reason="Wrong pin",
     )
-    approve_region(admin, region.pk, None, timezone.now(), verified_market_code=False)
+    approve_region(admin, region.pk, timezone.now(), verified_market_code=False)
     assert served.health() == (0, 0)
 
     _, body = served.daily_email(TOMORROW)

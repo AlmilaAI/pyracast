@@ -9,12 +9,12 @@ with warnings.catch_warnings():
     # The lockfile leaves Pillow out (pyproject.toml).
     warnings.filterwarnings("ignore", "Pillow could not be imported")
     from fpdf import FPDF
-    from fpdf.enums import XPos, YPos
+    from fpdf.enums import MethodReturnValue, XPos, YPos
 
 PACKED = Path(__file__).parent / "offer_files"
 INK, MUTED, DEEP = (23, 47, 42), (92, 109, 101), (9, 56, 58)
 LINE, FRAME, PAPER, AMBER = (223, 230, 223), (168, 196, 183), (243, 247, 243), (255, 181, 69)
-LEFT, RIGHT, PAGE_BOTTOM = 20, 190, 268
+LEFT, RIGHT, SELLER_TOP, PAGE_BOTTOM = 20, 190, 268, 288
 
 
 class _Pages(FPDF):
@@ -32,14 +32,13 @@ class _Pages(FPDF):
         self.set_creation_date(datetime.combine(offer.issued_on, datetime.min.time(), UTC))
 
     def header(self) -> None:
+        offer = self.offer
         self.image(PACKED / "logo.svg", x=LEFT, y=17, w=41)
-        self.set_xy(110, 16)
-        self._write(
-            f"Hizmet teklifi\nNo {self.offer.number} · {day(self.offer.issued_on)}",
-            9.5,
-            color=MUTED,
-            align="R",
-        )
+        lines = ["Hizmet teklifi", f"No {offer.number} · {day(offer.issued_on)}"]
+        if offer.replaces:
+            lines.append(f"{offer.replaces} sayılı teklifin yerini alır")  # noqa: RUF001 -- Turkish copy.
+        self.set_xy(110, 14 if offer.replaces else 16)
+        self._write("\n".join(lines), 9.5, color=MUTED, align="R")
         self._rule(31)
 
     def _rule(self, y: float, color: tuple[int, int, int] = LINE) -> None:
@@ -74,6 +73,14 @@ class _Pages(FPDF):
         self.set_font("Noto", "B", size)
         return min(size, size * width / self.get_string_width(text))
 
+    def _height(self, text: str, size: float, *, bold: bool = False) -> float:
+        self.set_font("Noto", "B" if bold else "", size)
+        height = self.multi_cell(
+            0, size * 1.45 / self.k, text, dry_run=True, output=MethodReturnValue.HEIGHT
+        )
+        assert isinstance(height, float)  # noqa: S101 -- the one value asked for.
+        return height
+
     def _indent(self, left: float, right: float = RIGHT) -> None:
         self.set_left_margin(left)
         self.set_right_margin(210 - right)
@@ -85,7 +92,9 @@ class _Pages(FPDF):
         self.set_y(41)
         self._write(f"{offer.years} üretim tahmini hizmeti", 24, bold=True, color=DEEP)
         self.ln(1)
-        self._write(f"{offer.plant_name} için · {offer.legal_name}", 12.5, color=MUTED)
+        names = f"{offer.plant_name} için · {offer.legal_name}"
+        # At most three lines, so that the seller's stay on the page.
+        self._write(names, 12.5 if self._height(names, 12.5) < 20 else 9.5, color=MUTED)
         self.ln(6)
         self._services()
         self._price()
@@ -127,8 +136,9 @@ class _Pages(FPDF):
         top = self.get_y()
         self._indent(27, 183)
         self.set_y(top + 4)
-        self._write("Kabul için bir yanıt yeterli", 14.5, bold=True, color=DEEP)  # noqa: RUF001 -- Turkish copy.
-        for paragraph in paragraphs("acceptance", self.offer):
+        heading, *body = paragraphs(f"acceptance-{self.offer.terms_version}", self.offer)
+        self._write(heading, 14.5, bold=True, color=DEEP)
+        for paragraph in body:
             self.ln(1)
             self._write(paragraph, 11, markup=True)
         self._indent(LEFT)
@@ -138,11 +148,16 @@ class _Pages(FPDF):
 
     def _seller(self) -> None:
         seller = self.offer.seller
-        self._rule(PAGE_BOTTOM, FRAME)
-        self.set_y(PAGE_BOTTOM + 3)
-        self._write(f"Teklifi veren: {seller.name} · Pyracast", 10, bold=True, color=DEEP)
         contact = (seller.phone, seller.mailbox, seller.registration)
-        self._write(" · ".join(part for part in contact if part), 10)
+        details = [seller.address, " · ".join(part for part in contact if part)]
+        name = f"Teklifi veren: {seller.name} · Pyracast"
+        text = "\n".join(line for line in details if line)
+        height = 3 + self._height(name, 10, bold=True) + self._height(text, 10)
+        top = min(SELLER_TOP, PAGE_BOTTOM - height)
+        self._rule(top, FRAME)
+        self.set_y(top + 3)
+        self._write(name, 10, bold=True, color=DEEP)
+        self._write(text, 10)
 
     def conditions(self) -> None:
         self.add_page()

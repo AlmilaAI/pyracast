@@ -521,7 +521,7 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
 def test_each_part_count_is_written_once_in_its_matrix() -> None:
     text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     jobs = ci_jobs()
-    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 14
+    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 40
     for suite in ("python", "web"):
         part = jobs[f"{suite}_part"]
         parts = part["strategy"]["matrix"]["part"]
@@ -616,7 +616,7 @@ def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
     names = [candidate.get("name") for candidate in job["steps"]]
 
     assert set(triggers("time-of-day.yml")) == {"schedule", "workflow_dispatch"}
-    assert matrix["clock"] == ["00:20", "09:20", "23:50"]
+    assert matrix["clock"] == ["5 days 00:20", "09:20", "23:50"]
     assert matrix["part"] == list(range(1, len(matrix["part"]) + 1))
     assert (
         f"--shard ${{{{ matrix.part }}}}/{len(matrix['part'])} "
@@ -643,7 +643,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
     assert "--combine-shards" in commands(jobs["python_coverage"])
     assert "npm run test:coverage-combine" in commands(jobs["web_coverage"])
     assert set(jobs["sonar"]["needs"]) == {PROOF_JOB, "python_coverage", "web_coverage"}
-    for name in ("audit", "python_coverage", "web_coverage", "same_tree"):
+    for name in ("audit", "same_tree"):
         assert jobs[name]["runs-on"] == "ubuntu-slim"
     assert {
         name: jobs[name]["timeout-minutes"]
@@ -1368,10 +1368,13 @@ def test_an_operator_dispatch_looks_up_no_release_and_fails_at_a_failed_download
 
 IMAGE_CHECKS = {
     "scan": SCAN_IMAGES_COMMAND,
-    "smoke": (
-        "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
-        '"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"'
-    ),
+    **{
+        f"smoke-{part}": (
+            "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
+            f'"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE" {part}'
+        )
+        for part in ("service", "recovery")
+    },
     "broker-rollback": 'bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"',
 }
 
@@ -2361,30 +2364,15 @@ SLIM_JOBS = {
         "ci_result",
         "same_tree",
         "audit",
-        "python_coverage",
-        "web_coverage",
         *STOP_JOBS,
     },
+    "draft.yml": {"changed_tests"},
     "release.yml": {"authorize", "cleanup"},
     SCHEDULED_AUDIT: {"audit"},
 }
 SLIM_TOOL_JOBS = {
     f"{SCHEDULED_AUDIT} audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
     "ci.yml audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
-    "ci.yml python_coverage": [
-        "actions/checkout",
-        "astral-sh/setup-uv",
-        "actions/download-artifact",
-        "actions/upload-artifact",
-        "actions/upload-artifact",
-        "actions/upload-artifact",
-    ],
-    "ci.yml web_coverage": [
-        "actions/checkout",
-        "actions/setup-node",
-        "actions/download-artifact",
-        "actions/upload-artifact",
-    ],
 }
 SLIM_PYTHON = (3, 12)
 SLIM_JOB_MINUTES = 15
@@ -2429,6 +2417,7 @@ def test_every_slim_job_fits_the_slim_runner_and_its_python() -> None:
         scripts |= set(SYSTEM_PYTHON_SCRIPT.findall(commands(job)))
     assert scripts == {
         "scripts/ci_result.py",
+        "scripts/draft_tests.py",
         "scripts/same_tree.py",
         "deploy/release_authorization.py",
         "deploy/release_scope.py",

@@ -16,13 +16,8 @@ from dramatiq.common import xq_name
 
 from pyracast.accounts.models import UserLanguagePreference
 from pyracast.forecasts.models import (
-    CollectionJob,
     DispatcherPhase,
     DispatcherStatus,
-    ForecastResult,
-    ForecastSnapshot,
-    RequestAttempt,
-    RequestPurpose,
 )
 from pyracast.metering.models import EpiasCollectionJob, OfficialIncident, OfficialResource
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
@@ -33,10 +28,10 @@ from pyracast.plants.models import Plant, ProductionImportJob
 from pyracast.platform_admin import read_models
 from tests.support.api import verified_admin
 from tests.support.budgets import assert_scale_invariant
-from tests.support.delivery_health import NOW, recent_forecast
-from tests.support.domain import ProviderSystem, System, make_system, with_provider_site
+from tests.support.delivery_health import NOW
+from tests.support.domain import System, make_system
 from tests.support.metering import connected
-from tests.support.plant_operations import make_plant, make_provider_plant
+from tests.support.plant_operations import make_plant
 from tests.support.rabbitmq import install_fake_rabbitmq
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -48,7 +43,6 @@ TURKISH = {
     "Workers": "Arka plan işleri",
     "Queues": "Kuyruklar",
     "Dead letters": "Teslim edilemeyen mesajlar",
-    "Provider requests per plant": "Santral baş\u0131na sağlay\u0131c\u0131 istekleri",
     "Message broker could not be read; queue counts are not shown.": (
         "Mesaj kuyruğu okunamad\u0131; kuyruk say\u0131lar\u0131 gösterilmiyor."
     ),
@@ -57,9 +51,6 @@ TURKISH = {
     "Not declared": "Tan\u0131mlanmam\u0131\u015f",
     "(Türkiye time)": "(Türkiye saati)",
     "Checked at": "Kontrol zaman\u0131",
-    "Why listed": "Listelenme nedeni",
-    "No provider forecast yet.": "Henüz sağlay\u0131c\u0131 tahmini yok.",
-    "Last provider forecast": "Son sağlay\u0131c\u0131 tahmini",
     "No plants currently match this check.": "Bu kontrole şu anda uyan santral yok.",
     "Showing 1\u20132 of 2": "2 kay\u0131ttan 1\u20132 gösteriliyor",
     "Showing 1\u20135 of 5": "5 kay\u0131ttan 1\u20135 gösteriliyor",
@@ -95,7 +86,7 @@ def dispatched(**fields: Any) -> None:
 
 class Channel:
     def queue_declare(self, queue: str, passive: bool = False) -> SimpleNamespace:
-        counts = {"default": (7, 1), "default.XQ": (3, 0)}.get(queue, (0, 0))
+        counts = {"epias": (7, 1), "epias.XQ": (3, 0)}.get(queue, (0, 0))
         return SimpleNamespace(
             method=SimpleNamespace(message_count=counts[0], consumer_count=counts[1])
         )
@@ -118,28 +109,19 @@ def broker(monkeypatch: pytest.MonkeyPatch, reachable: bool) -> None:
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
+def test_the_workers_panel_shows_phases_and_queues(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=True)
-    system = with_provider_site(make_system(approved=True))
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched(duration_ms=1250, published=4)
-    for _ in range(3):
-        RequestAttempt.objects.create(
-            provider_account=system.account,
-            binding=system.binding,
-            utc_day=NOW.date(),
-            created_at=NOW,
-            purpose=RequestPurpose.FORECAST,
-        )
     client = console(language)
 
     page = client.get("/admin/operations/")
 
     content = page.content.decode()
-    for english in ("Workers", "Queues", "Dead letters", "Provider requests per plant"):
+    for english in ("Workers", "Queues", "Dead letters"):
         assert text(language, english) in content, english
     assert "1250 ms" not in content
     assert text(language, "Running") in content
@@ -148,9 +130,8 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
         (queue.queue, queue.messages, queue.consumers, queue.dead_letters)
         for queue in page.context["broker"].queues
     ] == [
-        ("default", 7, 1, 3),
         ("notifications", 0, 0, 0),
-        ("epias", 0, 0, 0),
+        ("epias", 7, 1, 3),
         ("method", 0, 0, 0),
         ("retrospective", 0, 0, 0),
         ("outages", 0, 0, 0),
@@ -158,10 +139,6 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
     ]
     for phase in ("Plant preparation", "Background work", "Outage detection"):
         assert f">{text(language, phase)}</th>" in content
-    assert [
-        (row["plant_name"], row["today"], row["busiest_day"])
-        for row in page.context["provider_requests"]
-    ] == [(system.region.name, 3, 3)]
     assert page.context["health_summary"].checks == ()
 
     broker(monkeypatch, reachable=False)
@@ -183,8 +160,8 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
     rabbitmq = install_fake_rabbitmq(monkeypatch)
     declared = [queue for queue in QUEUES if queue != "outages"]
     rabbitmq.declare(*declared, *(xq_name(queue) for queue in declared))
-    rabbitmq.queues["default"].append(b"waiting")
-    rabbitmq.consumers["default"] = 1
+    rabbitmq.queues["epias"].append(b"waiting")
+    rabbitmq.consumers["epias"] = 1
     monkeypatch.setattr(
         "pyracast.background.broker.make_broker",
         lambda: RabbitmqBroker(url="amqp://broker.invalid/", confirm_delivery=True),
@@ -204,57 +181,14 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
         (queue.queue, queue.messages, queue.dead_letters, queue.missing)
         for queue in page.context["broker"].queues
     ] == [
-        ("default", 1, 0, False),
         ("notifications", 0, 0, False),
-        ("epias", 0, 0, False),
+        ("epias", 1, 0, False),
         ("method", 0, 0, False),
         ("retrospective", 0, 0, False),
         ("outages", None, None, True),
         ("outreach", 0, 0, False),
     ]
     assert rabbitmq.attempts == 1
-
-
-@pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_plant_drill_down_says_why_each_plant_is_listed(
-    monkeypatch: pytest.MonkeyPatch, language: str
-) -> None:
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = with_provider_site(make_system(approved=True))
-    CollectionJob.objects.filter(binding=system.binding).update(status="failed")
-    dispatched()
-    blocked_until = NOW + timedelta(hours=2)
-    system.account.request_blocked_until = blocked_until
-    system.account.save(update_fields=("request_blocked_until",))
-    client = console(language)
-
-    stale = client.get("/admin/plants/?issue=regions_without_recent_forecasts")
-    assert [plant.id for plant in stale.context["plants"]] == [system.region.pk]
-    content = stale.content.decode()
-    assert text(language, "Why listed") in content
-    assert text(language, "No provider forecast yet.") in content
-
-    last_forecast = NOW - timedelta(hours=27)
-    job = CollectionJob.objects.get(binding=system.binding)
-    CollectionJob.objects.filter(pk=job.pk).update(status="succeeded")
-    snapshot = ForecastSnapshot.objects.create(
-        job=job,
-        binding=system.binding,
-        raw_payload={},
-        normalized_intervals=[],
-        source_kind="forecast",
-        collected_at=last_forecast,
-        available_at=last_forecast,
-    )
-    ForecastResult.objects.create(snapshot=snapshot, payload={}, published_at=last_forecast)
-    old = client.get("/admin/plants/?issue=regions_without_recent_forecasts")
-    assert [plant.issue_time for plant in old.context["plants"]] == [last_forecast]
-    assert text(language, "Last provider forecast") in old.content.decode()
-
-    delayed = client.get("/admin/plants/?issue=provider_cooldowns")
-    assert [plant.id for plant in delayed.context["plants"]] == [system.region.pk]
-    assert [plant.issue_time for plant in delayed.context["plants"]] == [blocked_until]
-    assert f'datetime="{local(blocked_until)}"' in delayed.content.decode()
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -266,9 +200,9 @@ def test_a_check_without_matching_plants_shows_an_empty_filtered_list(
     dispatched()
     client = console(language)
 
-    page = client.get("/admin/plants/?issue=provider_cooldowns")
+    page = client.get("/admin/plants/?issue=weather_unreadable")
 
-    assert page.context["health_filter"].key == "provider_cooldowns"
+    assert page.context["health_filter"].key == "weather_unreadable"
     assert page.context["plants"] == []
     assert text(language, "No plants currently match this check.") in page.content.decode()
 
@@ -276,18 +210,15 @@ def test_a_check_without_matching_plants_shows_an_empty_filtered_list(
 def test_each_console_page_accepts_only_its_own_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    system = with_provider_site(make_system(approved=True))
-    CollectionJob.objects.filter(binding=system.binding).update(status="failed", scheduled_for=NOW)
-    system.account.request_blocked_until = NOW + timedelta(hours=1)
-    system.account.save(update_fields=("request_blocked_until",))
+    system = make_system(approved=True)
     dispatched()
     client = console("en")
 
-    operations = client.get("/admin/operations/?issue=provider_cooldowns")
+    operations = client.get("/admin/operations/?issue=weather_unreadable")
     assert operations.context["health_filter"] is None
-    assert operations.context["show_collections"] is True
+    assert operations.context["show_deliveries"] is True
     assert operations.context["show_dispatch"] is True
-    plants = client.get("/admin/plants/?issue=failed_collections")
+    plants = client.get("/admin/plants/?issue=failed_notifications")
     assert plants.context["health_filter"] is None
     assert [plant.id for plant in plants.context["plants"]] == [system.region.pk]
     assert client.get("/admin/plants/?issue=not_a_check").context["health_filter"] is None
@@ -298,48 +229,39 @@ def test_a_filtered_operations_section_says_how_many_rows_it_shows(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    system = with_provider_site(make_system(approved=True))
-    recent_forecast(system)
+    system = make_system(approved=True)
     dispatched()
-    for index in range(25):
-        CollectionJob.objects.create(
-            binding=system.binding,
-            target_date=NOW.date(),
-            scheduled_for=NOW - timedelta(minutes=index),
-            available_at=NOW,
-            status="failed",
-            lease_token=None,
-        )
+    failed_deliveries(system, 25, NOW)
     client = console("en")
 
-    page = client.get("/admin/operations/?issue=failed_collections")
+    page = client.get("/admin/operations/?issue=failed_notifications")
 
-    assert len(page.context["collections"]) == 20
+    assert len(page.context["deliveries"]) == 20
     assert "Showing 1\u201320 of 25" in page.content.decode()
 
-    second = client.get("/admin/operations/?issue=failed_collections&collections_page=2")
+    second = client.get("/admin/operations/?issue=failed_notifications&deliveries_page=2")
 
-    assert len(second.context["collections"]) == 5
+    assert len(second.context["deliveries"]) == 5
     content = second.content.decode()
     assert "Showing 21\u201325 of 25" in content
-    assert 'href="?issue=failed_collections&amp;collections_page=1"' in content
-    assert "collections_page=3" not in content
+    assert 'href="?issue=failed_notifications&amp;deliveries_page=1"' in content
+    assert "deliveries_page=3" not in content
 
 
-def failed_jobs(system: ProviderSystem, count: int, created_at: datetime) -> None:
-    first = CollectionJob.objects.count()
-    jobs = [
-        CollectionJob.objects.create(
-            binding=system.binding,
-            target_date=NOW.date(),
-            scheduled_for=NOW - timedelta(minutes=10, seconds=first + index),
-            available_at=NOW,
+def failed_deliveries(system: System, count: int, newest: datetime) -> None:
+    schedule, _ = ReminderSchedule.objects.get_or_create(
+        region=system.region, defaults={"effective_from": NOW - timedelta(days=3)}
+    )
+    for index in range(count):
+        scheduled_for = newest - timedelta(microseconds=index)
+        NotificationDelivery.objects.create(
+            schedule=schedule,
+            region_revision=system.region.revision,
+            scheduled_for=scheduled_for,
+            preparation_deadline=scheduled_for + PREPARATION_GRACE,
+            available_at=scheduled_for,
             status="failed",
-            lease_token=None,
         )
-        for index in range(count)
-    ]
-    CollectionJob.objects.filter(pk__in=[job.pk for job in jobs]).update(created_at=created_at)
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -348,25 +270,24 @@ def test_operations_lists_show_the_last_24_hours_until_all_work_is_asked_for(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    system = with_provider_site(make_system(approved=True))
+    system = make_system(approved=True)
     dispatched()
-    CollectionJob.objects.filter(binding=system.binding).delete()
-    failed_jobs(system, 2, NOW - timedelta(hours=24))
-    failed_jobs(system, 3, NOW - timedelta(hours=24, microseconds=1))
+    failed_deliveries(system, 2, NOW - timedelta(hours=24) + timedelta(microseconds=1))
+    failed_deliveries(system, 3, NOW - timedelta(hours=24, microseconds=1))
     client = console(language)
 
     recent = client.get("/admin/operations/")
 
-    assert recent.context["collections_page"].paginator.count == 2
+    assert recent.context["deliveries_page"].paginator.count == 2
     content = recent.content.decode()
     assert text(language, "Showing 1\u20132 of 2") in content
     assert text(language, "Show all work") in content
     assert text(language, "Work of the last 24 hours and all open work.") not in content
     assert 'href="/admin/operations/?window=all"' in content
 
-    everything = client.get("/admin/operations/?window=all&collections_page=1")
+    everything = client.get("/admin/operations/?window=all&deliveries_page=1")
 
-    assert everything.context["collections_page"].paginator.count == 5
+    assert everything.context["deliveries_page"].paginator.count == 5
     content = everything.content.decode()
     assert text(language, "Showing 1\u20135 of 5") in content
     assert text(language, "All work.") in content
@@ -379,38 +300,22 @@ def test_a_selected_check_lists_its_rows_whatever_their_age(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    system = with_provider_site(make_system(approved=True))
+    system = make_system(approved=True)
     dispatched()
-    CollectionJob.objects.filter(binding=system.binding).delete()
-    job = CollectionJob.objects.create(
-        binding=system.binding,
-        target_date=NOW.date(),
-        scheduled_for=NOW - timedelta(hours=30),
-        available_at=NOW - timedelta(hours=30),
+    old = NOW - timedelta(hours=30)
+    delivery = NotificationDelivery.objects.create(
+        schedule=ReminderSchedule.objects.create(region=system.region, effective_from=old),
+        region_revision=system.region.revision,
+        scheduled_for=old,
+        preparation_deadline=old + PREPARATION_GRACE,
+        available_at=old,
     )
-    CollectionJob.objects.filter(pk=job.pk).update(created_at=NOW - timedelta(hours=30))
     client = console("en")
 
-    page = client.get("/admin/operations/?issue=overdue_collections")
+    page = client.get("/admin/operations/?issue=overdue_notifications")
 
-    assert [row["id"] for row in page.context["collections"]] == [job.pk]
+    assert [row["id"] for row in page.context["deliveries"]] == [delivery.pk]
     assert "Show all work" not in page.content.decode()
-
-
-def old_collections(system: ProviderSystem, _plant: Plant, old: datetime) -> list[int]:
-    jobs = [
-        CollectionJob.objects.create(
-            binding=system.binding,
-            target_date=NOW.date(),
-            scheduled_for=old + timedelta(minutes=index),
-            available_at=old,
-            status=status,
-            lease_token=None,
-        ).pk
-        for index, status in enumerate(("retry", "failed"))
-    ]
-    CollectionJob.objects.filter(pk__in=jobs).update(created_at=old)
-    return jobs
 
 
 def old_deliveries(system: System, _plant: Plant, old: datetime) -> list[int]:
@@ -448,7 +353,6 @@ def old_metering(_system: System, _plant: Plant, old: datetime) -> list[int]:
 @pytest.mark.parametrize(
     ("scope", "rows"),
     [
-        ("collections", old_collections),
         ("deliveries", old_deliveries),
         ("metering", old_metering),
     ],
@@ -456,13 +360,13 @@ def old_metering(_system: System, _plant: Plant, old: datetime) -> list[int]:
 def test_open_work_older_than_a_day_stays_listed_until_it_ends(
     monkeypatch: pytest.MonkeyPatch,
     scope: str,
-    rows: Callable[[ProviderSystem, Plant, datetime], list[int]],
+    rows: Callable[[System, Plant, datetime], list[int]],
 ) -> None:
     system, plant, _ = connected(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
     dispatched()
-    open_row, finished = rows(with_provider_site(system), plant, NOW - timedelta(hours=48))
+    open_row, finished = rows(system, plant, NOW - timedelta(hours=48))
 
     page = console("en").get("/admin/operations/")
 
@@ -488,14 +392,13 @@ def test_a_filtered_operations_page_reads_only_the_list_it_shows(
     dispatched()
     client = console("en")
 
-    client.get("/admin/operations/?issue=failed_collections")
-    assert paged == [CollectionJob]
+    client.get("/admin/operations/?issue=failed_notifications")
+    assert paged == [NotificationDelivery]
 
     paged.clear()
     client.get("/admin/operations/")
-    assert len(paged) == 6
+    assert len(paged) == 5
     assert set(paged) == {
-        CollectionJob,
         NotificationDelivery,
         EpiasCollectionJob,
         ProductionImportJob,
@@ -530,30 +433,33 @@ def test_the_window_links_keep_the_rest_of_the_query_and_start_each_list_again(
     dispatched()
     client = console("en")
 
-    recent = client.get("/admin/operations/?issue=provider_cooldowns&collections_page=2")
-    assert 'href="/admin/operations/?issue=provider_cooldowns&amp;window=all"' in (
+    recent = client.get("/admin/operations/?issue=overdue_market_acquisitions&metering_page=2")
+    assert 'href="/admin/operations/?issue=overdue_market_acquisitions&amp;window=all"' in (
         recent.content.decode()
     )
 
     everything = client.get(
-        "/admin/operations/?issue=provider_cooldowns&window=all&deliveries_page=2"
+        "/admin/operations/?issue=overdue_market_acquisitions&window=all&deliveries_page=2"
     )
-    assert 'href="/admin/operations/?issue=provider_cooldowns"' in everything.content.decode()
+    assert (
+        'href="/admin/operations/?issue=overdue_market_acquisitions"' in everything.content.decode()
+    )
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-@pytest.mark.parametrize("query", ["", "?window=all&collections_page=2&deliveries_page=x"])
+@pytest.mark.parametrize("query", ["", "?window=all&metering_page=2&deliveries_page=x"])
 def test_the_operations_page_reads_a_fixed_number_of_statements_whatever_it_lists(
     monkeypatch: pytest.MonkeyPatch, query: str
 ) -> None:
-    system, _ = make_provider_plant(monkeypatch)
+    system, _ = make_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
     dispatched()
     client = console("en")
 
     def seed(count: int) -> None:
-        failed_jobs(system, count, NOW - timedelta(minutes=1))
+        listed = NotificationDelivery.objects.count()
+        failed_deliveries(system, count, NOW - timedelta(minutes=1, seconds=listed))
 
     assert_scale_invariant(
         seed, lambda: client.get(f"/admin/operations/{query}"), small=1, large=30

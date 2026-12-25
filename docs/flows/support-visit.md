@@ -3,7 +3,8 @@
 A platform administrator opens one workspace from the console for a fixed time and acts as its administrator:
 `src/pyracast/accounts/support.py`, `src/pyracast/api/permissions.py`.
 
-- Opening needs a reason and a fresh confirmation; an account holds one open visit, and it ends on Leave, at
+- Opening needs a reason and a current [console proof](platform-console.md#entering-the-console), by passkey
+  once the operator holds one; an account holds one open visit, and it ends on Leave, at
   its deadline, on sign-out or when the account loses platform rights or its second factor. A database
   restore that holds work ends every open visit and session
   ([backups](host-supervision-and-alerting.md#backups)).
@@ -16,7 +17,7 @@ A platform administrator opens one workspace from the console for a fixed time a
   a previous result. A replay records no second change.
 - During a visit, console connection and reconnection actions are blocked in every session of that
   operator. Workspace confirmation applies only to the selected plant and requires editing.
-- Editing needs an enrolled passkey and a passkey confirmation inside the confirmation window.
+- Turning editing on needs an enrolled passkey and a console proof by it; it lasts until turned off or the visit ends.
 - A change is recorded with it, in one transaction, by method, resource and site only. Customers see
   Pyracast support as the actor and no email names who acted. Visit records are never deleted; a visit keeps
   nothing on the device.

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any
 
 from django import forms
@@ -46,13 +47,33 @@ class ContactForm(forms.Form):
         help_text=gettext_lazy("Needed if they asked us to write."),
     )
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    source = LineField(
+        max_length=120,
+        required=False,
+        label=gettext_lazy("Where did you get the address?"),
+        help_text=gettext_lazy(
+            "If you fill it in, the first email says: “Adresinizi … üzerinden aldık.”"  # noqa: RUF001 -- Turkish copy.
+        ),
+    )
+
+    def __init__(self, *args: Any, firms: Sequence[str], **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self.fields["company"] = forms.TypedChoiceField(
+            choices=[*enumerate(firms)],
+            coerce=int,
+            required=len(firms) > 1,
+            label=gettext_lazy("Company"),
+        )
         # Only an address unlike the company's others raises the question.
         self.asks_about_domain = False
 
     def clean_address(self) -> str:
         return plain_address(self.cleaned_data["address"].strip().lower())
+
+    def clean_source(self) -> str:
+        source: str = self.cleaned_data["source"]
+        refuse_figures_and_verdicts(source)
+        return source
 
     def clean(self) -> dict[str, Any] | None:
         data = super().clean()
@@ -69,6 +90,7 @@ class ContactForm(forms.Form):
             address=data["address"],
             reason=ContactReason(data["reason"]),
             request=data["request"],
+            source=data["source"],
             domain_confirmed=data["domain_confirmed"],
         )
 
@@ -98,8 +120,11 @@ class TextForm(forms.Form):
         return text
 
 
-class SendForm(forms.Form):
+class SeenForm(forms.Form):
     seen = forms.CharField(max_length=64, widget=forms.HiddenInput)
+
+
+class SendForm(SeenForm):
     when = forms.ChoiceField(choices=[(when.value, when.name) for when in When])
 
 

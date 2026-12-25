@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -224,7 +225,7 @@ def pytest_stage(
     return Stage("pytest", [*command, *pytest_arguments], requires=(CATALOGS.name,))
 
 
-def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
+def collect_slice(output: Path, root: Path, environment: dict[str, str], number: str) -> int:
     command = [
         sys.executable,
         "-m",
@@ -232,34 +233,58 @@ def collect_tests(output: Path, root: Path, environment: dict[str, str]) -> int:
         "-p",
         "scripts.pytest_inventory",
         "--collect-only",
+        # Nothing runs, so no assertion needs the rewriting that explains its failure.
+        "--assert=plain",
         "-n",
         "0",
         "--no-cov",
     ]
     return run_stages(
-        [CATALOGS, Stage("collect tests", command, requires=(CATALOGS.name,))],
+        [Stage(f"collect tests {number}", command)],
         root,
-        environment | {"PYRACAST_TEST_INVENTORY": str(output.resolve())},
+        environment
+        | {"PYRACAST_TEST_INVENTORY": str(output), "PYRACAST_TEST_INVENTORY_SLICE": number},
     )
+
+
+def collect_tests(directory: Path, root: Path, environment: dict[str, str]) -> int:
+    """Write the tests of the whole suite, one file for each processor's slice of the modules."""
+    if result := run_stages([CATALOGS], root, environment):
+        return result
+    count = os.process_cpu_count() or 1
+    with ThreadPoolExecutor(count) as pool:
+        codes = pool.map(
+            lambda index: collect_slice(
+                directory / f"{index}.json", root, environment, f"{index}/{count}"
+            ),
+            range(1, count + 1),
+        )
+        return next(filter(None, codes), 0)
 
 
 def independent_inventory(root: Path, environment: dict[str, str]) -> list[str] | None:
     with tempfile.TemporaryDirectory() as temporary:
-        inventory = Path(temporary) / "inventory.json"
-        if collect_tests(inventory, root, environment):
+        directory = Path(temporary).resolve()
+        if collect_tests(directory, root, environment):
             return None
-        expected: object = json.loads(inventory.read_text(encoding="utf-8"))
-    if not isinstance(expected, list) or not all(isinstance(node, str) for node in expected):
-        raise ValueError("Invalid independent test collection")
-    return expected
+        slices: list[object] = [
+            json.loads(path.read_text(encoding="utf-8")) for path in directory.glob("*.json")
+        ]
+    expected: list[str] = []
+    for nodes in slices:
+        if not isinstance(nodes, list) or not all(isinstance(node, str) for node in nodes):
+            raise ValueError("Invalid independent test collection")
+        expected.extend(nodes)
+    return sorted(expected)
 
 
-def coverage_stages(files: list[Path]) -> list[Stage]:
-    coverage = [sys.executable, "-m", "coverage"]
-    return [
-        Stage("coverage combine", [*coverage, "combine", "--keep", *map(str, files)]),
-        Stage("coverage xml", [*coverage, "xml", "--fail-under=0"], requires=("coverage combine",)),
-    ]
+def combine_stage(files: list[Path]) -> Stage:
+    command = [sys.executable, "-m", "coverage", "combine", "--keep", *map(str, files)]
+    return Stage("coverage combine", command)
+
+
+def xml_stage() -> Stage:
+    return Stage("coverage xml", [sys.executable, "-m", "coverage", "xml", "--fail-under=0"])
 
 
 def floor_stage(floor: int) -> Stage:
@@ -356,14 +381,20 @@ def combine_shards(
     failures = evidence.failures
     with tempfile.TemporaryDirectory() as temporary:
         coverage_environment = environment | {"COVERAGE_FILE": str(Path(temporary) / ".coverage")}
-        if result := run_stages(coverage_stages(evidence.files), root, coverage_environment):
+        if result := run_stages([combine_stage(evidence.files)], root, coverage_environment):
             return result
+        with ThreadPoolExecutor() as pool:
+            reported, verdict = pool.map(
+                lambda stage: run_stages([stage], root, coverage_environment),
+                (xml_stage(), floor_stage(floor)),
+            )
+        if reported:
+            return reported
         write_json(root / "test-results.json", dict(sorted(evidence.results.items())))
         write_step_output(environment, "failed-tests", len(failures))
         if not failures:
             # A failed or bounded test's time is not its healthy time.
             write_json(root / "test-durations.json", evidence.durations())
-        verdict = run_stages([floor_stage(floor)], root, coverage_environment)
         lines: list[str] = []
         if failures:
             total = covered_percent(root, coverage_environment)

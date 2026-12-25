@@ -1219,12 +1219,12 @@ function observedCase(
 async function reportFailedCases(
     reporters: Reporter[],
     cases: TestCase[],
-    failOnFlakyTests = false,
+    config: Partial<FullConfig> = {},
 ): Promise<void> {
-    const config = { rootDir: process.cwd(), failOnFlakyTests } as FullConfig;
+    const observed = { rootDir: process.cwd(), ...config } as FullConfig;
     const suite = { allTests: () => cases } as unknown as Suite;
     for (const reporter of reporters) {
-        reporter.onBegin?.(config, suite);
+        reporter.onBegin?.(observed, suite);
         await reporter.onEnd?.({
             status: "failed",
             startTime: new Date(0),
@@ -1296,7 +1296,7 @@ test("a web part failure summary counts a flaky retry once", async () => {
                         ],
                     ),
                 ],
-                true,
+                { failOnFlakyTests: true },
             );
 
             const report = readFileSync(summary, "utf8");
@@ -1308,6 +1308,33 @@ test("a web part failure summary counts a flaky retry once", async () => {
         },
     );
 });
+
+for (const [shard, label] of [
+    [{ current: 2, total: 3 }, "Web part 2/3"],
+    [null, "Web part 1/1"],
+] as const) {
+    test(`a failure reporter named on the command line reports ${label}`, async () => {
+        await withSummary({ GITHUB_RUN_ATTEMPT: "1" }, async (summary) => {
+            await reportFailedCases(
+                [new FailureReporter({})],
+                [
+                    observedCase(
+                        "tests/sample.spec.ts",
+                        "case-1",
+                        "example",
+                        "unexpected",
+                        [failedExecution("Wrong total")],
+                    ),
+                ],
+                { shard: shard && { ...shard } },
+            );
+
+            const report = readFileSync(summary, "utf8");
+            expect(report).toContain(`### ${label}`);
+            expect(report).toContain("[test]: Wrong total");
+        });
+    });
+}
 
 test("a web part failure summary keeps the cleanup error from an interrupted retry", async () => {
     await withSummary({}, async (summary) => {

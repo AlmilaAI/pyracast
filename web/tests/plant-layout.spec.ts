@@ -7,6 +7,7 @@ import {
     licensed100MwUnits,
     licensed1MwUnits,
     mockApi,
+    ownSiteRegime,
     paged,
     plant,
     region,
@@ -268,7 +269,7 @@ function makePlant({
                           rows.find((r) => r.state === "current")?.first_day ??
                               rows[0]?.first_day ??
                               "2025-10-01",
-                          {},
+                          { actor: "workspace_admin" },
                       ),
                   ]
                 : [],
@@ -913,6 +914,45 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     expect(positiveWrites).toHaveLength(0);
 });
 
+test("only an own-site plant's grid limit can be cleared, and never set to zero", async ({
+    page,
+}) => {
+    const limited = {
+        reason: "export_limit_below_inverter_capacity" as const,
+        rows: [{ ...declaredRoofRow, export_limit_mw: 10 }],
+        measurementBasis: "ac_generation" as const,
+    };
+    await mockForecastNoticeSettings(page, { ...limited, ownSite: true });
+    const writes: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/capacity/", (route) => {
+        writes.push(route.request().postDataJSON() as Record<string, unknown>);
+        return route.fulfill({ status: 400, json: {} });
+    });
+    await page.goto(settingsPath);
+    const capacity = sectionByHeading(page, "Capacity");
+    await capacity.getByRole("button", { name: /MWp/ }).click();
+    const limit = capacity.getByLabel("Grid export limit (MW)");
+    await limit.fill("0");
+    await capacity.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(limit.and(page.locator(":invalid"))).toHaveCount(1);
+    expect(writes).toHaveLength(0);
+
+    await limit.fill("");
+    await capacity.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => writes).toHaveLength(1);
+    expect(writes[0]?.export_limit_mw).toBeNull();
+
+    await mockForecastNoticeSettings(page, { ...limited, ownSite: false });
+    await page.goto(settingsPath);
+    await capacity.getByRole("button", { name: /MWp/ }).click();
+    await limit.fill("");
+    await capacity.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(limit.and(page.locator(":invalid"))).toHaveCount(1);
+    await expect(capacity.getByText(/^Enter it only if a device/)).toHaveCount(
+        0,
+    );
+});
+
 type ForecastUnavailableReason =
     | "unsupported_mounting"
     | "undeclared_array_direction"
@@ -931,6 +971,7 @@ async function mockForecastNoticeSettings(
         language = "en",
         suspended = false,
         supportVisitEditing,
+        ownSite,
     }: {
         reason: ForecastUnavailableReason;
         rows: LayoutRow[];
@@ -939,6 +980,7 @@ async function mockForecastNoticeSettings(
         language?: "en" | "tr";
         suspended?: boolean;
         supportVisitEditing?: boolean;
+        ownSite?: boolean;
     },
 ) {
     await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -1010,13 +1052,14 @@ async function mockForecastNoticeSettings(
                           rows.find((r) => r.state === "current")?.first_day ??
                               rows[0]?.first_day ??
                               "2025-10-01",
-                          {},
+                          { actor: "workspace_admin" },
                       ),
                   ]
                 : [],
             production_start: "2025-10-01",
             eic: "48W0000000001234",
         },
+        regime: ownSite ? ownSiteRegime : null,
         capacity: {
             revision: 3,
             rows,
@@ -1059,7 +1102,7 @@ const forecastReasonCopy = {
         undeclared_array_direction:
             "Forecasts wait until Pyracast records the direction your fixed panels face.",
         export_limit_below_inverter_capacity:
-            "Forecasts are not yet available while the grid export limit is below the inverter capacity.",
+            "Forecasts are not yet available while the grid export limit is below the inverter capacity. If no device applies this limit, clear it in Settings → Technical details.",
         missing_inverter_capacity:
             "Enter the inverter capacity in Settings → Technical details to get forecasts.",
         missing_inverter_capacity_readonly:
@@ -1074,7 +1117,7 @@ const forecastReasonCopy = {
         undeclared_array_direction:
             "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedilene kadar tahminler bekler.",
         export_limit_below_inverter_capacity:
-            "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor.",
+            "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor. Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin.",
         missing_inverter_capacity:
             "Tahmin için Ayarlar → Teknik bilgiler bölümünden inverter gücünü girin.",
         missing_inverter_capacity_readonly:

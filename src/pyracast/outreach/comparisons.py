@@ -1,6 +1,7 @@
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from django.db import OperationalError
 from django.db.models import Exists, OuterRef, QuerySet
@@ -11,21 +12,25 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach.comparison_table import comparison_table, table_name
 from pyracast.outreach.evidence import read_evidence
 from pyracast.outreach.figures import Figures, LeftOut, Period, Reason, compare
-from pyracast.outreach.models import Comparison, OutreachMail
-from pyracast.outreach.people import Firm, team
-from pyracast.outreach.statement import shown_periods, write_statement
+from pyracast.outreach.models import COMMITTED, Comparison, OutreachMail
+from pyracast.outreach.people import Firm, NotWritten, Person, not_written, team
+from pyracast.outreach.statement import Statement, shown_periods, write_statement
 from pyracast.plants.models import Plant
+
+
+def every_comparable_plant() -> QuerySet[Plant]:
+    return (
+        Plant.objects.active()
+        .filter(current_configuration__isnull=False)
+        .select_related("region__tenant", "current_configuration")
+    )
 
 
 def comparable_plants(firm: Firm) -> QuerySet[Plant]:
     if firm.tenant_id is None:
         return Plant.objects.none()
-    return (
-        Plant.objects.active()
-        .filter(region__tenant_id=firm.tenant_id, current_configuration__isnull=False)
-        .select_related("region", "current_configuration")
-        .order_by("name", "pk")
-    )
+    plants = every_comparable_plant().filter(region__tenant_id=firm.tenant_id)
+    return plants.order_by("name", "pk")
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,26 +42,42 @@ class Compared:
     figures: Figures
     public: bool
 
-    @property
-    def seen(self) -> str:
-        """Names exactly these figures, so nobody sends others than the ones looked at."""
+    def seen(self, periods: Sequence[Period]) -> str:
+        """Names exactly what a mail about each period says, so nobody sends what he did not see."""
         shown = [
-            (period.first, period.last, period.reason, period.errors, len(period.counted))
-            for period in self.figures.offered
+            (*period.span, period.reason, self._statement(period) if period.counted else None)
+            for period in periods
         ]
         return hashlib.sha256(repr((self.plant.pk, self.public, shown)).encode()).hexdigest()
 
+    @property
+    def restriction(self) -> str:
+        if self.public:
+            return ""
+        return _("This plant's production is not public. Only people of the team may get it.")
+
+    def readers(self, people: Sequence[Person]) -> tuple[list[Person], list[NotWritten]]:
+        """Of one firm: production nobody else can read stays in the team of its plant."""
+        outside = [] if self.public else [person for person in people if person.member_id is None]
+        if not outside:
+            return list(people), []
+        return [person for person in people if person not in outside], [
+            not_written(outside, self.restriction)
+        ]
+
+    def _statement(self, period: Period) -> Statement:
+        return write_statement(self.plant.name, period, self.figures.longest, public=self.public)
+
     def freeze(self, period: Period) -> Comparison:
         """Not saved yet: the mail that shows it saves it."""
-        longest = self.figures.longest
-        shown = shown_periods(period, longest)
+        shown = shown_periods(period, self.figures.longest)
         return Comparison(
             plant=self.plant,
             plant_name=self.plant.name,
             first_month=period.first,
             last_month=period.last,
             public=self.public,
-            statement=write_statement(self.plant.name, period, longest, public=self.public),
+            statement=self._statement(period),
             table=comparison_table(self.plant.name, shown, self.read_at, public=self.public),
             table_name=table_name(self.plant.name, period),
             created_at=self.read_at,
@@ -71,6 +92,17 @@ def compare_plant(plant: Plant, now: datetime) -> Compared:
             ErrorCode.INVALID_REQUEST, _("Reading this plant took too long. Try again."), status=503
         ) from error
     return Compared(plant, now, compare(evidence.months), evidence.public)
+
+
+def committed_mails(plant: Plant | None, first: date, last: date) -> QuerySet[OutreachMail]:
+    """What left, or is planned, about this period of the plant."""
+    return OutreachMail.objects.filter(
+        copy_of=None,
+        status__in=COMMITTED,
+        comparison__plant=plant,
+        comparison__first_month=first,
+        comparison__last_month=last,
+    )
 
 
 def uses_us(firm: Firm) -> bool:
@@ -100,7 +132,7 @@ _REASONS = {
         "unknown size, was stopped or limited."
     ),
     Reason.PLAN_CLOSER: gettext_lazy("The KGÜP was closer to the production than we were."),
-    Reason.SMALL: gettext_lazy("The difference is only %(percent)s percent; it may be chance."),
+    Reason.SMALL: gettext_lazy("There is no clear difference in this period."),
     Reason.FEW_DAYS: gettext_lazy("The lead comes from only a few days."),
     Reason.NOT_LASTING: gettext_lazy(
         "Over the last 3 months or the longest period we were not ahead."
@@ -125,8 +157,7 @@ def reason_text(period: Period) -> str:
     if period.reason == Reason.MISSING:
         cause, gap = period.largest_gap
         return str(_GAPS[cause]) % {"gap": gap, "days": period.days}
-    text = str(_REASONS[period.reason])
-    return text % {"percent": period.percent} if period.reason == Reason.SMALL else text
+    return str(_REASONS[period.reason])
 
 
 def drop_unused_comparisons(_cutoff: datetime, limit: int) -> int:

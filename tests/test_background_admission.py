@@ -55,7 +55,7 @@ from pyracast.plants.models import MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
-from tests.support.domain import NOW, System, with_provider_site
+from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.job_states import (
     complete_meter_requirement,
@@ -575,13 +575,11 @@ def test_background_admission_respects_both_morning_boundaries(
         assert take_phase(cycle, "background") == PhaseOutcome(published=1)
 
 
-@pytest.mark.parametrize("work", ["catch-up", "running-method", "forecast-lookahead", "foreground"])
+@pytest.mark.parametrize("work", ["catch-up", "running-method", "retry-lookahead", "foreground"])
 def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, work: str
 ) -> None:
     system, plant = fixed_site(monkeypatch)
-    system = with_provider_site(system)
-    CollectionJob.objects.update(status="succeeded")
     linked = meter(system, plant)
     background = production_job(linked, NOW, day=NOW.date() - 2 * DAY)
     assert take_phase(cycle, "background") == PhaseOutcome(published=1)
@@ -603,16 +601,13 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
             lease_token=uuid4(),
             lease_expires_at=NOW + LEASE,
         )
-    elif work == "forecast-lookahead":
-        blocker, _ = CollectionJob.objects.update_or_create(
-            binding=system.binding,
-            endpoint="forecasts",
-            scheduled_for=NOW,
-            defaults={
-                "available_at": NOW + timedelta(seconds=60),
-                "target_date": NOW.date(),
-                "status": "retry",
-            },
+    elif work == "retry-lookahead":
+        blocker = MethodSlotJob.objects.create(
+            plant=plant,
+            slot_at=NOW.replace(hour=5, minute=40),
+            available_at=NOW + timedelta(seconds=60),
+            status="retry",
+            attempts=1,
         )
     else:
         blocker = production_job(linked, NOW, background=False, retry_until=NOW + LEASE)

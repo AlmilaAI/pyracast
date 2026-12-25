@@ -14,17 +14,13 @@ import { useApiList } from "@/lib/api/query";
 import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
+import { endsAhead } from "@/lib/outage-days";
 import { focusFragmentTarget, sectionUnavailable } from "@/lib/on-demand";
 import { isCheckedLoss, isPartial, stopHoursFragment } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
-import {
-    followSubmission,
-    UnconfirmedNotice,
-    WriteFailure,
-    type Submitted,
-} from "@/ui/form";
+import { UnconfirmedNotice, type Submitted } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
@@ -37,6 +33,7 @@ import {
     reduceOutages,
     type Hold,
     type Live,
+    type Outage,
     type OutageChange,
     type OutageEvent,
     type OutageRow,
@@ -47,6 +44,7 @@ import {
 import { staleVersion } from "./outage/change";
 import {
     classifyReturnChange,
+    isAskedAbout,
     openLossPlacement,
     type ReturnOutcome,
     type Proposal,
@@ -54,7 +52,6 @@ import {
 import {
     ForecastUpdatingReceipt,
     largeUpdateConfirmation,
-    receiptForecastDate,
     type ForecastUpdateReceipt,
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
@@ -120,7 +117,7 @@ export function Outages({
     const exportFile = useTranslations("ExportFile");
     const reason = useCodeLabel("Outages.proposalReasons");
     const label = useLabel();
-    const receipt = useReceipt();
+    const receipt = useReceipt({ outage: true });
     const { manage: direct, propose } = useWorkspaceCapabilities();
     const plant = useExportPlant();
     const [screen, setScreen] = useState(INITIAL_OUTAGES);
@@ -154,12 +151,10 @@ export function Outages({
     const [returnOutcome, setReturnOutcome] = useState<ReturnOutcome | null>(
         null,
     );
-    const [pendingConfirm, setPendingConfirm] = useState<{
+    const [largeUpdate, setLargeUpdate] = useState<{
         impact: LargeUpdateConfirmation;
-        change: OutageChange;
         key: string;
     } | null>(null);
-    const [confirmError, setConfirmError] = useState<unknown>(null);
     const [updateReceipt, setUpdateReceipt] =
         useState<ForecastUpdateReceipt | null>(null);
     const locked = lossActivity.busy;
@@ -215,14 +210,11 @@ export function Outages({
         }
     }
     const configured = configuration?.id ?? null;
-    async function submit(
-        entered: OutageChange,
-        options?: { confirmLargeUpdate?: boolean; reuseKey?: string },
-    ): Promise<Submitted> {
+    async function submit(entered: OutageChange): Promise<Submitted> {
         const next = reduceOutages(screen, {
             type: "send",
             payload: attemptPayload(entered, direct, configured),
-            key: options?.reuseKey ?? crypto.randomUUID(),
+            key: largeUpdate?.key ?? crypto.randomUUID(),
             change: entered,
         });
         const phase = next.workflow?.phase;
@@ -231,7 +223,6 @@ export function Outages({
         const { change, key } = phase.sent;
         setReturnOutcome(null);
         setUpdateReceipt(null);
-        setConfirmError(null);
         let proposal: Proposal | null;
         let forecastUpdate: ForecastUpdateReceipt | null;
         try {
@@ -239,7 +230,7 @@ export function Outages({
             const result = await submitOutageChange(scope, change, {
                 key,
                 direct,
-                confirmLargeUpdate: options?.confirmLargeUpdate,
+                confirmLargeUpdate: !!largeUpdate,
             });
             proposal = result.proposal;
             forecastUpdate = result.forecastUpdate;
@@ -254,10 +245,10 @@ export function Outages({
                     direct,
                 });
                 setScreen(reset);
-                setPendingConfirm({ impact, change, key });
+                setLargeUpdate({ impact, key });
                 return "held";
             }
-            setPendingConfirm(null);
+            if (!(error instanceof UnconfirmedError)) setLargeUpdate(null);
             const current =
                 change.action === "create"
                     ? null
@@ -280,24 +271,9 @@ export function Outages({
             void reload();
             throw new DisplayError(t("staleEdit"));
         }
-        setPendingConfirm(null);
+        setLargeUpdate(null);
         apply({ type: "answered" });
         return () => finishSent(change, proposal, forecastUpdate);
-    }
-    async function confirmLarge() {
-        if (!pendingConfirm) return;
-        const target = pendingConfirm;
-        setConfirmError(null);
-        try {
-            await followSubmission(
-                await submit(target.change, {
-                    confirmLargeUpdate: true,
-                    reuseKey: target.key,
-                }),
-            );
-        } catch (error) {
-            setConfirmError(error);
-        }
     }
     async function finishSent(
         change: OutageChange,
@@ -358,10 +334,7 @@ export function Outages({
         workflow?.kind === "resolve" || workflow?.kind === "cancel"
             ? workflow
             : null;
-    function dismissConfirm() {
-        setPendingConfirm(null);
-        setConfirmError(null);
-    }
+    const dismissConfirm = () => setLargeUpdate(null);
     function open(target: OutageTarget) {
         if (!derived.acts) return;
         setReturnOutcome(null);
@@ -390,13 +363,13 @@ export function Outages({
         dismissConfirm();
         apply({ type: "close" });
     }
+    const isPlan = (outage: Outage) =>
+        outage.status === "planned" || endsAhead(outage, timezone);
     const today = plantDay(timezone);
     const card = (outage: OutageRow) => {
         const placement = openLossPlacement(outage, {
             propose,
             hasCard: true,
-            timezone,
-            today,
         });
         const cardWorkflow = carded?.outage.id === outage.id ? carded : null;
         const resolveLabel = isPartial(outage.effect)
@@ -411,8 +384,9 @@ export function Outages({
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
                 onLossSlot={
-                    isCheckedLoss(outage.effect) &&
-                    (active || lossActivity.editingId === outage.id)
+                    isAskedAbout(outage) ||
+                    (isCheckedLoss(outage.effect) &&
+                        lossActivity.editingId === outage.id)
                         ? registerLossSlot
                         : undefined
                 }
@@ -429,10 +403,7 @@ export function Outages({
                     outage.declared_configuration_id !== configuration.id
                 }
                 workflow={cardWorkflow}
-                largeConfirm={
-                    cardWorkflow ? (pendingConfirm?.impact ?? null) : null
-                }
-                onConfirmLarge={() => void confirmLarge()}
+                largeConfirm={cardWorkflow && (largeUpdate?.impact ?? null)}
                 onDismissConfirm={dismissConfirm}
                 onOpen={(kind) => open({ kind, outage })}
                 onClose={closeWorkflow}
@@ -477,15 +448,18 @@ export function Outages({
                 {updateReceipt && (
                     <ForecastUpdatingReceipt
                         receipt={updateReceipt}
-                        forecastHref={routes.plant(
-                            scope.tenant_id,
-                            scope.region_id,
-                            "forecast",
-                            { date: receiptForecastDate(updateReceipt, today) },
-                        )}
+                        forecast={{
+                            today,
+                            href: (date) =>
+                                routes.plant(
+                                    scope.tenant_id,
+                                    scope.region_id,
+                                    "forecast",
+                                    { date },
+                                ),
+                        }}
                     />
                 )}
-                {confirmError != null && <WriteFailure error={confirmError} />}
                 {/* The open workflow says the same itself, and the page says it once. */}
                 {unavailable && unavailable !== hold && (
                     <Notice>{unavailable}</Notice>
@@ -505,8 +479,7 @@ export function Outages({
                     planning={
                         editing.kind === "create"
                             ? !!editing.planned
-                            : (editing.stale?.before ?? editing.outage)
-                                  .status === "planned"
+                            : isPlan(editing.stale?.before ?? editing.outage)
                     }
                     stopHours={
                         editing.kind === "create"
@@ -519,8 +492,7 @@ export function Outages({
                     direct={direct}
                     controls={derived}
                     hold={hold}
-                    largeConfirm={pendingConfirm?.impact ?? null}
-                    onConfirmLarge={() => void confirmLarge()}
+                    largeConfirm={largeUpdate?.impact ?? null}
                     onDismissConfirm={dismissConfirm}
                     onSubmit={submit}
                     attempt={attempt}
@@ -586,8 +558,6 @@ export function Outages({
                             openLossPlacement(outage, {
                                 propose,
                                 hasCard: true,
-                                timezone,
-                                today,
                             }).upper !== null;
                         const listed = [
                             ...activeRows.filter(hasOpenPrompt),
@@ -604,6 +574,8 @@ export function Outages({
                                           open_loss_question: null,
                                           open_loss_next_ask_on: null,
                                           open_loss_answer_id: null,
+                                          open_loss_recorded_by: null,
+                                          open_loss_confirmed_on: null,
                                       },
                                   ]
                                 : [];

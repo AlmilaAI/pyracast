@@ -39,7 +39,9 @@ SENTENCE = "Teklifi ve hizmet koşullarını kabul ediyoruz."  # noqa: RUF001 --
 OFFER = OfferDocument(
     number="2026-13",
     issued_on=date(2026, 12, 24),
-    seller=Seller("Deniz Örnek", "0500 000 00 00", "deniz@posta.example", "Örnek VD 123"),
+    seller=Seller(
+        "Deniz Örnek", "0500 000 00 00", "deniz@posta.example", "Örnek VD 123", "Örnek Mah. No: 1"
+    ),
     legal_name="Örnek Enerji Üretim A.Ş.",
     plant_name="Örnek GES",
     net_price=Decimal("84000.00"),
@@ -50,15 +52,16 @@ OFFER = OfferDocument(
     valid_until=date(2027, 1, 31),
     terms_version=TERMS_VERSION,
     reads_plan=True,
+    mails_the_firm=True,
 )
 
 
-def plant_of(firm: Firm, name: str = "Örnek GES") -> Plant:
+def plant_of(firm: Firm, name: str = "Örnek GES", *, latitude: float = 39.6) -> Plant:
     assert firm.tenant_id is not None
     region = Region.objects.create(
         tenant_id=firm.tenant_id,
         name=name,
-        latitude=39.6,
+        latitude=latitude,
         longitude=29,
         timezone="Europe/Istanbul",
     )
@@ -117,7 +120,13 @@ def answer(
     result: OfferAnswer,
     on: date | None = None,
     note: str = "",
+    *,
+    open_until: date | None = None,
+    revision: int | None = None,
 ) -> None:
     acceptance = Acceptance("Ayşe Gök", "Genel Müdür", on, SENTENCE) if on else None
-    revision = OutreachMail.objects.get(pk=mail.pk).revision
-    offer_operations.record_answer(Platform(operator), mail.pk, revision, result, acceptance, note)
+    if revision is None:
+        revision = OutreachMail.objects.get(pk=mail.pk).revision
+    offer_operations.record_answer(
+        Platform(operator), mail.pk, revision, result, acceptance, note, open_until
+    )

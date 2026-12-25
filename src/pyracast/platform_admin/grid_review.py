@@ -13,7 +13,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods, require_safe
 
 from pyracast.accounts.authorization import Platform, lock_platform_operator
-from pyracast.accounts.security import CONFIRMATION, has_mfa_evidence
+from pyracast.accounts.console_proof import has_console_proof
 from pyracast.accounts.sessions import expiry_reason
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.method_forecasts.grid_cells import (
@@ -96,7 +96,7 @@ def _session_active(request: HttpRequest) -> bool:
         .filter(session_key=key, expire_date__gt=timezone.now())
         .exists()
         and expiry_reason(request.session, time.time()) is None
-        and has_mfa_evidence(request, within=CONFIRMATION)
+        and has_console_proof(request)
     )
 
 

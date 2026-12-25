@@ -15,12 +15,15 @@ class Source(IntEnum):
     MET_OFFICE = 2
     CLOUD_LAYERS = 3
     ICON = 4
+    WEATHERNEXT = 5
 
 
 class Road(StrEnum):
     GOOGLE = "google"
     AWS = "aws"
     AZURE = "azure"
+    # The paid weather service, whose requests are metered.
+    PAID = "paid"
     DWD = "dwd"
 
 
@@ -30,6 +33,7 @@ ROADS = {
     Source.MET_OFFICE: (Road.AWS, Road.AZURE),
     Source.CLOUD_LAYERS: (Road.AWS,),
     Source.ICON: (Road.DWD,),
+    Source.WEATHERNEXT: (Road.PAID,),
 }
 
 
@@ -87,3 +91,8 @@ def cloud_run(day: date) -> Run:
 
 def icon_run(day: date) -> Run:
     return _run(Source.ICON, day, 24)
+
+
+def weathernext_runs(day: date) -> tuple[Run, Run]:
+    """The run that comes at dawn, and the one of the evening before."""
+    return _run(Source.WEATHERNEXT, day, 30), _run(Source.WEATHERNEXT, day, 36)
