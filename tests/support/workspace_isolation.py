@@ -3827,6 +3827,7 @@ _SUBJECTS: dict[str, Table] = {
     OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED: WorkspaceAdminChange,
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED: WorkspaceAdminChange,
     OutboundMailKind.ZERO_PRICE_HOURS: Plant,
+    OutboundMailKind.FIRST_EMAIL_STEP: Tenant,
 }
 
 

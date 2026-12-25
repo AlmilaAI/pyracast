@@ -1825,6 +1825,11 @@ export interface components {
             | "plant_edit_blocked"
             | "unapproved_workspace_limit"
             | "outage_update_confirmation_required";
+        FirstEmailWaitOutput: {
+            reasons: components["schemas"]["ForecastReasonOutput"][];
+            /** Format: date */
+            starts_on: string | null;
+        };
         ForecastDayBasisOutput: {
             /** Format: double */
             panel_capacity_mwp: number;
@@ -4163,6 +4168,7 @@ export interface components {
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
             member_set: string | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
+            first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
         };
         ReminderPreviewOutput: {
             enabled: boolean;
@@ -4183,6 +4189,7 @@ export interface components {
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
             member_set: string | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
+            first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
             disclosure: string;
         };
         /**

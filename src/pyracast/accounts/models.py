@@ -395,6 +395,7 @@ class OutboundMailKind(models.TextChoices):
     PURGE_WARNING = "plant_purge_warning", "Plant deletion warning"
     ZERO_PRICE_HOURS = "zero_price_hours", "Zero-price hours tomorrow"
     WAITING_TASKS = "waiting_tasks", "Tasks that wait for the platform administrators"
+    FIRST_EMAIL_STEP = "first_email_step", "Step the first forecast email waits for"
 
 
 PLANT_NOTICE_MAIL = (
@@ -411,6 +412,7 @@ EVENT_MAIL = (
     *PLANT_NOTICE_MAIL,
     *ROLE_MAIL,
     OutboundMailKind.ZERO_PRICE_HOURS,
+    OutboundMailKind.FIRST_EMAIL_STEP,
 )
 CODED_MAIL = (
     OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,

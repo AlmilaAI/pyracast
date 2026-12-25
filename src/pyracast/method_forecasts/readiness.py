@@ -617,9 +617,10 @@ def with_readiness(
     )
 
 
-def plants_forecast_reasons(
-    plants: Sequence[Plant], *, now: datetime, target_date: date | None = None
-) -> dict[int, tuple[ForecastReason, ...]]:
+def _readiness_states(
+    plants: Sequence[Plant], *, now: datetime, target_date: date | None
+) -> dict[int, PlantReadinessInput]:
+    """None for a plant without a declaration or capacity."""
     if not plants:
         return {}
     annotated: Sequence[WithAnnotations[Plant, _ReadinessFields]] = (
@@ -711,10 +712,23 @@ def plants_forecast_reasons(
             stored_progress=_first_known(_stored_progress(check, zone) for check in short),
             refused_level=_first_known(map(_level_above_power, asked)),
         )
-    result: dict[int, tuple[ForecastReason, ...]] = {pk: () for pk in details}
-    for pk, state in states.items():
-        result[pk] = forecast_reasons_for_state(state)
-    return result
+    return states
+
+
+def plants_forecast_reasons(
+    plants: Sequence[Plant], *, now: datetime, target_date: date | None = None
+) -> dict[int, tuple[ForecastReason, ...]]:
+    states = _readiness_states(plants, now=now, target_date=target_date)
+    return {
+        plant.pk: forecast_reasons_for_state(states[plant.pk]) if plant.pk in states else ()
+        for plant in plants
+    }
+
+
+def plant_readiness(
+    plant: Plant, *, now: datetime, target_date: date
+) -> PlantReadinessInput | None:
+    return _readiness_states([plant], now=now, target_date=target_date).get(plant.pk)
 
 
 def plant_forecast_reasons(

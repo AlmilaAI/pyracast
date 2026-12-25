@@ -50,6 +50,8 @@ const LAST = {
 } as const;
 
 type Delivery = components["schemas"]["ReminderDeliveryOutput"];
+type FirstEmail = components["schemas"]["FirstEmailWaitOutput"];
+type Reason = FirstEmail["reasons"][number];
 
 async function plantList(
     page: Page,
@@ -92,6 +94,7 @@ async function reminders(
             forecast_complete: null,
         },
     ],
+    firstEmail: FirstEmail | null = null,
 ) {
     await page.route("**/reminders/", (route) =>
         route.fulfill({
@@ -126,6 +129,7 @@ async function reminders(
                 next_send_at: null,
                 files_plan: true,
                 deliveries,
+                first_email: firstEmail,
             },
         }),
     );
@@ -348,6 +352,147 @@ for (const [last_error, status, shown] of [
             shown,
         );
     });
+
+const reason = (
+    code: Reason["code"],
+    remedy: Reason["remedy"] = null,
+    actor: Reason["actor"] = "workspace_admin",
+): Reason => ({
+    code,
+    remedy,
+    actor,
+    first_day: null,
+    missing_field: null,
+    mount_kind: null,
+    other_description: null,
+    storage_present: null,
+    other_generation_present: null,
+    after_approval: null,
+    progress: null,
+});
+const afterFourteenDays = {
+    en: "The forecast email starts after 14 days of production.",
+    tr: "Tahmin e-postası 14 günlük üretimden sonra başlar.",
+};
+const settings = `/app/w/1/plants/${region.id}/settings/`;
+
+for (const { wait, startsOn, line, sentence, readonly, link, href } of [
+    {
+        wait: "a code to confirm",
+        startsOn: null,
+        line: reason("no_production_data", "market_code_connect"),
+        sentence: { en: "EIC code found.", tr: "EIC kodu bulundu." },
+        readonly: {
+            en: "EIC code found. The workspace administrator needs to confirm it.",
+            tr: "EIC kodu bulundu. Çalışma alanı yöneticisinin kodu onaylaması gerekiyor.",
+        },
+        link: { en: "Confirm EIC code", tr: "EIC kodunu onayla" },
+        href: `${settings}?view=configuration`,
+    },
+    {
+        wait: "a power to correct",
+        startsOn: null,
+        line: reason("production_above_power"),
+        sentence: {
+            en: "The production records do not match the declared power. Check the plant's power.",
+            tr: "Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin.",
+        },
+        readonly: {
+            en: "The production records do not match the declared power. The workspace administrator needs to check the plant's power.",
+            tr: "Üretim kayıtları girilen güçle uyuşmuyor. Çalışma alanı yöneticisinin santral gücünü kontrol etmesi gerekiyor.",
+        },
+        link: { en: "Open technical details", tr: "Teknik bilgileri aç" },
+        href: `${settings}?view=configuration`,
+    },
+    {
+        wait: "a longer file",
+        startsOn: null,
+        line: reason("gathering_history", "production_file"),
+        sentence: {
+            en: "Upload a production file of at least the last three weeks.",
+            tr: "En az son üç haftanın üretim dosyasını yükleyin.",
+        },
+        readonly: {
+            en: "The workspace administrator needs to upload a production file of at least the last three weeks.",
+            tr: "Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor.",
+        },
+        link: { en: "Upload production file", tr: "Üretim dosyası yükle" },
+        href: `/app/w/1/plants/${region.id}/production/#production-import`,
+    },
+    {
+        wait: "days of production",
+        startsOn: "2027-01-04",
+        line: reason("gathering_history", null, "none"),
+        sentence: {
+            en: "Gathering history before the first forecast.",
+            tr: "İlk tahmin için geçmiş veriler toplanıyor.",
+        },
+        readonly: {
+            en: "Gathering history before the first forecast.",
+            tr: "İlk tahmin için geçmiş veriler toplanıyor.",
+        },
+        link: null,
+        href: null,
+    },
+] as const)
+    for (const role of ["admin", "viewer"] as const)
+        for (const language of ["en", "tr"] as const)
+            test(`the settings say that the first forecast email waits for ${wait} (${role}, ${language})`, async ({
+                page,
+            }) => {
+                await page.setViewportSize({ width: 390, height: 844 });
+                const account = await mockApi(page);
+                account.current = accountWith({
+                    language_preference: language,
+                });
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: { ...sessionIdentity(account.current), language },
+                    }),
+                );
+                await page.route("**/api/tenants/", (route) =>
+                    route.fulfill({
+                        json: paged([
+                            tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                        ]),
+                    }),
+                );
+                await plantList(page, {
+                    state: "sending",
+                    last_delivery: null,
+                });
+                await reminders(page, "sending", role === "admin", [], {
+                    reasons: [line],
+                    starts_on: startsOn,
+                });
+                await page.goto(`${settings}?view=reminders`);
+
+                const panel = page.getByRole("region", {
+                    name:
+                        language === "en"
+                            ? "Forecast email"
+                            : "Tahmin e-postası",
+                });
+                await expect(panel.getByRole("status")).toHaveText(
+                    startsOn
+                        ? {
+                              en: "The daily email starts on 4 Jan 2027 at the earliest.",
+                              tr: "Günlük e-posta en erken 4 Ocak 2027 günü başlar.",
+                          }[language]
+                        : afterFourteenDays[language],
+                );
+                await expect(
+                    panel.getByText(
+                        (role === "admin" ? sentence : readonly)[language],
+                        { exact: true },
+                    ),
+                ).toBeVisible();
+                const links = panel.getByRole("link");
+                if (link && role === "admin") {
+                    await expect(links).toHaveText(link[language]);
+                    await expect(links).toHaveAttribute("href", href);
+                } else await expect(links).toHaveCount(0);
+            });
 
 test("a plant whose forecast email was never saved shows no forecast email line", async ({
     page,

@@ -1072,6 +1072,7 @@ function reminderAnswer(
         updates: store.updates,
         next_send_at: null,
         files_plan: true,
+        first_email: null,
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide,

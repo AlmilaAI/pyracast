@@ -41,6 +41,10 @@ msgstr[0] "%(count)d inverter istasyonu devre dışı"
 msgstr[1] "%(count)d inverter istasyonu devre dışı"
 
 #, python-format
+msgid "%(count)s plants: one step each is left before the forecast email"
+msgstr "%(count)s santral: tahmin e-postası için birer adım kaldı"
+
+#, python-format
 msgid "%(date)s: an outage of unknown effect is not included."
 msgstr "%(date)s: etkisi bilinmeyen kesinti dahil değildir."
 
@@ -83,6 +87,10 @@ msgstr "%(plant)s: üretim tahmini"
 #, python-format
 msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s tahmini henüz yok · %(workspace)s"
+
+#, python-format
+msgid "%(plant)s: one step is left before the forecast email"
+msgstr "%(plant)s: tahmin e-postası için bir adım kaldı"
 
 #, python-format
 msgctxt "forecast mail update subject"
@@ -393,6 +401,9 @@ msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
 
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
+
+msgid "The daily forecast email starts only once this is done."
+msgstr "Bu yapılmadan günlük tahmin e-postası başlamaz."
 
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."

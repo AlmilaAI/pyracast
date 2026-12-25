@@ -52,10 +52,12 @@ from pyracast.method_forecasts.scheduler import (
     unreadable_weather,
 )
 from pyracast.method_forecasts.slots import issuable
+from pyracast.notifications.event_messages import Step, awaited_step
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
     PreparedMessageKind,
+    ReminderSchedule,
 )
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.recipients import OPEN_DELIVERIES, delivery_recipient_count
@@ -381,10 +383,35 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
     )
 
 
-def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+def asked_step_notes(region_ids: Collection[int], now: datetime) -> dict[int, str]:
+    """The step that a firm was asked for by email and has not done yet."""
+    asked = ReminderSchedule.objects.filter(
+        region__in=region_ids, enabled=True, step_asked_on__isnull=False
+    ).select_related("region")
     return {
-        region_id: tuple(text for reason in reasons for text in console_reason_texts(reason))
-        for region_id, reasons in not_forecast_yet_reasons_by_region(window.now).items()
+        schedule.region_id: _asked_step_note(schedule, step)
+        for schedule in asked
+        if (step := awaited_step(schedule, now))
+    }
+
+
+def _asked_step_note(schedule: ReminderSchedule, step: Step) -> str:
+    values = {"day": date_format(schedule.step_asked_on, "j M Y"), "step": step.link_label}
+    if schedule.step_asked_again_on is None:
+        return _("Asked the company by email on %(day)s: %(step)s.") % values
+    values["again"] = date_format(schedule.step_asked_again_on, "j M Y")
+    return _("Asked the company by email on %(day)s and %(again)s: %(step)s.") % values
+
+
+def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    waiting = not_forecast_yet_reasons_by_region(window.now)
+    asked = asked_step_notes(waiting, window.now)
+    return {
+        region_id: (
+            *(text for reason in reasons for text in console_reason_texts(reason)),
+            *([asked[region_id]] if region_id in asked else ()),
+        )
+        for region_id, reasons in waiting.items()
     }
 
 

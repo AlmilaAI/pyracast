@@ -217,7 +217,10 @@
             "gathering_history_file": "Production so far: {days, number} of the {requiredDays, number} days a forecast needs.",
             "gathering_history_file_hours": "The production record has too few daylight hours for a forecast.",
             "longer_file": "Upload a production file of at least the last three weeks.",
-            "production_above_power": "The production records do not match the declared power. Check the plant's power."
+            "longer_file_readonly": "The workspace administrator needs to upload a production file of at least the last three weeks.",
+            "open_details": "Open technical details",
+            "production_above_power": "The production records do not match the declared power. Check the plant's power.",
+            "production_above_power_readonly": "The production records do not match the declared power. The workspace administrator needs to check the plant's power."
         },
         "exportLimitSetByPyracast": "Set by Pyracast. If it should change, write to Pyracast: {contact}",
         "exportLimitUnknownHint": "Not known — leave empty or enter a value above 0.",
@@ -362,6 +365,7 @@
         "enableForecastEmailsForThisPlant": "Send forecast email for this plant",
         "recentDeliveries": "Forecast email history",
         "noDeliveriesYet": "No forecast emails yet.",
+        "startsOn": "The daily email starts on {day} at the earliest.",
         "sendTime": "Every day at {time}; again if the forecast changes.",
         "sendTimeOnly": "Every day at {time}",
         "sendTimeLabel": "Send time",

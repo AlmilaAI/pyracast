@@ -18,7 +18,13 @@ function gatheringText(
     { progress, remedy }: ForecastReason,
     canWrite: boolean,
 ) {
-    if (!progress) return config("forecastNotice.gathering_history");
+    const longerFile = config(
+        `forecastNotice.longer_file${canWrite ? "" : "_readonly"}`,
+    );
+    if (!progress)
+        return remedy === "production_file"
+            ? longerFile
+            : config("forecastNotice.gathering_history");
     const days = {
         days: Math.min(progress.meter_days, progress.required_meter_days),
         requiredDays: progress.required_meter_days,
@@ -28,10 +34,8 @@ function gatheringText(
             days.days < days.requiredDays
                 ? config("forecastNotice.gathering_history_file", days)
                 : config("forecastNotice.gathering_history_file_hours"),
-            canWrite && config("forecastNotice.longer_file"),
-        ]
-            .filter(Boolean)
-            .join(" ");
+            longerFile,
+        ].join(" ");
     return days.days > 0
         ? config("forecastNotice.gathering_history_progress", days)
         : config("forecastNotice.gathering_history");
@@ -110,6 +114,10 @@ function reasonText(
                     );
             }
         }
+        case "production_above_power":
+            return config(
+                `forecastNotice.production_above_power${canWrite ? "" : "_readonly"}`,
+            );
         case "missing_inverter_capacity":
             return surface === "registration"
                 ? onboarding("unknownInverterNotice")
@@ -164,11 +172,11 @@ export function sufficientFileRequest(
     return reasons.find(asksForFile);
 }
 
-type ProductionAction =
-    "add_code" | "confirm_code" | "check_code" | "upload_file";
+type FirmAction =
+    "add_code" | "confirm_code" | "check_code" | "upload_file" | "open_details";
 
 const productionActions: Partial<
-    Record<NonNullable<ForecastReason["remedy"]>, readonly ProductionAction[]>
+    Record<NonNullable<ForecastReason["remedy"]>, readonly FirmAction[]>
 > = {
     market_code: ["add_code"],
     market_code_connect: ["confirm_code"],
@@ -177,18 +185,21 @@ const productionActions: Partial<
     production_file_or_market_code: ["add_code", "upload_file"],
 };
 
-/** What the administrator of an approved plant can do about its missing production. */
-export function productionActionsFor({
+/** What the administrator of an approved plant can do about its missing forecast. */
+export function firmActionsFor({
     code,
+    actor,
     remedy,
     after_approval,
-}: ForecastReason): readonly ProductionAction[] {
+}: ForecastReason): readonly FirmAction[] {
+    if (after_approval) return [];
     const asked =
         remedy ??
         (code === "no_production_data"
             ? "production_file_or_market_code"
             : undefined);
-    return asked && !after_approval ? (productionActions[asked] ?? []) : [];
+    if (asked) return productionActions[asked] ?? [];
+    return actor === "workspace_admin" ? ["open_details"] : [];
 }
 
 const weatherReasons: readonly ForecastReason["code"][] = [
