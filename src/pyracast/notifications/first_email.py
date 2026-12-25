@@ -76,13 +76,12 @@ def first_email_wait(plant: Plant, now: datetime) -> FirstEmailWait | None:
         # No day adds itself to a file.
         short = record_days is not None and not reasons and not state.has_confirmed_file
         return FirstEmailWait((LONGER_FILE,) if short else reasons, None)
+    if any(reason.code != ForecastWaitCode.GATHERING_HISTORY for reason in reasons):
+        return FirstEmailWait(reasons, None)
     starts_on = None
     if record_days is not None:
         starts_on = _settled_by(today, record_days)
-    elif (
-        all(reason.code == ForecastWaitCode.GATHERING_HISTORY for reason in reasons)
-        and state.stored_progress is not None
-    ):
+    elif state.stored_progress is not None:
         progress = build_history_progress(state.stored_progress)
         starts_on = _settled_by(progress.as_of, progress.meter_days)
     return FirstEmailWait(reasons, starts_on and max(starts_on, tomorrow))
