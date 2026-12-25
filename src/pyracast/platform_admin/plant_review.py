@@ -49,7 +49,7 @@ from pyracast.method_forecasts.operator import (
     proposed_facts,
     store_facts,
 )
-from pyracast.method_forecasts.readiness import ForecastWaitCode, plant_forecast_reasons
+from pyracast.method_forecasts.readiness import ForecastWaitCode, plants_notices
 from pyracast.method_forecasts.retrospective import computable_period, has_requests
 from pyracast.method_forecasts.weather_extension_preview import (
     confirm_move,
@@ -765,7 +765,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     )
     refusal = layout_refusal(forecast_rows(rows, today), basis) if rows else None
     served = configuration is not None and bool(rows) and refusal is None
-    reasons = plant_forecast_reasons(shown[0][0], now=now) if shown else ()
+    reasons = plants_notices([shown[0][0]], now=now)[shown[0][0].pk] if shown else ()
     layout_refusal_reason = " ".join(
         text for reason in reasons if reason.first_day for text in console_reason_texts(reason)
     )

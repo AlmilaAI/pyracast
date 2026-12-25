@@ -79,7 +79,7 @@ from pyracast.method_forecasts.forecast_update_reconcile import (
 )
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
-from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
+from pyracast.method_forecasts.readiness import above_power_by_region, not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
     morning_goes_on,
@@ -510,6 +510,12 @@ CHECKS: tuple[Check, ...] = (
         "plants_not_forecast_yet",
         "plants",
         _not_forecast_yet,
+        alarm=False,
+    ),
+    Check(
+        "production_above_power",
+        "plants",
+        lambda window: _regions(above_power_by_region(window.now)),
         alarm=False,
     ),
     Check(

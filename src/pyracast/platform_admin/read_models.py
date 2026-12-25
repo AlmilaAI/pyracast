@@ -44,7 +44,10 @@ from pyracast.method_forecasts.readiness import (
     HistoryProgress,
     ProductionDataRemedy,
     ProgressBasis,
+    above_power_by_region,
     not_forecast_yet_reasons_by_region,
+    plants_forecast_reasons,
+    with_readiness,
 )
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
@@ -424,6 +427,25 @@ def stopped_forecast_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return {region_id: reasons.get(region_id, ()) for region_id in stopped}
 
 
+def missing_tomorrow_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    regions = list(listed(check("tomorrow_missing"), window).values_list("pk", flat=True))
+    plants = list(with_readiness(Plant.objects.filter(region__in=regions), window.now))
+    reasons = plants_forecast_reasons(plants, now=window.now)
+    return {
+        plant.region_id: tuple(
+            text for reason in reasons[plant.pk] for text in console_reason_texts(reason)
+        )
+        for plant in plants
+    }
+
+
+def above_power_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    return {
+        region_id: console_reason_texts(reason)
+        for region_id, reason in above_power_by_region(window.now).items()
+    }
+
+
 FAILED_MORNING_REASONS: Mapping[str, StrPromise] = {
     MethodIssueStatus.FACTS_INCOMPLETE: gettext_lazy("the plant's details are incomplete."),
     MethodIssueStatus.NO_CONFIGURATION: gettext_lazy("the plant has no technical details."),
@@ -490,7 +512,9 @@ REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
+    "tomorrow_missing": missing_tomorrow_reasons,
     "forecasts_stopped": stopped_forecast_reasons,
+    "production_above_power": above_power_reasons,
     "failed_method_jobs": failed_morning_reasons,
     "meter_days_missing": silent_meter_reasons,
 }
@@ -559,6 +583,7 @@ def listed_because(
         return (
             _("No new forecast for %(day)s. Morning update: %(update)s")
             % {"day": date_format(day, "j M"), "update": _moment(update)},
+            *details,
         )
     return details or (str(LISTED_BECAUSE.get(issue, PRESENTATION[issue].help)),)
 
