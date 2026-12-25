@@ -212,6 +212,14 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
             "state": state,
             "expected_day": since_day_text(prompt.expected_return_on),
         }
+    if prompt.question == OpenLossQuestionKind.RAN_OVER:
+        if prompt.stations_out_count is None:
+            raise ValueError("Invalid ran-over open-loss prompt.")
+        return ngettext(
+            "%(count)d inverter station counts as in service again from today. Still out?",
+            "%(count)d inverter stations count as in service again from today. Still out?",
+            prompt.stations_out_count,
+        ) % {"count": prompt.stations_out_count}
     question = (
         _("%(state)s since %(day)s. Still out?")
         if prompt.effect == OutageEffect.STATIONS_OUT

@@ -131,7 +131,11 @@ test("the admin console scripts refuse code generated from strings", async () =>
         });
         return result!.messages.map((message) => message.ruleId).sort();
     };
-    for (const script of ["admin-retrospective.js", "admin-workspace.js"])
+    for (const script of [
+        "admin-plant-leads.js",
+        "admin-retrospective.js",
+        "admin-workspace.js",
+    ])
         expect(await ruleIds(script), script).toEqual([
             "no-eval",
             "no-implied-eval",

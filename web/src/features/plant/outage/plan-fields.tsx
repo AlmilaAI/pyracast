@@ -1,19 +1,30 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
-import { DisplayError } from "@/lib/api/errors";
-import { fromPlantInput, plantDay, toPlantInput } from "@/lib/format/time";
+import { ApiError, DisplayError } from "@/lib/api/errors";
+import {
+    fromPlantDay,
+    fromPlantInput,
+    plantDay,
+    toPlantInput,
+} from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim } from "@/lib/idempotency";
+import { dayAfter, PLANNING_DAYS, plannedDays } from "@/lib/outage-days";
 import { clockPeriods } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import { Field, Select, TextAreaField, formText } from "@/ui/form";
+import { RadioGroup } from "@/ui/radio-group";
 import { useLabel } from "@/ui/vocabulary";
+import { capacityOn } from "../workspace/capacity-rows";
 import type { Outage, Period } from "./model";
+import type { Ceilings } from "./outage-editor";
 import styles from "./outage-editor.module.css";
+import { StationChoice } from "./station-choice";
 
 type Schemas = components["schemas"];
 type Reason = Schemas["IncidentKindEnum"];
+type Scope = "plant_stopped" | "stations_out";
 // `length`, in milliseconds, is what a move of the start keeps; it is open while the first start is still being typed.
 type Draft = { starts: string; ends: string; length: number | null };
 
@@ -23,7 +34,6 @@ const PLANNED_REASONS = [
     "price",
     "other",
 ] as const satisfies readonly Reason[];
-const PLANNING_DAYS = 14;
 const MOST_PERIODS = 12;
 const WHOLE_HOUR = "3600";
 const HOUR_MS = 3_600_000;
@@ -70,20 +80,18 @@ function withStart(period: Draft, starts: string, timezone: string): Draft {
     };
 }
 
-export function PlanFields({
+function PlanHours({
     outage,
     timezone,
     several,
-    stopHours = [],
+    stopHours,
 }: {
     outage?: Outage;
     timezone: string;
     several: boolean;
-    // The zero-price hours the form starts with.
-    stopHours?: Period[];
+    stopHours: Period[];
 }) {
     const t = useTranslations("Outages");
-    const label = useLabel();
     const format = useFormat();
     const [periods, setPeriods] = useState<Draft[]>(() =>
         (stopHours.length
@@ -112,31 +120,8 @@ export function PlanFields({
         change(index, (current) => settled(current, timezone));
     const last = periods[periods.length - 1];
     const next = last?.ends ? hourLater(last.ends, timezone) : "";
-    const reasons: readonly Reason[] =
-        outage && !PLANNED_REASONS.some((reason) => reason === outage.kind)
-            ? [outage.kind, ...PLANNED_REASONS]
-            : PLANNED_REASONS;
-    const openingReason =
-        outage?.kind ?? (stopHours.length ? "price" : "maintenance");
     return (
         <>
-            <p className="field-hint">
-                {t("planStopsPlant")}
-                {/* A price stop takes the whole plant, so there is no partial loss to report instead. */}
-                {openingReason !== "price" && ` ${t("planPartialInstead")}`}
-            </p>
-            <Select
-                label={t("plannedReason")}
-                name="kind"
-                defaultValue={openingReason}
-                required
-            >
-                {reasons.map((reason) => (
-                    <option key={reason} value={reason}>
-                        {label("IncidentKind", reason)}
-                    </option>
-                ))}
-            </Select>
             {periods.map((period, index) => (
                 <div className={`form-grid ${styles.period}`} key={index}>
                     <Field
@@ -217,6 +202,146 @@ export function PlanFields({
                     )}
                 </div>
             )}
+        </>
+    );
+}
+
+function PlanDays({
+    outage,
+    timezone,
+    ceilings,
+}: {
+    outage?: Outage;
+    timezone: string;
+    ceilings?: Ceilings;
+}) {
+    const t = useTranslations("Outages");
+    const [{ first, last }, setDays] = useState(() =>
+        plannedDays(outage, timezone),
+    );
+    const [bounds] = useState(() => {
+        const today = plantDay(timezone);
+        return {
+            min: first < today ? first : today,
+            max: plantDay(timezone, PLANNING_DAYS),
+        };
+    });
+    const capacity =
+        first && ceilings ? capacityOn(ceilings.rows, first) : undefined;
+    return (
+        <>
+            <div className="form-grid">
+                <Field
+                    label={t("planFirstDay")}
+                    name="starts_at"
+                    type="date"
+                    {...bounds}
+                    value={first}
+                    onChange={(event) => {
+                        const day = event.currentTarget.value;
+                        setDays({ first: day, last: day > last ? day : last });
+                    }}
+                    required
+                />
+                <Field
+                    label={t("planLastDay")}
+                    name="ends_at"
+                    type="date"
+                    min={first || bounds.min}
+                    max={bounds.max}
+                    value={last}
+                    onChange={(event) =>
+                        setDays({ first, last: event.currentTarget.value })
+                    }
+                    required
+                />
+            </div>
+            {ceilings && capacity && (
+                <StationChoice
+                    capacity={capacity}
+                    chosen={outage?.stations_out ?? []}
+                    hint={t("planStationsHelp")}
+                    capacityHref={ceilings.capacityHref}
+                />
+            )}
+        </>
+    );
+}
+
+export function PlanFields({
+    outage,
+    timezone,
+    several,
+    stopHours = [],
+    ceilings,
+}: {
+    outage?: Outage;
+    timezone: string;
+    several: boolean;
+    // The zero-price hours the form starts with; a price stop takes the whole plant.
+    stopHours?: Period[];
+    ceilings?: Ceilings;
+}) {
+    const t = useTranslations("Outages");
+    const label = useLabel();
+    const [scope, setScope] = useState<Scope>(
+        outage?.effect === "stations_out" ? "stations_out" : "plant_stopped",
+    );
+    const reasons: readonly Reason[] =
+        outage && !PLANNED_REASONS.some((reason) => reason === outage.kind)
+            ? [outage.kind, ...PLANNED_REASONS]
+            : PLANNED_REASONS;
+    // A job that has begun keeps its stations out on the days behind it.
+    const choosable =
+        !stopHours.length && (!outage || outage.status === "planned");
+    return (
+        <>
+            {choosable ? (
+                <RadioGroup
+                    name="effect"
+                    legend={t("planScope")}
+                    value={scope}
+                    options={[
+                        ["plant_stopped", t("planWholePlant")],
+                        ["stations_out", t("planSomeStations")],
+                    ]}
+                    required
+                    onChange={setScope}
+                />
+            ) : (
+                <input type="hidden" name="effect" value={scope} />
+            )}
+            {!choosable && scope === "plant_stopped" && (
+                <p className="field-hint">{t("planStopsPlant")}</p>
+            )}
+            <Select
+                label={t("plannedReason")}
+                name="kind"
+                defaultValue={
+                    outage?.kind ?? (stopHours.length ? "price" : "maintenance")
+                }
+                required
+            >
+                {reasons.map((reason) => (
+                    <option key={reason} value={reason}>
+                        {label("IncidentKind", reason)}
+                    </option>
+                ))}
+            </Select>
+            {scope === "stations_out" ? (
+                <PlanDays
+                    outage={outage}
+                    timezone={timezone}
+                    ceilings={ceilings}
+                />
+            ) : (
+                <PlanHours
+                    outage={outage}
+                    timezone={timezone}
+                    several={several}
+                    stopHours={stopHours}
+                />
+            )}
             <TextAreaField
                 label={t("notesOptional")}
                 name="notes"
@@ -232,6 +357,19 @@ export function plannedValues(
     t: ReturnType<typeof useTranslations<"Outages">>,
     outage: Outage | undefined,
 ): { values: Schemas["IncidentInput"]; further: Period[] } {
+    const stations =
+        data.get("effect") === "stations_out"
+            ? data.getAll("stations_out").map(Number)
+            : null;
+    if (stations && !stations.length)
+        throw new ApiError(t("chooseStations"), {
+            fields: { stations_out: t("chooseStations") },
+        });
+    const midnight = (day: string) => {
+        const moment = fromPlantDay(day, timezone);
+        if (!moment) throw new DisplayError(t("nonexistentTime"));
+        return moment;
+    };
     const at = (name: string, saved?: string | null) => {
         const value = formText(data, name);
         // Only the saved instant tells which of two repeated hours is meant.
@@ -243,10 +381,17 @@ export function plannedValues(
     const suffixes = [...data.keys()]
         .filter((name) => name.startsWith("starts_at"))
         .map((name) => name.slice("starts_at".length));
-    const periods = suffixes.map((suffix) => ({
-        starts_at: at(`starts_at${suffix}`, outage?.starts_at),
-        ends_at: at(`ends_at${suffix}`, outage?.ends_at),
-    }));
+    const periods = stations
+        ? [
+              {
+                  starts_at: midnight(formText(data, "starts_at")),
+                  ends_at: midnight(dayAfter(formText(data, "ends_at"))),
+              },
+          ]
+        : suffixes.map((suffix) => ({
+              starts_at: at(`starts_at${suffix}`, outage?.starts_at),
+              ends_at: at(`ends_at${suffix}`, outage?.ends_at),
+          }));
     if (
         periods.some(
             ({ starts_at, ends_at }) =>
@@ -271,8 +416,8 @@ export function plannedValues(
             title: outage?.title ?? "",
             notes: serverTrim(formText(data, "notes")),
             expected_return_on: null,
-            effect: "plant_stopped",
-            stations_out: [],
+            effect: stations ? "stations_out" : "plant_stopped",
+            stations_out: stations ?? [],
             available_dc_mw: null,
         },
         further,

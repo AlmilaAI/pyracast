@@ -41,7 +41,7 @@ def assumed_state_line(state: AssumedState, report: ForecastReport) -> str:
             "count": state.station_count,
             "panels": in_service,
         }
-    if state.since is not None:
+    if state.since is not None and state.since <= today.day:
         in_service = _("%(state)s (since %(day)s)") % {
             "state": in_service,
             "day": recorded_day(state.since, today.day).replace(" ", NBSP),
