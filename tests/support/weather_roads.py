@@ -2,15 +2,30 @@ from collections.abc import Callable
 from datetime import datetime
 
 import httpx
+import numpy as np
 
+from pyracast.forecast_method.contract import Site
+from pyracast.forecast_method.weather_selection import daylight_starts
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import FORECAST_PATH, OpenMeteoError
 from pyracast.openmeteo.series import HourWindow, Model, Point
-from tests.support.morning import HOUR, Morning
+from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.runs import Source
+from pyracast.weather_centres.values import digest, packed
+from tests.support.hosted_weather import POINT
+from tests.support.morning import DAY, HOUR, Morning, weather
 from tests.support.weather_accounts import key_refusal
 
 STORE = "openmeteo.s3.amazonaws.com"
 KEYLESS = "single-runs-api.open-meteo.com"
+CENTRE = "opendata.dwd.de"
+_KEPT = (
+    "shortwave_radiation",
+    "direct_normal_irradiance",
+    "diffuse_radiation",
+    "temperature_2m",
+    "wind_speed_10m",
+)
 
 type Answer = Callable[[httpx.Request], httpx.Response]
 
@@ -49,3 +64,43 @@ def asked(morning: Morning) -> list[tuple[str, str]]:
         (names.get(request.url.host, "paid"), str(request.url.params["models"]))
         for request in morning.received
     ]
+
+
+def centre_keeps(run: datetime, point: Point = POINT, *, damaged: bool = False) -> None:
+    """The run is read from the weather service's own files: the figures of `weather`, by day."""
+    window = HourWindow(run, run + 3 * DAY)
+    _, params = fetch.weather_parameters(Model.ICON_GLOBAL, point, window, suffix="", run=run)
+    answer = weather(httpx.Request("GET", f"https://{KEYLESS}{FORECAST_PATH}", params=params))
+    finished = answer.json()
+    fields = [(name, 10 if name == "wind_speed_10m" else 1, 100) for name in _KEPT]
+    starts = tuple(run + at * HOUR for at in range(72))
+    lit = daylight_starts(Site(point.latitude, point.longitude, 1000), starts)
+    stamps = [at + 1 for at, start in enumerate(starts) if start in lit]
+    values = np.array(
+        [
+            [[finished["hourly"][name][at] * times + plus for at in stamps]]
+            for name, times, plus in fields
+        ]
+    ).reshape(1, len(fields), len(stamps))
+    held = packed(values, 10)
+    CentreRun.objects.create(
+        source=Source.ICON,
+        starts_at=run,
+        day=(run + DAY).date(),
+        road="dwd",
+        published_at=run + 3 * HOUR,
+        first_seen_at=run + 3 * HOUR,
+        read_at=run + 3 * HOUR,
+        seconds=60,
+        downloaded_bytes=1_000_000,
+        layout={
+            "points": [[point.latitude, point.longitude]],
+            "cells": [[finished[name] for name in ("latitude", "longitude", "elevation")]],
+            "fields": fields,
+            "stamps": stamps,
+            "shape": list(values.shape),
+            "per_unit": 10,
+        },
+        content=b"damaged" if damaged else held,
+        sha256=digest(held),
+    )

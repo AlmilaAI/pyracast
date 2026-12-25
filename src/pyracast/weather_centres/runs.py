@@ -14,12 +14,17 @@ class Source(IntEnum):
     ENSEMBLE = 1
     MET_OFFICE = 2
     CLOUD_LAYERS = 3
+    ICON = 4
+    WEATHERNEXT = 5
 
 
 class Road(StrEnum):
     GOOGLE = "google"
     AWS = "aws"
     AZURE = "azure"
+    # The paid weather service, whose requests are metered.
+    PAID = "paid"
+    DWD = "dwd"
 
 
 # The files are the same on every road of a source.
@@ -27,6 +32,8 @@ ROADS = {
     Source.ENSEMBLE: (Road.GOOGLE, Road.AWS),
     Source.MET_OFFICE: (Road.AWS, Road.AZURE),
     Source.CLOUD_LAYERS: (Road.AWS,),
+    Source.ICON: (Road.DWD,),
+    Source.WEATHERNEXT: (Road.PAID,),
 }
 
 
@@ -80,3 +87,12 @@ def morning_run(day: date) -> Run:
 
 def cloud_run(day: date) -> Run:
     return _run(Source.CLOUD_LAYERS, day, 36)
+
+
+def icon_run(day: date) -> Run:
+    return _run(Source.ICON, day, 24)
+
+
+def weathernext_runs(day: date) -> tuple[Run, Run]:
+    """The run that comes at dawn, and the one of the evening before."""
+    return _run(Source.WEATHERNEXT, day, 30), _run(Source.WEATHERNEXT, day, 36)

@@ -4,7 +4,7 @@ from typing import Any
 
 from pyracast.forecast_method.contract import Member
 from pyracast.method_forecasts.fetching import RunOutcome, RunRecord
-from pyracast.method_forecasts.gate import gate_run, previous_run
+from pyracast.method_forecasts.gate import EVENING_CYCLE, gate_run, previous_run
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
 from pyracast.method_forecasts.status import issued_arrival_rows
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
@@ -153,7 +153,7 @@ def arrivals(plant: Plant, days: int, now: datetime) -> dict[str, object]:
             "cycle_utc": f"{gate_run(member, last).hour:02d}",
             "gate": gate_summary,
         }
-        if member == Member.ICON_GLOBAL:
+        if member in EVENING_CYCLE:
             item["previous"] = _record_summary(previous_records)
         members[member.value] = item
     rungs = {

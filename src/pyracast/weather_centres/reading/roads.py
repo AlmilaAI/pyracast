@@ -25,6 +25,7 @@ from ..runs import Road, Run, Source
 from .cloud_layers import read_cloud_layers
 from .content import LEAST_LIGHT, MOST_LIGHT, Content, LateRunError
 from .ensemble import read_ensemble
+from .icon import read_icon
 from .met_office import read_met_office
 
 ADDRESSES = {
@@ -35,12 +36,18 @@ ADDRESSES = {
     ),
     (Source.MET_OFFICE, Road.AZURE): "https://ukmoeuwest.blob.core.windows.net/deterministic",
     (Source.CLOUD_LAYERS, Road.AWS): STORE_ADDRESS,
+    (Source.ICON, Road.DWD): "https://opendata.dwd.de/weather/nwp/v1/m/icon/p",
 }
 MET_OFFICE_FOLDERS = {Road.AWS: "global-deterministic-10km", Road.AZURE: "global/near-surface"}
 # Azure gives everybody a read token for an hour, without an account.
 TOKEN_ADDRESS = "https://planetarycomputer.microsoft.com/api/sas/v1/token/ukmoeuwest/deterministic"  # noqa: S105
 _MEGABYTE = 1024 * 1024
 _BUSY_PAUSE_SECONDS = 0.5
+# Connections of the German service can sink to 20 kB/s and stay there.
+# A slow but steady line needs about ten seconds for a part, while eight are read side by side.
+STALLED_AFTER_SECONDS = 15
+# Three tries of a part that stalls, of 15, 30 and 45 seconds: the last begins within this time.
+PART_SECONDS = 60
 
 
 def limits(seconds: float) -> Limits:
@@ -50,6 +57,17 @@ def limits(seconds: float) -> Limits:
         part_bytes=4 * _MEGABYTE,
         seconds=seconds,
         pause=partial(sleep, _BUSY_PAUSE_SECONDS),
+    )
+
+
+def _limits_for(run: Run, seconds: float) -> Limits:
+    if run.source != Source.ICON:
+        return limits(seconds)
+    return replace(
+        limits(seconds),
+        bytes=400 * _MEGABYTE,
+        stalled_after_seconds=STALLED_AFTER_SECONDS,
+        part_seconds=PART_SECONDS,
     )
 
 
@@ -67,13 +85,17 @@ def read_run(
     """The run's values and the bytes read for them; refused if it was published after `by`."""
     token = _public_token() if road == Road.AZURE else None
     with store_client(ADDRESSES[run.source, road], token) as client:
-        objects = StoreObjects(client, limits(seconds))
+        objects = StoreObjects(client, _limits_for(run, seconds))
         try:
             match run.source:
                 case Source.ENSEMBLE:
                     content = read_ensemble(objects, run)
                 case Source.MET_OFFICE:
                     content = read_met_office(objects, run, MET_OFFICE_FOLDERS[road], by)
+                case Source.ICON:
+                    with store_client(ADDRESSES[Source.CLOUD_LAYERS, Road.AWS]) as store:
+                        places = StoreObjects(store, limits(seconds))
+                        content = read_icon(objects, places, run, points)
                 case _:
                     content = read_cloud_layers(objects, run, points)
         except ObjectMissingError:

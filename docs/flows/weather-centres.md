@@ -1,10 +1,16 @@
 # Runs of the weather centres
 
-Three more sources are collected and kept for the forecast of tomorrow
-([version `open-blend-v6`](../FORECAST_METHOD.md)): ten members of the ECMWF ensemble and the Met Office global
-model over one box around every plant, and the cloud layers of the ECMWF 9 km model at the weather points of
-the plants. All are free public files.
+Five sources are read and kept, four of them from free public files. The forecast uses the German ICON run of
+00 UTC, read at the weather points of the plants. The forecast of tomorrow
+([version `open-blend-v6`](../FORECAST_METHOD.md)) also uses ten members of the ECMWF ensemble and the Met
+Office global model over one box around every plant, and the cloud layers of the ECMWF 9 km model at the
+weather points. The fifth, the mean of Google's WeatherNext 3 at the weather points, is only collected: no
+forecast reads it yet.
 
+- The ICON run is there about three hours after its start, often before the hosted service has it. Its light,
+  temperature and wind equal the hosted answer to the last digit, in the hours with sun. A forecast
+  [asks for it](hosted-weather.md#access-and-requests) after the paid service; without it the other roads
+  are asked as before.
 - `CentreRun` holds one row a run: its road, times, size and digest, and the packed values with the meaning of
   their axes, or why there are none (`src/pyracast/weather_centres/models.py`). A first row is never replaced.
 - A run belongs to the day after its last look (`LAST_LOOK_UTC` in `src/pyracast/weather_centres/runs.py`). One
@@ -15,7 +21,7 @@ the plants. All are free public files.
   forecast looks back for similar hours. Nothing starts that could still run in the update window. The one
   exception is the Met Office run of 00 UTC, which arrives minutes before the last look: its reading waits
   for it on one road and ends at the last look. The evening run stands in until that one is kept.
-- Each reading is a process of its own at the lowest priority, with limits of time and memory
+- Each reading of files is a process of its own at the lowest priority, with limits of time and memory
   (`src/pyracast/weather_centres/reading`), since damaged bytes can crash a decoder.
 - Met Office values changed their clock with one run, from the mean of the hour that begins at the stamp to
   the light at the stamp. The files do not say so; the stored layout does (`light_is`).
@@ -24,5 +30,14 @@ the plants. All are free public files.
   the start, road and digest of tomorrow's; a replay or an update reads those again. The replay of an issue
   without them reads what had come to the sources when it was made. A reading that takes too long leaves
   tomorrow to the version before.
+- WeatherNext comes over the paid weather service (`src/pyracast/openmeteo/ensemble_mean.py`), which holds only its
+  newest run and does not name it beside the values. The service's note must name the wanted run before and
+  after the answer, and the numbers must differ from the other run of that day; the run is thus inferred, not
+  proven. A run that was replaced, or not read by the last look, is a gap at once.
+- Its requests are metered as morning work. A refusal, limit or price of its address stays on the receipt and
+  never closes the paid road or raises an alarm; while the account itself is refused or paused it is not asked.
+- To stop a source, stop asking for it. Its number, migration and rows stay: code that does not know the source
+  of a stored row collects nothing. So never take the German ICON run back by reverting its code: take
+  `Road.DWD` out of `ROADS` (`src/pyracast/openmeteo/access.py`).
 - Failures leave a warning in the log and no alarm. Console Settings, under Weather history, names the last
   run of each source, its arrival, and the days held and missing.

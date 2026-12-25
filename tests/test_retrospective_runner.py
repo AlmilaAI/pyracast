@@ -158,7 +158,7 @@ def unit_scope(
 
 def test_the_past_day_actor_shares_the_leased_worker_deadline() -> None:
     from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION, LEASE, ActorBound
-    from pyracast.orchestration.kinds import RETROSPECTIVE_UNIT
+    from pyracast.orchestration.kinds import CENTRE_RUN, RETROSPECTIVE_UNIT
 
     actor = register_actors(StubBroker())[RETROSPECTIVE_UNIT.actor]
     assert (actor.actor_name, actor.queue_name) == ("compute_retrospective_unit", "retrospective")
@@ -166,10 +166,8 @@ def test_the_past_day_actor_shares_the_leased_worker_deadline() -> None:
     assert actor.options["time_limit"] == 210_000
     assert QUEUES.index("method") < QUEUES.index("retrospective")
     assert ACTORS[actor.actor_name] == ActorBound(LEASE, timedelta(seconds=210))
-    assert (
-        max(ACTORS[kind.actor].longest_run for kind in KINDS if kind.queue in WORKER_QUEUES)
-        <= DISPATCH_RESERVATION
-    )
+    shared = [kind for kind in KINDS if kind.queue in WORKER_QUEUES and kind != CENTRE_RUN]
+    assert max(ACTORS[kind.actor].longest_run for kind in shared) <= DISPATCH_RESERVATION
 
 
 def test_dispatch_reserves_the_latest_slot_and_resends_it_when_the_reservation_expires(

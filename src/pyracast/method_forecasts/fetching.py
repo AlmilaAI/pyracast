@@ -42,15 +42,17 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.roads import may_bring
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather, usable_response
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.hosted_weather.store import publish_availability
-from pyracast.openmeteo.access import ROADS, Access, Mode, Road
+from pyracast.openmeteo.access import OPEN_FILES, ROADS, Access, Mode, Road
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
-from pyracast.openmeteo.fetch import fetch_run
+from pyracast.openmeteo.fetch import fetch_from_files, fetch_run
 from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.openmeteo.series import HourWindow, Model, Point
+from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from pyracast.update_clock import window_checks
+from pyracast.weather_centres.reads import icon_answer
 
 from .assemble import daylight_starts, horizons, slot_day
 from .gate import DAY, gate_run, previous_run, target_candidates
@@ -476,18 +478,8 @@ class Fetches:
         run = item.window.start
         key = f"{item.model.value}/{run.isoformat()}"
         try:
-            response = fetch_run(
-                self.road,
-                item.model,
-                self.point,
-                run,
-                item.window,
-                now=self.clock,
-                before_send=before_send,
-                # The other half is left for the road after the store.
-                store_seconds=self._remaining() / 2,
-            )
-            if self.road.road == Road.STORE and not usable_response(self.point, response):
+            response = self._fetch(item, before_send)
+            if self.road.road in OPEN_FILES and not usable_response(self.point, response):
                 raise OpenMeteoError(NOT_READY, retryable=True)
         except RequestNotSentError:
             if veto is None:
@@ -501,10 +493,22 @@ class Fetches:
         result = settle_acquisition_attempt(claim.token, response, clock=self.clock)
         return self._response(result, sent=True)
 
+    def _fetch(self, item: HistoryItem, before_send: Callable[[], None]) -> ModelSeries:
+        order = (self.road, item.model, self.point, item.window.start, item.window)
+        if self.road.road == Road.DWD:
+            return fetch_from_files(icon_answer, *order, now=self.clock, before_send=before_send)
+        return fetch_run(
+            *order,
+            now=self.clock,
+            before_send=before_send,
+            # The other half is left for the road after the store.
+            store_seconds=self._remaining() / 2,
+        )
+
     def _purchase(
         self, item: HistoryItem, days: tuple[date, ...], *, join: bool
     ) -> Observation | None:
-        *others, last = self.roads
+        *others, last = (road for road in self.roads if may_bring(road, item))
         requested = False
         missed = RunOutcome.TRANSIENT
         for road in others:
@@ -608,7 +612,7 @@ class Fetches:
         )
         if not (REQUEST_PREVIOUS and self.check_at == window_checks(self.slot)[-1]):
             return gates
-        previous_checks: list[RunCheck] = []
+        missed: dict[tuple[Member, datetime], tuple[date, ...]] = {}
         for gate in gates:
             if gate.outcome in COMPLETE or _item(gate.member, gate.run) in self.yielded:
                 continue
@@ -617,5 +621,12 @@ class Fetches:
                 previous is not None
                 and previous in target_candidates(gate.member, self.slot, gate.day).fallbacks
             ):
-                previous_checks.extend(self._member(gate.member, previous, (gate.day,)))
-        return gates + tuple(previous_checks)
+                missed[gate.member, previous] = (
+                    *missed.get((gate.member, previous), ()),
+                    gate.day,
+                )
+        return gates + tuple(
+            check
+            for (member, previous), missed_days in missed.items()
+            for check in self._member(member, previous, missed_days)
+        )

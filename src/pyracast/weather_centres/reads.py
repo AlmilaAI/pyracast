@@ -2,14 +2,23 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
+from django.db import DatabaseError
 from django.db.models import Count, Q
+
+from pyracast.db import limited_transaction
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
 from .models import CentreRun
 from .runs import Source
 from .values import Values, unpacked
+
+# A forecast waits for the stored run no longer than this; the other roads come next.
+_QUERY_LIMIT = timedelta(seconds=2)
 
 
 def runs_by_day(
@@ -81,3 +90,43 @@ def clouds_at(run: CentreRun, latitude: float, longitude: float) -> Values | Non
         return None
     clouds: Values = _values(run)[place]
     return clouds
+
+
+def icon_answer(model: Model, point: Point, run: datetime, hours: int) -> dict[str, object]:
+    """The German run at a weather point as the hosted service answers, without the clouds and the
+    hours of night."""
+    not_ready = OpenMeteoError(NOT_READY, retryable=True)
+    if model != Model.ICON_GLOBAL:
+        raise not_ready
+    try:
+        with limited_transaction(_QUERY_LIMIT):
+            row = CentreRun.objects.filter(source=Source.ICON, starts_at=run, gap="").first()
+    except DatabaseError:
+        raise OpenMeteoError("provider_request_failed", retryable=True) from None
+    place = [point.latitude, point.longitude]
+    if row is None or place not in row.layout.get("points", ()):
+        raise not_ready
+    try:
+        return _answer(row, row.layout["points"].index(place), hours)
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise OpenMeteoError("invalid_provider_schema", retryable=True) from error
+
+
+def _answer(row: CentreRun, index: int, hours: int) -> dict[str, object]:
+    stamps = row.layout["stamps"]
+    values = _values(row)[index]
+    columns = {}
+    for (name, times, plus), kept in zip(row.layout["fields"], values, strict=True):
+        column: list[float | None] = [None] * hours
+        for at, value in zip(stamps, kept, strict=True):
+            column[at] = round((float(value) - plus) / times, 2)
+        columns[name] = column
+    latitude, longitude, elevation = row.layout["cells"][index]
+    return {
+        "latitude": latitude,
+        "longitude": longitude,
+        "elevation": elevation,
+        "utc_offset_seconds": 0,
+        "hourly_units": {"time": "iso8601", **{name: Variable(name).unit for name in columns}},
+        "hourly": {"time": [stamp(row.starts_at + at * HOUR) for at in range(hours)], **columns},
+    }
