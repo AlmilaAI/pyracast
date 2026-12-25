@@ -3,9 +3,11 @@ import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
 import { ApiError } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
+import { dayAfter } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 import { routes } from "@/lib/routes";
 import { AppLink } from "./app-link";
+import { usePlantUnits } from "./plant-units";
 import { Notice } from "./ui";
 
 type Schemas = components["schemas"];
@@ -14,22 +16,25 @@ type Schemas = components["schemas"];
 export type ForecastUpdateReceipt = {
     update: Schemas["ForecastUpdateImpactOutput"] | null;
     followUp: Schemas["ChangeFollowUpOutput"] | null;
+    tomorrow: Schemas["TomorrowForecastEnum"] | null;
     settingsHref: string;
 };
 
 export function forecastUpdateReceipt(
     saved: Pick<
         Schemas["IncidentOutput"],
-        "forecast_update" | "change_follow_up"
+        "forecast_update" | "change_follow_up" | "tomorrow_forecast"
     >,
     { tenant_id, region_id }: { tenant_id: number; region_id: number },
 ): ForecastUpdateReceipt | null {
     const update = saved.forecast_update ?? null;
     const followUp = saved.change_follow_up ?? null;
-    return update || followUp
+    const tomorrow = saved.tomorrow_forecast ?? null;
+    return update || followUp || tomorrow === "unaffected"
         ? {
               update,
               followUp,
+              tomorrow,
               settingsHref: routes.plant(tenant_id, region_id, "settings"),
           }
         : null;
@@ -64,12 +69,26 @@ export function largeUpdateConfirmation(
 }
 
 function updatedDay(
-    update: NonNullable<ForecastUpdateReceipt["update"]>,
+    { first_date, last_date }: NonNullable<ForecastUpdateReceipt["update"]>,
     today: string,
 ): string {
-    return today >= update.first_date && today <= update.last_date
-        ? today
-        : update.last_date;
+    return (
+        [dayAfter(today), today].find(
+            (day) => day >= first_date && day <= last_date,
+        ) ?? last_date
+    );
+}
+
+function TomorrowText({
+    tomorrow,
+}: {
+    tomorrow: Schemas["TomorrowForecastEnum"];
+}) {
+    const t = useTranslations("ForecastUpdates");
+    const units = usePlantUnits();
+    return tomorrow === "zero"
+        ? t("tomorrowZero", { unit: units.energy })
+        : t("tomorrowUnaffected");
 }
 
 export function LargeUpdateConfirmNotice({
@@ -133,7 +152,7 @@ export function LargeUpdateConfirmNotice({
 }
 
 export function ForecastUpdatingReceipt({
-    receipt: { update, followUp, settingsHref },
+    receipt: { update, followUp, tomorrow, settingsHref },
     forecast,
 }: {
     receipt: ForecastUpdateReceipt;
@@ -142,6 +161,15 @@ export function ForecastUpdatingReceipt({
 }) {
     const t = useTranslations("ForecastUpdates");
     const format = useFormat();
+    const linkTo = (date: string) =>
+        forecast && (
+            <>
+                {" "}
+                <AppLink href={forecast.href(date)}>
+                    {t("viewForecast")}
+                </AppLink>
+            </>
+        );
     const updating = () => {
         if (!update) return null;
         const first = format.day(update.first_date);
@@ -151,23 +179,20 @@ export function ForecastUpdatingReceipt({
                 {update.first_date === update.last_date
                     ? t("forecastUpdatingDay", { day: first })
                     : t("forecastsUpdatingRange", { first, last })}
-                {forecast && (
-                    <>
-                        {" "}
-                        <AppLink
-                            href={forecast.href(
-                                updatedDay(update, forecast.today),
-                            )}
-                        >
-                            {t("viewForecast")}
-                        </AppLink>
-                    </>
-                )}
+                {!tomorrow &&
+                    forecast &&
+                    linkTo(updatedDay(update, forecast.today))}
             </p>
         );
     };
     return (
         <Notice>
+            {tomorrow && (
+                <p>
+                    <TomorrowText tomorrow={tomorrow} />
+                    {forecast && linkTo(dayAfter(forecast.today))}
+                </p>
+            )}
             {updating()}
             {followUp && (
                 <p>

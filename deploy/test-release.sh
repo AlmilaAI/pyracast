@@ -343,7 +343,7 @@ case "$MODE:$*" in
     ;;
 esac
 case "$*" in
-  *' stop -t 100 api web') rm -f /app-running ;;
+  *' stop -t 100 api') rm -f /app-running ;;
   *'current/deploy/compose.yaml up -d --wait --wait-timeout 180')
     connects "$PREVIOUS_SECRETS"
     cp "$PREVIOUS_SECRETS/runtime.env" /resumed-with
@@ -948,7 +948,8 @@ PY
         / --kind prerelease$/ { dumped=NR }
         /^sync -f \/var\/lib\/pyracast\/release-blocked$/ { if (!dumped) exit 1; marked=NR }
         / up -d --no-deps --wait --wait-timeout 180 maintenance$/ { if (!marked) exit 1; notice=NR }
-        / stop -t 660 worker background$/ { if (!notice) exit 1; jobs=NR }
+        / stop -t 660 background$/ { if (!notice) exit 1; background=NR }
+        / stop -t 660 worker$/ { if (!background) exit 1; jobs=NR }
         / stop -t 660 dispatcher notifications$/ { if (!jobs) exit 1; mail=NR }
         / up -d --no-deps --wait --wait-timeout 180 api web$/ { if (!mail) exit 1; site=NR }
         /^curl / { if (!site) exit 1; ready=NR }
@@ -988,6 +989,7 @@ PY
         continue
       fi
       [[ "$(readlink /opt/pyracast/current)" == "$new_release" && ! -e /var/lib/pyracast/release-blocked ]]
+      grep -Fxq "Release recovery: release ${new_release##*/} serves again on its unchanged database; the marker is removed." /recovery-run
       # The second try keeps the same images, so it finds its own release and only checks it.
       PYRACAST_RELEASE_TRY=2 next_run 2
       [[ "$result" == 0 ]]
@@ -1195,7 +1197,8 @@ PY
       [[ "$recovery_result" == 0 && -f /var/lib/pyracast/release-blocked ]]
       grep -q ' stop -t 660 dispatcher$' /calls
       grep -q ' stop -t 660 worker background notifications$' /calls
-      grep -q ' stop -t 100 api web$' /calls
+      grep -q ' stop -t 30 web$' /calls
+      grep -q ' stop -t 100 api$' /calls
       absent ' up '
       grep -Fq 'Release recovery: attempts_spent.' /recovery-run
       continue
@@ -1364,7 +1367,7 @@ PY
       cmp /role "$PREVIOUS_SECRETS/runtime.env"
       grep -q "^docker compose --env-file /opt/pyracast/current/deploy/release.env -f /opt/pyracast/current/deploy/compose.yaml up --detach --wait --wait-timeout 180$" /calls
       grep -Fxq 'systemctl start pyracast.service' /calls
-      grep -Fq 'Release recovery: the previous release serves again on its unchanged database; the marker is removed.' /recovery-run
+      grep -Fxq "Release recovery: release ${old_release##*/} serves again on its unchanged database; the marker is removed." /recovery-run
       run_recovery
       [[ "$recovery_result" == 0 && ! -s /calls ]]
     fi
@@ -1444,7 +1447,7 @@ PY
         cmp /role "$PREVIOUS_SECRETS/runtime.env"
         cmp /role "$RELEASE_SECRETS/runtime.env"
         [[ "$(grep -c 'switch-runtime' /calls)" == 1 ]]
-        stopped=$(grep -n ' stop -t 100 api web$' /calls | tail -n 1 | cut -d: -f1)
+        stopped=$(grep -n ' stop -t 100 api$' /calls | tail -n 1 | cut -d: -f1)
         rendered=$(grep -n 'current/deploy/runtime_secrets.py /etc/pyracast/host.json$' /calls | cut -d: -f1)
         resumed=$(grep -n 'current/deploy/compose.yaml up -d --wait --wait-timeout 180$' /calls | cut -d: -f1)
         [[ "$stopped" -lt "$rendered" ]]
@@ -1581,7 +1584,8 @@ PY
         grep -q "$new_release/deploy/compose.yaml up -d --no-deps --wait --wait-timeout 180 maintenance gateway$" /calls
         grep -q 'stop -t 660 dispatcher' /calls
         grep -q 'stop -t 660 worker background notifications' /calls
-        grep -q 'stop -t 100 api web$' /calls
+        grep -q 'stop -t 30 web$' /calls
+        grep -q 'stop -t 100 api$' /calls
         absent 'stop .*gateway'
         if [[ $MODE == stop-failed ]]; then
           grep -Fxq 'The maintenance notice runs; the gateway shows it once api and web stop.' /result
@@ -1615,7 +1619,7 @@ PY
         [[ "$result" == 1 ]]
         [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
         [[ ! -e /var/lib/pyracast/release-blocked ]]
-        [[ "$(grep -c ' stop -t ' /calls)" == 3 ]]
+        [[ "$(grep -c ' stop -t ' /calls)" == 4 ]]
         grep -Fxq "$host_finishes" /result
         units_installed
         grep -Fq '"phase": "starting"' /var/lib/pyracast/release-recovery.json
@@ -1654,7 +1658,7 @@ PY
           if [[ $MODE == origin-pull ]]; then
             edge=$(grep -n ' up -d --no-deps --wait --wait-timeout 180 maintenance gateway$' /calls | cut -d: -f1)
             [[ "${gates[0]}" -gt "$edge" ]]
-            [[ "${gates[0]}" -lt "$(grep -n ' stop -t 100 api web$' /calls | cut -d: -f1)" ]]
+            [[ "${gates[0]}" -lt "$(grep -n ' stop -t 30 web$' /calls | cut -d: -f1)" ]]
           else
             [[ "${gates[0]}" -gt "$readiness" ]]
             [[ "${gates[0]}" -lt "$(grep -n '^systemctl enable --now ' /calls | cut -d: -f1)" ]]
@@ -1724,7 +1728,8 @@ PY
           / stop -t 660 dispatcher$/ { if (!verified || !reset) exit 1; producer=NR }
           / stop -t 660 worker background notifications$/ { if (!producer) exit 1; workers=NR }
           / up -d --no-deps --wait --wait-timeout 180 maintenance gateway$/ { if (!workers) exit 1; edge=NR }
-          / stop -t 100 api web$/ { if (!edge) exit 1; drained=NR }
+          / stop -t 30 web$/ { if (!edge) exit 1; site=NR }
+          / stop -t 100 api$/ { if (!site) exit 1; drained=NR }
           /169\.254\.169\.254/ { if (!verified) exit 1; guarded=NR }
           /bootstrap_database\.py converge / {
             if (!converged) { if (producer || backup) exit 1; converged=NR }
