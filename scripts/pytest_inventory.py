@@ -6,11 +6,12 @@ from zlib import crc32
 import pytest
 
 
-def pytest_ignore_collect(collection_path: Path) -> bool | None:
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
     index, count = map(int, os.environ["PYRACAST_TEST_INVENTORY_SLICE"].split("/"))
-    if collection_path.is_dir() or crc32(os.fsencode(collection_path)) % count == index - 1:
+    if collection_path.is_dir():
         return None
-    return True
+    name = os.path.relpath(collection_path, config.rootpath)
+    return None if crc32(name.encode()) % count == index - 1 else True
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:
