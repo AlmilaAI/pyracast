@@ -1,11 +1,13 @@
 """How far the forecast of a plant whose readings are old leans to its usual level of the year."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 import numpy as np
 
 from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.forecast_method.open_blend import _utc_second
 
 from .base_record import BaseRecord
 
@@ -24,15 +26,24 @@ def share_of_the_year(days: int) -> float:
     return float(1 - 2 ** (-days / HALF_WAY_DAYS))
 
 
-def old_readings(record: BaseRecord, day: date, last_readable: date) -> OldReadings | None:
+def old_readings(
+    record: BaseRecord,
+    day: date,
+    last_readable: date,
+    unlearnt_hours: Collection[datetime] = (),
+) -> OldReadings | None:
     """None where the readings are as new as they can be, or the record is too short to know a
-    level of the year."""
+    level of the year. The hours not learnt from, such as those of an outage, were read too: a
+    plant that is read every night never leans."""
     world = record.world
     index = world.days.index(day)
     if record.base.record_days(index) < LEAST_RECORD_DAYS:
         return None
     known = world.day_index <= index - METER_LAG_DAYS
-    read = known & world.daylight & np.isfinite(world.meter_mwh)
+    unlearnt = np.isin(
+        world.starts, np.array([_utc_second(hour) for hour in unlearnt_hours], "datetime64[s]")
+    )
+    read = known & world.daylight & (np.isfinite(world.meter_mwh) | unlearnt)
     last_read = world.days[int(world.day_index[read].max())]
     days = (last_readable - last_read).days
     return OldReadings(last_read, days, share_of_the_year(days)) if days > 0 else None

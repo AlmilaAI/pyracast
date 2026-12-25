@@ -153,7 +153,8 @@ def at_the_age_of_the_readings(
     # Two days before the day after tomorrow is today, whose readings are still to come.
     yesterday = slot_day(inputs.slot_at, inputs.plant.timezone) - timedelta(days=1)
     last_readable = min(day - timedelta(days=METER_LAG_DAYS), yesterday)
-    return replace(calculation, old_readings=old_readings(prepared.record, day, last_readable))
+    old = old_readings(prepared.record, day, last_readable, prepared.unlearnt_hours)
+    return replace(calculation, old_readings=old)
 
 
 def compute(

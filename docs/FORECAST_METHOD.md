@@ -86,8 +86,8 @@ then the base alone, which is `open-blend-v5`. A past day withheld has the base;
   here by hour over the last 28 days, a quarter each from trees that do not and from the net. Without a
   known miss in the 16 days before, the last two answer alone, half each.
 - From 180 counted days on it leans by 1 - 2^(-K/30) to its own forecast at the median level of the year before
-  the last usable reading, which is K days older than the newest it could know
-  (`src/pyracast/shared_correction/old_readings.py`). Hours left out for an outage count as unread.
+  the last reading, also one left out for an outage, which is K days older than the newest it could know
+  (`src/pyracast/shared_correction/old_readings.py`).
 - A version holds fits by the first day they answer for (`src/pyracast/shared_correction/centre_version.py`), so
   that none makes a day whose production it saw. A new fit adds a line; files stay for good.
 

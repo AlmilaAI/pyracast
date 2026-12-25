@@ -112,6 +112,17 @@ def test_the_newest_readings_that_can_be_known_are_not_old(last_readable: date) 
     assert old_readings(BaseRecord(_plant()), TOMORROW, last_readable) is None
 
 
+@pytest.mark.parametrize(("unlearnt_until", "days"), [(YESTERDAY, None), (YESTERDAY - 3 * DAY, 3)])
+def test_a_reading_that_teaches_nothing_was_read_all_the_same(
+    unlearnt_until: date, days: int | None
+) -> None:
+    unlearnt = [hour.start for hour in _plant().meter if hour.start.date() <= unlearnt_until]
+
+    old = old_readings(_record(14), TOMORROW, YESTERDAY, unlearnt)
+
+    assert (old.days if old else None) == days
+
+
 def test_a_reading_of_the_night_makes_the_others_no_younger() -> None:
     world = BaseRecord(_plant()).world
     lit = {start.replace(tzinfo=UTC) for start in world.starts[world.daylight].tolist()}

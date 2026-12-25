@@ -5,10 +5,13 @@ from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.incidents.operations import save_incident
 from pyracast.method_forecasts import inputs, issue
 from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.inputs import Prepared, recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.replay_reads import run_arm
+from pyracast.method_forecasts.standing_hours import LeftOut
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
 from pyracast.shared_correction import centre_version, old_readings
 from pyracast.weather_centres.runs import cloud_run, ensemble_run, evening_run
@@ -25,6 +28,7 @@ from tests.support.morning_history import (
     run_morning_schedule,
     seed_meter_days,
 )
+from tests.support.outage_records import local_midnight
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -125,6 +129,24 @@ def test_a_row_without_the_age_of_its_readings_is_computed_again_without_it(
     assert past.steps != row.steps
 
 
+def test_the_hours_of_a_proven_stop_were_read(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = clouded_plant(monkeypatch, settings, RECORD_DAYS)
+    run_morning_schedule(plant, monkeypatch)
+    noon = local_midnight(plant, YESTERDAY) + 12 * HOUR
+
+    prepared = inputs.prepare(
+        recorded_call(_row(plant)).site,
+        REFERENCE,
+        {},
+        recorded_left_out=LeftOut(((noon, noon + 2 * HOUR),)),
+    )
+
+    assert prepared.unlearnt_hours == {noon, noon + HOUR}
+    assert prepared.unlearnt_hours.isdisjoint(hour.start for hour in prepared.inputs.meter)
+
+
 @pytest.mark.parametrize(("loaded_until", "days"), [(YESTERDAY - 5 * DAY, 5), (YESTERDAY, None)])
 def test_readings_that_come_later_make_the_next_forecast_lean_less(
     seeded: tuple[User, Plant],
@@ -163,10 +185,27 @@ def test_the_version_before_does_not_lean_and_the_new_one_beside_it_does(
     assert _figures(row, NEW) == past.steps
 
 
+@pytest.mark.parametrize("days_out", [0, 7])
 def test_a_plant_read_every_night_never_asks_for_the_level_of_the_year(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, days_out: int
 ) -> None:
-    _, plant = clouded_plant(monkeypatch, settings, RECORD_DAYS)
+    member, plant = clouded_plant(monkeypatch, settings, RECORD_DAYS + days_out)
+    if days_out:
+        out_since, back = (local_midnight(plant, day) for day in (TODAY - days_out * DAY, TODAY))
+        save_incident(
+            WorkspaceMember(member),
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            kind="inverter",
+            title="Out for days",
+            notes="",
+            starts_at=out_since,
+            ends_at=back,
+            effect="plant_stopped",
+            stations_out=[],
+            available_dc_mw=None,
+        )
     keep(SITE, *(run(TOMORROW) for run in (ensemble_run, evening_run, cloud_run)))
 
     def refused(*_: object) -> None:
