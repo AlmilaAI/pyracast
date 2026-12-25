@@ -14,7 +14,7 @@ from django.db import connections, transaction
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
-from pyracast.background.deadlines import LEASE
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, LEASE
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.models import (
@@ -675,6 +675,118 @@ def test_forward_waits_without_dispatch_until_the_next_eligible_opportunity(
     assert history_calls() == 2
     assert charged(feed) == 0
     assert not has_background_candidates()
+
+
+CYCLE = timedelta(seconds=DISPATCH_POLL_SECONDS)
+
+
+@pytest.fixture
+def reckoned(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The feeds whose progress is reckoned, in turn."""
+    feeds: list[int] = []
+    reckon = planner._progress
+
+    def spy(pk: int, now: datetime) -> None:
+        feeds.append(pk)
+        reckon(pk, now)
+
+    monkeypatch.setattr(planner, "_progress", spy)
+    return feeds
+
+
+def _idle(weather: WeatherScenario, reckoned: list[int]) -> bool:
+    """Whether ten cycles find no feed to reckon, once a change has been taken in."""
+    for _ in range(2):
+        weather.clock.advance(CYCLE)
+        weather.reconcile()
+    reckoned.clear()
+    for _ in range(10):
+        weather.clock.advance(CYCLE)
+        weather.reconcile()
+    return not reckoned
+
+
+def _waiting_for_a_late_run(weather: WeatherScenario) -> tuple[Plant, WeatherFeed]:
+    plant = weather.plant()
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR, TOMORROW) - {FUTURE})
+    weather.clock.now = FORWARD_AT - SECOND
+    weather.reconcile()
+    weather.answer = verified_absence
+    weather.clock.now = FORWARD_AT
+    feed = weather.feeds(plant).get()
+    weather.slice(feed.pk)
+    return plant, feed
+
+
+def test_a_feed_whose_run_is_late_is_left_alone_until_something_happens(
+    weather: WeatherScenario, reckoned: list[int]
+) -> None:
+    plant, feed = _waiting_for_a_late_run(weather)
+    assert _idle(weather, reckoned)
+    assert weather.publish() == []
+
+    seed_held(plant, {FUTURE}, fetched_at=weather.clock.now)
+    weather.clock.advance(CYCLE)
+    weather.reconcile()
+
+    assert reckoned == [feed.pk]
+    feed.refresh_from_db()
+    assert feed.forward_cursor >= midnight(TOMORROW) + 5 * HOUR
+    assert _idle(weather, reckoned)
+
+
+def test_a_feed_left_alone_is_offered_the_second_its_time_comes(
+    weather: WeatherScenario, reckoned: list[int]
+) -> None:
+    _, feed = _waiting_for_a_late_run(weather)
+    assert _idle(weather, reckoned)
+    due = midnight(TOMORROW) + 29 * HOUR
+
+    weather.clock.now = due - SECOND
+    weather.reconcile()
+    assert weather.publish() == []
+    weather.clock.now = due
+    weather.reconcile()
+    weather.answer = weather_answer
+    weather.slice(feed.pk)
+
+    assert [request_key(request) for _, request in weather.requests] == [FUTURE, FUTURE]
+
+
+def test_a_new_feed_and_a_retried_one_are_taken_in_the_next_cycle(
+    weather: WeatherScenario, reckoned: list[int]
+) -> None:
+    stopped = weather_feed(weather.plant(), "stopped")
+    assert _idle(weather, reckoned)
+
+    assert retry_weather_feed(
+        Platform(weather.admin),
+        stopped.pk,
+        expected_generation=stopped.stop_generation,
+        now=weather.clock.now,
+    )
+    new = weather.feeds(weather.plant("Second", longitude=37)).get()
+    weather.reconcile()
+
+    assert sorted(reckoned) == [stopped.pk, new.pk]
+
+
+def test_a_lower_call_limit_and_an_old_run_published_late_reach_a_feed_left_alone(
+    weather: WeatherScenario, reckoned: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped = weather_feed(weather.plant(), "stopped", calls=100)
+    assert _idle(weather, reckoned)
+
+    weather.limits(50, 10000)
+    weather.reconcile()
+    stopped.refresh_from_db()
+    assert stopped.entry_limit_reached
+    assert _idle(weather, reckoned)
+
+    monkeypatch.setattr(planner, "reconcile_pending_availability", lambda **_: 1)
+    planner.reconcile_weather_availability()
+    weather.reconcile()
+    assert reckoned == [stopped.pk]
 
 
 def test_retry_before_rollover_clears_the_visible_stop_and_survives_rollover(

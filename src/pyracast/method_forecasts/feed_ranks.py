@@ -22,5 +22,5 @@ def point_rank(points: QuerySet[Any]) -> Case:
     return rank_by("pk", partial(_points_of, points=points))
 
 
-def silent_points() -> Q:
-    return silent_by("pk", partial(_points_of, points=WeatherFeed.objects.all()))
+def silent_points(customers: QuerySet[Region] | None = None) -> Q:
+    return silent_by("pk", partial(_points_of, points=WeatherFeed.objects.all()), customers)

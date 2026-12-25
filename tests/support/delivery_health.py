@@ -32,7 +32,9 @@ def health_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
     if item.scope == "weather":
         return weather_counts({key: _weather_conditions(window)[key]}, now)[key]
     rows = listed(item, window)
-    return (rows.exclude(SILENT[item.scope]()) if item.customers_only else rows).count()
+    if item.customers_only:
+        rows = rows.exclude(SILENT[item.scope](window.customers))
+    return rows.count()
 
 
 def alarm_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
