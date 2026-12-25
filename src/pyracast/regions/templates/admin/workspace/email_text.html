@@ -1,9 +1,10 @@
 {% extends "admin/workspace/form.html" %}
 {% load i18n %}
 {% block backlink %}<a class="back-link" href="{{ back }}">{% translate "Back" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{% translate "Step 2 of 3" %} · {{ names|join:", " }} · {{ firm.name }}</p>{% endblock %}
-{% block notes %}{% include "admin/workspace/email_kinds.html" %}{% endblock %}
+{% block lead %}<p class="lead">{% translate "Step 2 of 3" %} · {{ written_to }}</p>{% endblock %}
+{% block notes %}{% include "admin/workspace/email_kinds.html" %}{% if left %}<section class="panel">{% include "admin/workspace/email_left.html" %}</section>{% endif %}{% endblock %}
 {% block fields %}
+  {% if people %}<input type="hidden" name="people" value="{{ people }}">{% endif %}
   {% include "admin/workspace/field.html" with field=form.subject %}
   {% include "admin/workspace/field.html" with field=form.message %}
   {% if form.plant %}{% include "admin/workspace/field.html" with field=form.plant %}{% endif %}

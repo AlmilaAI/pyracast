@@ -1996,6 +1996,7 @@ erDiagram
         timestamp_with_time_zone created_at
         integer created_by_id FK "references auth_user.id"
         bigint tenant_id FK "nullable; references accounts_tenant.id"
+        varchar_120 source
     }
     outreach_mailrefusal {
         bigint id PK
@@ -2079,6 +2080,7 @@ erDiagram
         varchar_300 closing
         bigint comparison_id FK "nullable; references outreach_comparison.id"
         varchar_320 message_id
+        varchar_64 opened_digest
     }
     outreach_senderdetails {
         smallint id PK

@@ -31,7 +31,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.metering.collection_models import OPEN, CollectionState, MeterRequirement
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import METER, ExtraLiveDue
+from pyracast.metering.market_priority import METER, ExtraLiveDue, meter_feed_rank
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateState,
@@ -61,7 +61,7 @@ from .background_admission import (
 from .background_admission import (
     due_background_epias_jobs as due_background_epias_jobs,
 )
-from .feed_ranks import meter_feed_rank, point_rank
+from .feed_ranks import point_rank
 from .models import RetrospectiveUnit, UnitStatus
 from .morning_schedule import morning_opportunity_open
 from .retrospective import due_units

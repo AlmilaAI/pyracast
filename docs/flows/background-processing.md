@@ -11,12 +11,10 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   publish nothing.
 - Work for full queues waits in PostgreSQL. Heartbeats renew after broker answers, so
   the watchdog restarts the dispatcher during outages.
-- On `method`, `collect_morning_weather` precedes the forecasts of its rank.
-  `morning_opportunity_open` protects live work
-  across background selection, market reservations and claims. Outside live priority, reconciliation
-  prunes old sealed or superseded checks. Subordinate `shadow` jobs dispatch at most one per cycle on
-  the same actor (ordinary before internal), yielding to morning windows, `live_work_open` and running
-  shadow leases, and expire at local midnight.
+- `morning_opportunity_open` protects live work across background selection, market reservations and
+  claims. Outside live priority, reconciliation prunes old sealed or superseded checks. Subordinate
+  `shadow` jobs dispatch at most one per cycle on the forecasts' actor, yielding to morning windows,
+  `live_work_open` and running shadow leases, and expire at local midnight.
 - Market dispatch runs live work, then outside mornings directory updates, past readings and past
   plans; local checks continue during cooldowns and full queues. `refresh_market_directory` fetches one list
   per source, keeping its lease if requesters leave.
@@ -24,8 +22,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   original month; armed calls keep charges. Point feeds consume each outcome once; quiet passes open
   qualifying feeds and close fulfilled entry work despite holds or limits.
 - Plants whose mail reaches somebody go first, then plants a customer can open, then the rest
-  (`src/pyracast/regions/customer_order.py`), in the morning and in every background group; rotation stays
-  inside a rank. Morning weather checks, forecasts and forward updates share one order, in that sequence
+  (`src/pyracast/regions/customer_order.py`), in the morning, the night's market reads and the
+  background; rotation stays inside a rank. Morning weather checks, forecasts and forward updates share one order, in that sequence
   within a rank: a message runs the first that can run, and is not sent again while queued
   (`morning_turns.py`). No update or file waits for due work of plants after it.
 - Background loads yield to mornings and live work and run side by side on three resources
@@ -48,8 +46,7 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   terminal jobs clear uploads and keep refused rows.
 - Job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
   `pyracast.background.deadlines.ACTORS`. Lock loss ends quietly and escaped
-  exceptions dead-letter. Time limits activate after `process_boot` (`worker`);
-  missing broker URLs error outside development.
+  exceptions dead-letter. Time limits activate after `process_boot` (`worker`).
 - Within a rank, window checks precede catch-up and equal morning deadlines rotate by workspace then
   plant on committed claims. The market permit protects deadlines within 30 minutes before rotating.
 - Background admission skips locked rows; the weather account is asked before dispatch and under lock
@@ -73,7 +70,6 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   grace and systemd stop timeout.
 - Health lag must exceed one dispatcher cycle plus poll interval, or phases read stale.
 - Every actor starts and ends with fresh connections. Client keepalives and `tcp_user_timeout` end
-  dead-peer calls after about `DATABASE_DEAD_PEER_SECONDS`. Statements obey `statement_timeout`;
-  unacknowledged live servers drop after `tcp_user_timeout`.
+  dead-peer calls after about `DATABASE_DEAD_PEER_SECONDS`.
 - Worker threads busy past `longest_run` plus `WORKER_LIVENESS_SLACK` fail their service's
   liveness (`src/pyracast/background/liveness.py`).

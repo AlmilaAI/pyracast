@@ -12,6 +12,7 @@ from django.db import connection
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
+    Case,
     Count,
     DateTimeField,
     DurationField,
@@ -24,6 +25,7 @@ from django.db.models import (
     QuerySet,
     Subquery,
     Value,
+    When,
 )
 from django.db.models import Window as SqlWindow
 from django.db.models.functions import Greatest
@@ -43,7 +45,12 @@ from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.market_prices import missing_price_condition
-from pyracast.metering.market_priority import due_requirements, watched_price_feeds
+from pyracast.metering.market_priority import (
+    daily_meter,
+    due_requirements,
+    meter_feed_rank,
+    watched_price_feeds,
+)
 from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -73,9 +80,11 @@ from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
+    morning_goes_on,
     regions_missing_shadow_issue,
     regions_missing_tomorrow,
     regions_with_stopped_forecasts,
+    silent_forecasts_in_turn,
     unreadable_weather,
 )
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
@@ -113,10 +122,12 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
+from pyracast.regions.customer_order import CustomerRank
 from pyracast.regions.models import Region, RegionStatus, active_region
 from pyracast.update_clock import (
     QUIET_AFTER,
     QUIET_BEFORE,
+    in_update_window,
 )
 
 logger = logging.getLogger(__name__)
@@ -249,7 +260,9 @@ def _method_job_regions(jobs: QuerySet[MethodSlotJob]) -> Q:
 
 def _overdue_method_jobs(window: Window) -> Q:
     return _method_job_regions(
-        due_slot_jobs(window.now).filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
+        due_slot_jobs(window.now)
+        .filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
+        .exclude(pk__in=silent_forecasts_in_turn(window.now).values("pk"))
     )
 
 
@@ -287,7 +300,17 @@ def _no_market_request_since(moment: datetime) -> Q:
 
 
 def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int]:
-    turn = SqlWindow(Count("pk"), order_by="retry_until")
+    # Reads of plants nobody looks at yet may wait for the next night, but their reads of yesterday
+    # go before everybody's older days (market_priority.py).
+    silent = Q(rank=CustomerRank.SILENT)
+    turn = SqlWindow(
+        Count("pk"),
+        order_by=(
+            Case(When(daily_meter(), then=0), default=1),
+            Case(When(silent, then=1), default=0),
+            "retry_until",
+        ),
+    )
     wait = ExpressionWrapper(
         turn * Value(timedelta(seconds=DISPATCH_POLL_SECONDS)), output_field=DurationField()
     )
@@ -298,7 +321,14 @@ def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int
             retry_until__isnull=False,
             period__collection__status="active",
         )
-        .annotate(served_by=ExpressionWrapper(now + wait, output_field=DateTimeField()))
+        .alias(rank=meter_feed_rank("period__collection"))
+        .filter(~silent | daily_meter() & Q(available_at__lte=now))
+        .annotate(
+            served_by=Case(
+                When(silent, then=None),
+                default=ExpressionWrapper(now + wait, output_field=DateTimeField()),
+            )
+        )
         .filter(retry_until__lt=F("served_by"))
         .values_list("pk", flat=True)
     )
@@ -313,17 +343,15 @@ def _waiting_answers() -> Q:
 
 
 def _overdue_metering(window: Window) -> Q:
-    # Only yesterday's answers are stored beside the night's reads; older days wait for their end.
+    # Only yesterday's answers are stored beside the night's reads and the morning's forecasts;
+    # older days wait for the end of both.
     yesterday = window.now.astimezone(TIMEZONE).date() - timedelta(days=1)
-    return (
-        _waiting_answers()
-        & Q(available_at__lt=window.cutoff)
-        & (
-            Q(target_date__gte=yesterday)
-            | _no_market_request_since(window.cutoff)
-            | ~_night_reads_go_on(window)
+    overdue = Q(target_date__gte=yesterday)
+    if not in_update_window(window.now):
+        overdue |= ~morning_goes_on(window.now) & (
+            _no_market_request_since(window.cutoff) | ~_night_reads_go_on(window)
         )
-    )
+    return _waiting_answers() & Q(available_at__lt=window.cutoff) & overdue
 
 
 def _night_reads_go_on(window: Window) -> Q:

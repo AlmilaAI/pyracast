@@ -177,7 +177,7 @@ test("figures of one plant are hidden once another is chosen", async ({
         await serveConsolePage(`<!doctype html><html lang="en"><title>Figures</title>
           <link rel="stylesheet" href="/admin-workspace.css">
           <label for="plant">Plant</label>
-          <select id="plant" data-compared-plant="7">
+          <select id="plant" data-compared-value="7">
             <option value="7" selected>Lake</option><option value="8">Hill</option>
           </select>
           <form class="panel form" data-compared-figures><button>Look at the email</button></form>
@@ -190,6 +190,36 @@ test("figures of one plant are hidden once another is chosen", async ({
         await expect(send).toBeHidden();
         await page.getByLabel("Plant").selectOption("Lake");
         await expect(send).toBeVisible();
+    } finally {
+        answerPosts();
+        await close(server);
+    }
+});
+
+test("a page that reads for long says so until it is shown again", async ({
+    page,
+}) => {
+    const reading = '<p role="status" data-reading="Reading"></p>';
+    // The frame takes the answers, so the pressed page stays.
+    const { server, answerPosts, origin } =
+        await serveConsolePage(`<!doctype html><html lang="en"><title>Companies</title>
+          <div class="row-main"><a class="row-title" href="/next" target="next">Comparison</a>${reading}</div>
+          <form method="post" target="next"><button>Continue</button>${reading}</form>
+          <iframe name="next" title="Next page"></iframe>
+          <script src="/admin-workspace.js" defer></script></html>`);
+    try {
+        await page.goto(`${origin}/admin/emails/comparison/`);
+        const ofTheLink = page.locator(".row-main [data-reading]");
+        const ofTheForm = page.locator("form [data-reading]");
+        await page.getByRole("link", { name: "Comparison" }).click();
+        await expect(ofTheLink).toHaveText("Reading");
+        await expect(ofTheForm).toBeEmpty();
+        await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+        await expect(ofTheLink).toBeEmpty();
+        await page
+            .getByRole("button", { name: "Continue" })
+            .click({ noWaitAfter: true });
+        await expect(ofTheForm).toHaveText("Reading");
     } finally {
         answerPosts();
         await close(server);
