@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from pyracast.accounts.console_proof import has_console_proof
 from pyracast.accounts.operator_passkeys import (
     Removal,
     activate_passkey,
@@ -35,7 +36,7 @@ from pyracast.accounts.security import (
     CONFIRMATION,
     CONSOLE_PROOF,
     has_mfa_evidence,
-    latest_passkey_confirmation,
+    latest_passkey_proof,
 )
 from pyracast.accounts.session_cookie import persist
 
@@ -67,6 +68,7 @@ def _enrollment_confirmation(request: HttpRequest, site: PlatformAdminSite) -> H
         reverse("admin:workspace_passkey_new"),
         status=403,
         refused=request.method == "POST",
+        cancel=reverse("admin:workspace_passkeys") if has_console_proof(request) else None,
     )
 
 
@@ -185,7 +187,7 @@ def removal(
     if result is Removal.REMOVED:
         messages.success(request, _("Passkey removed."))
         return redirect("admin:workspace_passkeys")
-    proof = latest_passkey_confirmation(request)
+    proof = latest_passkey_proof(request, within=CONFIRMATION)
     fresh_for = (
         0
         if proof is None or proof.authenticator_id == authenticator_id

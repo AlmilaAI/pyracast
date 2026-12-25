@@ -2,7 +2,10 @@ import { useState } from "react";
 import { api } from "@/lib/api/client";
 import { ApiError, UnconfirmedError } from "@/lib/api/errors";
 import { useAttempt } from "@/lib/idempotency";
-import type { ForecastUpdateReceipt } from "@/ui/forecast-update-feedback";
+import {
+    forecastUpdateReceipt,
+    type ForecastUpdateReceipt,
+} from "@/ui/forecast-update-feedback";
 
 export type Decision =
     | { action: "approve"; body: { review_fingerprint: string } }
@@ -28,7 +31,10 @@ export async function sendDecision(
             "/api/tenants/{tenant_id}/change-requests/{request_id}/approve/",
             { path, body },
         );
-        return approved.forecast_update ?? null;
+        return forecastUpdateReceipt(approved, {
+            tenant_id: path.tenant_id,
+            region_id: approved.region_id,
+        });
     }
     if (action === "reject")
         await api.post(

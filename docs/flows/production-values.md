@@ -22,18 +22,18 @@
 
 ## Entering and correcting values
 
-- Saves append actor-named revisions; removals append reversions revealing earlier runs' entries, meter
-  readings or gaps. Basis or run changes block writes and invalidate proposals
-  ([change-requests.md](change-requests.md)).
-- Changes name the current revision and removals name `expected_revert_token`; stale or mixed
+- Saves append actor-named revisions in the present code run, removals reversions in the run of
+  the entry shown, revealing earlier runs' entries, meter readings or gaps. Basis or run changes block
+  writes and invalidate proposals ([change-requests.md](change-requests.md)).
+- Changes name the revision shown and removals name `expected_revert_token`; stale or mixed
   batches fail while applied batches replay. Mean power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
   (half away from zero; `-0` → `0`). Editors never round values.
 - Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals.
 - Edits, removals, previews, proposals and imports never leave an earlier run's entry or
-  a provider reading partially masked (`production_partial_hour_coverage`). Where single removal would
-  break an hour's coverage, admins and viewers remove all its entries together after a preview.
+  a provider reading partially masked (`production_partial_hour_coverage`). Where one removal would
+  break an hour's coverage, all its entries go together after a preview.
 - Grid reads sum complete finer intervals and refuse finer grids.
 
 ## File imports

@@ -1568,13 +1568,6 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
         stations_out=[],
         available_dc_mw=110.0,
     )
-    record_open_loss_answer(
-        *scope,
-        incident_id=deferred_loss.pk,
-        expected_revision=1,
-        question=OpenLossQuestionKind.STILL_SO,
-        previous_answer_id=None,
-    )
     _pin_issue_with_losses(
         issue(facts, TODAY, MORNING - timedelta(days=1), 55),
         zone,

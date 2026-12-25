@@ -6,6 +6,8 @@ from django.utils.http import url_has_allowed_host_and_scheme
 
 CONSOLE = "/admin/"
 APPLICATION = "/app/"
+# The application's root sends a platform administrator back to the console; this page does not.
+ACCOUNT = "/app/account/"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # The console path a provider sign-in started from, kept in the session that completed it until
 # the console's first page follows it.

@@ -33,7 +33,7 @@ from pyracast.metering.official_schedule_scheduler import (
 from pyracast.metering.official_schedules import configure_official_schedule
 from pyracast.plants.approval import decide_review
 from pyracast.plants.models import Plant
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, System
 from tests.support.job_states import (
@@ -493,7 +493,7 @@ def test_retry_requires_a_recent_operator_proof(setup: tuple[System, Plant, JobP
         attempts=1,
         available_at=NOW,
     )
-    client, _ = verified_admin(confirmed=False)
+    client, _ = expired_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     assert client.post(url, {"action": "retry"}).status_code == 403
     job.refresh_from_db()

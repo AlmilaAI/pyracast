@@ -328,24 +328,26 @@ def production_history(
             now,
             marks_outage=hides_detection_hours,
         )
-    heads = selected.heads
-    observations = [row for row in heads if not row.is_reverted]
+    heads = [
+        row
+        for row in selected.heads
+        if configuration is None or row.code_run == configuration.code_run
+    ]
     providers, effective = selected.selection.providers, selected.selection.effective
     if not native_intervals and _has_coarser_rows(effective, resolution_minutes):
         raise ValidationError({"resolution_minutes": [UNEXPECTED]})
     revert_index = (
-        RevertPreviewIndex(
-            configuration.code_run, selected.eligible_manual, providers, selected.outages
-        )
+        RevertPreviewIndex(selected.eligible_manual, providers, selected.outages)
         if configuration is not None
         else None
     )
-    scoped_observations = observations
+    scoped_observations = [row for row in heads if not row.is_reverted]
     scoped_starts = [row.starts_at for row in scoped_observations]
     scoped_ends = [row.ends_at for row in scoped_observations]
-    exact_by_bounds: dict[tuple[datetime, datetime], ProductionObservation] = {}
-    for row in scoped_observations:
-        exact_by_bounds.setdefault((row.starts_at, row.ends_at), row)
+    entries = {row.pk: row for row in selected.eligible_manual}
+    exact_by_bounds = {
+        (row.starts_at, row.ends_at): entries[row.pk] for row in effective if row.pk is not None
+    }
     head_by_bounds: dict[tuple[datetime, datetime], ProductionObservation] = {}
     for row in heads:
         head_by_bounds.setdefault((row.starts_at, row.ends_at), row)
@@ -389,7 +391,7 @@ def production_history(
                 bisect_right(scoped_ends, cursor) : bisect_left(scoped_starts, end)
             ]
             exact = exact_by_bounds.get((cursor, end))
-            head = head_by_bounds.get((cursor, end))
+            named = exact or head_by_bounds.get((cursor, end))
             originals = providers[
                 bisect_right(provider_ends, cursor) : bisect_left(provider_starts, end)
             ]
@@ -434,7 +436,7 @@ def production_history(
                         for row in selected.other_basis_heads
                         if row.starts_at < end and row.ends_at > cursor
                     ],
-                    "revision_id": head.pk if head else None,
+                    "revision_id": named.pk if named else None,
                     "effective": slot_value(day_rows, cursor, end),
                     "revert_effective": revert_effective,
                     "provider_originals": [_provider(row) for row in originals],

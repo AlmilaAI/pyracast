@@ -276,7 +276,7 @@ _INTERNAL_UPDATE = ~Q(gate="") & (
 )
 
 
-def _files_plan(region: Region, now: datetime) -> bool:
+def region_files_plan(region: Region, now: datetime) -> bool:
     tomorrow = now.astimezone(MARKET_ZONE).date() + timedelta(days=1)
     latest = PlantRegime.objects.filter(plant__region=region).order_by("-revision").values("pk")[:1]
     row = (
@@ -330,7 +330,7 @@ def reminder_overview(
         next_send_at=next_slot(schedule, now)
         if assessment.state == ReminderState.SENDING
         else None,
-        files_plan=_files_plan(schedule.region, now),
+        files_plan=region_files_plan(schedule.region, now),
         recipient_limit=limit,
         recipient_count=len(assessment.recipients),
         workspace_member_count=len(members.addresses),

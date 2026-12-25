@@ -29,7 +29,13 @@ from pyracast.metering.models import (
     carries_reading,
 )
 from pyracast.plants.incident_policy import excludes_meter_hours
-from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
+from pyracast.plants.intervals import (
+    SUPPORTED_INTERVAL_MINUTES,
+    merge_spans,
+    overlaps_any,
+    sum_tiled_energy,
+    tile_exact,
+)
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY as LEGACY_MEASUREMENT_POLICY,
 )
@@ -53,7 +59,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.observations import (
     boundary_overlap_filter,
-    earlier_entries,
     effective_entries,
     manual_observation_scope,
     observation_heads,
@@ -367,7 +372,6 @@ def select_production_measurements(
             .order_by("starts_at", "id")
         )
         return ProductionMeasurements(all_heads, MeasurementSelection([], [], []))
-    run = configuration.code_run
     basis = configuration.measurement_basis
     scoped_heads = list(
         observation_heads(cutoff=cutoff)
@@ -378,11 +382,9 @@ def select_production_measurements(
         )
         .order_by("starts_at", "id")
     )
-    active_heads: list[ProductionObservation] = []
+    basis_heads = [row for row in scoped_heads if row.measurement_basis == basis]
     live_by_basis: defaultdict[str, list[ProductionObservation]] = defaultdict(list)
     for row in scoped_heads:
-        if row.code_run == run and row.measurement_basis == basis:
-            active_heads.append(row)
         if not row.is_reverted and row.ends_at <= cutoff:
             live_by_basis[row.measurement_basis].append(row)
     eligible_manual, manual = resolve_window_manual_observations(
@@ -421,7 +423,7 @@ def select_production_measurements(
         else replace(outages, incidents=tuple(filter(marks_outage, outages.incidents)))
     )
     return ProductionMeasurements(
-        active_heads,
+        basis_heads,
         _combine(start, end, manual, providers, marked),
         tuple(eligible_manual),
         outages,
@@ -572,84 +574,76 @@ def revert_outcome(rows: Sequence[Measurement]) -> dict[str, Any]:
     return {"intervals": intervals, "token": revert_outcome_token(intervals)}
 
 
+LONGEST_ENTRY = timedelta(minutes=max(SUPPORTED_INTERVAL_MINUTES))
+
+
 class RevertPreviewIndex:
     """Indexed post-undo effective rows for individual reverts within one production selection."""
 
     def __init__(
         self,
-        code_run: int,
-        eligible_manual: Sequence[ProductionObservation],
+        entries: Sequence[ProductionObservation],
         providers: Sequence[Measurement],
         outages: MeterOutages,
     ) -> None:
-        self._live = sorted(
-            (row for row in eligible_manual if row.code_run == code_run and not row.is_reverted),
-            key=lambda row: (row.starts_at, row.pk or 0),
-        )
-        self._live_starts = [row.starts_at for row in self._live]
-        self._live_ends = [row.ends_at for row in self._live]
-        self._earlier = earlier_entries(eligible_manual, code_run)
-        self._earlier_starts = [row.starts_at for row in self._earlier]
-        self._earlier_ends = [row.ends_at for row in self._earlier]
+        self._entries = sorted(entries, key=lambda row: (row.starts_at, row.pk or 0))
+        self._entry_starts = [row.starts_at for row in self._entries]
         self._providers = sorted(providers, key=lambda row: (row.starts_at, row.pk or 0))
         self._provider_starts = [row.starts_at for row in self._providers]
         self._provider_ends = [row.ends_at for row in self._providers]
         self._outages = outages
 
-    def _live_overlapping(self, start: datetime, end: datetime) -> list[ProductionObservation]:
-        return self._live[
-            bisect_right(self._live_ends, start) : bisect_left(self._live_starts, end)
+    def _entries_overlapping(self, start: datetime, end: datetime) -> list[ProductionObservation]:
+        near = self._entries[
+            bisect_right(self._entry_starts, start - LONGEST_ENTRY) : bisect_left(
+                self._entry_starts, end
+            )
         ]
-
-    def _earlier_overlapping(self, start: datetime, end: datetime) -> list[ProductionObservation]:
-        return self._earlier[
-            bisect_right(self._earlier_ends, start) : bisect_left(self._earlier_starts, end)
-        ]
+        return [row for row in near if row.ends_at > start]
 
     def _providers_overlapping(self, start: datetime, end: datetime) -> list[Measurement]:
         return self._providers[
             bisect_right(self._provider_ends, start) : bisect_left(self._provider_starts, end)
         ]
 
-    def _earlier_effective_without(self, row: ProductionObservation, reverted_id: int) -> bool:
-        return all(
-            other.pk == reverted_id for other in self._live_overlapping(row.starts_at, row.ends_at)
-        )
+    def _entries_without(
+        self, reverted_id: int, start: datetime, end: datetime
+    ) -> list[ProductionObservation]:
+        # An entry just outside can hide one that crosses the edge.
+        near = self._entries_overlapping(start - LONGEST_ENTRY, end + LONGEST_ENTRY)
+        return [
+            row
+            for row in effective_entries(row for row in near if row.pk != reverted_id)
+            if row.starts_at < end and row.ends_at > start
+        ]
 
     def overlapping_after_revert(
         self, reverted_id: int, start: datetime, end: datetime
     ) -> list[Measurement]:
         first, last = self._outages.judged_span(start, end)
+        providers = self._providers_overlapping(first, last)
+        entries = self._entries_without(
+            reverted_id,
+            min([first, *(row.starts_at for row in providers)]),
+            max([last, *(row.ends_at for row in providers)]),
+        )
+        entered = merge_spans((row.starts_at, row.ends_at) for row in entries)
         rows = [
-            Measurement(
-                r.starts_at,
-                r.ends_at,
-                float(r.energy_mwh),
-                r.quality,
-                r.source,
-                r.pk,
-                r.created_at,
-            )
-            for r in (
-                *(r for r in self._live_overlapping(first, last) if r.pk != reverted_id),
-                *(
-                    r
-                    for r in self._earlier_overlapping(first, last)
-                    if self._earlier_effective_without(r, reverted_id)
-                ),
-            )
+            *(
+                Measurement(
+                    row.starts_at,
+                    row.ends_at,
+                    float(row.energy_mwh),
+                    row.quality,
+                    row.source,
+                    row.pk,
+                    row.created_at,
+                )
+                for row in entries
+                if row.starts_at < last and row.ends_at > first
+            ),
+            *(row for row in providers if not overlaps_any(entered, row.starts_at, row.ends_at)),
         ]
-        for provider in self._providers_overlapping(first, last):
-            if any(
-                other.pk != reverted_id
-                for other in self._live_overlapping(provider.starts_at, provider.ends_at)
-            ):
-                continue
-            if not any(
-                self._earlier_effective_without(other, reverted_id)
-                for other in self._earlier_overlapping(provider.starts_at, provider.ends_at)
-            ):
-                rows.append(provider)
         rows.sort(key=lambda r: (r.starts_at, r.pk or 0))
         return [
             row

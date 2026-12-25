@@ -6,7 +6,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { isQuarterInterval } from "@/lib/production";
 import type { components } from "@/lib/schema";
 import { useWorkspaceMembership } from "@/features/workspace/workspace-shell";
-import type { ForecastUpdateReceipt } from "@/ui/forecast-update-feedback";
+import type { LargeUpdateConfirmation } from "@/ui/forecast-update-feedback";
 import { UnconfirmedNotice, WriteFailure } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { StatusTag } from "@/ui/vocabulary";
@@ -37,7 +37,7 @@ function largeForecastUpdate(item: ChangeRequest) {
         : null;
 }
 
-function LargeUpdateNotice({ impact }: { impact: ForecastUpdateReceipt }) {
+function LargeUpdateNotice({ impact }: { impact: LargeUpdateConfirmation }) {
     const t = useTranslations("ForecastUpdates");
     const format = useFormat();
     return (

@@ -1,5 +1,14 @@
 (function () {
     const { document, PublicKeyCredential, navigator } = window;
+    const openedAt = window.Date.now() - window.performance.now();
+
+    // performance.now may stand still while the computer sleeps, and the wall clock may be set back.
+    function sincePageOpened() {
+        return Math.max(
+            window.performance.now(),
+            window.Date.now() - openedAt,
+        );
+    }
 
     function supported() {
         return (
@@ -61,7 +70,7 @@
     async function provePasskey(form, url = form.dataset.passkeyConfirm) {
         const options = await readJson(await request(form, url));
         const credential = await assertKey(options.data.request_options);
-        const startedAt = window.performance.now();
+        const startedAt = sincePageOpened();
         const response = await request(form, url, { credential });
         requireAvailableChallenge(response);
         if (!response.ok) throw new Error();
@@ -152,7 +161,7 @@
                 }
                 if (!main.contains(form) || !businessPost(form, submitter))
                     return;
-                if (!confirming && window.performance.now() < deadline) return;
+                if (!confirming && sincePageOpened() < deadline) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
                 if (
@@ -222,9 +231,7 @@
         let busy = false;
         if (!supported()) show(form, feedback, "unsupported");
         form.addEventListener("submit", async (event) => {
-            if (
-                window.performance.now() < Number(form.dataset.passkeyFreshFor)
-            ) {
+            if (sincePageOpened() < Number(form.dataset.passkeyFreshFor)) {
                 return;
             }
             event.preventDefault();
