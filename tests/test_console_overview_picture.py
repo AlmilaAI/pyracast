@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from re import escape, search
 
 import pytest
@@ -9,7 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.epias import EpiasError
 from pyracast.metering.models import (
     EpiasJobError,
@@ -27,13 +27,18 @@ from pyracast.orchestration.delivery_health import DISPATCH_LAG, delivery_health
 from pyracast.orchestration.waiting_steps import CHECK_KEY
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.models import MeasurementBasis, Plant
+from pyracast.platform_admin import official_schedules
+from pyracast.platform_admin.plan_steps import PLAN_STEPS, read_plan_steps
 from pyracast.platform_admin.read_models import plant_list_context
+from pyracast.regions.models import Region
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin
+from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.domain import NOW, System, make_system
 from tests.support.official_schedule import automatic_mapping, record_basis, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
+from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -337,3 +342,116 @@ def test_plants_read_together_keep_the_steps_each_has_alone(
 
     assert schedule_steps(list(expected), NOW) == expected
     assert {pk: schedule_steps([pk], NOW)[pk] for pk in expected} == expected
+
+
+def test_a_morning_without_plans_shows_customers_first_and_one_press_asks_for_every_day(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    silent_system, silent, _ = setup
+    only_pyracast_looks(silent_system)
+    unseen = [silent, *(sibling_plant(silent_system) for _ in range(48))]
+    customers = [make_plant(monkeypatch, label=label) for label in ("visible", "mailed")]
+    mail_to(customers[1][1])
+    for number, (system, plant) in enumerate(
+        [*((silent_system, plant) for plant in unseen), *customers], start=1000
+    ):
+        _linked_plan(system, plant, "final", number=number)
+    client, _ = verified_admin()
+    overview = reverse("admin:index")
+
+    with CaptureQueriesContext(connection) as queries:
+        page = client.get(overview)
+
+    assert len([query for query in queries if 'AS "missed"' in query["sql"]]) == 1
+    text = page.content.decode()
+    rows = page.context["plan_steps"].rows
+    assert [row.name for row in rows[:2]] == [customers[1][1].name, customers[0][1].name]
+    assert text.count(">Try 1 day again") == len(rows) == 6
+    assert "and 45 more plants" in text
+    assert "Try the missed days of all 51 plants again" in text
+
+    rest = client.get(f"{reverse('admin:workspace_plants')}?issue={PLAN_STEPS}")
+    assert rest.context["page_obj"].paginator.count == 51
+    assert [plant.id for plant in rest.context["plants"][:2]] == [
+        customers[1][1].region_id,
+        customers[0][1].region_id,
+    ]
+    assert [action.label for action in rest.context["plants"][0].issue_actions] == [
+        "Try 1 day again"
+    ]
+
+    retried = client.post(reverse("admin:workspace_retry_missed_plans"), follow=True)
+
+    assert "51 days will be tried again." in retried.content.decode()
+    assert OfficialScheduleJob.objects.filter(status=EpiasJobStatus.PENDING).count() == 51
+    assert "Plant schedule (KGÜP)" not in retried.content.decode()
+
+
+def test_the_overview_and_the_list_order_waiting_plans_by_company_then_plant(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plants = [setup[:2], make_plant(monkeypatch, label="other")]
+    for number, ((system, plant), company, name) in enumerate(
+        zip(plants, ("Beta", "Alpha"), ("Aar", "Zeta"), strict=True), start=900
+    ):
+        Tenant.objects.filter(pk=system.tenant.pk).update(name=company)
+        Plant.objects.filter(pk=plant.pk).update(name=name)
+        _linked_plan(system, plant, "final", number=number)
+    client, _ = verified_admin()
+
+    overview = client.get(reverse("admin:index")).context["plan_steps"].rows
+    listed = client.get(f"{reverse('admin:workspace_plants')}?issue={PLAN_STEPS}")
+
+    assert [row.name for row in overview] == ["Zeta", "Aar"]
+    assert [row.id for row in listed.context["plants"]] == [
+        plants[1][1].region_id,
+        plants[0][1].region_id,
+    ]
+
+
+def test_a_plant_that_left_does_not_keep_the_others_from_being_tried_again(
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, leaving, _ = setup
+    staying = sibling_plant(system)
+    for number, plant in enumerate((leaving, staying), start=900):
+        _linked_plan(system, plant, "final", number=number)
+
+    def read_before_it_leaves(now: datetime) -> dict[int, ScheduleSteps]:
+        steps = read_plan_steps(now)
+        Region.objects.filter(pk=leaving.region_id).update(deleted_at=NOW)
+        return steps
+
+    monkeypatch.setattr(official_schedules, "read_plan_steps", read_before_it_leaves)
+    client, _ = verified_admin()
+
+    client.post(reverse("admin:workspace_retry_missed_plans"))
+
+    waiting = OfficialScheduleJob.objects.filter(status=EpiasJobStatus.PENDING)
+    assert [job.mapping.plant_id for job in waiting] == [staying.pk]
+
+
+def test_the_plant_list_leads_with_customers_and_filters_by_who_sees_a_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailed_system, mailed = make_plant(monkeypatch, label="mailed")
+    _, visible = make_plant(monkeypatch, label="visible")
+    silent_system, silent = make_plant(monkeypatch, label="silent")
+    only_pyracast_looks(silent_system)
+    only_pyracast_looks(mailed_system)
+    mail_to(mailed)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plants")
+
+    listed = client.get(url).context["plants"]
+
+    assert [(plant.id, str(plant.seen_by)) for plant in listed] == [
+        (mailed.region_id, "Daily email goes out"),
+        (visible.region_id, "Customer can open it"),
+        (silent.region_id, "Only Pyracast"),
+    ]
+    for value, plant in (("mailed", mailed), ("visible", visible), ("silent", silent)):
+        page = client.get(url, {"seen_by": value})
+        assert [row.id for row in page.context["plants"]] == [plant.region_id]
+        assert f'<option value="{value}" selected>' in page.content.decode()
+    assert len(client.get(url, {"seen_by": "unknown"}).context["plants"]) == 3
