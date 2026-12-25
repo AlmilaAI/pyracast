@@ -1,3 +1,5 @@
+import logging
+from datetime import timedelta
 from math import ceil
 from threading import Lock
 from typing import Any, cast
@@ -23,6 +25,7 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.api.errors import current_on_conflict
 from pyracast.api.parsers import DecimalJSONParser
+from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
@@ -42,8 +45,9 @@ from pyracast.method_forecasts.issue_basis import (
 )
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.readiness import plants_forecast_reasons, with_readiness
+from pyracast.outreach.last_mail import last_mail_line
 from pyracast.plants import operations
-from pyracast.plants.capacity import CapacityConflictError
+from pyracast.plants.capacity import CapacityConflictError, local_day
 from pyracast.plants.comparison_workbook import (
     XLSX_MIME,
     comparison_filename,
@@ -133,7 +137,7 @@ class PlantsView(ScopedView[Plant]):
                 many=True,
                 context={
                     "forecast_reasons": reasons,
-                    "include_commercial_terms": is_workspace_administrator(request._request),
+                    "include_regime_warnings": is_workspace_administrator(request._request),
                 },
             ).data
         )
@@ -323,6 +327,24 @@ class PerformanceExportView(ScopedView[Plant]):
         )
 
 
+logger = logging.getLogger(__name__)
+
+LAST_MAIL_LIMIT = timedelta(seconds=1)
+
+
+def _last_mail(region_id: int, zone: str) -> dict[str, str] | None:
+    """The page is complete without it."""
+    line = limited_read(
+        lambda: last_mail_line(region_id, local_day(timezone.now(), zone)),
+        None,
+        limit=LAST_MAIL_LIMIT,
+        logger=logger,
+        event="last_mail_day_read_failed",
+        region_id=region_id,
+    )
+    return line.as_dict() if line else None
+
+
 class PlantForecastView(ScopedView[Plant]):
     @extend_schema(parameters=[PlantForecastQuery], responses=PlantForecastOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
@@ -342,6 +364,9 @@ class PlantForecastView(ScopedView[Plant]):
             forecast_id=values.get("forecast_id"),
             mode=values.get("selection_mode", "auto"),
             as_issued=values["as_issued"],
+        )
+        result["last_mail"] = _last_mail(
+            cast(int, result["region_id"]), cast(str, result["timezone"])
         )
         response = Response(PlantForecastOutput(result).data)
         update = cast(dict[str, Any], result["forecast_update"])

@@ -2512,33 +2512,6 @@ test("a hundred stations stay usable on a 360 px screen", async ({ page }) => {
     expect(target?.height).toBeGreaterThanOrEqual(44);
 });
 
-for (const role of ["admin", "viewer"] as const)
-    test(`a capacity row without a station count tells the ${role} how to get one`, async ({
-        page,
-    }) => {
-        await workspace(page, false, { role, stations: null });
-        await openStationsForm(page);
-        await expect(page.getByRole("checkbox")).toHaveCount(0);
-        const missing = page.getByRole("link", {
-            name: "Enter the number of inverter stations under Capacity first.",
-            exact: true,
-        });
-        const viewer = page.getByText(
-            "Ask the workspace administrator to enter the station count.",
-            { exact: true },
-        );
-        if (role === "admin") {
-            await expect(missing).toHaveAttribute(
-                "href",
-                "/app/w/1/plants/11/settings/?view=configuration",
-            );
-            await expect(viewer).toHaveCount(0);
-        } else {
-            await expect(viewer).toBeVisible();
-            await expect(missing).toHaveCount(0);
-        }
-    });
-
 test("a stale save keeps the chosen stations and saves them when asked", async ({
     page,
 }) => {
@@ -2657,19 +2630,6 @@ test("a fault under an earlier capacity row is entered while a later row is plan
         starts_at: PARTIAL_START,
         ends_at: "2026-11-04T21:00:00.000Z",
     });
-});
-
-test("a Turkish administrator is sent to the section named Kurulu güç for a station count", async ({
-    page,
-}) => {
-    await workspace(page, false, { stations: null, language: "tr" });
-    await openStationsForm(page, stationWords.tr);
-    await expect(
-        page.getByRole("link", {
-            name: "Önce Kurulu güç bölümüne inverter istasyonu sayısını girin.",
-            exact: true,
-        }),
-    ).toBeVisible();
 });
 
 test("the station help shows only with the stations effect", async ({

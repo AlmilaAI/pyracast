@@ -3,8 +3,11 @@
 {{ title }}
 {% for line in lines %}
 {{ line.text }}{% if line.offer %}
-{{ line.offer.plant_name }} · {{ line.offer.mail.firm_name }}{% endif %}{% if line.also_open %}
-{{ line.also_open }}{% endif %}
+{{ line.offer.plant_name }} · {{ line.offer.mail.firm_name }}{% elif line.plant %}
+{{ line.plant.name }} · {{ line.plant.region.tenant.name }}{% endif %}{% if line.also_open %}
+{{ line.also_open }}{% endif %}{% for note, plants in line.plant_lists %}
+{{ note }}{% for plant in plants %}
+{{ plant.name }} · {{ plant.region.tenant.name }}{% endfor %}{% endfor %}
 {% blocktranslate with day=line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}
 {% endfor %}
 {% translate "Open the list" %}: {{ console_url }}

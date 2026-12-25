@@ -60,6 +60,7 @@ from tests.support.concurrency import (
     committed_elsewhere,
     delivered_again_while_first_reads,
 )
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_directory import UNRELATED, publish
@@ -684,7 +685,6 @@ def test_paused_dispatch_and_recovery_share_the_same_slot_without_duplicates(
 def test_changed_settlement_directory_holds_only_the_affected_plant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.orchestration.delivery_health import delivery_health
 
     link = paused_pair(monkeypatch)
     before = workspace_code_state(link.plant)
@@ -694,17 +694,17 @@ def test_changed_settlement_directory_holds_only_the_affected_plant(
     link.refresh_from_db()
     assert (link.revision, link.provider_plant_id, link.settlement_plant_id) == (1, 11, 21)
     assert workspace_code_state(link.plant) == before
-    assert delivery_health(night).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", night) == 1
     later = night + timedelta(days=2)
     monkeypatch.setattr(timezone, "now", lambda: later)
     _publish_and_reconcile(PairDirectory(11, 22), later)
-    assert delivery_health(later).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", later) == 1
     monkeypatch.setattr(timezone, "now", lambda: night)
     with pytest.raises(DomainError):
         verify_pair(link, PairDirectory(12, 22))
     assert link.connected_by is not None
     assert disconnect(link.plant, link.connected_by)
-    assert delivery_health(night + timedelta(days=2)).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", night + timedelta(days=2)) == 1
 
 
 def test_an_inflight_month_cannot_publish_after_its_identity_is_withheld(
@@ -792,7 +792,6 @@ def test_only_a_fresh_pair_can_close_the_recorded_hold(
     from pyracast.accounts.models import UserLanguagePreference
     from pyracast.metering.models import EpiasMeterEvidence
     from pyracast.metering.plant_codes import remove_code
-    from pyracast.orchestration.delivery_health import delivery_health
     from tests.support.api import verified_admin
 
     system, plant = unconnected(monkeypatch)
@@ -861,7 +860,7 @@ def test_only_a_fresh_pair_can_close_the_recorded_hold(
         reconcile_market_directory(night)
         if expected == 11:
             assert workspace_code_state(plant) == public
-            assert delivery_health(night).counts["meter_identity_contradictions"] == 1
+            assert health_count("meter_identity_contradictions", night) == 1
             mismatch = client.get(url).content.decode()
             assert 'name="epias-provider_plant_id" value="12"' in mismatch
             assert (
@@ -871,7 +870,7 @@ def test_only_a_fresh_pair_can_close_the_recorded_hold(
     result = EpiasMeterEvidence.objects.get(resolves=hold)
     assert result.operator_id == operator.pk
     assert result.source == "contradiction_resolution"
-    assert delivery_health(night).counts["meter_identity_contradictions"] == 0
+    assert health_count("meter_identity_contradictions", night) == 0
     if released:
         assert not link.enabled
         assert (

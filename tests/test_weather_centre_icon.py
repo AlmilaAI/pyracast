@@ -263,6 +263,23 @@ def test_connection_that_stands_still_is_asked_again(monkeypatch: pytest.MonkeyP
     assert monotonic() - started < 15
 
 
+def test_place_whose_connection_breaks_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    broken = Event()
+
+    class Breaking(CentreStores):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("HSURF.om") and not broken.is_set():
+                broken.set()
+                raise httpx.ReadError("The connection broke.")
+            return super().__call__(request)
+
+    with recorded.opened(Breaking(), monkeypatch):
+        content = _read()
+
+    assert broken.is_set()
+    assert content.values.size
+
+
 def test_service_that_stays_down_ends_at_the_limit(stores: CentreStores) -> None:
     stores.busy = 10_000
     started = monotonic()

@@ -43,7 +43,7 @@ from pyracast.accounts.models import (
     UserLanguagePreference,
     WorkspaceInvitation,
 )
-from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access, Policy, resource_of
+from pyracast.api.permissions import ROUTE_POLICIES, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
@@ -99,6 +99,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, USERNAME
 from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
@@ -672,18 +673,6 @@ def pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
     return build_pair(monkeypatch)
 
 
-def test_market_organization_numbers_exceed_workspace_record_ids(pair: WorkspacePair) -> None:
-    (form,) = CASES[TENANT + "market-participant/", "PUT"].forms
-    update = form.build(pair, _values(pair, form))
-    for number in (
-        pair.a.participant.organization_id,
-        pair.b.participant.organization_id,
-        int(update.body["organization_id"]),
-    ):
-        assert number is not None
-        assert number > pair.absent
-
-
 def _another_workspace_is_absent(exchange: Exchange, form: Form, actor: Actor) -> dict[str, Sent]:
     """Every variant answers as if A's references named nothing; returns the absent answers."""
     pair, route, method = exchange.pair, exchange.route, exchange.method
@@ -1175,15 +1164,16 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
     now = timezone.now()
     waiting = waiting_steps(now).get(region, ())
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting
-    regions = list(listed(check(CHECK_KEY), Window(now, DISPATCH_LAG)).values_list("pk", flat=True))
-    health = delivery_health(now)
-    assert len(regions) == health.counts.get(CHECK_KEY, 0)
+    window = Window(now, DISPATCH_LAG)
+    regions = list(listed(check(CHECK_KEY), window).values_list("pk", flat=True))
+    assert len(regions) == health_count(CHECK_KEY, now)
     alarms = tuple(
         item.key
         for item in CHECKS
         if item.scope in read_models.PLANT_SCOPES
-        and item.key in health.alarms
-        and listed(item, Window(now, DISPATCH_LAG)).filter(pk=region).exists()
+        and item.alarm
+        and health_count(item.key, now)
+        and listed(item, window).filter(pk=region).exists()
     )
     proposals = PlantCodeProposal.objects.open().filter(plant=a.plant)
     attention = read_models._production_attention(proposals)
@@ -2213,27 +2203,26 @@ def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> 
 
 
 @pytest.mark.parametrize(
-    "history", ["connected", "owner", "earlier", "later", "former", "north-first", "south-first"]
+    "histories",
+    [("connected", "owner"), ("earlier", "later"), ("north-first", "south-first")],
+    ids="-and-".join,
 )
 def test_private_results_survive_neighboring_plant_histories(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     stable_workbook: None,
     solo_run: Callable[[], dict[str, Any]],
-    warm_run: Callable[[], dict[str, Any]],
-    history: str,
+    histories: tuple[str, ...],
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    # Compare the same public feed age with and without a former subscriber.
-    baseline = warm_run() if history == "former" else solo_run()
-    reference, together = _histories(history)
-    assert reference is None
-    if history == "former":
-        baseline = _with_existing_feed(baseline)
-    assert baseline.keys() == together.keys()
-    for key, expected in baseline.items():
-        assert expected == together[key], key
+    baseline = solo_run()
+    for history in histories:
+        reference, together = _histories(history)
+        assert reference is None
+        assert baseline.keys() == together.keys()
+        for key, expected in baseline.items():
+            assert expected == together[key], (history, key)
 
 
 def test_archive_age_and_a_previous_purge_leave_public_results_unchanged(
@@ -2699,6 +2688,7 @@ def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
 
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
+    # Compare the same public feed age with and without a former subscriber.
     expected = _with_existing_feed(warm_run())
     actual = _twin("former", finish_review=True)
     for key in expected.keys() - {"observations"}:
@@ -2915,6 +2905,7 @@ def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
             (OutboundMailKind.PLANT_REJECTED, event),
             (OutboundMailKind.PLANT_SUSPENDED, event),
             (OutboundMailKind.ZERO_PRICE_HOURS, site),
+            (OutboundMailKind.FIRST_EMAIL_STEP, system.tenant),
             (OutboundMailKind.WORKSPACE_INVITATION, None),
             (OutboundMailKind.PASSWORD_CHANGED, None),
         ]:
@@ -3901,7 +3892,6 @@ def test_capacity_refusal_is_private_and_a_larger_neighbor_uses_the_same_edition
     from decimal import Decimal
 
     from pyracast.metering.models import OfficialEdition
-    from pyracast.orchestration.delivery_health import delivery_health
     from tests.support.plant_operations import add_capacity_row, make_plant
 
     first, left = make_plant(monkeypatch, label="Smaller")

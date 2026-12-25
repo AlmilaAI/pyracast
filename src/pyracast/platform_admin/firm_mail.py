@@ -40,6 +40,7 @@ from pyracast.notifications.regular_plan import next_slot
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.failures import RETRY_MESSAGES, reading_after_a_save
+from pyracast.platform_admin.last_mail_day import trial_form
 from pyracast.regions.customer_order import mailed_regions
 from pyracast.regions.models import (
     AuditAction,
@@ -61,6 +62,7 @@ def _our_keys(addresses: Iterable[str]) -> set[str]:
 
 @dataclass(frozen=True)
 class PlantMail:
+    at: datetime
     name: str
     plant_id: int | None
     schedule: ReminderSchedule
@@ -81,7 +83,7 @@ class PlantMail:
     @property
     def approved(self) -> bool:
         region = self.schedule.region
-        return region_can_notify(region, region.revision)
+        return region_can_notify(region, region.revision, self.at)
 
     @property
     def sending(self) -> bool:
@@ -97,6 +99,8 @@ class PlantMail:
 
     @property
     def obstacle(self) -> str:
+        if self.schedule.region.delivery_ends_at is not None:
+            return _("Its forecasts are off or end tonight. Turn them on from the plant's page.")
         if not self.approved:
             return _("Not approved yet.")
         if not self.schedule.hide_recipients:
@@ -114,6 +118,12 @@ class PlantMail:
         if self.schedule.enabled:
             return self._on()
         return _("Off, saved by the company") if self.saved_by_firm else _("Off, saved by us")
+
+    @property
+    def summary(self) -> str:
+        if self.state == ReminderState.FORECASTS_OFF:
+            return self.obstacle
+        return f"{self.situation}. {self.obstacle}" if self.obstacle else self.situation
 
     def _on(self) -> str:
         if self.state in HELD_BACK:
@@ -164,7 +174,7 @@ def plant_mails(tenant: Tenant, members: Workspace, now: datetime) -> list[Plant
         schedule = saved.get(region.pk) or ReminderSchedule(effective_from=now)
         schedule.region = region
         schedules.append(schedule)
-    assessments = assess(schedules, members, recipient_limit())
+    assessments = assess(schedules, members, recipient_limit(), now)
     ours = _our_keys(address for row in assessments for address in row.recipients)
     rows = []
     for assessment in assessments:
@@ -172,6 +182,7 @@ def plant_mails(tenant: Tenant, members: Workspace, now: datetime) -> list[Plant
         plant_id, name = plants.get(region.pk, (None, region.name))
         rows.append(
             PlantMail(
+                now,
                 name,
                 plant_id,
                 assessment.schedule,
@@ -318,11 +329,11 @@ def _report(
     on: dict[tuple[str, str], list[str]] = {}
     for region_id, name in _names(tenant, press.shown).items():
         row = rows.get(region_id)
-        if row is not None and row.sending and row.reaches(press.people):
+        if row and row.sending and row.reaches(press.people) and not row.obstacle:
             answer = _next_email(row, press.people, now), _recipients(row, members)
             on.setdefault(answer, []).append(name)
         elif row is not None and region_id not in refused:
-            messages.warning(request, f"{name}: {row.situation}. {row.obstacle}".rstrip())
+            messages.warning(request, f"{name}: {row.summary.removesuffix('.')}.")
         else:
             reason = refused.get(region_id) or _("The plant is in the trash.")
             messages.error(
@@ -417,6 +428,7 @@ def forecast_emails(
             "plants": [(row, row.shown_at in ticked, _recipients(row, members)) for row in rows],
             "people": [(person, person.address in chosen) for person in people],
             "member_set": member_set,
+            "trial_day": trial_form(timezone.localdate())["day"],
             "mailed_today": today,
             "mailed_with_proposed": with_proposed,
             "errors": errors,

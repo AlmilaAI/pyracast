@@ -1,9 +1,11 @@
 "use client";
-import { ForecastWait } from "./panel/forecast-wait";
+import { ForecastWait } from "@/features/plant/forecast-wait";
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
+import { contactEmail } from "@/lib/public-metadata";
+import { ContactText } from "@/ui/contact-email";
 import {
     ForecastIntervals,
     type ForecastInterval as Interval,
@@ -45,7 +47,19 @@ export function ForecastPanel({
         return (
             <>
                 <ForecastHeading date={forecast.date}>
-                    {forecast.forecast_reasons.length ? (
+                    {forecast.forecasts_off_since ? (
+                        <p>
+                            <ContactText
+                                text={t("offSince", {
+                                    day: format.weekdayDay(
+                                        forecast.forecasts_off_since,
+                                        forecast.date,
+                                    ),
+                                    contact: contactEmail,
+                                })}
+                            />
+                        </p>
+                    ) : forecast.forecast_reasons.length ? (
                         <ForecastWait reasons={forecast.forecast_reasons} />
                     ) : (
                         <>

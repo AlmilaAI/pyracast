@@ -440,6 +440,7 @@ export function OutageCandidates({
                                             onClose={closeReview}
                                             onCurrent={replace}
                                             onReload={reloadAfterRefusal}
+                                            onPlantReload={onChanged}
                                             onSaved={saved}
                                         />
                                     )

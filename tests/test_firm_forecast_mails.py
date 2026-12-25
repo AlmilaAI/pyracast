@@ -2,6 +2,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from html import unescape
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -41,6 +42,7 @@ from tests.support.sites import submit_site
 pytestmark = pytest.mark.django_db(transaction=True)
 
 ISTANBUL = ZoneInfo(ISTANBUL_ZONE)
+NIGHT = timedelta(hours=9)
 LATER = "The forecast email settings changed in the meantime. Check them and save again."
 
 
@@ -348,6 +350,58 @@ def test_a_plant_suspended_during_the_press_is_not_reported_as_on(
     monkeypatch.setattr(firm_mail, "turn_on", then_suspended)
 
     assert pressed(console[0], firm, page) == ["Plant: On at 09:00, to 1 person. Not approved yet."]
+
+
+STOPPED = "Its forecasts are off or end tonight. Turn them on from the plant's page."
+
+
+@pytest.mark.parametrize(
+    ("ends_in", "still"),
+    [
+        pytest.param(timedelta(hours=1), "On at 09:00, to 1 person. ", id="tonight"),
+        pytest.param(-NIGHT, "", id="off"),
+    ],
+)
+def test_a_plant_whose_forecasts_were_turned_off_is_promised_no_email(
+    console: tuple[Client, User], firm: Firm, settled: None, ends_in: timedelta, still: str
+) -> None:
+    region = firm.plant("Plant")
+    firm.save(region, enabled=True, recipients=[firm.manager.email])
+    page = form(console[0], firm) | {"plant": [firm.rows()["Plant"].shown_at]}
+    Region.objects.update(delivery_ends_at=timezone.now() + ends_in)
+
+    shown = unescape(console[0].get(firm.page).content.decode())
+    assert f'<span class="row-meta">{still}{STOPPED}' in shown
+    assert "Not approved yet" not in shown
+    assert pressed(console[0], firm, page) == [f"Plant: not turned on. {STOPPED}"]
+
+
+@pytest.mark.parametrize(
+    ("ends_in", "still"),
+    [
+        pytest.param(timedelta(hours=1), "On at 09:00, to 1 person. ", id="tonight"),
+        pytest.param(-NIGHT, "", id="off"),
+    ],
+)
+def test_a_plant_turned_off_during_the_press_is_promised_no_email(
+    console: tuple[Client, User],
+    firm: Firm,
+    settled: None,
+    monkeypatch: pytest.MonkeyPatch,
+    ends_in: timedelta,
+    still: str,
+) -> None:
+    firm.silent_plant("Plant")
+    page = form(console[0], firm)
+
+    def then_turned_off(*pressed: Any) -> dict[int, str]:
+        refused = turn_on(*pressed)
+        Region.objects.update(delivery_ends_at=timezone.now() + ends_in)
+        return refused
+
+    monkeypatch.setattr(firm_mail, "turn_on", then_turned_off)
+
+    assert pressed(console[0], firm, page) == [f"Plant: {still}{STOPPED}"]
 
 
 UNREAD = "Saving has ended, but its result could not be read. Check it on this page."

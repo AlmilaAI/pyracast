@@ -12,6 +12,7 @@ from pyracast.background.failures import Deferrals, isolate
 from pyracast.background.retry_policy import FORECAST_MAIL
 from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, GateWindow
+from pyracast.regions.delivery import delivery_on_at
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 from . import update_assessment
@@ -122,7 +123,7 @@ def _reconcile_gate(
             limit = recipient_limit(lock=True)
             region = (
                 Region.objects.active()
-                .filter(approved_at_current_revision(), pk=schedule.region_id)
+                .filter(approved_at_current_revision(), delivery_on_at(now), pk=schedule.region_id)
                 .select_for_update()
                 .first()
             )
@@ -197,7 +198,7 @@ def _close_expired_rows(candidates: list[Delivery], now: datetime) -> None:
                     .first()
                 )
                 if row and delivery_closed(row, now):
-                    close_update(row)
+                    close_update(row, now)
 
         _run_unless_contended(
             close, event="notification_update_close_contended", delivery_id=candidate.pk

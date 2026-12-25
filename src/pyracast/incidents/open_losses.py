@@ -1,13 +1,17 @@
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.db import models
+from django.db.models import Q
 
+from pyracast.incidents.capacity_timeline import in_force
 from pyracast.incidents.evidence import (
+    IncidentEvidence,
     _newest_revisions,
     decode_effect,
     decode_instant,
@@ -15,11 +19,10 @@ from pyracast.incidents.evidence import (
     decode_panels,
     decode_recorded,
     decode_stations,
-    select_incidents,
+    select_incidents_from_revisions,
 )
 from pyracast.incidents.models import (
     OPEN_LOSS_EFFECTS,
-    PARTIAL_EFFECTS,
     IncidentRevision,
     OpenLossAnswer,
     OutageEffect,
@@ -32,6 +35,8 @@ from pyracast.plants.models import Plant
 from pyracast.plants.production import plant_today
 from pyracast.plants.stop_checks import on_seen_evidence
 from pyracast.stored_data import decoding
+
+type RecordedOutage = PlantIncident | IncidentEvidence
 
 REST_DAYS = timedelta(days=7)
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -73,28 +78,64 @@ def is_open_loss(row: PlantIncident) -> bool:
     return row.cancelled_at is None and row.ends_at is None and row.effect in OPEN_LOSS_EFFECTS
 
 
-def _is_asked_about(row: PlantIncident, now: datetime, zone: ZoneInfo) -> bool:
-    if is_open_loss(row):
-        return True
+def _asked_about(
+    rows: Sequence[PlantIncident], now: datetime, zone: ZoneInfo
+) -> list[PlantIncident]:
+    """Of one plant's outages, the open ones and those that gave something back at midnight."""
     midnight = local_day_bounds(now.astimezone(zone).date(), zone.key)[0]
-    if row.cancelled_at is not None or row.ends_at != midnight:
-        return False
-    return row.effect in PARTIAL_EFFECTS or (
-        row.effect == OutageEffect.PLANT_STOPPED
-        and row.planned
-        and _may_still_stand(row.plant_id, row.starts_at, row.created_at, midnight, now)
+    ended = {
+        row.pk
+        for row in rows
+        if row.cancelled_at is None
+        and row.ends_at == midnight
+        and (row.planned if _stops_plant(row) else row.stations_out)
+    }
+    since_midnight = (
+        PlantIncident.objects.filter(
+            Q(ends_at__isnull=True) | Q(ends_at__gt=midnight),
+            plant_id=rows[0].plant_id,
+            cancelled_at__isnull=True,
+            starts_at__lte=now,
+        )
+        if ended
+        else ()
     )
+
+    def is_back(row: PlantIncident) -> bool:
+        if _stops_plant(row):
+            return _may_still_stand(row.starts_at, row.created_at, since_midnight)
+        return bool(_stations_back(row.stations_out, since_midnight, midnight, now))
+
+    return [row for row in rows if is_open_loss(row) or (row.pk in ended and is_back(row))]
 
 
 def _may_still_stand(
-    plant_id: int, starts_at: datetime, recorded_at: datetime, midnight: datetime, now: datetime
+    starts_at: datetime, recorded_at: datetime, since_midnight: Iterable[RecordedOutage]
 ) -> bool:
     """A stop reported after it began; a job planned ahead ends as planned, and a later stop on
     record says more than the question would."""
-    return starts_at <= recorded_at and not any(
-        row.stops_plant
-        for row in select_incidents(plant_id, midnight, now + timedelta.resolution, now)
-    )
+    return starts_at <= recorded_at and not any(map(_stops_plant, since_midnight))
+
+
+def _stops_plant(outage: RecordedOutage) -> bool:
+    return outage.effect == OutageEffect.PLANT_STOPPED
+
+
+def _stations_back(
+    stations: Iterable[int],
+    since_midnight: Iterable[RecordedOutage],
+    midnight: datetime,
+    now: datetime,
+) -> frozenset[int]:
+    """Of stations whose outage ended at midnight, those the forecast counts on from then: no
+    other record holds them, and the plant has not stood ever since."""
+
+    def outages_at(moment: datetime) -> list[RecordedOutage]:
+        return [row for row in since_midnight if in_force((row.starts_at, row.ends_at), moment)]
+
+    if all(any(map(_stops_plant, outages_at(moment))) for moment in (midnight, now)):
+        return frozenset()
+    return frozenset(stations).difference(*(row.stations_out for row in outages_at(midnight)))
 
 
 def _may_run_over(
@@ -279,7 +320,7 @@ def current_open_loss_state(
     plant: Plant, row: PlantIncident, now: datetime
 ) -> tuple[IncidentRevision, OpenLossQuestionState] | None:
     today, zone = plant_today(plant, now), ZoneInfo(plant.region.timezone)
-    if not _is_asked_about(row, now, zone):
+    if not _asked_about([row], now, zone):
         return None
     revisions_desc = list(
         IncidentRevision.objects.filter(incident=row, revision__lte=row.revision).order_by(
@@ -324,9 +365,8 @@ def open_loss_states_for_incidents(
 ) -> dict[int, OpenLossQuestionState]:
     today = plant_today(plant, now)
     zone = ZoneInfo(plant.region.timezone)
-    row_by_incident = {
-        row.pk: row for row in rows if row.starts_at <= now and _is_asked_about(row, now, zone)
-    }
+    begun = [row for row in rows if row.starts_at <= now]
+    row_by_incident = {row.pk: row for row in _asked_about(begun, now, zone)}
     if not row_by_incident:
         return {}
     by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in row_by_incident}
@@ -408,10 +448,26 @@ def _recorded_loss_prompts(
 ) -> tuple[OpenLossPrompt, ...]:
     today = known_at.astimezone(zone).date()
     midnight = local_day_bounds(today, zone.key)[0]
+    revisions = _newest_revisions(plant_id, known_at).select_related("incident")
+
+    @cache
+    def since_midnight() -> tuple[IncidentEvidence, ...]:
+        newest = {revision.incident_id: (revision,) for revision in revisions}
+        until = known_at + timedelta.resolution
+        return select_incidents_from_revisions(newest, midnight, until, known_at)
+
     active: list[
-        tuple[datetime, int, OutageEffect, int | None, float | None, date | None, datetime | None]
+        tuple[
+            datetime,
+            int,
+            OutageEffect,
+            tuple[int, ...],
+            float | None,
+            date | None,
+            datetime | None,
+        ]
     ] = []
-    for revision in _newest_revisions(plant_id, known_at):
+    for revision in revisions:
         with decoding("incident_revision", revision.pk):
             data = decode_recorded(revision)
             if decode_moment(data["cancelled_at"]) is not None:
@@ -428,33 +484,28 @@ def _recorded_loss_prompts(
                 and effect == OutageEffect.PLANT_STOPPED
                 and not (
                     data.get("planned", False)
-                    and _may_still_stand(
-                        plant_id, starts_at, revision.incident.created_at, midnight, known_at
-                    )
+                    and _may_still_stand(starts_at, revision.incident.created_at, since_midnight())
                 )
             ):
                 continue
             expected_return_on = decode_optional_day(data.get("expected_return_on"))
+            stations_out: tuple[int, ...] = ()
+            panels_mwp: float | None = None
             if effect == OutageEffect.STATIONS_OUT:
                 stations_out = decode_stations(data["stations_out"])
                 if not stations_out:
                     raise ValueError("A station outage has no stations out.")
-                stations_count: int | None = len(stations_out)
-                panels_mwp: float | None = None
-            elif effect == OutageEffect.PLANT_STOPPED:
-                stations_count = panels_mwp = None
-            else:
+            elif effect == OutageEffect.REDUCED_CAPACITY:
                 panels = decode_panels(data["available_dc_mw"])
                 if panels is None:
                     raise ValueError("A panel capacity loss has no available panel capacity.")
-                stations_count = None
                 panels_mwp = float(panels)
             active.append(
                 (
                     starts_at,
                     revision.incident_id,
                     effect,
-                    stations_count,
+                    stations_out,
                     panels_mwp,
                     expected_return_on,
                     ends_at,
@@ -471,11 +522,12 @@ def _recorded_loss_prompts(
         by_incident[revision.incident_id].append(revision)
     suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident, known_at=known_at)
     prompts: list[OpenLossPrompt] = []
+    told_back: frozenset[int] = frozenset()
     for (
         starts_at,
         incident_id,
         effect,
-        stations_count,
+        stations,
         panels_mwp,
         expected_return_on,
         ends_at,
@@ -493,6 +545,13 @@ def _recorded_loss_prompts(
             zone=zone,
         )
         if state is not None and state.kind is not None:
+            asked_stations = frozenset(stations)
+            if stations and ends_at is not None:
+                back = _stations_back(stations, since_midnight(), midnight, known_at)
+                asked_stations = back - told_back
+                if not asked_stations:
+                    continue
+                told_back |= asked_stations
             prompts.append(
                 OpenLossPrompt(
                     effect=effect,
@@ -504,7 +563,7 @@ def _recorded_loss_prompts(
                         else None
                     ),
                     panels_mwp=panels_mwp,
-                    stations_out_count=stations_count,
+                    stations_out_count=len(asked_stations) or None,
                     expected_return_on=(
                         state.expected_return_on
                         if state.kind == OpenLossQuestionKind.EXPECTED_RETURN

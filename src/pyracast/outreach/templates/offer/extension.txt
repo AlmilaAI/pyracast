@@ -1,4 +1,4 @@
 {% autoescape off %}{{ greeting }}
 
-{{ offer.number }} sayılı teklifimizi {{ open_until }} günü sonuna kadar uzattık. Bedel ve koşullar aynı. Karar için eksik bir şey varsa yazmanız yeterli.
+{{ offer.number }} sayılı teklifimizi {{ open_until }} günü sonuna kadar uzattık. Bedel ve koşullar aynı. {% if offer.mails_the_firm %}Tahmin e-postaları bu sürede gelmeye devam eder. {% endif %}Karar için eksik bir şey varsa yazmanız yeterli.
 {% endautoescape %}

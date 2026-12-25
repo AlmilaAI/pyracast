@@ -85,7 +85,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellation
 from pyracast.notifications.transmitting import try_lock_delivery_sender
-from pyracast.outreach.models import Comparison, Offer
+from pyracast.outreach.models import Comparison, LastMailDay, Offer
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     ForecastUpdateState,
@@ -98,7 +98,6 @@ from pyracast.plants.models import (
     PlantCapacityRow,
     PlantCapacityStation,
     PlantConfiguration,
-    PlantConsumptionSite,
     PlantEvent,
     PlantFactsValidity,
     PlantMethodFacts,
@@ -468,6 +467,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(ProductionChangeItem.objects.filter(request__plant=plant), budget)
     _delete(IncidentChange.objects.filter(request__plant=plant), budget)
     _delete(ChangeRequest.objects.filter(plant=plant), budget)
+    _delete(LastMailDay.objects.filter(plant=plant), budget)
     _delete(StopDecision.objects.filter(plant=plant), budget)
     _delete(OutageCandidateEvidence.objects.filter(candidate__plant=plant), budget)
     _delete(OutageCandidate.objects.filter(plant=plant), budget)
@@ -490,7 +490,6 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantCapacityStation.objects.filter(row__capacity__plant=plant), budget)
     _delete(PlantCapacityRow.objects.filter(capacity__plant=plant), budget)
     _delete(PlantCapacity.objects.filter(plant=plant), budget)
-    _delete(PlantConsumptionSite.objects.filter(plant=plant), budget)
     _delete(PlantRegimeRow.objects.filter(plant=plant), budget)
     _delete(PlantRegime.objects.filter(plant=plant), budget)
     _delete(PlantRegimeEvidence.objects.filter(plant=plant), budget)

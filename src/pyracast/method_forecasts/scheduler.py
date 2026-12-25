@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -42,8 +42,13 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import available_slots, morning_phase
-from pyracast.regions.customer_order import CustomerRank, mailed_regions, plant_rank
-from pyracast.regions.models import RegionStatus, approved_at_current_revision
+from pyracast.regions.customer_order import (
+    mailed_regions,
+    plant_rank,
+    region_ids,
+    unseen_by_customers,
+)
+from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
 from pyracast.update_clock import (
     MORNING_UTC,
     QUALIFIED_ZONES,
@@ -196,13 +201,13 @@ def morning_goes_on(now: datetime) -> Q:
     return Q(Exists(forecasts)) | Q(Exists(checks)) | Q(Exists(looks))
 
 
-def silent_forecasts_in_turn(now: datetime) -> QuerySet[MethodSlotJob]:
+def silent_forecasts_in_turn(
+    now: datetime, customers: QuerySet[Region] | None = None
+) -> QuerySet[MethodSlotJob]:
     """Forecasts nobody outside Pyracast sees: they follow all others, so while the morning goes on
     a long wait is no fault."""
-    return (
-        open_method_slots(now, now)
-        .alias(rank=plant_rank("plant"))
-        .filter(morning_goes_on(now), rank=CustomerRank.SILENT)
+    return open_method_slots(now, now).filter(
+        morning_goes_on(now), unseen_by_customers("plant__region", region_ids, customers)
     )
 
 
@@ -210,7 +215,12 @@ def missing_tomorrow_reference(now: datetime) -> datetime:
     return morning_of(now - TOMORROW_DUE_AFTER)
 
 
-def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
+def regions_missing_tomorrow(
+    now: datetime, *, plants_in_turn: Collection[int] | None = None
+) -> QuerySet[Plant, int]:
+    """`plants_in_turn` are those of `silent_forecasts_in_turn`, where the caller has read them."""
+    if plants_in_turn is None:
+        plants_in_turn = list(silent_forecasts_in_turn(now).values_list("plant_id", flat=True))
     reference = missing_tomorrow_reference(now)
     enrolled = site_epoch_facts_queryset().filter(
         plant_id=OuterRef("pk"), recorded_at__lte=reference
@@ -229,7 +239,7 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
             Exists(enrolled),
             Exists(ever_issued),
             missing,
-            ~Exists(silent_forecasts_in_turn(now).filter(plant_id=OuterRef("pk"))),
+            ~Q(pk__in=plants_in_turn),
             filters.computable,
             region__approved_at__lte=reference,
         )

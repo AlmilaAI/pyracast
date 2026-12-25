@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
+from itertools import pairwise
 
 import pytest
 from django.db import connections
@@ -33,7 +34,7 @@ POLLED = {
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     f"{REGION}plants/": ("", 19),
     f"{PLANT}code/": ("", 19),
-    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 23),
+    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 27),
     f"{PLANT}outage-candidates/": ("", 22),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
     f"{PLANT}production/imports/": ("", 19),
@@ -42,7 +43,6 @@ NOT_POLLED = frozenset(
     {
         "api/tenants/<int:tenant_id>/change-requests/<int:request_id>/",
         "api/tenants/<int:tenant_id>/members/",
-        "api/tenants/<int:tenant_id>/market-participant/",
         "api/tenants/<int:tenant_id>/invitations/",
         "api/tenants/<int:tenant_id>/registered-plants/",
         "api/tenants/<int:tenant_id>/trash/regions/",
@@ -142,12 +142,13 @@ def test_an_empty_past_automatic_forecast_reads_no_reasons_for_a_wait(
     past_url = workspace.url(route, f"date={past}&resolution_minutes=60")
     workspace.client.get(past_url)
 
-    with query_budget(20) as statements:
+    with query_budget(24) as statements:
         response = workspace.client.get(past_url)
 
     assert response.status_code == 200, response.content
     assert response.json()["forecast_reasons"] == []
-    assert not [statement for statement in statements if "statement_timeout" in statement]
+    limited = [after for before, after in pairwise(statements) if "statement_timeout" in before]
+    assert ["outreach_lastmailday" in statement for statement in limited] == [True]
 
 
 def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspace) -> None:
@@ -200,23 +201,11 @@ def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace:
     assert_scale_invariant(seed, read, small=1, large=4)
 
 
-def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budget(
+def test_sites_and_plants_with_regimes_stay_within_budget(
     workspace: Workspace,
 ) -> None:
     system = workspace.system
     day = (NOW.date() - timedelta(days=10)).isoformat()
-    bg = workspace.client.post(
-        f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/",
-        {
-            "operation": "add",
-            "expected_revision": 0,
-            "starts_on": day,
-            "group_name": "Budget DSG",
-        },
-        content_type="application/json",
-    )
-    assert bg.status_code == 200, bg.content
-
     added = 0
 
     def seed(count: int) -> None:
@@ -224,7 +213,7 @@ def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budg
         for _ in range(count):
             added += 1
             if added % 2 == 1:
-                # Declared unlicensed plant with consumption sites + aggregator warning.
+                # Declared unlicensed plant with an aggregator warning.
                 created = workspace.client.post(
                     f"/api/tenants/{system.tenant.pk}/sites/",
                     {
@@ -255,10 +244,6 @@ def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budg
                         "licence_kind": "unlicensed",
                         "seller": "aggregator",
                         "feeds_consumer_at_connection_point": True,
-                        "consumption_sites": [
-                            {"name": f"Consumer {added}A", "same_metering_point": True},
-                            {"name": f"Consumer {added}B", "same_metering_point": False},
-                        ],
                     },
                     content_type="application/json",
                 )

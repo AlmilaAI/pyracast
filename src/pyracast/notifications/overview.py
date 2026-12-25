@@ -1,12 +1,17 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from django.db.models import F, Q, Subquery
 
 from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
+from pyracast.notifications.first_email import (
+    FirstEmailWait,
+    first_email_wait,
+    without_an_email_yet,
+)
 from pyracast.notifications.models import (
     ForecastUpdates,
     NotificationDelivery,
@@ -38,8 +43,9 @@ from pyracast.notifications.recipients import (
     workspace,
 )
 from pyracast.notifications.regular_plan import next_slot
-from pyracast.plants.models import PlantRegime, PlantRegimeRow
+from pyracast.plants.models import Plant, PlantRegime, PlantRegimeRow
 from pyracast.plants.plan_source import MARKET_ZONE, files_plan
+from pyracast.regions.delivery import delivery_is_on, forecasts_off_since
 from pyracast.regions.models import Region
 
 STATE_OF_PAUSE: dict[str, ReminderState] = {
@@ -125,6 +131,8 @@ class ReminderOverview:
     addresses: ReminderAddresses | None
     member_set: str | None
     deliveries: list[ReminderDelivery]
+    forecasts_off_since: date | None
+    first_email: FirstEmailWait | None
     disclosure: str | None = None
 
 
@@ -149,8 +157,12 @@ class Assessment:
     state: ReminderState
 
 
-def reminder_state(schedule: ReminderSchedule, *, notifiable: bool, refusal: str) -> ReminderState:
+def reminder_state(
+    schedule: ReminderSchedule, now: datetime, *, notifiable: bool, refusal: str
+) -> ReminderState:
     """The scheduler's own predicates, in its order, applied to the stored schedule."""
+    if not delivery_is_on(schedule.region, now):
+        return ReminderState.FORECASTS_OFF
     if not schedule.enabled:
         return ReminderState.PAUSED_BY_USER
     if not notifiable:
@@ -159,11 +171,11 @@ def reminder_state(schedule: ReminderSchedule, *, notifiable: bool, refusal: str
 
 
 def assess(
-    schedules: Sequence[ReminderSchedule], members: Workspace, limit: int
+    schedules: Sequence[ReminderSchedule], members: Workspace, limit: int, now: datetime
 ) -> list[Assessment]:
     """Recipients and state of schedules of one workspace, in a fixed number of queries."""
     explicit = explicit_recipients(schedule.pk for schedule in schedules)
-    notifiable = notifiable_regions(schedule.region_id for schedule in schedules)
+    notifiable = notifiable_regions((schedule.region_id for schedule in schedules), now)
     assessed = []
     for schedule in schedules:
         rows = explicit.get(schedule.pk, [])
@@ -172,6 +184,7 @@ def assess(
         read = reads_people(include, schedule.hide_recipients, rows)
         state = reminder_state(
             schedule,
+            now,
             notifiable=schedule.region_id in notifiable,
             refusal=list_refusal(
                 Resolved(rows, members if read else NO_MEMBERS, recipients), limit
@@ -288,13 +301,24 @@ def region_files_plan(region: Region, now: datetime) -> bool:
     return files_plan(region.timezone, row)
 
 
+def _first_email(assessment: Assessment, now: datetime) -> FirstEmailWait | None:
+    schedule = assessment.schedule
+    if (
+        assessment.state != ReminderState.SENDING
+        or not without_an_email_yet().filter(pk=schedule.pk).exists()
+    ):
+        return None
+    plant = Plant.objects.select_related("region").filter(region_id=schedule.region_id).first()
+    return first_email_wait(plant, now) if plant else None
+
+
 def reminder_overview(
     schedule: ReminderSchedule, now: datetime, *, administrator: bool
 ) -> ReminderOverview:
     """What the reminder screen shows; viewers get counts, only administrators addresses."""
     limit = recipient_limit()
     members = workspace(schedule.region.tenant_id)
-    (assessment,) = assess([schedule], members, limit)
+    (assessment,) = assess([schedule], members, limit, now)
     addresses, disclosure = (
         _addresses(schedule, assessment, members) if administrator else (None, None)
     )
@@ -318,6 +342,7 @@ def reminder_overview(
         .prefetch_related("recipient_rows")
         .order_by("-scheduled_for", "-pk")[:20]
     )
+    slot = next_slot(schedule, now) if assessment.state == ReminderState.SENDING else None
     return ReminderOverview(
         enabled=schedule.enabled,
         state=assessment.state,
@@ -327,9 +352,7 @@ def reminder_overview(
         language=schedule.language,
         send_time=schedule.send_time.strftime("%H:%M"),
         updates=ForecastUpdates(schedule.updates),
-        next_send_at=next_slot(schedule, now)
-        if assessment.state == ReminderState.SENDING
-        else None,
+        next_send_at=slot if slot and delivery_is_on(schedule.region, slot) else None,
         files_plan=region_files_plan(schedule.region, now),
         recipient_limit=limit,
         recipient_count=len(assessment.recipients),
@@ -340,14 +363,20 @@ def reminder_overview(
         deliveries=[
             _delivery(delivery, now, administrator=administrator) for delivery in deliveries
         ],
+        forecasts_off_since=forecasts_off_since(schedule.region, now),
+        first_email=_first_email(assessment, now),
         disclosure=disclosure,
     )
 
 
-def reminder_summaries(tenant_id: int, region_ids: Sequence[int]) -> dict[int, ReminderSummary]:
+def reminder_summaries(
+    tenant_id: int, region_ids: Sequence[int], now: datetime
+) -> dict[int, ReminderSummary]:
     """Each saved schedule's state and latest delivery outcome, keyed by region."""
     schedules = list(
-        ReminderSchedule.objects.filter(region_id__in=region_ids, region__tenant_id=tenant_id)
+        ReminderSchedule.objects.filter(
+            region_id__in=region_ids, region__tenant_id=tenant_id
+        ).select_related("region")
     )
     if not schedules:
         return {}
@@ -365,11 +394,11 @@ def reminder_summaries(tenant_id: int, region_ids: Sequence[int]) -> dict[int, R
         assessment.schedule.region_id: ReminderSummary(
             assessment.state, latest.get(assessment.schedule.pk)
         )
-        for assessment in assess(schedules, workspace(tenant_id), recipient_limit())
+        for assessment in assess(schedules, workspace(tenant_id), recipient_limit(), now)
     }
 
 
-def plants_at_recipient_limit(tenant_id: int) -> int:
+def plants_at_recipient_limit(tenant_id: int, now: datetime) -> int:
     """Plants whose reminders include the members, are sending and already reach the limit, so
     one more member pauses them."""
     schedules = list(
@@ -377,12 +406,12 @@ def plants_at_recipient_limit(tenant_id: int) -> int:
             region__in=Region.objects.active().filter(tenant_id=tenant_id),
             enabled=True,
             include_workspace_members=True,
-        )
+        ).select_related("region")
     )
     if not schedules:
         return 0
     limit = recipient_limit()
     return sum(
         assessment.state == ReminderState.SENDING and len(assessment.recipients) == limit
-        for assessment in assess(schedules, workspace(tenant_id), limit)
+        for assessment in assess(schedules, workspace(tenant_id), limit, now)
     )

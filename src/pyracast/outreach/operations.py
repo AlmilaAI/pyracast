@@ -23,6 +23,7 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenErro
 from pyracast.outreach import departure, mailbox, offers
 from pyracast.outreach.comparisons import committed_mails
 from pyracast.outreach.composition import Composed
+from pyracast.outreach.last_mail_operations import follow_offer, lock_plants
 from pyracast.outreach.models import (
     COMMITTED,
     TRANSMITTED,
@@ -471,6 +472,7 @@ def plan_mails(
 ) -> list[OutreachMail]:
     """Every draft of the form, or none; an empty list when they were sent before."""
     operator = _operator(access)
+    lock_plants([mail.offer for mail in drafts(submission) if mail.kind == OutreachKind.OFFER])
     lock_day()
     waiting = list(drafts(submission).select_for_update())
     if not waiting:
@@ -508,6 +510,8 @@ def plan_mails(
         )
     for mail, composed in zip(waiting, looked_at.compositions, strict=True):
         _issue_offer(mail, sender, now, planned_at)
+        if mail.kind == OutreachKind.OFFER:
+            follow_offer(operator, mail.offer, open_longer=True)
         _plan(mail, composed, sender, planned_at)
         _log(operator, mail, CHANGE, f"Planned for {planned_at.isoformat()}.")
     return waiting

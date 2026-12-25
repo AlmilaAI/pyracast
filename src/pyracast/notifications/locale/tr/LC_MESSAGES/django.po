@@ -41,6 +41,10 @@ msgstr[0] "%(count)d inverter istasyonu devre dışı"
 msgstr[1] "%(count)d inverter istasyonu devre dışı"
 
 #, python-format
+msgid "%(count)s plants: the forecast email needs one step each from you"
+msgstr "%(count)s santral: tahmin e-postası için sizden birer adım bekliyoruz"
+
+#, python-format
 msgid "%(date)s: an outage of unknown effect is not included."
 msgstr "%(date)s: etkisi bilinmeyen kesinti dahil değildir."
 
@@ -83,6 +87,10 @@ msgstr "%(plant)s: üretim tahmini"
 #, python-format
 msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s tahmini henüz yok · %(workspace)s"
+
+#, python-format
+msgid "%(plant)s: the forecast email needs one step from you"
+msgstr "%(plant)s: tahmin e-postası için sizden bir adım bekliyoruz"
 
 #, python-format
 msgctxt "forecast mail update subject"
@@ -162,6 +170,9 @@ msgstr "Son güvenli gönderim saatinden sonra değişti"
 msgid "Check EIC code"
 msgstr "EIC kodunu kontrol et"
 
+msgid "Check the plant's power"
+msgstr "Santral gücünü kontrol et"
+
 msgid "Check the technical details; the forecast is waiting for them."
 msgstr "Teknik bilgileri kontrol edin; tahmin bunları bekliyor."
 
@@ -220,6 +231,18 @@ msgstr "Tekrar gönderilmesin"
 
 msgid "Downloading weather history for the plant's location."
 msgstr "Santralin konumu için geçmiş hava verileri indiriliyor."
+
+msgid "Enter the grid export limit"
+msgstr "Şebekeye veriş sınırını gir"
+
+msgid "Enter the grid export limit; the forecast is waiting for it."
+msgstr "Şebekeye veriş sınırını girin; tahmin bunu bekliyor."
+
+msgid "Enter the inverter capacity"
+msgstr "İnverter gücünü gir"
+
+msgid "Enter the inverter capacity; the forecast is waiting for it."
+msgstr "İnverter gücünü girin; tahmin bunu bekliyor."
 
 msgctxt "workbook sheet"
 msgid "Forecast"
@@ -394,11 +417,18 @@ msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
+msgid "The daily forecast email starts only once this is done."
+msgstr "Bu yapılmadan günlük tahmin e-postası başlamaz."
+
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
 
 msgid "The forecast email is switched on for the person who added the plant."
 msgstr "Tahmin e-postası santrali ekleyen kişiye açıldı."
+
+#, python-format
+msgid "The forecast emails will keep coming after %(day)s."
+msgstr "Tahmin e-postaları %(day)s gününden sonra da gelmeye devam edecek."
 
 #, python-format
 msgctxt "forecast mail update lead"
@@ -437,6 +467,15 @@ msgid ""
 msgstr ""
 "Tahmin güncellendi. %(previous_time)s e-postası size ulaştıysa onun yerine "
 "bunu kullanın."
+
+#, python-format
+msgid ""
+"The last forecast email comes on %(day)s and covers %(next_day)s. From then "
+"on you need a forecast of your own. Questions: %(contact)s"
+msgstr ""
+"Son tahmin e-postası %(day)s günü gelir ve %(next_day)s gününü kapsar. "
+"Sonraki günlerin tahminini sizin hazırlamanız gerekir. Sorularınız için: "
+"%(contact)s"
 
 msgid ""
 "The last production record is from %(day)s. Upload a new file to keep the "
@@ -497,6 +536,12 @@ msgstr ""
 "Yarın %(hours)s saatlerinde fiyat sıfır; %(energy)s bekleniyor. Santral "
 "duracaksa planlı kesinti ekleyin; eklemezseniz tahmin değişmez."
 
+msgid ""
+"The production records do not match the declared power. Check the plant's "
+"power."
+msgstr ""
+"Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin."
+
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
@@ -513,6 +558,14 @@ msgstr "Yapmanız gereken bir şey yok."
 #, python-format
 msgid "This email carries them again after %(days)s days."
 msgstr "Bu e-postada %(days)s günden sonra yeniden yer alır."
+
+#, python-format
+msgid ""
+"This is the last forecast email; it covers %(next_day)s. From then on you "
+"need a forecast of your own. Questions: %(contact)s"
+msgstr ""
+"Bu son tahmin e-postasıdır; %(next_day)s gününü kapsar. Sonraki günlerin "
+"tahminini sizin hazırlamanız gerekir. Sorularınız için: %(contact)s"
 
 #, python-format
 msgid "Times in %(offset)s"
@@ -620,6 +673,10 @@ msgstr "j F Y, H:i"
 msgctxt "forecast mail update short time"
 msgid "j M, H:i"
 msgstr "j F, H:i"
+
+msgctxt "forecast mail sentence day without year"
+msgid "l j F"
+msgstr "j F l"
 
 msgctxt "forecast mail sentence day"
 msgid "l j F Y"

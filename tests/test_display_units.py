@@ -434,7 +434,7 @@ def test_pinned_plant_configurations_and_auth_boundaries(
         [plant_json] = plants_response.json()["results"]
         assert plant_json["display_units"] == expected
 
-    # Viewer receives identical display_units while commercial terms stay redacted.
+    # Viewer receives identical display_units and no licence warnings.
     viewer_client = Client()
     viewer_client.force_login(viewer)
     viewer_sites = viewer_client.get(f"/api/tenants/{tenant.pk}/sites/")
@@ -443,7 +443,7 @@ def test_pinned_plant_configurations_and_auth_boundaries(
         site["plant"]["name"]: site["plant"] for site in viewer_sites.json()["results"]
     }
     assert viewer_by_name["Roof 800 kW"]["display_units"] == expected_by_name["Roof 800 kW"]
-    assert viewer_by_name["Roof 800 kW"]["regime"]["rows"][0]["seller_fee_per_mwh"] is None
+    assert viewer_by_name["Roof 800 kW"]["regime"]["rows"][0]["warnings"] == []
 
     # Authorization boundaries: foreign workspace -> 403; foreign region under own workspace -> 404.
     outsider_client = Client()

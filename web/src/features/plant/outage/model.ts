@@ -5,6 +5,7 @@ import type { components } from "@/lib/schema";
 
 export type Outage = components["schemas"]["IncidentOutput"];
 type OutageInput = components["schemas"]["IncidentInput"];
+type StatedStations = components["schemas"]["StatedStationsInput"];
 export type OutageRow = components["schemas"]["IncidentListOutput"];
 export type NamedOutage = Pick<Outage, "title" | "kind">;
 
@@ -13,8 +14,14 @@ export type OutageChange =
           action: "create";
           values: OutageInput;
           further?: Period[];
+          stations?: StatedStations;
       }
-    | { action: "update"; outage: Outage; values: OutageInput }
+    | {
+          action: "update";
+          outage: Outage;
+          values: OutageInput;
+          stations?: StatedStations;
+      }
     | {
           action: "resolve";
           outage: Outage;
@@ -331,17 +338,28 @@ function configurationOf(change: OutageChange, current: number | null) {
         : change.outage.declared_configuration_id;
 }
 
+const stationsOf = (change: OutageChange) =>
+    "stations" in change ? change.stations : undefined;
+
 // The request the input asks for under the viewer's access and the plant's configuration, whatever revision it meets.
 export function attemptPayload(
     change: OutageChange,
     direct: boolean,
     configuration: number | null,
+    lost: Attempt | null = null,
 ) {
-    return JSON.stringify({
-        direct,
-        configuration: configurationOf(change, configuration),
-        ...contentOf(change),
-    });
+    const payload = (stations: StatedStations | undefined) =>
+        JSON.stringify({
+            direct,
+            configuration: configurationOf(change, configuration),
+            stations,
+            ...contentOf(change),
+        });
+    const stated = stationsOf(change);
+    // Once the plant's record holds the number of stations that the lost request carried, the form asks for it no more.
+    if (lost && !stated && payload(stationsOf(lost.change)) === lost.payload)
+        return lost.payload;
+    return payload(stated);
 }
 
 const VALUE_FIELDS = [

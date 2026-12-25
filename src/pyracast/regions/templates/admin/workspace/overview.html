@@ -11,8 +11,14 @@
           <li class="row">
             <div class="row-main">
               {% if row.page %}<a class="row-title" href="{{ row.page }}">{{ row.line.text }}</a>{% else %}<p class="row-title-plain">{{ row.line.text }}</p>{% endif %}
-              <p class="row-meta">{% if row.line.offer %}{{ row.line.offer.plant_name }} · {{ row.line.offer.mail.firm_name }} · {% endif %}{% blocktranslate with day=row.line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}</p>
+              <p class="row-meta">{% if row.line.offer %}{{ row.line.offer.plant_name }} · {{ row.line.offer.mail.firm_name }} · {% elif row.line.plant %}{{ row.line.plant.name }} · {{ row.line.plant.region.tenant.name }} · {% endif %}{% blocktranslate with day=row.line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}</p>
               {% if row.line.also_open %}<p class="row-meta">{{ row.line.also_open }}</p>{% endif %}
+              {% for note, plants in row.line.plant_lists %}
+                <p class="row-meta">{{ note }}</p>
+                <ul class="plain-list">
+                  {% for plant in plants %}<li><a class="text-link" href="{% url 'admin:workspace_plant' plant.region_id %}">{{ plant.name }}</a> · {{ plant.region.tenant.name }}</li>{% endfor %}
+                </ul>
+              {% endfor %}
             </div>
           </li>
         {% endfor %}
@@ -24,6 +30,14 @@
       <div class="panel-head"><h2 id="without-offer-title">{% translate "Plants that get our forecast without an accepted offer" %}</h2></div>
       <ul class="plain-list">
         {% for plant in without_an_offer %}<li><a class="text-link" href="{% url 'admin:workspace_plant' plant.region_id %}">{{ plant.name }}</a> · {{ plant.region.tenant.name }}</li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  {% if stopped_plants %}
+    <section class="panel" aria-labelledby="stopped-plants-title">
+      <div class="panel-head"><h2 id="stopped-plants-title">{% translate "Plants whose forecasts are off" %}</h2></div>
+      <ul class="plain-list">
+        {% for plant in stopped_plants %}<li><a class="text-link" href="{% url 'admin:workspace_plant' plant.region_id %}">{{ plant.name }}</a> · {{ plant.region.tenant.name }}</li>{% endfor %}
       </ul>
     </section>
   {% endif %}

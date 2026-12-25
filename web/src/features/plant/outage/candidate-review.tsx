@@ -23,6 +23,7 @@ import type { OutageRow } from "./model";
 import { useOutageTitle } from "./outage-title";
 import { OutageFields, outageValues, type Ceilings } from "./outage-editor";
 import { useHeldFocus } from "./outage-workflow-form";
+import { useStatedStations } from "./station-choice";
 
 type Candidate = components["schemas"]["OutageCandidate"];
 export type CandidateDecision = "confirm" | "link" | "reject";
@@ -115,6 +116,7 @@ export function CandidateReview({
     onClose,
     onCurrent,
     onReload,
+    onPlantReload,
     onSaved,
 }: {
     candidate: Candidate;
@@ -127,6 +129,7 @@ export function CandidateReview({
     onClose: () => void;
     onCurrent: (candidate: Candidate) => void;
     onReload: () => Promise<unknown>;
+    onPlantReload: () => Promise<unknown>;
     onSaved: (candidate: Candidate) => Promise<unknown>;
 }) {
     const t = useTranslations("OutageCandidates");
@@ -144,6 +147,7 @@ export function CandidateReview({
     const soleOutage = options.length === 1 ? options[0] : undefined;
     const [accepted, setAccepted] = useState(candidate);
     const [inputUnits] = useState(liveUnits);
+    const statedStations = useStatedStations(inputUnits.scale);
     const [confirmedDecimal, setConfirmedDecimal] = useState<string | null>(
         null,
     );
@@ -206,6 +210,7 @@ export function CandidateReview({
                 change = {
                     decision,
                     values: {
+                        stations: statedStations(data),
                         ...outageValues(
                             data,
                             timezone,
@@ -248,6 +253,11 @@ export function CandidateReview({
             if (current) onCurrent(current);
             if (current || notFound(error) || error instanceof UnconfirmedError)
                 void onReload().catch(() => {});
+            if (
+                error instanceof ApiError &&
+                error.code === "capacity_entry_changed"
+            )
+                void onPlantReload().catch(() => {});
             throw error;
         }
     }
@@ -352,6 +362,7 @@ export function CandidateReview({
                                     title: t("recordTitle"),
                                 }}
                                 timezone={timezone}
+                                outages={outages ?? []}
                                 ceilings={ceilings}
                                 inputUnits={inputUnits}
                                 dotIssue={dotIssue}

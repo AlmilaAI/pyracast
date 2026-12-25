@@ -805,7 +805,7 @@ test("readiness maps server actions without deriving them from capacity", () => 
                 locale: "en",
                 canWrite: false,
             }),
-        ).toBe(`forecastNotice.${written}`);
+        ).toBe(`forecastNotice.${written} forecastNotice.longer_file_readonly`);
     }
     for (const [remedy, writer, viewer] of [
         ["market_code", "", "_market_code"],

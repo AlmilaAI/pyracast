@@ -1,0 +1,25 @@
+{% load i18n %}
+{% if delivery.ends or delivery.offered %}
+<section class="panel" aria-labelledby="delivery-title">
+  <div class="panel-head"><h2 id="delivery-title">{% translate "Forecast delivery" %}</h2>{% if delivery.off_since %}<span class="badge badge--suspended">{% blocktranslate with day=delivery.off_since|date:"j F Y" %}Off since {{ day }}{% endblocktranslate %}</span>{% elif delivery.ends %}<span class="badge badge--pending">{% translate "Turns off at midnight" %}</span>{% endif %}</div>
+  {% if delivery.ends %}
+    <p>{% if delivery.asked_by %}{{ delivery.asked_by }}{% else %}{% translate "On the last mail day the company was told." %}{% endif %}</p>
+  {% endif %}
+  {% if delivery.letter %}<div class="field"><textarea class="ready-letter" rows="6" readonly aria-label="{% translate "Answer to send" %}">{{ delivery.letter }}</textarea></div>{% endif %}
+  {% if delivery.ends %}
+    <form method="post" class="form-actions">{% csrf_token %}{% if delivery.first_email %}<p>{% blocktranslate with when=delivery.first_email %}First email: {{ when }}{% endblocktranslate %}</p>{% endif %}<button type="submit" class="btn btn--primary" name="action" value="turn_on_again">{% translate "Turn on again" %}</button></form>
+  {% else %}
+    <p><a class="text-link" href="{% url 'admin:workspace_plant_last_mail' region.pk %}">{% if delivery.last_mail %}{% blocktranslate with day=delivery.last_mail.day|date:"j F l" %}Last forecast email: {{ day }}{% endblocktranslate %}{% else %}{% translate "Give a trial, or tell the company that it ends" %}{% endif %}</a></p>
+    <details class="disclosure"{% if delivery_form.errors %} open{% endif %}>
+      <summary>{% translate "Turn off tonight" %}</summary>
+      <form method="post" class="form">
+        {% csrf_token %}
+        <p>{% translate "After midnight no email leaves and coming days are hidden. Past days, files and the calculation go on." %}</p>
+        {% include "admin/workspace/field.html" with field=delivery_form.asked_by %}
+        {% include "admin/workspace/field.html" with field=delivery_form.inbox_checked %}
+        <div class="form-actions"><button type="submit" class="btn" name="action" value="turn_off_tonight">{% translate "Turn off tonight" %}</button></div>
+      </form>
+    </details>
+  {% endif %}
+</section>
+{% endif %}

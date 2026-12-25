@@ -112,7 +112,6 @@ from pyracast.plants.models import (
     PlantCapacityArray,
     PlantCapacityRow,
     PlantConfiguration,
-    PlantConsumptionSite,
     PlantEvent,
     PlantMethodFacts,
     PlantProductionPlan,
@@ -763,17 +762,6 @@ def _plant_regime_row(monkeypatch: pytest.MonkeyPatch) -> PlantRegimeRow:
     )
 
 
-def _plant_consumption_site(monkeypatch: pytest.MonkeyPatch) -> PlantConsumptionSite:
-    row = _plant_regime_row(monkeypatch)
-    return PlantConsumptionSite.objects.create(
-        regime_row=row,
-        plant=row.plant,
-        position=1,
-        name="Main Factory",
-        field_sources={"name": "declared"},
-    )
-
-
 def _plant_regime_evidence(monkeypatch: pytest.MonkeyPatch) -> PlantRegimeEvidence:
     system, plant = make_plant(monkeypatch)
     return PlantRegimeEvidence.objects.create(
@@ -1170,9 +1158,6 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantRegimeRow, "seller", _plant_regime_row),
     StoredVocabulary(PlantRegimeRow, "scheme", _plant_regime_row),
     StoredVocabulary(PlantRegimeRow, "grid_level", _plant_regime_row),
-    StoredVocabulary(PlantConsumptionSite, "subscriber_group", _plant_consumption_site),
-    StoredVocabulary(PlantConsumptionSite, "voltage_level", _plant_consumption_site),
-    StoredVocabulary(PlantConsumptionSite, "tariff_time_structure", _plant_consumption_site),
     StoredVocabulary(PlantRegimeEvidence, "kind", _plant_regime_evidence, published=False),
     StoredVocabulary(WithdrawalIssueImpact, "mail_status", _withdrawal_impact, published=False),
     StoredVocabulary(WithdrawalIssueImpact, "usage_kind", _withdrawal_impact, published=False),
@@ -1681,22 +1666,9 @@ FREE_TEXT = frozenset(
         ("plants.PlantConfiguration", "timezone"),
         ("plants.PlantProductionPlan", "source_version"),
         ("plants.PlantProductionPlanHour", "currency"),
-        ("plants.PlantRegimeRow", "aggregator_name"),
-        ("plants.PlantRegimeRow", "aggregator_code"),
         ("plants.PlantRegimeRow", "seller_other"),
-        ("plants.PlantRegimeRow", "seller_fee_currency"),
-        ("plants.PlantRegimeRow", "scheme_other"),
-        ("plants.PlantRegimeRow", "scheme_version"),
-        ("plants.PlantRegimeRow", "scheme_addition"),
-        ("plants.PlantRegimeRow", "call_letter_reference"),
-        ("plants.PlantConsumptionSite", "name"),
-        ("plants.PlantConsumptionSite", "subscriber_group_other"),
-        ("plants.PlantConsumptionSite", "meter_code"),
         ("plants.PlantRegimeEvidence", "reference"),
         ("plants.PlantRegimeEvidence", "note"),
-        ("plants.MarketParticipant", "name"),
-        ("plants.BalanceGroupMembership", "group_name"),
-        ("plants.BalanceGroupMembership", "group_code"),
         ("plants.ProductionImport", "file_sha256"),
         ("plants.ProductionImport", "file_name"),
         ("plants.ProductionImportJob", "file_name"),

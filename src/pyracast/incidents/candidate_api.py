@@ -9,7 +9,12 @@ from rest_framework.response import Response
 
 from pyracast.api.errors import current_on_conflict
 from pyracast.errors import ErrorCode
-from pyracast.incidents.api import IncidentInput, RevisionInput, impact_checker
+from pyracast.incidents.api import (
+    IncidentWrite,
+    RevisionInput,
+    impact_checker,
+    stated_stations,
+)
 from pyracast.incidents.candidates import (
     ConfirmCandidate,
     LinkCandidate,
@@ -20,14 +25,14 @@ from pyracast.incidents.candidates import (
     take_back_refusal,
 )
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
+from pyracast.method_forecasts.capacity_save import with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import created_incidents_impact
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import Plant
 
 
-class OutageCandidateConfirm(IncidentInput):
+class OutageCandidateConfirm(IncidentWrite):
     expected_revision = serializers.IntegerField(min_value=1)
-    confirm_large_update = serializers.BooleanField(default=False)
 
 
 class OutageCandidateLink(RevisionInput):
@@ -151,7 +156,12 @@ class OutageCandidateConfirmView(CandidateReviewView):
             confirm_large_update=values.pop("confirm_large_update"),
             holder=[],
         )
-        return self.apply(kwargs["candidate_id"], revision, ConfirmCandidate(values, check))
+        stations = with_stated_stations(
+            *self.scope(), stated_stations(values), values["starts_at"], values["ends_at"]
+        )
+        return self.apply(
+            kwargs["candidate_id"], revision, ConfirmCandidate(values, check, stations)
+        )
 
 
 class OutageCandidateLinkView(CandidateReviewView):

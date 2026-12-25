@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from pyracast.plants.capacity import Row
-from pyracast.plants.issue_choice import forward_issues_with_version
+from pyracast.plants.issue_choice import Chosen, forward_issues_with_version
 from pyracast.plants.issued_forecasts import capacity_rows_for_source, issues_by_id, versions_by_id
 from pyracast.plants.method_outlook import may_be_provisional, provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
@@ -21,20 +21,19 @@ class ForwardIdentity:
         return self.issue.pk, self.version_id
 
 
+def _version_record(version_id: int | None) -> MethodIssueVersion | None:
+    if version_id is None:
+        return None
+    return MethodIssueVersion.objects.only("diagnostics").get(pk=version_id)
+
+
 def _provisional(identity: ForwardIdentity) -> bool:
     if not may_be_provisional(identity.issue.version):
         return False
-    version = (
-        None
-        if identity.version_id is None
-        else MethodIssueVersion.objects.only("diagnostics").get(pk=identity.version_id)
-    )
-    return provisional_record_days(identity.issue, version) is not None
+    return provisional_record_days(identity.issue, _version_record(identity.version_id)) is not None
 
 
-def forward_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity | None:
-    """The forecast an email may carry; none while it is provisional. Selects only the keys and
-    call clock, without loading payloads under locks."""
+def _shown_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity | None:
     rows = (
         forward_issues_with_version(plant_id, day, day, known_by=at, slot_until=at)
         .select_related(None)
@@ -43,8 +42,22 @@ def forward_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity 
     issue = next(iter(rows), None)
     if issue is None:
         return None
-    identity = ForwardIdentity(issue, getattr(issue, "latest_version_id", None))
-    return None if _provisional(identity) else identity
+    return ForwardIdentity(issue, getattr(issue, "latest_version_id", None))
+
+
+def forward_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity | None:
+    """The forecast an email may carry; none while it is provisional. Selects only the keys and
+    call clock, without loading payloads under locks."""
+    identity = _shown_identity(plant_id, day, at)
+    return None if identity is None or _provisional(identity) else identity
+
+
+def day_without_figures(plant_id: int, day: date, at: datetime) -> Chosen | None:
+    """The forecast that Forecast shows for a day to come, also while it is provisional."""
+    identity = _shown_identity(plant_id, day, at)
+    if identity is None:
+        return None
+    return Chosen(identity.issue, None, _version_record(identity.version_id))
 
 
 @dataclass(frozen=True, slots=True)

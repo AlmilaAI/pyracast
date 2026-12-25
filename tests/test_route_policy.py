@@ -89,8 +89,6 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (ADMIN, None)},
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
-    TENANT + "market-participant/": {"GET": (MEMBER, None), "PUT": (ADMIN, None)},
-    TENANT + "market-participant/balance-groups/": {"POST": (ADMIN, None)},
     TENANT + "registered-plants/": {"GET": (ADMIN, PLANT_SEARCH)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
     TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
@@ -180,8 +178,6 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (400, "invitation_unavailable")},
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
-    TENANT + "market-participant/": {"GET": OK, "PUT": INVALID},
-    TENANT + "market-participant/balance-groups/": {"POST": INVALID},
     TENANT + "registered-plants/": {"GET": INVALID},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
     TENANT + "sites/location-check/": {"POST": INVALID},
@@ -363,7 +359,6 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
         {"application/json": {"schema": {"$ref": f"#/components/schemas/{name}"}}}
         for name in (
             "IncidentConflict",
-            "MarketParticipantConflict",
             "PlantCodeConflict",
             "PlantConflict",
         )
@@ -402,7 +397,6 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
             "last_date",
         }
     for name in (
-        "MarketParticipantConflict",
         "PlantCodeConflict",
         "PlantConflict",
     ):

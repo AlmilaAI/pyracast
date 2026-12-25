@@ -8,12 +8,15 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
+    COVERED_UNTIL,
     HOLDING,
     LAST_DAY,
     TRANSMITTED,
+    UNSETTLED,
     HeldBack,
     Offer,
     OfferCounter,
@@ -25,6 +28,8 @@ from pyracast.outreach.models import (
 from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.wording import name_key
+from pyracast.plants.models import Plant
+from pyracast.regions.models import Region, active_region
 
 # What a mail says fills most of its row; a list of offers needs none of it.
 MAIL_BODY = ("mail__message", "mail__text", "mail__html")
@@ -103,10 +108,63 @@ def concern_one_plant(one: Offer, other: Offer) -> bool:
     )
 
 
+def names_the_firm(offer: Offer, tenant: Tenant) -> bool:
+    """An offer to a workspace whose plant was removed concerns no other workspace of that name."""
+    if offer.mail.of_workspace:
+        return offer.mail.tenant_id == tenant.pk
+    return name_key(tenant.name) in (name_key(offer.legal_name), name_key(offer.mail.firm_name))
+
+
+def _concerns_registered(offer: Offer, plant: Plant) -> bool:
+    """`concern_one_plant` for an offer without a registered plant and a plant that has its name."""
+    if names_the_firm(offer, plant.region.tenant):
+        return True
+    of_the_plant = Offer.objects.filter(plant=plant).select_related("mail")
+    return not offer.mail.of_workspace and any(
+        concern_one_plant(offer, other) for other in of_the_plant
+    )
+
+
+def regions_of(offer: Offer) -> list[int]:
+    if offer.plant is not None:
+        return [offer.plant.region_id]
+    plants = Plant.objects.filter(active_region("region__")).select_related("region__tenant")
+    return [
+        plant.region_id
+        for plant in plants
+        if name_key(plant.name) == offer.plant_key and _concerns_registered(offer, plant)
+    ]
+
+
+def _offers_for(region: Region, offers: QuerySet[Offer]) -> list[Offer]:
+    return [
+        offer
+        for offer in offers.select_related("mail", "plant").order_by("pk")
+        if region.pk in regions_of(offer)
+    ]
+
+
+def accepted_offers_from(region: Region, day: date) -> list[Offer]:
+    """The accepted offers that cover `day` or start later: their days must be delivered."""
+    covering = Offer.objects.alias(covered_to=COVERED_UNTIL).filter(
+        state=OfferState.ACCEPTED, covered_to__gte=day
+    )
+    return _offers_for(region, covering)
+
+
+def open_offers(region: Region, today: date) -> list[Offer]:
+    """Those the plant's firm may still accept."""
+    waiting = Offer.objects.alias(held_until=LAST_DAY).filter(
+        state__in=UNSETTLED, held_until__gte=today
+    )
+    return _offers_for(region, waiting)
+
+
 def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Iterator[Offer]:
     """Those of the others for the same plant and an overlapping period."""
     overlapping = (
-        others.filter(starts_on__lte=offer.ends_on, ends_on__gte=offer.starts_on)
+        others.alias(covered_to=COVERED_UNTIL)
+        .filter(starts_on__lte=offer.covered_until, covered_to__gte=offer.starts_on)
         .exclude(pk=offer.pk)
         .select_related("mail")
         .defer(*MAIL_BODY)

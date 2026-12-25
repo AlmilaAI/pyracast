@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -22,6 +22,7 @@ from pyracast.hosted_weather.store import store_series
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
@@ -34,6 +35,8 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration import reconcile as reconciliation
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import (
     FORECAST_UPDATE_FORWARD,
@@ -56,6 +59,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.notifications import LOCAL_MAIL, member_set
+from tests.support.prepared_rows import prepared
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -81,6 +85,10 @@ def weather(request: httpx.Request, *, missing: int | None = None) -> httpx.Resp
     if missing is not None:
         hourly["direct_normal_irradiance"][missing] = None
     return httpx.Response(200, json=data)
+
+
+def _nothing(*_: object, **__: object) -> int:
+    return 0
 
 
 def collect_point(now: datetime, check: datetime) -> None:
@@ -142,6 +150,7 @@ class Morning:
     monkeypatch: pytest.MonkeyPatch
     now: datetime = REFERENCE
     access_probes: bool = False
+    background_planned: bool = False
     received: list[httpx.Request] = field(default_factory=list, repr=False)
 
     def transport(self, answer: Callable[[httpx.Request], httpx.Response] = weather) -> None:
@@ -153,11 +162,32 @@ class Morning:
                 slot = REFERENCE - offset * DAY
                 hold_run(member, gate_run(member, slot), slot)
 
-    def cycle(self, at: datetime, *, deliver: bool = True) -> dict[str, list[int]]:
+    def cycle(
+        self, at: datetime, *, deliver: bool = True, leave_out: Container[str] = ()
+    ) -> dict[str, list[int]]:
+        """Without a market connection the metering phase, a third of a cycle, finds nothing.
+
+        The work of the background queue is planned in the first cycle only, because no cycle that
+        delivers carries it out.
+        """
+        with self.monkeypatch.context() as patch:
+            if deliver and self.background_planned:
+                patch.setattr(dispatcher, "dispatch_background", _nothing)
+                patch.setattr(reconciliation, "reconcile_weather_feeds", _nothing)
+                patch.setattr(reconciliation, "reconcile_retrospective", _nothing)
+            self.background_planned = True
+            return self._cycle(at, deliver=deliver, leave_out=leave_out)
+
+    def _cycle(
+        self, at: datetime, *, deliver: bool, leave_out: Container[str]
+    ) -> dict[str, list[int]]:
         self.now = at
         broker = StubBroker()
         actors = register_actors(broker)
-        for _, operation in phases(actors, at):
+        market = EpiasConnection.objects.exists()
+        for name, operation in phases(actors, at):
+            if name in leave_out or (name == "metering" and not market):
+                continue
             assert not operation().error
         messages = {
             name: [Message.decode(queue.get_nowait()) for _ in range(queue.qsize())]
@@ -230,10 +260,11 @@ class Morning:
 
 @pytest.fixture
 def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
-    return build_morning(monkeypatch, settings)
+    stored = prepared("a mailed plant", lambda: _mailed_plant(monkeypatch))
+    return _scenario(monkeypatch, settings, *stored)
 
 
-def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+def _mailed_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)
     system.member.email = "forecast@example.com"
@@ -251,6 +282,20 @@ def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Mo
         recipients=["forecast@example.com"],
         now=REFERENCE - 4 * DAY,
     )
+    return system, plant, facts
+
+
+def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+    return _scenario(monkeypatch, settings, *_mailed_plant(monkeypatch))
+
+
+def _scenario(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    system: System,
+    plant: Plant,
+    facts: PlantMethodFacts,
+) -> Morning:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
     scenario = Morning(system, plant, facts, monkeypatch)

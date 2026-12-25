@@ -1,0 +1,56 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{{ plant.name }}</a>{% endblock %}
+{% block content %}<div class="form-page">
+  {% if refused.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" with form=refused %}</section>{% endif %}
+  {% if last %}
+    <section class="panel" aria-labelledby="last-day-title">
+      <div class="panel-head"><h2 id="last-day-title">{{ last.day|date:"j F l" }}</h2><span class="badge badge--{% if last.told_on %}waiting{% else %}pending{% endif %}">{% if last.told_on %}{% blocktranslate with day=last.told_on|date:"j F" %}Told on {{ day }}{% endblocktranslate %}{% elif last.trial %}{% translate "Trial" %}{% else %}{% translate "Not told yet" %}{% endif %}</span></div>
+      {% if is_last_day %}
+        <p>{% translate "Today is the last forecast email: stop, or give more time" %}</p>
+        {% if stop_refusal %}<p class="callout callout--warn">{{ stop_refusal }}</p>
+        {% else %}<form method="post" class="form">{% csrf_token %}
+          <p>{% translate "After midnight no email leaves and coming days are hidden. Past days, files and the calculation go on." %}</p>
+          {% include "admin/workspace/field.html" with field=forms.stop.inbox_checked %}
+          <div class="form-actions"><button type="submit" class="btn btn--primary" name="action" value="stop">{% translate "Turn off tonight" %}</button></div>
+        </form>{% endif %}
+      {% endif %}
+      {% if trial_letter %}<details class="disclosure"><summary>{% translate "Text for the start of the trial" %}</summary><div class="field"><textarea class="ready-letter" rows="10" readonly aria-label="{% translate "Text for the start of the trial" %}">{{ trial_letter }}</textarea></div></details>{% endif %}
+      <details class="disclosure"{% if forms.give_more_time.errors %} open{% endif %}><summary>{% translate "Give more time" %}</summary>
+        <form method="post" class="form">{% csrf_token %}<input type="hidden" name="seen" value="{{ last.day|date:"Y-m-d" }}">
+          {% include "admin/workspace/field.html" with field=forms.give_more_time.day %}
+          <div class="form-actions"><button type="submit" class="btn" name="action" value="give_more_time">{% translate "Save the day" %}</button></div>
+        </form>
+      </details>
+      <details class="disclosure"><summary>{% translate "Take the last day away" %}</summary>
+        <form method="post" class="form-actions">{% csrf_token %}<input type="hidden" name="seen" value="{{ last.day|date:"Y-m-d" }}"><p>{% translate "Then nothing ends." %}</p><button type="submit" class="btn" name="action" value="withdraw">{% translate "Take the last day away" %}</button></form>
+      </details>
+    </section>
+  {% else %}
+    <section class="panel" aria-labelledby="trial-title">
+      <div class="panel-head"><h2 id="trial-title">{% translate "Give a trial" %}</h2></div>
+      <p>{% translate "Not every plant needs one. Without it nothing ends and nobody is told anything." %}</p>
+      {% if trial_refusal %}<p class="callout">{{ trial_refusal }}</p>
+      {% else %}<form method="post" class="form">{% csrf_token %}
+        {% include "admin/workspace/field.html" with field=forms.give_trial.day %}
+        <div class="form-actions"><button type="submit" class="btn btn--primary" name="action" value="give_trial">{% translate "Give a trial" %}</button></div>
+      </form>{% endif %}
+    </section>
+  {% endif %}
+  {% if not last.told_on %}
+    <section class="panel" aria-labelledby="tell-title">
+      <div class="panel-head"><h2 id="tell-title">{% translate "Tell the company that it ends" %}</h2></div>
+      {% if tell_refusal %}<p class="callout">{{ tell_refusal }}</p>
+      {% else %}
+        <p>{% blocktranslate with day=told_day|date:"j F l" %}Send this text first. From then on the forecast emails and the Forecast page name {{ day }} too.{% endblocktranslate %}</p>
+        <div class="field"><textarea class="ready-letter" rows="10" readonly aria-labelledby="tell-title">{{ end_letter }}</textarea></div>
+        <form method="post" class="form">{% csrf_token %}{% if last %}<input type="hidden" name="seen" value="{{ last.day|date:"Y-m-d" }}">{% endif %}<input type="hidden" name="told" value="{{ told_day|date:"Y-m-d" }}">
+          {% include "admin/workspace/field.html" with field=forms.tell.inbox_checked %}
+          <div class="form-actions"><button type="submit" class="btn" name="action" value="tell">{% translate "I told the firm" %}</button></div>
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
+</div>{% endblock %}

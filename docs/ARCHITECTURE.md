@@ -96,6 +96,8 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
   schema operations and real seeds. `migrate` refuses any database that holds more than a fresh build's seed
   rows while missing retired-data migrations, and any backward plan that would unapply them
   ([release-pipeline.md](flows/release-pipeline.md)).
+- A migration that must refuse stored rows opens with `pyracast.db.Precondition`: `migrate --plan` asks it too,
+  so a release stops before maintenance.
 - The database enforces what must never break; objects a model cannot declare live in
   `src/pyracast/schema_objects.py`. This is no row-level security: direct SQL never creates business records.
 - Acquisitions are immutable snapshots and corrections append revisions; a published forecast keeps the

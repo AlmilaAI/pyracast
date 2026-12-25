@@ -379,7 +379,14 @@ for (const language of ["en", "tr"] as const)
             await expect(link).toHaveCount(0);
 
             const showViewer = await workspace(page, language, false, "viewer");
-            await showViewer([short], counted);
+            await showViewer(
+                [short],
+                `${counted} ${
+                    tr
+                        ? "Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor."
+                        : "The workspace administrator needs to upload a production file of at least the last three weeks."
+                }`,
+            );
             await expect(link).toHaveCount(0);
         });
         test(`a plant on files reads nothing about the market meter in ${language} at ${width}`, async ({
@@ -726,6 +733,99 @@ for (const language of ["en", "tr"])
                 }),
             ).toBeVisible();
             await expect(page.locator(".pending-plant-summary")).toHaveCount(0);
+        });
+
+for (const language of ["en", "tr"] as const)
+    test(`a coming day of a plant whose forecasts are off says since when and how to come back (${language})`, async ({
+        page,
+    }) => {
+        await workspace(page, language, false);
+        await page.route("**/plants/21/forecast/**", (route) =>
+            route.fulfill({
+                json: {
+                    date: "2026-12-15",
+                    timezone: region.timezone,
+                    freshness: "missing",
+                    result: null,
+                    retrospective: null,
+                    configuration_id: 31,
+                    unavailable_reason: "forecast_unavailable",
+                    forecast_reasons: [],
+                    forecasts_off_since: "2026-12-08",
+                },
+            }),
+        );
+
+        await page.goto(`${forecast}?date=2026-12-15`);
+        const panel = page.locator("section.panel");
+        await expect(
+            panel.getByText(
+                language === "en"
+                    ? "Forecasts have been off since Tuesday 8 December. Your past days, Comparison and files stay open. To turn them on again, write to info@pyracast.app."
+                    : "Tahminler 8 Aralık Salı gününden beri kapalı. Geçmiş günleriniz, Karşılaştırma ve dosyalarınız açık. Yeniden açmak için info@pyracast.app adresine yazın.",
+            ),
+        ).toBeVisible();
+        await expect(
+            panel.getByRole("link", { name: "info@pyracast.app" }),
+        ).toHaveAttribute("href", "mailto:info@pyracast.app");
+    });
+
+for (const { state, english, turkish } of [
+    {
+        state: "trial",
+        english: "Trial · last forecast email Monday 7 December",
+        turkish: "Deneme · son tahmin e-postası 7 Aralık Pazartesi",
+    },
+    {
+        state: "ends",
+        english:
+            "The last forecast email comes on Monday 7 December and covers Tuesday 8 December. From then on you need a forecast of your own. Questions: info@pyracast.app",
+        turkish:
+            "Son tahmin e-postası 7 Aralık Pazartesi günü gelir ve 8 Aralık Salı gününü kapsar. Sonraki günlerin tahminini sizin hazırlamanız gerekir. Sorularınız için: info@pyracast.app",
+    },
+    {
+        state: "goes_on",
+        english:
+            "The forecast emails will keep coming after Monday 7 December.",
+        turkish:
+            "Tahmin e-postaları 7 Aralık Pazartesi gününden sonra da gelmeye devam edecek.",
+    },
+])
+    for (const language of ["en", "tr"] as const)
+        test(`Forecast says what follows the last forecast email: ${state} (${language})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            await workspace(page, language, false);
+            await page.route("**/plants/21/forecast/**", (route) =>
+                route.fulfill({
+                    json: {
+                        date: "2026-12-04",
+                        timezone: region.timezone,
+                        freshness: "missing",
+                        result: null,
+                        retrospective: null,
+                        configuration_id: 31,
+                        unavailable_reason: "forecast_unavailable",
+                        forecast_reasons: [],
+                        last_mail: { state, day: "2026-12-07" },
+                    },
+                }),
+            );
+
+            await page.goto(`${forecast}?date=2026-12-04`);
+
+            const line = page.getByText(language === "en" ? english : turkish, {
+                exact: true,
+            });
+            await expect(line).toBeVisible();
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth -
+                        document.documentElement.clientWidth,
+                ),
+            ).toBe(0);
         });
 
 test("forecast tab renders measured progress, either-source, connecting and unsupported-mounting notices together", async ({

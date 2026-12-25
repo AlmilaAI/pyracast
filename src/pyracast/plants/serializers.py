@@ -664,7 +664,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
     @extend_schema_field(RegimeOutput(allow_null=True))
     def get_regime(self, plant: Plant) -> dict[str, Any] | None:
         return serialize_plant_regime(
-            plant, include_commercial_terms=bool(self.context.get("include_commercial_terms", True))
+            plant, include_warnings=bool(self.context.get("include_regime_warnings", True))
         )
 
     @extend_schema_field(DisplayUnitsOutput)
@@ -1262,6 +1262,14 @@ class ForecastUpdateOutput(serializers.Serializer[dict[str, Any]]):
     showing_as_issued = serializers.BooleanField()
 
 
+class LastMailOutput(serializers.Serializer[dict[str, Any]]):
+    state = serializers.ChoiceField(
+        choices=("trial", "ends", "goes_on"),
+        help_text="`ends` once the firm was told, `goes_on` when the day it was told fell away.",
+    )
+    day = serializers.DateField()
+
+
 class PlantForecastOutput(SelectedForecastEnvelope):
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
@@ -1272,9 +1280,20 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
     production_by_upload = serializers.BooleanField(default=False)
     has_confirmed_file = serializers.BooleanField(
-        default=False, help_text="True while a confirmed production file is still being saved."
+        default=False,
+        help_text="True until a forecast counts the plant's newest confirmed production file.",
     )
     old_production_day = serializers.DateField(allow_null=True, default=None)
+    forecasts_off_since = serializers.DateField(
+        allow_null=True,
+        default=None,
+        help_text="Set on a coming day that is not shown because the plant's forecasts are off.",
+    )
+    last_mail = LastMailOutput(
+        allow_null=True,
+        default=None,
+        help_text="The plant's last forecast email, where one is named.",
+    )
     readings_unavailable = serializers.BooleanField(
         default=False,
         help_text="True while the plant's readings cannot be read: what the page tells from them "

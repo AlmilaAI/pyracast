@@ -66,6 +66,7 @@ from pyracast.plants.models import CapacityOrigin, Plant, ProductionObservation
 from pyracast.platform_admin.health import summarize_health
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME, Answer, hours_of, meter_rows, pages
 from tests.support.metering import (
@@ -131,7 +132,7 @@ def use_market(monkeypatch: pytest.MonkeyPatch, answer: Answer) -> Market:
 
 
 def changed_alarm(now: datetime) -> int:
-    return delivery_health(now, LAG).counts["market_response_changed"]
+    return health_count("market_response_changed", now, LAG)
 
 
 def nightly_job(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
@@ -541,7 +542,7 @@ def daily_plan_job(
 
 def official_alarm(now: datetime) -> int:
     assert changed_alarm(now) == 0
-    return delivery_health(now, LAG).counts["official_schedule_incidents"]
+    return health_count("official_schedule_incidents", now, LAG)
 
 
 def test_a_changed_plan_answer_is_recorded_counted_and_keeps_its_returns(
@@ -842,7 +843,7 @@ def test_a_plan_hour_above_ten_times_the_power_ceiling_is_refused(
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert job.last_error == "capacity_refused"
-    assert delivery_health(NOW, LAG).counts["official_schedule_capacity_refused"] == 1
+    assert health_count("official_schedule_capacity_refused", NOW, LAG) == 1
     assert official_alarm(NOW) == 0
     assert not OfficialScheduleSnapshot.objects.exists()
 
@@ -1018,7 +1019,7 @@ def test_plan_units_within_the_bound_alone_are_refused_when_their_sum_is_not(
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert job.last_error == "capacity_refused"
-    assert delivery_health(NOW, LAG).counts["official_schedule_capacity_refused"] == 1
+    assert health_count("official_schedule_capacity_refused", NOW, LAG) == 1
     assert official_alarm(NOW) == 0
     assert not OfficialScheduleSnapshot.objects.exists()
 
