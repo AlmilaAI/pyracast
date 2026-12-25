@@ -20,6 +20,7 @@ from pyracast.incidents.models import (
 )
 from pyracast.incidents.operations import create_incident, lock_incident_plant
 from pyracast.incidents.stop_decisions import stop_refused
+from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
 from pyracast.plants.models import Plant
 from pyracast.plants.stop_checks import on_seen_evidence, request_stop_judgement
 
@@ -49,6 +50,7 @@ def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
 class ConfirmCandidate:
     values: dict[str, Any]
     check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None
+    stations: StatedStations | None = None
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,12 @@ def review_candidate(
     if row.revision != expected_revision or row.review_status != OutageReviewStatus.PENDING:
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):
-        incident = create_incident(access, tenant_id, region_id, plant_id, **decision.values)
+        values, scope = decision.values, (access, tenant_id, region_id, plant_id)
+        # A new inverter power hides the questions about stops, this one too, until judged again.
+        with with_stated_stations(
+            *scope, decision.stations, values["starts_at"], values.get("ends_at")
+        ):
+            incident = create_incident(*scope, **values)
         _require_related(row, incident.starts_at, incident.ends_at, "starts_at")
         if decision.check_impact is not None:
             decision.check_impact(plant, [incident])

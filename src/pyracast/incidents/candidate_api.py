@@ -25,7 +25,6 @@ from pyracast.incidents.candidates import (
     take_back_refusal,
 )
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
-from pyracast.method_forecasts.capacity_save import with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import created_incidents_impact
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import Plant
@@ -157,8 +156,9 @@ class OutageCandidateConfirmView(CandidateReviewView):
             holder=[],
         )
         stations = stated_stations(values)
-        with with_stated_stations(*self.scope(), stations, values["starts_at"], values["ends_at"]):
-            return self.apply(kwargs["candidate_id"], revision, ConfirmCandidate(values, check))
+        return self.apply(
+            kwargs["candidate_id"], revision, ConfirmCandidate(values, check, stations)
+        )
 
 
 class OutageCandidateLinkView(CandidateReviewView):

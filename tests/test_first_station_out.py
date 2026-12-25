@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from django.test import Client
 
-from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.models import PlantIncident, StopDecision
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
@@ -230,13 +230,32 @@ def test_a_corrected_outage_takes_the_answer(site: CapacitySite) -> None:
 
 def test_a_found_stop_of_one_station_takes_the_answer(site: CapacitySite) -> None:
     found = outage_card(site.plant, (MORNING - DAY, MORNING - DAY + timedelta(hours=3)))
-    confirmed = site.client.post(
-        f"{site.plant_url}outage-candidates/{found.pk}/confirm/",
-        station_out(TODAY - DAY, 4, expected_revision=found.revision),
-        content_type="application/json",
+    StopDecision.objects.create(
+        plant=site.plant,
+        candidate=found,
+        starts_at=found.starts_at,
+        ends_at=found.observed_through,
+        still_standing=True,
+        verdict="asked",
+        evidence={"proven": []},
+        engine_version="stops-1",
+        decided_at=MORNING,
     )
+
+    def confirm(revision: int) -> Any:
+        return site.client.post(
+            f"{site.plant_url}outage-candidates/{found.pk}/confirm/",
+            station_out(TODAY - DAY, 4, expected_revision=revision),
+            content_type="application/json",
+        )
+
+    assert confirm(found.revision + 1).status_code == 409
+    assert recorded(site) == [(STEP, None, None)]
+    confirmed = confirm(found.revision)
     assert confirmed.status_code == 200, confirmed.content
     assert recorded(site) == [(STEP, 28, 112)]
+    site.plant.refresh_from_db()
+    assert site.plant.stop_evidence_changed_since == found.starts_at
 
 
 @pytest.mark.parametrize(
