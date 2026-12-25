@@ -320,7 +320,7 @@ def test_a_level_above_the_declared_power_keeps_the_stored_figures(
     mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plant, state = mixed_call
-    monkeypatch.setattr(issue_module, "open_blend_v5", short_record_method([], 9, level=1.06))
+    monkeypatch.setattr(issue_module, "open_blend_v5", short_record_method([], 9, level=1.2001))
     issue_only_by(monkeypatch, SHORT_RECORD_VERSION)
 
     assert _refused_with_the_stored_figures(plant, state) == ("method_error", "facts_incomplete")
