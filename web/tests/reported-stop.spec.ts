@@ -24,6 +24,7 @@ const texts = {
         full: "Full outage",
         unaffected: "This outage does not affect tomorrow's forecast.",
         zero: "Tomorrow's forecast is 0 MWh because of this outage.",
+        told: "If the forecast changes enough, a new email leaves by 15:25.",
         show: "View forecast",
         asked: "The plant counts as running again from today. Still stopped?",
         still: "Still stopped",
@@ -39,6 +40,7 @@ const texts = {
         full: "Tam kesinti",
         unaffected: "Yarının tahmini bu kesintiden etkilenmez.",
         zero: "Yarının tahmini bu kesinti yüzünden 0 MWh.",
+        told: "Tahmin yeterince değişirse en geç 15:25'te yeni e-posta gider.",
         show: "Tahmini göster",
         asked: "Santral bugünden itibaren yeniden çalışıyor sayılıyor. Hâlâ duruyor mu?",
         still: "Hâlâ duruyor",
@@ -46,6 +48,14 @@ const texts = {
     },
 } as const;
 const languages = ["tr", "en"] as const;
+const yesterdaysStop = {
+    ...activeOutage,
+    status: "resolved",
+    planned: true,
+    starts_at: "2026-11-09T07:00:00Z",
+    ends_at: "2026-11-09T21:00:00Z",
+    open_loss_question: "ran_over",
+} as const;
 const followUp = {
     email: "update",
     leaves_at: "15:25",
@@ -88,6 +98,7 @@ for (const language of languages)
                         ...activeOutage,
                         starts_at,
                         ends_at,
+                        forecast_update: null,
                         change_follow_up: followUp,
                         tomorrow_forecast: runs ? "unaffected" : "zero",
                     },
@@ -121,9 +132,10 @@ for (const language of languages)
                 ends_at: runs ? TONIGHT : null,
             });
             const receipt = page.locator("[data-screen-status] .notice");
-            await expect(receipt.locator("p").first()).toHaveText(
+            await expect(receipt.locator("p")).toHaveText([
                 `${runs ? text.unaffected : text.zero} ${text.show}`,
-            );
+                text.told,
+            ]);
             await expect(
                 receipt.getByRole("link", { name: text.show }),
             ).toHaveAttribute("href", `${plantPath}/forecast/?date=2026-11-11`);
@@ -227,14 +239,7 @@ for (const language of languages)
     }) => {
         const text = texts[language];
         await signIn(page, { language });
-        const ended = {
-            ...activeOutage,
-            status: "resolved",
-            planned: true,
-            starts_at: "2026-11-09T07:00:00Z",
-            ends_at: "2026-11-09T21:00:00Z",
-            open_loss_question: "ran_over",
-        } as const;
+        const ended = yesterdaysStop;
         const reopened = {
             ...ended,
             revision: 2,
@@ -290,3 +295,27 @@ for (const language of languages)
             },
         ]);
     });
+
+test("the zero price leads to its own form and leaves the question about yesterday's stop", async ({
+    page,
+}) => {
+    await signIn(page);
+    await serveOutageWrites(page, answers(), [yesterdaysStop], {
+        zeroPrice: true,
+    });
+    await openPlant(page);
+    await page
+        .getByRole("link", { name: "Add planned outage", exact: true })
+        .click();
+
+    await expect(page.getByLabel("Start", { exact: true }).first()).toHaveValue(
+        "2026-11-11T09:00",
+    );
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+
+    const card = page.getByRole("article");
+    await expect(card.getByText(texts.en.asked, { exact: true })).toBeVisible();
+    await expect(
+        card.getByRole("button", { name: texts.en.still, exact: true }),
+    ).toBeVisible();
+});

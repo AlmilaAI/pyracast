@@ -81,6 +81,11 @@ def question(plant: Morning, clock: str) -> ZeroPriceHours | None:
     return zero_price_hours(row, at(clock))
 
 
+def api_root(plant: Morning) -> str:
+    region = plant.system.region
+    return f"/api/tenants/{region.tenant_id}/regions/{region.pk}/plants/{plant.facts.plant_id}"
+
+
 def viewer(plant: Morning) -> User:
     user, _ = User.objects.get_or_create(username="viewer")
     Membership.objects.get_or_create(
@@ -565,6 +570,33 @@ def test_an_updated_forecast_due_within_a_quarter_of_an_hour_asks_too(
     assert not OutboundMail.objects.exists()
 
 
+def test_yesterdays_stop_and_the_zero_price_are_asked_about_each_with_its_own_link(
+    plant: Morning,
+) -> None:
+    today = at("00:00")
+    plant.outage(today - 12 * HOUR, since=today - 14 * HOUR, until=today)
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    update = plant.update(at("14:03"), "plan")
+    client = Client()
+    client.force_login(plant.system.member)
+
+    listed = client.get(f"{api_root(plant)}/outages/").json()
+    assert [row["open_loss_question"] for row in listed["results"]] == ["ran_over"]
+    assert len(listed["zero_price_hours"]["periods"]) == 2
+
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    regular, updated = (str(message.body) for message in mail.outbox)
+    still_stopped = "Still stopped?"
+    assert still_stopped in regular
+    assert "/outages/" in regular
+    assert "stop-hours" not in regular
+    assert still_stopped not in updated
+    assert f"/outages/#stop-hours-{TOMORROW}" in updated
+
+
 def update_with_the_question_not_sent(
     plant: Morning, monkeypatch: pytest.MonkeyPatch, clock: str
 ) -> NotificationDelivery:
@@ -775,8 +807,7 @@ def test_a_saved_answer_gives_the_announced_total_and_closes_the_question(
     plant.at(at("14:10"))
     client = Client()
     client.force_login(plant.system.member)
-    region = plant.system.region
-    root = f"/api/tenants/{region.tenant_id}/regions/{region.pk}/plants/{plant.facts.plant_id}"
+    root = api_root(plant)
     asked = client.get(f"{root}/outages/").json()["zero_price_hours"]
     first, second = asked["periods"]
     assert (datetime.fromisoformat(first["starts_at"]) - MIDNIGHT) / HOUR == 9

@@ -760,7 +760,7 @@ const outagePage = (outages: Outage[], member: boolean, zeroPrice = false) =>
         ...paged(outages),
         can_propose: member,
         proposal_unavailable_reason: member ? null : "admin_edits_directly",
-        ...(zeroPrice && !outages.length
+        ...(zeroPrice && !outages.some(({ kind }) => kind === "price")
             ? { zero_price_hours: zeroPriceHours }
             : {}),
     });
