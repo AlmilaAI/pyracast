@@ -140,7 +140,17 @@ def test_a_second_company_joins_the_same_page(console: Client) -> None:
     page = text(console.get(url("email_people"), query | {"q": "bozk"}, headers=TURKISH))
     assert "Başka firma ekle" in page
     added = f"?{urlencode(query)}&firm={second.tenant_id}"
-    assert f'href="{added}"' in page
+    # A button of the form, which brings the boxes as they are ticked now.
+    assert f'name="firm" value="{second.tenant_id}">Bozkır Örnek</button>' in page  # noqa: RUF001 -- Turkish copy.
+    unticked = f"?firm={first.tenant_id}&q=bozk&firm={second.tenant_id}&name="
+    pressed = console.get(url("email_people") + unticked)
+    assert [(group.firm, group.selected) for group in pressed.context["groups"]] == [
+        (first, set()),
+        (second, set()),
+    ]
+    assert "No company matches" not in text(pressed)
+    nothing = console.get(url("email_people"), query | {"q": "yok"})
+    assert "No company matches" in text(nothing)
     both = console.get(url("email_people") + added)
     assert [group.firm for group in both.context["groups"]] == [first, second]
     assert f'value="member-{member.pk}" checked' in text(both)

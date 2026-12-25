@@ -364,6 +364,7 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     asked = _asked_firms(request)
     search = request.GET.get("q", "").strip()[:200]
     form = ContactForm(form_data(request), firms=[firm.name for firm in asked])
+    matches = find_firms(search) if search else []
 
     def add() -> HttpResponse:
         if not asked:
@@ -392,11 +393,8 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             "somebody": any(group.team or group.contacts for group in groups),
             "same_people": _same_people(request),
             "search": search,
-            "found": [
-                (found, firm_query(found)) for found in find_firms(search) if found not in asked
-            ]
-            if search
-            else [],
+            "matches": matches,
+            "found": [(found, firm_query(found)) for found in matches if found not in asked],
             "more_firms": len(groups) < MOST_FIRMS,
             "unchecked": [person.contact for person in contacts if _unchecked(person)],
             "form": form,

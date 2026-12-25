@@ -34,12 +34,12 @@
       </fieldset></div>{% endif %}
       {% if not group.team and not group.contacts %}<p class="empty">{% translate "Nobody to write to here yet. Add a person below." %}</p>{% endif %}
     </fieldset>{% endfor %}
-    {% if more_firms %}<details class="disclosure"{% if search %} open{% endif %}><summary>{% translate "Add another company" %}</summary><div class="form">
+    {% if more_firms %}<details class="disclosure"{% if found or search and not matches %} open{% endif %}><summary>{% translate "Add another company" %}</summary><div class="form">
       <div class="field"><label for="email-search">{% translate "Search a company or person" %}</label>
         <input type="search" id="email-search" name="q" value="{{ search }}" maxlength="200" autocomplete="off"></div>
       <div class="form-actions"><button type="submit" class="btn" formaction="{% url 'admin:workspace_email_people' %}">{% translate "Search" %}</button></div>
-      {% if found %}<ul class="rows">{% for company, query in found %}<li class="row"><div class="row-main"><a class="row-title" href="?{{ same_people }}&amp;{{ query }}">{{ company.name }}</a></div></li>{% endfor %}</ul>
-      {% elif search %}<p class="empty">{% translate "No company matches this search." %}</p>{% endif %}
+      {% if found %}<ul class="rows">{% for company, query in found %}<li class="row"><div class="row-main"><button type="submit" class="btn" formaction="{% url 'admin:workspace_email_people' %}" name="{% if company.tenant_id %}firm{% else %}name{% endif %}" value="{% if company.tenant_id %}{{ company.tenant_id|unlocalize }}{% else %}{{ company.name }}{% endif %}">{{ company.name }}</button></div></li>{% endfor %}</ul>
+      {% elif search and not matches %}<p class="empty">{% translate "No company matches this search." %}</p>{% endif %}
       <div class="field"><label for="new-company">{% translate "Company that is not in the list" %}</label>
         <input type="text" id="new-company" name="name" maxlength="120" autocomplete="off"></div>
       <div class="form-actions"><button type="submit" class="btn" formaction="{% url 'admin:workspace_email_people' %}">{% translate "Add the company" %}</button></div>
