@@ -333,7 +333,7 @@ def _report(
             answer = _next_email(row, press.people, now), _recipients(row, members)
             on.setdefault(answer, []).append(name)
         elif row is not None and region_id not in refused:
-            messages.warning(request, f"{name}: {row.summary}")
+            messages.warning(request, f"{name}: {row.summary.removesuffix('.')}.")
         else:
             reason = refused.get(region_id) or _("The plant is in the trash.")
             messages.error(
