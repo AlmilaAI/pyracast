@@ -20,4 +20,5 @@ How screens read and write: `web/src/lib/api`, `web/src/lib/idempotency.ts`, `we
   the server has few threads and the rate limit counts per person. The list's own poll repeats only what failed,
   is being updated or is minutes old (`web/src/lib/api/reads-in-turn.ts`).
 - The file of all plants leaves the sum empty in an hour where one plant has no figure: a sum without it would be
-  filed as the whole.
+  filed as the whole. Its first and last hours follow the rule of the [forecast email](forecast-email.md#contents),
+  over all plants.

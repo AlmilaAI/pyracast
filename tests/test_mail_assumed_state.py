@@ -10,6 +10,7 @@ from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import connection
 
 from pyracast.accounts.authorization import Member
+from pyracast.incidents.capacity_timeline import capacity_timeline
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.open_losses import OpenLossQuestionKind
 from pyracast.incidents.operations import record_open_loss_answer, save_incident
@@ -18,6 +19,7 @@ from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import assumed_state
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant
 from tests.support.forecast_replay import HOUR
 from tests.support.invariants import stored_again
@@ -460,3 +462,209 @@ def test_an_update_carries_the_line(morning: Morning) -> None:
         line = "In service: 26/28 stations, 92.86 MWp (since 8 November)"
         assert line in _bodies(message)[0].splitlines()
         assert _workbook_line(message).endswith(line)
+
+
+UPDATE_THE_END = {
+    "en": "If the outage will last longer, update its end.",
+    "tr": "Kesinti uzayacaksa bitişini güncelleyin.",
+}
+COUNTS_AGAIN = {"en": " again", "tr": " yeniden "}
+
+
+def _said_of_an_end(message: EmailMessage, language: str = "en") -> tuple[list[str], list[str]]:
+    """The lines of the mail and the notes of its workbook on what counts as in service again."""
+    body, html = _bodies(message)
+    asked = UPDATE_THE_END[language]
+    lines = [line for line in body.splitlines() if asked in line]
+    assert html.count(asked) == len(lines)
+    for line in lines:
+        assert line in html.replace("\xa0", " ")
+    assert html.count(OUTAGES_LINK[language]) == body.count(OUTAGES_LINK[language]) <= 1
+    assert OUTAGES_LINK[language] in body or not lines
+    notes = [text for text in _cells(message) if COUNTS_AGAIN[language] in text]
+    return [line.removesuffix(f" {asked}") for line in lines], notes
+
+
+@pytest.mark.parametrize(
+    ("language", "line", "note"),
+    [
+        (
+            "en",
+            "2 inverter stations count as in service again from tomorrow.",
+            "Wed 11 Nov 2026: 2 inverter stations count as in service again.",
+        ),
+        (
+            "tr",
+            "2 inverter istasyonu yar\u0131ndan itibaren yeniden devrede say\u0131l\u0131yor.",
+            "11 Kas\u0131m 2026 Çarşamba: 2 inverter istasyonu yeniden devrede "
+            "say\u0131l\u0131yor.",
+        ),
+    ],
+)
+def test_on_the_last_day_of_a_job_the_mail_says_that_tomorrow_counts_on_its_stations(
+    morning: Morning, language: str, line: str, note: str
+) -> None:
+    morning.configure(SLOT - DAY, language=language)
+    job = _state_loss(morning, TODAY - DAY, stations=(4, 17), at=PUBLISHED - 2 * DAY, until=TODAY)
+    _publish(morning, job)
+
+    morning.sent()
+
+    (message,) = mail.outbox
+    assert _said_of_an_end(message, language) == ([line], [note])
+    assert LABEL[language] not in _bodies(message)[0]
+
+
+def test_a_job_that_goes_on_after_tomorrow_ends_without_a_word(morning: Morning) -> None:
+    last = TODAY + 10 * DAY
+    job = _state_loss(morning, TODAY - DAY, stations=(4, 17), at=PUBLISHED - 2 * DAY, until=last)
+    _publish(morning, job)
+    morning.sent()
+    assert _said_of_an_end(mail.outbox[-1]) == ([], [])
+
+
+def test_a_station_that_another_record_still_holds_does_not_count_as_back(
+    morning: Morning,
+) -> None:
+    job = _state_loss(morning, TODAY - DAY, stations=(4, 17), at=PUBLISHED - 2 * DAY, until=TODAY)
+    held = _state_loss(morning, TODAY - DAY, stations=(17, 20), at=PUBLISHED - 2 * HOUR)
+    _publish(morning, job, held)
+
+    morning.sent()
+
+    (message,) = mail.outbox
+    lines, _ = _said_of_an_end(message)
+    assert lines == ["1 inverter station counts as in service again from tomorrow."]
+    assert "In service: 26/28 stations, 92.86 MWp" in _bodies(message)[0]
+
+
+def test_no_station_is_back_where_a_full_stop_leaves_tomorrow_no_hour(morning: Morning) -> None:
+    job = _state_loss(morning, TODAY - DAY, stations=(4,), at=PUBLISHED - 2 * DAY, until=TODAY)
+    morning.outage(PUBLISHED - 11 * HOUR, since=TOMORROW, until=DAY_AFTER)
+    _publish(morning, job)
+    morning.sent()
+    assert _said_of_an_end(mail.outbox[-1]) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("until", "language", "line", "note"),
+    [
+        pytest.param(
+            MIDNIGHT,
+            "en",
+            "The plant counts as running again from tomorrow.",
+            "Wed 11 Nov 2026: The plant counts as running again from 00:00.",
+            id="tonight",
+        ),
+        pytest.param(
+            MIDNIGHT,
+            "tr",
+            "Santral yar\u0131ndan itibaren yeniden çal\u0131ş\u0131yor say\u0131l\u0131yor.",
+            "11 Kas\u0131m 2026 Çarşamba: Santral 00:00 itibar\u0131yla yeniden "
+            "çal\u0131ş\u0131yor say\u0131l\u0131yor.",
+            id="tonight-tr",
+        ),
+        pytest.param(
+            MIDNIGHT - 7 * HOUR,
+            "en",
+            "The plant counts as running again from 17:00 today.",
+            "Tue 10 Nov 2026: The plant counts as running again from 17:00.",
+            id="this-evening",
+        ),
+        pytest.param(
+            MIDNIGHT + 10 * HOUR,
+            "en",
+            "The plant counts as running again from 10:00 tomorrow.",
+            "Wed 11 Nov 2026: The plant counts as running again from 10:00.",
+            id="tomorrow",
+        ),
+        pytest.param(
+            MIDNIGHT + 10 * HOUR,
+            "tr",
+            "Santral yar\u0131n 10:00 itibar\u0131yla yeniden çal\u0131ş\u0131yor "
+            "say\u0131l\u0131yor.",
+            "11 Kas\u0131m 2026 Çarşamba: Santral 10:00 itibar\u0131yla yeniden "
+            "çal\u0131ş\u0131yor say\u0131l\u0131yor.",
+            id="tomorrow-tr",
+        ),
+    ],
+)
+def test_the_mail_says_from_when_a_stopped_plant_counts_as_running_again(
+    morning: Morning, until: datetime, language: str, line: str, note: str
+) -> None:
+    morning.configure(SLOT - DAY, language=language)
+    morning.outage(PUBLISHED - 11 * HOUR, since=TODAY - DAY, until=until)
+    _publish(morning)
+    morning.sent()
+    assert _said_of_an_end(mail.outbox[-1], language) == ([line], [note])
+
+
+@pytest.mark.parametrize(
+    ("stops", "kind"),
+    [
+        pytest.param([(TODAY, MIDNIGHT + 20 * HOUR)], "grid", id="until-dark"),
+        pytest.param([(TODAY, DAY_AFTER)], "grid", id="through-tomorrow"),
+        pytest.param([(TODAY, MIDNIGHT), (MIDNIGHT, DAY_AFTER)], "grid", id="another-follows"),
+        pytest.param([(TODAY, SLOT - HOUR)], "grid", id="over-before-the-mail"),
+        pytest.param([(SLOT + HOUR, SLOT + 6 * HOUR)], "grid", id="not-begun"),
+        pytest.param([(TODAY, SLOT + 6 * HOUR)], "price", id="for-the-price"),
+    ],
+)
+def test_the_mail_says_nothing_of_an_end_that_leaves_no_doubt_about_tomorrow(
+    morning: Morning, stops: list[tuple[date | datetime, datetime]], kind: str
+) -> None:
+    for since, until in stops:
+        morning.outage(PUBLISHED - 11 * HOUR, since=since, until=until, kind=kind)
+    _publish(morning)
+    morning.sent()
+    assert _said_of_an_end(mail.outbox[-1]) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("repaired_at", "lines"),
+    [
+        (SLOT + 3 * HOUR, ["The plant counts as running again from 15:00 today."]),
+        (SLOT - HOUR, []),
+    ],
+    ids=["fault-goes-on", "fault-is-over"],
+)
+def test_a_stop_for_the_price_hides_no_fault_that_must_end_before_it(
+    morning: Morning, repaired_at: datetime, lines: list[str]
+) -> None:
+    morning.outage(PUBLISHED - 11 * HOUR, since=TODAY, until=repaired_at)
+    morning.outage(PUBLISHED - 11 * HOUR, since=repaired_at, until=SLOT + 6 * HOUR, kind="price")
+    _publish(morning)
+    morning.sent()
+    assert _said_of_an_end(mail.outbox[-1])[0] == lines
+
+
+@pytest.mark.parametrize("longer", [False, True])
+def test_an_end_corrected_a_minute_before_the_mail_is_the_one_it_goes_by(
+    morning: Morning, longer: bool
+) -> None:
+    ends = (MIDNIGHT, DAY_AFTER) if longer else (DAY_AFTER, MIDNIGHT)
+    stop = morning.outage(PUBLISHED - 11 * HOUR, since=TODAY - DAY, until=ends[0])
+    _publish(morning)
+    morning.outage(SLOT - MINUTE, previous=stop, since=TODAY - DAY, until=ends[1])
+    Plant.objects.update(forecast_updates_dirty_since=None)
+
+    morning.sent()
+
+    lines, _ = _said_of_an_end(mail.outbox[-1])
+    assert lines == ([] if longer else ["The plant counts as running again from tomorrow."])
+
+
+def test_an_update_repeats_that_tomorrow_counts_on_an_end(morning: Morning) -> None:
+    job = _state_loss(morning, TODAY - DAY, stations=(4,), at=PUBLISHED - 2 * DAY, until=TODAY)
+    row, at, _ = _due_mail(morning, job, update=True)
+    assert process_notification(row.pk, at)
+    first, update = map(_said_of_an_end, mail.outbox)
+    assert first == update
+    assert first[0] == ["1 inverter station counts as in service again from tomorrow."]
+
+
+def test_a_forecast_of_the_first_day_on_record_counts_no_station_as_back() -> None:
+    zone = "Europe/Istanbul"
+    rows = (Row(1, TOMORROW, 100, 100, 28),)
+    recorded = assumed_state._RecordedCapacity(capacity_timeline(rows, (), zone), TOMORROW, zone)
+    assert recorded.state_on(TOMORROW).stations_back == 0

@@ -347,6 +347,7 @@ class ReminderClaim:
     now: datetime
     addresses: list[str]
     readiness: Readiness
+    outages_read: bool
 
 
 def _only_on_page(delivery: NotificationDelivery, now: datetime) -> bool:
@@ -444,6 +445,11 @@ def _catch_up(delivery: NotificationDelivery, now: datetime) -> None:
 
 
 def _claim(delivery_id: int, clock: Clock, *, outages_read: bool = True) -> ReminderClaim | None:
+    found_unread: list[bool] = []
+
+    def look(delivery: NotificationDelivery) -> None:
+        found_unread.append(_unread_outages.found_by(delivery, clock))
+
     for _ in range(3):
         peek = (
             NotificationDelivery.objects.exclude(gate="")
@@ -457,9 +463,12 @@ def _claim(delivery_id: int, clock: Clock, *, outages_read: bool = True) -> Remi
             return None
         assessment = _assess_update(peek, clock) if peek else None
         try:
-            return _claim_assessed(delivery_id, clock, assessment, outages_read=outages_read)
+            claim = _claim_assessed(
+                delivery_id, clock, assessment, outages_read=outages_read, on_unread=look
+            )
         except FigureChangedError:
             continue
+        return replace(claim, outages_read=False) if claim and any(found_unread) else claim
     return None
 
 
@@ -483,7 +492,12 @@ def _postpone_update(delivery_id: int, clock: Clock) -> None:
 
 
 def _claim_assessed(
-    delivery_id: int, clock: Clock, assessment: Assessment | None, *, outages_read: bool
+    delivery_id: int,
+    clock: Clock,
+    assessment: Assessment | None,
+    *,
+    outages_read: bool,
+    on_unread: Callable[[NotificationDelivery], None],
 ) -> ReminderClaim | None:
     with transaction.atomic():
         _lock_workspace(delivery_id)
@@ -524,9 +538,7 @@ def _claim_assessed(
             delivery,
             now,
             outages_read=outages_read,
-            on_unread=lambda: transaction.on_commit(
-                partial(_unread_outages.found_by, delivery, clock), robust=True
-            ),
+            on_unread=lambda: transaction.on_commit(partial(on_unread, delivery), robust=True),
         )
         if readiness is Readiness.WAIT:
             return None
@@ -543,7 +555,7 @@ def _claim_assessed(
             is_internal=internal,
             now=now,
         )
-        return ReminderClaim(delivery, token, now, resolved.addresses, readiness)
+        return ReminderClaim(delivery, token, now, resolved.addresses, readiness, outages_read)
 
 
 def _read_before_locks(
@@ -593,8 +605,9 @@ def _leaves_as_issued(delivery: NotificationDelivery, now: datetime) -> bool:
 
 
 def _prepare_or_defer(
-    claim: ReminderClaim, clock: Clock, *, outages_read: bool
+    claim: ReminderClaim, clock: Clock
 ) -> tuple[EmailMultiAlternatives, ProductionDays] | None:
+    outages_read = claim.outages_read
     if outages_read:
         try:
             return _prepare(claim, clock)
@@ -658,7 +671,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     )
     if claim is None:
         return False
-    prepared = _prepare_or_defer(claim, clock, outages_read=outages_read)
+    prepared = _prepare_or_defer(claim, clock)
     if prepared is None:
         return False
     message, prepared_production = prepared

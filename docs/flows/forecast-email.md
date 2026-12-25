@@ -43,7 +43,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   are 12:25, 15:25 and 19:55. Each takes one for the weather and one whenever a compared day's outage records
   change. The `10:15 UTC` forecast never counts.
 - An unfinished email is completed under every answer. The evening window is only for all day and
-  for completing emails due from 15:30.
+  completing emails due from 15:30.
 - An open or skipped update holds its window; a failed, cancelled or recipientless one gives way to a newer
   change (`delivery_ends.py`).
 - An update waits 15 minutes after the last change, at most until a minute before its cutoff;
@@ -54,17 +54,19 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 
 ## Contents
 - Use Forecast's figures, names, [display units](plant-details.md#display-units) and rounding in every
-  format. Show tomorrow first, stopped hours as zero, incomplete ones as "—" and a stop not yet begun as
+  format. Show tomorrow first, stopped hours as zero, incomplete ones as "—" and a later stop as
   planned. No list has night hours, or 0 as its first or last forecast; stopped and incomplete hours
   stay. Name unknown effects beside a full stop. Body tables stay hourly.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When production
-  is behind, both emails repeat Forecast's warning; for a plant fed by files only
-  from the age in `src/pyracast/method_forecasts/production_record.py`, with a link, unless a confirmed
+  is behind, both emails repeat Forecast's warning; for a plant fed by files only from the age in
+  `src/pyracast/method_forecasts/production_record.py`, with a link, unless a confirmed
   file is being saved.
 - Outages, open or just ended as stated, prompt a question with an Outages link, without titles, notes or
   station numbers. Updates ask nothing about an ended full stop.
 - One line names what is in service while part of the plant is out and any hour of tomorrow runs; in the
   body, loss questions replace it.
+- Both emails and the file say from when tomorrow counts stations or the whole plant back, unless only
+  the price stops it.
 - Unsent retries keep frozen bytes; prompts answered before sending are dropped. Changed figures or status
   rebuild with the frozen interval and `Message-ID`; an overdue retry, or one past the last update time,
   composes again. Address mismatches stop transmission.

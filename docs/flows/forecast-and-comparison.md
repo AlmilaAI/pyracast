@@ -6,8 +6,8 @@
 - Forecast and saved days give basis and `latest_usable_production_day`; Forecast shows it only past
   `METER_LAG_DAYS + 3` days. From today on, a plant fed by files (`production_by_upload`) sees only
   `old_production_day`.
-- Figures of `open-blend-v5` resting on fewer than 14 counted days of production are marked provisional on every
-  page (`src/pyracast/plants/method_outlook.py`); the file request names the same length.
+- Figures resting on fewer than 14 counted days of production are marked provisional on every page
+  (`src/pyracast/plants/method_outlook.py`); the file request names the same length.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location).
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
