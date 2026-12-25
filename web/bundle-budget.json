@@ -2,7 +2,7 @@
     "tolerancePercent": 3,
     "firstLoad": {
         "/app": 661058,
-        "/app/w/[tenantId]": 688924,
+        "/app/w/[tenantId]": 712119,
         "/app/w/[tenantId]/inbox": 714094,
         "/app/w/[tenantId]/members": 690006,
         "/app/w/[tenantId]/trash": 685179,
@@ -24,6 +24,7 @@
         "RegimeSection": 13211,
         "MarketParticipantSection": 9061,
         "PlantOnboarding": 42998,
+        "tomorrowSheet": 7469,
         "NewWorkspaceDialog": 5233,
         "workbookBlob": 89732,
         "copyState": 7452,

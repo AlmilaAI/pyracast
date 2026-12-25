@@ -33,7 +33,7 @@ export function ExportDownload({
     label,
     pending = false,
 }: {
-    build: () => ExportFile;
+    build: () => ExportFile | Promise<ExportFile>;
     label?: string;
     pending?: boolean;
 }) {
@@ -45,7 +45,7 @@ export function ExportDownload({
     async function download() {
         setState("preparing");
         try {
-            const file = build();
+            const file = await build();
             const sheet = readable(file, texts);
             const { workbookBlob } = await import("@/lib/workbook");
             saveFile(await workbookBlob(sheet), file.filename);
