@@ -80,6 +80,11 @@ class RetrospectiveResult:
     inputs: MethodInput | None
     reason: MethodIssueStatus | RetrospectiveRefusalReason | None
 
+    @property
+    def is_fault(self) -> bool:
+        """Of the calculation, which may pass. Inputs that cannot be read leave no row."""
+        return bool(self.rows) and self.reason == MethodIssueStatus.METHOD_ERROR
+
 
 @dataclass(frozen=True)
 class PastConfiguration:
@@ -443,13 +448,14 @@ def _finish(
         if unit is None or not owns(unit, lease.token, UnitStatus.RUNNING, now):
             return
         creating = unit.replaces_issue_id is None
+        exhausted = RETROSPECTIVE_UNIT.exhausted(unit.attempts)
         if creating and _key_held(unit):
             _done(unit, now, UnitOutcome.ALREADY_THERE)
         elif creating and unit.request.plant.region.revision != lease.region_revision:
             # A location change voids the result without spending the attempt.
             unit.attempts -= 1
             _retry(unit, now)
-        elif isinstance(result, RetrospectiveResult):
+        elif isinstance(result, RetrospectiveResult) and (exhausted or not result.is_fault):
             if (
                 result.reason is None
                 and result.rows
@@ -468,7 +474,7 @@ def _finish(
                 _done(unit, now, UnitOutcome.COMPUTED)
             else:
                 _done(unit, now, UnitOutcome.NOT_COMPUTED, result.reason)
-        elif RETROSPECTIVE_UNIT.exhausted(unit.attempts):
+        elif exhausted:
             _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
         else:
             retry_after = result.retry_after_seconds if isinstance(result, OpenMeteoError) else None
