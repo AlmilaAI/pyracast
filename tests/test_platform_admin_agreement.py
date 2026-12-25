@@ -9,6 +9,7 @@ from django.test import Client, RequestFactory
 
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.regions.models import Region
+from tests.support.step_up import stamped
 
 pytestmark = pytest.mark.django_db
 
@@ -24,6 +25,7 @@ def _signed_in(user: User, *, mfa: bool) -> Client:
         request.user = user
         request.session = client.session
         record_authentication(request, user, method="mfa", type="totp", id=authenticator.pk)
+        stamped(request, user)
         request.session.save()
     return client
 

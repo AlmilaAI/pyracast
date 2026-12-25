@@ -4,6 +4,7 @@ every shown amount and date from here."""
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from urllib.parse import quote, urlencode
 
 from django.utils import translation
 from django.utils.formats import date_format
@@ -12,6 +13,16 @@ from django.utils.formats import date_format
 VAT_RATE = Decimal(20)
 CENT = Decimal("0.01")
 _SUBJECT_NAME = 70
+# Name and role stay empty: whoever is not authorised should stop there.
+_READY_EMAIL = """\
+{acceptance}. Şirketi temsile yetkiliyim.
+Ad soyad:
+Görev:
+Fatura unvanı ve adresi:
+Vergi dairesi ve numarası:
+Faturada yazacak sipariş numarası (varsa):
+Ödeme gününüz (belliyse):
+"""  # noqa: RUF001 -- Turkish copy.
 
 
 def total_with_vat(net: Decimal, rate: Decimal) -> Decimal:
@@ -24,9 +35,10 @@ def lira(amount: Decimal) -> str:
     return f"{whole.replace(',', '.')}{f',{cents}' if cents != '00' else ''} TL"
 
 
-def day(value: date, *, year: bool = True) -> str:
+def day(value: date, *, year: bool = True, weekday: bool = False) -> str:
+    form = f"j F{' Y' if year else ''}{' l' if weekday else ''}"
     with translation.override("tr"):
-        return date_format(value, "j F Y" if year else "j F")
+        return date_format(value, form)
 
 
 @dataclass(frozen=True)
@@ -35,6 +47,8 @@ class Seller:
     phone: str
     mailbox: str
     registration: str = ""
+    # Only a draft is drawn, so a sent offer keeps it in its PDF alone.
+    address: str = ""
 
 
 @dataclass(frozen=True)
@@ -53,6 +67,8 @@ class OfferDocument:
     terms_version: str
     # Only then do the mail and the PDF speak of the plant's KGÜP.
     reads_plan: bool
+    # Only then does silence end an email that the firm receives.
+    mails_the_firm: bool
 
     @property
     def calendar_year(self) -> bool:
@@ -111,3 +127,18 @@ class OfferDocument:
     @property
     def valid(self) -> str:
         return day(self.valid_until)
+
+    @property
+    def last_day(self) -> str:
+        return day(self.valid_until, weekday=True)
+
+    @property
+    def acceptance(self) -> str:
+        return f"{self.number} sayılı teklifi ve hizmet koşullarını kabul ediyoruz"  # noqa: RUF001 -- Turkish copy.
+
+    @property
+    def ready_email(self) -> str:
+        """The link that opens the acceptance, written but for its empty fields."""
+        body = _READY_EMAIL.format(acceptance=self.acceptance).replace("\n", "\r\n")
+        fields = {"subject": f"{self.number} sayılı teklifin kabulü", "body": body}  # noqa: RUF001 -- Turkish copy.
+        return f"mailto:{quote(self.seller.mailbox, safe='@')}?{urlencode(fields, quote_via=quote)}"

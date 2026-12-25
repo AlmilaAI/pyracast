@@ -86,9 +86,6 @@
       </header>
       <div class="notices" data-console-notices>
         {% include "admin/workspace/notices.html" with notices=messages excluded=weather_history_notices only %}
-        {% if confirmation_needed and workspace_section != "confirm" %}
-          <p class="notice notice--warning" role="status">{% if passkey %}{% translate "Changes need a recent confirmation with your passkey." %}{% else %}{% translate "Changes need a recent confirmation with your authenticator." %}{% endif %} <a href="{% url 'admin:workspace_confirm' %}?next={{ confirmation_next|default:request.get_full_path|urlencode:'' }}" data-console-confirm>{% if passkey %}{% translate "Confirm with your passkey" %}{% else %}{% translate "Confirm with your authenticator" %}{% endif %}</a></p>
-        {% endif %}
         {% include "admin/workspace/passkey_bridge.html" %}
       </div>
       {% if has_permission and passkey and workspace_section != "confirm" and workspace_section != "passkeys" %}

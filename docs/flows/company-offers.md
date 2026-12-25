@@ -6,8 +6,13 @@ A platform administrator sends one person a numbered offer for one plant from Em
 - **One source.** Mail, PDF and record take every value from one `OfferDocument`. The liability cap is the price. After
   the press only the state, the acceptance and the note change; the PDF is stored as it left. They speak of the
   plant's KGÜP only where `is_plan_day` holds on the first day of service (`outreach/plans.py`), never for a typed plant.
-- **Terms.** Each version is a file of its own in `src/pyracast/outreach/templates/offer`. Changed terms are a new file
-  and a new `TERMS_VERSION`; a sent version is never edited.
+- **Terms.** Terms and the acceptance box of page 1 have files of their own for each version in
+  `src/pyracast/outreach/templates/offer`. Changed words are new files and a new `TERMS_VERSION`; a sent version is
+  never edited. A draft leaves with the version of the day it is sent.
+- **Acceptance.** Page 1 is enough for a signatory who was only forwarded the PDF: mailbox, exact sentence, last day
+  and a link that opens the acceptance ready to send. The sentence is printed because some readers open no such link.
+  Mail and page say that silence ends the forecast emails only where `regions_mailing_their_firm` (`outreach/people.py`)
+  finds a recipient who is not one of us.
 - **Number.** Year and counter, taken with the draft and never used twice. An offer whose mail did not leave is a draft
   again under a new number.
 - **Binding.** An offer binds from the press to the end of its last day in Istanbul. The database refuses a second

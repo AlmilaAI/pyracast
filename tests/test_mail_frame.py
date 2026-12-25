@@ -406,7 +406,10 @@ def test_no_mail_carries_hidden_text_or_invisible_filler(template: str) -> None:
 @pytest.mark.parametrize("template", list(MAILS))
 def test_every_mail_links_at_most_twice_and_only_into_the_application(template: str) -> None:
     nodes = Tree(render_to_string(template, MAILS[template])).nodes
-    hrefs = [node.attributes["href"] for node in nodes if node.tag == "a"]
+    links = [node.attributes["href"] for node in nodes if node.tag == "a"]
+    hrefs = [link for link in links if not link.startswith("mailto:")]
+    letters = [link for link in links if link.startswith("mailto:")]
+    assert letters == ([OFFER.ready_email] if template == "mail/offer.html" else [])
     assert len(hrefs) <= 2
     assert all(href.startswith("https://testserver/app/") for href in hrefs), hrefs
 
