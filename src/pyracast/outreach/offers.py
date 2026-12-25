@@ -8,6 +8,7 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
+from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
@@ -107,14 +108,20 @@ def concern_one_plant(one: Offer, other: Offer) -> bool:
     )
 
 
+def names_the_firm(offer: Offer, tenant: Tenant) -> bool:
+    """An offer to a workspace whose plant was removed concerns no other workspace of that name."""
+    if offer.mail.of_workspace:
+        return offer.mail.tenant_id == tenant.pk
+    return name_key(tenant.name) in (name_key(offer.legal_name), name_key(offer.mail.firm_name))
+
+
 def _concerns_registered(offer: Offer, plant: Plant) -> bool:
-    """`concern_one_plant` for an offer whose plant was typed and a plant that has its name."""
-    tenant = plant.region.tenant
+    """`concern_one_plant` for an offer without a registered plant and a plant that has its name."""
+    if names_the_firm(offer, plant.region.tenant):
+        return True
     of_the_plant = Offer.objects.filter(plant=plant).select_related("mail")
-    return (
-        offer.mail.tenant_id == tenant.pk
-        or name_key(tenant.name) in (name_key(offer.legal_name), name_key(offer.mail.firm_name))
-        or any(concern_one_plant(offer, other) for other in of_the_plant)
+    return not offer.mail.of_workspace and any(
+        concern_one_plant(offer, other) for other in of_the_plant
     )
 
 

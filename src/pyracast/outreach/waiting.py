@@ -30,7 +30,13 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import REMIND_AFTER, reminder_due
-from pyracast.outreach.offers import MAIL_BODY, concern_one_plant, istanbul_day, open_offers
+from pyracast.outreach.offers import (
+    MAIL_BODY,
+    concern_one_plant,
+    istanbul_day,
+    names_the_firm,
+    open_offers,
+)
 from pyracast.outreach.people import regions_mailing_their_firm
 from pyracast.outreach.refusals import refused_among
 from pyracast.outreach.wording import name_key
@@ -368,15 +374,12 @@ def waiting_lines(now: datetime) -> list[WaitingLine]:
 
 def _signed(plant: Plant) -> Callable[[Offer], bool]:
     """A plant that was offered by its typed name counts by its own and its firm's name."""
-    name, firm = name_key(plant.name), name_key(plant.region.tenant.name)
+    name = name_key(plant.name)
 
     def signed(offer: Offer) -> bool:
         if offer.plant_id is not None:
             return offer.plant_id == plant.pk
-        return offer.plant_key == name and firm in (
-            name_key(offer.mail.firm_name),
-            name_key(offer.legal_name),
-        )
+        return offer.plant_key == name and names_the_firm(offer, plant.region.tenant)
 
     return signed
 

@@ -31,7 +31,7 @@ from pyracast.outreach import forecast_delivery
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
 from pyracast.outreach.models import Offer, OfferState, OutreachMail
 from pyracast.outreach.offer_operations import OfferAnswer
-from pyracast.outreach.waiting import waiting_lines
+from pyracast.outreach.waiting import waiting, waiting_lines
 from pyracast.outreach.waiting_mail import tell_what_waits
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.urls import urlpatterns as plant_routes
@@ -348,6 +348,33 @@ def test_a_yes_under_the_legal_name_of_an_earlier_offer_brings_the_forecasts_bac
     answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
 
     assert region_of(plant).delivery_ends_at is None
+
+
+@pytest.mark.parametrize(
+    ("workspace", "concerned"),
+    [
+        pytest.param("own", True, id="registered-again"),
+        pytest.param("namesake", False, id="another-workspace-of-that-name"),
+        pytest.param(None, False, id="deleted-workspace"),
+    ],
+)
+def test_the_offer_of_a_removed_plant_concerns_only_its_own_workspace(
+    plant: Morning, workspace: str | None, concerned: bool
+) -> None:
+    tenant = plant.system.tenant
+    tenants = {"own": tenant, "namesake": Tenant.objects.create(name=tenant.name), None: None}
+    offer = offer_of(plant)
+    Offer.objects.update(plant=None)
+    OutreachMail.objects.update(tenant=tenants[workspace])
+    stop(plant)
+    plant.at(at("11:00", TOMORROW))
+
+    answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
+
+    assert (region_of(plant).delivery_ends_at is None) == concerned
+    Region.objects.update(delivery_ends_at=None)
+    listed = waiting(at("11:00", TOMORROW)).without_an_offer
+    assert listed == ([] if concerned else [plant.facts.plant])
 
 
 def test_a_yes_that_fits_two_plants_turns_none_on_and_asks_which(plant: Morning) -> None:
