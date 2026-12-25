@@ -169,6 +169,7 @@ def test_ci_runs_the_boot_script_twice_and_more_on_a_stubbed_host() -> None:
 
     assert boot["run"] == (
         "image=$(python3 deploy/pinned_image.py Dockerfile python --stage base)\n"
+        'bash deploy/pull_image.sh "$image"\n'
         "docker run --rm --network none --entrypoint bash "
         '-v "$PWD/deploy:/source:ro" -v "$PWD/infra/terraform/templates:/templates:ro" '
         '"$image" /source/test-boot.sh\n'
