@@ -497,7 +497,7 @@ def kind_choices(
     if any(comparable_plants(firm).exists() for firm in _firms_of(people)):
         explanation = _("The KGÜP beside our forecast, hour by hour")
         kinds.insert(0, (OutreachKind.COMPARISON, _("Comparison"), explanation, "email_comparison"))
-    query = _same_people(request)
+    query = _same_choice(request)
     return [
         KindChoice(
             label,

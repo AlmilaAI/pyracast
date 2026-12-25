@@ -39,6 +39,12 @@ if TYPE_CHECKING:
 class LeadRow(PeriodRow):
     """The period that speaks for us, or the last month with the reason why none does."""
 
+    restriction: str
+
+    @property
+    def reason(self) -> str:
+        return super().reason or self.restriction
+
     @property
     def lead(self) -> Decimal:
         """In MWh for each hour, of the two errors as they are shown."""
@@ -61,9 +67,14 @@ def _firm(plant: Plant) -> Firm:
 
 
 def _lead_row(plant: Plant, now: datetime) -> LeadRow:
-    figures = compare_plant(plant, now).figures
-    period = leading_period(figures)
-    return LeadRow("", period or figures.month, sendable=period is not None)
+    compared = compare_plant(plant, now)
+    period = leading_period(compared.figures)
+    return LeadRow(
+        "",
+        period or compared.figures.month,
+        sendable=period is not None and compared.public,
+        restriction=compared.restriction,
+    )
 
 
 @require_GET
@@ -102,11 +113,12 @@ def plant_figures(request: HttpRequest, plant_id: int) -> HttpResponse:
 @require_GET
 def plant_page(request: HttpRequest, plant_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     plant = get_object_or_404(plants_of_companies(), pk=plant_id)
-    firm, compared, refusal = _firm(plant), None, ""
+    firm, compared = _firm(plant), None
     try:
         compared = compare_plant(plant, timezone.now())
-    except DomainError as error:
-        refusal = " ".join(error.messages)
+        notice = compared.restriction
+    except DomainError as refusal:
+        notice = " ".join(refusal.messages)
     rows = period_rows(compared, to_a_user=uses_us(firm))
     return firm_response(
         request,
@@ -115,7 +127,7 @@ def plant_page(request: HttpRequest, plant_id: int, *, site: PlatformAdminSite) 
         plant=plant,
         plant_field=plant_field(firm),
         rows=rows,
-        refusal=refusal,
+        notice=notice,
     )
 
 

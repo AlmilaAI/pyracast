@@ -12,13 +12,21 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach import evidence, leads
 from pyracast.outreach.comparisons import Compared
 from pyracast.outreach.figures import Figures, Hour, LeftOut, Origin, compare
-from pyracast.outreach.models import Contact, ContactReason, OutreachMail, RefusalSource
+from pyracast.outreach.models import (
+    Contact,
+    ContactReason,
+    OutreachMail,
+    OutreachOutcome,
+    RefusalSource,
+)
 from pyracast.outreach.offer_operations import OfferAnswer
+from pyracast.outreach.operations import record_outcome
 from pyracast.outreach.people import Firm
 from pyracast.outreach.refusals import record_mail_refusal
 from pyracast.plants.models import Plant
@@ -27,8 +35,8 @@ from tests.support.api import verified_admin
 from tests.support.compared_month import OCTOBER, recalculated_plant, team_member
 from tests.support.domain import NOW
 from tests.support.figures import as_it_is, month
-from tests.support.offers import answer, planned_offer, plant_of
-from tests.support.outreach import CONNECTED, NOON, add_contact, draft, sender
+from tests.support.offers import answer, planned_offer, plant_of, typed_firm
+from tests.support.outreach import CONNECTED, NOON, add_contact, draft, plan, sender
 from tests.support.passkeys import PasskeyDevice
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -64,6 +72,7 @@ class Judged:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.by_plant: dict[int, Figures | Exception] = {}
+        self.private: set[int] = set()
         self.read: list[int] = []
         monkeypatch.setattr(
             leads, "every_comparable_plant", lambda: Plant.objects.select_related("region__tenant")
@@ -91,7 +100,7 @@ class Judged:
         result = self.by_plant[plant.pk]
         if isinstance(result, Exception):
             raise result
-        return Compared(plant, now, result, public=True)
+        return Compared(plant, now, result, public=plant.pk not in self.private)
 
 
 @pytest.fixture
@@ -140,7 +149,10 @@ def test_every_one_of_51_plants_says_what_its_comparison_says(
         ("Issued", every_month(origin=Origin.ISSUED), "Forecasts issued in advance"),
     ]
     said = {judged.add(name, result).pk: words for name, result, words in special}
-    for index in range(PLANTS - len(special)):
+    private = judged.add("Private", figures())
+    judged.private.add(private.pk)
+    said[private.pk] = "This plant's production is not public."
+    for index in range(PLANTS - len(said)):
         ours = f"{1 + index % 5}"
         judged.add(f"Company {index}", figures(ours))
 
@@ -182,8 +194,12 @@ def test_every_one_of_51_plants_says_what_its_comparison_says(
         )
         proposed = comparison.context["form"].initial["period"]
         assert ("data-lead" in row) is (proposed is not None)
+        if plant == private:
+            assert proposed is None
+            assert said[plant.pk] in text(comparison)
+            continue
         same = comparison.context["rows"][proposed or 0]
-        for words in (same.span, same.errors, same.reason):
+        for words in (same.span, same.mean_errors, same.reason):
             assert words in row
             assert words in text(comparison)
     assert readable == PLANTS - 2
@@ -214,8 +230,13 @@ def test_who_said_no_is_named_below_the_list(console: Client, judged: Judged) ->
     judged.add("Ours", figures(), internal=True)
     for plant in (refused, declined, returned):
         add_contact(operator(), firm_of(plant), f"ali@firma{plant.pk}.example")
+    sister = judged.add("Sister", figures())
+    add_contact(operator(), firm_of(sister), f"ali@firma{refused.pk}.example")
+    (to_the_sister,) = plan(operator(), draft(operator(), firm_of(sister)), NOON)
+    leave(to_the_sister)
     mail = OutreachMail.objects.get(submission=draft(operator(), firm_of(refused)))
     record_mail_refusal(mail, RefusalSource.TOLD, NOON)
+    record_outcome(Platform(operator()), to_the_sister.pk, OutreachOutcome.NO_MORE_MAIL, "")
     for plant in (declined, returned):
         offer = planned_offer(operator(), firm_of(plant), NOON)
         leave(offer.mail)
@@ -225,7 +246,7 @@ def test_who_said_no_is_named_below_the_list(console: Client, judged: Judged) ->
     )
     listed = console.get(url("email_plants"))
     assert list(listed.context["plants"]) == [kept, returned]
-    assert "Left out because they said no: Declined, Refused" in text(listed)
+    assert "Left out because they said no: Declined, Refused, Sister" in text(listed)
 
 
 def leave(mail: OutreachMail) -> None:
@@ -267,10 +288,28 @@ def test_the_plant_of_a_lead_stays_chosen_until_its_comparison(
     comparison = console.get(url("email_comparison") + chosen)
     assert comparison.context["plant"] == second
     assert comparison.context["back"] == url("email_people") + chosen
+    assert all(kind.address.endswith(kept) for kind in comparison.context["kinds"])
     other = judged.add("Tepe", figures())
     add_contact(operator(), firm_of(other), "ece@tepe.example")
     alone = f"?firm={other.region.tenant_id}&to=contact-{Contact.objects.latest('pk').pk}{kept}"
     assert console.get(url("email_comparison") + alone).context["plant"] == other
+
+
+def test_a_chosen_plant_that_is_gone_or_of_another_company_stops_nobody(
+    console: Client, judged: Judged
+) -> None:
+    firm = firm_of(judged.add("Bozkir", figures()))
+    judged.join(firm, "Yayla GES", figures())
+    add_contact(operator(), firm, "ali@bozkir.example")
+    gone = f"&plant-{firm.tenant_id}=987654"
+    whom = f"?firm={firm.tenant_id}&to=contact-{Contact.objects.get().pk}{gone}"
+    comparison = console.get(url("email_comparison") + whom)
+    assert len(comparison.context["plants"]) == 2
+    assert comparison.context["plant"] is None
+
+    typed_firm(operator(), "Tepe")
+    typed = f"?name=Tepe&to=contact-{Contact.objects.latest('pk').pk}{gone}"
+    assert console.get(url("email_comparison") + typed)["Location"] == url("email_text") + typed
 
 
 def test_a_plant_that_cannot_be_read_still_opens_its_company(
@@ -281,3 +320,11 @@ def test_a_plant_that_cannot_be_read_still_opens_its_company(
     page = text(console.get(url("email_plant", plant.pk)))
     assert "Reading this plant took too long." in page
     assert "Nobody here yet." in page
+
+
+def test_a_plant_whose_production_is_not_public_says_so_on_its_company(
+    console: Client, judged: Judged
+) -> None:
+    plant = judged.add("Private", figures())
+    judged.private.add(plant.pk)
+    assert "Only people of the team may get it." in text(console.get(url("email_plant", plant.pk)))

@@ -5,7 +5,13 @@ from django.db.models import OuterRef, Q, QuerySet, Subquery
 from pyracast.accounts.models import Tenant
 from pyracast.outreach.comparisons import every_comparable_plant
 from pyracast.outreach.figures import Figures, Period
-from pyracast.outreach.models import MailRefusal, Offer, OfferState
+from pyracast.outreach.models import (
+    MailRefusal,
+    Offer,
+    OfferState,
+    OutreachMail,
+    OutreachOutcome,
+)
 from pyracast.plants.models import Plant
 
 
@@ -23,10 +29,14 @@ def companies_that_said_no() -> QuerySet[Tenant]:
     answered = Offer.objects.filter(mail__tenant=OuterRef("pk")).exclude(
         state__in=(OfferState.DRAFT, OfferState.UNDELIVERED)
     )
-    refusals = MailRefusal.objects.filter(mail__tenant__isnull=False)
+    # An address refuses once; at a second company only the mail's outcome tells of it.
+    refusals = MailRefusal.objects.filter(mail__tenant__isnull=False).values("mail__tenant")
+    refusing = OutreachMail.objects.filter(
+        tenant__isnull=False, outcome=OutreachOutcome.NO_MORE_MAIL
+    ).values("tenant")
     return Tenant.objects.alias(
         last_offer=Subquery(answered.order_by("-issued_on", "-pk").values("state")[:1])
-    ).filter(Q(pk__in=refusals.values("mail__tenant")) | Q(last_offer=OfferState.DECLINED))
+    ).filter(Q(pk__in=refusals) | Q(pk__in=refusing) | Q(last_offer=OfferState.DECLINED))
 
 
 def plants_to_call_about() -> QuerySet[Plant]:

@@ -24,7 +24,7 @@ review plants and workspaces, change settings and read records.
 ## Records and pages
 - Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (forecast
   issues show metadata and weather runs, never forecast or meter values); accounts, addresses, second
-  factors, sessions and the rows of the former weather provider stay excluded.
+  factors, sessions and the former weather provider's rows stay excluded.
 - Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
 - Times are Türkiye time; the weather grid, weather runs and weather account stay in labelled UTC.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from
@@ -34,8 +34,8 @@ review plants and workspaces, change settings and read records.
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their own plant's comparison, sent only after each was opened,
   or one text that names no customer. Whoever is left out is named with the reason.
-- "Which company first?" lists the plants whose comparison may go to a stranger, largest lead in MWh first, and
-  the others with the reason. The page reads one plant a request; nothing is stored.
+- "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first, then the
+  others with the reason. The page reads one plant a request.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
@@ -44,7 +44,7 @@ review plants and workspaces, change settings and read records.
   disposition, actor and time are permanent. Support visits block that operator's sessions from reading or
   writing these pages.
 - Run `pyracast inspect_weather_grid_changes --json` for read-only transition inspection. Date
-  filters apply to the later UTC initialisation.
+  filters apply to the later UTC initialisation. Late inserts may change the neighbours.
 
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal

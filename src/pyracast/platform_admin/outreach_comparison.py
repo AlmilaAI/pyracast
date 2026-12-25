@@ -37,7 +37,7 @@ from pyracast.platform_admin.outreach import (
     _first_step,
     _picked_people,
     _platform,
-    _same_people,
+    _same_choice,
     _written_to,
     kind_choices,
     leave_out,
@@ -74,7 +74,7 @@ class PeriodRow:
         return "" if self.sendable else _("Not suitable")
 
     @property
-    def errors(self) -> str:
+    def mean_errors(self) -> str:
         if not self.sendable:
             return ""
         plan, ours = map(number_format, shown_errors(self.period))
@@ -106,10 +106,14 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
         return redirect(_first_step(request))
     firm = everyone[0].firm
     plants = list(comparable_plants(firm))
-    asked = request.GET.get("plant") or request.GET.get(plant_field(firm), "")
-    plant = next((plant for plant in plants if str(plant.pk) == asked), None)
-    if not plants or (asked and plant is None):
+    asked = request.GET.get("plant", "")
+    wanted = asked or request.GET.get(plant_field(firm), "")
+    plant = next((plant for plant in plants if str(plant.pk) == wanted), None)
+    if asked and plant is None:
         raise Http404
+    text_page = f"{reverse('admin:workspace_email_text')}?{_same_choice(request)}"
+    if not plants:
+        return redirect(text_page)
     if len(plants) == 1:
         plant = plants[0]
     now, to_a_user, compared = timezone.now(), uses_us(firm), None
@@ -164,7 +168,6 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
     if response := submitted(request, form, write):
         return response
     next_month, closes_on = next_to_close(departure.local(now).date())
-    text_page = f"{reverse('admin:workspace_email_text')}?{_same_people(request)}"
     return site.workspace_response(
         request,
         SECTION,
