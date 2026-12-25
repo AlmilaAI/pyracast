@@ -284,7 +284,7 @@ def _write_summary(
         label_cell = sheet.cell(row_index, 1, label)
         label_cell.font = _LABEL_FONT
         label_cell.alignment = _WRAP
-        height = 18 * (1 + len(label) // 36)
+        height = 18 * (1 + len(label) // 40)
         if isinstance(value, str):
             sheet.merge_cells(
                 start_row=row_index,
