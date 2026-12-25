@@ -825,6 +825,7 @@ def overview_context() -> dict[str, Any]:
     return {
         "waiting": [WaitingRow(line) for line in waits.lines],
         "without_an_offer": waits.without_an_offer,
+        "stopped_plants": waits.stopped,
         "internal_counts": totals,
         "internal_totals": [
             (label, totals[key])

@@ -40,6 +40,7 @@ from pyracast.notifications.regular_plan import next_slot
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.failures import RETRY_MESSAGES, reading_after_a_save
+from pyracast.platform_admin.last_mail_day import trial_form
 from pyracast.regions.customer_order import mailed_regions
 from pyracast.regions.models import (
     AuditAction,
@@ -421,6 +422,7 @@ def forecast_emails(
             "plants": [(row, row.shown_at in ticked, _recipients(row, members)) for row in rows],
             "people": [(person, person.address in chosen) for person in people],
             "member_set": member_set,
+            "trial_day": trial_form(timezone.localdate())["day"],
             "mailed_today": today,
             "mailed_with_proposed": with_proposed,
             "errors": errors,
