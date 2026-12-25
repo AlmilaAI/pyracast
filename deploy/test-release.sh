@@ -17,6 +17,10 @@ mapfile -t required < <(grep -o '[$][{][A-Z_]*:[?]' /source/compose.yaml | sed '
 printf 'name: fixture\n' >/fixture/deploy/compose.yaml
 printf '# requires %s\n' "${required[@]}" >>/fixture/deploy/compose.yaml
 touch /fixture/deploy/bootstrap_database.py
+cp /source/chronos_weights.py /fixture/deploy/
+weights=$(printf weights | sha256sum | cut -d' ' -f1)
+printf 'PYRACAST_CHRONOS_WEIGHTS: /models/%s.st\n' "$weights" >>/fixture/deploy/compose.yaml
+mkdir /var/lib/pyracast/models
 # The host's recovery runs the release's runtime secrets helper with its own interpreter.
 printf 'import os\nimport sys\nos.execvp("python3", ["python3", *sys.argv])\n' \
   >/fixture/deploy/runtime_secrets.py
@@ -699,6 +703,12 @@ PY
     export RELEASE_AUTOMATIC=1
   fi
   mkdir /units
+  # The right weights are there, except in mode success, which cannot fetch them without a network.
+  if [[ $MODE == success ]]; then
+    rm -f "/var/lib/pyracast/models/$weights.st"
+  else
+    printf weights >"/var/lib/pyracast/models/$weights.st"
+  fi
   # deploy/reset_database.py leaves its session identity in the marker and the site stopped.
   if [[ $MODE == maintenance-* ]]; then printf 'reset-session\n' >/var/lib/pyracast/release-blocked; fi
   if [[ $MODE == maintenance-replaced || $MODE == maintenance-prepared ]]; then
@@ -808,6 +818,14 @@ PY
   else
     result=$?
   fi
+  case "$MODE" in
+    success)
+      grep -q "^The Chronos weights $weights could not be fetched: " /result
+      grep -q '^WARNING: this release has no Chronos weights;' /result
+      [[ -z $(ls -A /var/lib/pyracast/models) ]]
+      ;;
+    redeploy | light) grep -Fxq "The Chronos weights $weights are there." /result ;;
+  esac
   case "$MODE" in
     interrupted-restore)
       for automatic in '' 1; do

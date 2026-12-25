@@ -28,6 +28,8 @@ x-process: &process
     PGHOST: postgres
     PGPORT: "5432"
     PGDATABASE: pyracast
+    # deploy/chronos_weights.py fetches the file of this name, its SHA-256, at each release that lacks it.
+    PYRACAST_CHRONOS_WEIGHTS: /models/9376d70663d2976ff0d0f400cecc2b9e36a17713faad53164af8cd5df9113c8a.st
     # PID 1 (docker-init) holds the container stream; `exec` commands log there too.
     PYRACAST_SECURITY_LOG_PATH: /proc/1/fd/1
   networks: [application]
@@ -173,6 +175,7 @@ services:
   worker:
     <<: *process
     command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, epias, method, outages, outreach]
+    volumes: &model-weights ["${DATA_ROOT:-/var/lib/pyracast}/models:/models:ro"]
     stop_grace_period: 660s
     mem_limit: 768m
     cpus: 1.0
@@ -192,6 +195,7 @@ services:
   background:
     <<: *process
     command: [pyracast, worker, --threads, "6", --liveness-dir, /tmp/worker-liveness, --queues, retrospective]
+    volumes: *model-weights
     stop_grace_period: 660s
     mem_limit: 1024m
     cpus: 1.0

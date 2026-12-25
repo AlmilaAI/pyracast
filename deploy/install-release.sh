@@ -219,6 +219,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A forecast can do without this file, so its absence does not stop a release.
+python3 "$bundle/deploy/chronos_weights.py" "$bundle/deploy/compose.yaml" \
+  || echo 'WARNING: this release has no Chronos weights; see the line above. The next one, or this one run again, fetches them.' >&2
+
 already_live="Release $revision with these images is already live; its units, service and readiness are checked."
 if [[ $previous == "$release" ]]; then
   if (( blocked_before == 0 )); then

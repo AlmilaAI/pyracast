@@ -11,6 +11,7 @@ Each part of the stack that a person pins, where the pin lives, and the outside 
 | Gateway | Traefik 3, built with Go 1.27 | `deploy/gateway/go.mod`; `deploy/gateway/Dockerfile` |
 | Infrastructure | Terraform 1.17.2 | `infra/terraform/versions.tf`, `.github/workflows/ci.yml` |
 | Docker on the VM | Engine and Compose | `infra/terraform/templates/startup.sh.tftpl` |
+| Forecast model weights | Chronos-3 small, 8 bits | the file name in `deploy/compose.yaml` |
 | Image scanner | Trivy 0.76.2 | `deploy/scan-images.sh` |
 
 ## Moving a pin
@@ -47,6 +48,18 @@ Each part of the stack that a person pins, where the pin lives, and the outside 
 - The default-user environment variables create the user only on the first boot of a blank node; changing
   them later leaves the credentials on an existing data volume as they were.
   [RabbitMQ](https://www.rabbitmq.com/docs/access-control)
+
+## Model weights
+
+- The weights are an asset of the repository's GitHub release `chronos-3-small`, named by their SHA-256, with
+  the Apache-2.0 licence beside them. A release fetches them once to the data disk
+  (`deploy/chronos_weights.py`); without them it warns and goes on, and running it again fetches them.
+- To replace them, upload the new file under its own SHA-256, then change the name in `deploy/compose.yaml`.
+  The earlier file stays for the earlier release; delete it by hand.
+- `src/pyracast/chronos/network.py` follows one version of the authors' code: a model of another build needs
+  new reference answers (`tests/support/chronos_reference.py`).
+- `pyracast time_chronos` tells the seconds and memory of an answer on invented numbers. Run it inside the
+  running `worker` container, never while the morning forecasts are made; an `api` one-off has no weights.
 
 ## Web, files and infrastructure
 
