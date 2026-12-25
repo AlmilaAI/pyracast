@@ -249,6 +249,19 @@ def test_the_email_starts_with_the_first_settled_forecast(
     assert len(mail.outbox) == 1
 
 
+def test_the_first_email_waits_for_a_settled_forecast_that_it_may_carry(morning: Morning) -> None:
+    row = morning.regular()
+    assert not process_notification(row.pk, SLOT)
+
+    _later_round(morning, CHANGE)
+    morning.at(CHANGE)
+    enqueue_due(CHANGE)
+
+    row.refresh_from_db()
+    assert (row.status, row.last_error) == ("skipped", "provisional_forecast")
+    assert mail.outbox == []
+
+
 @pytest.mark.parametrize("quarters", [False, True])
 def test_the_first_email_leaves_out_a_provisional_today(morning: Morning, quarters: bool) -> None:
     today = issue(morning.facts, TODAY, SLOT - 24 * HOUR, 40)

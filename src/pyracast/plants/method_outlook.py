@@ -132,8 +132,13 @@ def provisional_record_days(
     return days if days < SETTLED_RECORD_DAYS else None
 
 
-def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
+def has_settled_forecast(
+    plant_id: int, known_by: datetime, *, reference_until: datetime | None = None
+) -> bool:
     """Whether a live forecast, as last updated, rests on enough of the plant's own production."""
+    issues = _eligible_issues(plant_id, known_by, current_basis_only=False)
+    if reference_until is not None:
+        issues = issues.filter(reference_at__lte=reference_until)
     updated = (
         MethodIssueVersion.objects.filter(
             plant_id=plant_id, issue_id=OuterRef("pk"), committed_at__lte=known_by
@@ -142,8 +147,7 @@ def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
         .values("diagnostics")[:1]
     )
     return (
-        _eligible_issues(plant_id, known_by, current_basis_only=False)
-        .annotate(shown_diagnostics=Coalesce(Subquery(updated), F("diagnostics")))
+        issues.annotate(shown_diagnostics=Coalesce(Subquery(updated), F("diagnostics")))
         .exclude(
             Q(version__in=_COUNTED_RECORD_SERIES) | ~Q(version__in=METHOD_SERIES),
             shown_diagnostics__method__has_key="record_days",

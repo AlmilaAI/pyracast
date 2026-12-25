@@ -22,8 +22,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - It carries the newest forecast begun by its send time, however late it leaves (at 09:00 the
   morning's), or the saved one with a note; without a total for tomorrow
   it says what the plant lacks or by when an update can follow; without figures, no file.
-- A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, or the plant never had
-  a settled forecast, the email is skipped as `provisional_forecast`; it leaves if tomorrow settles before its last window closes.
+- A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, or no settled forecast
+  had begun by the send time, the email is skipped as `provisional_forecast`; it leaves if tomorrow settles before its last window closes.
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes, the
   message is refused or eight workers in a row die on it. An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
 - If outages cannot be read by then, tomorrow's forecast leaves as issued, without today, saying since when

@@ -112,12 +112,18 @@ def record_too_short(delivery: NotificationDelivery, plant_id: int, moment: date
     """The email starts with the plant's first settled forecast: until then it would say every
     morning that there is none."""
     tomorrow = days_to_carry(delivery, plant_id, moment).get(slot_days(delivery)[1])
-    return holds_first_email(tomorrow, plant_id, moment)
+    return holds_first_email(tomorrow, plant_id, moment, reference_until=carries_until(delivery))
 
 
-def holds_first_email(tomorrow: Chosen | None, plant_id: int, moment: datetime) -> bool:
+def holds_first_email(
+    tomorrow: Chosen | None,
+    plant_id: int,
+    moment: datetime,
+    *,
+    reference_until: datetime | None = None,
+) -> bool:
     if tomorrow is None or tomorrow.issue is None:
-        return not has_settled_forecast(plant_id, moment)
+        return not has_settled_forecast(plant_id, moment, reference_until=reference_until)
     return _provisional(tomorrow)
 
 
