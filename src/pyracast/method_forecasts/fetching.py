@@ -42,15 +42,17 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.roads import may_bring
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather, usable_response
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.hosted_weather.store import publish_availability
-from pyracast.openmeteo.access import ROADS, Access, Mode, Road
+from pyracast.openmeteo.access import OPEN_FILES, ROADS, Access, Mode, Road
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
-from pyracast.openmeteo.fetch import fetch_run
+from pyracast.openmeteo.fetch import fetch_from_files, fetch_run
 from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.openmeteo.series import HourWindow, Model, Point
+from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from pyracast.update_clock import window_checks
+from pyracast.weather_centres.reads import icon_answer
 
 from .assemble import daylight_starts, horizons, slot_day
 from .gate import DAY, gate_run, previous_run, target_candidates
@@ -58,7 +60,6 @@ from .gate import DAY, gate_run, previous_run, target_candidates
 COMPUTE_RESERVE = timedelta(seconds=120)
 COMPUTE_START_LIMIT = (TIME_LIMIT - COMPUTE_RESERVE).total_seconds()
 LAST_REQUEST_START = COMPUTE_START_LIMIT - PROVIDER_REQUEST.total_seconds()
-KEY_REFUSED = "provider_access_denied"
 REQUEST_PREVIOUS = True
 
 
@@ -243,13 +244,11 @@ class Fetches:
     clock: Callable[[], datetime]
     wait: Callable[[float], None]
     authorized: Callable[[], bool] | None = None
-    key_refused: bool = False
     blocked_until: datetime | None = None
     yielded: set[HistoryItem] = field(default_factory=set)
     outcomes: dict[str, str] = field(default_factory=dict)
     roads: list[Road] = field(init=False)
     road: Access = field(init=False)
-    may_answer_later: bool = False
 
     def __post_init__(self) -> None:
         self.roads = [*ROADS[self.access.mode]]
@@ -441,7 +440,7 @@ class Fetches:
         denial = {
             AttemptOutcome.AUTHENTICATION_FAILED: "provider_authentication_failed",
             AttemptOutcome.QUOTA_EXCEEDED: "provider_quota_exceeded",
-            AttemptOutcome.UNKNOWN_DENIAL: KEY_REFUSED,
+            AttemptOutcome.UNKNOWN_DENIAL: "provider_access_denied",
         }.get(AttemptOutcome(result.outcome))
         if denial:
             self.outcomes["access"] = denial
@@ -479,18 +478,8 @@ class Fetches:
         run = item.window.start
         key = f"{item.model.value}/{run.isoformat()}"
         try:
-            response = fetch_run(
-                self.road,
-                item.model,
-                self.point,
-                run,
-                item.window,
-                now=self.clock,
-                before_send=before_send,
-                # The other half is left for the road after the store.
-                store_seconds=self._remaining() / 2,
-            )
-            if self.road.road == Road.STORE and not usable_response(self.point, response):
+            response = self._fetch(item, before_send)
+            if self.road.road in OPEN_FILES and not usable_response(self.point, response):
                 raise OpenMeteoError(NOT_READY, retryable=True)
         except RequestNotSentError:
             if veto is None:
@@ -504,10 +493,22 @@ class Fetches:
         result = settle_acquisition_attempt(claim.token, response, clock=self.clock)
         return self._response(result, sent=True)
 
+    def _fetch(self, item: HistoryItem, before_send: Callable[[], None]) -> ModelSeries:
+        order = (self.road, item.model, self.point, item.window.start, item.window)
+        if self.road.road == Road.DWD:
+            return fetch_from_files(icon_answer, *order, now=self.clock, before_send=before_send)
+        return fetch_run(
+            *order,
+            now=self.clock,
+            before_send=before_send,
+            # The other half is left for the road after the store.
+            store_seconds=self._remaining() / 2,
+        )
+
     def _purchase(
         self, item: HistoryItem, days: tuple[date, ...], *, join: bool
     ) -> Observation | None:
-        *others, last = self.roads
+        *others, last = (road for road in self.roads if may_bring(road, item))
         requested = False
         missed = RunOutcome.TRANSIENT
         for road in others:
@@ -517,7 +518,6 @@ class Fetches:
             requested |= result.requested
             if not result.another_road:
                 return replace(result, requested=requested)
-            self.may_answer_later |= result.fault != RunOutcome.KEY_REFUSED
             if not result.lacks_run:
                 # The rest of this check goes without this road; the next one starts anew.
                 self.roads.remove(road)
@@ -526,7 +526,8 @@ class Fetches:
         result = self._purchase_by_road(last, item, days, join=join or requested)
         if result is None:
             return None
-        if result.another_road and not result.lacks_run and self.may_answer_later:
+        several = len(ROADS[self.access.mode]) > 1
+        if several and result.another_road and not result.lacks_run:
             self.outcomes.pop("access", None)
             result = replace(result, fault=missed, until=None)
         return replace(result, requested=requested or result.requested)
@@ -572,9 +573,7 @@ class Fetches:
         if not missing or held.awaiting_publication or held.slot_blocked:
             return initial
         result: Observation | None
-        if self.key_refused:
-            result = Observation(RunOutcome.KEY_REFUSED)
-        elif self.blocked_until and self.blocked_until > self.clock():
+        if self.blocked_until and self.blocked_until > self.clock():
             result = Observation(RunOutcome.BLOCKED)
         elif self._can_purchase(held):
             result = self._purchase(item, days, join=join)
@@ -584,9 +583,6 @@ class Fetches:
                 raise LeaseLostError
             if result.yielded:
                 self.yielded.add(item)
-            if result.fault == RunOutcome.KEY_REFUSED:
-                self.key_refused = True
-                self.outcomes.setdefault("access", KEY_REFUSED)
             if result.until is not None:
                 self.blocked_until = max(self.blocked_until or result.until, result.until)
             if result.fault is None:
@@ -616,7 +612,7 @@ class Fetches:
         )
         if not (REQUEST_PREVIOUS and self.check_at == window_checks(self.slot)[-1]):
             return gates
-        previous_checks: list[RunCheck] = []
+        missed: dict[tuple[Member, datetime], tuple[date, ...]] = {}
         for gate in gates:
             if gate.outcome in COMPLETE or _item(gate.member, gate.run) in self.yielded:
                 continue
@@ -625,5 +621,12 @@ class Fetches:
                 previous is not None
                 and previous in target_candidates(gate.member, self.slot, gate.day).fallbacks
             ):
-                previous_checks.extend(self._member(gate.member, previous, (gate.day,)))
-        return gates + tuple(previous_checks)
+                missed[gate.member, previous] = (
+                    *missed.get((gate.member, previous), ()),
+                    gate.day,
+                )
+        return gates + tuple(
+            check
+            for (member, previous), missed_days in missed.items()
+            for check in self._member(member, previous, missed_days)
+        )

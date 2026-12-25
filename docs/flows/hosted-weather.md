@@ -4,21 +4,20 @@
 
 ## Access and requests
 - Production requires `PYRACAST_OPENMETEO_API_KEY`. While the paid service does not serve, the
-  next road in `ROADS` (`src/pyracast/openmeteo/access.py`) is asked: for a morning's runs the provider's
-  public store, then, as for all else, the free hosts without the key. Any road can be first with a new
-  run, so each look asks all of them for one still missing. Mode and contract stay paid; the run keeps
-  the host and the receipt the road. Paid readers exclude debug's free runs. Scrub keys from logs and reject echoes.
+  next road in `ROADS` (`src/pyracast/openmeteo/access.py`) is asked: for a morning's runs the stored
+  [ICON run](weather-centres.md) and the provider's public store, then, as for all else, the free hosts
+  without the key. Any road can be first, so each look asks all of them for a missing run. Mode and
+  contract stay paid; the run keeps the host and the receipt the road. Paid readers exclude debug's free
+  runs. Scrub keys from logs and reject echoes.
 - A process with its own time and memory limits reads the store (`src/pyracast/openmeteo/public_store`),
   since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
   Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
-  satellite backfill share the rest (backfill bypasses the monthly history guard, yields to morning work and
-  keeps site-scoped minimization). The free road uses four fifths of its rolling
+  satellite backfill share the rest (backfill bypasses the monthly history guard and yields to morning work). The free road uses four fifths of its rolling
   limits and stops history first.
 
 ## Which weather is held
-- Derive the zone at six decimals and the request point at hundredths, ties away from zero,
-  without zero signs.
+- Derive the zone at six decimals, the request point at hundredths, ties away from zero.
 - Reuse requires the same point, mode and versioned contract
   (`src/pyracast/hosted_weather/contracts.py`).
 - Immutable runs keep numerical digests; separate evidence binds cell, height, receipt and
@@ -27,7 +26,8 @@
 - Readers record availability after commit, no earlier than receipt. Dispatch recovers missing publications.
   Unpublished or late answers prevent duplicate purchases without qualifying at cutoff. Administrators may
   withdraw a reviewed observation; issued forecasts, frozen mail and replay survive. Dependent automatic
-  altitudes recheck before reuse. Named gaps allow one budgeted repair; other withdrawals preserve rechecks; repeated withdrawn values and fixed leads stay gaps.
+  altitudes recheck before reuse. Named gaps allow one budgeted repair; repeated withdrawn values and fixed
+  leads stay gaps.
 - For each named run and local day, choose the newest version covering every daylight hour with
   three radiation components and temperature; never join versions. Zero counts; the rest is optional. Repairs
   use the request point and returned height; forecasts use the actual site and altitude, keeping extra gaps.
@@ -49,12 +49,12 @@
   keep known values and grid provenance while adding usable daylight hours; other conflicts stay unselected.
 
 ## Point feeds
-- Supported ordinary sites open a paid rounded-point feed on approval or quiet discovery, covering 365 prior
+- Supported sites open a paid rounded-point feed on approval or discovery, covering 365 prior
   local days and named runs published through opening. Later approvals share it and may add
   [earlier days](weather-extensions.md). Internal workspaces read only held runs. Plant changes, imports
-  and readings never alter feeds, coverage or purchases.
-- Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
-  and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
+  and readings never alter feeds or purchases.
+- Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent work
+  precedes older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`.
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
@@ -67,7 +67,7 @@
 
 ## Release and recovery
 - Drain workers, sweep claims and run `rehearse_weather_feeds --username USER` on a migrated copy.
-  Resolve shortfalls and incidents first; restore before traffic or repair forward after.
+  Resolve shortfalls and incidents first.
 - Rotate: `attest_weather_credential --username USER` with `--pause`, wait via
   `--status`, deploy, run `--attest --deployment-ref ID`. `--resume` cancels with
   the original key.

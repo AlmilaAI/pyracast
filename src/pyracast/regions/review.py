@@ -1,8 +1,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, TypedDict
 
-from django.db.models import OuterRef, QuerySet, Subquery
-from django.db.models.functions import Coalesce
+from django.db.models import Case, OuterRef, QuerySet, Subquery, When
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
@@ -46,7 +45,6 @@ REVIEW_DECISIONS = (
 RETURNS_TO_REVIEW = (
     AuditAction.REGION_RESUBMITTED,
     AuditAction.LOCATION_CHANGE_APPROVED,
-    AuditAction.BINDING_CONFIGURED,
 )
 
 
@@ -63,21 +61,24 @@ def with_review_outcome(regions: QuerySet[Region]) -> QuerySet[Region]:
 
 
 class ReviewStart(TypedDict):
-    review_started_at: datetime
+    review_started_at: datetime | None
 
 
 def with_review_started_at(
     regions: QuerySet[Region],
 ) -> QuerySet[WithAnnotations[Region, ReviewStart]]:
     """Annotates `review_started_at` on regions in review: their return to it after the latest
-    decision, or their creation."""
+    decision, or their creation before any; nothing when no event tells the return."""
     returned = AuditEvent.objects.filter(
         region=OuterRef("pk"),
         action__in=RETURNS_TO_REVIEW,
         created_at__gt=OuterRef("reviewed_at"),
     ).order_by("created_at")
     return with_review_outcome(regions).annotate(
-        review_started_at=Coalesce(Subquery(returned.values("created_at")[:1]), "created_at")
+        review_started_at=Case(
+            When(reviewed_at__isnull=True, then="created_at"),
+            default=Subquery(returned.values("created_at")[:1]),
+        )
     )
 
 

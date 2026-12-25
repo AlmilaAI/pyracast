@@ -11,7 +11,7 @@ A platform administrator sends one person a numbered offer for one plant from Em
   `src/pyracast/outreach/templates/offer`. Changed words are new files and a new `TERMS_VERSION`; a sent version is
   never edited. A draft leaves with the version of the day it is sent.
 - **Acceptance.** Page 1 is enough for a signatory who was only forwarded the PDF: mailbox, exact sentence, last day
-  and a link that opens the acceptance ready to send. The sentence is printed because some readers open no such link.
+  and a link that opens the acceptance ready to send.
   Mail and page say that silence ends the forecast emails only where `regions_mailing_their_firm` (`outreach/people.py`)
   finds a recipient who is not one of us.
 - **Number.** Year and counter, taken with the draft and never used twice. An offer whose mail did not leave is a draft
@@ -34,14 +34,18 @@ A platform administrator sends one person a numbered offer for one plant from Em
 - **Confirmation.** The page of an accepted offer shows the text to send by hand as an answer to the acceptance, so the
   thread holds both sides; no code sends it. A late acceptance holds only once it is confirmed in writing. The
   recorded day of the confirmation falls away when state, name, role or date of the acceptance is corrected.
+- **Invoice.** Written and paid elsewhere, typed on the page of the accepted offer. One is valid at a time and holds the
+  acceptance; a returned one is cancelled. Late counts from the later of due and promised day.
+- **What waits for us.** Overview and our own mail list what needs a hand (`outreach/waiting.py`); a line vanishes when
+  the missing fact is typed.
 - **Replacing.** A new offer names, in PDF and mail, the newest one for the same plant and an overlapping period that
   surely reached the same company and was not accepted: the same address, or the same workspace or typed company under
-  the same legal name. In doubt it names none.
+  the same legal name.
 - **Reminder.** One, prepared by hand seven days after sending, in the same thread and with the same PDF. It leaves only
   from the mailbox the offer names, while the offer is valid and no answer is recorded.
 - **Restore.** A planned offer becomes "not known", since it may have left. Numbers go on from the minute of the year,
   above every number given since the backup. Compare the mailbox's sent folder: an offer pressed after the backup
   exists only there. A later day or an acceptance typed since the backup is lost and the offer may read "expired";
-  type the acceptance again, a late one counts.
+  type the acceptance again, a late one counts. A lost invoice or payment is asked of us again.
 - **Kept.** Offers and their PDFs are commercial letters, kept ten years. No code deletes a sent one; a removed plant or
   workspace leaves its names on it.

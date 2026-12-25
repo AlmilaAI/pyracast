@@ -316,7 +316,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
             "Hata": "Her saatte üretimden fark\u0131n mutlak değeri",
             "Üretim": "Dosyadan yüklenen veya elle girilen",
             "KGÜP": "Gün için girilen ilk sürüm",
-            "Say\u0131lmayan": "Tam kesinti, k\u0131s\u0131lan saatler ve verisi eksik saatler",
+            "Say\u0131lmayan": "1 saat (kesinti 1)",
         }
         updated = "Güncellendi"
     else:
@@ -326,7 +326,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
             "Error": "Absolute difference from production in every hour",
             "Production": "Uploaded or typed in",
             "KGÜP": "The first version filed for the day",
-            "Not counted": "Full outages, curtailed hours and hours with a missing value",
+            "Not counted": "1 hour (outage 1)",
         }
         updated = "Updated"
     assert {key: said.get(key) for key in expected} == expected

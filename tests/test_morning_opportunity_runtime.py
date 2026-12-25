@@ -35,6 +35,7 @@ from tests.support.morning import (
     Morning,
     hold_run,
     morning_version,
+    weather,
 )
 from tests.support.morning import morning as morning
 
@@ -261,13 +262,17 @@ def test_stopped_history_and_profile_rollover_preserve_the_first_opening(morning
     ) == {35, 37}
 
 
-@pytest.mark.parametrize("status", [403, 503])
-def test_a_late_refusal_cannot_change_an_earlier_check(morning: Morning, status: int) -> None:
+@pytest.mark.parametrize(("status", "requests"), [(403, 1), (503, 1), (403, 4)])
+def test_a_late_refusal_cannot_change_an_earlier_check(
+    morning: Morning, status: int, requests: int
+) -> None:
     morning.now = WINDOW[1] - TICK
     schedule_morning_opportunities(morning.now)
     row = MorningOpportunity.objects.get()
 
     def reject(request: httpx.Request) -> httpx.Response:
+        if len(morning.received) < requests:
+            return weather(request)
         morning.now = WINDOW[1] + SECOND
         return httpx.Response(status, headers={"Retry-After": "300"})
 
@@ -276,14 +281,13 @@ def test_a_late_refusal_cannot_change_an_earlier_check(morning: Morning, status:
     row.refresh_from_db()
     assert row.snapshot_at == WINDOW[1] - timedelta(microseconds=1)
     assert row.outcomes == {}
-    assert not row.key_refused
     assert row.blocked_until is None
-    assert len(morning.received) == 1
+    assert len(morning.received) == requests
     schedule_morning_opportunities(morning.now)
+    following = MorningOpportunity.objects.get(check_at=WINDOW[1])
     if status == 403:
-        assert MorningOpportunity.objects.count() == 1
+        assert following.outcomes == {"access": "provider_access_denied"}
     else:
-        following = MorningOpportunity.objects.get(check_at=WINDOW[1])
         assert following.blocked_until == morning.now + 5 * MINUTE
 
 
@@ -416,9 +420,8 @@ def test_reclaim_preserves_the_original_refusal_or_point_delay(
     assert row.runs
     actual = {(r["member"], r["outcome"]) for r in row.runs}
     if status == 403:
-        assert row.key_refused
-        assert row.outcomes == {"access": "provider_access_denied"}
-        assert {outcome for _, outcome in actual} == {"key_refused"}
+        assert (ICON, "key_refused") in actual
+        assert {outcome for member, outcome in actual if member != ICON} == {"transient"}
     else:
         assert row.blocked_until == attempt.retry_after_until
         assert (ICON, "transient") in actual
@@ -610,7 +613,7 @@ def test_a_slow_private_delivery_leaves_the_next_point_budget_intact(morning: Mo
 def test_joined_morning_delay_reaches_the_view_and_the_private_job(morning: Morning) -> None:
     from threading import Event
 
-    from tests.support.morning import is_gate, weather
+    from tests.support.morning import is_gate
 
     morning_version(morning)
     morning.cycle(WINDOW[1] - TICK, deliver=False)
@@ -677,7 +680,6 @@ def test_clamping_keeps_model_failures_before_access_was_refused(morning: Mornin
     collection.deliver_morning_opportunity(row.pk)
     row.refresh_from_db()
     assert row.snapshot_at == WINDOW[1] - timedelta.resolution
-    assert row.key_refused
     ifs = gate_run(Member.IFS025, REFERENCE)
     assert row.outcomes == {
         f"{ICON.value}/{GATE_ICON.isoformat()}": "provider_request_failed",

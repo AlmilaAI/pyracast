@@ -703,7 +703,7 @@ def test_file_imports_are_immutable_and_scoped_to_the_meter_basis(
         ),
     )
     plant.refresh_from_db()
-    assert _imported_days(plant) == 1
+    assert len(_imported_days(plant)) == 1
     revise_plant(
         Member(system.member),
         system.tenant.pk,
@@ -716,7 +716,7 @@ def test_file_imports_are_immutable_and_scoped_to_the_meter_basis(
         ),
     )
     plant.refresh_from_db()
-    assert _imported_days(plant) == 0
+    assert len(_imported_days(plant)) == 0
 
     # Purging the trashed region removes observations then ProductionImport rows cleanly.
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -793,14 +793,14 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
         [ObservationInput(start2, start2 + timedelta(hours=1), Decimal("2.5"), source="csv")],
         "day2.csv",
     )
-    assert _imported_days(plant) == 2
+    assert len(_imported_days(plant)) == 2
     connect(plant, system.admin)
     plant.refresh_from_db()
     c_run1 = plant.current_configuration
     assert c_run1 is not None
     assert c_run1.code_run == 1
     write(system, plant, [edit(start1, 9.0)])
-    assert _imported_days(plant) == 1
+    assert len(_imported_days(plant)) == 1
 
     kept = select_manual_observations(
         plant.pk, c_run1.measurement_basis, NOW, start=start1, end=start2 + timedelta(hours=1)

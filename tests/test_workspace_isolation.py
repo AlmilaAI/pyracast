@@ -21,7 +21,7 @@ from django.core.cache import caches
 from django.core.handlers.wsgi import WSGIRequest
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
-from django.db import IntegrityError, connection, transaction
+from django.db import connection
 from django.http import QueryDict
 from django.test import Client
 from django.urls import get_resolver, reverse
@@ -111,7 +111,6 @@ from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapp
 from tests.support.openapi import components, document
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import provider
-from tests.support.provider_rows import with_provider_rows
 from tests.support.provisional_measurements import acquisition
 from tests.support.route_requests import concrete, walk_routes
 from tests.support.series_reads import HOUR, SeriesReads, company_plan, local_day, plan_day_start
@@ -2734,30 +2733,6 @@ def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
     assert not any(value in retained for value in private)
 
 
-def test_workspace_comparison_detects_a_foreign_region_using_the_plants_binding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.regions.models import Region
-    from tests.support.plant_operations import make_plant
-
-    system, plant = make_plant(monkeypatch)
-    system = with_provider_rows(system)
-    a = Applicant(system.member, system.tenant, Client(), plant)
-    b = make_system(label="other")
-
-    def regions() -> set[int]:
-        return {row["id"] for row in comparison_for(a, system.admin).rows[Region]}
-
-    @transaction.atomic
-    def cross_link() -> None:
-        Region.objects.filter(pk=b.region.pk).update(approved_binding=system.binding)
-        assert regions() == {system.region.pk, b.region.pk}
-
-    assert regions() == {system.region.pk}
-    with pytest.raises(IntegrityError, match="region_approved_binding_fk"):
-        cross_link()
-
-
 def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
 ) -> None:
@@ -3065,7 +3040,7 @@ def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> No
 def test_shared_baseline_round_trips_plain_values_across_workers(
     tmp_path: Path,
 ) -> None:
-    from pyracast.platform_admin.read_models import IssueAction
+    from pyracast.platform_admin.plan_steps import IssueAction
 
     sample: dict[str, Any] = {
         "bytes": b"xlsx-bytes",

@@ -50,42 +50,18 @@ class AuditAction(models.TextChoices):
         "location_change_rebased",
         gettext_lazy("Location change request moved to the new revision"),
     )
-    BINDING_CONFIGURED = "binding_configured", gettext_lazy("Provider connection configured")
-    CONNECTION_VALIDATED = "connection_validated", gettext_lazy("Provider connection validated")
-    CONNECTION_VALIDATION_FAILED = (
-        "connection_validation_failed",
-        gettext_lazy("Provider connection validation failed"),
-    )
     REGION_APPROVED = "region_approved", gettext_lazy("Plant approved")
     REGION_REJECTED = "region_rejected", gettext_lazy("Plant not approved")
     REGION_SUSPENDED = "region_suspended", gettext_lazy("Plant suspended")
     REGION_RESUBMITTED = "region_resubmitted", gettext_lazy("Plant sent for approval again")
     REGION_TRASHED = "region_trashed", gettext_lazy("Plant moved to recycle bin")
     REGION_RESTORED = "region_restored", gettext_lazy("Plant restored")
-    COLLECTION_SCHEDULE_UPDATED = (
-        "collection_schedule_updated",
-        gettext_lazy("Forecast update times changed"),
-    )
     REMINDER_SCHEDULE_UPDATED = (
         "reminder_schedule_updated",
         gettext_lazy("Forecast email updated"),
     )
     DELIVERY_ENDED = "delivery_ended", gettext_lazy("Forecast delivery turned off")
     DELIVERY_RESUMED = "delivery_resumed", gettext_lazy("Forecast delivery turned on again")
-    HISTORICAL_REFERENCE_IMPORTED = (
-        "historical_reference_imported",
-        gettext_lazy("Historical reference imported"),
-    )
-    REFERENCE_CAPACITY_NORMALIZED = (
-        "reference_capacity_normalized",
-        gettext_lazy("Reference capacity normalized"),
-    )
-    PROVIDER_ACCOUNT_CREATED = "provider_account_created", gettext_lazy("Provider account created")
-    PROVIDER_SECRET_ROTATED = "provider_secret_rotated", gettext_lazy("Provider key rotated")
-    PROVIDER_COOLDOWN_CLEARED = (
-        "provider_cooldown_cleared",
-        gettext_lazy("Provider request pause cleared"),
-    )
 
 
 def location_coordinate(field: str) -> models.Func:
@@ -97,7 +73,7 @@ def location_coordinate(field: str) -> models.Func:
 
 
 def active_region(path: str = "") -> models.Q:
-    """Rows whose region, reached through `path` (for example "binding__region__"), is not in
+    """Rows whose region, reached through `path` (for example "plant__region__"), is not in
     the trash."""
     return models.Q(**{f"{path}deleted_at__isnull": True})
 
@@ -129,9 +105,6 @@ class Region(models.Model):
     status = models.CharField(max_length=20, choices=RegionStatus, default=RegionStatus.PENDING)
     approved_revision = models.PositiveIntegerField(null=True)
     approved_at = models.DateTimeField(null=True)
-    approved_binding = models.ForeignKey(
-        "connections.SiteBinding", on_delete=models.PROTECT, null=True, related_name="approvals"
-    )
     created_at = models.DateTimeField(auto_now_add=True)
     # From this midnight of the plant on no forecast leaves and coming days stay closed; only the
     # operator sets it. Null: delivered.
@@ -145,10 +118,8 @@ class Region(models.Model):
     # Set when a restore hold is lifted near the purge, so the warning sent again can be read
     # before it; the purge waits for the later of this and the end of the retention period.
     purge_not_before = models.DateTimeField(null=True)
-    # What the first purge transaction found, for the record of the purge that ends later:
-    # plant ids and "provider:account:site" of every binding.
+    # The plants the first purge transaction found, for the record of the purge that ends later.
     purge_plant_ids = ArrayField(models.BigIntegerField(), null=True)
-    purge_bindings = ArrayField(models.TextField(), null=True)
 
     objects = RegionQuerySet.as_manager()
 
@@ -176,16 +147,8 @@ class Region(models.Model):
                 name="%(class)s_status_approved_revision_chk",
             ),
             models.CheckConstraint(
-                condition=models.Q(
-                    purge_started_at__isnull=True,
-                    purge_plant_ids__isnull=True,
-                    purge_bindings__isnull=True,
-                )
-                | models.Q(
-                    purge_started_at__isnull=False,
-                    purge_plant_ids__isnull=False,
-                    purge_bindings__isnull=False,
-                ),
+                condition=models.Q(purge_started_at__isnull=True, purge_plant_ids__isnull=True)
+                | models.Q(purge_started_at__isnull=False, purge_plant_ids__isnull=False),
                 name="%(class)s_purge_found_chk",
             ),
             models.CheckConstraint(
@@ -283,10 +246,7 @@ class RegionLocationChangeRequest(models.Model):
 
 class AuditEvent(models.Model):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    region = models.ForeignKey(Region, on_delete=models.PROTECT, null=True)
-    provider_account = models.ForeignKey(
-        "connections.ProviderAccount", on_delete=models.PROTECT, null=True
-    )
+    region = models.ForeignKey(Region, on_delete=models.PROTECT)
     action = models.CharField(max_length=40, choices=AuditAction)
     revision = models.PositiveIntegerField()
     details = models.JSONField(default=dict)
@@ -294,13 +254,6 @@ class AuditEvent(models.Model):
 
     class Meta:
         constraints = (
-            models.CheckConstraint(
-                condition=(
-                    models.Q(region__isnull=False, provider_account__isnull=True)
-                    | models.Q(region__isnull=True, provider_account__isnull=False)
-                ),
-                name="%(class)s_target_chk",
-            ),
             choices_check("action", AuditAction),
             json_shape_check("details", "object"),
         )

@@ -20,7 +20,7 @@ from pyracast.forecast_method.open_blend import issue_day
 
 from .base_record import BaseRecord
 from .correction_file import SharedCorrection, shared_correction
-from .hourly_inputs import mostly_tracking, part_of_day, usual_miss, weather_inputs
+from .hourly_inputs import mostly_tracking, part_of_day, usual_miss
 from .repaired_base import PAST_DAYS, BaseDay, RepairedBase
 
 OPEN_BLEND_V5 = "open-blend-v5"
@@ -204,7 +204,7 @@ def open_blend_v5_shared(record: BaseRecord, days: Sequence[date] | None = None)
     """`open-blend-v5`, corrected by what other solar plants show where the plant's own record
     is long enough."""
     correction = shared_correction()
-    weather = weather_inputs(record.site, record.world.starts, record.weather)
+    weather = record.weather_inputs
     return MethodOutput(
         OPEN_BLEND_V5_SHARED,
         tuple(

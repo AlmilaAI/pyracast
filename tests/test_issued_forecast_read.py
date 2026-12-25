@@ -198,7 +198,6 @@ def test_an_issue_retains_the_configuration_it_was_published_with(
     replacement = PlantConfiguration.objects.create(
         plant=published.plant,
         region=published.region,
-        binding=published.binding,
         revision=published.revision + 1,
         region_revision=published.region_revision,
         latitude=published.latitude,

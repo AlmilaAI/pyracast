@@ -1,7 +1,7 @@
 {% load i18n l10n tz %}
 {% with morning=account.morning %}
 {% if morning.last_run %}{% with when=morning.last_run.received_at|date:"j M Y, H:i" %}
-  <p>{% if morning.last_run.road == "paid" %}{% blocktranslate %}The last weather came from the paid access on {{ when }}.{% endblocktranslate %}{% elif morning.last_run.road == "store" %}{% blocktranslate %}The last weather came from the public store on {{ when }}.{% endblocktranslate %}{% else %}{% blocktranslate %}The last weather came from the free access on {{ when }}.{% endblocktranslate %}{% endif %}</p>
+  <p>{% if morning.last_run.road == "paid" %}{% blocktranslate %}The last weather came from the paid access on {{ when }}.{% endblocktranslate %}{% elif morning.last_run.road == "dwd" %}{% blocktranslate %}The last weather came from the German weather service on {{ when }}.{% endblocktranslate %}{% elif morning.last_run.road == "store" %}{% blocktranslate %}The last weather came from the public store on {{ when }}.{% endblocktranslate %}{% else %}{% blocktranslate %}The last weather came from the free access on {{ when }}.{% endblocktranslate %}{% endif %}</p>
 {% endwith %}{% endif %}
 {% if morning.plants %}
   <p>{% blocktranslate with day=morning.day|date:"j M Y" current=morning.with_its_weather plants=morning.plants %}Morning forecast of {{ day }} · with that morning's weather: {{ current }} of {{ plants }} plants{% endblocktranslate %}{% if morning.with_older_weather %} · {% blocktranslate with older=morning.with_older_weather %}partly or wholly with older weather: {{ older }}{% endblocktranslate %}{% endif %}{% if morning.without_forecast %} · {% blocktranslate with missing=morning.without_forecast %}no forecast: {{ missing }}{% endblocktranslate %}{% endif %}</p>

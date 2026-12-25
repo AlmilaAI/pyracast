@@ -123,6 +123,42 @@ def test_only_icon_can_use_a_previous_evening_cycle_and_only_for_the_day_after(
         )
 
 
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("icon_global", (((3, 0), (2, 18), (2, 0), (1, 0)), ((3, 0), (2, 18), (2, 0)))),
+        ("gfs_global", (((3, 0), (2, 18), (2, 0), (1, 0)), ((3, 0), (2, 18), (2, 0)))),
+        ("ecmwf_ifs025", (((2, 18), (1, 18), (1, 0)), ((2, 18), (2, 0)))),
+        ("ecmwf_aifs025_single", (((2, 18), (2, 0), (1, 18), (1, 0)), ((2, 18), (2, 0)))),
+    ],
+)
+def test_run_of_the_evening_before_comes_ahead_of_older_ones_from_its_day_on(
+    model: str, expected: tuple[tuple[tuple[int, int], ...], ...]
+) -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.gate import (
+        DAY,
+        EVENING_STANDS_IN_FROM,
+        previous_run,
+        target_candidates,
+    )
+
+    first = EVENING_STANDS_IN_FROM
+    member = Member(model)
+    after = (((3, 0), (2, 18)) if model in ("icon_global", "gfs_global") else ((2, 18),),)
+
+    def at(day: int, hour: int) -> datetime:
+        return datetime(first.year, first.month, first.day, hour, tzinfo=UTC) + (day - 3) * DAY
+
+    slot = at(3, 5).replace(minute=40)
+    assert tuple(
+        target_candidates(member, slot, first + days * DAY).ordered for days in range(3)
+    ) == tuple(tuple(at(*run) for run in candidates) for candidates in (*expected, *after))
+    # The day before is still replayed by the rule that it was issued under.
+    assert at(1, 18) not in target_candidates(Member.GFS, slot - DAY, first).ordered
+    assert previous_run(Member.GFS, slot - DAY) is None
+
+
 def test_icon_evening_cycle_does_not_change_the_history_candidates() -> None:
     from pyracast.forecast_method.contract import Member
     from pyracast.method_forecasts.gate import history_candidates, previous_run

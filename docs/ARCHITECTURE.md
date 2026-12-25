@@ -102,8 +102,11 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
   configuration and outage knowledge it was issued with. Triggers refuse changes.
 - Times are UTC with the location's IANA zone; units are in the names; unknown values stay null, never zero.
   Read live rows through the `active()` managers: a trashed location hides everything under it.
-- A model change regenerates [DATA_MODEL.md](DATA_MODEL.md), the catalog (`scripts/write_schema_catalog.py`)
-  and API types; a new reference to a purged row needs a step in `src/pyracast/trash.py`.
+- Four intervals stay independent: each stored measurement carries its own (15, 30 or 60 minutes), forecast
+  delivery follows the plant's (15 or 60), the forecast method calculates hourly, and market periods follow the
+  published contract.
+- A model change regenerates the catalog (`scripts/write_schema_catalog.py`) and API types; a new reference to a
+  purged row needs a step in `src/pyracast/trash.py`.
 - On a large table, build each concurrent index in its own non-atomic migration and expand, backfill, switch,
   then contract. Recovery is a forward repair ([DEPLOYMENT.md](DEPLOYMENT.md#operations-and-recovery)).
 
@@ -115,5 +118,5 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
 - Messages never carry stack or database text. A server error names its logged traceback by request id; a
   lock wait, deadlock or statement timeout answers with its own retryable code.
 - Customer bodies never name a provider, weather model or method: serializers allowlist fields and
-  `pyracast.api.renderers.CustomerJSONRenderer` strips the rest. Allauth answers, middleware refusals, the
-  console, health checks and mail bypass that renderer and must never carry provider detail.
+  nothing filters the answer afterwards. Allauth answers, middleware refusals, the console, health checks and
+  mail must never carry provider detail either.

@@ -76,7 +76,7 @@ def assert_every_reader_sees(screen: Screen, expected: list[float]) -> None:
     assert batched_meter_evidence({plant.pk: window}, now, {plant.pk: plant})[
         plant.pk
     ].has_live_observation
-    assert _imported_days(plant) == 1
+    assert len(_imported_days(plant)) == 1
 
 
 @pytest.mark.parametrize("file_first", [False, True])

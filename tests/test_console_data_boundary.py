@@ -32,7 +32,6 @@ from pyracast.accounts.models import (
     WorkspaceMemberRemoval,
     WorkspaceRole,
 )
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.incidents.models import StopDecision
 from pyracast.metering.models import (
     OfficialScheduleHour,
@@ -47,6 +46,7 @@ from pyracast.notifications.models import (
     NotificationSettings,
     ReminderSchedule,
 )
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.outreach.models import (
     Comparison,
     Offer,
@@ -154,6 +154,7 @@ PAGES = (
     ("workspace_tenant_name", ("tenant_id",), 200),
     ("workspace_tenant_designation", ("tenant_id",), 200),
     ("workspace_tenant_administrator", ("tenant_id",), 200),
+    ("workspace_tenant_mail", ("tenant_id",), 200),
     ("workspace_invitation_new", ("tenant_id",), 200),
     ("workspace_member_removal", ("tenant_id", "user_id"), 200),
     ("workspace_plant_new", ("tenant_id",), 200),
@@ -199,6 +200,9 @@ POST_ONLY = {
     "workspace_email_contact_deletion",
     "workspace_email_contact_register",
     "workspace_email_offer_confirmation",
+    "workspace_email_invoice",
+    "workspace_email_invoice_payment",
+    "workspace_email_invoice_cancellation",
     "workspace_email_reminder",
     "workspace_email_register",
     "workspace_email_table",
@@ -207,6 +211,7 @@ POST_ONLY = {
     "workspace_market_collection_incident_recheck",
     "workspace_language",
     "workspace_check_official_incident",
+    "workspace_retry_missed_plans",
     "workspace_stop_official_unit",
     "workspace_reopen_official_unit",
     "logout",
@@ -693,15 +698,11 @@ def test_shadow_method_issues_stay_read_only_and_within_the_console_data_boundar
     assert not after_trash.context["cl"].queryset.filter(pk=shadow.pk).exists()
 
 
-@pytest.mark.parametrize("path", ["forecasts/forecastresult", "plants/productionobservation"])
-def test_meter_readings_and_forecast_results_have_no_console_records(
-    console_records: ConsoleRecords,
-    path: str,
-) -> None:
+def test_meter_readings_have_no_console_records(console_records: ConsoleRecords) -> None:
     client, _ = verified_admin()
-    row = console_records.result if path.startswith("forecasts/") else console_records.observation
+    row = console_records.observation
     assert [
-        client.get(f"/admin/{path}/{suffix}").status_code
+        client.get(f"/admin/plants/productionobservation/{suffix}").status_code
         for suffix in ("", f"{row.pk}/change/", f"{row.pk}/history/")
     ] == [404, 404, 404]
 
@@ -830,7 +831,7 @@ def test_plant_delivery_shows_one_zero_recipient_line(
 @pytest.mark.parametrize(
     ("kind", "complete", "note"),
     [
-        ("saved_partial", False, "Partial forecast"),
+        ("current", False, "Partial forecast"),
         ("unavailable", None, "Forecast unavailable"),
     ],
 )

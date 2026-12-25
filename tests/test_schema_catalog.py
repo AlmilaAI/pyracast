@@ -5,12 +5,12 @@ from django.apps import apps
 from django.db import connection, models
 
 from pyracast.schema_objects import (
-    SCHEMA_OBJECTS,
     CompositeForeignKey,
     ConstraintTrigger,
     Extension,
     RowTrigger,
 )
+from tests.support.living_schema import LIVING_OBJECTS
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -57,7 +57,7 @@ def foreign_keys() -> list[tuple[Any, ...]]:
 def test_composite_foreign_keys_equal_the_declared_schema_objects() -> None:
     declared = {
         item.name: (item.table, item.columns, item.target, item.target_columns)
-        for item in SCHEMA_OBJECTS
+        for item in LIVING_OBJECTS
         if isinstance(item, CompositeForeignKey)
     }
     actual = {
@@ -109,7 +109,7 @@ def test_triggers_and_their_functions_equal_the_declared_schema_objects() -> Non
             item.function,
             item.body,
         )
-        for item in SCHEMA_OBJECTS
+        for item in LIVING_OBJECTS
         if isinstance(item, (RowTrigger, ConstraintTrigger))
     }
     with connection.cursor() as cursor:
@@ -151,12 +151,6 @@ def table_columns(table: str) -> set[str]:
         return {name for (name,) in cursor.fetchall()}
 
 
-def test_forecasts_are_archived_only_as_issuances_for_horizontal_bindings() -> None:
-    assert table_columns("plants_forecastissuance")
-    assert not table_columns("plants_plantforecast")
-    assert "tilt_degrees" not in table_columns("connections_sitebinding")
-
-
 def test_plants_and_reminders_are_stored_in_their_one_current_shape() -> None:
     assert "deleted_at" not in table_columns("plants_plant")
     assert "retired_at" not in table_columns("notifications_reminderschedule")
@@ -167,7 +161,7 @@ def test_extensions_equal_the_declared_schema_objects() -> None:
     with connection.cursor() as cursor:
         cursor.execute("SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'")
         installed = {name for (name,) in cursor.fetchall()}
-    assert installed == {item.name for item in SCHEMA_OBJECTS if isinstance(item, Extension)}
+    assert installed == {item.name for item in LIVING_OBJECTS if isinstance(item, Extension)}
 
 
 def test_forecasts_reference_facts_capacity_and_configuration_of_the_same_plant() -> None:

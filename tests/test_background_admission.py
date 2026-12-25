@@ -25,7 +25,6 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import history_plan
 from pyracast.metering import acquisition as production_jobs
@@ -201,12 +200,7 @@ def fixed_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
 
 def other_tracking_plant(system: System) -> Plant:
     plant = sibling_plant(system)
-    configuration_id = plant.current_configuration_id
-    assert configuration_id is not None
     set_plant_mounting(plant, "tracking")
-    CollectionJob.objects.filter(binding_id=plant.region.approved_binding_id).update(
-        status="succeeded"
-    )
     plant.refresh_from_db()
     return plant
 
@@ -1255,7 +1249,10 @@ def test_held_history_projections_mark_sent_once_and_yield_to_0855_morning_work(
     from pyracast.orchestration.kinds import MARKET_KINDS
 
     market_actors = {kind.actor: cycle.actors[kind.actor] for kind in MARKET_KINDS}
-    assert _publish_market(market_actors, before_morning, extra_live_due=lambda *_: False) == 10
+    with CaptureQueriesContext(connection) as queries:
+        assert _publish_market(market_actors, before_morning, extra_live_due=lambda *_: False) == 10
+    # Once for the background check and once for all ten sends.
+    assert sum('FROM "metering_meterwithdrawal"' in query["sql"] for query in queries) == 2
     first_batch = cycle.messages("epias")
     assert len(first_batch) == 10
     assert all(actor == "collect_epias" for actor, _ in first_batch)
@@ -1460,7 +1457,6 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     config2 = PlantConfiguration.objects.create(
         plant=plant,
         region=plant.region,
-        binding=config1.binding,
         region_revision=config1.region_revision,
         revision=config1.revision + 1,
         latitude=config1.latitude,

@@ -6,7 +6,6 @@ from datetime import UTC, datetime, time, timedelta
 from io import StringIO
 from threading import Event
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 import pytest
 from django.conf import LazySettings
@@ -631,27 +630,11 @@ def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(
         )
     output = StringIO()
     call_command("forecast_method_status", *scope, stdout=output)
-
-    from pyracast.plants.models import PublishedSeries
-
-    today = SLOT.astimezone(ZoneInfo(system.region.timezone)).date()
-    empty = json.loads(output.getvalue())
-    first_day = today + timedelta(days=1)
-    PublishedSeries.objects.create(
-        plant=plant,
-        first_day=first_day,
-        series="open-blend-v2",
-        recorded_at=SLOT,
-        actor=system.admin,
-        reason="Use the method forecast",
-    )
-    output = StringIO()
-    call_command("forecast_method_status", *scope, stdout=output)
-    assert (
-        empty
-        == json.loads(output.getvalue())
-        == {"facts_revision": None, "capacity_revision": 1, "slots": []}
-    )
+    assert json.loads(output.getvalue()) == {
+        "facts_revision": None,
+        "capacity_revision": 1,
+        "slots": [],
+    }
 
 
 def test_enrolment_refuses_invalid_facts_and_a_plant_trashed_after_lookup(

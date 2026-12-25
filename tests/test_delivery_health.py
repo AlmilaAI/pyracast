@@ -11,15 +11,12 @@ from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.forecasts.models import (
-    DispatcherPhase,
-    DispatcherStatus,
-)
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from tests.support.command_output import process_streams
@@ -138,7 +135,7 @@ def test_incomplete_and_interrupted_deliveries_remain_visible_to_monitoring() ->
     assert delivery_health(NOW, timedelta(minutes=5)).counts["interrupted_notifications"] == 1
     delivery.status = "sent"
     delivery.lease_token = delivery.lease_expires_at = None
-    delivery.forecast_kind, delivery.forecast_complete = "saved_partial", False
+    delivery.forecast_kind, delivery.forecast_complete = "saved_complete", False
     delivery.save()
     report = delivery_health(NOW, timedelta(minutes=5))
     assert report.healthy is False

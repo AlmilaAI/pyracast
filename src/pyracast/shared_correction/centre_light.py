@@ -7,7 +7,7 @@ from datetime import date
 import numpy as np
 
 from pyracast.forecast_method import irradiance, sun
-from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS, LINKE_TURBIDITY
+from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS, LINKE_TURBIDITY, sun_path
 from pyracast.forecast_method.contract import BoolArray, FloatArray, Site, TimeArray
 
 DAY_HOURS = 24
@@ -59,9 +59,10 @@ class HourSky:
     sine: FloatArray  # of the mean elevation
 
     @classmethod
-    def over(cls, site: Site, days: TimeArray) -> HourSky:
-        hours = (days[:, None] + np.arange(DAY_HOURS) * np.timedelta64(1, "h")).ravel()
-        clear, above_air, elevation = _sky_at(site, hours[:, None] + _MIDPOINT_OFFSETS)
+    def over(cls, site: Site, days: TimeArray, path: sun.SunPath | None = None) -> HourSky:
+        hours = hours_of(days)
+        path = path or sun_path(site, hours)
+        clear, above_air, elevation = _sky_at(site, hours[:, None] + _MIDPOINT_OFFSETS, path)
         return cls(
             clear.mean(axis=1),
             above_air.mean(axis=1),
@@ -77,9 +78,16 @@ class HourSky:
         return np.clip(beam, 0, _MOST_DNI_WM2), np.maximum(light.total - light.direct, 0)
 
 
-def _sky_at(site: Site, moments: TimeArray) -> tuple[FloatArray, FloatArray, FloatArray]:
+def hours_of(days: TimeArray) -> TimeArray:
+    hours: TimeArray = days[:, None] + np.arange(DAY_HOURS) * np.timedelta64(1, "h")
+    return hours.ravel()
+
+
+def _sky_at(
+    site: Site, moments: TimeArray, path: sun.SunPath
+) -> tuple[FloatArray, FloatArray, FloatArray]:
     """Clear-sky light, light above the air and the true elevation in degrees."""
-    position = sun.solar_positions(site, moments, _SKY_TEMPERATURE_C)
+    position = path.seen_through_air(_SKY_TEMPERATURE_C)
     extra = irradiance.extra_radiation(moments)
     clear = irradiance.clear_sky(
         position.shape_zenith,
@@ -126,7 +134,7 @@ def met_office_light(
     """The light of `held`, one a day of `days`."""
     count = len(held[0].total)
     stamps = days[:, None] + (FIRST_HOUR + np.arange(count)) * np.timedelta64(1, "h")
-    clear, above_air, _ = _sky_at(site, stamps)
+    clear, above_air, _ = _sky_at(site, stamps, sun.sun_path(site, stamps))
     at_the_stamp = np.array([light.at_the_stamp for light in held])
 
     def by_hour(

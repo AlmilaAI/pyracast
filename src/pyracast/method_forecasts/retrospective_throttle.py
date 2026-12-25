@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -9,11 +10,7 @@ from pyracast.background.lease import holding
 from pyracast.epias import TIMEZONE
 from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.metering import period_store
-from pyracast.metering.jobs import (
-    ProjectionClassifier,
-    WithdrawalProjectionContext,
-    current_projection_filter,
-)
+from pyracast.metering.jobs import ProjectionClassifier, current_projection_filter
 from pyracast.metering.market_priority import (
     delivery_days_open,
     due_requirements,
@@ -79,12 +76,15 @@ def _foreground_projection_open(
     base: QuerySet[EpiasCollectionJob],
     now: datetime,
     *,
-    withdrawal_context: WithdrawalProjectionContext | None,
+    withdrawn_editions: Collection[int] | None,
     classify: ProjectionClassifier,
 ) -> bool:
     candidates = list(
         base.alias(last_day=Coalesce("period_end_day", "target_date"))
-        .filter(_possibly_urgent(now), current_projection_filter(now, context=withdrawal_context))
+        .filter(
+            _possibly_urgent(now),
+            current_projection_filter(now, withdrawn_editions=withdrawn_editions),
+        )
         .select_related(
             "subscription__collection",
             "connection",
@@ -102,7 +102,7 @@ def _foreground_projection_open(
 def live_work_open(
     now: datetime,
     *,
-    withdrawal_context: WithdrawalProjectionContext | None = None,
+    withdrawn_editions: Collection[int] | None = None,
     classify: ProjectionClassifier = projection_priorities,
     market: bool = True,
 ) -> bool:
@@ -161,7 +161,7 @@ def live_work_open(
     if _PROJECTION_HIT not in hits:
         return False
     return _foreground_projection_open(
-        projections, now, withdrawal_context=withdrawal_context, classify=classify
+        projections, now, withdrawn_editions=withdrawn_editions, classify=classify
     )
 
 

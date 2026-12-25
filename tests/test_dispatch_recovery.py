@@ -5,8 +5,9 @@ import pytest
 from django.core.management import CommandError, call_command
 from django.db import connection
 
-from pyracast.forecasts.models import CollectionJob, DispatcherStatus
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.orchestration import dispatcher as command
+from pyracast.orchestration.models import DispatcherStatus
 from tests.support.kinds import stub_actors
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -37,10 +38,10 @@ def test_dispatch_reconnects_after_its_postgresql_session_is_terminated(
         ):
             cursor.execute("SELECT pg_terminate_backend(%s)", (sessions[0],))
             assert cursor.fetchone() == (True,)
-        CollectionJob.objects.count()
+        MethodSlotJob.objects.count()
 
     def next_phase(_: object, **_kwargs: object) -> None:
-        assert CollectionJob.objects.count() == 0
+        assert MethodSlotJob.objects.count() == 0
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_backend_pid()")
             sessions.append(cursor.fetchone()[0])

@@ -91,23 +91,13 @@ def _modules_matching(pattern: str) -> set[str]:
     }
 
 
-@pytest.mark.parametrize(
-    ("marker", "pattern"),
-    [
-        ("migration", r"MigrationExecutor|interrupt_migrate"),
-        (
-            "subprocess",
-            r"subprocess\.(run|Popen|check_output|check_call)\("
-            r"|from tests\.support\.isolated_git import",
-        ),
-    ],
-)
-def test_selection_markers_cover_every_module_that_needs_them(marker: str, pattern: str) -> None:
-    from tests.conftest import MODULE_MARKERS
+def test_every_module_that_migrates_backwards_is_a_migration_module() -> None:
+    from tests.conftest import MIGRATION
 
-    marked = {module for module, markers in MODULE_MARKERS.items() if marker in markers}
-
-    assert marked == _modules_matching(pattern) - {"test_suite_conventions"}
+    assert (
+        _modules_matching(r"MigrationExecutor|interrupt_migrate") - {"test_suite_conventions"}
+        == MIGRATION
+    )
 
 
 def test_a_module_named_like_a_migration_test_is_a_migration_module(tmp_path: Path) -> None:
@@ -123,20 +113,6 @@ def test_a_module_named_like_a_migration_test_is_a_migration_module(tmp_path: Pa
         (tmp_path / f"{name}.py").touch()
 
     assert migration_modules(tmp_path) == {"test_plan_link_migration", "test_vocabulary_migrations"}
-
-
-TOOLING_PATTERN = (
-    r"(?m)^\s*(?:from|import) (?:deploy|scripts)\b"
-    r'|/ "(?:deploy|\.agents|\.github)\b'
-    r'|"\.(?:github|agents)/'
-    r"|tests\.support\.workflows"
-)
-
-
-def test_tooling_marks_every_module_that_exercises_repository_tooling() -> None:
-    from tests.conftest import TOOLING
-
-    assert _modules_matching(TOOLING_PATTERN) | {"test_suite_conventions"} == TOOLING
 
 
 def test_browser_scenarios_are_marked_and_left_out_of_the_default_run() -> None:
@@ -159,11 +135,6 @@ def test_the_invariant_audit_names_existing_database_modules() -> None:
 
     assert _modules_matching(r"django_db") >= INVARIANT_AUDIT
     assert {"test_admin_health_queries", "test_admin_health_views"} <= INVARIANT_AUDIT
-
-
-def test_selection_markers_are_applied_by_module(request: pytest.FixtureRequest) -> None:
-    assert request.node.get_closest_marker("tooling") is not None
-    assert request.node.get_closest_marker("migration") is None
 
 
 def test_a_full_garbage_collection_waits_for_the_end_of_a_test() -> None:
@@ -312,7 +283,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
-from pyracast.forecasts.models import CollectionJob
+from pyracast.notifications.models import NotificationDelivery
 
 
 def test_flagged(var_state: str, cond: bool) -> None:
@@ -335,7 +306,7 @@ def test_flagged(var_state: str, cond: bool) -> None:
 
 
 def test_allowed(cond: bool) -> None:
-    CollectionJob.objects.filter(pk=1).update(status="succeeded")
+    NotificationDelivery.objects.filter(pk=1).update(status="sent")
     MeterRequirement.objects.filter(pk=1).update(status="superseded")
     MeterRequirement.objects.create(status="pending")
     OfficialScheduleJob.objects.filter(pk=1).update(status=EpiasJobStatus.FAILED)

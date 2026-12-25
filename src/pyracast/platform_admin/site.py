@@ -28,11 +28,13 @@ from pyracast.accounts.security import (
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
+    firm_mail,
     grid_review,
     layout_views,
     market_collection,
     outreach,
     outreach_comparison,
+    outreach_invoices,
     outreach_leads,
     outreach_offers,
     outreach_several,
@@ -56,6 +58,7 @@ from pyracast.platform_admin.official_schedules import (
     check_official_incident,
     control_official_unit,
     official_schedules,
+    retry_all_missed,
 )
 from pyracast.platform_admin.plants import new_plant, plant_details_page
 from pyracast.platform_admin.read_models import overview_context
@@ -215,6 +218,11 @@ class PlatformAdminSite(admin.AdminSite):
                 check_official_incident,
                 "workspace_check_official_incident",
             ),
+            (
+                "plans/retry/",
+                retry_all_missed,
+                "workspace_retry_missed_plans",
+            ),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             (
                 "settings/weather/",
@@ -279,6 +287,11 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_tenant_administrator",
             ),
             (
+                f"{WORKSPACE}forecast-emails/",
+                partial(firm_mail.forecast_emails, site=self),
+                "workspace_tenant_mail",
+            ),
+            (
                 f"{WORKSPACE}invitations/new/",
                 partial(tenant_views.new_invitation, site=self),
                 "workspace_invitation_new",
@@ -303,6 +316,7 @@ class PlatformAdminSite(admin.AdminSite):
                 outreach_comparison.pages(self),
                 outreach_leads.pages(self),
                 outreach_offers.pages(self),
+                outreach_invoices.pages(self),
                 outreach_several.pages(self),
             ),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),

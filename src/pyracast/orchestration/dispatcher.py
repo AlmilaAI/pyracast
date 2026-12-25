@@ -22,16 +22,13 @@ from pyracast.background.failures import (
     queue_full,
     run_steps,
 )
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import (
-    WithdrawalProjectionContext,
     expire_meter_jobs,
     pending_epias_ids,
     reconcile_completed_meter_jobs,
     release_epias_dispatch,
     reserve_epias_dispatch,
-    withdrawal_projection_context,
 )
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_prices import watch_market_prices
@@ -78,6 +75,7 @@ from pyracast.orchestration.kinds import (
     WEATHER_FEED,
     register_actors,
 )
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.orchestration.restore_hold import standing_hold
@@ -186,17 +184,7 @@ def _publish_market(
         kind, work_id = chosen
         actors[kind].send(work_id)
         published += 1
-    context: WithdrawalProjectionContext | None = None
-
-    def get_context() -> WithdrawalProjectionContext:
-        nonlocal context
-        if context is None:
-            context = (
-                admission.withdrawal_context()
-                if admission is not None
-                else withdrawal_projection_context(now)
-            )
-        return context
+    withdrawn_editions = (admission or CycleAdmission(now)).withdrawn_editions
 
     def allow_background() -> bool:
         if admission is not None:
@@ -208,9 +196,9 @@ def _publish_market(
         limit=10,
         include_background=allow_background,
         classify=projection_priorities if admission is None else admission.projection_priorities,
-        withdrawal_context=get_context,
+        withdrawn_editions=withdrawn_editions,
     ):
-        if not reserve_epias_dispatch(job_id, now, get_context()):
+        if not reserve_epias_dispatch(job_id, now, withdrawn_editions()):
             continue
         try:
             actors[METERING.actor].send(job_id)

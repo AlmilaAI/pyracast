@@ -12,6 +12,8 @@ import { useSessionState } from "@/lib/session-client";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
 import { PlantList } from "./plant-list";
 import { matchesSearch } from "./portfolio-search";
+import { useTomorrow } from "./tomorrow";
+import { TomorrowFile } from "./tomorrow-file";
 import {
     clearDraft,
     holdsDraft,
@@ -91,6 +93,7 @@ export function Portfolio() {
         { poll: cadence.live },
     );
     const rows = sites.data?.results ?? [];
+    const tomorrow = useTomorrow(tenant.id, rows, sites.updatedAt);
     const offerCreate = canManage && !creating && !savedDraft && !!sites.data;
     const openRef = useRef(true);
     useEffect(() => {
@@ -273,6 +276,11 @@ export function Portfolio() {
                             )}
                         </div>
                     )}
+                    <TomorrowFile
+                        tenant={tenant}
+                        sites={rows}
+                        tomorrow={tomorrow}
+                    />
                     <p className="fine" role="status">
                         {narrowed &&
                             t("shownOf", {
@@ -287,7 +295,11 @@ export function Portfolio() {
                     {sites.loading ? (
                         <p role="status">{t("loadingPlants")}</p>
                     ) : !sites.data ? null : filtered.length ? (
-                        <PlantList tenant={tenant.id} sites={filtered} />
+                        <PlantList
+                            tenant={tenant.id}
+                            sites={filtered}
+                            tomorrow={tomorrow}
+                        />
                     ) : (
                         <>
                             {rows.length ? (

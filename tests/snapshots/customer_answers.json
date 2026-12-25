@@ -1188,7 +1188,7 @@
               "expected_mwh": 10.0,
               "id": 1,
               "incident_id": null,
-              "kind": "short_stop",
+              "kind": "full_stop",
               "observed_through": "2026-11-09T10:00:00Z",
               "priority": "yellow",
               "review_status": "pending",
@@ -1316,11 +1316,13 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Plant",
                 "Plant (#1)",
+                null,
                 null,
                 null,
                 null,
@@ -1332,11 +1334,13 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Time zone",
                 "Europe/Istanbul",
+                null,
                 null,
                 null,
                 null,
@@ -1348,10 +1352,12 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Pyracast hourly error, total (MWh)",
+                null,
                 null,
                 null,
                 null,
@@ -1364,6 +1370,16 @@
                 null,
                 null,
                 null,
+                null,
+                null
+              ],
+              [
+                "Production in compared hours (MWh)",
+                null,
+                null,
+                null,
+                null,
+                null,
                 null
               ],
               [
@@ -1372,17 +1388,29 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Not counted",
-                "Full outages, curtailed hours and hours with a missing value",
+                "11 hours (missing data 11)",
+                null,
                 null,
                 null,
                 null,
                 null
               ],
               [
+                "Prepared on",
+                "9 November 2026",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                null,
                 null,
                 null,
                 null,
@@ -1394,6 +1422,7 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
+                "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
                 "Provisional",
                 "Status"
@@ -1402,6 +1431,7 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
+                null,
                 null,
                 null,
                 "Production not in yet"
@@ -3684,7 +3714,7 @@
               "expected_mwh": 10.0,
               "id": 1,
               "incident_id": null,
-              "kind": "short_stop",
+              "kind": "full_stop",
               "observed_through": "2026-11-09T10:00:00Z",
               "priority": "yellow",
               "review_status": "pending",
@@ -3812,11 +3842,13 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Plant",
                 "Plant (#1)",
+                null,
                 null,
                 null,
                 null,
@@ -3828,11 +3860,13 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Time zone",
                 "Europe/Istanbul",
+                null,
                 null,
                 null,
                 null,
@@ -3844,10 +3878,12 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Pyracast hourly error, total (MWh)",
+                null,
                 null,
                 null,
                 null,
@@ -3860,6 +3896,16 @@
                 null,
                 null,
                 null,
+                null,
+                null
+              ],
+              [
+                "Production in compared hours (MWh)",
+                null,
+                null,
+                null,
+                null,
+                null,
                 null
               ],
               [
@@ -3868,17 +3914,29 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Not counted",
-                "Full outages, curtailed hours and hours with a missing value",
+                "11 hours (missing data 11)",
+                null,
                 null,
                 null,
                 null,
                 null
               ],
               [
+                "Prepared on",
+                "9 November 2026",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                null,
                 null,
                 null,
                 null,
@@ -3890,6 +3948,7 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
+                "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
                 "Provisional",
                 "Status"
@@ -3898,6 +3957,7 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
+                null,
                 null,
                 null,
                 "Production not in yet"

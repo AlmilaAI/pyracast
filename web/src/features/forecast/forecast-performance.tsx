@@ -26,6 +26,7 @@ import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import { ComparisonExport } from "./comparison-export";
 import {
     calculatedAfterwardsRange,
+    planIsComparedForecast,
     provisionalRange,
     type ComparisonDayData,
     type MarkedRange,
@@ -388,6 +389,8 @@ function ComparisonResults({
                   requested: data.requested_days,
                   hours: data.compared_intervals,
               });
+    const copiedDays = days.filter(planIsComparedForecast).length;
+    const everyPlanCopied = copiedDays > 0 && copiedDays === data.compared_days;
     const provisional = provisionalRange(days);
     const calculatedAfterwards = calculatedAfterwardsRange(days);
     const markEachDay = (range: MarkedRange) =>
@@ -424,7 +427,16 @@ function ComparisonResults({
                             headingLevel="h3"
                             intervalMinutes={data.comparison_interval_minutes}
                             source={data}
+                            sameAsCompared={everyPlanCopied}
                         />
+                        {copiedDays > 0 && !everyPlanCopied && (
+                            <p className="fine">
+                                {t("plan_same_on_days", {
+                                    copied: copiedDays,
+                                    days: data.compared_days,
+                                })}
+                            </p>
+                        )}
                         <p className="fine comparison-coverage">
                             {coverageText}
                         </p>

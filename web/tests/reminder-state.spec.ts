@@ -397,7 +397,9 @@ for (const [status, outcome] of [
         });
         await page.goto("/app/");
         const card = page.getByRole("link", { name: /East array/ });
-        await expect(card).toHaveText(/^East array 5\sMWp\s*$/);
+        await expect(card).toHaveText(
+            /^East array 5\sMWp\s+No forecast for tomorrow\.\s*$/,
+        );
     });
 
 test("a plant whose forecast email is on and not known to have been sent says so", async ({

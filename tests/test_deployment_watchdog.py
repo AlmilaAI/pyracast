@@ -345,11 +345,12 @@ def test_unrecovered_runtime_is_reported_and_every_other_check_still_runs(
     assert watched.heartbeat() == {"state": "ok"}
 
 
-def test_a_failing_compose_call_is_reported_without_skipping_other_checks(
-    watched: Host, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("failing", [{"ps", "--all", "--quiet"}, {"docker", "inspect"}])
+def test_a_lasting_engine_fault_is_reported_without_skipping_other_checks(
+    watched: Host, monkeypatch: pytest.MonkeyPatch, failing: set[str]
 ) -> None:
     def broken(command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
-        if command[-3:] == ["ps", "--all", "--quiet"]:
+        if failing <= set(command):
             raise subprocess.CalledProcessError(1, command, "private-output")
         return watched.run(command, **options)
 
@@ -2369,6 +2370,47 @@ def test_a_project_without_containers_reports_every_service_missing() -> None:
         watchdog.SERVICES, "missing"
     )
     assert listing.commands == [["compose", "ps", "--all", "--quiet"]]
+
+
+class Engine:
+    """Fails the listing or the inspection during which its one-off container vanishes."""
+
+    def __init__(self, vanishing: str) -> None:
+        self.containers = {
+            "api-id": container("api", "healthy"),
+            "worker-id": container("worker", "unhealthy"),
+            "one-off-id": container("migrate", "running", one_off=True),
+        }
+        self.vanishing = vanishing
+        self.calls: list[str] = []
+
+    def command(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        assert options["check"]
+        call = "inspect" if command[:2] == ["docker", "inspect"] else "list"
+        self.calls.append(call)
+        if call == self.vanishing and self.containers.pop("one-off-id", None) is not None:
+            raise subprocess.CalledProcessError(1, command)
+        if call == "list":
+            return subprocess.CompletedProcess(command, 0, "\n".join(self.containers), "")
+        inspected = [self.containers[identifier] for identifier in command[2:]]
+        return subprocess.CompletedProcess(command, 0, json.dumps(inspected), "")
+
+
+@pytest.mark.parametrize(
+    ("vanishing", "calls"),
+    [("list", ["list", "list", "inspect"]), ("inspect", ["list", "inspect", "list", "inspect"])],
+)
+def test_a_container_that_ends_during_the_look_is_left_out_and_the_others_are_judged(
+    vanishing: str, calls: list[str]
+) -> None:
+    engine = Engine(vanishing)
+
+    assert watchdog.inspect_services(cast(watchdog.Run, engine), ["compose"]) == {
+        **dict.fromkeys(watchdog.SERVICES, "missing"),
+        "api": "healthy",
+        "worker": "unhealthy",
+    }
+    assert engine.calls == calls
 
 
 def test_containers_of_services_the_watchdog_does_not_supervise_are_ignored() -> None:

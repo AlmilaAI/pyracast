@@ -387,7 +387,10 @@ function lossState(
 }
 
 function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
-    if (row.effect === "plant_stopped") return "resumedQuestion";
+    if (row.effect === "plant_stopped")
+        return question === "ran_over"
+            ? "countedRunningQuestion"
+            : "resumedQuestion";
     if (question === "ran_over") return "countedBackQuestion";
     if (question === "expected_return") return "isItBackQuestion";
     return row.effect === "stations_out"

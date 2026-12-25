@@ -86,9 +86,9 @@ def _plant_steps(
     return found
 
 
-def approvals_waiting() -> dict[int, dict[WaitingStep, datetime]]:
+def approvals_waiting() -> dict[int, dict[WaitingStep, datetime | None]]:
     """When each registered plant and location change that still needs our decision was sent."""
-    found: dict[int, dict[WaitingStep, datetime]] = {}
+    found: dict[int, dict[WaitingStep, datetime | None]] = {}
     plants = with_review_started_at(
         Region.objects.active().filter(
             Exists(Plant.objects.active().filter(region_id=OuterRef("pk"))),
@@ -108,12 +108,18 @@ def approvals_waiting() -> dict[int, dict[WaitingStep, datetime]]:
 def waiting_steps(
     now: datetime,
     *,
-    approvals: Mapping[int, Mapping[WaitingStep, datetime]] | None = None,
+    approvals: Mapping[int, Mapping[WaitingStep, datetime | None]] | None = None,
+    plan_steps: Mapping[int, ScheduleSteps] | None = None,
 ) -> dict[int, tuple[WaitingStep, ...]]:
     """The steps waiting at each region, in WaitingStep order; the health count, its plant list
-    and the console's action links all read this one decision."""
+    and the console's action links all read this one decision. `plan_steps` holds every plant of
+    `plan_linked_plants`."""
     candidates = list(_candidates())
-    schedules = schedule_steps([plant.pk for plant in candidates if plant.in_plan_scope], now)
+    schedules = (
+        schedule_steps([plant.pk for plant in candidates if plant.in_plan_scope], now)
+        if plan_steps is None
+        else plan_steps
+    )
     found_by_region: dict[int, set[WaitingStep]] = {
         plant.region_id: _plant_steps(plant, schedules.get(plant.pk)) for plant in candidates
     }

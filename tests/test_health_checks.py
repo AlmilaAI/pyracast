@@ -188,12 +188,16 @@ def test_a_forecast_nobody_looks_at_is_late_only_once_the_morning_stands_still(
     pending_slot(visible[1], morning)
     work_ended(served[1], morning, late)
 
-    def counts(at: datetime) -> tuple[int, int]:
-        found = delivery_health(at, LAG).counts
-        return found["overdue_method_jobs"], found["tomorrow_missing"]
+    def counts(at: datetime) -> tuple[int, int, int]:
+        found = delivery_health(at, LAG)
+        return (
+            found.counts["overdue_method_jobs"],
+            found.counts["tomorrow_missing"],
+            found.silent_counts["tomorrow_missing"],
+        )
 
-    assert counts(late) == (1, 1)
-    assert counts(late + LAG + timedelta(seconds=1)) == (2, 2)
+    assert counts(late) == (1, 1, 0)
+    assert counts(late + LAG + timedelta(seconds=1)) == (2, 1, 1)
 
 
 @pytest.mark.django_db(transaction=True)

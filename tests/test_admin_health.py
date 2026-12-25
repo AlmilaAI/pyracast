@@ -5,13 +5,13 @@ from django.urls import reverse
 from django.utils.translation import override
 
 from pyracast.background.broker import QueueState
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.orchestration.delivery_health import (
     CHECKS,
     BrokerState,
     HealthReport,
     PhaseState,
 )
+from pyracast.orchestration.models import DispatcherPhase
 from pyracast.platform_admin.health import HealthCategory, summarize_health
 from tests.support.delivery_health import NOW
 
@@ -21,6 +21,7 @@ COUNTERS = [
     ("tomorrow_missing", "action", "plants"),
     ("forecasts_stopped", "action", "plants"),
     ("forecast_version_failed", "action", "plants"),
+    ("forecast_version_broken", "action", "plants"),
     ("regular_mail_not_planned", "action", "plants"),
     ("full_stops_not_checked", "action", "plants"),
     ("meter_days_missing", "action", "plants"),

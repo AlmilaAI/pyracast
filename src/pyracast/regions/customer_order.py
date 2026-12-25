@@ -3,6 +3,7 @@ from enum import IntEnum
 from typing import Any
 
 from django.db.models import Case, F, Q, QuerySet, SmallIntegerField, Value, When
+from django.db.models.lookups import Exact
 
 from pyracast.accounts.models import Membership
 from pyracast.errors import CONTACT_EMAIL
@@ -44,6 +45,14 @@ def visible_regions() -> QuerySet[Region]:
     return Region.objects.active().filter(tenant__in=customers.values("tenant"))
 
 
+def region_ids(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
+    return regions.values("pk")
+
+
+def workspace_ids(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
+    return regions.values("tenant")
+
+
 def rank_by(field: str, held_by: Callable[[QuerySet[Region]], QuerySet[Any, Any]]) -> Case:
     return Case(
         When(**{f"{field}__in": held_by(mailed_regions())}, then=Value(CustomerRank.MAILED)),
@@ -53,6 +62,18 @@ def rank_by(field: str, held_by: Callable[[QuerySet[Region]], QuerySet[Any, Any]
     )
 
 
+def silent_by(field: str, held_by: Callable[[QuerySet[Region]], QuerySet[Any, Any]]) -> Q:
+    """Held only by plants that nobody outside Pyracast sees. Work without a plant, such as the
+    market's catalogue, is everybody's."""
+    return Q(**{f"{field}__in": held_by(Region.objects.active())}) & Q(
+        Exact(rank_by(field, held_by), CustomerRank.SILENT.value)
+    )
+
+
+def region_rank() -> Case:
+    return rank_by("pk", region_ids)
+
+
 def plant_rank(plant: str) -> Case:
     """`plant` is the lookup path to the plant."""
-    return rank_by(f"{plant}__region", lambda regions: regions.values("pk"))
+    return rank_by(f"{plant}__region", region_ids)

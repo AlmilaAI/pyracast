@@ -5,6 +5,7 @@ from itertools import pairwise
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from django.db import models
 from django.db.models.fields.json import KeyTextTransform
 
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
@@ -33,6 +34,13 @@ from .forecast_update_scope import (
 LARGE_UPDATE_CONFIRMATION_THRESHOLD = 31
 IMPACT_START = datetime(2000, 1, 1, tzinfo=UTC)
 IMPACT_HORIZON = timedelta(days=14)
+
+
+class TomorrowForecast(models.TextChoices):
+    """What a full stop that is going on makes of tomorrow's forecast."""
+
+    ZERO = "zero", "Zero"
+    UNAFFECTED = "unaffected", "Unaffected"
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +90,10 @@ class ForecastUpdateImpact:
             "first_date": self.updating_first_date,
             "last_date": self.updating_last_date,
         }
+
+    def updates(self, day: date) -> bool:
+        first, last = self.updating_first_date, self.updating_last_date
+        return first is not None and last is not None and first <= day <= last
 
 
 def _evidence_from_row(row: PlantIncident, now: datetime) -> IncidentEvidence:
@@ -267,8 +279,10 @@ def incident_forecast_impact(
         inputs_map: dict[str, object] = (
             {"meter_known_by": rep.meter_known_by_raw} if rep.meter_known_by_raw is not None else {}
         )
-        effective_meter_end = recorded_meter_window_end(
-            rep.reference_at, inputs_map, call_days, zone
+        # A forecast read no reading of the hours after its reference time.
+        effective_meter_end = min(
+            rep.reference_at,
+            recorded_meter_window_end(rep.reference_at, inputs_map, call_days, zone),
         )
         try:
             before_facts, after_facts = (
@@ -391,3 +405,25 @@ def created_incidents_impact(
         *(_evidence_from_row(row, now) for row in created if row.cancelled_at is None),
     ]
     return incident_forecast_impact(plant, before, after, now)
+
+
+def tomorrow_forecast(
+    plant: Plant, row: PlantIncident, impacts: Sequence[ForecastUpdateImpact], now: datetime
+) -> TomorrowForecast | None:
+    """None without a forecast of tomorrow, for a stop that ends only in the course of it, and
+    where an ended stop still has tomorrow calculated anew without its hours."""
+    if row.cancelled_at is not None or row.effect != OutageEffect.PLANT_STOPPED:
+        return None
+    zone = plant.region.timezone
+    today = now.astimezone(ZoneInfo(zone)).date()
+    midnight = local_day_bounds(today, zone)[1]
+    if row.starts_at > now or (row.ends_at is not None and not now < row.ends_at <= midnight):
+        return None
+    tomorrow = today + timedelta(days=1)
+    if not eligible_live_issues(plant, today=today).filter(target_date=tomorrow).exists():
+        return None
+    if row.ends_at is None:
+        return TomorrowForecast.ZERO
+    if any(impact.updates(tomorrow) for impact in impacts):
+        return None
+    return TomorrowForecast.UNAFFECTED

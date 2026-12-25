@@ -6,6 +6,8 @@ import { AppLink } from "@/ui/app-link";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { siteName } from "./portfolio-search";
+import type { TomorrowReads } from "./tomorrow";
+import { TomorrowLine } from "./tomorrow-line";
 
 const unsent = new Set(["failed", "skipped", "cancelled"]);
 
@@ -54,9 +56,11 @@ function useProblem() {
 export function PlantList({
     tenant,
     sites,
+    tomorrow,
 }: {
     tenant: number;
     sites: Site[];
+    tomorrow: TomorrowReads;
 }) {
     const format = useFormat();
     const problemOf = useProblem();
@@ -73,6 +77,7 @@ export function PlantList({
                 const current = site.plant?.capacity.rows.find(
                     (row) => row.state === "current",
                 );
+                const read = tomorrow.get(site.id);
                 return (
                     <li key={site.id}>
                         <AppLink
@@ -99,6 +104,17 @@ export function PlantList({
                                 className="capacity-chevron"
                                 aria-hidden="true"
                             />
+                            {read && site.plant && (
+                                <>
+                                    {" "}
+                                    <span className="plant-row-tomorrow">
+                                        <TomorrowLine
+                                            read={read}
+                                            units={site.plant.display_units}
+                                        />
+                                    </span>
+                                </>
+                            )}
                             {problem && (
                                 <>
                                     {" "}

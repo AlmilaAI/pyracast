@@ -13,11 +13,11 @@ from django.utils.translation import gettext as _
 from pyracast.accounts.authorization import Platform, lock_platform_operator
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, ErrorCode, ForbiddenError
-from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.forecast_delivery import resume_delivery
 from pyracast.notifications.formats import long_day
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.regular_plan import first_slot
+from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach.models import Offer, OfferState
 from pyracast.outreach.offers import accepted_offer_from, istanbul_day, regions_of
 from pyracast.outreach.people import Firm, regions_mailing_their_firm, team

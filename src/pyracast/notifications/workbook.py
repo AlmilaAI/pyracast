@@ -18,7 +18,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.local_time import local_day_bounds
 from pyracast.notifications.formats import day_text, utc_offset
-from pyracast.notifications.presentation import Figure, figure, interval_value
+from pyracast.notifications.presentation import Figure, figure, interval_value, listed_intervals
 from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
@@ -144,7 +144,7 @@ def _notes(
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
     today, tomorrow = report.days[0].day, report.days[-1].day
     if state := report.state_in_service:
-        line = assumed_state_line(state, report.display_units, today=today)
+        line = assumed_state_line(state, report)
         notes.append(f"{day_text(tomorrow)}: {line.replace(NBSP, ' ')}")
     if unchecked := unchecked_outages_line(report):
         notes.append(unchecked)
@@ -267,7 +267,7 @@ def _interval_section(
         _row(sheet, row, widths, _INK, [(day.day, len(widths), day_format)])
         row += 1
         _row(sheet, row, widths, _INK, titles)
-        for item in items:
+        for item in listed_intervals(items, units):
             row += 1
             cells = [
                 _time(item.start, zone, offset=offset),

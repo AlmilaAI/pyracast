@@ -4,7 +4,7 @@
 {% block heading %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% if row.mail.workspace_deleted %}{% url 'admin:workspace_emails' %}{% else %}{% url 'admin:workspace_email_firm' %}?{{ firm_query }}{% endif %}">{{ firm.name }}</a>{% endblock %}
 {% block content %}<div class="form-page">
-  {% if note.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" with form=note %}</section>{% endif %}
+  {% if refused %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" with form=refused %}</section>{% endif %}
   {% if row.mail.status == "uncertain" %}<p class="callout callout--warn">{% translate "It is not known whether this offer left, so it counts as sent. Look in the mailbox's sent folder; if it is not there, record that it did not reach the address." %}</p>{% endif %}
   <section class="panel" aria-labelledby="offer-title"><div class="panel-head"><h2 id="offer-title">{{ offer.offer.plant_name }}</h2><span class="badge badge--{{ offer.state.badge }}">{{ offer.state.label }}</span></div>
     <dl class="facts facts--compact">
@@ -33,8 +33,10 @@
     </dl>
     <form method="post" class="form-actions" action="{% url 'admin:workspace_email_offer_confirmation' row.mail.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.mail.revision|unlocalize }}"><button type="submit" class="btn btn--primary">{% translate "I sent the confirmation" %}</button></form>{% endif %}
   </section>{% endif %}
-  <form method="post" class="panel form">{% csrf_token %}{{ form.revision }}
+  {% if invoice %}{% include "admin/workspace/email_invoice.html" %}{% endif %}
+  <form method="post" class="panel form" action="{% url 'admin:workspace_email_offer_answer' row.mail.pk %}">{% csrf_token %}{{ form.revision }}
     {% if answered %}<details class="disclosure"{% if form.errors %} open{% endif %}><summary>{% translate "Change the answer" %}</summary>{% endif %}
+    {% if invoice.invoice %}<p class="callout callout--warn">{% translate "An invoice stands for this offer. Cancel the invoice first." %}</p>{% endif %}
     {% include "admin/workspace/field.html" with field=form.answer %}
     <div class="offer-open-until">{% include "admin/workspace/field.html" with field=form.open_until %}</div>
     <fieldset class="group offer-acceptance"><legend>{% translate "Acceptance" %}</legend>

@@ -7,11 +7,11 @@ from django.db import OperationalError, connection
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.failures import ItemsFailedError
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.method_forecasts import retrospective_throttle
 from pyracast.method_forecasts.background_admission import CycleAdmission
 from pyracast.orchestration import dispatcher, reconcile
 from pyracast.orchestration.kinds import register_actors
+from pyracast.orchestration.models import DispatcherStatus
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

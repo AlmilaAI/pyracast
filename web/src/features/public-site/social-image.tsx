@@ -30,13 +30,13 @@ export function createSocialImage(language: Language) {
             >
                 <div style={{ fontSize: 76, maxWidth: 900, lineHeight: 1.1 }}>
                     {language === "tr"
-                        ? "Yarının üretimini bugünden planlayın."
-                        : "Plan tomorrow’s solar production."}
+                        ? "Yarının saatlik üretim tahmini"
+                        : "Tomorrow’s hourly production forecast"}
                 </div>
                 <div style={{ color: colours.muted, fontSize: 28 }}>
                     {language === "tr"
-                        ? "Üretim tahmini · Gerçekleşen üretim · Tek çalışma alanı"
-                        : "Generation forecast · Actual production · One workspace"}
+                        ? "Güneş santralinizin tahmini her sabah 09:00’da e-postanızda"
+                        : "For your solar plant, in your inbox at 09:00 every morning"}
                 </div>
             </div>
             <div style={{ color: colours.accent, fontSize: 24 }}>

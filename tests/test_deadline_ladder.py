@@ -20,9 +20,10 @@ from pyracast import outbound
 from pyracast.background import broker as broker_module
 from pyracast.background import deadlines
 from pyracast.metering import jobs as metering_jobs
+from pyracast.method_forecasts.background_admission import COMPUTATIONS, WEATHER_POINTS
 from pyracast.notifications import jobs as notification_jobs
 from pyracast.notifications import outbox
-from pyracast.orchestration.kinds import register_actors
+from pyracast.orchestration.kinds import BACKGROUND_QUEUE, CENTRE_RUN, register_actors
 from pyracast.orchestration.management.commands import dispatch, worker
 from scripts import dev as launcher
 
@@ -165,6 +166,13 @@ def test_the_drain_outlasts_every_actor_and_the_stop_grace_outlasts_the_drain() 
     services = compose_services()
     for name in ("worker", "background", "notifications", "dispatcher"):
         assert duration(services[name]["stop_grace_period"]) >= deadlines.STOP_GRACE, name
+
+
+def test_no_job_waits_behind_the_long_reading_of_a_weather_centre() -> None:
+    command = compose_services()["background"]["command"]
+
+    assert command[command.index("--queues") + 1 :] == [BACKGROUND_QUEUE] == [CENTRE_RUN.queue]
+    assert int(command[command.index("--threads") + 1]) == WEATHER_POINTS + COMPUTATIONS + 1
 
 
 def test_the_worker_drains_for_the_drain_bound() -> None:

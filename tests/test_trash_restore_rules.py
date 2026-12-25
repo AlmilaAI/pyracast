@@ -24,7 +24,6 @@ from tests.support.domain import NOW, System
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import with_provider_rows
 from tests.support.trash_operations import sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -96,7 +95,6 @@ def test_a_purge_logs_one_record_naming_what_it_removed_without_names_places_or_
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    system = with_provider_rows(system)
     Region.objects.filter(pk=system.region.pk).update(
         name="Secret Valley", latitude=12.345678, longitude=98.765432
     )
@@ -110,8 +108,7 @@ def test_a_purge_logs_one_record_naming_what_it_removed_without_names_places_or_
     records = [record for record in caplog.records if record.msg.startswith("trash_purged")]
     assert [record.getMessage() for record in records] == [
         f"trash_purged kind=region region_id={system.region.pk} tenant_id={system.tenant.pk} "
-        f"deleted_at={NOW.isoformat()} plant_ids=[{plant.pk}] "
-        f"bindings=[fixture:{system.account.pk}:site]"
+        f"deleted_at={NOW.isoformat()} plant_ids=[{plant.pk}]"
     ]
     assert records[0].levelno == logging.INFO
     text = records[0].getMessage()
@@ -137,7 +134,6 @@ def test_a_purge_over_several_cycles_logs_what_its_first_cycle_found(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    system = with_provider_rows(system)
     trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     caplog.set_level(logging.INFO, logger="pyracast.trash")
     monkeypatch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 1)
@@ -153,8 +149,7 @@ def test_a_purge_over_several_cycles_logs_what_its_first_cycle_found(
         record.getMessage() for record in caplog.records if record.msg.startswith("trash_")
     ] == [
         f"trash_purged kind=region region_id={system.region.pk} tenant_id={system.tenant.pk} "
-        f"deleted_at={NOW.isoformat()} plant_ids=[{plant.pk}] "
-        f"bindings=[fixture:{system.account.pk}:site]"
+        f"deleted_at={NOW.isoformat()} plant_ids=[{plant.pk}]"
     ]
 
 

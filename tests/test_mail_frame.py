@@ -1,6 +1,7 @@
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import date
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
@@ -68,6 +69,18 @@ MAILS: dict[str, dict[str, Any]] = {
     "mail/offer_reminder.html": OFFER_MAIL,
     "mail/outreach.html": OUTREACH_MAIL | {"comparison": COMPARISON, "closing": "Last sentence?"},
     "mail/test_message.html": {},
+    "mail/waiting_tasks.html": {
+        "title": "1 task waits for you",
+        "lines": [
+            {
+                "text": "Invoice 1 is 7 days late: look in the bank first",
+                "offer": {"plant_name": "Plant", "mail": {"firm_name": "Tenant"}},
+                "also_open": "This company's other open invoices: 2; together 100 TL",
+                "since": date(2026, 11, 15),
+            }
+        ],
+        "console_url": URL,
+    },
     "mail/workspace_invitation.html": {
         "subject": "You are invited to Tenant",
         "workspace": "Tenant",

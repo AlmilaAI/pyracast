@@ -12,10 +12,10 @@ from pyracast.background import actor as actor_module
 from pyracast.background.actor import job_actor
 from pyracast.background.deadlines import ACTORS, DRAIN, LEASE, STOP_GRACE, TIME_LIMIT, ActorBound
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.orchestration import dispatcher, kinds
 from pyracast.orchestration.kinds import KINDS, QUEUES, WORKER_QUEUES, register_actors
+from pyracast.orchestration.models import DispatcherPhase
 from tests.support.domain import NOW
 
 

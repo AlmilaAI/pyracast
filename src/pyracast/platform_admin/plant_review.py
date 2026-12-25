@@ -128,6 +128,7 @@ from pyracast.platform_admin.read_models import (
     production_review_url,
     review_context,
 )
+from pyracast.platform_admin.silent_record import silent_record_of
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
     approval_estimate,
@@ -947,6 +948,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "retrospective_available": primary_plant is not None
             and (computable_period(primary_plant, now) is not None or has_requests(primary_plant)),
             "action_form": page.action_form,
+            "silent_record": silent_record_of(primary_plant)
+            if primary_plant is not None and page.region.status == RegionStatus.PENDING
+            else None,
             "review_reload": stale_review
             or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE)
             or stale_facts,

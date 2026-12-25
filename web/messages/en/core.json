@@ -243,7 +243,13 @@
         "emailChanged": "{email} is now your address.",
         "shownOf": "{shown, number} of {total, number} plants shown",
         "awaitingSetup": "An administrator will finish it",
-        "forecastEmail": "Forecast email: {state}"
+        "forecastEmail": "Forecast email: {state}",
+        "tomorrowTotal": "Tomorrow <strong>{energy}</strong>",
+        "tomorrowNone": "No forecast for tomorrow.",
+        "tomorrowIncomplete": "Tomorrow's forecast lacks some hours.",
+        "tomorrowReading": "Loading tomorrow's forecast…",
+        "tomorrowUnreadable": "Tomorrow's forecast cannot be read right now.",
+        "tomorrowAllPlants": "Tomorrow, all plants (Excel)"
     },
     "Session": {
         "signingOut": "Signing out…",
@@ -309,7 +315,8 @@
             "mounting": "Mounting",
             "production_start": "Production start date",
             "eic": "EIC code",
-            "workspace": "Workspace"
+            "workspace": "Workspace",
+            "all_plants_mwh": "Total ({unit})"
         },
         "words": {
             "mixed": "Different statuses",
@@ -323,11 +330,14 @@
             "dual_axis": "Dual-axis tracking",
             "other": "Other",
             "multiple_arrays": "Multiple arrays",
-            "uploaded": "Uploaded file"
+            "uploaded": "Uploaded file",
+            "no_forecast": "No forecast",
+            "unreadable_forecast": "Could not be read"
         },
         "files": {
             "outages": "outages",
-            "technical_details": "technical-details"
+            "technical_details": "technical-details",
+            "all_plants": "all-plants"
         }
     },
     "SocialAuth": {
@@ -455,7 +465,6 @@
         "PreparedMessageKind": {
             "current": "Forecast",
             "saved_complete": "Newer forecast data was not available.",
-            "saved_partial": "Data is missing for some hours.",
             "unavailable": "No forecast data."
         },
         "WorkspaceRole": {

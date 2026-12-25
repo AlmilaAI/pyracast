@@ -1,0 +1,4 @@
+{% autoescape off %}{{ greeting }}
+
+{{ invoice }} sayılı, {{ due }} vadeli faturamızın ödemesini hesabımızda göremedik. Ödediyseniz dekontu yanıtlamanız yeterli. Ödeme gününüz belliyse yazın, ona göre bekleriz. Hizmetiniz aynen sürüyor.
+{% endautoescape %}

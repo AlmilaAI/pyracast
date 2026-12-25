@@ -14,7 +14,6 @@ from pyracast.background.failures import (
     queue_full,
     record_published,
 )
-from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.outbox import (
     claim_and_send_one_urgent_mail,
@@ -25,6 +24,8 @@ from pyracast.notifications.outbox import (
 )
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
+from pyracast.orchestration.models import RestoreHold
+from pyracast.outreach.waiting_mail import tell_what_waits
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,11 @@ def _ask_about_zero_prices(now: datetime) -> int:
     return 0
 
 
+def _tell_what_waits(now: datetime) -> int:
+    tell_what_waits(now)
+    return 0
+
+
 def dispatch_notifications(
     actor: Actor[[int], None], mail_actor: Actor[[int], None], now: datetime
 ) -> int:
@@ -78,6 +84,7 @@ def dispatch_notifications(
             phase="notification",
         ),
         partial(_ask_about_zero_prices, now),
+        partial(_tell_what_waits, now),
     )
     published: list[int | None] = []
     failed = 0

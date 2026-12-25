@@ -116,9 +116,7 @@ def test_notification_filters_match_counter_boundaries_across_schedules(
         "old_missed": delivery(
             schedule, "skipped", scheduled=RECENT - BEFORE, error="missed_schedule"
         ),
-        "partial": delivery(
-            schedule, "sent", scheduled=RECENT, kind="saved_partial", complete=False
-        ),
+        "partial": delivery(schedule, "sent", scheduled=RECENT, kind="current", complete=False),
         "complete": delivery(schedule, "sent", kind="current", complete=True),
         "missing": delivery(schedule, "sent", kind="unavailable"),
         "auth": delivery(schedule, "retry", error="mail_credentials_rejected"),

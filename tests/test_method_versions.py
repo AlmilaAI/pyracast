@@ -25,7 +25,6 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     MethodIssueStatus,
     MountKind,
-    PublishedSeries,
     ThermalClass,
 )
 from tests.support.method_issues import (
@@ -393,17 +392,6 @@ def test_method_version_series_and_slot_uniqueness_constraints(
             inputs={},
             diagnostics={},
         )
-    for offset, series in enumerate(
-        ("open-blend-v4", "open-blend-v5", "open-blend-v5-shared", "open-blend-v6")
-    ):
-        PublishedSeries.objects.create(
-            plant=plant,
-            series=series,
-            first_day=target + timedelta(days=offset),
-            recorded_at=SLOT + timedelta(minutes=offset),
-            actor=system.admin,
-            reason=f"Publish {series}",
-        )
 
     with pytest.raises(IntegrityError) as bad_version, transaction.atomic():
         MethodIssue.objects.create(
@@ -428,17 +416,6 @@ def test_method_version_series_and_slot_uniqueness_constraints(
         )
     assert violated_constraint(bad_version.value) == "methodissue_version_chk"
 
-    with pytest.raises(IntegrityError) as bad_series, transaction.atomic():
-        PublishedSeries.objects.create(
-            plant=plant,
-            series="open-blend-v9",
-            first_day=target,
-            recorded_at=SLOT,
-            actor=system.admin,
-            reason="Invalid series",
-        )
-    assert violated_constraint(bad_series.value) == "publishedseries_series_chk"
-
     with pytest.raises(IntegrityError) as duplicate_slot, transaction.atomic():
         MethodIssue.objects.create(
             plant=plant,
@@ -461,3 +438,21 @@ def test_method_version_series_and_slot_uniqueness_constraints(
             diagnostics={},
         )
     assert violated_constraint(duplicate_slot.value) == "methodissue_slot_day_uniq"
+
+
+@pytest.mark.parametrize(
+    ("version", "reads"),
+    [
+        ("open-blend-v2", False),
+        ("open-blend-v3", False),
+        ("open-blend-v4", False),
+        ("open-blend-v5", True),
+        ("open-blend-v5-shared", True),
+        ("open-blend-v6", True),
+        ("open-blend-v99", True),
+    ],
+)
+def test_only_the_three_oldest_versions_keep_the_whole_cap(version: str, reads: bool) -> None:
+    from pyracast.method_forecasts.forecast_update_scope import reads_inverter_ac
+
+    assert reads_inverter_ac([MethodIssue(version=version)]) is reads

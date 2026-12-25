@@ -5,6 +5,10 @@ The marketing and legal pages: `web/src/features/public-site`, `web/src/lib/publ
 
 - A public page renders from copy held in code with no database or API call; only its language link calls
   the API.
+- The front page shows the morning email itself, rendered for an invented plant from the email's own template
+  by `scripts/generate_example_mail.py`; a test fails while the stored one differs from the template.
+- It offers one next step, an email to us: a plant we already follow has a workspace, and a new account would
+  start a second one. It promises nothing in figures: closeness is shown on the reader's own plant.
 - A new page joins the page list in `web/src/lib/public-metadata.ts`, which the sitemap and the proxy read.
   The site origin is also written in `web/src/app/layout.tsx`; change both together.
 - The path decides a page's language. The proxy overwrites any client-sent language header and sends a

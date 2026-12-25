@@ -44,6 +44,7 @@ const COLUMN_UNITS = {
     mounting: null,
     production_start: null,
     eic: null,
+    all_plants_mwh: "energy",
 } as const satisfies Record<string, keyof ExportUnits | null>;
 
 export type ExportColumn = keyof typeof COLUMN_UNITS;
@@ -68,7 +69,9 @@ export type ExportWord =
     | "tracking"
     | "dual_axis"
     | "other"
-    | "multiple_arrays";
+    | "multiple_arrays"
+    | "no_forecast"
+    | "unreadable_forecast";
 
 type Group = keyof Vocabulary;
 type Label = { [G in Group]: { group: G; value: Vocabulary[G] } }[Group];
@@ -86,9 +89,12 @@ export type SheetCell =
 
 export type ExportCell = SheetCell | ExportText;
 
+// A plant's name heads its column of energy.
+export type ExportHeader = ExportColumn | { plant: string };
+
 export type ExportFile = {
     filename: string;
-    header: readonly ExportColumn[];
+    header: readonly ExportHeader[];
     rows: readonly (readonly ExportCell[])[];
     units: ExportUnits;
 };
@@ -110,7 +116,11 @@ export function readable(file: ExportFile, texts: ExportTexts): Sheet {
             ? texts.text(cell)
             : cell;
     return {
-        header: file.header.map((column) => texts.column(column, file.units)),
+        header: file.header.map((column) =>
+            typeof column === "object"
+                ? `${column.plant} (${file.units.energy})`
+                : texts.column(column, file.units),
+        ),
         rows: file.rows.map((row) => row.map(value)),
     };
 }

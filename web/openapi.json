@@ -8417,27 +8417,18 @@
                     "location_change_rejected",
                     "location_change_withdrawn",
                     "location_change_rebased",
-                    "binding_configured",
-                    "connection_validated",
-                    "connection_validation_failed",
                     "region_approved",
                     "region_rejected",
                     "region_suspended",
                     "region_resubmitted",
                     "region_trashed",
                     "region_restored",
-                    "collection_schedule_updated",
                     "reminder_schedule_updated",
                     "delivery_ended",
-                    "delivery_resumed",
-                    "historical_reference_imported",
-                    "reference_capacity_normalized",
-                    "provider_account_created",
-                    "provider_secret_rotated",
-                    "provider_cooldown_cleared"
+                    "delivery_resumed"
                 ],
                 "type": "string",
-                "description": "* `region_created` - Plant sent for approval\n* `region_renamed` - Plant renamed\n* `location_change_requested` - Location change requested\n* `location_change_approved` - Location change approved\n* `location_change_rejected` - Location change rejected\n* `location_change_withdrawn` - Location change withdrawn\n* `location_change_rebased` - Location change request moved to the new revision\n* `binding_configured` - Provider connection configured\n* `connection_validated` - Provider connection validated\n* `connection_validation_failed` - Provider connection validation failed\n* `region_approved` - Plant approved\n* `region_rejected` - Plant not approved\n* `region_suspended` - Plant suspended\n* `region_resubmitted` - Plant sent for approval again\n* `region_trashed` - Plant moved to recycle bin\n* `region_restored` - Plant restored\n* `collection_schedule_updated` - Forecast update times changed\n* `reminder_schedule_updated` - Forecast email updated\n* `delivery_ended` - Forecast delivery turned off\n* `delivery_resumed` - Forecast delivery turned on again\n* `historical_reference_imported` - Historical reference imported\n* `reference_capacity_normalized` - Reference capacity normalized\n* `provider_account_created` - Provider account created\n* `provider_secret_rotated` - Provider key rotated\n* `provider_cooldown_cleared` - Provider request pause cleared"
+                "description": "* `region_created` - Plant sent for approval\n* `region_renamed` - Plant renamed\n* `location_change_requested` - Location change requested\n* `location_change_approved` - Location change approved\n* `location_change_rejected` - Location change rejected\n* `location_change_withdrawn` - Location change withdrawn\n* `location_change_rebased` - Location change request moved to the new revision\n* `region_approved` - Plant approved\n* `region_rejected` - Plant not approved\n* `region_suspended` - Plant suspended\n* `region_resubmitted` - Plant sent for approval again\n* `region_trashed` - Plant moved to recycle bin\n* `region_restored` - Plant restored\n* `reminder_schedule_updated` - Forecast email updated\n* `delivery_ended` - Forecast delivery turned off\n* `delivery_resumed` - Forecast delivery turned on again"
             },
             "BalanceGroupOperationEnum": {
                 "enum": ["add", "correct", "revoke"],
@@ -8547,11 +8538,6 @@
                 ],
                 "type": "string",
                 "description": "* `manual` - Manual\n* `realtime_generation` - Real-time generation\n* `settlement_injection` - Settlement injection"
-            },
-            "BindingHealthEnum": {
-                "enum": ["unknown", "healthy", "error"],
-                "type": "string",
-                "description": "* `unknown` - Unknown\n* `healthy` - Healthy\n* `error` - Error"
             },
             "BlankEnum": {
                 "enum": [""]
@@ -9302,62 +9288,6 @@
                     }
                 },
                 "required": ["code", "id", "state"]
-            },
-            "CollectionEndpointEnum": {
-                "enum": [
-                    "forecasts",
-                    "estimated_actuals",
-                    "historical_import",
-                    "scaled_forecasts",
-                    "scaled_estimated_actuals"
-                ],
-                "type": "string",
-                "description": "* `forecasts` - Forecasts\n* `estimated_actuals` - Estimated actuals\n* `historical_import` - Historical import\n* `scaled_forecasts` - Scaled forecasts\n* `scaled_estimated_actuals` - Scaled estimated actuals"
-            },
-            "CollectionJobErrorEnum": {
-                "enum": [
-                    "history_window_closed",
-                    "attempts_exhausted",
-                    "forecast_superseded",
-                    "binding_not_current",
-                    "schedule_disabled",
-                    "slot_not_configured",
-                    "schedule_changed",
-                    "history_incomplete",
-                    "history_already_archived",
-                    "provider_authentication_failed",
-                    "provider_allowance_exhausted",
-                    "provider_access_denied",
-                    "provider_site_not_found",
-                    "provider_throttled",
-                    "provider_server_error",
-                    "provider_unreachable",
-                    "provider_invalid_response",
-                    "provider_configuration_invalid",
-                    "account_unavailable",
-                    "history_budget_reserved",
-                    "quota_exhausted",
-                    "provider_failure",
-                    "provider_unexpected_failure",
-                    "invalid_source_kind",
-                    "calculation_failure",
-                    "lock_contention",
-                    "publication_failure"
-                ],
-                "type": "string",
-                "description": "* `history_window_closed` - History window closed\n* `attempts_exhausted` - Attempts exhausted\n* `forecast_superseded` - Forecast superseded\n* `binding_not_current` - Binding not current\n* `schedule_disabled` - Schedule disabled\n* `slot_not_configured` - Slot not configured\n* `schedule_changed` - Schedule changed\n* `history_incomplete` - History incomplete\n* `history_already_archived` - History already archived\n* `provider_authentication_failed` - Provider authentication failed\n* `provider_allowance_exhausted` - Provider allowance exhausted\n* `provider_access_denied` - Provider access denied\n* `provider_site_not_found` - Provider site not found\n* `provider_throttled` - Provider throttled\n* `provider_server_error` - Provider server error\n* `provider_unreachable` - Provider unreachable\n* `provider_invalid_response` - Provider invalid response\n* `provider_configuration_invalid` - Provider configuration invalid\n* `account_unavailable` - Account unavailable\n* `history_budget_reserved` - History budget reserved\n* `quota_exhausted` - Quota exhausted\n* `provider_failure` - Provider failure\n* `provider_unexpected_failure` - Provider unexpected failure\n* `invalid_source_kind` - Invalid source kind\n* `calculation_failure` - Calculation failure\n* `lock_contention` - Lock contention\n* `publication_failure` - Publication failure"
-            },
-            "CollectionJobStatusEnum": {
-                "enum": [
-                    "pending",
-                    "running",
-                    "retry",
-                    "succeeded",
-                    "failed",
-                    "stale"
-                ],
-                "type": "string",
-                "description": "* `pending` - Pending\n* `running` - Running\n* `retry` - Retry\n* `succeeded` - Succeeded\n* `failed` - Failed\n* `stale` - Stale"
             },
             "ComparisonIntervalMinutesEnum": {
                 "enum": [15, 60],
@@ -10804,6 +10734,17 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "tomorrow_forecast": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/TomorrowForecastEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     }
                 },
                 "required": [
@@ -11918,9 +11859,9 @@
                 "required": ["code", "message"]
             },
             "OutageCandidateKindEnum": {
-                "enum": ["short_stop", "persistent_derating", "full_stop"],
+                "enum": ["persistent_derating", "full_stop"],
                 "type": "string",
-                "description": "* `short_stop` - Short stop\n* `persistent_derating` - Persistent derating\n* `full_stop` - Full stop"
+                "description": "* `persistent_derating` - Persistent derating\n* `full_stop` - Full stop"
             },
             "OutageCandidateLink": {
                 "type": "object",
@@ -12822,21 +12763,12 @@
                     "observations_imported",
                     "production_imported",
                     "production_changed",
-                    "calibration_requested",
-                    "calibration_scheduled",
-                    "calibration_completed",
-                    "calibration_activated",
-                    "calibration_automatically_activated",
-                    "calibration_reset",
-                    "calibration_automation_enabled",
-                    "calibration_automation_disabled",
-                    "calibration_automatic_skipped",
                     "outage_history_rechecked",
                     "regime_changed",
                     "forecast_interval_changed"
                 ],
                 "type": "string",
-                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `calibration_requested` - Calibration requested\n* `calibration_scheduled` - Calibration scheduled\n* `calibration_completed` - Calibration completed\n* `calibration_activated` - Calibration activated\n* `calibration_automatically_activated` - Calibration automatically activated\n* `calibration_reset` - Calibration reset\n* `calibration_automation_enabled` - Automatic calibration enabled\n* `calibration_automation_disabled` - Automatic calibration disabled\n* `calibration_automatic_skipped` - Automatic calibration skipped\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed\n* `forecast_interval_changed` - Forecast interval changed"
+                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed\n* `forecast_interval_changed` - Forecast interval changed"
             },
             "PlantForecastIntervalInput": {
                 "type": "object",
@@ -13407,11 +13339,6 @@
                 },
                 "required": ["expected_revision", "name", "production_start"]
             },
-            "PowerBasisEnum": {
-                "enum": ["ac", "dc"],
-                "type": "string",
-                "description": "* `ac` - AC\n* `dc` - DC"
-            },
             "PowerIntervalOutput": {
                 "type": "object",
                 "properties": {
@@ -13466,14 +13393,9 @@
                 "description": "* `xlsx` - Workbook\n* `plain` - Plain text"
             },
             "PreparedMessageKindEnum": {
-                "enum": [
-                    "current",
-                    "saved_complete",
-                    "saved_partial",
-                    "unavailable"
-                ],
+                "enum": ["current", "saved_complete", "unavailable"],
                 "type": "string",
-                "description": "* `current` - Current forecast\n* `saved_complete` - Saved complete forecast\n* `saved_partial` - Saved partial forecast\n* `unavailable` - Unavailable"
+                "description": "* `current` - Current forecast\n* `saved_complete` - Saved complete forecast\n* `unavailable` - Unavailable"
             },
             "ProductionChangeActionEnum": {
                 "enum": ["set", "revert"],
@@ -13829,11 +13751,481 @@
                     },
                     "review": {
                         "type": "object",
-                        "additionalProperties": {}
+                        "properties": {
+                            "refusal_code": {
+                                "enum": [
+                                    "column_without_heading",
+                                    "empty_file",
+                                    "file_limits",
+                                    "formula_column",
+                                    "no_production_column",
+                                    "no_times",
+                                    "no_unit_fits",
+                                    "no_valid_rows",
+                                    "repeated_heading",
+                                    "sheets_differ",
+                                    "sun_offset_exceeded",
+                                    "unreadable_file",
+                                    "unsupported_interval",
+                                    "wrong_meter_basis",
+                                    "zero_power_ceiling"
+                                ],
+                                "type": "string"
+                            },
+                            "mixed_days": {
+                                "type": "object",
+                                "properties": {
+                                    "count": {
+                                        "type": "integer"
+                                    },
+                                    "days": {
+                                        "type": "integer"
+                                    },
+                                    "first_days": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
+                                },
+                                "required": ["count", "days", "first_days"]
+                            },
+                            "file_basis": {
+                                "enum": ["net_export", "ac_generation"],
+                                "type": "string",
+                                "description": "* `net_export` - Energy delivered to the grid\n* `ac_generation` - Inverter output"
+                            },
+                            "interval_minutes": {
+                                "type": "integer",
+                                "nullable": true
+                            },
+                            "interval_lengths": {
+                                "type": "array",
+                                "items": {
+                                    "type": "integer"
+                                }
+                            },
+                            "period": {
+                                "type": "object",
+                                "properties": {
+                                    "first_day": {
+                                        "type": "string"
+                                    },
+                                    "last_day": {
+                                        "type": "string"
+                                    },
+                                    "days": {
+                                        "type": "integer"
+                                    }
+                                },
+                                "required": ["days", "first_day", "last_day"]
+                            },
+                            "timezone": {
+                                "type": "string"
+                            },
+                            "measurement_basis": {
+                                "type": "string"
+                            },
+                            "questions": {
+                                "type": "array",
+                                "items": {
+                                    "enum": [
+                                        "column",
+                                        "light_column",
+                                        "timestamp_edge",
+                                        "unit"
+                                    ],
+                                    "type": "string"
+                                }
+                            },
+                            "column_options": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "column": {
+                                            "type": "string"
+                                        },
+                                        "non_empty": {
+                                            "type": "integer"
+                                        },
+                                        "samples": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "example_producing_row": {
+                                            "type": "object",
+                                            "properties": {
+                                                "raw": {
+                                                    "type": "string"
+                                                },
+                                                "start": {
+                                                    "type": "string"
+                                                },
+                                                "end": {
+                                                    "type": "string"
+                                                },
+                                                "value": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "inferred_unit": {
+                                            "oneOf": [
+                                                {
+                                                    "enum": [
+                                                        "kW",
+                                                        "MW",
+                                                        "kWh",
+                                                        "MWh"
+                                                    ],
+                                                    "type": "string"
+                                                },
+                                                {
+                                                    "enum": [""],
+                                                    "type": "string"
+                                                }
+                                            ]
+                                        },
+                                        "unit_choices": {
+                                            "type": "array",
+                                            "items": {
+                                                "enum": [
+                                                    "kW",
+                                                    "MW",
+                                                    "kWh",
+                                                    "MWh"
+                                                ],
+                                                "type": "string"
+                                            }
+                                        },
+                                        "fits_capacity": {
+                                            "type": "boolean"
+                                        },
+                                        "refusal_code": {
+                                            "enum": [
+                                                "formula_column",
+                                                "no_unit_fits"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "column",
+                                        "example_producing_row",
+                                        "fits_capacity",
+                                        "inferred_unit",
+                                        "non_empty",
+                                        "samples",
+                                        "unit_choices"
+                                    ]
+                                }
+                            },
+                            "light_options": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "column": {
+                                "type": "string"
+                            },
+                            "file_unit": {
+                                "type": "string"
+                            },
+                            "timestamp_edge": {
+                                "type": "string"
+                            },
+                            "offset_minutes": {
+                                "type": "integer"
+                            },
+                            "offset_periods": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "first_day": {
+                                            "type": "string"
+                                        },
+                                        "last_day": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": ["first_day", "last_day"]
+                                }
+                            },
+                            "findings": {
+                                "type": "object",
+                                "properties": {
+                                    "above_capacity": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    },
+                                    "spike": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    },
+                                    "frozen": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    },
+                                    "night_output": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    },
+                                    "no_production": {
+                                        "type": "object",
+                                        "properties": {
+                                            "count": {
+                                                "type": "integer"
+                                            },
+                                            "days": {
+                                                "type": "integer"
+                                            },
+                                            "first_days": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "count",
+                                            "days",
+                                            "first_days"
+                                        ]
+                                    }
+                                }
+                            },
+                            "standing_still": {
+                                "type": "integer"
+                            },
+                            "sensors": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "quantity": {
+                                            "enum": [
+                                                "light",
+                                                "panel_temperature"
+                                            ],
+                                            "type": "string",
+                                            "description": "* `light` - Light\n* `panel_temperature` - Panel Temperature"
+                                        },
+                                        "plane": {
+                                            "type": "string"
+                                        },
+                                        "column": {
+                                            "type": "string"
+                                        },
+                                        "interval_minutes": {
+                                            "type": "integer",
+                                            "nullable": true
+                                        },
+                                        "first_day": {
+                                            "type": "string"
+                                        },
+                                        "last_day": {
+                                            "type": "string"
+                                        },
+                                        "coverage_percent": {
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "required": [
+                                        "column",
+                                        "coverage_percent",
+                                        "first_day",
+                                        "interval_minutes",
+                                        "last_day",
+                                        "plane",
+                                        "quantity"
+                                    ]
+                                }
+                            },
+                            "samples": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "raw": {
+                                            "type": "string"
+                                        },
+                                        "start": {
+                                            "type": "string"
+                                        },
+                                        "end": {
+                                            "type": "string"
+                                        },
+                                        "energy_mwh": {
+                                            "type": "number",
+                                            "format": "double"
+                                        }
+                                    },
+                                    "required": [
+                                        "end",
+                                        "energy_mwh",
+                                        "raw",
+                                        "start"
+                                    ]
+                                }
+                            },
+                            "duplicates": {
+                                "type": "integer"
+                            },
+                            "gap_intervals": {
+                                "type": "integer"
+                            },
+                            "incomplete_hours": {
+                                "type": "integer"
+                            },
+                            "refused": {
+                                "type": "integer"
+                            },
+                            "refused_by_reason": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "integer"
+                                }
+                            },
+                            "writable": {
+                                "type": "integer"
+                            },
+                            "unchanged": {
+                                "type": "integer"
+                            },
+                            "displaced_typed": {
+                                "type": "integer"
+                            },
+                            "displaced_imported": {
+                                "type": "integer"
+                            },
+                            "displaced_earlier_entered": {
+                                "type": "integer"
+                            },
+                            "displaced_meter": {
+                                "type": "integer"
+                            },
+                            "warnings": {
+                                "type": "array",
+                                "items": {
+                                    "enum": [
+                                        "sun_offset_warning",
+                                        "timestamp_edge_sun_mismatch"
+                                    ],
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "readOnly": true
                     },
                     "progress": {
                         "type": "object",
-                        "additionalProperties": {}
+                        "properties": {
+                            "days_total": {
+                                "type": "integer"
+                            },
+                            "days_done": {
+                                "type": "integer"
+                            },
+                            "written": {
+                                "type": "integer"
+                            },
+                            "unchanged": {
+                                "type": "integer"
+                            },
+                            "refused": {
+                                "type": "integer"
+                            },
+                            "refused_by_reason": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "integer"
+                                }
+                            },
+                            "gap_intervals": {
+                                "type": "integer"
+                            },
+                            "sensor_readings": {
+                                "type": "integer"
+                            }
+                        },
+                        "readOnly": true
                     },
                     "has_refused_rows": {
                         "type": "boolean"
@@ -15580,22 +15972,6 @@
                 },
                 "required": ["last_delivery", "state"]
             },
-            "RequestOutcomeEnum": {
-                "enum": ["uncertain", "succeeded", "failed"],
-                "type": "string",
-                "description": "* `uncertain` - Uncertain\n* `succeeded` - Succeeded\n* `failed` - Failed"
-            },
-            "RequestPurposeEnum": {
-                "enum": [
-                    "forecast",
-                    "estimated_actuals",
-                    "validation",
-                    "inspect_settings",
-                    "inspect_forecast"
-                ],
-                "type": "string",
-                "description": "* `forecast` - Forecast\n* `estimated_actuals` - Estimated actuals\n* `validation` - Validation\n* `inspect_settings` - Site settings check\n* `inspect_forecast` - Forecast check"
-            },
             "ResolutionMinutesEnum": {
                 "enum": [15, 30, 60],
                 "type": "integer",
@@ -16404,11 +16780,6 @@
                     "site_equipment"
                 ]
             },
-            "SnapshotSourceKindEnum": {
-                "enum": ["forecast", "estimated_actuals"],
-                "type": "string",
-                "description": "* `forecast` - Forecast\n* `estimated_actuals` - Estimated actuals"
-            },
             "SourceKindEnum": {
                 "enum": ["earlier_entered", "meter"],
                 "type": "string",
@@ -16592,6 +16963,17 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "tomorrow_forecast": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/TomorrowForecastEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     }
                 },
                 "required": [
@@ -16729,6 +17111,11 @@
                 "enum": ["start", "end"],
                 "type": "string",
                 "description": "* `start` - start\n* `end` - end"
+            },
+            "TomorrowForecastEnum": {
+                "enum": ["zero", "unaffected"],
+                "type": "string",
+                "description": "* `zero` - Zero\n* `unaffected` - Unaffected"
             },
             "TrashedRegionOutput": {
                 "type": "object",

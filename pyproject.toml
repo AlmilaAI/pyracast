@@ -151,14 +151,14 @@ addopts = [
 ]
 filterwarnings = ["error"]
 markers = [
-    "tooling: tests of repository tooling, agents, CI and deployment scripts",
-    "subprocess: tests that start processes",
     "migration: tests that migrate the database to an earlier state",
     "browser: tests that drive a browser",
     "live: tests that need a live broker or provider",
 ]
-faulthandler_timeout = 300
-# The thread method ends the xdist worker, which names the test; the faulthandler dump at 300 s is its stack.
+# This dump reads the stacks of running threads and can crash the interpreter, so it comes only after
+# the longest limit of a test, for one that hangs without ever releasing the interpreter.
+faulthandler_timeout = 960
+# The thread method ends the xdist worker, which names the test; tests/support/hung_tests.py shows its stack.
 timeout = "360"
 timeout_method = "thread"
 

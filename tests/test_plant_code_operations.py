@@ -26,10 +26,6 @@ from pyracast.change_requests.operations import approve_request, submit_producti
 from pyracast.change_requests.queries import request_detail
 from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasError, EpiasPlant
 from pyracast.errors import DomainError, ForbiddenError
-from pyracast.incidents.detection_state import (
-    OutageReferenceDecision,
-    OutageReferenceSource,
-)
 from pyracast.incidents.models import (
     OutageCandidate,
     OutageCandidateKind,
@@ -109,7 +105,6 @@ from tests.support.meter_periods import Meter, attach, detach, release, seed_rev
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.official_schedule import record_basis, stored_snapshot
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import make_plant_with_provider_rows, saved_actuals
 from tests.support.support_visits import (
     changes,
     editing_on,
@@ -607,7 +602,7 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub(realtime=(PLANT_A, PLANT_B), settlement=(PLANT_A_ST,))
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username="p2-viewer", email="p2-viewer@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -623,7 +618,6 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
     rev_row = EpiasConnectionRevision.objects.get(connection=conn, revision=conn.revision)
 
     day = date(2026, 11, 5)
-    saved_actuals(system, day)
     day_start, _ = local_day_bounds(day, TIMEZONE.key)
     noon, noon_end = day_start + timedelta(hours=12), day_start + timedelta(hours=13)
     change_production(
@@ -654,15 +648,9 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
         reason="Meter check",
         idempotency_key=uuid4(),
     )
-    ref = OutageReferenceDecision.objects.create(
-        configuration=config,
-        meter_identity=rev_row,
-        source=OutageReferenceSource.SOLCAST,
-        evidence={"days": 30},
-    )
     candidate = OutageCandidate.objects.create(
         plant=plant,
-        kind=OutageCandidateKind.SHORT_STOP,
+        kind=OutageCandidateKind.FULL_STOP,
         status=OutageCandidateStatus.RECOVERED,
         priority=OutagePriority.RED,
         starts_at=noon,
@@ -763,7 +751,6 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
     assert not EpiasCollectionJob.objects.filter(
         connection=conn, status=EpiasJobStatus.SUPERSEDED
     ).exists()
-    assert OutageReferenceDecision.objects.filter(pk=ref.pk).exists()
     assert candidate.review_status == OutageReviewStatus.REJECTED
     assert candidate.retired_at is None
     assert stub.calls == ["realtime_directory", "realtime_directory", "settlement_directory"]
@@ -1028,11 +1015,10 @@ def test_p4_renumbered_realtime_id_hides_old_readings(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub(realtime=(PLANT_A,), settlement=(PLANT_A_ST,))
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     conn = connect(plant, system.admin, client=stub.client(), identity=PLANT_A)
     config = _current_cfg(plant)
     mon = date(2026, 11, 2)
-    saved_actuals(system, mon)
     _record_meter_day(conn, config, mon, 10.0)
 
     renumbered = EpiasPlant(171, CODE_A, PLANT_A.name, "A2")
@@ -1049,7 +1035,7 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub()
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username=f"p4v-{kind}", email=f"p4v-{kind}@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -1093,8 +1079,6 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
         reason="Meter check",
         idempotency_key=uuid4(),
     )
-    saved_actuals(system, mon)
-    saved_actuals(system, tue)
 
     new_rt = EpiasPlant(171 if kind == "realtime" else PLANT_A.id, CODE_A, PLANT_A.name, "A2")
     new_st = EpiasPlant(1911 if kind == "settlement" else PLANT_A_ST.id, CODE_A, PLANT_A.name, "A2")
@@ -1263,7 +1247,7 @@ def test_p4_switch_aba_isolates_readings_and_keeps_entries(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     stub = MarketStub()
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     client = _login(system.member)
     viewer = User.objects.create_user(username="p4-viewer", email="p4-viewer@example.com")
     EmailAddress.objects.create(user=viewer, email=viewer.email, verified=True, primary=True)
@@ -1287,8 +1271,6 @@ def test_p4_switch_aba_isolates_readings_and_keeps_entries(
         unit="MWh",
         changes=[ProductionChange(typed, typed + timedelta(hours=1), None, "set", Decimal("9.0"))],
     )
-    saved_actuals(system, mon)
-    saved_actuals(system, tue)
 
     _connect_via_api(client, system, plant, CODE_B, stub)
     plant.refresh_from_db()

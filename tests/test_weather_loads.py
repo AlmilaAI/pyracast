@@ -250,7 +250,6 @@ def test_weather_plan_intersects_production_and_pins_the_quote(
     weather.reconcile()
     weather.reconcile()
     load = weather.feeds(plant).get()
-    assert plant.region.approved_binding_id is None
     assert (
         load.entry_first_day,
         load.opened_at.replace(second=0),
@@ -1284,7 +1283,6 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
         plant=plant,
         slot_at=GATE_DAY - DAY + 5 * HOUR + timedelta(minutes=40),
         available_at=GATE_DAY + 2 * DAY,
-        key_refused=True,
         requests_blocked_until=GATE_DAY + DAY,
     )
     revision = EpiasConnectionRevision.objects.get(connection__plant=plant)
@@ -1319,7 +1317,6 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
     weather.answer = weather_answer
     _dispatch_slice(weather)
     morning.refresh_from_db()
-    assert morning.key_refused
     assert morning.requests_blocked_until == GATE_DAY + DAY
     assert shared_provider_pause_until(AS_OF) == pause_until
     assert _allowance(AS_OF) == len(weather.requests) == 2

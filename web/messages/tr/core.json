@@ -243,7 +243,13 @@
         "emailChanged": "Adresiniz artık {email}.",
         "shownOf": "{total, number} santralden {shown, number} tanesi gösteriliyor",
         "awaitingSetup": "Yönetici tamamlayacak",
-        "forecastEmail": "Tahmin e-postası: {state}"
+        "forecastEmail": "Tahmin e-postası: {state}",
+        "tomorrowTotal": "Yarın <strong>{energy}</strong>",
+        "tomorrowNone": "Yarın için tahmin yok.",
+        "tomorrowIncomplete": "Yarının tahmininde bazı saatler eksik.",
+        "tomorrowReading": "Yarının tahmini yükleniyor…",
+        "tomorrowUnreadable": "Yarının tahmini şu an okunamıyor.",
+        "tomorrowAllPlants": "Yarın, tüm santraller (Excel)"
     },
     "Session": {
         "signingOut": "Çıkış yapılıyor…",
@@ -309,7 +315,8 @@
             "mounting": "Montaj",
             "production_start": "Üretime başlama tarihi",
             "eic": "EIC kodu",
-            "workspace": "Çalışma alanı"
+            "workspace": "Çalışma alanı",
+            "all_plants_mwh": "Toplam ({unit})"
         },
         "words": {
             "mixed": "Farklı durumlar",
@@ -323,11 +330,14 @@
             "dual_axis": "Çift eksenli takip",
             "other": "Diğer",
             "multiple_arrays": "Çoklu dizi",
-            "uploaded": "Yüklenen dosya"
+            "uploaded": "Yüklenen dosya",
+            "no_forecast": "Tahmin yok",
+            "unreadable_forecast": "Okunamadı"
         },
         "files": {
             "outages": "kesintiler",
-            "technical_details": "teknik-bilgiler"
+            "technical_details": "teknik-bilgiler",
+            "all_plants": "tum-santraller"
         }
     },
     "SocialAuth": {
@@ -455,7 +465,6 @@
         "PreparedMessageKind": {
             "current": "Tahmin",
             "saved_complete": "Daha yeni tahmin verisi alınamadı.",
-            "saved_partial": "Bazı saatlerin verisi eksik.",
             "unavailable": "Tahmin verisi yok."
         },
         "WorkspaceRole": {

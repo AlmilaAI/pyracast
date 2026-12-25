@@ -20,7 +20,6 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import ACTORS
 from pyracast.db import read_snapshot, violated_constraint
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.metering.market_priority import (
     DIRECTORY,
     DISCOVERY,
@@ -53,6 +52,7 @@ from pyracast.orchestration.kinds import (
     WORKER_QUEUES,
     register_actors,
 )
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.approval import decide_review
 from pyracast.plants.models import MethodIssue, MountingType
 from pyracast.trash import trash_region
@@ -158,7 +158,7 @@ def unit_scope(
 
 def test_the_past_day_actor_shares_the_leased_worker_deadline() -> None:
     from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION, LEASE, ActorBound
-    from pyracast.orchestration.kinds import RETROSPECTIVE_UNIT
+    from pyracast.orchestration.kinds import CENTRE_RUN, RETROSPECTIVE_UNIT
 
     actor = register_actors(StubBroker())[RETROSPECTIVE_UNIT.actor]
     assert (actor.actor_name, actor.queue_name) == ("compute_retrospective_unit", "retrospective")
@@ -166,10 +166,8 @@ def test_the_past_day_actor_shares_the_leased_worker_deadline() -> None:
     assert actor.options["time_limit"] == 210_000
     assert QUEUES.index("method") < QUEUES.index("retrospective")
     assert ACTORS[actor.actor_name] == ActorBound(LEASE, timedelta(seconds=210))
-    assert (
-        max(ACTORS[kind.actor].longest_run for kind in KINDS if kind.queue in WORKER_QUEUES)
-        <= DISPATCH_RESERVATION
-    )
+    shared = [kind for kind in KINDS if kind.queue in WORKER_QUEUES and kind != CENTRE_RUN]
+    assert max(ACTORS[kind.actor].longest_run for kind in shared) <= DISPATCH_RESERVATION
 
 
 def test_dispatch_reserves_the_latest_slot_and_resends_it_when_the_reservation_expires(
@@ -521,9 +519,7 @@ def test_the_oldest_request_with_eligible_work_goes_first(
     if first_state == "trashed":
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     if first_state == "unapproved":
-        type(system.region).objects.filter(pk=system.region.pk).update(
-            status="pending", approved_binding=None
-        )
+        type(system.region).objects.filter(pk=system.region.pk).update(status="pending")
     if first_state in {"future", "all_future"}:
         RetrospectiveUnit.objects.filter(pk=older.pk).update(
             status="retry", available_at=NOW + 3 * STEP
@@ -573,9 +569,7 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
         older.status = "retry"
         older.save(update_fields=("available_at", "status"))
     if state == "unapproved":
-        type(system.region).objects.filter(pk=system.region.pk).update(
-            status="pending", approved_binding=None
-        )
+        type(system.region).objects.filter(pk=system.region.pk).update(status="pending")
     if state == "closed":
         request = older.request
         request.status = "finished"

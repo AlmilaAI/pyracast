@@ -38,18 +38,6 @@ def test_saved_forecasts_fetch_issued_options_and_picks_once_per_range(
     assert len(days) == 10
     assert all(day["issue"] is not None for day in days)
     statements = [query["sql"] for query in queries]
-    assert not [
-        sql
-        for sql in statements
-        if any(
-            table in sql
-            for table in (
-                "plants_publishedseries",
-                "plants_forecastissuance",
-                "forecasts_forecastsnapshot",
-            )
-        )
-    ]
     assert sum('FROM "plants_methodissue"' in sql for sql in statements) == 2
     assert len(statements) <= 39
 
