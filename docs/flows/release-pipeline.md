@@ -12,8 +12,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   as `deploy` begins, contains it. A deployed commit goes out again only by a dispatch. `admit` compares again
   with the serving commit and those whose release failed, so unreadable GitHub deployments decide nothing;
   unreadable waiting releases stop the job.
-- GitHub runs the newest `release.yml`, so a commit from before a change to it leaves its release to a newer
-  one. `deployment_record.cjs` records deployments: GitHub's own would name the newest commit of `main`.
+- GitHub runs the newest `release.yml`, so a commit from before its change leaves its release to a newer one.
+  So does a commit whose waiting `main` run a newer landing replaced.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
 - A push of `main` skips what the newest merge queue run of that exact commit passed, if that run ended before
   `main` reached it, within 24 hours and at its first attempt, still has its images, and nothing `main` gained

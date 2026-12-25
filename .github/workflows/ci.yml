@@ -13,11 +13,11 @@ on:
 permissions:
   contents: read
 
-# Each landing keeps its own run: the next one would otherwise cancel the full run that a pipeline
-# change needs before later landings can skip theirs.
+# A landing waits for the run of main in progress and replaces the one already waiting: once a
+# pipeline change has passed, the merge queue run of the newest commit proves everything behind it.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   merge_proof:
