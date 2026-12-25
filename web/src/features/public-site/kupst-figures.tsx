@@ -37,7 +37,7 @@ export function HourFigure({ charge, rules }: Example) {
     const paid = x((producedMwh + lower) / 2);
     const range = `${decimal(lower)}–${energy(upper)}`;
     const pattern = useId();
-    const summary = `Son plan ${energy(planMwh)}. ${range} arasında KÜPST çıkmaz. ${energy(producedMwh)} ürettiniz. Sınırın altında kalan ${energy(beyondToleranceMwh)} için ödersiniz.`;
+    const summary = `Beklenen plan ${energy(planMwh)}. ${range} arasında KÜPST çıkmaz. ${energy(producedMwh)} ürettiniz. Sınırın altında kalan ${energy(beyondToleranceMwh)} için ödersiniz.`;
     return (
         <figure className={styles.figure}>
             <svg width="100%" height="9.875rem" role="img" aria-label={summary}>
@@ -50,7 +50,7 @@ export function HourFigure({ charge, rules }: Example) {
                 </text>
                 <g textAnchor="middle">
                     <text x={plan} y="1.25rem">
-                        Son plan
+                        Beklenen plan
                     </text>
                     <text x={plan} y="2.6875rem" className={styles.value}>
                         {energy(planMwh)}

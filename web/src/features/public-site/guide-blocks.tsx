@@ -16,7 +16,10 @@ function Sources({ references }: { references: Reference[] }) {
         <details className={styles.sources}>
             <summary>{copy.sources}</summary>
             {references.map((reference) => (
-                <RuleSource key={reference.article} rule={reference} />
+                <RuleSource
+                    key={`${reference.source.url}#${reference.article}`}
+                    rule={reference}
+                />
             ))}
         </details>
     );

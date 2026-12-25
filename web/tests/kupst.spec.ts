@@ -121,11 +121,16 @@ test("every rule has a version that has not ended, and its versions follow each 
             expect(next.validFrom, id).toBe(
                 shiftDay(versions[index]!.validUntil!, 1),
             );
-        for (const { source } of versions) {
-            expect(source.url, id).toMatch(
-                /^https:\/\/www\.resmigazete\.gov\.tr\/eskiler\//,
-            );
-            expect(source.readOn <= today, id).toBe(true);
+        for (const { source, also } of versions) {
+            for (const cited of [
+                source,
+                ...(also ?? []).map((entry) => entry.source),
+            ]) {
+                expect(cited.url, id).toMatch(
+                    /^https:\/\/www\.resmigazete\.gov\.tr\/eskiler\//,
+                );
+                expect(cited.readOn <= today, id).toBe(true);
+            }
         }
     }
 });

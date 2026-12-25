@@ -7,6 +7,11 @@ type Source = {
     readOn: string;
 };
 
+type Citation = {
+    source: Source;
+    article: string;
+};
+
 export type MarketRule = {
     market: "TR";
     value: number;
@@ -16,6 +21,7 @@ export type MarketRule = {
     validUntil?: string;
     source: Source;
     article: string;
+    also?: readonly Citation[];
 };
 
 const gazette = "https://www.resmigazete.gov.tr/eskiler";
@@ -209,7 +215,14 @@ const registered = {
             appliesTo: "Dengeleme güç piyasasında uzlaştırma dönemi",
             validFrom: "2028-01-01",
             source: amendmentDecember2026,
-            article: "madde 5 (Yönetmelik 91/2 ve geçici madde 40)",
+            article: "madde 5 (geçici madde 40)",
+            also: [
+                {
+                    source: amendment2025,
+                    article:
+                        "madde 12 ve 19 (Yönetmelik 91/2 ve geçici madde 40)",
+                },
+            ],
         },
     ],
 } satisfies Record<string, readonly [MarketRule, ...MarketRule[]]>;

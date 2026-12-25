@@ -25,6 +25,7 @@ const text = (text: string): Block => ({ tag: "text", text });
 
 export function KupstGuide({ day }: { day: string }) {
     const planUpdate = ruleOnOrAfter("plan.updateAfterIntradayGate", day);
+    const quarterHour = ruleOnOrAfter("balancing.quarterHour", day);
     const decision = (article: string): Reference => ({
         source: deviationDecision,
         article,
@@ -77,7 +78,7 @@ export function KupstGuide({ day }: { day: string }) {
                         },
                         ...sections.rates.after.map(text),
                     ],
-                    [decision("madde 1/3 ve 2-5")],
+                    [decision("madde 1/3 ve 2-5, LÜY 5/1 (ç), (d), (e)")],
                 ),
                 section(
                     "hangi-plan",
@@ -98,7 +99,8 @@ export function KupstGuide({ day }: { day: string }) {
                     ],
                     [
                         decision("geçici madde 1"),
-                        ruleOnOrAfter("balancing.quarterHour", day),
+                        ...(quarterHour.also ?? []),
+                        quarterHour,
                     ],
                 ),
             ]}
