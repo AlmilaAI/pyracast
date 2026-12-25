@@ -1041,7 +1041,9 @@ for (const { language, width, height } of MATRIX) {
         );
         await expect(
             page.getByLabel(
-                tr ? "Şebekeye veriş sınırı (kW)" : "Grid export limit (kW)",
+                tr
+                    ? "Şebekeye veriş sınırı (AC, kW)"
+                    : "Grid export limit (AC, kW)",
             ),
         ).toHaveValue("600");
         await expect(dcInput).toHaveValue("800");

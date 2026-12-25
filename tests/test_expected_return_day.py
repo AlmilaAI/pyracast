@@ -911,7 +911,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
             whole_plant=False,
             since=None,
             losses=(
-                CountedLoss(date(2026, 12, 1), 1, None),
+                CountedLoss(date(2026, 12, 1), 1, None, (4,)),
                 CountedLoss(date(2026, 12, 7), None, 122.0),
             ),
         )
@@ -1032,8 +1032,9 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         "tr": (
             (
                 "4 numaral\u0131 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri "
-                "devre d\u0131\u015f\u0131; yar\u0131n da devre d\u0131\u015f\u0131 "
-                "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                "devre d\u0131\u015f\u0131; yar\u0131n\u0131n tahmininde de devre "
+                "d\u0131\u015f\u0131 say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 "
+                "m\u0131?"
             ),
             (
                 "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel g\u00fcc\u00fc "
@@ -1075,13 +1076,11 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
     )
     expected_station_exp = {
         "en": (
-            "1 inverter station out since 1 Dec 2026, counted as out for tomorrow; "
-            "expected return 16 Dec 2026. Back to normal?"
+            "1 inverter station out since 1 Dec 2026; expected return 16 Dec 2026. Back to normal?"
         ),
         "tr": (
-            "1 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri "
-            "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 16 Aral\u0131k 2026); "
-            "yar\u0131n da devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
+            "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu "
+            "devre d\u0131\u015f\u0131; beklenen d\u00f6n\u00fc\u015f 16 Aral\u0131k 2026. "
             "Normale d\u00f6nd\u00fc m\u00fc?"
         ),
     }[language]

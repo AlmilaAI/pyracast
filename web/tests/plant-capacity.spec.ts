@@ -1298,7 +1298,7 @@ test("Turkish capacity and Location inputs prefill editable decimal commas", asy
     await expect
         .soft(page.getByLabel("Panel gücü (DC, MWp)"))
         .toHaveValue("130,48");
-    await expect(page.getByLabel("Şebekeye veriş sınırı (MW)")).toHaveValue(
+    await expect(page.getByLabel("Şebekeye veriş sınırı (AC, MW)")).toHaveValue(
         "100",
     );
     await page.getByRole("button", { name: "Değiştir", exact: true }).click();
@@ -2100,7 +2100,7 @@ test("capacity keeps past and current blockers under the corresponding dates", a
 });
 
 for (const language of ["en", "tr"] as const) {
-    test(`licensed plant names licensed power in MWe (AC) and panel power in MWp (DC) (${language})`, async ({
+    test(`licensed plant names export limit in MWe (AC) with licence hint and panel power in MWp (DC) (${language})`, async ({
         page,
     }) => {
         const tr = language === "tr";
@@ -2128,17 +2128,24 @@ for (const language of ["en", "tr"] as const) {
             has: page.getByRole("heading", { name: heading, exact: true }),
         });
         const rowText = tr
-            ? /Lisans gücü \(AC\) 50 MWe · Panel gücü \(DC\) 60 MWp · 20 inverter istasyonu/
-            : /Licensed power \(AC\) 50 MWe · Panel power \(DC\) 60 MWp · 20 inverter stations/;
+            ? /Şebekeye veriş sınırı 50 MWe · Panel gücü \(DC\) 60 MWp · 20 inverter istasyonu/
+            : /Export limit 50 MWe · Panel power \(DC\) 60 MWp · 20 inverter stations/;
         const rowButton = capacity.getByRole("button", { name: rowText });
         await expect(rowButton).toBeVisible();
         await rowButton.click();
         await expect(
             capacity.getByLabel(
-                tr ? "Lisans gücü (AC, MWe)" : "Licensed power (AC, MWe)",
+                tr
+                    ? "Şebekeye veriş sınırı (AC, MWe)"
+                    : "Grid export limit (AC, MWe)",
                 { exact: true },
             ),
         ).toHaveValue("50");
+        await expect(capacity).toContainText(
+            tr
+                ? "Genellikle lisanstaki elektriksel güçtür."
+                : "Usually the electrical power on the licence.",
+        );
         await expect(
             capacity.getByLabel(
                 tr ? "Panel gücü (DC, MWp)" : "Panel power (DC, MWp)",

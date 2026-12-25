@@ -1,4 +1,5 @@
 import { useTranslations } from "next-intl";
+import { dayTotal } from "@/features/forecast/day-forecast";
 import type { Site } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
 import { routes } from "@/lib/routes";
@@ -79,7 +80,16 @@ export function PlantList({
                     (row) => row.state === "current",
                 );
                 const read = tomorrow.get(site.id);
-                const state = read?.data?.assumed_state;
+                const forecast = read?.data;
+                const total = forecast ? dayTotal(forecast) : null;
+                const standsStill =
+                    Boolean(forecast?.outage_scenario) &&
+                    total?.kind === "total" &&
+                    total.energy === 0;
+                const state =
+                    total && total.kind !== "none" && !standsStill
+                        ? forecast?.assumed_state
+                        : null;
                 const marks: string[] = [];
                 if (state && !state.whole_plant && site.plant) {
                     if (

@@ -76,6 +76,7 @@ UNLICENSED_SCHEME_ERROR = _("Choose Unlicensed surplus purchase or Other for an 
 UNLICENSED_GRID_LEVEL_REFUSED = _("Grid level for an unlicensed plant is maintained by Pyracast.")
 LICENSED_ONLY_FIELD = _("This field applies only to a licensed plant.")
 UNLICENSED_ONLY_FIELD = _("This field applies only to an unlicensed plant.")
+SELLER_REQUIRED = _("Choose who sells the electricity.")
 OTHER_SELLER_ONLY_FIELD = _("This field applies only when seller is Other.")
 SELLER_OTHER_REQUIRED = _("Describe who sells the electricity.")
 ENDING_SCHEME_ONLY_FIELD = _("This field applies only to YEKDEM, YEKA or Other schemes.")
@@ -329,6 +330,18 @@ def _inherits_grid_level(row: RegimeRow, base: RegimeRow) -> bool:
     )
 
 
+def _inherits_assumed_seller(
+    row: RegimeRow, base: RegimeRow | None, provided: frozenset[str] | None
+) -> bool:
+    return (
+        provided is not None
+        and "seller" not in provided
+        and base is not None
+        and base.licence_kind == row.licence_kind
+        and base.field_sources.get("seller") == ValueSource.ASSUMED
+    )
+
+
 def _merge_omitted_fields(
     row: RegimeRow,
     base: RegimeRow | None,
@@ -341,6 +354,8 @@ def _merge_omitted_fields(
         "scheme": base.scheme if base.scheme in _allowed_schemes(row) else None,
         "grid_level": base.grid_level if _inherits_grid_level(row, base) else None,
     }
+    if _inherits_assumed_seller(row, base, provided):
+        inherited["seller"] = base.seller
     merged = replace(
         row, **{name: value for name, value in inherited.items() if name not in provided}
     )
@@ -363,7 +378,10 @@ def _resolve_workspace_row(
     *,
     entry: int,
     current: RegimeRow | None = None,
+    seller_source: str = ValueSource.DECLARED,
 ) -> RegimeRow:
+    if not row.seller:
+        raise DomainError(ErrorCode.INVALID_REQUEST, SELLER_REQUIRED, field="seller")
     grid_level: str | None
     grid_source: str | None
     if row.licence_kind == LicenceKind.UNLICENSED:
@@ -377,7 +395,10 @@ def _resolve_workspace_row(
         grid_source = ValueSource.DECLARED if grid_level is not None else None
     candidate = replace(row, entry=entry, grid_level=grid_level)
     return replace(
-        candidate, field_sources=build_row_sources(candidate, grid_level_source=grid_source)
+        candidate,
+        field_sources=build_row_sources(
+            candidate, grid_level_source=grid_source, seller_source=seller_source
+        ),
     )
 
 
@@ -761,12 +782,20 @@ def save_regime(
                     or 0
                 ) + 1
                 base_in_force = in_force(base_rows, operation.row.first_day)
+                keep_assumed = _inherits_assumed_seller(
+                    operation.row, base_in_force, operation.provided
+                )
                 merged = _merge_omitted_fields(
                     operation.row,
                     base_in_force,
                     operation.provided,
                 )
-                resolved = _resolve_workspace_row(merged, latest_rows, entry=next_entry)
+                resolved = _resolve_workspace_row(
+                    merged,
+                    latest_rows,
+                    entry=next_entry,
+                    seller_source=ValueSource.ASSUMED if keep_assumed else ValueSource.DECLARED,
+                )
                 _check_workspace_seller_other(resolved)
                 if (
                     operation.row.licence_kind == LicenceKind.UNLICENSED
@@ -790,8 +819,15 @@ def save_regime(
                     raise DomainError(ErrorCode.INVALID_REQUEST, field="entry")
                 if current is None:
                     raise RegimeConflictError(_hydrated_plant(plant.pk))
+                keep_assumed = _inherits_assumed_seller(operation.row, original, operation.provided)
                 merged = _merge_omitted_fields(operation.row, original, operation.provided)
-                resolved = _resolve_workspace_row(merged, latest_rows, entry=entry, current=current)
+                resolved = _resolve_workspace_row(
+                    merged,
+                    latest_rows,
+                    entry=entry,
+                    current=current,
+                    seller_source=ValueSource.ASSUMED if keep_assumed else ValueSource.DECLARED,
+                )
                 _check_workspace_seller_other(resolved)
                 if current.first_day == resolved.first_day and current.values == resolved.values:
                     return _hydrated_plant(plant.pk)

@@ -263,7 +263,6 @@ function CapacityLine({
     const t = useTranslations("PlantCapacity");
     const format = useFormat();
     const units = usePlantUnits();
-    const licensed = units.regime === "licensed";
     const limitUnit = exportLimitUnit(units);
     const date = format.longDay(row.first_day);
     const figures = {
@@ -302,16 +301,11 @@ function CapacityLine({
             </span>
             <span>
                 {row.inverter_station_count === null
-                    ? t(licensed ? "licensedFigures" : "figures", figures)
-                    : t(
-                          licensed
-                              ? "licensedFiguresWithStations"
-                              : "figuresWithStations",
-                          {
-                              ...figures,
-                              stations: row.inverter_station_count,
-                          },
-                      )}
+                    ? t("figures", figures)
+                    : t("figuresWithStations", {
+                          ...figures,
+                          stations: row.inverter_station_count,
+                      })}
             </span>
             {row.field_sources.inverter_capacity_mw === "derived" && (
                 <span>
@@ -709,12 +703,9 @@ function CapacityEditor({
                       ["first_day", t("day")],
                       [
                           "export_limit_mw",
-                          labels(
-                              liveUnits.regime === "licensed"
-                                  ? "licensedPowerLabel"
-                                  : "exportLimitLabel",
-                              { unit: exportLimitUnit(liveUnits) },
-                          ),
+                          labels("exportLimitLabel", {
+                              unit: exportLimitUnit(liveUnits),
+                          }),
                       ],
                       [
                           "dc_capacity_mw",
@@ -998,7 +989,6 @@ function DeleteResult({ base, row }: { base: Capacity; row: CapacityRow }) {
                 {t("deleteGap", { start, end: format.longDay(result.lastDay) })}
             </p>
         );
-    const licensed = units.regime === "licensed";
     const figures = {
         date: start,
         limit:
@@ -1019,21 +1009,11 @@ function DeleteResult({ base, row }: { base: Capacity; row: CapacityRow }) {
         <>
             <p>
                 {result.stations === null
-                    ? t(
-                          licensed
-                              ? "licensedDeleteContinues"
-                              : "deleteContinues",
-                          figures,
-                      )
-                    : t(
-                          licensed
-                              ? "licensedDeleteContinuesWithStations"
-                              : "deleteContinuesWithStations",
-                          {
-                              ...figures,
-                              stations: result.stations,
-                          },
-                      )}
+                    ? t("deleteContinues", figures)
+                    : t("deleteContinuesWithStations", {
+                          ...figures,
+                          stations: result.stations,
+                      })}
             </p>
             {result.mergedDay && (
                 <p>

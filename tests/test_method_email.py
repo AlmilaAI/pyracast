@@ -1170,14 +1170,15 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             [
                 (
                     "23 numaral\u0131 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri "
-                    "devre d\u0131\u015f\u0131; yar\u0131n da devre d\u0131\u015f\u0131 "
-                    "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                    "devre d\u0131\u015f\u0131; yar\u0131n\u0131n tahmininde de devre "
+                    "d\u0131\u015f\u0131 say\u0131l\u0131yor. H\u00e2l\u00e2 devre "
+                    "d\u0131\u015f\u0131 m\u0131?"
                 ),
                 (
                     "24, 27 numaral\u0131 inverter istasyonlar\u0131 5 Aral\u0131k 2026 "
-                    "tarihinden beri devre d\u0131\u015f\u0131; yar\u0131n da "
-                    "devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
-                    "H\u00e2l\u00e2 b\u00f6yle mi?"
+                    "tarihinden beri devre d\u0131\u015f\u0131; yar\u0131n\u0131n "
+                    "tahmininde de devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
+                    "H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
                 ),
                 (
                     "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel "
@@ -1279,15 +1280,14 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
     kwp_units = display_units_for(0.5, "unlicensed").as_dict()
     station_line_forecast, station_line_no_forecast, kwp_line = {
         "en": (
-            "1 inverter station out since 1 Dec 2026, counted as out for tomorrow. Still out?",
+            "1 inverter station out since 1 Dec 2026. Still out?",
             "1 inverter station out since 1 Dec 2026. Still out?",
             "Only 450.5 kWp of panel capacity in service since 7 Dec 2026. Still so?",
         ),
         "tr": (
             (
-                "1 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri devre d\u0131\u015f\u0131;"
-                " yar\u0131n da devre d\u0131\u015f\u0131 say\u0131l\u0131yor."
-                " H\u00e2l\u00e2 b\u00f6yle mi?"
+                "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131\u015f\u0131."
+                " H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
             ),
             (
                 "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131\u015f\u0131."

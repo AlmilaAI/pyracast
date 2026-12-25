@@ -101,11 +101,10 @@ export function CapacityValueFields({
 }) {
     const t = useTranslations("PlantConfiguration");
     const locale = useLocale();
-    const licensed = units.regime === "licensed";
     const limitUnit = exportLimitUnit(units);
-    const limitLabel = t(licensed ? "licensedPowerLabel" : "exportLimitLabel", {
-        unit: limitUnit,
-    });
+    const limitLabel = t("exportLimitLabel", { unit: limitUnit });
+    const licensedHint =
+        units.regime === "licensed" ? t("licensedExportLimitHint") : undefined;
     const panels = decimalValue(values.dc_capacity_mw);
     const limit = decimalValue(values.export_limit_mw);
     const dcDotPending = ambiguousThousandsDot(
@@ -138,9 +137,14 @@ export function CapacityValueFields({
         effectivePanels !== undefined &&
         effectiveLimit !== undefined &&
         effectiveLimit > effectivePanels
-            ? t(licensed ? "licensedAbovePanels" : "limitAbovePanels")
+            ? t("limitAbovePanels")
             : undefined;
     const exportWarningHint = limitAboveHint ?? exportLimitHint;
+    const exportHint = exportWarningHint ?? exportEquivalent ?? licensedHint;
+    const extraExportHints = [
+        exportWarningHint ? exportEquivalent : undefined,
+        exportHint !== licensedHint ? licensedHint : undefined,
+    ].filter((value): value is string => Boolean(value));
     const thousandsWarning = (field: keyof CapacityValues, unit: string) => {
         const issue = dotIssues[field];
         return (
@@ -172,14 +176,16 @@ export function CapacityValueFields({
                         value={values.export_limit_mw}
                         label={limitLabel}
                         positiveError={t("positiveExportLimit")}
-                        hint={exportWarningHint ?? exportEquivalent}
+                        hint={exportHint}
                         warningHint={!!exportWarningHint && limit !== undefined}
                         allowEmpty={!!exportLimitHint}
                         onChange={(value) => onChange("export_limit_mw", value)}
                     />
-                    {exportWarningHint && exportEquivalent && (
-                        <p className="field-hint">{exportEquivalent}</p>
-                    )}
+                    {extraExportHints.map((hint) => (
+                        <p key={hint} className="field-hint">
+                            {hint}
+                        </p>
+                    ))}
                     {thousandsWarning("export_limit_mw", limitUnit)}
                 </div>
             )}

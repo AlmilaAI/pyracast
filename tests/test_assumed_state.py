@@ -326,8 +326,8 @@ def test_one_open_station_loss_dates_the_forecast_and_both_mails(
         (
             "tr",
             "4 numaral\u0131 inverter istasyonu 3 Ocak 2027 tarihinden beri "
-            "devre d\u0131\u015f\u0131; yar\u0131n da devre d\u0131\u015f\u0131 "
-            "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?",
+            "devre d\u0131\u015f\u0131; yar\u0131n\u0131n tahmininde de devre d\u0131\u015f\u0131 "
+            "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?",
         ),
     ):
         delivery.language = language
@@ -665,7 +665,7 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
             "tr",
             "4, 5, 6, 7 numaral\u0131 inverter istasyonlar\u0131 3 Ocak 2027 tarihinden beri "
             "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 5 Ocak 2027); "
-            "yar\u0131n da devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
+            "yar\u0131n\u0131n tahmininde de devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
             "Normale d\u00f6nd\u00fc m\u00fc?",
             ("Devrede:", "Private crew note"),
         ),
@@ -925,3 +925,110 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
         assert all(row["has_open_question"] is True for row in rows)
 
     assert_scale_invariant(seed, read_sites, small=2, large=6)
+
+
+def test_station_basis_matches_counted_station_ids_not_start_day_and_count(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.incidents.models import OutageEffect
+    from pyracast.incidents.open_losses import OpenLossPrompt
+    from pyracast.method_forecasts.assumed_state import AssumedState, CountedLoss
+    from pyracast.notifications.rendering import ForecastMail, format_open_loss_prompt
+    from pyracast.plants.display_units import display_units_for
+    from pyracast.plants.models import LicenceKind
+
+    read = series_reads
+    system, plant = read.system, read.plant
+    at = REFERENCE.replace(year=2027, month=1, day=5, hour=6, minute=0)
+    monkeypatch.setattr(timezone, "now", lambda: at - 2 * DAY)
+    enrol_capacity(plant, system.admin, at - 3 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),))
+    # Forecast counts only station 4 (started 3 Jan); station 17 (same start day!) is logged later,
+    # and station 4 is answered in the morning so only station 17 is asked.
+    counted_4 = loss(system, plant, date(2027, 1, 3), station=4)
+    offset = (at.date() + DAY - NOW.date()).days
+    pinned(read.issue(offset, issued_at=at), counted_4)
+    late_17 = loss(system, plant, date(2027, 1, 3), station=17)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    record_open_loss_answer(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=counted_4.pk,
+        expected_revision=counted_4.revision,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    assert late_17.pk != counted_4.pk
+
+    save_forecast_schedule(system, ["ops@example.test"])
+    delivery = NotificationDelivery.objects.get(pk=enqueue_due(at)[-1])
+    for language, expected_prompt, expected_summary in (
+        (
+            "en",
+            "Inverter station 17 out since 3 Jan 2027, not counted as out for tomorrow. Still out?",
+            "In service: 19/20 stations, 57 MWp (since 3 January)",
+        ),
+        (
+            "tr",
+            "17 numaral\u0131 inverter istasyonu 3 Ocak 2027 tarihinden beri "
+            "devre d\u0131\u015f\u0131; yar\u0131n\u0131n tahmininde devrede "
+            "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?",
+            "Devrede: 19/20 istasyon, 57 MWp (3 Ocak tarihinden beri)",
+        ),
+    ):
+        delivery.language = language
+        delivery.prepared_message = None
+        delivery.save(update_fields=("language", "prepared_message"))
+        prepare_delivery(delivery, at)
+        message = build_message(delivery)
+        html = unescape(str(message.alternatives[0][0])).replace("\xa0", " ")
+        for body in (message.body, html):
+            assert expected_prompt in body
+            assert expected_summary in body
+
+    # Older records without station numbers and partial overlaps say nothing about tomorrow
+    # and never hide the summary line.
+    old_state = AssumedState(
+        stations_in_service=19,
+        station_count=20,
+        panels_mwp=57.0,
+        whole_plant=False,
+        since=date(2027, 1, 3),
+        losses=(CountedLoss(date(2027, 1, 3), 1, None),),
+    )
+    prompt_17 = OpenLossPrompt(
+        effect=OutageEffect.STATIONS_OUT,
+        since=date(2027, 1, 3),
+        question=OpenLossQuestionKind.STILL_SO,
+        stations_out_count=1,
+        stations_out=(17,),
+    )
+    assert old_state.counts_loss(prompt_17) is None
+    assert not old_state.asked_about_in_full((prompt_17,))
+    mixed_state = AssumedState(
+        stations_in_service=19,
+        station_count=20,
+        panels_mwp=57.0,
+        whole_plant=False,
+        since=date(2027, 1, 3),
+        losses=(CountedLoss(date(2027, 1, 3), 1, None, (4,)),),
+    )
+    prompt_4_5 = OpenLossPrompt(
+        effect=OutageEffect.STATIONS_OUT,
+        since=date(2027, 1, 3),
+        question=OpenLossQuestionKind.STILL_SO,
+        stations_out_count=2,
+        stations_out=(4, 5),
+    )
+    assert mixed_state.counts_loss(prompt_4_5) is None
+    assert not mixed_state.asked_about_in_full((prompt_4_5,))
+    rendered_mixed = format_open_loss_prompt(
+        (prompt_4_5,),
+        display_units_for(60.0, LicenceKind.LICENSED),
+        ForecastMail(footer="", plant_url="", outages_url="https://example.test/outages/"),
+        tomorrow_state=mixed_state,
+    )
+    assert rendered_mixed["text_loss_lines"] == [
+        "Inverter stations 4, 5 out since 3 Jan 2027. Still out?"
+    ]

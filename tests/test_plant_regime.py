@@ -1892,3 +1892,149 @@ def test_another_scheme_and_its_end_survive_licence_kind_changes() -> None:
     )
     assert market.status_code == 200, market.content
     assert market.json()["regime"]["rows"][0]["scheme_ends_on"] is None
+
+
+def test_saving_without_touching_assumed_seller_keeps_it_assumed() -> None:
+    system = make_system()
+    client = _client_for(system.member)
+    day1 = (plant_today() - timedelta(days=30)).isoformat()
+    day2 = (plant_today() - timedelta(days=2)).isoformat()
+
+    licensed = _create_site(
+        client,
+        system.tenant.pk,
+        name="Licensed Assumed Seller",
+        latitude=39.2,
+        longitude=32.2,
+        licence_kind="licensed",
+        seller=None,
+        production_start=day1,
+    )
+    assert licensed["plant"]["regime"]["rows"][0]["seller"] == "self"
+    assert licensed["plant"]["regime"]["rows"][0]["field_sources"]["seller"] == "assumed"
+    lic_url = _regime_url(system.tenant.pk, licensed["id"], licensed["plant"]["id"])
+
+    # Saving without touching seller (no-op and editing another field) keeps seller assumed.
+    noop = client.post(
+        lic_url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "grid_level": None,
+        },
+        content_type="application/json",
+    )
+    assert noop.status_code == 200, noop.content
+    assert noop.json()["regime"]["revision"] == 1
+    assert noop.json()["regime"]["rows"][0]["field_sources"]["seller"] == "assumed"
+
+    edited = client.post(
+        lic_url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert edited.status_code == 200, edited.content
+    edited_row = edited.json()["regime"]["rows"][0]
+    assert edited_row["seller"] == "self"
+    assert edited_row["field_sources"]["seller"] == "assumed"
+    assert edited_row["grid_level"] == "transmission"
+
+    # Switching licence kind without choosing a seller is refused.
+    switched = client.post(
+        lic_url,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+        },
+        content_type="application/json",
+    )
+    assert switched.status_code == 400
+    assert "seller" in switched.json()["fields"]
+
+    # Explicitly choosing the seller flips assumed -> declared, and then omitting seller fails.
+    confirmed = client.post(
+        lic_url,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "self",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert confirmed.status_code == 200, confirmed.content
+    assert confirmed.json()["regime"]["rows"][0]["field_sources"]["seller"] == "declared"
+    missing_after_declared = client.post(
+        lic_url,
+        {
+            "operation": "correct",
+            "revision": 3,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert missing_after_declared.status_code == 400
+    assert "seller" in missing_after_declared.json()["fields"]
+
+    # Unlicensed plant with assumed seller also keeps seller assumed on correct and add.
+    unlicensed = _create_site(
+        client,
+        system.tenant.pk,
+        name="Unlicensed Assumed Seller",
+        latitude=39.3,
+        longitude=32.3,
+        licence_kind="unlicensed",
+        seller="incumbent_supplier",
+        production_start=day1,
+    )
+    assert unlicensed["plant"]["regime"]["rows"][0]["field_sources"]["seller"] == "assumed"
+    unlic_url = _regime_url(system.tenant.pk, unlicensed["id"], unlicensed["plant"]["id"])
+    unlic_correct = client.post(
+        unlic_url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert unlic_correct.status_code == 200, unlic_correct.content
+    assert unlic_correct.json()["regime"]["rows"][0]["seller"] == "incumbent_supplier"
+    assert unlic_correct.json()["regime"]["rows"][0]["field_sources"]["seller"] == "assumed"
+
+    unlic_add = client.post(
+        unlic_url,
+        {
+            "operation": "add",
+            "revision": 2,
+            "first_day": day2,
+            "licence_kind": "unlicensed",
+            "feeds_consumer_at_connection_point": False,
+        },
+        content_type="application/json",
+    )
+    assert unlic_add.status_code == 200, unlic_add.content
+    assert unlic_add.json()["regime"]["rows"][1]["seller"] == "incumbent_supplier"
+    assert unlic_add.json()["regime"]["rows"][1]["field_sources"]["seller"] == "assumed"

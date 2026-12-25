@@ -130,8 +130,8 @@ msgstr "%(stations)s devre dışı"
 msgid ""
 "%(stations)s out since %(day)s, counted as out for tomorrow. Still out?"
 msgstr ""
-"%(stations)s %(day)s tarihinden beri devre dışı; yarın da devre dışı "
-"sayılıyor. Hâlâ böyle mi?"
+"%(stations)s %(day)s tarihinden beri devre dışı; yarının tahmininde de devre"
+" dışı sayılıyor. Hâlâ devre dışı mı?"
 
 #, python-format
 msgid ""
@@ -139,14 +139,15 @@ msgid ""
 " %(expected_day)s. Back to normal?"
 msgstr ""
 "%(stations)s %(day)s tarihinden beri devre dışı (beklenen dönüş "
-"%(expected_day)s); yarın da devre dışı sayılıyor. Normale döndü mü?"
+"%(expected_day)s); yarının tahmininde de devre dışı sayılıyor. Normale döndü"
+" mü?"
 
 #, python-format
 msgid ""
 "%(stations)s out since %(day)s, not counted as out for tomorrow. Still out?"
 msgstr ""
-"%(stations)s %(day)s tarihinden beri devre dışı; yarın devre dışı "
-"sayılmıyor. Hâlâ böyle mi?"
+"%(stations)s %(day)s tarihinden beri devre dışı; yarının tahmininde devrede "
+"sayılıyor. Hâlâ devre dışı mı?"
 
 #, python-format
 msgid ""
@@ -154,7 +155,7 @@ msgid ""
 "return %(expected_day)s. Back to normal?"
 msgstr ""
 "%(stations)s %(day)s tarihinden beri devre dışı (beklenen dönüş "
-"%(expected_day)s); yarın devre dışı sayılmıyor. Normale döndü mü?"
+"%(expected_day)s); yarının tahmininde devrede sayılıyor. Normale döndü mü?"
 
 #, python-format
 msgid "%(working)d/%(count)d stations, %(panels)s"

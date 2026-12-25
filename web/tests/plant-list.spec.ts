@@ -170,15 +170,41 @@ for (const locale of ["en", "tr"] as const) {
                         siteNamed(12, "Boztepe 2 GES", {
                             has_open_question: true,
                         }),
+                        siteNamed(13, "Stopped Plant", {
+                            has_open_question: false,
+                        }),
                     ]),
                 ),
             }),
         );
         await page.route("**/forecast/**", (route) => {
-            const impaired = route.request().url().includes("/regions/12/");
+            const url = route.request().url();
+            const impaired = url.includes("/regions/12/");
+            const stopped = url.includes("/regions/13/");
+            const base = publishedForecast(60);
             return route.fulfill({
                 json: answer("PlantForecastOutput", {
-                    ...publishedForecast(60),
+                    ...base,
+                    ...(stopped
+                        ? {
+                              outage_scenario: {
+                                  status: "planned",
+                                  result: {
+                                      ...base.result!,
+                                      energy_mwh: 0,
+                                      complete: true,
+                                      daylight: base.result!.daylight
+                                          ? {
+                                                ...base.result!.daylight,
+                                                energy_mwh: 0,
+                                                partial_energy_mwh: 0,
+                                                complete: true,
+                                            }
+                                          : undefined,
+                                  },
+                              },
+                          }
+                        : {}),
                     assumed_state: impaired
                         ? {
                               stations_in_service: 16,
@@ -187,22 +213,32 @@ for (const locale of ["en", "tr"] as const) {
                               since: "2026-01-01",
                               whole_plant: false,
                           }
-                        : {
-                              stations_in_service: 20,
-                              station_count: 20,
-                              panels_mwp: 60,
-                              since: null,
-                              whole_plant: true,
-                          },
+                        : stopped
+                          ? {
+                                stations_in_service: 27,
+                                station_count: 28,
+                                panels_mwp: 96.43,
+                                since: "2026-01-01",
+                                whole_plant: false,
+                            }
+                          : {
+                                stations_in_service: 20,
+                                station_count: 20,
+                                panels_mwp: 60,
+                                since: null,
+                                whole_plant: true,
+                            },
                 }),
             });
         });
         await page.goto("/app/w/1/");
         const rows = page.locator(".plant-row");
-        await expect(rows).toHaveCount(2);
+        await expect(rows).toHaveCount(3);
         const healthyRow = rows.filter({ hasText: "Healthy Plant" });
         const impairedRow = rows.filter({ hasText: "Boztepe 2 GES" });
+        const stoppedRow = rows.filter({ hasText: "Stopped Plant" });
         await expect(healthyRow.locator(".plant-row-marks")).toHaveCount(0);
+        await expect(stoppedRow.locator(".plant-row-marks")).toHaveCount(0);
         await expect(impairedRow.locator(".plant-row-marks")).toHaveText(
             locale === "tr"
                 ? "16/20 istasyon devrede · yanıt bekliyor"
