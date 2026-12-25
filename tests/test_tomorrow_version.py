@@ -984,15 +984,14 @@ def _again(row: MethodIssue, origin: MethodIssueOrigin) -> MethodIssue:
     return again
 
 
-@pytest.mark.parametrize("origin", [MethodIssueOrigin.SHADOW, MethodIssueOrigin.RETROSPECTIVE])
-def test_shadow_and_past_days_have_the_version_of_tomorrow(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, origin: MethodIssueOrigin
+def test_past_days_have_the_version_of_tomorrow(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
 
-    again = _again(row, origin)
+    again = _again(row, MethodIssueOrigin.RETROSPECTIVE)
 
     assert (again.version, again.steps) == (NEW, row.steps)
     assert again.inputs["calculation"] == row.inputs["calculation"]
@@ -1010,7 +1009,7 @@ def test_a_past_day_takes_no_other_version(
     failed = _again(row, MethodIssueOrigin.RETROSPECTIVE)
 
     assert (failed.version, failed.status) == (NEW, "method_error")
-    assert _again(row, MethodIssueOrigin.SHADOW).version == BEFORE
+    assert _again(row, MethodIssueOrigin.LIVE).version == BEFORE
     _hold_fits(monkeypatch, {NEW: (DECEMBER_FIT, SERVED_FIT)})
     CentreRun.objects.filter(day=TOMORROW).delete()
     row.inputs.pop("centre_runs")

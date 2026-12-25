@@ -11,7 +11,6 @@ from django.core.management import call_command
 
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import as_issued_report
-from pyracast.method_forecasts.intraday_reads import intraday_accuracy_report
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.method_forecasts.status import status as method_status
 from pyracast.notifications.mail import message_payload, render_message
@@ -69,7 +68,6 @@ def _snapshot_all_as_issued_readers(
     rp.at(at)
     issue = rp.issue_on(FIRST)
     day_ahead = as_issued_report(rp.plant, FIRST, FIRST, at)
-    intraday = intraday_accuracy_report(rp.plant, FIRST, FIRST, at)
     plan_verified = verified_plan_replays(rp.plant.pk, {issue.pk})
     status_data = method_status(rp.plant, 5)
     replay_out = StringIO()
@@ -91,7 +89,6 @@ def _snapshot_all_as_issued_readers(
         "issue_payloads": json.dumps(issue.payloads, sort_keys=True),
         "issue_steps": json.dumps(issue.steps, sort_keys=True),
         "day_ahead": repr(day_ahead),
-        "intraday": repr(intraday),
         "plan_verified": plan_verified,
         "status": json.dumps(status_data, sort_keys=True, default=str),
         "replay": replay_out.getvalue(),

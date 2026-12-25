@@ -19,7 +19,7 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import translation
 
-from pyracast import trash, update_clock
+from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.incidents.evidence import pinned_incidents
@@ -57,7 +57,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import set_plant_forecast_interval
 from pyracast.regions.models import Region
-from pyracast.update_clock import SHADOW_SCHEDULES, morning_of, shadow_slots_for
+from pyracast.update_clock import morning_of
 from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
 from tests.support.delivery_health import health_count
@@ -163,13 +163,8 @@ def test_an_hour_of_tomorrow_counts_from_a_lower_limit_once_an_outage_record_cha
     assert m.update(recorded).source_changed_at == recorded
 
 
-def test_the_hidden_midday_forecast_never_sends_an_update(
-    morning: Morning, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (daily,) = SHADOW_SCHEDULES
-    monkeypatch.setattr(update_clock, "SHADOW_SCHEDULES", (replace(daily, effective_from=TODAY),))
-    hidden = shadow_slots_for(SLOT)[0]
-    assert hidden.astimezone(ZoneInfo("Europe/Istanbul")).time() == time(13, 15)
+def test_only_a_forecast_that_the_customer_sees_sends_an_update(morning: Morning) -> None:
+    hidden = datetime.combine(TODAY, time(10, 15), UTC)
     morning.publish(SLOT - HOUR)
     morning.sent()
     issue(

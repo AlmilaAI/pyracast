@@ -142,7 +142,7 @@ def test_a_mailed_plant_leads_48_silent_ones_although_its_weather_comes_last(
 
     # The silent plant's message waited in the queue before the mailed plant's weather arrived.
     monkeypatch.setattr(timezone, "now", lambda: later)
-    morning_turns.deliver_slot_in_turn(silent[0].pk)
+    morning_turns.deliver_in_turn(silent[0].pk)
 
     started = MethodSlotJob.objects.exclude(started_check_at=None)
     assert list(started.values_list("pk", flat=True)) == [mailed.pk]
@@ -221,15 +221,11 @@ def test_checks_and_forecasts_share_one_order_and_nothing_that_is_held_stops_it(
     ]
 
     for place, turn in enumerate(in_order):
-        morning_turns.deliver_point_in_turn(silent_check.pk)
+        morning_turns.deliver_in_turn(silent_check.pk)
         assert turns.taken() == in_order[: place + 1]
         turns.held.add(turn)
-    morning_turns.deliver_point_in_turn(silent_check.pk)
+    morning_turns.deliver_in_turn(silent_check.pk)
     assert turns.taken() == in_order
-
-    # A shadow slot is no morning work: its message runs it when nothing of the morning can run.
-    morning_turns.deliver_slot_in_turn(0)
-    assert turns.taken() == [*in_order, ("forecast", 0)]
 
 
 def test_a_mailed_plants_update_goes_before_the_forecasts_that_were_announced_earlier(
@@ -245,7 +241,7 @@ def test_a_mailed_plants_update_goes_before_the_forecasts_that_were_announced_ea
     turns = Turns(monkeypatch)
     turns.held = {("forecast", mailed.pk)}
 
-    morning_turns.deliver_slot_in_turn(silent.pk)
+    morning_turns.deliver_in_turn(silent.pk)
 
     # The message still runs one forecast, so no plant loses its turn to the update.
     assert turns.taken() == [
@@ -263,7 +259,7 @@ def test_a_broken_plant_is_reported_and_the_next_one_is_served(
     turns.broken = {("forecast", mailed.pk)}
 
     with pytest.raises(ValueError, match="forecast"):
-        morning_turns.deliver_slot_in_turn(mailed.pk)
+        morning_turns.deliver_in_turn(mailed.pk)
     assert turns.taken() == [("forecast", mailed.pk), ("forecast", visible.pk)]
 
 
@@ -275,7 +271,7 @@ def test_a_message_that_has_spent_its_time_starts_no_plant_of_a_lower_rank(
     turns.held = {("forecast", mailed.pk)}
     monkeypatch.setattr(morning_turns, "LAST_REQUEST_START", 0.0)
 
-    morning_turns.deliver_slot_in_turn(silent.pk)
+    morning_turns.deliver_in_turn(silent.pk)
 
     assert turns.taken() == [("forecast", mailed.pk)]
 

@@ -225,7 +225,7 @@ def test_pure_modules_import_no_framework() -> None:
     assert framework_imports_in_pure_modules() == set()
 
 
-def test_shadow_assembly_and_gate_use_only_pure_dependencies() -> None:
+def test_method_assembly_and_gate_use_only_pure_dependencies() -> None:
     modules = dict(_modules())
     assert {target.split(".")[0] for target, _ in _imports(modules["update_clock"])} <= (
         stdlib_module_names

@@ -10,7 +10,7 @@ from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, When
 from dramatiq import Actor
 
 from pyracast.accounts.fairness import band, select_fair_ids
-from pyracast.background.deadlines import HEARTBEAT_LAG, LEASE, PUBLISH_BATCH
+from pyracast.background.deadlines import HEARTBEAT_LAG, PUBLISH_BATCH
 from pyracast.background.failures import (
     BACK_OFF,
     Deferrals,
@@ -27,7 +27,6 @@ from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
 from pyracast.plants.layout import (
-    LAYOUT_REFUSALS,
     layout_filters,
     with_latest_capacity_id,
 )
@@ -41,9 +40,8 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.plants.morning_work import available_slots, morning_phase
+from pyracast.plants.morning_work import morning_phase
 from pyracast.regions.customer_order import (
-    mailed_regions,
     plant_rank,
     region_ids,
     unseen_by_customers,
@@ -52,10 +50,7 @@ from pyracast.regions.models import Region, RegionStatus, approved_at_current_re
 from pyracast.update_clock import (
     MORNING_UTC,
     QUALIFIED_ZONES,
-    active_due_shadow_slots,
-    due_shadow_slots,
     morning_of,
-    update_windows,
     window_checks,
 )
 
@@ -66,26 +61,20 @@ from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
 from .readiness import ever_issued_live_paid, issued_as_the_plant_is_now
-from .retrospective_throttle import live_work_open
 from .slots import (
     WAITING,
     claimable_slots,
     issuable,
     morning_to_open,
     open_method_slots,
-    slot_to_open,
 )
 from .weather_history_reconcile import reconcile_weather_availability, sweep_expired_weather_claims
 
 logger = logging.getLogger(__name__)
 DEFERRED = Deferrals(BACK_OFF)
-SHADOW_DEFERRED = Deferrals(BACK_OFF)
 # A morning forecasts its own day and the two after it.
 REACH_OF_A_MORNING = timedelta(days=3)
 TOMORROW_DUE_AFTER = timedelta(minutes=20)
-SHADOW_DUE_AFTER = timedelta(minutes=60)
-CLEAN_SHADOW_FAILED = (*LAYOUT_REFUSALS, "no_configuration", "facts_incomplete")
-CLEAN_SHADOW_STALE = ("region_changed", "schedule_changed", "waiting_for_weather")
 LATE_MORNINGS_DAYS = 14
 LATE_MORNINGS_MINIMUM = 3
 # A forward update and an access check share the queue with the morning's messages.
@@ -131,58 +120,6 @@ def _schedule_enrolled(now: datetime) -> None:
         name=lambda facts: str(facts.plant_id),
         back_off=lambda facts: DEFERRED.defer(facts.plant_id, now),
     )
-
-
-def _schedule_shadow_slot(facts: PlantMethodFacts, slot: datetime, now: datetime) -> None:
-    if slot_to_open(facts, slot, now) is None:
-        return
-    MethodSlotJob.objects.get_or_create(
-        plant=facts.plant,
-        slot_at=slot,
-        defaults={"phase": SlotPhase.SHADOW, "available_at": slot},
-    )
-
-
-def _schedule_shadow(now: datetime) -> None:
-    due = due_shadow_slots(now)
-    if not due:
-        return
-    active = active_due_shadow_slots(now)
-    expired = tuple(slot for slot in due if slot not in active)
-    MethodSlotJob.objects.filter(
-        Q(slot_at__in=expired) | Q(slot_at__lt=morning_of(now)),
-        Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now),
-        phase=SlotPhase.SHADOW,
-    ).update(
-        status=SlotStatus.STALE,
-        last_error="superseded",
-        finished_at=now,
-        lease_token=None,
-        lease_expires_at=None,
-        check_retry=None,
-    )
-    for slot in active:
-        opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=slot)
-        enrolled = (
-            valid_site_facts_queryset(slot, withdrawal_as_of=now)
-            .filter(
-                active_plant("plant__"),
-                ~Exists(opened),
-                plant__region__in=mailed_regions().values("pk"),
-            )
-            .exclude(plant_id__in=SHADOW_DEFERRED.active(now))
-            .select_related("plant__region")
-            .order_by("plant_id", "-revision")
-            .distinct("plant_id")
-        )
-        isolate(
-            list(enrolled),
-            partial(_schedule_shadow_slot, slot=slot, now=now),
-            logger=logger,
-            event="method_shadow_plant_failed",
-            name=lambda facts: str(facts.plant_id),
-            back_off=lambda facts: SHADOW_DEFERRED.defer(facts.plant_id, now),
-        )
 
 
 def morning_goes_on(now: datetime) -> Q:
@@ -325,45 +262,6 @@ def regions_with_broken_version(now: datetime) -> tuple[int, ...]:
     return tuple(sorted(broken))
 
 
-def regions_missing_shadow_issue(now: datetime) -> tuple[int, ...]:
-    slots = due_shadow_slots(now - SHADOW_DUE_AFTER)
-    if not slots:
-        return ()
-    ever_issued = issued_as_the_plant_is_now(now)
-    clean = (
-        Q(status__in=(SlotStatus.SUCCEEDED, SlotStatus.NO_NEW_RUN))
-        | Q(status=SlotStatus.FAILED, last_error__in=CLEAN_SHADOW_FAILED)
-        | Q(status=SlotStatus.STALE, last_error__in=CLEAN_SHADOW_STALE)
-    )
-    missing = Q()
-    for slot in slots:
-        enrolled = site_epoch_facts_queryset().filter(
-            plant_id=OuterRef("pk"), recorded_at__lte=slot
-        )
-        settled = MethodSlotJob.objects.filter(
-            clean,
-            plant_id=OuterRef("pk"),
-            slot_at=slot,
-            phase=SlotPhase.SHADOW,
-        )
-        missing |= Q(Exists(enrolled), ~Exists(settled), region__approved_at__lte=slot)
-    filters = layout_filters()
-    return tuple(
-        with_latest_capacity_id(Plant.objects.active(), now, days_ahead=0)
-        .filter(
-            approved_at_current_revision("region__"),
-            Exists(ever_issued),
-            missing,
-            filters.computable,
-            region__in=mailed_regions().values("pk"),
-            region__timezone__in=QUALIFIED_ZONES,
-        )
-        .values_list("region_id", flat=True)
-        .distinct()
-        .order_by("region_id")
-    )
-
-
 class LateMorningCount(TypedDict):
     job__plant__region_id: int
     mornings: int
@@ -499,36 +397,6 @@ def pending_method_job_ids(now: datetime) -> list[int]:
     return []
 
 
-def pending_shadow_job_ids(now: datetime) -> list[int]:
-    if not active_due_shadow_slots(now) or update_windows(now, LEASE):
-        return []
-    due = MethodSlotJob.objects.filter(
-        available_slots(now),
-        phase=SlotPhase.SHADOW,
-        plant__region__in=mailed_regions().values("pk"),
-    ).filter(issuable() | _changed_region())
-    if (
-        not due.exists()
-        or MethodSlotJob.objects.filter(
-            holding(SlotStatus.RUNNING, now), phase=SlotPhase.SHADOW
-        ).exists()
-        or live_work_open(now)
-    ):
-        return []
-    selections = (
-        select_fair_ids(
-            band("shadow_method", internal),
-            due.filter(plant__region__tenant__is_internal=internal),
-            tenant_field="plant__region__tenant_id",
-            plant_field="plant_id",
-            buckets=("slot_at",),
-            limit=1,
-        )
-        for internal in (False, True)
-    )
-    return next(filter(None, selections), [])
-
-
 class _Announcements:
     """Each morning message runs the first job that waits (morning_turns.py), so the messages still
     in the queue already stand for as many jobs, and only the rest is sent."""
@@ -563,7 +431,6 @@ def dispatch_method_issues(
     for group, schedule, pending, target in (
         ("points", schedule_morning_opportunities, pending_morning_opportunity_ids, weather),
         ("plants", _schedule_enrolled, pending_method_job_ids, actor),
-        ("shadow", _schedule_shadow, pending_shadow_job_ids, actor),
     ):
         try:
             published += publish_after(

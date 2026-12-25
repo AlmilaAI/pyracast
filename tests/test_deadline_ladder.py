@@ -149,7 +149,7 @@ def test_job_leases_are_the_ladder_leases() -> None:
     assert deadlines.ACTORS["send_outbound_mail"].lease == outbox.LEASE_DURATION
 
 
-def test_shadow_forecasts_finish_within_the_shared_worker_deadline() -> None:
+def test_method_forecasts_finish_within_the_shared_worker_deadline() -> None:
     bound = deadlines.ACTORS.get("issue_method_forecast")
     assert bound == deadlines.ActorBound(deadlines.LEASE, timedelta(seconds=210))
 

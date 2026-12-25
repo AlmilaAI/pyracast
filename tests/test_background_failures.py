@@ -176,7 +176,6 @@ def test_reset_deferrals_clears_module_back_off_in_place_across_schedulers(
         trash._deferrals,
         purge_warning._deferrals,
         method_forecasts_scheduler.DEFERRED,
-        method_forecasts_scheduler.SHADOW_DEFERRED,
     )
     for instance in expected:
         assert any(found is instance for found in reset)
