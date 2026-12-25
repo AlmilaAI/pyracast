@@ -129,7 +129,7 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
         steps=issue_b.steps,
         stages=issue_b.stages,
     )
-    opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
+    opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today).by_day[target]
     assert len(opts) == 2
     by_id = {opt.forecast_id: opt for opt in opts}
     b_intervals = by_id[issue_b.pk].intervals
@@ -155,7 +155,7 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
         steps=issue_a.steps,
         stages=issue_a.stages,
     )
-    opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
+    opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today).by_day[target]
     assert len(opts) == 2
     by_id = {opt.forecast_id: opt for opt in opts}
     b_intervals = by_id[issue_b.pk].intervals
@@ -194,7 +194,7 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
         steps=issue_b.steps,
         stages=issue_b.stages,
     )
-    opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
+    opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today).by_day[target]
     by_id = {opt.forecast_id: opt for opt in opts}
     b_intervals = by_id[issue_b.pk].intervals
     assert b_intervals is not None
@@ -210,7 +210,7 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
         reason="weather_withdrawn",
         recorded_at=read_at - timedelta(seconds=10),
     )
-    opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
+    opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today).by_day[target]
     assert [opt.forecast_id for opt in opts] == [issue_b.pk]
     assert opts[0].intervals is not None
     assert float(sum(opts[0].intervals.values())) == pytest.approx(orig_b_total * 0.25)
@@ -269,9 +269,9 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
                 assert second.attempts == attempt
                 if attempt < 5:
                     assert second.status == "retry"
-                    prior = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[
-                        target
-                    ]
+                    prior = issue_options(
+                        rp.plant.pk, [target], known_by=now, today=now.date()
+                    ).by_day[target]
                     assert {opt.version_id for opt in prior} == set(
                         MethodIssueVersion.objects.filter(
                             issue__in=[x, y], version_number=1
@@ -282,7 +282,7 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
         assert second.last_error == "TimeoutError"
         assert forecast_update_summary(now)["failed_count"] == 1
         assert not MethodIssueRefusal.objects.exists()
-    options = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[target]
+    options = issue_options(rp.plant.pk, [target], known_by=now, today=now.date()).by_day[target]
     if both:
         assert {opt.forecast_id for opt in options} == {x.pk, y.pk}
         assert all(opt.version_id is None for opt in options)
@@ -364,7 +364,7 @@ def test_exhausted_tail_sibling_leaves_the_unaffected_original_as_the_only_candi
             now = state.available_at
     assert state.status == "failed"
     assert not MethodIssueVersion.objects.exists()
-    options = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[target]
+    options = issue_options(rp.plant.pk, [target], known_by=now, today=now.date()).by_day[target]
     assert [option.forecast_id for option in options] == [y.pk]
 
 
@@ -414,11 +414,13 @@ def test_past_day_keeps_as_issued_until_refusal_settles_then_excludes_refused_ca
         known_by=now,
         today=now.date(),
         extra_pending_calls=lambda: due_call_keys(rp.plant, now, target_dates=(target,)),
-    )[target]
+    ).by_day[target]
     assert {option.forecast_id for option in before_sweep} == {x.pk, y.pk}
 
     reconcile_forecast_updates(now)
-    after_sweep = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[target]
+    after_sweep = issue_options(rp.plant.pk, [target], known_by=now, today=now.date()).by_day[
+        target
+    ]
     assert [option.forecast_id for option in after_sweep] == [y.pk]
 
     Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=now)
@@ -429,7 +431,7 @@ def test_past_day_keeps_as_issued_until_refusal_settles_then_excludes_refused_ca
         known_by=now,
         today=now.date(),
         extra_pending_calls=lambda: due_call_keys(rp.plant, now, target_dates=(target,)),
-    )[target]
+    ).by_day[target]
     assert [option.forecast_id for option in dirty_after_settle] == [y.pk]
 
 
@@ -468,5 +470,5 @@ def test_dirty_past_day_with_prior_versions_keeps_coherent_versions_while_new_up
         known_by=t2,
         today=t2.date(),
         extra_pending_calls=lambda: pending,
-    )[target]
+    ).by_day[target]
     assert {option.forecast_id: option.version_id for option in options} == v1_by_issue

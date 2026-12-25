@@ -28,6 +28,7 @@ class ForecastOption:
     slot_at: datetime | None = None
     version_id: int | None = None
     committed_at: datetime | None = None
+    quarter_intervals: IntervalEnergies | None = None
 
 
 @dataclass(frozen=True)

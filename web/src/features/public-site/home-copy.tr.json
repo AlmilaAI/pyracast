@@ -16,7 +16,7 @@
         },
         {
             "title": "Başlamak için ne yaparsınız?",
-            "text": "Lisanslı santralde hiçbir şey: üretiminizi ve KGÜP'ünüzü kamuya açık kayıtlardan okuruz. Lisanssız santralde saatlik üretiminizin olduğu bir Excel veya CSV dosyası ve santralin birkaç bilgisi yeter."
+            "text": "Lisanslı santralde hiçbir şey: üretiminizi ve KGÜP'ünüzü kamuya açık kayıtlardan okuruz. Lisanssız santralde saatlik üretiminizin olduğu bir Excel veya CSV dosyası ile santralin birkaç bilgisi. Tahmin için son üç hafta yeter; geçmiş aylarınız için üç aydan uzun bir dosya gerekir."
         },
         {
             "title": "Arıza veya duruş olursa?",

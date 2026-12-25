@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from types import MappingProxyType, SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import pytest
 from django.conf import LazySettings
@@ -148,7 +148,8 @@ def hourly_method(
     return forecast
 
 
-type NewBase = Callable[[BaseRecord], MethodOutput]
+class NewBase(Protocol):
+    def __call__(self, record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput: ...
 
 
 def short_record_method(
@@ -169,7 +170,12 @@ def short_record_method(
         )
 
     method = hourly_method("open-blend-v5", calls, share=0.25, reshape=counted, **options)
-    return lambda record: method(record.inputs)
+
+    def answer(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
+        asked = record.target_days if days is None else tuple(days)
+        return method(replace(record.inputs, target_days=asked))
+
+    return answer
 
 
 @dataclass

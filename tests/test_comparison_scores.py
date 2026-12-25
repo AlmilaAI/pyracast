@@ -542,32 +542,15 @@ def test_comparison_falls_back_from_15_to_60_with_identical_scores_and_no_fault(
     )
     day = local_day(-1)
     caplog.clear()
-    baseline = production_comparison(
-        read.plant, start_date=day, end_date=day, resolution_minutes=60
-    )
-    fallback = production_comparison(
-        read.plant, start_date=day, end_date=day, resolution_minutes=15
-    )
-    assert fallback == dc_replace(baseline, evaluated_at=fallback.evaluated_at)
+    scope = (read.system.tenant.pk, read.system.region.pk, read.plant.pk)
+    member = Member(read.system.member)
+    baseline = production_comparison(read.plant, start_date=day, end_date=day)
+    plant_baseline = plant_production_comparison(member, *scope, start_date=day, end_date=day)
 
-    plant_baseline = plant_production_comparison(
-        Member(read.system.member),
-        read.system.tenant.pk,
-        read.system.region.pk,
-        read.plant.pk,
-        start_date=day,
-        end_date=day,
-        resolution_minutes=60,
-    )
-    plant_fallback = plant_production_comparison(
-        Member(read.system.member),
-        read.system.tenant.pk,
-        read.system.region.pk,
-        read.plant.pk,
-        start_date=day,
-        end_date=day,
-        resolution_minutes=15,
-    )
+    _set_interval(read, 15)
+    fallback = production_comparison(read.plant, start_date=day, end_date=day)
+    plant_fallback = plant_production_comparison(member, *scope, start_date=day, end_date=day)
+    assert fallback == dc_replace(baseline, evaluated_at=fallback.evaluated_at)
     assert plant_fallback == dc_replace(plant_baseline, evaluated_at=plant_fallback.evaluated_at)
     assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
 
@@ -576,21 +559,19 @@ def test_comparison_scores_quarter_issue_with_quarter_production_and_refuses_30(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
+    _set_interval(read, 15)
     day = local_day(-1)
     start, _ = local_day_bounds(day, read.system.region.timezone)
     _quarter_meter(read, -1, Decimal("1.000000"))
     issue = read.issue(-1, issued_at=_morning(-1), power_mw=5.0)
     _attach_quarter_payload(issue, start, default_quarter_mwh=1.25)
 
-    scored = production_comparison(read.plant, start_date=day, end_date=day, resolution_minutes=15)
+    scored = production_comparison(read.plant, start_date=day, end_date=day)
     assert scored.compared_days == 1
     assert scored.comparison_interval_minutes == 15
     # 0.25 MWh per quarter (NOT x4 MW!)
     assert scored.days[0].forecast_error_average_mwh == Decimal("0.25")
     assert scored.days[0].compared_intervals > 24
-
-    with pytest.raises(ValidationError):
-        production_comparison(read.plant, start_date=day, end_date=day, resolution_minutes=30)
 
     retrospective = read.retrospective(-2, time(9, 50), power_mw=5.0)
     retrospective.refresh_from_db()
@@ -619,6 +600,7 @@ def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_sc
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     read = series_reads
+    _set_interval(read, asked)
     day = local_day(-1)
     start, _ = local_day_bounds(day, read.system.region.timezone)
     step = timedelta(minutes=15)
@@ -682,9 +664,7 @@ def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_sc
         assert fig.reason is None
         assert [r for r in caplog.records if "forecast_read_fault" in r.getMessage()] == []
 
-        compared = production_comparison(
-            read.plant, start_date=day, end_date=day, resolution_minutes=asked
-        )
+        compared = production_comparison(read.plant, start_date=day, end_date=day)
         [day_row] = compared.days
         assert day_row.reason is None
         assert day_row.compared_intervals > 0
@@ -706,9 +686,7 @@ def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_sc
         assert fig.intervals == ()
 
         caplog.clear()
-        compared = production_comparison(
-            read.plant, start_date=day, end_date=day, resolution_minutes=asked
-        )
+        compared = production_comparison(read.plant, start_date=day, end_date=day)
         [day_row] = compared.days
         assert day_row.reason == DayReason.INVALID_FORECAST_DATA
         assert day_row.compared_intervals == 0
@@ -718,19 +696,14 @@ def test_one_curtailed_quarter_leaves_out_its_whole_hour_at_either_resolution(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    _set_interval(read, 15)
     noon = plan_day_start(read, -1) + 12 * HOUR
     _quarter_meter(read, -1, by_quarter={49: 0.1}, curtailed_quarters={49})
     issue = read.issue(-1, issued_at=_morning(-1), power_mw=5.0)
     _attach_quarter_payload(issue, plan_day_start(read, -1), default_quarter_mwh=1.25)
 
     for minutes, intervals, error in ((15, 4, 0.25), (60, 1, 1.0)):
-        result = production_comparison(
-            read.plant,
-            start_date=local_day(-1),
-            end_date=local_day(-1),
-            resolution_minutes=minutes,
-        )
+        _set_interval(read, minutes)
+        result = production_comparison(read.plant, start_date=local_day(-1), end_date=local_day(-1))
         assert result.comparison_interval_minutes == minutes
         [day] = result.days
         left_out = [row for row in day.hours if row.curtailed]
@@ -821,9 +794,7 @@ def test_mixed_range_scores_at_hours_while_all_quarter_and_default_behind_pendin
     )
 
     # Explicit mixed range (-3 hourly + -2 quarter) displays at 60m across API & workbook
-    mixed = production_comparison(
-        read.plant, start_date=local_day(-3), end_date=local_day(-2), resolution_minutes=15
-    )
+    mixed = production_comparison(read.plant, start_date=local_day(-3), end_date=local_day(-2))
     day_m3, day_m2 = mixed.days
     assert [(row.start.astimezone(UTC), row.end.astimezone(UTC)) for row in day_m3.hours] == (
         expected_h1

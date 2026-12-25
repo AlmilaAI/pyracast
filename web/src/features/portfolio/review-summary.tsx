@@ -350,8 +350,9 @@ export function ReviewSummary({
         equip === "none"
             ? t("equipmentNoneSummary")
             : t(`equipmentOption.${equip}`);
-    const surplusTitle = (surplus: DraftAnswers["surplus_to_grid"]): string =>
-        surplus ? t(`surplusOption.${surplus}`) : "";
+    const zeroExportTitle = (
+        answer: DraftAnswers["zero_export_device"],
+    ): string => (answer ? t(`zeroExportOption.${answer}`) : "");
 
     const formatPower = (mw: number, suffix: "" | " AC"): string => {
         const value = format.recorded(powerInUnit(mw, powerUnit));
@@ -407,6 +408,19 @@ export function ReviewSummary({
         setEditor(next);
         return true;
     }
+
+    const openInverterEditor = (mw: number | null) =>
+        openEditor({
+            kind: "inverter",
+            text:
+                mw === null
+                    ? ""
+                    : decimalPowerText(
+                          powerInUnit(mw, powerUnit),
+                          powerUnit,
+                          locale,
+                      ),
+        });
 
     const openDirectionFromNotice = (array: PreviewArray) => {
         const pendingAz = pendingOverrideFor(array.position)?.azimuth;
@@ -676,9 +690,19 @@ export function ReviewSummary({
                             </p>
                         );
                     }
-                    const power =
-                        reason === "export_limit_not_known" ||
-                        reason === "missing_inverter_capacity";
+                    if (reason === "missing_inverter_capacity")
+                        return (
+                            <p key={reason} className="review-notice-row">
+                                <span>{noticeText(item)}</span>
+                                {renderChangeButton(
+                                    rowLabels.inverter_capacity,
+                                    () => openInverterEditor(null),
+                                    undefined,
+                                    "add",
+                                )}
+                            </p>
+                        );
+                    const power = reason === "export_limit_not_known";
                     if (power || item.remedy === "market_code") {
                         return (
                             <p key={reason} className="review-notice-row">
@@ -967,18 +991,7 @@ export function ReviewSummary({
                     ? layout("notKnown")
                     : formatPower(shownMw, " AC"),
             action: shownMw === null ? "add" : "change",
-            open: () =>
-                openEditor({
-                    kind: "inverter",
-                    text:
-                        shownMw === null
-                            ? ""
-                            : decimalPowerText(
-                                  powerInUnit(shownMw, powerUnit),
-                                  powerUnit,
-                                  locale,
-                              ),
-                }),
+            open: () => openInverterEditor(shownMw),
             editing: editing && (
                 <InlineNumberEditor
                     ref={inverterInputRef}
@@ -1035,8 +1048,7 @@ export function ReviewSummary({
                 item !== "inverter_capacity" &&
                 !data.forecast_reasons.some((r) =>
                     item === "export_limit"
-                        ? r.code === "export_limit_not_known" ||
-                          r.missing_field === "agreement_and_export_limit"
+                        ? r.code === "export_limit_not_known"
                         : r.remedy === "market_code",
                 ),
         );
@@ -1176,10 +1188,10 @@ export function ReviewSummary({
             step: "size",
         },
         ...(answers.licence_choice === "unlicensed_own_site" &&
-        answers.surplus_to_grid
+        answers.zero_export_device
             ? {
-                  surplus: {
-                      value: surplusTitle(answers.surplus_to_grid),
+                  zero_export: {
+                      value: zeroExportTitle(answers.zero_export_device),
                       step: "size" as const,
                   },
               }
@@ -1203,56 +1215,27 @@ export function ReviewSummary({
     const assumedRows = (
         data: PreviewOutput,
         keys: readonly RegistrationSummaryRowKey[],
-    ): Array<{
-        term: string;
-        value: string;
-        onChange?: () => void;
-        changeLabel?: string;
-    }> => {
-        const entries: Partial<
-            Record<
-                RegistrationSummaryRowKey,
-                {
-                    value: string;
-                    onChange?: () => void;
-                    changeLabel?: string;
-                }
-            >
-        > = {
-            measurement_point: {
-                value: config(
-                    data.measurement_basis === "ac_generation"
-                        ? "acGeneration"
-                        : "netExport",
-                ),
-            },
+    ): Array<{ term: string; value: string }> => {
+        const values: Partial<Record<RegistrationSummaryRowKey, string>> = {
+            measurement_point: config(
+                data.measurement_basis === "ac_generation"
+                    ? "acGeneration"
+                    : "netExport",
+            ),
         };
         if (data.seller_source === "assumed")
-            entries.seller = { value: label("SellerKind", data.seller) };
+            values.seller = label("SellerKind", data.seller);
         if (data.grid_level)
-            entries.grid_level = {
-                value: label("GridLevel", data.grid_level),
-            };
-        if (
-            data.export_limit_source === "assumed" &&
-            data.export_limit_mw !== null
-        )
-            entries.export_limit = {
-                value: formatPower(data.export_limit_mw, ""),
-                onChange: () => onEditStep("size", "surplus_to_grid"),
-                changeLabel: t("changeSurplusAnswer"),
-            };
+            values.grid_level = label("GridLevel", data.grid_level);
         return keys.flatMap((key) => {
-            const entry = entries[key];
-            return entry ? [{ term: rowLabels[key], ...entry }] : [];
+            const value = values[key];
+            return value ? [{ term: rowLabels[key], value }] : [];
         });
     };
 
     const renderAssumedRow = ({
         term,
         value,
-        onChange,
-        changeLabel,
     }: ReturnType<typeof assumedRows>[number]) => (
         <div key={term} className="review-row">
             <dt>{term}</dt>
@@ -1260,20 +1243,7 @@ export function ReviewSummary({
                 className={isRefreshing ? "review-updating" : undefined}
                 aria-busy={isRefreshing || undefined}
             >
-                {onChange ? (
-                    <span className="review-value-row">
-                        <span>{value}</span>
-                        <button
-                            type="button"
-                            className="text-button"
-                            onClick={onChange}
-                        >
-                            {changeLabel}
-                        </button>
-                    </span>
-                ) : (
-                    value
-                )}
+                {value}
             </dd>
         </div>
     );

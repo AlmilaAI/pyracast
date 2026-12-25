@@ -16,7 +16,7 @@
         },
         {
             "title": "What do you do to start?",
-            "text": "For a licensed plant, nothing: we read your production and your daily plan from public records. For an unlicensed plant, an Excel or CSV file with your hourly production and a few facts about the plant are enough."
+            "text": "For a licensed plant, nothing: we read your production and your daily plan from public records. For an unlicensed plant, an Excel or CSV file with your hourly production and a few facts about the plant. The last three weeks are enough for a forecast; your past months need a file of more than three months."
         },
         {
             "title": "What if something fails or stops?",

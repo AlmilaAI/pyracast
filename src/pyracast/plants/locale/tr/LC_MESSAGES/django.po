@@ -300,9 +300,6 @@ msgstr "Belge veya kayıt referansı"
 msgid "Does the plant hold a generation licence?"
 msgstr "Santralin üretim lisansı var mı?"
 
-msgid "Does the surplus go to the grid? (own site first)"
-msgstr "Fazla enerji şebekeye veriliyor mu? (önce kendi tesisi)"
-
 msgid "Domestic parts or other addition"
 msgstr "Yerli katkı veya ek destek"
 
@@ -513,6 +510,11 @@ msgstr "İnverter gücü bilinmiyor"
 
 msgid "Inverter power (AC)"
 msgstr "İnverter gücü (AC)"
+
+msgid ""
+"Is there a device that stops energy going to the grid? (own site first)"
+msgstr ""
+"Şebekeye enerji verilmesini engelleyen bir cihaz var mı? (önce kendi tesisi)"
 
 msgid ""
 "Is there energy storage (a battery) or other generation (wind, cogeneration)"
@@ -973,6 +975,9 @@ msgstr "YEKDEM"
 
 msgid "Yes"
 msgstr "Evet"
+
+msgid "Yes, nothing goes to the grid"
+msgstr "Evet, şebekeye hiç verilmiyor"
 
 msgid "comparison"
 msgstr "karsilastirma"

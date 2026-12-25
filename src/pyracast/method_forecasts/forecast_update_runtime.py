@@ -3,7 +3,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -38,10 +38,12 @@ from pyracast.plants.models import (
     plant_is_update_eligible,
 )
 from pyracast.regions.customer_order import plant_rank
+from pyracast.shared_correction.centre_version import WithheldError
 from pyracast.stored_data import DamagedStoredDataError
 
 from . import issue
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background
+from .computed_day import ComputedDay
 from .forecast_update_observation import observe
 from .forecast_update_scope import (
     FORECAST_UPDATE_MAX_ATTEMPTS,
@@ -516,15 +518,44 @@ def _record_transient_failure(
     log_failure(logger, "forecast_update_failed", error, plant_id=plant.pk, state_id=state_id)
 
 
-def _computed_days(call_issues: list[MethodIssue], prepared: Prepared) -> dict[int, DayForecast]:
-    """The day of each issue by the version it was issued with."""
+def _days_by_version(call_issues: list[MethodIssue]) -> dict[str, tuple[date, ...]]:
+    days: dict[str, set[date]] = {}
+    for row in call_issues:
+        days.setdefault(row.version, set()).add(row.target_date)
+    return {version: tuple(sorted(days[version])) for version in sorted(days)}
+
+
+@dataclass(frozen=True, slots=True)
+class _ByVersion:
+    version: str
+    days: dict[date, ComputedDay]
+
+
+def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> _ByVersion:
+    """Where the changed record leaves what the version learnt, the one before it answers: a stale
+    day would hide the outage."""
+    asked = tuple(day for day in days if day in prepared.inputs.target_days)
+    try:
+        computed = issue.compute_version(version, prepared, asked)
+    except WithheldError as reason:
+        logger.warning("forecast_update_withheld version=%s reason=%s", version, reason)
+        version = issue.LONG_RECORD_VERSION
+        computed = issue.compute_version(version, prepared, asked)
+    return _ByVersion(version, {day.day: day for day in computed})
+
+
+def _computed_days(
+    call_issues: list[MethodIssue], prepared: Prepared
+) -> dict[int, tuple[str, DayForecast]]:
+    """The day of each issue, by the version it was issued with where that answers."""
     by_version = {
-        version: {day.day: day for day in issue.compute_version(version, prepared.inputs, prepared)}
-        for version in sorted({row.version for row in call_issues})
+        version: _by_version(version, days, prepared)
+        for version, days in _days_by_version(call_issues).items()
     }
     computed = {}
     for row in call_issues:
-        day = by_version[row.version].get(row.target_date)
+        answer = by_version[row.version]
+        day = answer.days.get(row.target_date)
         if day is None:
             raise _PermanentRefusalError(ForecastUpdateRefusalReason.METHOD_ERROR, "missing_day")
         if day.status != "issued":
@@ -534,15 +565,16 @@ def _computed_days(call_issues: list[MethodIssue], prepared: Prepared) -> dict[i
                 else ForecastUpdateRefusalReason.METHOD_ERROR,
                 day.status,
             )
-        computed[row.pk] = day
+        computed[row.pk] = answer.version, day
     return computed
 
 
 def _prepared_together(call_issues: list[MethodIssue]) -> list[list[MethodIssue]]:
     """The issues of a call by the target days they recorded: days whose weather came at different
-    checks were prepared apart and hold different inputs."""
+    checks were prepared apart and hold different inputs. The first issue of a group stands for
+    it, so one that recorded runs of the weather centres leads."""
     groups: dict[tuple[str, ...], list[MethodIssue]] = {}
-    for row in call_issues:
+    for row in sorted(call_issues, key=lambda row: "centre_runs" not in row.inputs):
         groups.setdefault(tuple(row.inputs.get("target_days", ())), []).append(row)
     return list(groups.values())
 
@@ -601,19 +633,19 @@ def _recalculate(
     rows = capacity_rows(due.capacity)
     recalculated = {}
     for row in group:
-        day = computed[row.pk]
+        version, day = computed[row.pk]
         values = issue.recorded_day_payloads(
             call.site,
             cast(PlantConfiguration, row.configuration),
             prepared,
             rows,
             day,
-            row.version,
+            version,
             row.issued_at,
             row.slot_at,
         )
         recalculated[row.pk] = _Recalculated(
-            issue.recorded_inputs(prepared, row.target_date),
+            issue.recorded_inputs(prepared, row.target_date, version),
             {
                 **issue.recorded_diagnostics(call.site, prepared, row.target_date),
                 **day_diagnostics(day),

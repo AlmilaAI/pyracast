@@ -239,7 +239,7 @@ def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budg
                         "permitted_power_mw": 4.0,
                         "production_start": day,
                         "licence_choice": "unlicensed_own_site",
-                        "surplus_to_grid": "yes",
+                        "zero_export_device": "no",
                         "site_equipment": "none",
                     },
                     content_type="application/json",

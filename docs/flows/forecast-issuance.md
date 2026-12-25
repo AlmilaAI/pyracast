@@ -20,9 +20,9 @@ per plant for today and the following two days.
 - Fewer than seven counted days add no requests, write refusals at window end and keep catch-ups.
   Reads show a refusal's counts only when it matches current configuration, capacity and facts.
 - `src/pyracast/method_forecasts/issue.py` picks each target day's version
-  [by its record](../FORECAST_METHOD.md#by-the-record). `open-blend-v4` stands in where one fails
-  (`method_version_failed`) or withholds a long record's day (`method_version_withheld`), and for a
-  short record's past days. A short record's level above the declared power is stored as `facts_incomplete`.
+  [by its record](../FORECAST_METHOD.md#by-the-record). The next version stands in where one fails
+  (`method_version_failed`) or withholds a long record's day (`method_version_withheld`), `open-blend-v4`
+  last and for a short record's past days. A short record's level above the declared power is stored as `facts_incomplete`.
   One customer-visible and one shadow row per plant, slot and day (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py`
