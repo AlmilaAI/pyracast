@@ -657,9 +657,9 @@ def reset_test_data(request: HttpRequest, page: PlantPage) -> Notice | None:
         if not reset_plant(Platform(_actor(request)), target, form.cleaned_data["seen_reset"]):
             return messages.INFO, _("This plant was already emptied. Nothing more was deleted.")
         return messages.SUCCESS, _(
-            "The plant is empty. Today's and tomorrow's forecasts are calculated again by "
-            "themselves, and a connected meter is read again. For past days, upload production, "
-            "then calculate them."
+            "The plant is empty. A connected meter brings production back by itself; "
+            "otherwise upload the file. The next morning's forecast and email then come as "
+            "usual. For past days, use “Generation estimates for past days”."
         )
 
     return _applied(form, run)
