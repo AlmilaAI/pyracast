@@ -308,12 +308,15 @@ def _read_weathernext(
         return _gap(run, Gap.MISSING)
     until = monotonic() + seconds
     for road, after in _weathernext_roads(run).items():
-        if now < run.starts_at + after:
+        # The road before may have taken minutes.
+        now = timezone.now()
+        if not run.starts_at + after <= now < last_use(run):
             continue
         try:
             if road == Road.PAID:
                 return _from_the_paid_service(run, points, paid_meter)
-            return _row(run, road, read_apart(run, road, points, seconds=until - monotonic()))
+            left = min(until - monotonic(), (last_use(run) - now).total_seconds())
+            return _row(run, road, read_apart(run, road, points, seconds=left))
         except RunReplacedError:
             return _gap(run, Gap.MISSING)
         except OpenMeteoError as error:
@@ -325,6 +328,9 @@ def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> C
     access = configured_access()
     answer = read_weathernext(run, points, access, paid_meter(access), timezone.now)
     row = _row(run, Road.PAID, answer)
+    if run == bid_run(run.day) and len(row.layout["points"]) < len(points):
+        # Google's files, which have every point, are asked again within minutes.
+        raise OpenMeteoError(NOT_READY, retryable=True)
     # A server that lags behind the note still answers with the run before, also when a point
     # has come or fallen out since.
     kept = CentreRun.objects.filter(source=run.source, day=run.day, gap="")

@@ -97,6 +97,8 @@ class Files:
 
     there: bool = False
     asked: list[Run] = field(default_factory=list)
+    seconds: float = 0
+    before_answer: Callable[[], None] = lambda: None
 
     def __call__(
         self, run: Run, road: Road, points: list[tuple[float, float]], *, seconds: float
@@ -104,6 +106,8 @@ class Files:
         assert road == Road.GOOGLE
         assert 0 < seconds <= MOST_SECONDS
         self.asked.append(run)
+        self.seconds = seconds
+        self.before_answer()
         if not self.there:
             raise OpenMeteoError(NOT_READY, retryable=True)
         return ReadRun(
@@ -181,6 +185,38 @@ def test_a_run_that_no_longer_helps_the_bid_is_a_gap_and_nothing_is_asked(
     assert CentreRun.objects.filter(gap="missing").count() == gaps
     assert len(files.asked) == 1 - gaps
     assert bool(service.requests) == (not gaps)
+
+
+def test_files_that_fail_at_the_last_use_leave_nothing_to_ask_of_the_paid_service(
+    service: WeatherNextService, files: Files, at: Callable[[datetime], None]
+) -> None:
+    at(_on_the_25th("11:39"))
+    files.before_answer = lambda: at(_on_the_25th("11:40"))
+
+    deliver(BID_RUN)
+
+    assert (files.asked, files.seconds) == ([BID_RUN], 60)
+    assert service.requests == []
+    assert not CentreRun.objects.exists()
+
+
+def test_the_run_before_the_bid_waits_for_a_point_that_the_paid_service_lacks(
+    service: WeatherNextService, files: Files, at: Callable[[datetime], None]
+) -> None:
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    now = _on_the_25th("08:40")
+    at(now)
+    service.notes = [note_of(BID_RUN, there_at=now - 10 * MINUTE)]
+    service.light = {"41.27": (None,) * 24}
+
+    deliver(BID_RUN)
+    assert len(service.requests) == 3
+    assert not CentreRun.objects.exists()
+
+    files.there = True
+    deliver(BID_RUN)
+    row = CentreRun.objects.get()
+    assert (row.road, row.layout["points"]) == ("google", [[39.05, 35.05], [41.27, 32.68]])
 
 
 @pytest.mark.parametrize(("clock", "road"), [("04:44", None), ("04:45", "google")])
