@@ -15,7 +15,6 @@ from pyracast.notifications.models import NotificationSettings
 from pyracast.platform_admin.site import site
 from tests.support.api import verified_admin
 from tests.support.domain import make_system
-from tests.support.provider_rows import with_provider_rows
 
 TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
@@ -132,7 +131,7 @@ CONSOLE_ROUTES = sorted(
     [
         "admin/",
         "admin/(?P<url>.*)$",
-        "admin/^(?P<app_label>notifications|forecasts|regions|plants|accounts|incidents)/$",
+        "admin/^(?P<app_label>notifications|orchestration|regions|plants|accounts|incidents)/$",
         "admin/confirm/",
         "admin/emails/",
         "admin/emails/<int:mail_id>/",
@@ -206,6 +205,7 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/<int:tenant_id>/",
         "admin/workspaces/<int:tenant_id>/administrator/",
         "admin/workspaces/<int:tenant_id>/designation/",
+        "admin/workspaces/<int:tenant_id>/forecast-emails/",
         "admin/workspaces/<int:tenant_id>/invitations/new/",
         "admin/workspaces/<int:tenant_id>/invitations/<int:invitation_id>/reissue/",
         "admin/workspaces/<int:tenant_id>/invitations/<int:invitation_id>/revocation/",
@@ -220,7 +220,7 @@ RECORD_BROWSER_MODELS = {
     "accounts.tenant",
     "accounts.workspaceadminchange",
     "accounts.workspacememberremoval",
-    "forecasts.dispatcherstatus",
+    "orchestration.dispatcherstatus",
     "incidents.stopdecision",
     "notifications.notificationdelivery",
     "notifications.notificationsettings",
@@ -356,10 +356,6 @@ def test_unlisted_allauth_routes_answer_404(method: str, route: str) -> None:
     ("method", "suffix"),
     [
         ("get", "/api/schema/"),
-        ("post", "/api/platform/accounts/"),
-        ("post", "/api/platform/accounts/{account}/rotate-secret/"),
-        ("post", "/api/platform/regions/{region}/bindings/"),
-        ("post", "/api/platform/bindings/{binding}/validate/"),
         ("post", "/api/platform/regions/{region}/approve/"),
         ("post", "/api/platform/regions/{region}/transition/"),
         ("get", "/api/tenants/{tenant}/regions/"),
@@ -371,12 +367,10 @@ def test_unlisted_allauth_routes_answer_404(method: str, route: str) -> None:
     ],
 )
 def test_routes_without_a_product_caller_answer_404(method: str, suffix: str) -> None:
-    system = with_provider_rows(make_system())
+    system = make_system()
     client, _ = verified_admin()
     path = suffix.format(
-        account=system.account.pk,
         region=system.region.pk,
-        binding=system.binding.pk,
         tenant=system.tenant.pk,
         plant=1,
     )

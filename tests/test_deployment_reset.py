@@ -90,7 +90,8 @@ def test_prepare_blocks_drains_dumps_uploads_verifies_and_keeps_the_archive(
     assert stops == [
         ["-t", "660", "dispatcher"],
         ["-t", "660", "worker", "background", "notifications"],
-        ["-t", "100", "api", "web"],
+        ["-t", "30", "web"],
+        ["-t", "100", "api"],
     ]
     assert commands.calls.index(["sync", "-f", str(host.marker)]) < commands.index(" stop ")
     assert commands.index(" stop -t 100 api") < commands.index("pg_dump")
@@ -926,11 +927,12 @@ def test_command_line_reports_refusals_failures_and_the_next_step(
 
 
 CLEANUP_HEADER = "Writing the maintenance marker back and stopping the application again"
-ORDERED_STOPS = [["dispatcher"], ["worker", "background", "notifications"], ["api", "web"]]
+ORDERED_STOPS = [["dispatcher"], ["worker", "background", "notifications"], ["web"], ["api"]]
 STOP_POINTS = {
     "dispatcher stop": "dispatcher",
     "consumer stop": "worker, background, notifications",
-    "ingress stop": "api, web",
+    "web stop": "web",
+    "api stop": "api",
 }
 STOP_SUMMARY = "Stop commands in the installer's order: "
 ARRIVED = "{} arrived after the start failed; every cleanup step was still attempted."
@@ -945,7 +947,8 @@ FAULT_POINTS: dict[str, Callable[[list[str], Host], bool]] = {
     "readiness": lambda call, _host: call[0] == "curl",
     "unit": lambda call, _host: call[:2] == ["systemctl", "start"],
     "marker sync": lambda call, host: call == ["sync", "-f", str(host.marker)],
-    "ingress stop": lambda call, _host: "stop" in call and "web" in call,
+    "web stop": lambda call, _host: "stop" in call and "web" in call,
+    "api stop": lambda call, _host: "stop" in call and "api" in call,
     "dispatcher stop": lambda call, _host: "stop" in call and "dispatcher" in call,
     "consumer stop": lambda call, _host: "stop" in call and "worker" in call,
     "status": lambda call, _host: "ps" in call,
@@ -1077,15 +1080,15 @@ def inject_faults(
         ),
         pytest.param(
             "abort",
-            {"unit": "failure", "ingress stop": "error"},
+            {"unit": "failure", "api stop": "error"},
             "held",
-            {"api", "web"},
+            {"api"},
             1,
             id="shutdown-error",
         ),
         pytest.param(
             "abort",
-            {"readiness": "interrupt", "ingress stop": "interrupt"},
+            {"readiness": "interrupt", "api stop": "interrupt"},
             "held",
             set(),
             130,
@@ -1103,7 +1106,8 @@ def inject_faults(
             "abort",
             {
                 "unit": "failure",
-                "ingress stop": "error",
+                "web stop": "error",
+                "api stop": "error",
                 "dispatcher stop": "error",
                 "consumer stop": "error",
             },
@@ -1114,19 +1118,19 @@ def inject_faults(
         ),
         pytest.param(
             "abort",
-            {"unit": "failure", "marker write": "error", "ingress stop": "failure"},
+            {"unit": "failure", "marker write": "error", "api stop": "failure"},
             "missing",
             set(),
             1,
-            id="ingress-stop-failure-without-marker",
+            id="api-stop-failure-without-marker",
         ),
         pytest.param(
             "abort",
-            {"unit": "failure", "marker write": "error", "ingress stop": "sigint failure"},
+            {"unit": "failure", "marker write": "error", "api stop": "sigint failure"},
             "missing",
             set(),
             130,
-            id="sigint-failing-the-ingress-stop-without-marker",
+            id="sigint-failing-the-api-stop-without-marker",
         ),
         pytest.param(
             "abort", {"unit": "failure", "status": "error"}, "held", None, 1, id="status-error"

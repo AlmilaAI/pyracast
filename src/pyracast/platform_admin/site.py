@@ -28,6 +28,7 @@ from pyracast.accounts.security import (
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
+    firm_mail,
     grid_review,
     layout_views,
     market_collection,
@@ -283,6 +284,11 @@ class PlatformAdminSite(admin.AdminSite):
                 f"{WORKSPACE}administrator/",
                 partial(tenant_views.workspace_administrator, site=self),
                 "workspace_tenant_administrator",
+            ),
+            (
+                f"{WORKSPACE}forecast-emails/",
+                partial(firm_mail.forecast_emails, site=self),
+                "workspace_tenant_mail",
             ),
             (
                 f"{WORKSPACE}invitations/new/",

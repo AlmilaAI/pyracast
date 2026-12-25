@@ -14,7 +14,6 @@ from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
-from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
@@ -28,7 +27,6 @@ from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.notifications import member_set
 from tests.support.production_files import enter_observations
-from tests.support.provider_rows import with_provider_rows
 from tests.support.sites import submit_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -154,7 +152,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
 
 @pytest.mark.parametrize("identity", ["viewer", "outsider", "platform", "demoted", "inactive"])
 def test_application_mutations_require_current_workspace_administrator(identity: str) -> None:
-    system = with_provider_rows(make_system(approved=True))
+    system = make_system(approved=True)
     plant = operations.create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -177,7 +175,6 @@ def test_application_mutations_require_current_workspace_administrator(identity:
         with pytest.raises(PermissionDenied):
             mutate()
     assert (Region.objects.count(), Plant.objects.count(), AuditEvent.objects.count()) == before
-    assert CollectionJob.objects.filter(status="pending").count() == 1
     assert not ReminderSchedule.objects.exists()
     assert PlantEvent.objects.count() == 1
 

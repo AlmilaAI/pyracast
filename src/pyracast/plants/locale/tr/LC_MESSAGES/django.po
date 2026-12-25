@@ -112,15 +112,6 @@ msgstr "Dizi paylarının toplamı 1 olmalıdır."
 msgid "Assumed"
 msgstr "Varsayılan"
 
-msgid "Automatic calibration disabled"
-msgstr "Otomatik kalibrasyon kapatıldı"
-
-msgid "Automatic calibration enabled"
-msgstr "Otomatik kalibrasyon açıldı"
-
-msgid "Automatic calibration skipped"
-msgstr "Otomatik kalibrasyon atlandı"
-
 msgid "Balance group"
 msgstr "Dengeden sorumlu grup"
 
@@ -135,24 +126,6 @@ msgstr "İkisi de"
 
 msgid "Calculated afterwards"
 msgstr "Sonradan hesaplandı"
-
-msgid "Calibration activated"
-msgstr "Kalibrasyon etkinleştirildi"
-
-msgid "Calibration automatically activated"
-msgstr "Kalibrasyon otomatik etkinleştirildi"
-
-msgid "Calibration completed"
-msgstr "Kalibrasyon tamamlandı"
-
-msgid "Calibration requested"
-msgstr "Kalibrasyon istendi"
-
-msgid "Calibration reset"
-msgstr "Kalibrasyon sıfırlandı"
-
-msgid "Calibration scheduled"
-msgstr "Kalibrasyon planlandı"
 
 msgid "Call letter date"
 msgstr "Çağrı mektubu tarihi"
@@ -706,9 +679,6 @@ msgstr "Üretim eksik"
 
 msgid "Production not in yet"
 msgstr "Üretim henüz gelmedi"
-
-msgid "Provider connection"
-msgstr "Sağlayıcı bağlantısı"
 
 msgid "Provisional"
 msgstr "Geçici"

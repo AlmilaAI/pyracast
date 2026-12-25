@@ -2,9 +2,10 @@ import logging
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 
+import httpx
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
@@ -17,12 +18,15 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Site
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts import inputs, issue
+from pyracast.method_forecasts import gate, inputs, issue
 from pyracast.method_forecasts.centre_weather import read_centre
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.replay_reads import run_arm
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.openmeteo import fetch
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, check, listed
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
@@ -37,7 +41,9 @@ from pyracast.weather_centres.runs import (
     ensemble_run,
     evening_run,
     morning_run,
+    weathernext_runs,
 )
+from tests.support import morning_history
 from tests.support.centre_weather import keep
 from tests.support.clouded_morning import CENTRE_DAYS, SITE, clouded_plant, updated
 from tests.support.forecast_replay import prepare_recorded_issue
@@ -54,6 +60,8 @@ from tests.support.morning_history import (
     run_morning_schedule,
 )
 from tests.support.refused_tables import locked
+from tests.support.weather_loads import verified_absence
+from tests.support.weather_roads import centre_keeps
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -181,6 +189,41 @@ def test_an_issue_is_computed_again_from_the_runs_it_recorded(
 
     row.inputs["centre_runs"]["sha256"] = "0" * 64
     assert not recorded_inputs_match(row, prepared)
+
+
+@pytest.mark.parametrize("its_centre_has_it", [True, False])
+def test_every_day_reads_the_same_german_run_and_again_when_computed_anew(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, *, its_centre_has_it: bool
+) -> None:
+    midnight = datetime(2026, 12, 10, tzinfo=UTC)
+    whole = morning_history._solar_answer
+
+    def without_midnight(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        asked = (params["models"], params.get("run"))
+        late = asked == ("icon_global", "2026-12-10T00:00")
+        return verified_absence(request) if late else whole(request)
+
+    def not_ready(*_: object) -> object:
+        raise OpenMeteoError(NOT_READY, retryable=True)
+
+    monkeypatch.setattr(morning_history, "_solar_answer", without_midnight)
+    monkeypatch.setattr(fetch, "read_run_apart", not_ready)
+    monkeypatch.setattr(gate, "EVENING_STANDS_IN_FROM", TODAY)
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    if its_centre_has_it:
+        centre_keeps(midnight)
+
+    run_morning_schedule(plant, monkeypatch, start=WINDOW[-1] + TICK)
+
+    assert _versions(plant) == _all(NEW)
+    used = midnight if its_centre_has_it else midnight - 6 * HOUR
+    for row in MethodIssue.objects.filter(plant=plant):
+        assert row.inputs["target_runs"]["icon_global"]["initialised_at"] == used.isoformat()
+        prepared = prepare_recorded_issue(row)
+        assert recorded_inputs_match(row, prepared)
+        produced = run_arm(row.version, prepared, recorded_call(row).site)
+        assert produced.days[row.target_date].steps == row.steps
 
 
 def _days_ahead() -> list[MethodIssue]:
@@ -348,6 +391,28 @@ def test_two_workers_issue_tomorrow_once(plant: Plant, monkeypatch: pytest.Monke
     assert MethodCheck.objects.filter(job=job).count() == 1
     job.refresh_from_db()
     assert job.status != SlotStatus.RUNNING
+
+
+def test_runs_of_weathernext_change_no_forecast_and_no_record(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    with monkeypatch.context() as before:
+        before.setattr(issue, "TOMORROW_VERSION", SHARED)
+        run_morning_schedule(plant, monkeypatch)
+    row = _tomorrow(plant)
+    call = recorded_call(row)
+
+    def forecast() -> tuple[object, object]:
+        prepared = prepare_recorded_issue(row)
+        produced = run_arm(NEW, prepared, call.site)
+        assert produced.error is None
+        return produced.days[TOMORROW], prepared.centre(TOMORROW).pins
+
+    without = forecast()
+    keep(SITE, *weathernext_runs(TOMORROW), *weathernext_runs(TODAY))
+
+    assert forecast() == without
 
 
 def test_the_clouds_of_a_plant_are_read_at_its_weather_point() -> None:

@@ -7,10 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import DataError, IntegrityError, connection, transaction
 
 from pyracast.accounts.authorization import Member
-from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.models import (
-    CalibrationRun,
     Plant,
     PlantCapacity,
     PlantCapacityArray,
@@ -20,13 +17,12 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, make_system, plant_today
-from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
-    system = with_provider_rows(make_system())
+    system = make_system()
     plant = Plant.objects.create(region=system.region, name="One")
     other_region = submit_region(
         Member(system.member),
@@ -35,16 +31,11 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         latitude=41,
         longitude=29,
     )
-    other_binding = SiteBinding.objects.get(pk=system.binding.pk)
-    other_binding.pk = None
-    other_binding.region = other_region
-    other_binding.save()
     other = Plant.objects.create(region=other_region, name="Two")
     config = PlantConfiguration.objects.create(
         production_start=plant_today(),
         region_id=plant.region_id,
         plant=plant,
-        binding=system.binding,
         region_revision=system.region.revision,
         latitude=system.region.latitude,
         longitude=system.region.longitude,
@@ -56,7 +47,6 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         production_start=plant_today(),
         region_id=plant.region_id,
         plant=plant,
-        binding=system.binding,
         region_revision=system.region.revision,
         latitude=system.region.latitude,
         longitude=system.region.longitude,
@@ -68,11 +58,10 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         production_start=plant_today(),
         region_id=other.region_id,
         plant=other,
-        binding=other_binding,
-        region_revision=other_binding.region_revision,
-        latitude=other_binding.latitude,
-        longitude=other_binding.longitude,
-        timezone=other_binding.timezone,
+        region_revision=other_region.revision,
+        latitude=other_region.latitude,
+        longitude=other_region.longitude,
+        timezone=other_region.timezone,
         revision=1,
         created_by=system.member,
     )
@@ -119,8 +108,8 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
     )
 
 
-def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> None:
-    system = with_provider_rows(make_system(approved=True))
+def test_database_rejects_invalid_values() -> None:
+    system = make_system(approved=True)
     plant = Plant.objects.create(region=system.region, name="One")
     capacity_rev = PlantCapacity.objects.create(
         plant=plant, revision=1, origin="workspace", recorded_at=NOW, actor=system.member
@@ -138,7 +127,6 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
         production_start=plant_today(),
         region_id=plant.region_id,
         plant=plant,
-        binding=system.binding,
         region_revision=system.region.revision,
         latitude=system.region.latitude,
         longitude=system.region.longitude,
@@ -218,19 +206,6 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
             source="meter",
             recorded_by=system.member,
         )
-    job = CollectionJob.objects.get()
-    run = dict(
-        plant=plant,
-        configuration=config,
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=job.target_date,
-        window_end=job.target_date,
-        cutoff_at=NOW,
-    )
-    CalibrationRun.objects.create(**run)
-    with pytest.raises(IntegrityError), transaction.atomic():
-        CalibrationRun.objects.create(**run)
 
 
 def test_database_enforces_supported_mounting() -> None:

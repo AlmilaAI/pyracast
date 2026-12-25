@@ -29,14 +29,13 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.platform_admin.records import LIVE_ROWS
-from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionLocationChangeRequest
+from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, make_system
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT, member_set
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import make_plant_with_provider_rows
 from tests.support.support_visits import (
     confirm_with_passkey,
     editing_on,
@@ -144,28 +143,6 @@ def test_the_record_browser_leaves_out_every_record_of_a_trashed_plant(
     for view in ("change", "history"):
         page = client.get(reverse(f"admin:regions_region_{view}", args=(region.pk,)))
         assert (page.status_code, page["Location"]) == (302, "/admin/")
-
-
-def test_the_record_browser_keeps_provider_account_events_without_the_account(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = make_plant_with_provider_rows(monkeypatch)[0]
-    stored = AuditEvent.objects.create(
-        actor=system.admin,
-        provider_account=system.account,
-        action=AuditAction.PROVIDER_ACCOUNT_CREATED,
-        revision=1,
-        details={},
-    )
-    client, _ = verified_admin()
-    Region.objects.filter(pk=system.region.pk).update(deleted_at=timezone.now())
-
-    events = client.get("/admin/regions/auditevent/").context["cl"].result_list
-
-    assert [event.provider_account_id for event in events] != []
-    detail = client.get(reverse("admin:regions_auditevent_change", args=(stored.pk,)))
-    assert detail.status_code == 200
-    assert "field-provider_account" not in detail.content.decode()
 
 
 def test_support_visits_show_their_workspace_and_accessed_data_read_only() -> None:

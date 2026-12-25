@@ -30,6 +30,7 @@ from pyracast.notifications.presentation import (
     ReportDay,
     figure,
     interval_value,
+    listed_intervals,
     present_report,
 )
 from pyracast.notifications.report_notes import (
@@ -200,6 +201,8 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
             "The plant has produced nothing since %(day)s %(time)s. Is it producing again?"
         ) % {"day": day, "time": prompt.since_clock}
     if prompt.effect == OutageEffect.PLANT_STOPPED:
+        if prompt.question == OpenLossQuestionKind.RAN_OVER:
+            return _("The plant counts as running again from today. Still stopped?")
         return _(
             "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
         ) % {"day": day, "time": prompt.since_clock}
@@ -270,11 +273,7 @@ def _hourly_rows(
 ) -> list[tuple[str, str]]:
     zone = ZoneInfo(timezone)
     entries: list[tuple[datetime, str]] = []
-    hours = day.intervals
-    positive = [i for i, item in enumerate(hours) if item.energy and item.energy > 0]
-    if positive:
-        hours = hours[positive[0] : positive[-1] + 1]
-    for item in hours:
+    for item in listed_intervals(day.intervals, units):
         value = interval_value(item, shown)
         entries.append(
             (

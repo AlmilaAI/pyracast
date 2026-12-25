@@ -57,11 +57,16 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("language", "expected"),
     [
-        ("en", "Another outage already covers part of this time. Change the start or the end."),
+        (
+            "en",
+            "The outage that starts on 9 November 14:00 covers part of this time. "
+            "Correct that outage, or change the start or the end.",
+        ),
         (
             "tr",
-            "Bu zaman\u0131n bir k\u0131sm\u0131nda başka bir kesinti kay\u0131tl\u0131. "
-            "Başlang\u0131c\u0131 veya bitişi değiştirin.",
+            "9 Kas\u0131m 14:00 başlang\u0131çl\u0131 kesinti bu zaman\u0131n bir "
+            "k\u0131sm\u0131n\u0131 kaps\u0131yor. O kesintiyi düzeltin veya başlang\u0131c\u0131 "
+            "ya da bitişi değiştirin.",
         ),
     ],
 )
@@ -678,7 +683,7 @@ def test_production_review_query_count_does_not_grow_with_existing_head_items(
             reason="Verified corrections",
             idempotency_key=uuid4(),
         )
-        request = ChangeRequest.objects.select_related("configuration__binding").get(pk=request.pk)
+        request = ChangeRequest.objects.select_related("configuration").get(pk=request.pk)
         with CaptureQueriesContext(connection) as captured:
             context = production_context(request)
         assert len(context) == count

@@ -15,15 +15,14 @@ from pyracast.accounts.models import (
     WorkspaceMemberRemoval,
 )
 from pyracast.change_requests.operations import submit_incident
-from pyracast.forecasts.models import CollectionJob, DispatcherStatus, ForecastResult
 from pyracast.incidents.models import StopDecision
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
-    ForecastIssuance,
     ForecastUpdateRefusalReason,
     IssueVersionReason,
     MethodIssueRefusal,
@@ -35,16 +34,9 @@ from pyracast.plants.models import (
 from pyracast.regions.models import RegionLocationChangeRequest
 from tests.support.change_request_boundaries import incident_values, make_request_case
 from tests.support.domain import NOW, System
-from tests.support.invariants import stored_again
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT, member_set, prepare_without_wait
-from tests.support.provider_rows import (
-    ProviderSystem,
-    publish_snapshot,
-    snapshot_for,
-    with_provider_rows,
-)
 from tests.support.weather_acquisitions import grid_change
 
 MARKER_FORECAST = 913.5827
@@ -63,29 +55,10 @@ INVITATION_ADDRESS = "workspace-invite@example.com"
 @dataclass(frozen=True)
 class ConsoleRecords:
     change_id: int
-    system: ProviderSystem
+    system: System
     plant: Plant
-    result: ForecastResult
     observation: ProductionObservation
     delivery: NotificationDelivery
-
-
-def published_result(system: ProviderSystem) -> ForecastResult:
-    day = SLOT.date() + timedelta(days=1)
-    snapshot = publish_snapshot(
-        snapshot_for(
-            system,
-            day,
-            collected_at=NOW,
-            power_kw=MARKER_FORECAST * system.binding.capacity_kw / 1000,
-        )
-    )
-    result = ForecastResult.objects.get(snapshot=snapshot)
-    issuance = ForecastIssuance.objects.get(snapshot=snapshot, target_date=day)
-    assert result.payload["intervals"][0]["ghi_wm2"] == MARKER_FORECAST
-    issuance.payloads["60"]["intervals"][0]["mean_power_mw"] = MARKER_FORECAST
-    stored_again(issuance, payloads=issuance.payloads)
-    return result
 
 
 def metered_upload(system: System, plant: Plant) -> ProductionObservation:
@@ -121,7 +94,7 @@ def metered_upload(system: System, plant: Plant) -> ProductionObservation:
 @pytest.fixture
 def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     case = make_request_case(monkeypatch)
-    system, plant = with_provider_rows(case.system), case.plant
+    system, plant = case.system, case.plant
     plant.name = "Boundary Ridge Solar"
     plant.save(update_fields=("name",))
     system.member.email = MEMBER_ADDRESS
@@ -167,7 +140,6 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
         recipients=[MARKER_RECIPIENT],
         now=NOW,
     )
-    result = published_result(system)
     live_issue = issue(enroll(system, plant, monkeypatch), TOMORROW, NOW, MARKER_FORECAST / 2)
     MethodIssueVersion.objects.create(
         issue=live_issue,
@@ -236,5 +208,4 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     assert proposal.reason == MARKER_REQUEST_REASON
     NotificationSettings.objects.get_or_create(pk=1)
     DispatcherStatus.objects.create(phase="notifications", attempted_at=NOW, succeeded_at=NOW)
-    assert CollectionJob.objects.filter(pk=result.snapshot.job_id, status="succeeded").exists()
-    return ConsoleRecords(grid_change().pk, system, plant, result, observation, delivery)
+    return ConsoleRecords(grid_change().pk, system, plant, observation, delivery)

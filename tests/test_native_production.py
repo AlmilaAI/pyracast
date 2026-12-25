@@ -478,11 +478,6 @@ def test_native_production_exposes_quarters_gaps_dst_and_stored_empty_day_cadenc
     system, plant = make_plant(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
-    # Detach weather binding to prove empty-day cadence reads stored production,
-    # not weather snapshots.
-    PlantConfiguration.objects.filter(pk=cfg.pk).update(binding=None)
-    cfg.refresh_from_db()
-    assert cfg.binding_id is None
 
     # Empty plant with no stored production defaults to 24 hourly slots.
     empty_initial = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)

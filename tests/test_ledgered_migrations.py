@@ -20,7 +20,6 @@ from django.db.migrations.state import ProjectState
 
 from pyracast.accounts.management.commands import migrate as project_migrate
 from pyracast.accounts.models import Tenant
-from pyracast.forecasts.models import ForecastResult
 from pyracast.hosted_weather.models import WeatherUsage
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from tests.support.delivery_health import NOW
@@ -115,7 +114,6 @@ def written_rows() -> dict[str, list[dict[str, Any]]]:
 
 WRITTEN_MODELS: tuple[type[models.Model], ...] = (
     Tenant,
-    ForecastResult,
     NotificationDelivery,
     WeatherUsage,
 )

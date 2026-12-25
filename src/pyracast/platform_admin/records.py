@@ -23,10 +23,10 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
 )
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.incidents.models import StopDecision
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.recipients import delivery_recipient_count
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.events import CONSOLE_PLANT_EVENT_DETAILS
 from pyracast.plants.models import (
     MethodIssue,
@@ -274,7 +274,6 @@ class OutboundMailAdmin(ReadOnlyAdmin):
 class RegionAdmin(ReadOnlyAdmin):
     list_display = ("id", "name", "tenant", "status", "revision", "review_link")
     list_filter = ("status",)
-    exclude = ("approved_binding",)
     search_fields = ("name", "tenant__name")
     change_form_template = "admin/regions/region/change_form.html"
 
@@ -291,7 +290,6 @@ class AuditEventAdmin(ReadOnlyAdmin):
     list_display = ("created_at", "action", "region", "actor", "revision")
     list_filter = ("action", region_filter("region"))
     list_select_related = ("region", "actor")
-    exclude = ("provider_account",)
     search_fields = ("region__name",)
     date_hierarchy = "created_at"
     ordering = ("-created_at", "-pk")
@@ -433,19 +431,9 @@ class StopDecisionAdmin(ReadOnlyAdmin):
 class PlantAdmin(ReadOnlyAdmin):
     list_display = ("name", "region")
     list_select_related = ("region",)
-    exclude = (
-        "automatic_calibration_enabled",
-        "automatic_calibration_enabled_by",
-        "next_calibration_check_at",
-        "calibration_preparation_due_at",
-    )
     search_fields = ("name", "region__name", "region__tenant__name")
     ordering = ("name", "pk")
     show_full_result_count = False
-
-
-class PlantConfigurationAdmin(ReadOnlyAdmin):
-    exclude = ("binding",)
 
 
 class WorkspaceAdminChangeAdmin(ReadOnlyAdmin):
@@ -689,7 +677,7 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     MethodIssueVersion: MethodIssueVersionAdmin,
     MethodIssueRefusal: MethodIssueRefusalAdmin,
     StopDecision: StopDecisionAdmin,
-    PlantConfiguration: PlantConfigurationAdmin,
+    PlantConfiguration: ReadOnlyAdmin,
     Tenant: ReadOnlyAdmin,
 }
 

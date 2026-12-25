@@ -392,7 +392,7 @@ jobs:
         run: gcloud auth configure-docker "${GCP_ARTIFACT_REPOSITORY%%/*}" --quiet
       - name: Protect the live release from registry cleanup
         if: *needed
-        run: python3 deploy/pin_release_images.py current
+        run: python3 deploy/pin_release_images.py
       - name: Publish the exact CI images with their provenance and SBOM
         if: *needed
         env:
@@ -478,13 +478,12 @@ jobs:
           fi
           if (( status == 0 )); then echo 'installed=true' >> "$GITHUB_OUTPUT"; fi
           exit "$status"
-      - name: Protect the verified deployed digests from registry cleanup
+      # The host may have kept the serving support images in place of those published above.
+      - name: Protect and record the digests that production runs
         if: &installed steps.transfer.outputs.installed == 'true'
-        run: python3 deploy/pin_release_images.py published
-      - name: Record the deployed digests
-        if: *installed
         run: |
-          printf 'Released %s\n\nBackend: %s\n\nWeb: %s\n\nGateway: %s\n\nPostgreSQL: %s\n\nRabbitMQ: %s\n' "$RELEASE_SHA" "$BACKEND_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          images=$(python3 deploy/pin_release_images.py)
+          printf 'Released %s\n\n%s\n' "$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"
       - name: Probe the public origin through the edge
         if: *installed
         env:

@@ -20,7 +20,6 @@ from pyracast.accounts.models import OutboundMail, OutboundMailKind, ServiceCurs
 from pyracast.accounts.operations import set_workspace_designation
 from pyracast.errors import ConflictError, ForbiddenError
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import RestoreHold
 from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend, WeatherPurchaseAttempt
 from pyracast.mail.send import send
 from pyracast.metering import official_schedules
@@ -45,6 +44,7 @@ from pyracast.notifications.preparation import compose
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import ModelSeries
+from pyracast.orchestration.models import RestoreHold
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.api import verified_admin
 from tests.support.concurrency import row_locked_elsewhere

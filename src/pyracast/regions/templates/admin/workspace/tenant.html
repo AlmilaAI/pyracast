@@ -14,6 +14,7 @@
       {% if plants %}<a href="#plants-title">{% blocktranslate count counter=plants|length %}{{ counter }} plant{% plural %}{{ counter }} plants{% endblocktranslate %}</a>
       {% else %}<a href="{% url 'admin:workspace_plant_new' tenant.pk %}">{% translate "Add the first plant" %}</a>{% endif %}
     </dd></div>
+    {% if forecast_mail %}<div><dt>{% translate "Forecast emails" %}</dt><dd><a href="{% url 'admin:workspace_tenant_mail' tenant.pk %}">{% if forecast_mail.silent %}{% blocktranslate with silent=forecast_mail.silent approved=forecast_mail.approved %}Off for {{ silent }} of {{ approved }}{% endblocktranslate %}{% else %}{% translate "On for every plant" %}{% endif %}</a></dd></div>{% endif %}
     <div><dt>{% translate "Members" %}</dt><dd><a href="#members-title">{% blocktranslate count counter=members|length %}{{ counter }} member{% plural %}{{ counter }} members{% endblocktranslate %}</a></dd></div>
     <div><dt>{% translate "Support visits" %}</dt><dd>
       {% if support_count %}<a href="{% url 'admin:accounts_supportvisit_changelist' %}?tenant_id={{ tenant.pk }}">{% blocktranslate count counter=support_count %}{{ counter }} visit{% plural %}{{ counter }} visits{% endblocktranslate %}</a>

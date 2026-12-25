@@ -5,9 +5,11 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 from django.db.migrations.state import StateApps
 
+from pyracast.db import stored_rows
 
-def forget_collection_phase(apps: StateApps, _editor: BaseDatabaseSchemaEditor) -> None:
-    apps.get_model("forecasts", "DispatcherStatus").objects.filter(phase="collection").delete()
+
+def forget_collection_phase(apps: StateApps, editor: BaseDatabaseSchemaEditor) -> None:
+    stored_rows(apps, editor, "forecasts.DispatcherStatus").filter(phase="collection").delete()
 
 
 class Migration(migrations.Migration):

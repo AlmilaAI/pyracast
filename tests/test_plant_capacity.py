@@ -12,7 +12,6 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.errors import DomainError
-from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.capacity_save import PLATFORM_MANAGED_LAYOUT, save_capacity
 from pyracast.plants.capacity import (
@@ -135,7 +134,6 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
     counts = (
         PlantConfiguration.objects.count(),
         EpiasCollectionJob.objects.count(),
-        CollectionJob.objects.count(),
     )
     sent = weather_transport(monkeypatch)
     response = site.save("add", **FUTURE)
@@ -160,7 +158,6 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
     assert counts == (
         PlantConfiguration.objects.count(),
         EpiasCollectionJob.objects.count(),
-        CollectionJob.objects.count(),
     )
     assert sent == []
     _, viewer = add_viewer(site)
