@@ -3,9 +3,11 @@ from datetime import timedelta
 import httpx
 import pytest
 from django.conf import LazySettings
+from django.urls import reverse
 
 from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.models import HostedRun, WeatherIncident
+from tests.support.api import verified_admin
 from tests.support.morning import (
     CATCH_UP,
     DAY,
@@ -94,6 +96,9 @@ def test_a_development_run_without_a_key_says_once_that_the_free_service_refused
         "unknown_denial",
         "open",
     )
+    client, _ = verified_admin()
+    page = client.get(reverse("admin:workspace_settings")).content.decode()
+    assert "Resolve the open incident below." in page
     rows = list(morning.rows())
     assert len(rows) == len(DAYS)
     assert {row.inputs["provider_outcomes"]["access"] for row in rows} == {"provider_access_denied"}
