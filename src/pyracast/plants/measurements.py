@@ -79,6 +79,8 @@ class MeterEvidence:
     unpublished_ids: set[int] = field(default_factory=set)
     snapshot_ids: set[int] = field(default_factory=set)
     withdrawal_ids: set[int] = field(default_factory=set)
+    # Of the readings left out for an outage, by the start of their hour.
+    outage_hours: set[datetime] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -857,6 +859,12 @@ def select_configuration_meter(
         capacity=capacity,
     )
     combined = _combine(start, end, manual, (provider_rows, []), outages)
+    if evidence is not None:
+        evidence.outage_hours.update(
+            row.starts_at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+            for row in combined.effective
+            if row.quality == "outage"
+        )
     valid, _, dropped = _configuration_hours(combined.effective, meter_policy)
     return [valid[start_at] for start_at in sorted(valid)], dropped
 

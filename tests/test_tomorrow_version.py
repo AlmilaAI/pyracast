@@ -37,6 +37,7 @@ from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
 from pyracast.shared_correction import centre_version
+from pyracast.shared_correction import version as base_version
 from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.centre_version import (
     CENTRE_VERSIONS,
@@ -328,7 +329,7 @@ def test_an_update_gives_only_the_day_that_the_version_refuses_to_the_one_before
         if (version, day.day) != (NEW, TOMORROW):
             return day
         assert isinstance(day.diagnostics, NewBaseDiagnostics)
-        levels = dict.fromkeys(day.diagnostics.levels, issue.MAX_MEAN_LEVEL + 0.01)
+        levels = dict.fromkeys(day.diagnostics.levels, base_version.MAX_MEAN_LEVEL + 0.01)
         return replace(day, diagnostics=replace(day.diagnostics, levels=levels))
 
     monkeypatch.setattr(issue, "centre_forecast", above_the_level)
@@ -743,7 +744,7 @@ def test_production_above_the_declared_power_refuses_every_calculation(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
-    monkeypatch.setattr(issue, "MAX_MEAN_LEVEL", 0.0)
+    monkeypatch.setattr(base_version, "MAX_MEAN_LEVEL", 0.0)
 
     run_morning_schedule(plant, monkeypatch)
 

@@ -124,6 +124,8 @@ class Prepared:
     # The weather centres' runs that an issue recorded; else those that had come are read.
     centre_runs: RecordedRuns | None = None
     recorded: Calculation | None = None
+    # Whose readings came but teach the forecast nothing: those of an outage or a proven stop.
+    unlearnt_hours: frozenset[datetime] = frozenset()
     _sources: dict[tuple[date, Source], SourceReading] = field(
         default_factory=dict, compare=False, repr=False
     )
@@ -397,6 +399,10 @@ def history_refusal(
     )
 
 
+def _starts(meter: Iterable[Measurement]) -> set[datetime]:
+    return {row.starts_at for row in meter}
+
+
 def prepare(
     site: WeatherSite,
     as_of: datetime,
@@ -561,6 +567,7 @@ def prepare(
         capacity_timeline(installed, partial_outages(outages), site.plant.timezone).periods,
         centre_runs,
         recorded,
+        frozenset(evidence.outage_hours | _starts(rows) - _starts(learnt)),
     )
 
 

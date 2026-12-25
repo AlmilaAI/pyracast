@@ -1,6 +1,6 @@
 """A plant under invented clouds, whose sky stays inside what the versions learnt."""
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from types import MappingProxyType
 
 import pytest
@@ -42,19 +42,25 @@ def _shine(monkeypatch: pytest.MonkeyPatch, named_after: timedelta) -> None:
     )
 
 
+def share_of_light(hour: datetime) -> float:
+    return 0.6 * cloud_of(hour.date())
+
+
 def clouded_plant(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, record_days: int
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    record_days: int,
+    *,
+    last_read: date = TODAY - DAY,
 ) -> tuple[User, Plant]:
-    """With readings until yesterday and the weather centres' runs until today."""
+    """With readings from so many days ago and the weather centres' runs until today."""
     solar_transport(monkeypatch, settings)
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
     first = TODAY - record_days * DAY
     member, _, _, _, plant = make_tracker_site(label="tomorrow", first_day=first)
     _shine(monkeypatch, timedelta(0))
     seed_weather_history(39.0, 35.0, first, TODAY - DAY)
-    seed_meter_days(
-        plant, member, first, TODAY - DAY, share=lambda hour: 0.6 * cloud_of(hour.date())
-    )
+    seed_meter_days(plant, member, first, last_read, share=share_of_light)
     # The provider names an hour by its end.
     _shine(monkeypatch, HOUR)
     keep_history(SITE, TODAY - min(record_days, CENTRE_DAYS) * DAY, TODAY)
