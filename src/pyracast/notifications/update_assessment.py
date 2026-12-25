@@ -60,6 +60,11 @@ from .send_window import takes_changes
 DAY = timedelta(days=1)
 # The intraday market closes 60 minutes before the hour; the rest is time to read and trade.
 TRADE_LEAD = timedelta(minutes=90)
+# Percent of the mailed value. Somebody types the plan again after each update: new weather is still
+# a guess and must move an hour further than a recorded outage, which is a fact.
+DAY_LIMIT = 3
+HOUR_LIMIT_WEATHER_ONLY = 20
+HOUR_LIMIT_OUTAGES_CHANGED = 8
 _LEFT_WITHOUT_OUTAGES = Q(
     **{f"prepared_message__report_context__{OUTAGES_UNCHECKED_SINCE}__isnull": False}
 )
@@ -340,13 +345,22 @@ def _report_day(
     )
 
 
-def _visible_change(old: Decimal, new: Decimal, units: DisplayUnits, *, hourly: bool) -> bool:
-    delta = abs(new - old) * 100
-    qualifies = delta > 8 * old if hourly else delta >= 3 * old
-    decimals = units.hourly_decimals if hourly else units.summary_decimals
-    return qualifies and round_energy_decimal(
-        old, scale=units.scale, decimals=decimals
-    ) != round_energy_decimal(new, scale=units.scale, decimals=decimals)
+def _reads_differently(old: Decimal, new: Decimal, units: DisplayUnits, decimals: int) -> bool:
+    return round_energy_decimal(old, scale=units.scale, decimals=decimals) != round_energy_decimal(
+        new, scale=units.scale, decimals=decimals
+    )
+
+
+def _day_moved(old: Decimal, new: Decimal, units: DisplayUnits) -> bool:
+    return abs(new - old) * 100 >= DAY_LIMIT * old and _reads_differently(
+        old, new, units, units.summary_decimals
+    )
+
+
+def _hour_moved(old: Decimal, new: Decimal, units: DisplayUnits, limit: int) -> bool:
+    return abs(new - old) * 100 > limit * old and _reads_differently(
+        old, new, units, units.hourly_decimals
+    )
 
 
 def _only_effect_unknown(
@@ -366,6 +380,7 @@ def material_energy_change(
     told: tuple[IncidentEvidence, ...],
     live: tuple[IncidentEvidence, ...],
     *,
+    outages_changed: bool,
     ahead_from: datetime | None = None,
 ) -> bool:
     """With `ahead_from` only the hours from then on count, against the whole day's total."""
@@ -381,11 +396,12 @@ def material_energy_change(
         total, new_total = Decimal(repr(old.value)), Decimal(repr(new.value))
         if ahead_from is not None:
             new_total = total + sum((after[hour] - before[hour] for hour in hours), Decimal(0))
-        if _visible_change(total, new_total, units, hourly=False):
+        if _day_moved(total, new_total, units):
             return True
+    hour_limit = HOUR_LIMIT_OUTAGES_CHANGED if outages_changed else HOUR_LIMIT_WEATHER_ONLY
     return any(
         not _only_effect_unknown(hour, told, live)
-        and _visible_change(before[hour], after[hour], units, hourly=True)
+        and _hour_moved(before[hour], after[hour], units, hour_limit)
         for hour in hours
     )
 
@@ -488,14 +504,23 @@ def _changed_records(
     }
 
 
+def _outages_changed(plant_id: int, change: DayChange) -> bool:
+    """Partial outages are part of the calculated figure and never among `records`."""
+    return bool(change.records) or (
+        change.prior is not None
+        and partial_losses(plant_id, change.prior, *change.bounds)
+        != partial_losses(plant_id, change.source, *change.bounds)
+    )
+
+
 def _covered_by_gate(evidence: Evidence, change: DayChange) -> bool:
     """A gate gets one update for the weather; a further one needs another outage record. Until the
     plan is due an update for an outage takes the weather's place too; throughout the day not."""
-    prior, plant_id = change.prior, evidence.plant.pk
-    if prior is None or evidence.anchor.gate != evidence.key.gate or change.records:
-        return False
-    if partial_losses(plant_id, prior, *change.bounds) != partial_losses(
-        plant_id, change.source, *change.bounds
+    prior = change.prior
+    if (
+        prior is None
+        or evidence.anchor.gate != evidence.key.gate
+        or _outages_changed(evidence.plant.pk, change)
     ):
         return False
     awaits_weather = (
@@ -531,19 +556,20 @@ def _today_changed_at(evidence: Evidence, mail: Delivery, today: TodayKey) -> da
     live = overlay_records(
         plant.pk, *local_day_bounds(current.issue.target_date, key.zone), evidence.at
     )
+    bounds = (today.ahead_from, today.ends_at)
+    change = DayChange(
+        current, prior, _changed_records(told, live, bounds), bounds, today.open_due_since
+    )
     if prior is None or not material_energy_change(
         _report_day(evidence, prior, told, cast(int, mail.today_served_minutes)),
         _report_day(evidence, current, live, key.interval),
         key.units,
         told,
         live,
+        outages_changed=_outages_changed(plant.pk, change),
         ahead_from=today.ahead_from,
     ):
         return None
-    bounds = (today.ahead_from, today.ends_at)
-    change = DayChange(
-        current, prior, _changed_records(told, live, bounds), bounds, today.open_due_since
-    )
     return (
         None if _covered_by_gate(evidence, change) else derive_source_changed_at(evidence, change)
     )
@@ -576,8 +602,14 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
     candidate = _report_day(evidence, current, live, key.interval)
     if figure(candidate).gap:
         return Assessment(key, complete=False)
-    previous: tuple[IncidentEvidence, ...] = ()
     prior = days.get(prior_key) if prior_key else None
+    previous = (
+        ()
+        if unavailable
+        else pinned_incidents(plant.pk, anchor.tomorrow_overlay_revision_ids or [])
+    )
+    records = _changed_records(previous, live, bounds)
+    change = DayChange(current, prior, records, bounds, key.open_due_since)
     if not unavailable:
         if (
             prior is None
@@ -587,16 +619,20 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
             or anchor.tomorrow_served_minutes is None
         ):
             return Assessment(key, reason=Reason.UNCOMPARABLE_PREDECESSOR)
-        previous = pinned_incidents(plant.pk, anchor.tomorrow_overlay_revision_ids)
         if key.complete is not False:
             before = _report_day(evidence, prior, previous, anchor.tomorrow_served_minutes)
             gap = figure(before).gap
             if gap == "missing":
                 return Assessment(key, reason=Reason.UNCOMPARABLE_PREDECESSOR)
-            if not gap and not material_energy_change(before, candidate, key.units, previous, live):
+            if not gap and not material_energy_change(
+                before,
+                candidate,
+                key.units,
+                previous,
+                live,
+                outages_changed=_outages_changed(plant.pk, change),
+            ):
                 return Assessment(key)
-    records = _changed_records(previous, live, bounds)
-    change = DayChange(current, prior, records, bounds, key.open_due_since)
     if _covered_by_gate(evidence, change):
         return Assessment(key)
     return Assessment(key, derive_source_changed_at(evidence, change))
