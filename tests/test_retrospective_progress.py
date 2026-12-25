@@ -254,7 +254,7 @@ def test_failure_ranges_keep_reference_times_separate_and_break_ties_by_reason()
 @pytest.mark.parametrize(
     ("case", "state", "minutes"),
     [
-        ("protected_window", "paused", 20),
+        ("protected_window", "paused", 70),
         ("live_job", "paused", None),
         ("window_and_live_job", "paused", None),
         ("waiting", "waiting", None),

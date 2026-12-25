@@ -12,7 +12,7 @@ from django.core.paginator import Page, Paginator
 from pyracast.background.lease import holding
 from pyracast.plants.models import MethodIssueStatus
 from pyracast.regions.models import RegionStatus
-from pyracast.update_clock import in_update_window, update_windows
+from pyracast.update_clock import PAST_DAYS_AFTER, past_days_rest, update_windows
 
 from .background_candidates import past_day_candidates
 from .gate import DAY
@@ -196,7 +196,7 @@ def _run_state(
         return RunState.CALCULATING, Occurrence(active[0], _clock(active[1], zone))
     if request.plant.region.status != RegionStatus.APPROVED:
         return RunState.WAITING_APPROVAL, None
-    if live_priority(now, market=False):
+    if past_days_rest(now) or live_priority(now, market=False):
         return RunState.PAUSED, None
     if RetrospectiveUnit.objects.filter(lease).exclude(request_id=request.pk).exists():
         return RunState.QUEUED, None
@@ -215,7 +215,7 @@ def _estimate(
     if progress.computed + progress.replaced + progress.not_computed_count < MIN_GAPS + 1:
         return None
     if state != RunState.CALCULATING and not (
-        state == RunState.PAUSED and in_update_window(now) and not live_work_open(now, market=False)
+        state == RunState.PAUSED and past_days_rest(now) and not live_work_open(now, market=False)
     ):
         return None
     newest = (
@@ -235,7 +235,7 @@ def _estimate(
         now,
         progress.total - progress.completed,
         finishes,
-        update_windows(now, DAY),
+        update_windows(now, DAY, after=PAST_DAYS_AFTER),
         latest_retry=latest_retry,
     )
 

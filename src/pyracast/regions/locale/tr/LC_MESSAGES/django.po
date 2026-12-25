@@ -38,10 +38,70 @@ msgid "%(count)s arrays"
 msgstr "%(count)s dizi"
 
 #, python-format
+msgid "%(count)s day %(places)s was forecast by an earlier method."
+msgid_plural "%(count)s days %(places)s were forecast by an earlier method."
+msgstr[0] "%(places)s %(count)s günün tahmini eski yöntemle yapılmış."
+msgstr[1] "%(places)s %(count)s günün tahmini eski yöntemle yapılmış."
+
+#, python-format
+msgid ""
+"%(count)s day cannot be calculated; its old forecast is deleted for good and"
+" the day stays empty: %(reasons)s."
+msgid_plural ""
+"%(count)s days cannot be calculated; their old forecasts are deleted for "
+"good and the days stay empty: %(reasons)s."
+msgstr[0] ""
+"%(count)s gün hesaplanamıyor; eski tahmini kalıcı olarak silinir, gün boş "
+"kalır: %(reasons)s."
+msgstr[1] ""
+"%(count)s gün hesaplanamıyor; eski tahminleri kalıcı olarak silinir, günler "
+"boş kalır: %(reasons)s."
+
+#, python-format
+msgid "%(count)s day cannot be renewed yet: %(reasons)s."
+msgid_plural "%(count)s days cannot be renewed yet: %(reasons)s."
+msgstr[0] "%(count)s gün henüz yenilenemiyor: %(reasons)s."
+msgstr[1] "%(count)s gün henüz yenilenemiyor: %(reasons)s."
+
+#, python-format
+msgid ""
+"%(count)s day could not be renewed and keeps its earlier forecast: "
+"%(reasons)s."
+msgid_plural ""
+"%(count)s days could not be renewed and keep their earlier forecast: "
+"%(reasons)s."
+msgstr[0] "%(count)s gün yenilenemedi, eski hâliyle duruyor: %(reasons)s."
+msgstr[1] "%(count)s gün yenilenemedi, eski hâliyle duruyor: %(reasons)s."
+
+#, python-format
 msgid "%(count)s day from file, the last %(last)s"
 msgid_plural "%(count)s days from file, the last %(last)s"
 msgstr[0] "Dosyadan %(count)s gün, sonuncusu %(last)s"
 msgstr[1] "Dosyadan %(count)s gün, sonuncusu %(last)s"
+
+#, python-format
+msgid "%(count)s day has no forecast."
+msgid_plural "%(count)s days have no forecast."
+msgstr[0] "%(count)s günün tahmini yok."
+msgstr[1] "%(count)s günün tahmini yok."
+
+#, python-format
+msgid "%(count)s day is empty: %(reasons)s."
+msgid_plural "%(count)s days are empty: %(reasons)s."
+msgstr[0] "%(count)s gün boş: %(reasons)s."
+msgstr[1] "%(count)s gün boş: %(reasons)s."
+
+#, python-format
+msgid "%(count)s day was calculated by the present method."
+msgid_plural "%(count)s days were calculated by the present method."
+msgstr[0] "%(count)s gün bugünkü yöntemle hesaplandı."
+msgstr[1] "%(count)s gün bugünkü yöntemle hesaplandı."
+
+#, python-format
+msgid "%(count)s day was forecast by an earlier method."
+msgid_plural "%(count)s days were forecast by an earlier method."
+msgstr[0] "%(count)s günün tahmini eski yöntemle yapılmış."
+msgstr[1] "%(count)s günün tahmini eski yöntemle yapılmış."
 
 msgid "%(count)s day will be tried again."
 msgid_plural "%(count)s days will be tried again."
@@ -84,6 +144,20 @@ msgid "%(count)s plant of the company sends no forecast email."
 msgid_plural "%(count)s plants of the company send no forecast email."
 msgstr[0] "Firmanın %(count)s santralinden tahmin e-postası gitmiyor."
 msgstr[1] "Firmanın %(count)s santralinden tahmin e-postası gitmiyor."
+
+#, python-format
+msgid ""
+"%(count)s plant was being changed and was not started. Try again in a "
+"moment."
+msgid_plural ""
+"%(count)s plants were being changed and were not started. Try again in a "
+"moment."
+msgstr[0] ""
+"%(count)s santral o sırada değiştiriliyordu ve başlatılamadı. Birazdan "
+"yeniden deneyin."
+msgstr[1] ""
+"%(count)s santral o sırada değiştiriliyordu ve başlatılamadı. Birazdan "
+"yeniden deneyin."
 
 msgid "%(count)s record awaiting recheck"
 msgid_plural "%(count)s records awaiting recheck"
@@ -383,6 +457,10 @@ msgstr "Tamamlanmasına yaklaşık %(days)s gün kaldı"
 msgid "About %(duration)s left"
 msgstr "Yaklaşık %(duration)s kaldı"
 
+#, python-format
+msgid "About %(duration)s left."
+msgstr "Yaklaşık %(duration)s kaldı."
+
 msgid "About to leave"
 msgstr "Gidecekler"
 
@@ -617,6 +695,14 @@ msgstr ""
 msgid "Analysing"
 msgstr "İnceleniyor"
 
+#, python-format
+msgid ""
+"Another calculation is running for %(plants)s. Renew those days when it has "
+"ended."
+msgstr ""
+"%(plants)s için başka bir hesaplama sürüyor. O günleri hesaplama bitince "
+"yenileyin."
+
 msgid ""
 "Another change to this record is in progress, so nothing was saved. Try "
 "again in a moment."
@@ -837,6 +923,9 @@ msgstr ""
 msgid "Billing period usage"
 msgstr "Fatura dönemi kullanımı"
 
+msgid "Calculate missing days"
+msgstr "Eksik günleri hesapla"
+
 msgid "Calculated"
 msgstr "Hesaplandı"
 
@@ -868,6 +957,10 @@ msgstr "İptal edildi"
 
 msgid "Cancelled by settings change"
 msgstr "Ayar değişikliğiyle iptal edildi"
+
+#, python-format
+msgid "Cannot be calculated yet: %(reason)s."
+msgstr "Henüz hesaplanamıyor: %(reason)s."
 
 msgid "Cannot be reset:"
 msgstr "Sıfırlanamıyor:"
@@ -2619,6 +2712,9 @@ msgstr ""
 "Bu teklifin gidip gitmediği bilinmiyor; gitmiş sayılır. Posta kutusunun "
 "gönderilenler klasörüne bakın. Orada yoksa adrese ulaşmadığını kaydedin."
 
+msgid "It pauses between 08:30 and 10:00 in the morning."
+msgstr "Sabah 08:30 ile 10:00 arasında kendiliğinden ara verir."
+
 msgid "It runs in the background; you can close this page."
 msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
 
@@ -3149,9 +3245,6 @@ msgstr "Hiç oturum açmadı"
 msgid "Never saved"
 msgstr "Hiç kaydedilmedi"
 
-msgid "New calculation"
-msgstr "Yeni hesaplama"
-
 msgid "New email"
 msgstr "Yeni e-posta"
 
@@ -3220,6 +3313,9 @@ msgstr "Henüz e-posta yok."
 
 msgid "No forecast emails yet."
 msgstr "Henüz tahmin e-postası yok."
+
+msgid "No forecast of an earlier method is left."
+msgstr "Eski yöntemden tahmin kalmadı."
 
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
@@ -3302,6 +3398,9 @@ msgstr "Bu santralin şimdi gönderilebilecek dönemi yok."
 
 msgid "No plant can be compared yet."
 msgstr "Henüz karşılaştırılabilecek santral yok."
+
+msgid "No plant has a forecast of an earlier method."
+msgstr "Hiçbir santralde eski yöntemden tahmin yok."
 
 msgid "No plant has been submitted for this location."
 msgstr "Bu konum için santral başvurusu yapılmamış."
@@ -3393,6 +3492,9 @@ msgstr "Bu gözlemi kullanan kayıtlı geçmiş gün tahmini yok."
 
 msgid "No saved technical details or customer submission."
 msgstr "Kayıtlı teknik bilgi veya müşteri başvurusu yok."
+
+msgid "No stored weather data for this location"
+msgstr "Bu konum için kayıtlı hava verisi yok"
 
 msgid "No technical details"
 msgstr "Teknik bilgi yok"
@@ -3788,6 +3890,9 @@ msgid ""
 msgstr ""
 "Yalnızca Pyracast dışından kimsenin görmediği santrallerde; bu yüzden uyarı "
 "e-postası gitmedi. Vaktiniz olunca bakın."
+
+msgid "Only certain days"
+msgstr "Yalnız belirli günler"
 
 msgid "Only we receive this plant's emails. Add a person of the firm first."
 msgstr ""
@@ -4688,6 +4793,19 @@ msgstr "Yeniden adlandır"
 msgid "Rename workspace"
 msgstr "Çalışma alanını yeniden adlandır"
 
+msgid "Renew past forecasts"
+msgstr "Geçmiş tahminleri yenile"
+
+msgid "Renew the forecasts of all plants"
+msgstr "Tüm santrallerin tahminlerini yenile"
+
+msgid "Renew this plant's forecasts"
+msgstr "Bu santralin tahminlerini yenile"
+
+#, python-format
+msgid "Renewing: %(done)s of %(total)s days done."
+msgstr "Yenileniyor: %(total)s günden %(done)s tanesi tamam."
+
 msgid "Reopen collection"
 msgstr "Toplamayı yeniden aç"
 
@@ -5287,6 +5405,9 @@ msgstr "Tüm santralleri göster"
 
 msgid "Show all work"
 msgstr "Tüm işleri göster"
+
+msgid "Show days"
+msgstr "Günleri göster"
 
 msgid "Show recent and open work"
 msgstr "Yakın zamandaki ve açık işleri göster"
@@ -6025,6 +6146,9 @@ msgstr "Dönem %(day)s günü bitiyor; teklif daha uzun açık kalamaz."
 msgid "The person was deleted."
 msgstr "Kişi silindi."
 
+msgid "The plant cannot be calculated at present"
+msgstr "Santral şu anda hesaplanamıyor"
+
 msgid ""
 "The plant changed after this page opened. Reload the plant and review it "
 "again."
@@ -6140,6 +6264,17 @@ msgstr "Santralin teknik bilgileri değişti. Sayfayı yenileyip tekrar deneyin.
 msgid ""
 "The potential outage changed. Review its current evidence and try again."
 msgstr "Olası kesinti değişti. Güncel kanıtları inceleyip tekrar deneyin."
+
+#, python-format
+msgid ""
+"The present method calculates them again and the old forecasts are deleted "
+"for good. The screens stay filled and no email is sent. It takes about "
+"%(duration)s, with a pause between 08:30 and 10:00 in the morning. The "
+"result appears here."
+msgstr ""
+"Hepsi bugünkü yöntemle yeniden hesaplanır, eski tahminler kalıcı olarak "
+"silinir. Ekranlar dolu kalır, e-posta gitmez. Yaklaşık %(duration)s sürer; "
+"sabah 08:30 ile 10:00 arasında ara verir. Sonuç burada görünür."
 
 #, python-format
 msgid "The price is between %(lowest)s and %(highest)s."
@@ -6779,6 +6914,12 @@ msgstr[1] "%(count)s günü yeniden dene"
 msgid "Try the missed days of all %(count)s plants again"
 msgstr "%(count)s santralin eksik günlerini yeniden dene"
 
+#, python-format
+msgid "Try the remaining %(count)s day again"
+msgid_plural "Try the remaining %(count)s days again"
+msgstr[0] "Kalan %(count)s günü yeniden dene"
+msgstr[1] "Kalan %(count)s günü yeniden dene"
+
 msgid "Trying the weather service again"
 msgstr "Hava servisi yeniden deneniyor"
 
@@ -7122,6 +7263,9 @@ msgstr "Hava verisi kimlik bilgisi doğrulanmalı"
 msgid "Weather credential rejected"
 msgstr "Hava verisi kimlik bilgisi reddedildi"
 
+msgid "Weather data for this location is still arriving"
+msgstr "Bu konumun hava verisi henüz geliyor"
+
 msgid ""
 "Weather data late on %(count)s mornings in the last 14 days: %(models)s"
 msgstr "Son 14 günde %(count)s sabah hava verisi geç geldi: %(models)s"
@@ -7444,6 +7588,13 @@ msgid "and %(count)s more plant"
 msgid_plural "and %(count)s more plants"
 msgstr[0] "ve %(count)s santral daha"
 msgstr[1] "ve %(count)s santral daha"
+
+#, python-format
+msgctxt "past forecasts"
+msgid "at %(count)s plant"
+msgid_plural "at %(count)s plants"
+msgstr[0] "%(count)s santralde"
+msgstr[1] "%(count)s santralde"
 
 msgid "before %(end)s"
 msgstr "%(end)s öncesi"
