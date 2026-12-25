@@ -728,6 +728,7 @@ def test_rendered_mail_matrix_en_and_tr(
         for invalid in (
             {**station_prompt, "stations_out_count": None},
             {**panel_prompt, "question": "ran_over"},
+            {**panel_prompt, "panels_mwp": None},
         ):
             with pytest.raises(ValueError, match=r"Invalid .*open-loss prompt"):
                 render_message(
