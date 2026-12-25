@@ -472,10 +472,12 @@ def _assess_update(delivery: NotificationDelivery, clock: Clock) -> Assessment |
 def _postpone_update(delivery_id: int, clock: Clock) -> None:
     with transaction.atomic():
         for delivery in locked_deliveries(Q(pk=delivery_id, status__in=WAITING)):
-            if delivery_closed(delivery, now := clock.now()):
+            next_try = _next_try(delivery, clock.now())
+            if delivery_closed(delivery, next_try):
                 close_update(delivery)
             else:
-                _defer_unprepared(delivery, now)
+                delivery.last_error = MailFailure.PREPARATION_FAILED
+                defer_before_marker(delivery, next_try)
 
 
 def _claim_assessed(
@@ -626,10 +628,14 @@ def _retry_at(delivery: NotificationDelivery, now: datetime) -> datetime:
     return min(retry_at, latest) if now < latest else retry_at
 
 
+def _next_try(delivery: NotificationDelivery, now: datetime) -> datetime:
+    retry_at, deadline = _retry_at(delivery, now), delivery.preparation_deadline
+    return min(retry_at, deadline) if now < deadline else retry_at
+
+
 def _defer_unprepared(delivery: NotificationDelivery, now: datetime) -> None:
     delivery.last_error = MailFailure.PREPARATION_FAILED
-    retry_at, deadline = _retry_at(delivery, now), delivery.preparation_deadline
-    defer_before_marker(delivery, min(retry_at, deadline) if now < deadline else retry_at)
+    defer_before_marker(delivery, _next_try(delivery, now))
 
 
 def _defer_changed(delivery: NotificationDelivery, now: datetime) -> None:

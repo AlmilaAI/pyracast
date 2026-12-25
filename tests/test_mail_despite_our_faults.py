@@ -16,6 +16,7 @@ from pyracast.background.failures import ItemsFailedError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import NotSentError
+from pyracast.method_forecasts import issue_basis
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.notifications import jobs, preparation, unread_outages
@@ -160,6 +161,11 @@ def test_nothing_reads_the_outages_again_from_the_failed_check_to_the_sent_email
     morning: Morning,
 ) -> None:
     m = morning
+
+    def metered(issue: MethodIssue, **_: object) -> None:
+        IncidentRevision.objects.filter(incident__plant_id=issue.plant_id).exists()
+
+    m.patch.setattr(issue_basis, "latest_usable_production_day", metered)
     m.outage(at("08:00"))
     _publish(m)
     assert Plant.objects.get(pk=m.facts.plant_id).forecast_updates_dirty_since is not None
@@ -464,13 +470,14 @@ def test_updates_due_together_wait_for_the_locked_outages_once(morning: Morning)
     assert all("90.00 MWh" in str(message.body) for message in mail.outbox[2:])
 
 
-def test_an_update_whose_window_closed_while_outages_could_not_be_read_is_over(
-    morning: Morning,
+@pytest.mark.parametrize("last", ["12:25", "12:31"])
+def test_an_update_without_another_try_in_its_window_while_outages_are_unread_is_over(
+    morning: Morning, last: str
 ) -> None:
     morning.change()
 
     with locked(OUTAGES):
-        for clock in ("10:15", "12:31"):
+        for clock in ("10:15", last):
             _process(morning, clock, "sale")
 
     ended = Delivery.objects.get(gate="sale")
