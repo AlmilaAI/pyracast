@@ -17,28 +17,33 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.hosted_weather.models import WeatherFeed
+from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.inputs import recorded_call
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.readiness import plant_forecast_reasons
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.notifications.event_messages import missing_forecast_step
 from pyracast.notifications.first_email import LONGER_FILE, FirstEmailWait, first_email_wait
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.capacity import Row
+from pyracast.plants.capacity import Row, StorageSpec
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     Plant,
+    PlantCapacity,
     ProductionImportJob,
     ProductionObservation,
 )
 from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.version import NewBaseDiagnostics, base_forecast
+from pyracast.update_clock import catch_up_checks
 from tests.support.api import verified_admin
 from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.meter_periods import meter_source
@@ -450,12 +455,12 @@ def test_production_above_the_declared_power_asks_for_the_power(
     assert {(row.version, row.status) for row in rows} == {(NEW, "facts_incomplete")}
     for row in rows:
         assert (row.payloads, row.steps, row.stages) == (None, None, None)
-        assert min(row.diagnostics["method"]["levels"].values()) > 1.05
+        assert min(row.diagnostics["method"]["levels"].values()) > 1.2
     (reason,) = _reasons(member, plant, TOMORROW)
     assert (reason["code"], reason["actor"]) == ("production_above_power", "workspace_admin")
     console, _ = verified_admin()
     listing = console.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
-    assert "Production is above what the declared power gives: level 1." in listing
+    assert "Production is higher than the plant&#x27;s details allow: level 1." in listing
 
     enrol_capacity(
         plant,
@@ -465,6 +470,93 @@ def test_production_above_the_declared_power_asks_for_the_power(
     )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE + 2 * HOUR)
     assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == [otherwise]
+
+
+def test_a_corrected_power_brings_the_forecast_with_the_next_catch_up(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, admin, plant = seeded(20)
+    for recorded_at, dc_mw in ((REFERENCE - HOUR, 45), (REFERENCE + HOUR, 100)):
+        enrol_capacity(
+            plant,
+            admin,
+            recorded_at,
+            (Row(1, date(2026, 11, 1), 80, dc_mw, arrays=TRACKING_ARRAYS),),
+        )
+    first_after = next(at for at in catch_up_checks(REFERENCE) if at > REFERENCE + HOUR)
+
+    run_morning_schedule(plant, monkeypatch)
+
+    refused = MethodIssue.objects.filter(plant=plant, slot_at=REFERENCE)
+    assert {row.status for row in refused} == {"facts_incomplete"}
+    forecast = MethodIssue.objects.filter(plant=plant, status="issued")
+    assert {(row.slot_at, row.target_date) for row in forecast} == {
+        (first_after, day) for day in (TODAY, TOMORROW, AFTER)
+    }
+
+
+def test_a_correction_that_is_not_enough_keeps_telling_what_to_check(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, admin, plant = seeded(20)
+    for recorded_at, dc_mw in ((REFERENCE - HOUR, 45), (REFERENCE + HOUR, 46)):
+        enrol_capacity(
+            plant,
+            admin,
+            recorded_at,
+            (Row(1, date(2026, 11, 1), 80, dc_mw, arrays=TRACKING_ARRAYS),),
+        )
+    first_after = next(at for at in catch_up_checks(REFERENCE) if at > REFERENCE + HOUR)
+
+    run_morning_schedule(plant, monkeypatch)
+
+    rows = MethodIssue.objects.filter(plant=plant)
+    assert {row.status for row in rows} == {"facts_incomplete"}
+    assert sorted((row.slot_at, row.target_date) for row in rows) == [
+        (at, day) for at in (REFERENCE, first_after) for day in (TODAY, TOMORROW, AFTER)
+    ]
+    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == [
+        "production_above_power"
+    ]
+
+
+def test_a_catch_up_keeps_the_stations_its_outages_were_recorded_for(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, admin, plant = seeded(20)
+
+    def with_stations(count: int, at: datetime) -> PlantCapacity:
+        row = Row(
+            1, date(2026, 11, 1), 80, 100, inverter_station_count=count, arrays=TRACKING_ARRAYS
+        )
+        return enrol_capacity(plant, admin, at, (row,))
+
+    place = (WorkspaceMember(member), plant.region.tenant_id, plant.region_id, plant.pk)
+    of_the_morning = with_stations(4, REFERENCE - HOUR)
+    outage = save_incident(
+        *place,
+        kind="inverter",
+        title="Station out",
+        notes="",
+        starts_at=local_day_bounds(TODAY - DAY, plant.region.timezone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    corrected_at = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: corrected_at)
+    finish_incident(*place, incident_id=outage.pk, expected_revision=outage.revision, cancel=True)
+    with_stations(3, corrected_at)
+    _base_at_level(monkeypatch, lambda _day: 1.3 if timezone.now() < corrected_at else 1.0)
+
+    job = run_morning_schedule(plant, monkeypatch)
+
+    assert job.last_error == ""
+    forecast = MethodIssue.objects.filter(plant=plant, status="issued")
+    assert {(row.target_date, row.capacity_id) for row in forecast} == {
+        (day, of_the_morning.pk) for day in (TODAY, TOMORROW, AFTER)
+    }
 
 
 def _base_at_level(monkeypatch: pytest.MonkeyPatch, level_on: Callable[[date], float]) -> None:
@@ -480,7 +572,8 @@ def _base_at_level(monkeypatch: pytest.MonkeyPatch, level_on: Callable[[date], f
 
 
 @pytest.mark.parametrize(
-    ("level", "status"), [(1.05, "issued"), (1.0501, "facts_incomplete"), (0.3, "issued")]
+    ("level", "status"),
+    [(1.13, "issued"), (1.2, "issued"), (1.2001, "facts_incomplete"), (0.3, "issued")],
 )
 def test_only_a_mean_level_above_the_bound_refuses(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, level: float, status: str
@@ -498,7 +591,7 @@ def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
 ) -> None:
     member, _, plant = seeded(20)
     _weather_history_downloaded()
-    _base_at_level(monkeypatch, lambda day: 1.06 if day == TOMORROW else 1.0)
+    _base_at_level(monkeypatch, lambda day: 1.3 if day == TOMORROW else 1.0)
 
     run_morning_schedule(plant, monkeypatch)
 
@@ -507,9 +600,35 @@ def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
         "production_above_power"
     ]
     assert _forecast(member, plant, AFTER)["forecast_reasons"] == []
+    step = missing_forecast_step(plant, TOMORROW, timezone.now())
+    assert step is not None
+    assert step.text == (
+        "Production is higher than the plant's details allow. Check the panel power (DC), "
+        "panel direction, meter point and the unit of the production values."
+    )
     console, _ = verified_admin()
     page = console.get(f"/admin/plants/{plant.region_id}/").content.decode()
-    assert "Production is above what the declared power gives: level 1.06." in page
+    assert (
+        "Production is higher than the plant&#x27;s details allow: level 1.30. Check the panel "
+        "power (DC), panel direction, meter point and the unit of the production values."
+    ) in page
+
+
+def test_a_planned_battery_does_not_hide_that_production_is_too_high(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, admin, plant = seeded(20)
+    today = Row(1, date(2026, 11, 1), 80, 100, arrays=TRACKING_ARRAYS)
+    planned = replace(today, entry=2, first_day=AFTER, storage=StorageSpec(present=True))
+    enrol_capacity(plant, admin, REFERENCE - HOUR, (today, planned))
+    _base_at_level(monkeypatch, lambda day: 1.3 if day == TOMORROW else 1.0)
+
+    run_morning_schedule(plant, monkeypatch)
+
+    above, battery = "production_above_power", "unsupported_site_equipment"
+    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == [above]
+    assert [reason["code"] for reason in _reasons(member, plant, AFTER)] == [battery]
+    assert {reason.code for reason in plant_forecast_reasons(plant)} == {above, battery}
 
 
 @pytest.mark.parametrize(

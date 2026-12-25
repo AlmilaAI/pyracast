@@ -36,6 +36,7 @@ import {
 } from "@/ui/thousands-dot-warning";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { formatForecastReason } from "../forecast-notice";
 import { onDemandSection } from "../on-demand-section";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
@@ -120,6 +121,7 @@ export function SettingsSection({
                                 )}
                             </Notice>
                         )}
+                        <ProductionAbovePower plant={plant} />
                         {plant.parameters && (
                             <CapacityList
                                 {...commonProps}
@@ -199,6 +201,27 @@ export function SettingsSection({
                 </section>
             )}
         </>
+    );
+}
+
+function ProductionAbovePower({ plant }: { plant: Plant }) {
+    const config = useTranslations("PlantConfiguration");
+    const onboarding = useTranslations("PlantOnboarding");
+    const locale = useLocale();
+    const canWrite = useWorkspaceCapabilities().write;
+    const reason = plant.parameters?.forecast_reasons?.find(
+        ({ code }) => code === "production_above_power",
+    );
+    return (
+        reason && (
+            <Notice warning>
+                {formatForecastReason(config, onboarding, reason, {
+                    surface: "settings",
+                    locale,
+                    canWrite,
+                })}
+            </Notice>
+        )
     );
 }
 
