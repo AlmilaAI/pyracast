@@ -1,5 +1,5 @@
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -94,10 +94,10 @@ class ProductionReview:
     pending_replacement: PendingReplacementSummary | None = None
 
 
-def _imported_days(plant: Plant) -> int:
+def _imported_days(plant: Plant) -> list[date]:
     configuration = plant.current_configuration
     if configuration is None:
-        return 0
+        return []
     observation_id = Func(OuterRef("pk"), function="JSONB_BUILD_ARRAY", output_field=JSONField())
     evidence = PlantEvent.objects.filter(plant=plant).filter(
         Q(action=PlantEventAction.OBSERVATIONS_IMPORTED, details__ids__contains=observation_id)
@@ -118,13 +118,23 @@ def _imported_days(plant: Plant) -> int:
             code_run=run, starts_at__lt=OuterRef("ends_at"), ends_at__gt=OuterRef("starts_at")
         )
         imported = imported.exclude(Q(code_run__lt=run) & Exists(later))
-    return (
+    return list(
         imported.filter(Q(production_import__isnull=False) | Exists(evidence))
         .annotate(day=TruncDate("starts_at", tzinfo=ZoneInfo(configuration.timezone)))
-        .values("day")
+        .order_by("day")
+        .values_list("day", flat=True)
         .distinct()
-        .count()
     )
+
+
+def _imported_text(days: list[date]) -> str:
+    if not days:
+        return ""
+    return ngettext(
+        "%(count)s day from file, the last %(last)s",
+        "%(count)s days from file, the last %(last)s",
+        len(days),
+    ) % {"count": len(days), "last": date_format(days[-1], "j M Y")}
 
 
 def _connected_detail(connection: EpiasConnection, now: datetime) -> str:
@@ -576,18 +586,12 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         recovery = () if hold.pending_reactivation else _resolution_options(code_state, hold)
     if not approved:
         recovery = tuple(choice for choice in recovery if choice.action == "epias_retry")
-    days = _imported_days(plant)
-    imported = (
-        ngettext("%(count)s day from file", "%(count)s days from file", days) % {"count": days}
-        if days
-        else ""
-    )
     return replace(
         review,
         version=code_state.version,
         approval_market_code=reviewed_market_code_from_review(plant, reviewed),
         recovery=recovery,
-        imported=imported,
+        imported=_imported_text(_imported_days(plant)),
         contradiction=hold,
         notice=notice,
         can_recheck=can_recheck,

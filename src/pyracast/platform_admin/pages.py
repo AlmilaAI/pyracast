@@ -62,6 +62,7 @@ def plants(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         request.GET.get("page", "1"),
         request.GET.get("issue", "")[:80],
         location_change=request.GET.get("location_change", ""),
+        seen_by=request.GET.get("seen_by", ""),
     )
     query = request.GET.copy()
     query.pop("page", None)
