@@ -56,12 +56,12 @@ OFFER = OfferDocument(
 )
 
 
-def plant_of(firm: Firm, name: str = "Örnek GES") -> Plant:
+def plant_of(firm: Firm, name: str = "Örnek GES", *, latitude: float = 39.6) -> Plant:
     assert firm.tenant_id is not None
     region = Region.objects.create(
         tenant_id=firm.tenant_id,
         name=name,
-        latitude=39.6,
+        latitude=latitude,
         longitude=29,
         timezone="Europe/Istanbul",
     )

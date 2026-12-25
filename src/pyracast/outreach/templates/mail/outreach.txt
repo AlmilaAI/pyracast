@@ -8,6 +8,7 @@ Saygılarımla,
 Pyracast{% if sender.phone %} · {{ sender.phone }}{% endif %}{% if sender_mailbox %}
 {{ sender_mailbox }}{% endif %}
 
-{{ sender.address }}{% if sender.registration_number %} · {{ sender.registration_number }}{% endif %}
+{{ sender.address }}{% if sender.registration_number %} · {{ sender.registration_number }}{% endif %}{% if address_source %}
+Adresinizi {{ address_source }} üzerinden aldık.{% endif %}
 Bu konularda e-posta almak istemiyorsanız: {{ refusal_url }}
 Aydınlatma metni: {{ privacy_url }}{% endautoescape %}
