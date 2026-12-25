@@ -73,6 +73,9 @@ class Migration(migrations.Migration):
         pyracast.db.Precondition(refuse_recorded_values),
         *operations("plants", "0049_drop_unread_licence_fields"),
         *(migrations.DeleteModel(name=name) for name in UNREAD_MODELS),
+        migrations.RemoveConstraint(
+            model_name="plantregimerow", name="plantregimerow_id_plant_uniq"
+        ),
         *(
             migrations.RemoveConstraint(model_name="plantregimerow", name=name)
             for name in REPLACED_CHECKS

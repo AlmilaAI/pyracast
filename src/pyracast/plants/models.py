@@ -1640,7 +1640,6 @@ class PlantRegimeRow(models.Model):
         constraints = (
             models.UniqueConstraint(fields=("regime", "entry"), name="plantregimerow_entry_uniq"),
             models.UniqueConstraint(fields=("regime", "first_day"), name="plantregimerow_day_uniq"),
-            models.UniqueConstraint(fields=("id", "plant"), name="plantregimerow_id_plant_uniq"),
             models.CheckConstraint(condition=Q(entry__gt=0), name="plantregimerow_entry_chk"),
             choices_check("licence_kind", LicenceKind),
             choices_check("seller", SellerKind),
