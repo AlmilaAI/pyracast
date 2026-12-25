@@ -44,7 +44,12 @@ from pyracast.plants.incident_forecasts import (
     every_false_zeros_subquery,
     has_incident_revisions,
 )
-from pyracast.plants.present_version import holding
+from pyracast.plants.present_version import (
+    holding,
+    made_the_day_before,
+    of_another_version,
+    reserve,
+)
 from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
 from pyracast.update_clock import MORNING_UTC
 
@@ -788,8 +793,11 @@ def day_ahead_issues(
     made_by_cutoff = reduce(
         or_, (Q(target_date=day, issued_at__lte=cutoff) for day, cutoff in cutoffs.items())
     )
+    eligible = _eligible_issues(
+        plant_id, max(cutoffs.values()), current_basis_only=current_basis_only
+    )
     issues = (
-        _eligible_issues(plant_id, max(cutoffs.values()), current_basis_only=current_basis_only)
+        made_the_day_before(eligible)
         .filter(made_by_cutoff)
         .only(*_COMPARISON_FIGURE_FIELDS)
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
@@ -856,11 +864,13 @@ def _held(plant_id: int, known_by: datetime) -> Exists:
 
 
 def _live_is_shown(plant_id: int, known_by: datetime) -> Q:
-    """On a day that no live forecast holds, the calculated one stands before an older live one."""
+    """A held day offers no reserve and no other version beside the forecast that holds it. On
+    any other day the calculated forecast stands before an older live one."""
     calculated = _paid_issues(plant_id, known_by).filter(
         origin=MethodIssueOrigin.RETROSPECTIVE, target_date=OuterRef("target_date")
     )
-    return Q(_held(plant_id, known_by)) | ~Q(Exists(calculated))
+    held = Q(_held(plant_id, known_by))
+    return (held & ~of_another_version() & ~reserve()) | (~held & ~Q(Exists(calculated)))
 
 
 def _retrospective_issues(
