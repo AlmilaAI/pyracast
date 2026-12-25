@@ -9,6 +9,7 @@ import type { Block } from "./guide-blocks";
 import { withFigures } from "./figures";
 import { exampleHour } from "./kupst";
 import type { KupstInputs } from "./kupst-calculator";
+import calculatorCopy from "./kupst-calculator.tr.json";
 import copy from "./kupst-guide.tr.json";
 
 type Reference = Pick<MarketRule, "source" | "article">;
@@ -111,7 +112,7 @@ export function KupstGuide({ day }: { day: string }) {
                 ),
             ]}
             closing={[
-                text(copy.notAdvice),
+                text(calculatorCopy.notAdvice),
                 {
                     tag: "link",
                     text: copy.about,

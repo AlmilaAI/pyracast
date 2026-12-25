@@ -249,6 +249,14 @@ test("a pasted day is read row by row and a faulty row is named", () => {
     expect(readDay("Plan\tÜretim\tPTF\tSMF", "licensed")).toEqual({
         problem: "missing",
     });
+    expect(readDay("\t\t\t\n" + row, "licensed")).toEqual({
+        problem: "missing",
+        row: 1,
+    });
+    expect(readDay("a\tb\tc\td\n" + row, "licensed")).toEqual({
+        problem: "notANumber",
+        row: 1,
+    });
     expect(readDay(Array(25).fill(row).join("\n"), "licensed")).toEqual({
         problem: "tooManyRows",
     });

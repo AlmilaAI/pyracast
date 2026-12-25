@@ -52,6 +52,80 @@
 }
 .calculator {
     max-width: 38rem;
+    container-type: inline-size;
+}
+.exampleBanner {
+    margin-bottom: var(--space-4) !important;
+    font-size: 0.9rem;
+    color: var(--ink);
+}
+.status {
+    display: grid;
+}
+.status > span {
+    grid-area: 1 / 1;
+}
+.hiddenSlot {
+    visibility: hidden;
+    user-select: none;
+}
+.faultSlot {
+    display: grid;
+    align-items: center;
+    min-height: 44px;
+}
+.faultSlot > * {
+    grid-area: 1 / 1;
+}
+.hiddenFault {
+    visibility: hidden;
+    user-select: none;
+    padding-left: var(--space-6-5);
+    font-size: 0.9rem;
+}
+.faultCheck {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+    min-height: 44px;
+    font-size: 0.9rem;
+}
+.faultText {
+    font-size: 0.9rem;
+}
+.staticField {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-5);
+    min-width: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+.staticField dd {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    width: 100%;
+    min-height: 46px;
+    padding: var(--space-2-75) var(--space-3-25);
+    border: 1px solid var(--green-225);
+    border-radius: 10px;
+    background: var(--white);
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+}
+.embedded .staticField {
+    gap: var(--space-1);
+    margin: 0;
+    font-size: 0.85rem;
+}
+.embedded .staticField dd {
+    border-radius: 6px;
+    font-weight: 550;
 }
 .field {
     font-size: 0.9rem;
@@ -172,6 +246,7 @@
     font-variant-numeric: tabular-nums;
 }
 .embedded .pair {
+    margin: 0;
     gap: var(--space-3);
     grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -202,12 +277,27 @@
     .embedded {
         background: var(--forest-822);
     }
-    .embedded .field input {
+    .embedded .field input,
+    .embedded .staticField dd,
+    .calculator .field :is(input, select, textarea),
+    .calculator .staticField dd {
         background: var(--forest);
         border-color: var(--green-267);
+        color: var(--ink);
     }
-    .embedded .field span {
+    .embedded .field span,
+    .calculator .field span {
         color: var(--amber);
+    }
+    .calculator .total {
+        background: var(--forest-822);
+    }
+    .calculator .total output {
+        color: var(--amber);
+    }
+    .calculator .span input,
+    .calculator input[type="checkbox"] {
+        accent-color: var(--amber);
     }
 }
 .sources .source {
@@ -234,6 +324,7 @@
     font-size: 0.85rem;
 }
 @container (width < 17rem) {
+    .pair,
     .embedded .pair {
         grid-template-columns: 1fr;
     }
@@ -270,10 +361,12 @@
     }
 }
 @container (width < 13rem) {
+    .total,
     .embedded .total {
         padding: var(--space-2);
     }
+    .total output,
     .embedded output {
-        font-size: 1.28rem;
+        font-size: 1.2rem;
     }
 }

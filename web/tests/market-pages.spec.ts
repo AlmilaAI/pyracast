@@ -179,21 +179,20 @@ test.describe("guide without scripts", () => {
         viewport: { width: 390, height: 844 },
     });
 
-    test("the figures explain the billable energy and the missing floor", async ({
+    test("the figures and calculators show fixed examples without editable fields", async ({
         page,
     }) => {
         await page.goto(guide.path);
-        const example = page.getByRole("form", {
-            name: "Kendi saatinizi hesaplayın",
-        });
+        const example = page.locator("#hesapla");
+        await expect(example).toContainText("Örnek hesap");
         await expect(example.locator("output")).toHaveText(/^45,00\sTL$/);
         await expect(
-            example.getByLabel("Beklenen üretim (MWh)"),
-        ).toHaveAttribute("readonly", "");
+            page.locator("main :is(input, select, textarea)"),
+        ).toHaveCount(0);
         await example.getByText("Hesap adımları").click();
         await expect(example.getByRole("list")).toBeVisible();
         const energy = page.getByRole("img", {
-            name: /Beklenen üretim 10\sMWh.*9,2–10,8\sMWh.*1,2\sMWh/,
+            name: /Beklenen üretim 10\sMWh.*%8.*9,2–10,8\sMWh.*2\sMWh.*1,2\sMWh/,
         });
         await expect(energy).toContainText(/1,2\sMWh/);
         const floor = page.getByRole("img", {
@@ -201,13 +200,20 @@ test.describe("guide without scripts", () => {
         });
         await expect(floor).toContainText(/\+9,00\sTL/);
         const window = page.getByRole("img", {
-            name: /Saat 14:00.*13:00.*13:30.*30 dakika.*KGÜP güncellenmez/,
+            name: /Saat 14:00.*13:00.*Talimat veya kısıt yoksa.*13:30.*30 dakika.*KGÜP güncellenmez/,
         });
         await expect(window).toContainText("13:30");
+
+        await page.goto(calculator.path);
+        await expect(page.locator("main")).toContainText("Örnek hesap");
+        await expect(page.locator("main output")).toHaveText(/^45,00\sTL$/);
+        await expect(
+            page.locator("main :is(input, select, textarea)"),
+        ).toHaveCount(0);
     });
 });
 
-test("the guide keeps the two hourly calculations independent", async ({
+test("the guide keeps the two hourly calculations independent and distinct", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -218,7 +224,9 @@ test("the guide keeps the two hourly calculations independent", async ({
     const storage = page.getByRole("form", {
         name: "Depolamalı GES ile karşılaştırın",
     });
-    await expect(licensed.locator("output")).toHaveText(/^45,00\sTL$/);
+    await expect(
+        licensed.getByRole("status", { name: "Lisanslı GES KÜPST" }),
+    ).toHaveText(/^45,00\sTL$/);
     const actual = licensed.getByLabel("Net üretim (MWh)");
     await expect(actual).toBeEditable();
     await actual.fill("9,2");
@@ -228,13 +236,76 @@ test("the guide keeps the two hourly calculations independent", async ({
             hasText: "Depolamalı GES ile karşılaştırın",
         })
         .click();
-    await expect(storage.locator("output")).toHaveText(/^112,50\sTL$/);
+    await expect(storage).toContainText("İlk örneği kullanır");
+    await expect(
+        storage.getByRole("status", { name: "Depolamalı GES KÜPST" }),
+    ).toHaveText(/^112,50\sTL$/);
+    await expect(
+        licensed.locator("summary", { hasText: "Hesap adımları" }),
+    ).toHaveAccessibleName("Lisanslı GES hesap adımları");
+    await expect(
+        storage.locator("summary", { hasText: "Hesap adımları" }),
+    ).toHaveAccessibleName("Depolamalı GES hesap adımları");
     await storage.getByLabel("Net üretim (MWh)").fill("9");
     await expect(storage.locator("output")).toHaveText(/^37,50\sTL$/);
     await expect(licensed.locator("output")).toHaveText(/^0,00\sTL$/);
     await storage.getByText("Hesap adımları").click();
     await expect(storage.getByRole("list")).toContainText("37,50");
     await expect(licensed.getByRole("list")).toHaveCount(0);
+});
+
+test("the contents menu closes when keyboard focus leaves it", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(guide.path);
+    const menu = page.getByRole("navigation", { name: "Rehber menüsü" });
+    const details = menu.locator("details");
+    const summary = details.locator("summary");
+    await summary.focus();
+    await summary.press("Enter");
+    await expect(details).toHaveAttribute("open", "");
+    const count = await details.locator("a").count();
+    for (let step = 0; step <= count; step++) await page.keyboard.press("Tab");
+    await expect(details).not.toHaveAttribute("open", "");
+});
+
+test("the calculator box does not jump when scripts take over", async ({
+    browser,
+    page,
+}) => {
+    const plain = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        javaScriptEnabled: false,
+    });
+    const plainPage = await plain.newPage();
+    await plainPage.goto(guide.path);
+    const before = await plainPage.evaluate(() => ({
+        output: document
+            .querySelector("#hesapla output")!
+            .getBoundingClientRect().top,
+        section: document
+            .querySelector("#nasil-hesaplanir")!
+            .getBoundingClientRect().top,
+    }));
+    await plain.close();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(guide.path);
+    await expect(
+        page.locator("#hesapla").getByLabel("Net üretim (MWh)"),
+    ).toBeEditable();
+    const after = await page.evaluate(() => ({
+        output: document
+            .querySelector("#hesapla output")!
+            .getBoundingClientRect().top,
+        section: document
+            .querySelector("#nasil-hesaplanir")!
+            .getBoundingClientRect().top,
+    }));
+
+    expect(Math.abs(after.output - before.output)).toBeLessThanOrEqual(4);
+    expect(Math.abs(after.section - before.section)).toBeLessThanOrEqual(4);
 });
 
 test("the question list and the contents reach a section by keyboard", async ({
@@ -256,23 +327,55 @@ test("the question list and the contents reach a section by keyboard", async ({
     await expect(menu.locator("details")).not.toHaveAttribute("open", "");
 });
 
-test("the guide and index reflow at double text size", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+test("the guide, index and calculator reflow in dark mode at 320 px and double text size", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 320, height: 844 });
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
-    for (const path of [guide.path, marketPages.guideIndex.path]) {
+    for (const path of [
+        guide.path,
+        marketPages.guideIndex.path,
+        calculator.path,
+    ]) {
         await page.goto(path);
         await page.evaluate(() => {
             document.styleSheets[0]!.insertRule(":root { font-size: 200% }");
         });
         if (path === guide.path) {
             await expect(
-                page.getByText(/Beklenen üretim 10\sMWh.*9,2–10,8/),
+                page.getByText(/Beklenen üretim 10\sMWh.*%8.*9,2–10,8/),
             ).toBeVisible();
             await expect(page.getByRole("table")).toBeVisible();
         }
+        if (path === calculator.path) {
+            const ptf = field(page, "PTF (TL/MWh)");
+            await ptf.fill("2450,50");
+            const metrics = await page.evaluate(() => {
+                const bg = getComputedStyle(
+                    document.querySelector("[data-page]")!,
+                ).backgroundColor;
+                const pairInputs = [
+                    ...document.querySelectorAll<HTMLInputElement>(
+                        'form input[type="text"]',
+                    ),
+                ];
+                const boxes = pairInputs.map((el) => ({
+                    top: el.getBoundingClientRect().top,
+                    clipped: el.scrollWidth > el.clientWidth + 1,
+                }));
+                return { bg, boxes };
+            });
+            expect(metrics.bg).not.toBe("rgb(245, 245, 238)");
+            expect(metrics.boxes[1]!.top).toBeGreaterThan(
+                metrics.boxes[0]!.top + 20,
+            );
+            for (const box of metrics.boxes) expect(box.clipped).toBe(false);
+        }
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(390);
+            path,
+        ).toBe(320);
+        expect(await accessibilityViolations(page), path).toEqual([]);
     }
 });
 
@@ -361,7 +464,11 @@ test("a pasted day gives the total and the steps of each hour", async ({
     const rows = Array.from({ length: 24 }, (_, hour) =>
         hour === 9 || hour === 10 ? "10\t8\t600\t400" : night,
     );
+    await sheet.fill(rows.slice(0, 23).join("\n"));
+    await expect(page.locator("form")).toContainText("Ara toplam (23 saat)");
+    await expect(page.locator("form")).not.toContainText("Günlük toplam KÜPST");
     await sheet.fill(rows.join("\n"));
+    await expect(page.locator("form")).toContainText("Günlük toplam KÜPST");
     await expect(total(page)).toHaveText(/^90,00\sTL$/);
     const hours = page.locator("form details");
     await expect(hours).toHaveCount(24);

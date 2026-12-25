@@ -76,12 +76,30 @@ const cellsOf = (line: string) =>
         ? line.split(/[\t;]/).map((cell) => cell.trim())
         : line.trim().split(/\s+/);
 
+const headerTerm = /plan|üretim|kgüp|beklenen|net|ptf|smf|fiyat|mwh|tl|saat/i;
+
+function isHeaderRow(line: string): boolean {
+    if (/\d/.test(line)) return false;
+    const cells = cellsOf(line);
+    return (
+        cells.length === fields.length &&
+        cells.every((cell) => /\p{L}/u.test(cell)) &&
+        cells.filter((cell) => headerTerm.test(cell)).length >= 2
+    );
+}
+
 export function readDay(
     text: string,
     kind: PlantKind,
 ): { hours: Hour[] } | { problem: InputProblem; row?: number } {
-    const lines = text.split(/\r?\n/).filter((line) => line.trim());
-    const titled = lines[0] !== undefined && !/\d/.test(lines[0]);
+    const lines = text
+        .replace(/(?:\r?\n)+$/, "")
+        .split(/\r?\n/)
+        .filter(
+            (line) =>
+                line.trim() !== "" || line.includes("\t") || line.includes(";"),
+        );
+    const titled = lines[0] !== undefined && isHeaderRow(lines[0]);
     const rows = titled ? lines.slice(1) : lines;
     if (!rows.length) return { problem: "missing" };
     if (rows.length > hoursOfDay) return { problem: "tooManyRows" };

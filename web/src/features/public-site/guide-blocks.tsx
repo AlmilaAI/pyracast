@@ -38,6 +38,11 @@ function RateTable({ day }: { day: string }) {
         tolerance: rate("kupst.tolerance.licensed"),
         coefficient: rate("kupst.coefficient.licensedManyFaults"),
     };
+    const aggregatorGroup = {
+        name: copy.table.aggregatorGroup,
+        tolerance: copy.table.weighted,
+        coefficient: rate("kupst.coefficient.aggregatorGroup"),
+    };
     return (
         <table aria-label={copy.sections.rates.title} className={styles.rates}>
             <thead>
@@ -48,23 +53,25 @@ function RateTable({ day }: { day: string }) {
                 </tr>
             </thead>
             <tbody>
-                {rows.toSpliced(1, 0, manyFaults).map((row) => (
-                    <tr key={row.name}>
-                        <th scope="row">{row.name}</th>
-                        <td>
-                            <span aria-hidden="true">
-                                {copy.table.tolerance}
-                            </span>
-                            {row.tolerance}
-                        </td>
-                        <td>
-                            <span aria-hidden="true">
-                                {copy.table.coefficient}
-                            </span>
-                            {row.coefficient}
-                        </td>
-                    </tr>
-                ))}
+                {[...rows.toSpliced(1, 0, manyFaults), aggregatorGroup].map(
+                    (row) => (
+                        <tr key={row.name}>
+                            <th scope="row">{row.name}</th>
+                            <td>
+                                <span aria-hidden="true">
+                                    {copy.table.tolerance}
+                                </span>
+                                {row.tolerance}
+                            </td>
+                            <td>
+                                <span aria-hidden="true">
+                                    {copy.table.coefficient}
+                                </span>
+                                {row.coefficient}
+                            </td>
+                        </tr>
+                    ),
+                )}
             </tbody>
         </table>
     );

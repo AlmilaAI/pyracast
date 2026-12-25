@@ -5,7 +5,7 @@ import {
     publicPath,
     type MarketPage,
 } from "@/lib/public-metadata";
-import { GuideMenu } from "./guide-menu";
+import { GuideDropdown, GuideMenu } from "./guide-menu";
 import { SiteShell } from "./site-shell";
 import styles from "./guide.module.css";
 
@@ -28,23 +28,16 @@ export function GuidePage({
     closing: Block[];
     next: { question: string; href: string };
 }) {
-    const contents = (
-        <GuideMenu
-            items={[exercise, ...sections].map(({ id, title }) => ({
-                id,
-                title,
-            }))}
-        />
-    );
+    const items = [exercise, ...sections].map(({ id, title }) => ({
+        id,
+        title,
+    }));
     return (
         <SiteShell language="tr" page={page}>
             <main id="main-content" tabIndex={-1} className={styles.page}>
                 <nav className={styles.bar} aria-label="Rehber menüsü">
                     <a href={publicPath("tr", "guideIndex")}>← Tüm rehberler</a>
-                    <details>
-                        <summary>İçindekiler</summary>
-                        {contents}
-                    </details>
+                    <GuideDropdown label="İçindekiler" items={items} />
                     <span>
                         <CheckedOn />
                     </span>
@@ -64,7 +57,7 @@ export function GuidePage({
                 <div className={styles.reading}>
                     <nav aria-label="İçindekiler" className={styles.contents}>
                         <strong>İçindekiler</strong>
-                        {contents}
+                        <GuideMenu items={items} />
                     </nav>
                     <article>
                         {sections.map(({ id, title, blocks }) => (

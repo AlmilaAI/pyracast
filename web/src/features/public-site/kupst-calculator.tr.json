@@ -1,6 +1,9 @@
 {
-    "intro": "Planınızı, üretiminizi ve piyasa fiyatlarını girin. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
-    "notAdvice": "Kesin tutarı ay sonunda EPİAŞ'ın nihai uzlaştırma bildiriminde görürsünüz. Bir itirazda ya da sözleşmede geçerli olan metin, Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
+    "intro": "Tekil lisanslı, depolamalı ya da lisanssız GES için planınızı, üretiminizi ve piyasa fiyatlarını girin. Toplayıcı topluluklarını kapsamaz. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
+    "notAdvice": "Kesin tutar izleyen ayın on beşinde, tatilse sonraki iş gününde EPİAŞ nihai uzlaştırma bildiriminde çıkar. Bu hesabın dayanakları Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
+    "exampleNotice": "Örnek hesap. Değerleri değiştirmek için JavaScript gerekir.",
+    "interactiveNotice": "Değerleri değiştirebilirsiniz.",
+    "compareNote": "İlk örneği kullanır. Yukarıdaki değişiklikleri taşımaz.",
     "form": "KÜPST hesaplama bilgileri",
     "kind": "Santral türü",
     "kinds": {
@@ -22,6 +25,7 @@
         }
     },
     "manyFaults": "Piyasa sistemine birim bazında o ay en az {rule:kupst.manyFaults} arıza kaydı girildi",
+    "belowFaults": "O ay {rule:kupst.manyFaults} arıza kaydının altında",
     "day": "Tarih",
     "span": "Dönem",
     "oneHour": "Tek saat",
@@ -33,7 +37,7 @@
         "dayAheadPrice": "PTF (TL/MWh)",
         "systemMarginalPrice": "SMF (TL/MWh)"
     },
-    "planHint": "Güncel KGÜP'e yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Santraliniz katılıyorsa sekonder frekans (SRDM) ve sınırlı frekans hassasiyet modu (SFHM) miktarlarını da ekleyin.",
+    "planHint": "Güncel KGÜP'e (Kesinleşmiş gün öncesi üretim/tüketim programı) yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Santraliniz katılıyorsa sekonder frekans (SRDM) ve sınırlı frekans hassasiyet modu (SFHM) miktarlarını da ekleyin.",
     "paste": "Saatlik veriler",
     "pasteHint": "Excel'den dört sütun yapıştırın: beklenen üretim, gerçekleşen üretim (lisanslı ve depolamalıda net), PTF, SMF. Her satır bir saattir.",
     "problems": {
@@ -48,6 +52,9 @@
     "noRule": "Hesaplayıcı {from:kupst.tolerance.licensed} – {before:balancing.quarterHour} arasındaki günleri kapsar. Seçtiğiniz tarih bu aralığın dışında.",
     "result": "KÜPST",
     "dayResult": "Günlük toplam KÜPST",
+    "partialDayResult": "Ara toplam",
+    "hoursUnit": "saat",
+    "stepsHeading": "Hesap adımları",
     "steps": {
         "deviation": "Sapma",
         "tolerance": "Tolerans",

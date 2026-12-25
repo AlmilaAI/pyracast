@@ -70,12 +70,78 @@ function Labelled({
     );
 }
 
-function Total({ label, amount }: { label: string; amount: number }) {
+function Total({
+    label,
+    plantName,
+    amount,
+}: {
+    label: string;
+    plantName: string;
+    amount: number;
+}) {
     return (
         <p className={styles.total}>
             <span>{label}</span>
-            <output>{money(amount)}</output>
+            <output aria-label={`${plantName} ${label}`}>
+                {money(amount)}
+            </output>
         </p>
+    );
+}
+
+function StaticHour({
+    kind,
+    rules,
+    hour,
+    foldedSteps,
+}: {
+    kind: PlantKind;
+    rules: KupstRules;
+    hour: Hour;
+    foldedSteps: boolean;
+}) {
+    const plantName = copy.kinds[kind].name;
+    const fields = initialFields(hour);
+    const charge = kupstOfHour(hour, rules);
+    const items: [string, string][] = [
+        [copy.fields.planMwh, fields.planMwh],
+        [
+            countsConsumption(kind)
+                ? copy.fields.netMwh
+                : copy.fields.producedMwh,
+            fields.producedMwh,
+        ],
+        [copy.fields.dayAheadPrice, fields.dayAheadPrice],
+        [copy.fields.systemMarginalPrice, fields.systemMarginalPrice],
+    ];
+    return (
+        <>
+            <dl className={styles.pair}>
+                {items.map(([label, value]) => (
+                    <div key={label} className={styles.staticField}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                    </div>
+                ))}
+            </dl>
+            <Total
+                label={copy.result}
+                plantName={plantName}
+                amount={charge.amount}
+            />
+            {foldedSteps ? (
+                <details>
+                    <summary
+                        aria-label={`${plantName} ${copy.stepsHeading.toLocaleLowerCase("tr-TR")}`}
+                    >
+                        {copy.stepsHeading}
+                    </summary>
+                    <KupstSteps charge={charge} rules={rules} />
+                </details>
+            ) : (
+                <KupstSteps charge={charge} rules={rules} />
+            )}
+        </>
     );
 }
 
@@ -83,13 +149,12 @@ function OneHour({
     kind,
     rules,
     initial,
-    readOnly = false,
 }: {
     kind: PlantKind;
     rules: KupstRules | undefined;
     initial?: Hour;
-    readOnly?: boolean;
 }) {
+    const plantName = copy.kinds[kind].name;
     const [typed, setTyped] = useState(() =>
         initialFields(initial ?? exampleHour),
     );
@@ -110,7 +175,6 @@ function OneHour({
                             : "decimal"
                     }
                     autoComplete="off"
-                    readOnly={readOnly}
                     value={typed[name]}
                     onFocus={(event) => event.target.select()}
                     onChange={(event) =>
@@ -137,10 +201,18 @@ function OneHour({
             {!initial && <p className={styles.hint}>{copy.planHint}</p>}
             {rules && charge && (
                 <>
-                    <Total label={copy.result} amount={charge.amount} />
+                    <Total
+                        label={copy.result}
+                        plantName={plantName}
+                        amount={charge.amount}
+                    />
                     {initial ? (
                         <details>
-                            <summary>Hesap adımları</summary>
+                            <summary
+                                aria-label={`${plantName} ${copy.stepsHeading.toLocaleLowerCase("tr-TR")}`}
+                            >
+                                {copy.stepsHeading}
+                            </summary>
                             <KupstSteps charge={charge} rules={rules} />
                         </details>
                     ) : (
@@ -182,49 +254,87 @@ export function KupstBlock({
     );
     const [manyFaults, setManyFaults] = useState(false);
     const rules = kupstRules(plant, manyFaults, day);
-    return (
-        <form
-            className={styles.embedded}
-            aria-label={title}
-            onSubmit={(event) => event.preventDefault()}
-        >
-            {!folded && <h2>{title}</h2>}
-            <p>{copy.kinds[plant].name}</p>
-            {!enabled && (
-                <p>
-                    Örnek hesap. Değerleri değiştirmek için JavaScript gerekir.
-                </p>
-            )}
-            {plant === "licensed" && (
-                <label>
+    const hour: Hour = {
+        planMwh: plan,
+        producedMwh: actual,
+        dayAheadPrice: ptf,
+        systemMarginalPrice: smf,
+    };
+    const manyFaultsText = withFigures(copy.manyFaults, day);
+    const status = (
+        <p className={styles.status}>
+            <span
+                className={enabled ? styles.hiddenSlot : undefined}
+                aria-hidden={enabled || undefined}
+            >
+                {copy.exampleNotice}
+            </span>
+            <span
+                className={!enabled ? styles.hiddenSlot : undefined}
+                aria-hidden={!enabled || undefined}
+            >
+                {folded ? copy.compareNote : copy.interactiveNotice}
+            </span>
+        </p>
+    );
+    const faults = plant === "licensed" && (
+        <div className={styles.faultSlot}>
+            <span className={styles.hiddenFault} aria-hidden="true">
+                {manyFaultsText}
+            </span>
+            {enabled ? (
+                <label className={styles.faultCheck}>
                     <input
                         type="checkbox"
-                        disabled={!enabled}
                         checked={manyFaults}
                         onChange={(event) =>
                             setManyFaults(event.target.checked)
                         }
                     />
-                    {withFigures(copy.manyFaults, day)}
+                    {manyFaultsText}
                 </label>
+            ) : (
+                <p className={styles.faultText}>
+                    {withFigures(copy.belowFaults, day)}
+                </p>
             )}
+        </div>
+    );
+    const body = (
+        <>
+            {!folded && <h2>{title}</h2>}
+            <p>{copy.kinds[plant].name}</p>
+            {status}
+            {faults}
             {plant !== "licensed" && <p>{copy.kinds[plant].note}</p>}
             {rules ? (
-                <OneHour
-                    kind={plant}
-                    rules={rules}
-                    readOnly={!enabled}
-                    initial={{
-                        planMwh: plan,
-                        producedMwh: actual,
-                        dayAheadPrice: ptf,
-                        systemMarginalPrice: smf,
-                    }}
-                />
+                enabled ? (
+                    <OneHour kind={plant} rules={rules} initial={hour} />
+                ) : (
+                    <StaticHour
+                        kind={plant}
+                        rules={rules}
+                        hour={hour}
+                        foldedSteps
+                    />
+                )
             ) : (
                 <p>{withFigures(copy.noRule, day)}</p>
             )}
+        </>
+    );
+    return enabled ? (
+        <form
+            className={styles.embedded}
+            aria-label={title}
+            onSubmit={(event) => event.preventDefault()}
+        >
+            {body}
         </form>
+    ) : (
+        <div className={styles.embedded} role="region" aria-label={title}>
+            {body}
+        </div>
     );
 }
 
@@ -235,6 +345,7 @@ function WholeDay({
     kind: PlantKind;
     rules: KupstRules | undefined;
 }) {
+    const plantName = copy.kinds[kind].name;
     const [typed, setTyped] = useState("");
     const read = typed.trim() ? readDay(typed, kind) : undefined;
     const problem =
@@ -247,6 +358,12 @@ function WholeDay({
         rules && read && "hours" in read
             ? read.hours.map((hour) => kupstOfHour(hour, rules))
             : undefined;
+    const totalLabel =
+        charges && charges.length === 24
+            ? copy.dayResult
+            : charges
+              ? `${copy.partialDayResult} (${charges.length} ${copy.hoursUnit})`
+              : copy.dayResult;
     return (
         <>
             <Labelled
@@ -266,7 +383,8 @@ function WholeDay({
             {rules && charges && (
                 <>
                     <Total
-                        label={copy.dayResult}
+                        label={totalLabel}
+                        plantName={plantName}
                         amount={charges.reduce(
                             (total, { amount }) => total + amount,
                             0,
@@ -288,12 +406,44 @@ function WholeDay({
 }
 
 export function KupstCalculator({ today }: { today: string }) {
+    const enabled = useSyncExternalStore(
+        subscribe,
+        () => true,
+        () => false,
+    );
     const [kind, setKind] = useState<PlantKind>("licensed");
     const [manyFaults, setManyFaults] = useState(false);
     const [day, setDay] = useState(today);
     const [span, setSpan] = useState<"hour" | "day">("hour");
     const spanName = useId();
     const rules = kupstRules(kind, manyFaults, day);
+    if (!enabled) {
+        return (
+            <section className={styles.calculator} aria-label={copy.form}>
+                <p className={styles.exampleBanner}>{copy.exampleNotice}</p>
+                <dl className={styles.pair}>
+                    <div className={styles.staticField}>
+                        <dt>{copy.kind}</dt>
+                        <dd>{copy.kinds[kind].name}</dd>
+                    </div>
+                    <div className={styles.staticField}>
+                        <dt>{copy.day}</dt>
+                        <dd>{day}</dd>
+                    </div>
+                </dl>
+                {rules ? (
+                    <StaticHour
+                        kind={kind}
+                        rules={rules}
+                        hour={exampleHour}
+                        foldedSteps={false}
+                    />
+                ) : (
+                    <p>{withFigures(copy.noRule, today)}</p>
+                )}
+            </section>
+        );
+    }
     const Span = span === "hour" ? OneHour : WholeDay;
     return (
         <form

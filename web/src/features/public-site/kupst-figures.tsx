@@ -39,7 +39,7 @@ export function HourFigure({ charge, rules }: Example) {
     const paid = x((producedMwh + lower) / 2);
     const range = `${decimal(lower)}–${energy(upper)}`;
     const pattern = useId();
-    const summary = `Beklenen üretim ${energy(planMwh)}. ${range} arasında KÜPST çıkmaz. ${energy(producedMwh)} ürettiniz. Sınırın altında kalan ${energy(beyondToleranceMwh)} için ödersiniz.`;
+    const summary = `Beklenen üretim ${energy(planMwh)}. ${percent(rules.tolerance.value)} toleransla ${range} arasında KÜPST çıkmaz. ${energy(producedMwh)} ürettiniz, fark ${energy(charge.deviationMwh)}. Sınırın altında kalan ${energy(beyondToleranceMwh)} için ödersiniz.`;
     return (
         <figure className={styles.figure}>
             <svg width="100%" height="9.875rem" role="img" aria-label={summary}>
@@ -219,7 +219,7 @@ export function PlanWindowFigure({
     const openShare = (96 * updateMinutes) / gateMinutes;
     const split = 2 + openShare;
     const pattern = useId();
-    const summary = `Saat ${deliveryAt} üretimi için Gün İçi Piyasası kapanışı ${closeAt}, son KGÜP güncellemesi ${deadlineAt} olur. Açık süre ${updateMinutes} dakikadır; ${deadlineAt} ile ${deliveryAt} arasında KGÜP güncellenmez.`;
+    const summary = `Saat ${deliveryAt} üretimi için Gün İçi Piyasası kapanışı ${closeAt} olur. Talimat veya kısıt yoksa Kesinleşmiş gün öncesi üretim/tüketim programı (KGÜP) güncellemesi ${deadlineAt} saatine kadar ${updateMinutes} dakika açıktır; talimat gelirse ya da santral kısıt listesine alınırsa pencere erken kapanır. ${deadlineAt} ile ${deliveryAt} arasında KGÜP güncellenmez.`;
     return (
         <figure className={styles.figure}>
             <svg width="100%" height="9.625rem" role="img" aria-label={summary}>
@@ -291,7 +291,7 @@ export function PlanWindowFigure({
                 </g>
                 <g textAnchor="middle">
                     <text x={`${2 + openShare / 2}%`} y="7.4375rem">
-                        Açık
+                        Koşullu açık
                     </text>
                     <text
                         x={`${2 + openShare / 2}%`}
@@ -320,6 +320,12 @@ export function PlanWindowFigure({
                 </g>
             </svg>
             <p className={styles.summary}>{summary}</p>
+            <figcaption>
+                <span>
+                    Talimat veya kısıt yoksa açık; biri gelirse pencere erken
+                    kapanır.
+                </span>
+            </figcaption>
         </figure>
     );
 }

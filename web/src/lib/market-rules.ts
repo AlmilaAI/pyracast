@@ -200,6 +200,14 @@ const registered = {
             article: "madde 2/1 (ç)",
         },
     ],
+    "kupst.coefficient.aggregatorGroup": [
+        {
+            ...decided,
+            value: 0.05,
+            appliesTo: "Dengeleme birimi olmak üzere oluşturulan topluluklar",
+            article: "madde 2/1 (b)",
+        },
+    ],
     "kupst.coefficient.consumption": [
         {
             ...consumption,
