@@ -37,7 +37,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   `pyracast.plants.layout.LAYOUT_REFUSALS`. In `overdue_forecast_updates` no retry, suspension, restoration or
   requeue renews a target's age. `tomorrow_missing` alarms only for enrolled plants with a computable layout
   and a live paid issue at their current location and meter point; `forecasts_stopped` for those with such
-  issues only from an earlier one. Before the first there, `plants_not_forecast_yet` (`alarm=False`) lists
+  issues only from an earlier one; both name the reason. `production_above_power` (`alarm=False`) lists
+  warned and stopped plants by level. Before the first there, `plants_not_forecast_yet` (`alarm=False`) lists
   approved plants refused by `LAYOUT_REFUSALS` or awaiting weather data, method facts or warm-up.
 - A forward forecast update that spent its attempts is retried hourly while its day is ahead and counts in
   `failed_forecast_updates` alone: a new try never clears it, only success, a changed target, a refusal, the

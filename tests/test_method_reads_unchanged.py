@@ -85,8 +85,14 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issue_options",
             "issues_by_id",
         },
-        "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
+        "plants/method_outlook.py": {
+            "issued_forecasts",
+            "issue_is_stale",
+            "MethodIssue",
+            "MethodIssueOrigin",
+        },
         "plants/comparison_figure.py": {"MethodIssue", "MethodIssueOrigin"},
+        "plants/present_version.py": {"MethodIssue", "MethodIssueOrigin"},
         replay: {"MethodIssue", "issued_forecasts", "plan_replay_issues"},
         "plants/performance.py": {
             "MethodIssue",
@@ -97,7 +103,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issue_options",
             "retrospective_options",
         },
-        "plants/plant_days.py": {"issue_choice", "chosen_days"},
+        "plants/plant_days.py": {"MethodIssueOrigin", "issue_choice", "chosen_days"},
         "plants/issued_forecasts.py": {
             "MethodIssue",
             "MethodIssue.objects",

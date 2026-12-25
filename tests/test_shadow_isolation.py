@@ -48,6 +48,7 @@ from pyracast.method_forecasts.retrospective_freshness import (
     classify_slots,
 )
 from pyracast.method_forecasts.retrospective_runtime import RetrospectiveResult, UnitLease
+from pyracast.method_forecasts.retrospective_swap import no_mails
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
@@ -80,6 +81,7 @@ from tests.support.method_issues import (
     enroll,
     fake_version,
     neutral_plant,
+    present_version,
     recorded_access,
     weather_transport,
 )
@@ -104,6 +106,7 @@ SHADOW_SLOT = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
 
 def _make_read(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> SeriesReads:
     system, plant = neutral_plant(monkeypatch, label=label)
+    present_version(monkeypatch, METHOD)
     facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=ROWS)
     client = Client()
     client.force_login(system.member)
@@ -525,6 +528,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
             UnitLease(unit, lease_token, read.system.region.revision),
             NOW,
             RetrospectiveResult([new_retro], None, None),
+            no_mails,
         )
     unit.refresh_from_db()
     assert unit.outcome == UnitOutcome.REPLACED

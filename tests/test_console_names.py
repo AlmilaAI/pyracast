@@ -646,7 +646,7 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "Queued": "S\u0131rada",
     "Refresh": "Yenile",
     "Sign in": "Giriş yap",
-    "New calculation": "Yeni hesaplama",
+    "Only certain days": "Yaln\u0131z belirli günler",
     "Updates paused. Last updated %(time)s.": (
         "Güncellemeler durduruldu. Son güncelleme %(time)s."
     ),

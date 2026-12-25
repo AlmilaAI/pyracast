@@ -80,7 +80,11 @@ export function proxy(request: NextRequest) {
         request.headers.get("accept-language") ?? "",
         request.headers.get("cf-ipcountry"),
     );
-    if (route?.language === defaultLanguage && language !== defaultLanguage)
+    if (
+        route?.page === "home" &&
+        route.language === defaultLanguage &&
+        language !== defaultLanguage
+    )
         return languageRedirect(
             request,
             publicPath(language, route.page),

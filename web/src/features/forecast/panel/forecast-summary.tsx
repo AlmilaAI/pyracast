@@ -1,6 +1,7 @@
 "use client";
-import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { useState, type ReactNode } from "react";
+import { ProductionAbovePower } from "@/features/plant/production-above-power";
 import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { AppLink } from "@/ui/app-link";
@@ -13,7 +14,7 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
-import { needsLongerFile } from "../day-forecast";
+import { needsLongerFile, planColumn } from "../day-forecast";
 import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
@@ -84,6 +85,7 @@ export function ForecastSummary({
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
+    const locale = useLocale();
     const format = useFormat();
     const plant = useExportPlant();
     const { manage } = useWorkspaceCapabilities();
@@ -91,6 +93,34 @@ export function ForecastSummary({
     const affected = dayFigure(scenario?.result);
     const today = plantDay(plant.timezone);
     const isPast = forecast.date < today;
+    const showCopyPlan =
+        forecast.date > today && plant.displayUnits.regime !== "unlicensed";
+    const plan = showCopyPlan
+        ? planColumn(forecast, plant.displayUnits, locale)
+        : null;
+    const copyKey = `${forecast.plant_id}|${forecast.date}|${locale}|${plan ?? ""}`;
+    const [copyFeedback, setCopyFeedback] = useState<{
+        key: string;
+        kind: "copied" | "missing" | "failed";
+        at: number;
+    } | null>(null);
+    const feedback = copyFeedback?.key === copyKey ? copyFeedback : null;
+
+    async function copyPlan() {
+        const mark = (kind: "copied" | "missing" | "failed") =>
+            setCopyFeedback((p) => ({
+                key: copyKey,
+                kind,
+                at: (p?.at ?? 0) + 1,
+            }));
+        if (plan === null) return mark("missing");
+        try {
+            await navigator.clipboard.writeText(plan);
+            mark("copied");
+        } catch {
+            mark("failed");
+        }
+    }
     const version = displayedForecastVersion(forecast, {
         isPast,
         retrying,
@@ -124,6 +154,15 @@ export function ForecastSummary({
                 date={forecast.date}
                 actions={
                     <div className="button-group">
+                        {showCopyPlan && (
+                            <button
+                                type="button"
+                                className="button secondary"
+                                onClick={() => void copyPlan()}
+                            >
+                                {t("copyPlan")}
+                            </button>
+                        )}
                         <ExportDownload
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
@@ -140,6 +179,20 @@ export function ForecastSummary({
                     </div>
                 }
             />
+            {feedback &&
+                (feedback.kind === "copied" ? (
+                    <Notice>
+                        {t("planCopied", { day: format.day(forecast.date) })}
+                    </Notice>
+                ) : (
+                    <Notice key={feedback.at} error focus>
+                        {t(
+                            feedback.kind === "missing"
+                                ? "copyPlanMissing"
+                                : "copyPlanFailed",
+                        )}
+                    </Notice>
+                ))}
             <DayTotals totals={totals} labelled={names !== null}>
                 {version.time.kind === "as_issued" && (
                     <span className="fine">
@@ -203,6 +256,10 @@ export function ForecastSummary({
                     />
                 )
             )}
+            <ProductionAbovePower
+                reasons={forecast.forecast_reasons}
+                surface="forecast"
+            />
             <ProvisionalForecastNotice
                 recordDays={forecast.provisional_record_days}
                 comingDay={

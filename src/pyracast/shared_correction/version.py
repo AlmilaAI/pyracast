@@ -29,9 +29,9 @@ LONG_RECORD = "long"
 _RECENT_MISS_DAYS = 14
 _MOST_METER_SHARE = 1.05
 _MOST_CLEAR_SHARE = 3.0
-# Above it a power, direction, unit or meter point is wrong. Sound plants reach 1.13 in autumn and
-# winter. There is no lower bound: standstills in a short record push one to a third.
-MAX_MEAN_LEVEL = 1.20
+# From it on a power, direction, unit or meter point is wrong by a multiple: the fit ends at 1.60.
+# There is no lower bound: standstills in a short record push a sound plant to a third.
+MAX_MEAN_LEVEL = 1.55
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ class NewBaseDiagnostics(DayDiagnostics):
 
     @property
     def is_above_level(self) -> bool:
-        return self.mean_level is not None and self.mean_level > MAX_MEAN_LEVEL
+        return self.mean_level is not None and self.mean_level >= MAX_MEAN_LEVEL
 
 
 def _source(*, compared: bool, low_sun: bool) -> HourSource:

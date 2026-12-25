@@ -44,7 +44,7 @@ from pyracast.method_forecasts.issue_basis import (
     forecast_basis_with_latest_production,
 )
 from pyracast.method_forecasts.outlook_readings import outlook_readings
-from pyracast.method_forecasts.readiness import plants_forecast_reasons, with_readiness
+from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.outreach.last_mail import last_mail_line
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError, local_day
@@ -130,7 +130,7 @@ class PlantsView(ScopedView[Plant]):
     def get(self, request: Request, **_kwargs: Any) -> Response:
         now = timezone.now()
         page = cast(list[Plant], self.paginate_queryset(with_readiness(self.get_queryset(), now)))
-        reasons = plants_forecast_reasons(page, now=now)
+        reasons = plants_notices(page, now=now)
         return self.get_paginated_response(
             PlantOutput(
                 page,

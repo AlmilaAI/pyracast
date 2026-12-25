@@ -10,7 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.plants import issued_forecasts
+from pyracast.plants import issued_forecasts, present_version
 from pyracast.plants.models import (
     ForecastUpdateCallScope,
     ForecastUpdateLane,
@@ -759,7 +759,7 @@ def test_chosen_days_and_retrospective_day_edges(series_reads: SeriesReads) -> N
 def test_a_later_round_moves_the_page_and_never_what_scores_the_day(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(issued_forecasts, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
+    monkeypatch.setattr(present_version, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
     read = series_reads
     for offset in (-2, -1):
         read.meter(offset, 40)
@@ -799,7 +799,7 @@ def test_a_later_round_moves_the_page_and_never_what_scores_the_day(
 def test_an_unfinished_update_of_a_later_round_leaves_the_morning_its_own(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(issued_forecasts, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
+    monkeypatch.setattr(present_version, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
     read = series_reads
     read.meter(-1, 40)
     morning = read.issue(-1, issued_at=local_time(-2, 8, 40), power_mw=20)
@@ -833,7 +833,7 @@ def test_an_unfinished_update_of_a_later_round_leaves_the_morning_its_own(
 def test_a_plan_day_with_only_a_later_round_has_no_forecast_before_the_deadline(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(issued_forecasts, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
+    monkeypatch.setattr(present_version, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
     read = series_reads
     official_mapping(read, MeasurementBasis.NET_EXPORT)
     read.meter(-1, 40)

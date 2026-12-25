@@ -12,6 +12,7 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import DatabaseError, connection, connections, transaction
+from django.db.models import F
 from django.test import Client
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
@@ -52,6 +53,7 @@ from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     Run,
     Source,
+    bid_run,
     cloud_run,
     ensemble_run,
     evening_run,
@@ -592,6 +594,24 @@ def test_runs_of_weathernext_change_nothing_for_the_version_before(
 
 def _read(source: Source, site: Site) -> Mapping[date, FloatArray]:
     return read_source(source, site, TOMORROW, TOMORROW, known_at=REFERENCE + HOUR).by_day
+
+
+def test_the_run_before_the_bid_changes_no_forecast_yet() -> None:
+    _keep_weathernext(3)
+    late = REFERENCE + 6 * HOUR
+
+    def read() -> dict[date, list[float]]:
+        reading = read_source(Source.WEATHERNEXT, SITE, TODAY - DAY, TOMORROW, known_at=late)
+        return {day: light.tolist() for day, light in reading.by_day.items()}
+
+    without = read()
+    keep(SITE, *(bid_run(TOMORROW - back * DAY) for back in range(3)), share=lambda _: 0.1)
+    CentreRun.objects.filter(starts_at=bid_run(TOMORROW - DAY).starts_at).update(
+        published_at=F("starts_at")
+    )
+
+    assert set(without) == {TODAY - DAY, TODAY, TOMORROW}
+    assert read() == without
 
 
 def test_the_clouds_of_a_plant_are_read_at_its_weather_point() -> None:

@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import cache, reduce
 from operator import or_
@@ -21,8 +21,6 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, TruncTime
-from django.db.models.lookups import Exact
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.json_transforms import KeyTransform
@@ -46,8 +44,14 @@ from pyracast.plants.incident_forecasts import (
     every_false_zeros_subquery,
     has_incident_revisions,
 )
+from pyracast.plants.present_version import (
+    at_the_morning,
+    holding,
+    of_another_version,
+    reserve,
+)
+from pyracast.plants.present_version import of_the_morning as of_the_morning
 from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
-from pyracast.update_clock import MORNING_UTC, ONE_REFERENCE_FROM
 
 from .models import (
     ForecastUpdateCallScope,
@@ -107,17 +111,6 @@ def issue_at_current_basis() -> Q:
         plant__current_configuration__isnull=False,
         configuration__measurement_basis=F("plant__current_configuration__measurement_basis"),
     )
-
-
-def _at_the_morning(moment: str) -> Q:
-    # A `__time` lookup would read the clock of the active zone, which is Istanbul in the console.
-    return Q(Exact(TruncTime(moment, tzinfo=UTC), MORNING_UTC.replace(tzinfo=None)))
-
-
-def of_the_morning() -> Q:
-    """The morning's forecast, which scores its day and holds its alarms, whatever later rounds of
-    that day made."""
-    return _at_the_morning("reference_at") | Q(reference_at__lt=ONE_REFERENCE_FROM)
 
 
 def _eligible_issues(
@@ -508,7 +501,7 @@ def issue_options(
     else:
         candidates = _eligible_issues(plant_id, known_by).filter(
             (Q(target_date__gte=today) & issue_at_current_location())
-            | _issued_before_past_daylight(today),
+            | (_issued_before_past_daylight(today) & _live_is_shown(plant_id, known_by)),
         )
         if include_retrospective:
             candidates |= _retrospective_issues(
@@ -847,7 +840,7 @@ def _issued_before_past_daylight(today: date) -> Q:
 
 
 def _made_in_advance() -> Q:
-    return Q(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
+    return Q(of_the_morning(), origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -857,17 +850,12 @@ class RecordStart:
 
 
 def record_start(plant_id: int, today: date, *, known_by: datetime) -> RecordStart:
-    """The first day with any forecast, and the first with one made before that day."""
-    # An estimate from the first live day on is not shown, but it cannot be the earliest day either.
+    """The first day with any forecast, and the first held by a live one of the present version."""
+    past = _paid_issues(plant_id, known_by).filter(target_date__lt=today)
     return RecordStart(
-        **_paid_issues(plant_id, known_by)
-        .filter(
-            Q(origin=MethodIssueOrigin.RETROSPECTIVE) | _made_in_advance(),
-            target_date__lt=today,
-        )
-        .aggregate(
+        **past.filter(Q(origin=MethodIssueOrigin.RETROSPECTIVE) | _made_in_advance()).aggregate(
             first_day=Min("target_date"),
-            first_daily_day=Min("target_date", filter=_made_in_advance()),
+            first_daily_day=Min("target_date", filter=Q(pk__in=holding(past).values("pk"))),
         )
     )
 
@@ -882,17 +870,28 @@ def _paid_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
     )
 
 
+def _held(plant_id: int, known_by: datetime) -> Exists:
+    issues = holding(_paid_issues(plant_id, known_by))
+    return Exists(issues.filter(target_date=OuterRef("target_date")))
+
+
+def _live_is_shown(plant_id: int, known_by: datetime) -> Q:
+    """A held day offers no reserve and no other version beside the forecast that holds it. On
+    any other day the calculated forecast stands before an older live one."""
+    calculated = _paid_issues(plant_id, known_by).filter(
+        origin=MethodIssueOrigin.RETROSPECTIVE, target_date=OuterRef("target_date")
+    )
+    held = Q(_held(plant_id, known_by))
+    return (held & ~of_another_version() & ~reserve()) | (~held & ~Q(Exists(calculated)))
+
+
 def _retrospective_issues(
     plant_id: int, first: date, last: date, today: date, *, known_by: datetime
 ) -> QuerySet[MethodIssue]:
-    paid_issues = _paid_issues(plant_id, known_by)
-    first_live_day = (
-        paid_issues.filter(_made_in_advance()).order_by("target_date").values("target_date")[:1]
-    )
-    estimates = paid_issues.filter(
+    estimates = _paid_issues(plant_id, known_by).filter(
+        ~_held(plant_id, known_by),
         origin=MethodIssueOrigin.RETROSPECTIVE,
         target_date__range=(first, min(last, today - timedelta(days=1))),
-        target_date__lt=Coalesce(Subquery(first_live_day), Value(today)),
     )
     return MethodIssue.objects.customer_visible().filter(
         plant_id=plant_id, pk__in=_one_estimate_per_day(estimates).values("pk")
@@ -902,7 +901,7 @@ def _retrospective_issues(
 def recalculated_issues(
     plant_id: int, first: date, last: date, today: date, *, known_by: datetime
 ) -> dict[date, MethodIssue]:
-    """The one estimate of each day before the first live forecast."""
+    """The one estimate of each day that no live forecast holds."""
     estimates = _retrospective_issues(plant_id, first, last, today, known_by=known_by)
     return {issue.target_date: issue for issue in estimates.only(*_COMPARISON_FIGURE_FIELDS)}
 
@@ -920,7 +919,7 @@ def counted_outage_ids(estimates: Collection[MethodIssue]) -> dict[date, list[in
 def _one_estimate_per_day(estimates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     # Never the one closest to the production: that would improve the past by hindsight.
     return (
-        estimates.alias(at_present_morning=_at_the_morning("slot_at"))
+        estimates.alias(at_present_morning=at_the_morning("slot_at"))
         .order_by("target_date", "-at_present_morning", "-issued_at", "-slot_at", "-pk")
         .distinct("target_date")
     )

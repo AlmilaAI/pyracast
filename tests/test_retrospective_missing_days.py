@@ -393,8 +393,7 @@ def test_a_day_held_by_a_live_forecast_is_not_planned(site: Morning) -> None:
         day=QUALIFYING[1],
         slot=day_ahead_slot(QUALIFYING[1]).slot_at,
         origin=MethodIssueOrigin.LIVE,
-        issued_at=NOW,
-        cutoff_at=NOW - HOUR,
+        issued_at=day_ahead_slot(QUALIFYING[1]).slot_at,
     )
     assert planned_days(site) == [QUALIFYING[0], QUALIFYING[2]]
 
