@@ -40,6 +40,12 @@ def _seed_snapshot(alias: str) -> dict[str, list[dict[str, Any]]]:
     }
 
 
+def test_the_weather_tables_build_alone_in_a_database_without_extensions() -> None:
+    with disposable_database("weather") as alias:
+        call_command("migrate", "hosted_weather", database=alias, interactive=False, verbosity=0)
+        assert WeatherService.objects.using(alias).count() == 4
+
+
 def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touching_default() -> (
     None
 ):
