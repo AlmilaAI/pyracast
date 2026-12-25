@@ -9960,6 +9960,7 @@
             },
             "IncidentCreate": {
                 "type": "object",
+                "description": "What an administrator writes; it may say how many stations the plant has.",
                 "properties": {
                     "kind": {
                         "$ref": "#/components/schemas/IncidentKindEnum"
@@ -10005,6 +10006,13 @@
                         "minimum": 0,
                         "nullable": true
                     },
+                    "stations": {
+                        "$ref": "#/components/schemas/StatedStationsInput"
+                    },
+                    "confirm_large_update": {
+                        "type": "boolean",
+                        "default": false
+                    },
                     "further_periods": {
                         "type": "array",
                         "items": {
@@ -10015,10 +10023,6 @@
                     "idempotency_key": {
                         "type": "string",
                         "format": "uuid"
-                    },
-                    "confirm_large_update": {
-                        "type": "boolean",
-                        "default": false
                     }
                 },
                 "required": ["effect", "kind", "starts_at", "title"]
@@ -10484,6 +10488,7 @@
             },
             "IncidentUpdate": {
                 "type": "object",
+                "description": "What an administrator writes; it may say how many stations the plant has.",
                 "properties": {
                     "kind": {
                         "$ref": "#/components/schemas/IncidentKindEnum"
@@ -10529,13 +10534,16 @@
                         "minimum": 0,
                         "nullable": true
                     },
-                    "expected_revision": {
-                        "type": "integer",
-                        "minimum": 1
+                    "stations": {
+                        "$ref": "#/components/schemas/StatedStationsInput"
                     },
                     "confirm_large_update": {
                         "type": "boolean",
                         "default": false
+                    },
+                    "expected_revision": {
+                        "type": "integer",
+                        "minimum": 1
                     }
                 },
                 "required": [
@@ -11330,6 +11338,7 @@
             },
             "OutageCandidateConfirm": {
                 "type": "object",
+                "description": "What an administrator writes; it may say how many stations the plant has.",
                 "properties": {
                     "kind": {
                         "$ref": "#/components/schemas/IncidentKindEnum"
@@ -11375,13 +11384,16 @@
                         "minimum": 0,
                         "nullable": true
                     },
-                    "expected_revision": {
-                        "type": "integer",
-                        "minimum": 1
+                    "stations": {
+                        "$ref": "#/components/schemas/StatedStationsInput"
                     },
                     "confirm_large_update": {
                         "type": "boolean",
                         "default": false
+                    },
+                    "expected_revision": {
+                        "type": "integer",
+                        "minimum": 1
                     }
                 },
                 "required": [
@@ -16044,6 +16056,23 @@
                 "enum": ["collection_overdue"],
                 "type": "string",
                 "description": "* `collection_overdue` - Collection Overdue"
+            },
+            "StatedStationsInput": {
+                "type": "object",
+                "properties": {
+                    "inverter_station_count": {
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    "inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    }
+                },
+                "required": ["inverter_station_count"]
             },
             "StillOpenInput": {
                 "type": "object",
