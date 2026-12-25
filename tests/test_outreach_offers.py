@@ -39,7 +39,7 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.offer_letters import confirmation
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of
-from pyracast.outreach.people import Firm, regions_mailing_their_firm
+from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.outreach.refusals import refuse_by_link
 from pyracast.plants.models import LicenceKind, Plant
 from pyracast.plants.plan_source import PLAN_GATE_DEADLINE
@@ -60,6 +60,7 @@ from tests.support.outreach import (
     MAILBOX,
     NOON,
     Mailbox,
+    add_contact,
     firm_with_team,
     local,
     plan,
@@ -813,6 +814,56 @@ def test_an_offer_replaces_only_what_the_firm_read_for_the_same_days(
     offer = sent_offer(operator, firm)
     answer(operator, offer.mail, result)
     assert "yerini alır" not in paper_of(write_offer(operator, firm, **changes))  # noqa: RUF001 -- Turkish copy.
+
+
+def test_the_owner_does_not_read_of_the_offer_to_an_adviser(operator: User, firm: Firm) -> None:
+    adviser = sent_offer(operator, typed_firm(operator, "Örnek Danışmanlık"))  # noqa: RUF001 -- Turkish copy.
+    answer(operator, adviser.mail, OfferAnswer.DECLINED)
+    assert "yerini alır" not in paper_of(write_offer(operator, firm))  # noqa: RUF001 -- Turkish copy.
+    assert planned_offer(operator, firm, NOON).replaces is None
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize(
+    ("legal_name", "named"),
+    [("ÖRNEK ENERJİ ÜRETİM A.Ş.", True), ("Örnek Danışmanlık A.Ş.", False)],  # noqa: RUF001 -- Turkish copy.
+    ids=["same-company", "its-adviser"],
+)
+def test_an_offer_to_a_colleague_is_replaced_under_the_same_legal_name(
+    operator: User, firm: Firm, known: bool, legal_name: str, named: bool
+) -> None:
+    to = firm if known else typed_firm(operator)
+    earlier = sent_offer(operator, to, legal_name=legal_name)
+    answer(operator, earlier.mail, OfferAnswer.DECLINED)
+    OutreachMail.objects.filter(pk=earlier.mail_id).update(address="can@firma.example")
+    assert planned_offer(operator, to, NOON).replaces == (earlier if named else None)
+
+
+def test_a_person_reads_which_offer_is_replaced_after_the_firm_registers(
+    operator: User, firm: Firm
+) -> None:
+    before = Firm("Örnek")
+    add_contact(operator, before, team(firm)[0].address)
+    earlier = sent_offer(operator, before)
+    answer(operator, earlier.mail, OfferAnswer.DECLINED)
+    assert planned_offer(operator, firm, NOON).replaces == earlier
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_an_offer_that_may_not_have_left_is_named_only_after_an_answer(
+    operator: User, firm: Firm, mailbox: type[Mailbox], answered: bool
+) -> None:
+    earlier = planned_offer(operator, firm, NOON)
+
+    def lose_the_answer() -> None:
+        raise ConnectionResetError
+
+    mailbox.on_send = lose_the_answer
+    queue.send_outreach_mail(earlier.mail_id, LEAVES)
+    if answered:
+        answer(operator, earlier.mail, OfferAnswer.NEW_TERMS)
+    named = "2026-13 sayılı teklifin yerini alır" in paper_of(write_offer(operator, firm))  # noqa: RUF001 -- Turkish copy.
+    assert named == answered
 
 
 @pytest.mark.parametrize("on", [date(2026, 12, 23), date(2026, 12, 25)])

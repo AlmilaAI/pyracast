@@ -31,8 +31,9 @@ A platform administrator sends one person a numbered offer for one plant from Em
 - **Confirmation.** The page of an accepted offer shows the text to send by hand as an answer to the acceptance, so the
   thread holds both sides; no code sends it. A late acceptance holds only once it is confirmed in writing. The
   recorded day of the confirmation falls away when state, name, role or date of the acceptance is corrected.
-- **Replacing.** A new offer names, in PDF and mail, the newest one the company received and did not accept for the same
-  plant and an overlapping period.
+- **Replacing.** A new offer names, in PDF and mail, the newest one for the same plant and an overlapping period that
+  surely reached the same company and was not accepted: the same address, or the same workspace or typed company under
+  the same legal name. In doubt it names none.
 - **Reminder.** One, prepared by hand seven days after sending, in the same thread and with the same PDF. It leaves only
   from the mailbox the offer names, while the offer is valid and no answer is recorded.
 - **Restore.** A planned offer becomes "not known", since it may have left. Numbers go on from the minute of the year,
