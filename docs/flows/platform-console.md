@@ -42,14 +42,14 @@ review plants and workspaces, change settings and read records.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. Support visits block that operator's sessions from reading or
   writing these pages.
-- `pyracast inspect_weather_grid_changes --json` reads transitions; date filters apply to the later UTC
+- `pyracast inspect_weather_grid_changes --json` reads transitions; dates filter the later UTC
   initialisation.
 
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
 - Forecast emails, on an ordinary workspace's page, turns on the daily email of the ticked plants for the chosen
-  members (`src/pyracast/platform_admin/firm_mail.py`), saving each as its own settings page would. It suggests
+  members (`src/pyracast/platform_admin/firm_mail.py`), saving each as its settings page would. It suggests
   plants whose email reaches nobody of the company and was never saved by one of them.
 - Forms carry build-time values and refuse saves on concurrent change.
 - Approval and location review show initial calls and extra earlier weather at the requested point;
