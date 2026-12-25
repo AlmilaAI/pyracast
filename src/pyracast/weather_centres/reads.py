@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+import numpy as np
 from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 
 from .models import CentreRun
@@ -88,6 +89,16 @@ def light_at(run: CentreRun, latitude: float, longitude: float, *, ring: int = 0
     columns = _nearest(run.layout["longitudes"], longitude, ring=ring)
     light: Values = _values(run)[..., rows, columns].mean(axis=(-2, -1))
     return light
+
+
+def same_at_every_shared_point(one: CentreRun, other: CentreRun) -> bool:
+    """Of two runs that are kept by weather point; no if they share none."""
+    said, held = (
+        dict(zip(map(tuple, run.layout["points"]), _values(run), strict=True))
+        for run in (one, other)
+    )
+    shared = said.keys() & held.keys()
+    return bool(shared) and all(np.array_equal(said[point], held[point]) for point in shared)
 
 
 def values_at_point(run: CentreRun, latitude: float, longitude: float) -> Values | None:

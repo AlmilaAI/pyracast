@@ -28,8 +28,8 @@ read by `open-blend-v7` alone, which no morning issues yet.
   replay on another's issue reads the sources that this one lacks as they stood then.
 - WeatherNext comes over the paid weather service (`src/pyracast/openmeteo/ensemble_mean.py`), which holds only its
   newest run and does not name it beside the values. The service's note must name the wanted run before and
-  after the answer, and the numbers must differ from the other run of that day; the run is thus inferred, not
-  proven. A run that was replaced, or not read by the last look, is a gap at once.
+  after the answer, and the numbers must differ from the other run of that day at the points both hold; the run
+  is thus inferred, not proven. A run that was replaced, or not read by the last look, is a gap at once.
 - Its requests are metered as morning work. A refusal, limit or price of its address stays on the receipt and
   never closes the paid road; while the account itself is refused or paused it is not asked.
 - To stop a source, stop asking for it and take it out of the light sources in
