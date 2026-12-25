@@ -50,8 +50,8 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   replacement. The hold ends every session and support visit, records open archive reminders as possibly sent
   and settles the archive's claimed mail, so none holds off a `notifications` restart. No phase runs; only
   sign-in codes, reset codes and invitations asked for meanwhile go out.
-- It turns on and prints every plant whose [forecasts were off](forecast-email.md#settings); turn off again
-  whoever wants none; until the lift that counts at once.
+- It turns on every plant whose [forecasts were off](forecast-email.md#settings), prints them, and Overview
+  names them for a week; turn off again whoever wants none. Until the lift that counts at once.
 - The restored database forgets changes since the dump to members, recipients and invitations, and sign-in
   works during the hold: at once revoke invitations that should be closed, remove who should not be
   a member or recipient, and invite who lacks an invitation.
