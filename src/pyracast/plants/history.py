@@ -30,7 +30,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
-from pyracast.plants.regime import plant_regime, with_latest_regime
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError, log_fault, stored_data
 
@@ -170,11 +170,6 @@ def plant_outlook(
             )
         plant = plants.get()
         plant.region = region
-        regime_rows = (
-            (() if (loaded := plant_regime(plant)) is None else loaded[1])
-            if target_date < today
-            else None
-        )
         if resolution_minutes is not None:
             require_resolution(resolution_minutes)
         requested = plant_forecast_interval(plant, resolution_minutes)
@@ -209,7 +204,6 @@ def plant_outlook(
                 mode=mode,
                 forecast_id=forecast_id,
                 official_plan_read=official_plan_read,
-                regime_rows=regime_rows,
                 extra_pending_calls=lazy_pending,
                 has_incidents_out=has_incidents,
             )
@@ -259,7 +253,6 @@ def plant_outlook(
                     target_date,
                     now=now,
                     official_plan_read=official_plan_read,
-                    regime_rows=regime_rows,
                 )
                 if issue is not None:
                     try:
