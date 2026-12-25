@@ -865,14 +865,14 @@ _A_LEVEL_IS_HIGH = JsonPathExists(
 def above_power_by_region(now: datetime) -> dict[int, ForecastReason]:
     """The approved plants whose production is higher than their details allow, with a forecast or
     without."""
-    # No check of a day still ahead is older, nor a version of it.
+    # No check of a day still ahead is older.
     since = now - _CHECKED_AHEAD - timedelta(days=1)
     checks = _live_paid(now).filter(
         plant_id=OuterRef("pk"), reference_at__gte=since, target_date__gte=now.date()
     )
-    versions = MethodIssueVersion.objects.filter(plant_id=OuterRef("pk"), committed_at__gte=since)
+    corrected = MethodIssueVersion.objects.filter(_A_LEVEL_IS_HIGH, issue_id=OuterRef("pk"))
     suspected = Plant.objects.active().filter(
-        Exists(checks.filter(_A_LEVEL_IS_HIGH)) | Exists(versions.filter(_A_LEVEL_IS_HIGH)),
+        Exists(checks.filter(Q(_A_LEVEL_IS_HIGH) | Q(Exists(corrected)))),
         region__status=RegionStatus.APPROVED,
     )
     plants = list(with_readiness(suspected, now))
