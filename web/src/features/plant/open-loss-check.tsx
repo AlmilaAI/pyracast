@@ -29,6 +29,7 @@ import {
 import type { Loaded } from "@/lib/api/query";
 import { plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
+import { useAttempt } from "@/lib/idempotency";
 import { returnOpen } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 import { ActionForm, useWriteErrorMessage, type Submitted } from "@/ui/form";
@@ -92,8 +93,6 @@ type ReturnProps = Pick<LossProps, "scope" | "timezone" | "onChanged"> & {
     finish: (outcome?: ReturnOutcome | null) => Promise<void>;
 };
 
-const payloadOf = (change: OutageChange) => JSON.stringify(contentOf(change));
-
 function ReturnForm({
     scope,
     timezone,
@@ -108,7 +107,7 @@ function ReturnForm({
     const proposals = useTranslations("ChangeRequests");
     const byDay = isPartial(row.effect);
     const [openedAt] = useState(startOfCurrentMinute);
-    const [attempt, setAttempt] = useState<{ key: string; payload: string }>();
+    const attempt = useAttempt<ReturnType<typeof contentOf>>();
     const [largeUpdate, setLargeUpdate] = useState<{
         impact: LargeUpdateConfirmation;
         key: string;
@@ -122,32 +121,28 @@ function ReturnForm({
     }, []);
     async function submit(data: FormData): Promise<Submitted> {
         const change = changeOf(data);
-        const payload = payloadOf(change);
-        const key =
-            attempt?.payload === payload
-                ? attempt.key
-                : (largeUpdate?.key ?? crypto.randomUUID());
+        const sent = attempt.next(contentOf(change), largeUpdate?.key);
         setSending(true);
         try {
             const { submitOutageChange } = await import("./outage/submit");
             const { proposal, forecastUpdate } = await submitOutageChange(
                 scope,
                 change,
-                { direct, key, confirmLargeUpdate: !!largeUpdate },
+                { direct, key: sent.key, confirmLargeUpdate: !!largeUpdate },
             );
+            attempt.settle(sent);
             setLargeUpdate(null);
             return () =>
                 finish(classifyReturnChange(change, proposal, forecastUpdate));
         } catch (error) {
+            attempt.settle(sent, error);
             const impact = largeUpdateConfirmation(error);
             if (impact) {
-                setLargeUpdate({ impact, key });
+                setLargeUpdate({ impact, key: sent.key });
                 return "held";
             }
-            if (error instanceof UnconfirmedError) {
-                setAttempt({ key, payload });
-                void onChanged();
-            } else setLargeUpdate(null);
+            if (error instanceof UnconfirmedError) void onChanged();
+            else setLargeUpdate(null);
             if (liftedInPlace(error)) return;
             if (!staleVersion(error, row.id)) throw error;
             return () => finish();
@@ -191,9 +186,9 @@ function ReturnForm({
                 variant={largeUpdate ? "secondary" : "primary"}
                 submit={submitLabel}
                 attempt={
-                    attempt && {
+                    attempt.outstanding && {
                         repeats: repeatsWith(
-                            (change) => attempt.payload === payloadOf(change),
+                            (change) => attempt.repeats(contentOf(change)),
                             changeOf,
                         ),
                     }

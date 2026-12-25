@@ -1931,6 +1931,77 @@ test("recording a stop that changes many forecasts asks once more", async ({
     ]);
 });
 
+for (const language of ["en", "tr"] as const)
+    test(`a confirmed stop whose answer is lost is sent again without a second question in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        await page.setViewportSize({ width: 390, height: 844 });
+        await signIn(page, { language });
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, []);
+        await serveCandidates(page, () => candidatePage([stopped]));
+        const confirmed: boolean[] = [];
+        await page.route(
+            "**/plants/21/outage-candidates/3/confirm/",
+            (route) => {
+                const { confirm_large_update = false } = route
+                    .request()
+                    .postDataJSON() as Schemas["OutageCandidateConfirm"];
+                confirmed.push(confirm_large_update);
+                if (!confirm_large_update)
+                    return route.fulfill({
+                        status: 409,
+                        json: {
+                            code: "outage_update_confirmation_required",
+                            message: "Confirmation required.",
+                            changed_days: 40,
+                            first_date: "2026-10-01",
+                            last_date: "2026-11-09",
+                        },
+                    });
+                return confirmed.length === 2
+                    ? route.abort("failed")
+                    : route.fulfill({
+                          json: answer("OutageCandidate", {
+                              ...stopped,
+                              revision: 2,
+                              review_status: "confirmed",
+                              incident_id: activeOutage.id,
+                              reviewed_at: now.toISOString(),
+                          }),
+                      });
+            },
+        );
+        await openPlant(page, tr ? "Kesintiler" : "Outages");
+        const record = tr ? "Kesinti olarak kaydet" : "Record as outage";
+        await page.getByRole("button", { name: record, exact: true }).click();
+        const form = page.getByRole("region", { name: record });
+        const save = form
+            .locator("form")
+            .getByRole("button", { name: tr ? "Kaydet" : "Save" });
+        await save.click();
+        const question = form.getByText(
+            tr ? /40 günün tahminini/ : /forecasts of 40 days/,
+        );
+        await expect(question).toBeVisible();
+        await save.click();
+        const alert = form.getByRole("alert");
+        await expect(alert).toHaveCount(1);
+        await expect(alert).toBeFocused();
+        await expect(alert).toContainText(
+            tr ? "Sonuç bilinmiyor" : "Outcome unknown",
+        );
+        await expect(question).toBeVisible();
+        await save.click();
+        await expect(
+            page.getByText(tr ? "Kesinti kaydedildi." : "Outage recorded.", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        expect(confirmed).toEqual([false, true, true]);
+    });
+
 test("a viewer reads on the forecast when the plant stood still and who answers", async ({
     page,
 }) => {

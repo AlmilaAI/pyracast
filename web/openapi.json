@@ -12248,8 +12248,21 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "forecast_updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
                     "forecast_calculated_afterwards": {
                         "type": "boolean"
+                    },
+                    "assumed_state": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AssumedStateOutput"
+                            }
+                        ],
+                        "nullable": true
                     },
                     "provisional_production": {
                         "$ref": "#/components/schemas/ProvisionalProductionEnum"
@@ -12316,6 +12329,7 @@
                     }
                 },
                 "required": [
+                    "assumed_state",
                     "compared_intervals",
                     "date",
                     "forecast_calculated_afterwards",
@@ -12323,6 +12337,7 @@
                     "forecast_error_share",
                     "forecast_error_total_mwh",
                     "forecast_slot_at",
+                    "forecast_updated_at",
                     "hours",
                     "lower_error",
                     "plan_error_average_mwh",
@@ -12459,6 +12474,11 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "first_daily_forecast_date": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "evaluated_at": {
                         "type": "string",
                         "format": "date-time"
@@ -12482,6 +12502,9 @@
                         "type": "integer"
                     },
                     "compared_days": {
+                        "type": "integer"
+                    },
+                    "daylight_intervals": {
                         "type": "integer"
                     },
                     "compared_intervals": {
@@ -12545,10 +12568,12 @@
                     "compared_intervals",
                     "comparison_interval_minutes",
                     "configuration_id",
+                    "daylight_intervals",
                     "days",
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "first_daily_forecast_date",
                     "first_forecast_date",
                     "forecast_error_average_mwh",
                     "forecast_error_share",

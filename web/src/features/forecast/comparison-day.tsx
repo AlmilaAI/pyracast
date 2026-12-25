@@ -2,6 +2,7 @@ import { useTranslations } from "next-intl";
 import type { Ref } from "react";
 import { StopNotice } from "@/features/plant/stop-notice";
 import type { PlantScope } from "@/lib/api";
+import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { DayArrows } from "@/ui/day-nav";
 import { Notice, Tag } from "@/ui/ui";
@@ -9,6 +10,7 @@ import { useCodeLabel } from "@/ui/vocabulary";
 import type { ComparisonDayData } from "./comparison-figures";
 import { ErrorCard } from "./comparison-scores";
 import { HourlyComparison } from "./hourly-comparison";
+import { AssumedPlantState } from "./panel/forecast-basis";
 import { ProvisionalForecastNotice } from "./provisional-forecast";
 
 type DayNavigation = {
@@ -97,7 +99,28 @@ export function ComparisonDay({
                         </time>
                     )
                 )}
+                {day.forecast_slot_at && day.forecast_updated_at && (
+                    <time className="fine" dateTime={day.forecast_updated_at}>
+                        {t("forecast_updated_value", {
+                            when: format.updateTime(
+                                day.forecast_updated_at,
+                                timezone,
+                                plantDay(
+                                    timezone,
+                                    0,
+                                    new Date(day.forecast_slot_at),
+                                ),
+                            ),
+                        })}
+                    </time>
+                )}
             </div>
+            {day.assumed_state && (
+                <AssumedPlantState
+                    state={day.assumed_state}
+                    forecastDate={day.date}
+                />
+            )}
             <ProvisionalForecastNotice
                 recordDays={day.provisional_record_days}
             />

@@ -32,8 +32,10 @@
       "compared_intervals": 0,
       "comparison_interval_minutes": 60,
       "configuration_id": 1,
+      "daylight_intervals": 11,
       "days": [
         {
+          "assumed_state": null,
           "compared_intervals": 0,
           "date": "2026-11-08",
           "forecast_calculated_afterwards": false,
@@ -41,6 +43,7 @@
           "forecast_error_share": null,
           "forecast_error_total_mwh": null,
           "forecast_slot_at": null,
+          "forecast_updated_at": null,
           "hours": [],
           "lower_error": null,
           "plan_error_average_mwh": null,
@@ -66,6 +69,7 @@
       },
       "end_date": "2026-11-08",
       "evaluated_at": "2026-11-09T13:00:00Z",
+      "first_daily_forecast_date": null,
       "first_forecast_date": null,
       "forecast_error_average_mwh": null,
       "forecast_error_share": null,
@@ -1344,8 +1348,10 @@
       "compared_intervals": 0,
       "comparison_interval_minutes": 60,
       "configuration_id": 1,
+      "daylight_intervals": 11,
       "days": [
         {
+          "assumed_state": null,
           "compared_intervals": 0,
           "date": "2026-11-08",
           "forecast_calculated_afterwards": false,
@@ -1353,6 +1359,7 @@
           "forecast_error_share": null,
           "forecast_error_total_mwh": null,
           "forecast_slot_at": null,
+          "forecast_updated_at": null,
           "hours": [],
           "lower_error": null,
           "plan_error_average_mwh": null,
@@ -1378,6 +1385,7 @@
       },
       "end_date": "2026-11-08",
       "evaluated_at": "2026-11-09T13:00:00Z",
+      "first_daily_forecast_date": null,
       "first_forecast_date": null,
       "forecast_error_average_mwh": null,
       "forecast_error_share": null,

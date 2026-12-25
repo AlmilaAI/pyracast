@@ -671,7 +671,7 @@ for (const language of ["en", "tr"] as const) {
         const dayCard = page.locator(".comparison-day .comparison-error-card");
         await expect(dayCard.locator("tbody tr")).toHaveCount(1);
         await expect(dayCard.locator("tbody tr th")).toHaveText(
-            tr ? "Pyracast ve KGÜP" : "Pyracast and plan",
+            tr ? "Pyracast ve ilk KGÜP" : "Pyracast and first KGÜP",
         );
         await expect(
             page.locator(".comparison-day .comparison-lower-error"),
