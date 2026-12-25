@@ -1919,8 +1919,10 @@ def test_the_release_tags_and_records_the_digests_that_run_not_those_just_built(
 
     assert record["run"].splitlines() == [
         "images=$(python3 deploy/pin_release_images.py)",
-        r"printf 'Released %s\n\n%s\n' "
-        '"$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"',
+        (
+            r"printf 'Released %s\n\n%s\n' "
+            '"$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"'
+        ),
     ]
     assert record["if"] == "steps.transfer.outputs.installed == 'true'"
     assert steps.index(record) == steps.index(step(release_jobs()["deploy"], TRANSFER)) + 1
