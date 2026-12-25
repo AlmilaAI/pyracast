@@ -276,7 +276,7 @@ def test_conflicts_and_formulas_are_downloadable_but_never_written(
 def test_imports_are_scoped_to_the_admins_plant(monkeypatch: pytest.MonkeyPatch) -> None:
     screen = Screen(monkeypatch)
     other = Screen(monkeypatch, "other")
-    for name in ("meter.xls", "meter.txt"):
+    for name in ("meter.xls", "meter.pdf"):
         screen.upload(b"invalid", name, 400)
     job = screen.upload(history([(STAMP, 20)]))
     for path in ("", "refused.xlsx", "confirm/", "answers/", "cancel/"):
