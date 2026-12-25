@@ -18,15 +18,19 @@ from pyracast.outreach.statement import Statement, shown_periods, write_statemen
 from pyracast.plants.models import Plant
 
 
+def every_comparable_plant() -> QuerySet[Plant]:
+    return (
+        Plant.objects.active()
+        .filter(current_configuration__isnull=False)
+        .select_related("region__tenant", "current_configuration")
+    )
+
+
 def comparable_plants(firm: Firm) -> QuerySet[Plant]:
     if firm.tenant_id is None:
         return Plant.objects.none()
-    return (
-        Plant.objects.active()
-        .filter(region__tenant_id=firm.tenant_id, current_configuration__isnull=False)
-        .select_related("region", "current_configuration")
-        .order_by("name", "pk")
-    )
+    plants = every_comparable_plant().filter(region__tenant_id=firm.tenant_id)
+    return plants.order_by("name", "pk")
 
 
 @dataclass(frozen=True, slots=True)

@@ -222,7 +222,8 @@ def new_comparisons(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRes
     chosen: dict[Firm, list[Person]] = {}
     for person in everyone:
         chosen.setdefault(person.firm, []).append(person)
-    plants = {firm: request.GET.get(_plant_field(firm), "") for firm in chosen}
+    opened_for = request.GET.get("plant", "")
+    plants = {firm: request.GET.get(_plant_field(firm), opened_for) for firm in chosen}
     each = figures_of_each(chosen, span, plants)
     going = [figures for figures in each if figures.sendable]
     left = [*refused, *(row for figures in each for row in figures.without_a_mail)]

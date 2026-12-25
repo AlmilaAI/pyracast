@@ -34,6 +34,8 @@ review plants and workspaces, change settings and read records.
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their own plant's comparison, sent only after each was opened,
   or one text that names no customer. Whoever is left out is named with the reason.
+- "Which company first?" lists the plants whose comparison may go to a stranger, largest lead in MWh first, and
+  the others with the reason. The page reads one plant a request; nothing is stored.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
@@ -42,7 +44,7 @@ review plants and workspaces, change settings and read records.
   disposition, actor and time are permanent. Support visits block that operator's sessions from reading or
   writing these pages.
 - Run `pyracast inspect_weather_grid_changes --json` for read-only transition inspection. Date
-  filters apply to the later UTC initialisation. Late inserts may change the neighbours.
+  filters apply to the later UTC initialisation.
 
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal

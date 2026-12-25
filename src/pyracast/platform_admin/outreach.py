@@ -357,7 +357,7 @@ def _with_contact(request: HttpRequest, firm: Firm, contact: Contact) -> str:
     return "&".join(
         f"{firm_query(each)}&{urlencode([('to', key) for key in sorted(keys)])}"
         for each, keys in chosen_before.items()
-    )
+    ) + _same_plant(request)
 
 
 @require_http_methods(["GET", "POST"])
@@ -392,7 +392,8 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         {
             "groups": groups,
             "somebody": any(group.team or group.contacts for group in groups),
-            "same_people": _same_people(request),
+            "same_choice": _same_choice(request),
+            "plant": request.GET.get("plant", ""),
             "search": search,
             "matches": matches,
             "found": [(found, firm_query(found)) for found in matches if found not in asked],
@@ -449,8 +450,18 @@ def _same_people(request: HttpRequest) -> str:
     return urlencode(_asked(request))
 
 
+def _same_plant(request: HttpRequest) -> str:
+    """The plant the company was opened for."""
+    plant = request.GET.get("plant")
+    return f"&{urlencode({'plant': plant})}" if plant else ""
+
+
+def _same_choice(request: HttpRequest) -> str:
+    return _same_people(request) + _same_plant(request)
+
+
 def _first_step(request: HttpRequest) -> str:
-    return f"{reverse('admin:workspace_email_people')}?{_same_people(request)}"
+    return f"{reverse('admin:workspace_email_people')}?{_same_choice(request)}"
 
 
 @dataclass(frozen=True)
@@ -824,9 +835,9 @@ def stop(request: HttpRequest) -> HttpResponse:
     return redirect("admin:workspace_emails")
 
 
-@require_GET
-def firm_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    firm = _chosen_firm(request)
+def firm_response(
+    request: HttpRequest, firm: Firm, *, site: PlatformAdminSite, **plant: object
+) -> HttpResponse:
     members = team(firm)
     mails = firm.mails().select_related("offer")
     mails = mails.exclude(status=OutreachStatus.DRAFT).order_by("-planned_at", "-pk")
@@ -840,9 +851,15 @@ def firm_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             "mails": _rows(list(mails[:PAGE_SIZE])),
             "team": members,
             "contacts": outsiders(firm, members),
+            **plant,
         },
         template="email_firm",
     )
+
+
+@require_GET
+def firm_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
+    return firm_response(request, _chosen_firm(request), site=site)
 
 
 def _contact_change(
@@ -867,7 +884,7 @@ def contact_deletion(request: HttpRequest, contact_id: int) -> HttpResponse:
 @require_POST
 def contact_register_check(request: HttpRequest, contact_id: int) -> HttpResponse:
     firm = _contact_change(request, contact_id, operations.record_iys_check, _("Saved."))
-    query = _same_people(request) or firm_query(firm)
+    query = _same_choice(request) or firm_query(firm)
     return redirect(f"{reverse('admin:workspace_email_people')}?{query}")
 
 

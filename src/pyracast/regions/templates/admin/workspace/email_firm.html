@@ -1,10 +1,14 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n %}
+{% load i18n l10n %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
-{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
+{% block backlink %}<a class="back-link" href="{% if plant %}{% url 'admin:workspace_email_plants' %}">{% translate "Which company first?" %}{% else %}{% url 'admin:workspace_emails' %}">{% translate "Emails" %}{% endif %}</a>{% endblock %}
 {% block content %}
-  <section class="panel" aria-labelledby="emails-title"><div class="panel-head"><h2 id="emails-title">{% translate "Emails" %}</h2><a class="btn btn--primary" href="{% url 'admin:workspace_email_people' %}?{{ firm_query }}">{% translate "New email" %}</a></div>
+  {% if plant %}<section class="panel" aria-labelledby="plant-title"><div class="panel-head"><h2 id="plant-title">{{ plant.name }}: {% translate "our error beside the first KGÜP" %}</h2></div>
+    {% if refusal %}<p class="callout callout--warn">{{ refusal }}</p>{% endif %}
+    <ul class="rows">{% for row in rows %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ row.label }}{% if row.result %}: {{ row.result }}{% endif %}</p>
+      <p class="row-meta">{{ row.span }}{% if row.errors %} · {{ row.errors }}{% endif %}{% if row.reason %}. {{ row.reason }}{% endif %}</p></div></li>{% endfor %}</ul></section>{% endif %}
+  <section class="panel" aria-labelledby="emails-title"><div class="panel-head"><h2 id="emails-title">{% translate "Emails" %}</h2><a class="btn btn--primary" href="{% url 'admin:workspace_email_people' %}?{{ firm_query }}{% if plant %}&amp;plant={{ plant.pk|unlocalize }}{% endif %}">{% translate "New email" %}</a></div>
     {% include "admin/workspace/email_rows.html" with rows=mails hide_firm=True %}</section>
   <section class="panel" aria-labelledby="people-title"><div class="panel-head"><h2 id="people-title">{% translate "People" %}</h2></div>
     {% if team or contacts %}<ul class="rows">

@@ -9,6 +9,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone, translation
+from django.utils.formats import number_format
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -25,7 +26,7 @@ from pyracast.outreach.evidence import next_to_close
 from pyracast.outreach.figures import Origin, Period, Verdict
 from pyracast.outreach.models import TRANSMITTED, Comparison, OutreachKind, OutreachMail
 from pyracast.outreach.people import chosen, firm_of, greeting_of_all
-from pyracast.outreach.statement import month_name, span_name
+from pyracast.outreach.statement import month_name, shown_errors, span_name
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.platform_admin.forms import form_data, submitted
 from pyracast.platform_admin.outreach import (
@@ -72,11 +73,18 @@ class PeriodRow:
         return "" if self.sendable else _("Not suitable")
 
     @property
+    def errors(self) -> str:
+        if not self.sendable:
+            return ""
+        plan, ours = map(number_format, shown_errors(self.period))
+        return _("KGÜP %(plan)s, we %(ours)s MWh") % {"plan": plan, "ours": ours}
+
+    @property
     def reason(self) -> str:
         return reason_text(self.period)
 
 
-def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow]:
+def period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow]:
     if compared is None:
         return []
     labels = (_("Last month"), _("Last 3 months"), _("Longest period"))
@@ -111,7 +119,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             messages.error(request, " ".join(refusal.messages))
     addressees, outside = compared.readers(everyone) if compared else (everyone, [])
     left += outside
-    rows = _period_rows(compared, to_a_user=to_a_user)
+    rows = period_rows(compared, to_a_user=to_a_user)
     seen = compared.seen(compared.figures.offered) if compared else ""
     sendable = [index for index, row in enumerate(rows) if row.sendable and addressees]
     form = ComparisonForm(
