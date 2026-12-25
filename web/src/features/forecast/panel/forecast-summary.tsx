@@ -127,6 +127,25 @@ export function ForecastSummary({
     });
     const formatWhen = (at: string) =>
         format.updateTime(at, plant.timezone, today);
+    const weatherAt = forecast.issue?.weather_at ?? null;
+    const weatherDate = weatherAt ? new Date(weatherAt) : null;
+    const validWeather =
+        weatherDate !== null && Number.isFinite(weatherDate.getTime());
+    const weatherClock = validWeather
+        ? format.clock(weatherDate, plant.timezone)
+        : null;
+    const isMorningWeather =
+        validWeather &&
+        !isPast &&
+        plantDay(plant.timezone, 0, weatherDate) === today &&
+        weatherClock !== null &&
+        Number(weatherClock.slice(0, 2)) < 12;
+    const weatherLabel =
+        !isPast && weatherAt && validWeather
+            ? isMorningWeather
+                ? t("weatherThisMorning", { when: weatherClock ?? "" })
+                : t("weatherFrom", { when: formatWhen(weatherAt) })
+            : null;
     const totals = (
         names
             ? [
@@ -213,6 +232,7 @@ export function ForecastSummary({
                     </Tag>
                 )}
                 {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
+                {weatherLabel && <span className="fine">{weatherLabel}</span>}
             </DayTotals>
             {version.asIssuedToggle && onToggleAsIssued && (
                 <p className="fine">
