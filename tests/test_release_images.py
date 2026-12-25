@@ -262,45 +262,23 @@ def workflow_environment(monkeypatch: pytest.MonkeyPatch, images: dict[str, str]
         monkeypatch.setenv(key, value)
 
 
-@pytest.mark.parametrize("release", ["current", "published"])
-def test_main_pins_the_live_or_the_published_release_from_the_workflow_environment(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    release: str,
+def test_main_tags_and_names_the_images_the_host_runs_not_those_just_published(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pinned: list[tuple[dict[str, str], str]] = []
-    reads: list[tuple[str, ...]] = []
+    running = IMAGES | {"POSTGRES_IMAGE": f"{REPOSITORY}/postgres@sha256:{'2' * 64}"}
 
     def current(*arguments: str) -> dict[str, str]:
-        reads.append(arguments)
-        return IMAGES
+        assert arguments == ("pyracast", "us-central1-a", "pyracast-vm", REPOSITORY)
+        return running
 
-    workflow_environment(monkeypatch, IMAGES if release == "published" else {})
+    workflow_environment(monkeypatch, IMAGES)
     monkeypatch.setattr(pin_release_images, "current_images", current)
     monkeypatch.setattr(
         pin_release_images, "pin_images", lambda images, project: pinned.append((images, project))
     )
-    monkeypatch.setattr(sys, "argv", ["pin_release_images.py", release])
 
     pin_release_images.main()
 
-    assert pinned == [(IMAGES, "pyracast")]
-    assert reads == (
-        [("pyracast", "us-central1-a", "pyracast-vm", REPOSITORY)] if release == "current" else []
-    )
-    assert capsys.readouterr().out == f"Verified {len(IMAGES)} production image retention tags.\n"
-
-
-def test_the_published_release_must_name_the_broker_image_it_built(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pinned: list[dict[str, str]] = []
-    workflow_environment(
-        monkeypatch, {key: value for key, value in IMAGES.items() if key != "RABBITMQ_IMAGE"}
-    )
-    monkeypatch.setattr(pin_release_images, "pin_images", lambda images, _: pinned.append(images))
-    monkeypatch.setattr(sys, "argv", ["pin_release_images.py", "published"])
-
-    with pytest.raises(KeyError, match="RABBITMQ_IMAGE"):
-        pin_release_images.main()
-    assert pinned == []
+    assert pinned == [(running, "pyracast")]
+    assert capsys.readouterr().out.split() == list(running.values())

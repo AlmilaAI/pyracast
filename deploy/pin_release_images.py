@@ -1,5 +1,4 @@
 # ruff: noqa: S603, S607 -- Fixed executables and argument lists; remote source is fixed and shell-quoted.
-import argparse
 import json
 import os
 import re
@@ -111,25 +110,15 @@ def pin_images(images: dict[str, str], project: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("release", choices=("current", "published"))
-    arguments = parser.parse_args()
     project = os.environ["GCP_PROJECT_ID"]
-    repository = os.environ["GCP_ARTIFACT_REPOSITORY"]
-    if arguments.release == "current":
-        images = current_images(
-            project,
-            os.environ["GCP_ZONE"],
-            os.environ["GCP_INSTANCE"],
-            repository,
-        )
-    else:
-        images = validate_images(
-            json.dumps({key: os.environ[key] for key in IMAGE_PACKAGES}),
-            repository,
-        )
+    images = current_images(
+        project,
+        os.environ["GCP_ZONE"],
+        os.environ["GCP_INSTANCE"],
+        os.environ["GCP_ARTIFACT_REPOSITORY"],
+    )
     pin_images(images, project)
-    print(f"Verified {len(images)} production image retention tags.")
+    print("\n\n".join(images.values()))
 
 
 if __name__ == "__main__":
