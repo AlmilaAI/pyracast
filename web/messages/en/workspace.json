@@ -699,7 +699,7 @@
         "decidedBy": "Decided by {name}",
         "conflict": "This change request cannot be applied now.",
         "contextChanged": "The current values changed. Refresh the details and check them before you approve.",
-        "openImpact": "Approving this ongoing outage changes the forecasts and the forecast email at once.",
+        "openImpact": "Approving this ongoing outage changes the forecasts at once.",
         "partialImpact": "Approving this outage updates the forecasts for the days it covers.",
         "ongoing": "Ongoing",
         "starts": "Start",

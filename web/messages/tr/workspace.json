@@ -699,7 +699,7 @@
         "decidedBy": "Karar veren: {name}",
         "conflict": "Bu değişiklik talebi şu anda uygulanamaz.",
         "contextChanged": "Güncel değerler değişti. Onaylamadan önce ayrıntıları yenileyip kontrol edin.",
-        "openImpact": "Devam eden bu kesintiyi onaylarsanız tahminler ve tahmin e-postası hemen değişir.",
+        "openImpact": "Devam eden bu kesintiyi onaylarsanız tahminler hemen değişir.",
         "partialImpact": "Bu kesintiyi onaylarsanız kapsadığı günlerin tahminleri güncellenir.",
         "ongoing": "Devam ediyor",
         "starts": "Başlangıç",
