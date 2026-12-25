@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from math import isfinite
 
 import numpy as np
+import numpy.typing as npt
 
 from . import spa
 from .contract import BoolArray, FloatArray, Site, TimeArray
@@ -21,6 +22,29 @@ class SolarPositions:
     shape_zenith: FloatArray
 
 
+@dataclass(frozen=True)
+class SunPath:
+    """Where the sun stands over a site, whatever the weather."""
+
+    altitude_m: float
+    elevation: FloatArray
+    azimuth: FloatArray
+
+    def over(self, hours: slice | npt.NDArray[np.intp]) -> SunPath:
+        return SunPath(self.altitude_m, self.elevation[hours], self.azimuth[hours])
+
+    def seen_through_air(self, temperature_c: FloatArray | float) -> SolarPositions:
+        correction = _refraction(self.elevation, pressure_pa(self.altitude_m))
+        apparent = self.elevation + correction / (273 + temperature_c)
+        return SolarPositions(
+            zenith=90 - self.elevation,
+            azimuth=self.azimuth,
+            apparent_zenith=90 - apparent,
+            apparent_elevation=apparent,
+            shape_zenith=90 - (self.elevation + correction / (273 + _SHAPE_TEMPERATURE_C)),
+        )
+
+
 def validate_hour_starts(starts: TimeArray) -> None:
     if starts.ndim != 1 or starts.dtype != np.dtype("datetime64[s]"):
         raise ValueError("Hour starts must be a one-dimensional datetime64[s] array")
@@ -34,7 +58,7 @@ def pressure_pa(altitude_m: float) -> float:
     return float(100 * ((_ZERO_PRESSURE_ALTITUDE_M - altitude_m) / 11880.516) ** (1 / 0.1902632))
 
 
-def _geometric_position(site: Site, times: TimeArray) -> tuple[FloatArray, FloatArray]:
+def sun_path(site: Site, times: TimeArray) -> SunPath:
     if not (
         -90 <= site.latitude <= 90
         and -180 <= site.longitude <= 180
@@ -42,9 +66,12 @@ def _geometric_position(site: Site, times: TimeArray) -> tuple[FloatArray, Float
         and site.altitude_m < _ZERO_PRESSURE_ALTITUDE_M
     ):
         raise ValueError("Invalid site coordinates or altitude")
-    return spa.geometric_position(
+    elevation, azimuth = spa.geometric_position(
         times.astype(np.float64), site.latitude, site.longitude, site.altitude_m
     )
+    for shared in (elevation, azimuth):
+        shared.setflags(write=False)
+    return SunPath(site.altitude_m, elevation, azimuth)
 
 
 def _refraction(elevation: FloatArray, pressure: float) -> FloatArray:
@@ -58,16 +85,7 @@ def _refraction(elevation: FloatArray, pressure: float) -> FloatArray:
 def solar_positions(
     site: Site, times: TimeArray, temperature_c: FloatArray | float
 ) -> SolarPositions:
-    elevation, azimuth = _geometric_position(site, times)
-    correction = _refraction(elevation, pressure_pa(site.altitude_m))
-    apparent = elevation + correction / (273 + temperature_c)
-    return SolarPositions(
-        zenith=90 - elevation,
-        azimuth=azimuth,
-        apparent_zenith=90 - apparent,
-        apparent_elevation=apparent,
-        shape_zenith=90 - (elevation + correction / (273 + _SHAPE_TEMPERATURE_C)),
-    )
+    return sun_path(site, times).seen_through_air(temperature_c)
 
 
 def daylight_hours(site: Site, starts: TimeArray) -> BoolArray:
@@ -79,5 +97,4 @@ def daylight_hours(site: Site, starts: TimeArray) -> BoolArray:
 
 def hour_mid_elevation(site: Site, starts: TimeArray) -> FloatArray:
     validate_hour_starts(starts)
-    elevation, _ = _geometric_position(site, starts + np.timedelta64(30, "m"))
-    return elevation
+    return sun_path(site, starts + np.timedelta64(30, "m")).elevation

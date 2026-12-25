@@ -205,26 +205,47 @@ async function withSentAt<T>(
     return { ...(await read(url)), sentAt };
 }
 
+// The key and the read of one request; every reader that builds them here shares the stored answer.
+export function apiRead<P extends PathFor<"get">>(
+    owner: string,
+    path: P,
+    options: RequestOptions<P, "get">,
+    cacheKey: readonly unknown[] = [],
+) {
+    return {
+        queryKey: [...keys.request(owner, path, options), ...cacheKey],
+        queryFn: answered(() =>
+            withSentAt(
+                async (url) => {
+                    const { data: value, retryAfter } = await sendWithMeta<
+                        Answer<P, "get">
+                    >({ method: "GET", url });
+                    return { value, retryAfter, requests: 1 };
+                },
+                buildUrl(path, options),
+            ),
+        ),
+    };
+}
+
+type ReadOptions<T> = {
+    queryKey: QueryKey;
+    queryFn: () => Promise<Stored<T>>;
+};
+
 function useLoaded<T>(
-    path: string,
-    options: object,
+    { queryKey, queryFn }: ReadOptions<T>,
     {
         poll = false,
         enabled = true,
         pauseAutomaticRefresh = false,
-        cacheKey,
-    }: Polling,
-    read: (url: string) => Promise<Fetched<T>>,
+    }: Omit<Polling, "cacheKey">,
 ): Loaded<T> {
-    const owner = useOwner();
     const client = useQueryClient();
-    const url = buildUrl(path, options);
-    const baseKey = keys.request(owner, path, options);
-    const queryKey = cacheKey ? ([...baseKey, ...cacheKey] as const) : baseKey;
     const query = useQuery<Stored<T>>({
         queryKey,
         enabled,
-        queryFn: answered(() => withSentAt(read, url)),
+        queryFn,
         ...(pauseAutomaticRefresh
             ? { refetchOnWindowFocus: false, refetchOnReconnect: false }
             : {}),
@@ -265,25 +286,16 @@ export function useApiQuery<P extends PathFor<"get">>(
     options: RequestOptions<P, "get">,
     polling: Polling = {},
 ) {
-    return useLoaded(path, options, polling, async (url) => {
-        const { data: value, retryAfter } = await sendWithMeta<
-            Answer<P, "get">
-        >({ method: "GET", url });
-        return { value, retryAfter, requests: 1 };
-    });
+    const { cacheKey, ...refresh } = polling;
+    return useLoaded(apiRead(useOwner(), path, options, cacheKey), refresh);
 }
 
 export function useApiList<P extends ListPath>(
     path: P,
     options: RequestOptions<P, "get">,
-    polling: Polling = {},
+    polling: Omit<Polling, "cacheKey"> = {},
 ) {
-    return useLoaded(
-        path,
-        options,
-        polling,
-        (url) => fetchList(url) as Promise<Fetched<Answer<P, "get">>>,
-    );
+    return useLoaded(listQuery(useOwner(), path, options), polling);
 }
 
 function listQuery<P extends ListPath>(

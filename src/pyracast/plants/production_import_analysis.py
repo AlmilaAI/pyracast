@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from math import isfinite
 from statistics import median_low
-from typing import Any, cast
+from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 from pyracast.energy import (
@@ -17,6 +17,7 @@ from pyracast.energy import (
 )
 from pyracast.plants.capacity import Row, in_force
 from pyracast.plants.forecasting import power_ceiling_mw
+from pyracast.plants.models import MeasurementBasis
 from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.production_import_clock import (
     WARNED_MINUTES,
@@ -33,6 +34,15 @@ from pyracast.plants.production_import_reader import (
     Table,
     plain,
     unguarded,
+)
+from pyracast.plants.production_import_review import (
+    ColumnOption,
+    FindingKind,
+    Findings,
+    NamedDays,
+    ProducingRow,
+    Review,
+    ShownWarning,
 )
 from pyracast.plants.production_import_slots import (
     MINUTE,
@@ -62,7 +72,7 @@ from pyracast.plants.sensor_readings import (
 )
 from pyracast.plants.standing import within_standing_power
 
-UNITS = ("kW", "MW", "kWh", "MWh")
+UNITS: tuple[EnergyInputUnit, ...] = ("kW", "MW", "kWh", "MWh")
 ENERGY_UNITS = ("kWh", "MWh")
 NAMED_DAYS = 3
 DAY = timedelta(days=1)
@@ -70,8 +80,6 @@ DAY = timedelta(days=1)
 _ENERGY_UNIT = re.compile(r"(?<![a-z])(k|M)W\s*[/\u00b7.*-]?\s*(?:h|saat)(?![a-z])", re.I)
 _POWER_UNIT = re.compile(r"(?<![a-z])(k|M)W(?![a-z])", re.I)
 _GAP_MARK = re.compile(r"[-\u2013\u2014]*|nan|null|#?n/?a", re.I)
-# The others are for the administration alone.
-_SHOWN_WARNINGS = frozenset({"sun_offset_warning", "timestamp_edge_sun_mismatch"})
 _REFUSED_FAULTS = {
     Fault.ABOVE_CAPACITY: "exceeds_capacity",
     Fault.SPIKE: "spike",
@@ -117,7 +125,7 @@ class Reading:
 
 @dataclass(slots=True)
 class Analysis:
-    review: dict[str, Any] = field(default_factory=dict)
+    review: Review = field(default_factory=Review)
     rows: list[Reading] = field(default_factory=list)
     refused: list[Refusal] = field(default_factory=list)
     sensors: list[SensorSeries] = field(default_factory=list)
@@ -137,7 +145,7 @@ class Analysis:
         self.review["refused"] = len(self.refused)
 
 
-def _unit(header: str) -> str:
+def _unit(header: str) -> EnergyInputUnit | Literal[""]:
     if energy := _ENERGY_UNIT.search(header):
         return "kWh" if energy[1].lower() == "k" else "MWh"
     if power := _POWER_UNIT.search(header):
@@ -161,6 +169,10 @@ def _usual_peak(daily: dict[date, list[float]]) -> float:
     return _percentile(peaks, 0.95) if peaks else 0
 
 
+def _clocks(start: datetime, end: datetime, zone: ZoneInfo) -> str:
+    return f"{start.astimezone(zone):%H:%M}\u2013{end.astimezone(zone):%H:%M}"
+
+
 def _option(
     table: Table,
     slots: list[Slot | str],
@@ -168,7 +180,7 @@ def _option(
     zone: ZoneInfo,
     ceilings: dict[date, float],
     explicit: bool,
-) -> dict[str, Any] | None:
+) -> ColumnOption | None:
     label = table.columns[index]
     if table.holds_formulas(index):
         # Its values are unknown, so nothing says that it is not the production.
@@ -206,22 +218,24 @@ def _option(
                 best = value, slot, raw
     if not count and not header:
         return None
-    example = {}
+    example: ProducingRow = {}
     if best:
         _, slot, raw = best
         length = slot.minutes * MINUTE
-        example = {"raw": f"{slot.stamp.astimezone(zone):%H:%M}", "value": raw}
-        for edge, start in (("start", slot.stamp), ("end", slot.stamp - length)):
-            example[edge] = (
-                f"{start.astimezone(zone):%H:%M}\u2013{(start + length).astimezone(zone):%H:%M}"
-            )
-    result: dict[str, Any] = {
+        example = {
+            "raw": f"{slot.stamp.astimezone(zone):%H:%M}",
+            "value": raw,
+            "start": _clocks(slot.stamp, slot.stamp + length, zone),
+            "end": _clocks(slot.stamp - length, slot.stamp, zone),
+        }
+    result: ColumnOption = {
         "column": label,
         "non_empty": count,
         "samples": samples,
         "example_producing_row": example,
         "inferred_unit": "",
         "unit_choices": [],
+        "fits_capacity": False,
     }
     power, energy = _usual_peak(as_power), _usual_peak(as_energy)
     ratios = (
@@ -229,7 +243,7 @@ def _option(
             u: float(
                 interval_energy_to_mwh(
                     Decimal(str(energy if u in ENERGY_UNITS else power)),
-                    cast(EnergyInputUnit, u),
+                    u,
                     60,
                 )
             )
@@ -365,9 +379,7 @@ def _gaps(slots: Iterable[Slot], first: date, last: date, zone: ZoneInfo) -> int
     return gaps + empty // (usual * MINUTE)
 
 
-def _judge_times(
-    review: dict[str, Any], shift: TimeShift | None, step_minutes: int, edge: str
-) -> None:
+def _judge_times(review: Review, shift: TimeShift | None, step_minutes: int, edge: str) -> None:
     if shift is None:
         review["warnings"].append("sun_check_skipped")
         return
@@ -403,7 +415,7 @@ def _clean(
     if "refusal_code" in review:
         return
     held = held_by_logger(days, conditions)
-    found: dict[str, list[date]] = defaultdict(list)
+    found: dict[FindingKind, list[date]] = defaultdict(list)
     cleaned = {
         day: _without_negatives_and_night_output(result, rows, conditions[day], found)
         for day, rows in days.items()
@@ -416,17 +428,20 @@ def _clean(
         for row in rows:
             if fault := judgement.faults.get(row.starts_at):
                 result.refused.append(row.refusal(_REFUSED_FAULTS[fault]))
-                found[fault].append(day)
+                found[fault.value].append(day)
             else:
                 result.rows.append(row)
         if produced_nothing(rows, conditions[day]):
             found["no_production"].append(day)
-    review["findings"] = {kind: named_days(dates) for kind, dates in found.items()}
+    review["findings"] = cast(Findings, {kind: named_days(dates) for kind, dates in found.items()})
     result.count_refusals()
 
 
 def _without_negatives_and_night_output(
-    result: Analysis, rows: list[Reading], condition: DayConditions, found: dict[str, list[date]]
+    result: Analysis,
+    rows: list[Reading],
+    condition: DayConditions,
+    found: dict[FindingKind, list[date]],
 ) -> list[Reading]:
     """Zero solar nights and small negatives, and refuse the larger negatives."""
     review = result.review
@@ -449,7 +464,7 @@ def _without_negatives_and_night_output(
     return kept
 
 
-def named_days(dates: Sequence[date]) -> dict[str, Any]:
+def named_days(dates: Sequence[date]) -> NamedDays:
     days = sorted(set(dates))
     return {
         "count": len(dates),
@@ -458,11 +473,15 @@ def named_days(dates: Sequence[date]) -> dict[str, Any]:
     }
 
 
-def warnings_shown(review: dict[str, Any]) -> list[str]:
-    return [warning for warning in review["warnings"] if warning in _SHOWN_WARNINGS]
+def warnings_shown(review: Review) -> list[ShownWarning]:
+    return [
+        warning
+        for warning in review["warnings"]
+        if warning == "sun_offset_warning" or warning == "timestamp_edge_sun_mismatch"
+    ]
 
 
-def asks_nothing_new(confirmed: dict[str, Any], review: dict[str, Any]) -> bool:
+def asks_nothing_new(confirmed: Review, review: Review) -> bool:
     """Whether a second reading leaves a person nothing to see that the confirmed one lacked."""
     return (
         not review.get("refusal_code")
@@ -592,35 +611,37 @@ def analyse_file(
     result = Analysis()
     review = result.review
     review.update(
-        interval_minutes=lengths[0] if len(lengths) == 1 else None,
-        period={
-            "first_day": first_day.isoformat(),
-            "last_day": last_day.isoformat(),
-            "days": (last_day - first_day).days + 1,
-        },
-        timezone=zone,
-        measurement_basis=basis,
-        questions=[],
-        warnings=[],
-        night_zeroed=0,
-        daylight_rest_zeroed=0,
-        standing_still=0,
-        findings={},
-        capacity_min_mw=min(ceilings.values(), default=None),
-        capacity_max_mw=max(ceilings.values(), default=None),
+        {
+            "interval_minutes": lengths[0] if len(lengths) == 1 else None,
+            "period": {
+                "first_day": first_day.isoformat(),
+                "last_day": last_day.isoformat(),
+                "days": (last_day - first_day).days + 1,
+            },
+            "timezone": zone,
+            "measurement_basis": basis,
+            "questions": [],
+            "warnings": [],
+            "night_zeroed": 0,
+            "daylight_rest_zeroed": 0,
+            "standing_still": 0,
+            "findings": {},
+            "capacity_min_mw": min(ceilings.values(), default=None),
+            "capacity_max_mw": max(ceilings.values(), default=None),
+        }
     )
     if len(lengths) > 1:
         review["interval_lengths"] = lengths
     for label in (*table.columns, answers.get("measurement_basis", "")):
         named = (
-            "ac_generation"
+            MeasurementBasis.AC_GENERATION
             if re.search("inverter_ac|ac_generation", label, re.I)
-            else "net_export"
+            else MeasurementBasis.NET_EXPORT
             if "net_export" in label.lower()
-            else ""
+            else None
         )
         if named and named != basis:
-            review.update(refusal_code="wrong_meter_basis", file_basis=named)
+            review.update({"refusal_code": "wrong_meter_basis", "file_basis": named})
             return result
     if ceilings and max(ceilings.values()) <= 0:
         review["refusal_code"] = "zero_power_ceiling"
@@ -644,7 +665,7 @@ def analyse_file(
     ] or options
     review["column_options"] = options
     if not options:
-        raise FileRefused("incompatible_columns")
+        raise FileRefused("no_production_column")
     option = (
         next((o for o in options if o["column"] == chosen), None)
         if chosen or len(options) > 1
@@ -672,7 +693,7 @@ def analyse_file(
     elif unit not in [option["inferred_unit"], *option["unit_choices"]]:
         review["refusal_code"] = "no_unit_fits"
         return result
-    review.update(column=option["column"], file_unit=unit, timestamp_edge=edge)
+    review.update({"column": option["column"], "file_unit": unit, "timestamp_edge": edge})
     if review["questions"]:
         return result
     index = table.columns.index(option["column"])

@@ -291,7 +291,6 @@ def test_morning_revalidates_before_transport(morning: Morning, veto: str) -> No
     }
     assert {r["outcome"] for r in checks} == {expected.get(veto, "transient")}
     if veto == "denied":
-        assert job.key_refused
         assert all(
             r.inputs["provider_outcomes"]["access"] == "provider_access_denied"
             for r in morning.rows().filter(status="issued")
@@ -560,7 +559,6 @@ def test_a_morning_join_rechecks_authority_and_uses_only_its_own_budget(
             morning.now + timedelta(seconds=60) if end == "rate" else None
         )
         assert len(claims) == (3 if end == "contended" else 1)
-        assert job.key_refused == (end == "access")
         hold.refresh_from_db()
         assert refused() == (end == "access")
         assert hold.rate_limited_until == (

@@ -10,6 +10,10 @@ from django.core import mail
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.formats import date_format
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, Member
@@ -19,14 +23,17 @@ from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue_basis, production_record
 from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.preparation import ProductionDays, compose
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
     PlantConfiguration,
+    ProductionImportJob,
     ProductionObservation,
 )
+from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.forecast_replay import HOUR
 from tests.support.method_email import TODAY, TOMORROW
@@ -246,6 +253,44 @@ def test_a_plant_is_not_asked_while_it_stands_still(morning: Morning) -> None:
     assert old_production_day(_plant(morning), SLOT) == newest
 
 
+def test_a_plant_is_not_asked_while_its_confirmed_file_is_being_saved(morning: Morning) -> None:
+    newest = TODAY - 20 * DAY
+    morning.publish(SLOT - HOUR)
+    _upload(morning, newest)
+    plant = _plant(morning)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    file = ProductionImportJob.objects.create(
+        plant=plant,
+        configuration=configuration,
+        actor=morning.system.member,
+        measurement_basis=configuration.measurement_basis,
+        code_run=configuration.code_run,
+        capacity_revision=1,
+        file_name="meter.csv",
+        file_sha256="f" * 64,
+        file_bytes=b"x",
+        file_size=1,
+        file_format="csv",
+        status="review",
+        cutoff_at=SLOT,
+        available_at=SLOT,
+        expires_at=SLOT + DAY,
+    )
+    assert old_production_day(plant, SLOT) == newest
+    ProductionImportJob.objects.filter(pk=file.pk).update(status="queued", confirmed_at=SLOT)
+
+    morning.sent()
+
+    assert "production record" not in str(mail.outbox[-1].body)
+    assert "/production/" not in str(mail.outbox[-1].body)
+    assert _forecast(morning, TOMORROW)["old_production_day"] is None
+    ProductionImportJob.objects.filter(pk=file.pk).update(
+        status="succeeded", finished_at=SLOT, file_bytes=None
+    )
+    assert old_production_day(plant, SLOT) == newest
+
+
 def test_an_unreadable_outage_of_today_costs_the_page_only_the_line(
     morning: Morning, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -439,3 +484,38 @@ def test_an_unreadable_record_costs_the_page_only_the_line(
     assert unreadable
     assert forecast == expected
     assert caplog.text.count("old_production_read_failed") == 1
+
+
+def test_the_console_names_the_last_record_of_a_mailed_plant_and_raises_no_alarm(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = _plant(morning)
+    _upload(morning, TODAY - 30 * DAY)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    console, _ = verified_admin()
+    url = reverse("admin:index")
+    line = "The last production record is from"
+
+    page = console.get(url)
+    text = page.content.decode()
+    last = date_format(TODAY - 30 * DAY, "j M Y")
+    assert f"{line} {last}. Ask the plant for a new file." in text
+    assert reverse("admin:workspace_plant", args=(plant.region_id,)) in text
+    alarms = page.context["health"].alarms
+
+    _upload(morning, TODAY - DAY)
+    page = console.get(url)
+    assert line not in page.content.decode()
+    assert page.context["health"].alarms == alarms
+
+    ProductionObservation.objects.filter(starts_at__gte=SLOT - 3 * DAY).delete()
+    ReminderSchedule.objects.update(enabled=False)
+    assert line not in console.get(url).content.decode()
+
+
+def test_plants_with_a_live_meter_cost_the_overview_no_read_each(morning: Morning) -> None:
+    _upload(morning, TODAY - 30 * DAY)
+    provider(morning.system, _plant(morning))
+    with CaptureQueriesContext(connection) as queries:
+        assert production_record.old_upload_days(Plant.objects.all(), SLOT) == {}
+    assert len(queries) == 1

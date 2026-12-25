@@ -30,9 +30,9 @@
 
 ## Meter readings
 - Each provider, EIC, product, ID, scope, zone and hour contract shares one feed; feeds outlive
-  plants. Fully withdrawn editions never count as newer; opening requests remaining 90 real-time
-  days/12 settlement months. Projection serves reconnects, edits and
-  withdrawn intervals from held answers.
+  plants. Opening requests remaining 90 real-time days/12 settlement months. Held answers serve
+  reconnects and edits. Only `withdraw_meter_edition` withdraws hours; they wait for a new answer.
+  Fully withdrawn editions never count.
 - Istanbul time governs labels and 00:00–09:00 collection ([IRRADIANCE.md](../IRRADIANCE.md)).
   Nightly refreshes cover 7 days and 2 completed months (3 Mondays) unless acquired complete that
   night, repairing 31 older gaps newest-first. Sent pages count unless refused for credentials/429;
@@ -42,8 +42,8 @@
   settlement waits for scheduled runs.
 - Acquisition commits whole periods and recovers missing stamps/settlements without resending. Identical replies share an
   edition; conflicting revisions/lost hours quarantine while last admitted receipt stays
-  projectable until replaced/withdrawn; only `withdraw_meter_edition` withdraws hours. Directory
-  omissions/ambiguities/contradictions pause feeds until newer verified evidence arrives.
+  projectable. Directory omissions/ambiguities/contradictions pause feeds until newer verified
+  evidence arrives.
 - **Meter periods** (`src/pyracast/metering/meter_periods.py`) span consecutive local revisions until
   local gaps or changed EIC, real-time or settlement ID (established, or confirmed retry's retained
   absent ID). Subscriptions project from production start. **Code runs**

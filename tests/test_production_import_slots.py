@@ -251,7 +251,7 @@ def test_a_sheet_that_starts_in_its_second_column_is_read() -> None:
     sheet["C5"] = 7
     buffer = BytesIO()
     book.save(buffer)
-    with pytest.raises(FileRefused, match="incompatible_columns"):
+    with pytest.raises(FileRefused, match="column_without_heading"):
         read_file(buffer.getvalue(), "xlsx")
 
 

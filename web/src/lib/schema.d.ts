@@ -3625,11 +3625,149 @@ export interface components {
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
             timezone: string;
             review_version: number;
-            review: {
-                [key: string]: unknown;
+            readonly review: {
+                /** @enum {string} */
+                refusal_code?:
+                    | "column_without_heading"
+                    | "empty_file"
+                    | "file_limits"
+                    | "formula_column"
+                    | "no_production_column"
+                    | "no_times"
+                    | "no_unit_fits"
+                    | "no_valid_rows"
+                    | "repeated_heading"
+                    | "sheets_differ"
+                    | "sun_offset_exceeded"
+                    | "unreadable_file"
+                    | "unsupported_interval"
+                    | "wrong_meter_basis"
+                    | "zero_power_ceiling";
+                mixed_days?: {
+                    count: number;
+                    days: number;
+                    first_days: string[];
+                };
+                /**
+                 * @description * `net_export` - Energy delivered to the grid
+                 *     * `ac_generation` - Inverter output
+                 * @enum {string}
+                 */
+                file_basis?: "net_export" | "ac_generation";
+                interval_minutes?: number | null;
+                interval_lengths?: number[];
+                period?: {
+                    first_day: string;
+                    last_day: string;
+                    days: number;
+                };
+                timezone?: string;
+                measurement_basis?: string;
+                questions?: (
+                    "column" | "light_column" | "timestamp_edge" | "unit"
+                )[];
+                column_options?: {
+                    column: string;
+                    non_empty: number;
+                    samples: string[];
+                    example_producing_row: {
+                        raw?: string;
+                        start?: string;
+                        end?: string;
+                        value?: string;
+                    };
+                    inferred_unit: ("kW" | "MW" | "kWh" | "MWh") | "";
+                    unit_choices: ("kW" | "MW" | "kWh" | "MWh")[];
+                    fits_capacity: boolean;
+                    /** @enum {string} */
+                    refusal_code?: "formula_column" | "no_unit_fits";
+                }[];
+                light_options?: string[];
+                column?: string;
+                file_unit?: string;
+                timestamp_edge?: string;
+                offset_minutes?: number;
+                offset_periods?: {
+                    first_day: string;
+                    last_day: string;
+                }[];
+                findings?: {
+                    above_capacity?: {
+                        count: number;
+                        days: number;
+                        first_days: string[];
+                    };
+                    spike?: {
+                        count: number;
+                        days: number;
+                        first_days: string[];
+                    };
+                    frozen?: {
+                        count: number;
+                        days: number;
+                        first_days: string[];
+                    };
+                    night_output?: {
+                        count: number;
+                        days: number;
+                        first_days: string[];
+                    };
+                    no_production?: {
+                        count: number;
+                        days: number;
+                        first_days: string[];
+                    };
+                };
+                standing_still?: number;
+                sensors?: {
+                    /**
+                     * @description * `light` - Light
+                     *     * `panel_temperature` - Panel Temperature
+                     * @enum {string}
+                     */
+                    quantity: "light" | "panel_temperature";
+                    plane: string;
+                    column: string;
+                    interval_minutes: number | null;
+                    first_day: string;
+                    last_day: string;
+                    coverage_percent: number;
+                }[];
+                samples?: {
+                    raw: string;
+                    start: string;
+                    end: string;
+                    /** Format: double */
+                    energy_mwh: number;
+                }[];
+                duplicates?: number;
+                gap_intervals?: number;
+                incomplete_hours?: number;
+                refused?: number;
+                refused_by_reason?: {
+                    [key: string]: number;
+                };
+                writable?: number;
+                unchanged?: number;
+                displaced_typed?: number;
+                displaced_imported?: number;
+                displaced_earlier_entered?: number;
+                displaced_meter?: number;
+                warnings?: (
+                    "sun_offset_warning" | "timestamp_edge_sun_mismatch"
+                )[];
             };
-            progress: {
-                [key: string]: unknown;
+            readonly progress: {
+                days_total?: number;
+                days_done?: number;
+                written?: number;
+                unchanged?: number;
+                refused?: number;
+                refused_by_reason?: {
+                    [key: string]: number;
+                };
+                gap_intervals?: number;
+                sensor_readings?: number;
             };
             has_refused_rows: boolean;
             /** Format: date-time */

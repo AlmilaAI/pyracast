@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from pyracast.plants.intervals import runs
 from pyracast.plants.models import LightPlane, SensorMark, SensorQuantity
 from pyracast.plants.production_import_reader import Table, plain
+from pyracast.plants.production_import_review import SensorSummary
 from pyracast.plants.production_import_slots import MINUTE, Slot
 from pyracast.solar import Daylight, daylight_window, noon_sun_sine
 
@@ -269,7 +270,7 @@ def mark_light_jumps(series: SensorSeries, earlier: Iterable[SensorReading], sit
             reading.mark = SensorMark.JUMP
 
 
-def summary(series: SensorSeries, site: Site) -> dict[str, object]:
+def summary(series: SensorSeries, site: Site) -> SensorSummary:
     first, last = site.day(series.readings[0].starts_at), site.day(series.readings[-1].starts_at)
     days = {site.day(r.starts_at) for r in series.readings}
     daylight = sum(
@@ -279,8 +280,8 @@ def summary(series: SensorSeries, site: Site) -> dict[str, object]:
     expected = daylight * ((last - first).days + 1) / len(days)
     covered = sum(r.minutes for r in series.readings if not _dark(r, site)) * MINUTE
     return {
-        "quantity": series.column.quantity.value,
-        "plane": str(series.column.plane),
+        "quantity": series.column.quantity,
+        "plane": series.column.plane,
         "column": series.column.heading,
         "interval_minutes": series.interval_minutes,
         "first_day": first.isoformat(),

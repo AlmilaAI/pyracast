@@ -2,6 +2,7 @@ import gc
 import logging
 import math
 import os
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
@@ -309,6 +310,12 @@ def fresh_deferrals(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.support.deferrals import reset_deferrals
 
     reset_deferrals(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def fresh_unread_outages(monkeypatch: pytest.MonkeyPatch) -> None:
+    if jobs := sys.modules.get("pyracast.notifications.jobs"):
+        monkeypatch.setattr(jobs._unread_outages, "_found_at", None)
 
 
 @pytest.fixture(autouse=True)

@@ -9,17 +9,7 @@ revision=$3
 skopeo=quay.io/containers/skopeo:v1.24.1-immutable@sha256:624827441117604d93ee87fa47fe003d1649f20c12eeaa5672fd19a86df5ead3
 options=(--rm --cap-drop ALL --security-opt no-new-privileges -v "$directory:/images:ro")
 
-# The tool's registry times out now and then; one such answer must not stop a check or a release.
-pull_skopeo() {
-  local delay
-  docker image inspect "$skopeo" >/dev/null 2>&1 && return
-  for delay in 5 10 20 40; do
-    docker pull --quiet "$skopeo" && return
-    sleep "$delay"
-  done
-  docker pull --quiet "$skopeo"
-}
-pull_skopeo
+bash "$(dirname "$0")/pull_image.sh" "$skopeo"
 
 load_image() {
   local image=$1 expected actual

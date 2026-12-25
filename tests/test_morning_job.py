@@ -463,27 +463,25 @@ def test_a_refused_weather_key_ends_the_morning_using_held_runs(
     morning.hold_previous()
     morning_version(morning)
     morning.transport(lambda _: key_refusal(status))
-    morning.cycle(REFERENCE + TICK)
+    for at in WINDOW:
+        morning.cycle(at + TICK)
     assert len(morning.received) == 1
-    job = morning.job()
-    assert job.status == "succeeded"
     assert list(morning.rows().values_list("target_date", flat=True)) == list(DAYS)
     assert all(
         row.inputs["provider_outcomes"]["access"] == "provider_authentication_failed"
         for row in morning.rows()
     )
-    assert MethodSlotJob.objects.values_list("key_refused", flat=True).get(pk=job.pk) is True
     for day in (TODAY, TOMORROW):
         assert (
             morning.rows().get(target_date=day).inputs["target_runs"][ICON]["initialised_at"]
             == (GATE_ICON - DAY).isoformat()
         )
     assert not HostedRunRecheck.objects.exclude(cause="", last_validated_outcome="").exists()
-    assert_rows(morning.rows())
+    assert_rows(morning.rows(), check=-1)
     for check in CATCH_UP:
         morning.cycle(check + TICK)
     assert len(morning.received) == 1
-    assert morning.checks().count() == 1
+    assert morning.rows().count() == len(DAYS)
 
 
 @pytest.mark.parametrize(("check", "seconds"), [(WINDOW[1], 30), (WINDOW[-1], 20)])

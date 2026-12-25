@@ -1473,6 +1473,22 @@ DEPLOYMENT_DEPENDENCIES = {
 }
 
 
+@pytest.mark.parametrize("name", ["ci.yml", "draft.yml"])
+def test_every_container_a_check_starts_has_its_image_fetched_with_retries_first(
+    name: str,
+) -> None:
+    starting = [
+        step["run"]
+        for job in workflow(name)["jobs"].values()
+        for step in job["steps"]
+        if "docker run" in step.get("run", "")
+    ]
+
+    assert starting
+    for run in starting:
+        assert 0 <= run.find("bash deploy/pull_image.sh") < run.find("docker run"), run
+
+
 def test_deployment_steps_run_after_their_own_prerequisites() -> None:
     deployment = ci_jobs()["deployment"]
     assert_step_dependencies(deployment, DEPLOYMENT_DEPENDENCIES)
@@ -1913,15 +1929,19 @@ def test_only_the_first_attempt_of_an_automatic_release_installs_as_automatic() 
     assert transfer["run"].count("$start_options") == 1
 
 
-def test_the_release_records_the_five_digests_it_deployed() -> None:
-    record = step(release_jobs()["deploy"], "Record the deployed digests")
+def test_the_release_tags_and_records_the_digests_that_run_not_those_just_built() -> None:
+    steps = release_jobs()["deploy"]["steps"]
+    record = step(release_jobs()["deploy"], "Protect and record the digests that production runs")
 
     assert record["run"].splitlines() == [
-        r"printf 'Released %s\n\nBackend: %s\n\nWeb: %s\n\nGateway: %s\n\nPostgreSQL: %s"
-        r"\n\nRabbitMQ: %s\n' "
-        '"$RELEASE_SHA" "$BACKEND_IMAGE" "$WEB_IMAGE" "$GATEWAY_IMAGE" "$POSTGRES_IMAGE" '
-        '"$RABBITMQ_IMAGE" >> "$GITHUB_STEP_SUMMARY"'
+        "images=$(python3 deploy/pin_release_images.py)",
+        (
+            r"printf 'Released %s\n\n%s\n' "
+            '"$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"'
+        ),
     ]
+    assert record["if"] == "steps.transfer.outputs.installed == 'true'"
+    assert steps.index(record) == steps.index(step(release_jobs()["deploy"], TRANSFER)) + 1
 
 
 def test_the_migration_secret_version_is_pinned_when_configured_and_numeric() -> None:
