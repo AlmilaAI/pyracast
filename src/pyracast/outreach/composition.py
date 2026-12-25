@@ -1,3 +1,4 @@
+import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -8,7 +9,7 @@ from django.template.loader import render_to_string
 from django.utils import translation
 
 from pyracast.outreach import mailbox
-from pyracast.outreach.models import OutreachKind, OutreachMail, SenderDetails
+from pyracast.outreach.models import TRANSMITTED, OutreachKind, OutreachMail, SenderDetails
 
 REFUSAL_PATH = "/app/stop-emails/"
 
@@ -25,6 +26,10 @@ class Composed:
     html: str
     files: tuple[AttachedFile, ...] = ()
 
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.html.encode()).hexdigest()
+
 
 def refusal_address() -> str:
     return f"{settings.PYRACAST_PUBLIC_ORIGIN}{REFUSAL_PATH}"
@@ -32,6 +37,16 @@ def refusal_address() -> str:
 
 def _paragraphs(text: str) -> list[list[str]]:
     return [part.splitlines() for part in re.split(r"\n\s*\n", text.strip())]
+
+
+def address_source(mail: OutreachMail) -> str:
+    """Told once: in the first mail to an address."""
+    if mail.contact is None or not mail.contact.source:
+        return ""
+    before = OutreachMail.objects.filter(
+        address=mail.address, copy_of=None, status__in=TRANSMITTED
+    ).exclude(pk=mail.pk)
+    return "" if before.exists() else mail.contact.source
 
 
 def compose(
@@ -51,6 +66,7 @@ def compose(
         if mail.comparison is not None and mail.kind != OutreachKind.TABLE
         else None,
         "closing": mail.closing,
+        "address_source": address_source(mail),
         "sender": sender,
         "sender_mailbox": mailbox.address(),
         "refusal_url": refusal_address(),

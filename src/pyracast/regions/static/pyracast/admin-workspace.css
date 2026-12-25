@@ -1066,7 +1066,8 @@ a.stat:hover {
     font-weight: 600;
     overflow-wrap: anywhere;
 }
-[data-coordinate-error]:empty {
+[data-coordinate-error]:empty,
+[data-reading]:empty {
     position: absolute;
 }
 [data-coordinate-error][aria-hidden="true"] {

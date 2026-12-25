@@ -1,9 +1,10 @@
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from email.utils import parseaddr
 
 from django.conf import settings
 from django.db.models import Q, QuerySet
+from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import platform_accounts
 from pyracast.accounts.event_mail import reachable_members
@@ -59,6 +60,36 @@ class Person:
         return self.name or self.address
 
 
+@dataclass(frozen=True)
+class NotWritten:
+    """People who were chosen and get no email."""
+
+    firm: str
+    people: str
+    reason: str
+
+
+def not_written(people: Sequence[Person], reason: str) -> NotWritten:
+    """`people` are of one firm."""
+    return NotWritten(people[0].firm.name, ", ".join(person.label for person in people), reason)
+
+
+def refusing(people: Iterable[Person]) -> list[NotWritten]:
+    reason = _("This person does not want our emails.")
+    return [not_written([person], reason) for person in people if person.refused]
+
+
+def person_of(mail: OutreachMail) -> Person:
+    return Person(
+        firm_of(mail),
+        mail.recipient_name,
+        mail.address,
+        refused=False,
+        member_id=mail.member_id,
+        contact=mail.contact,
+    )
+
+
 def greeting(name: str, contact: Contact | None) -> str:
     general = contact is not None and contact.reason == ContactReason.GENERAL_ADDRESS
     return "Merhaba," if general or not name else f"Sayın {name},"  # noqa: RUF001 -- Turkish copy.
@@ -69,6 +100,28 @@ def greeting_of_all(people: Sequence[Person]) -> str:
     if len(people) > 1:
         return greeting("", None)
     return greeting(people[0].name, people[0].contact)
+
+
+def one_mail_each(people: Iterable[Person]) -> list[Person]:
+    """Who belongs to two firms is written to for the first of them."""
+    first: dict[str, Person] = {}
+    for person in people:
+        first.setdefault(person.address, person)
+    return list(first.values())
+
+
+def written_already(person: Person, first: Firm) -> NotWritten:
+    reason = _("The same person already gets the email of %(company)s.") % {"company": first.name}
+    return not_written([person], reason)
+
+
+def without_a_second_mail(people: Sequence[Person]) -> list[NotWritten]:
+    first = {person.address: person for person in one_mail_each(people)}
+    return [
+        written_already(person, first[person.address].firm)
+        for person in people
+        if person is not first[person.address]
+    ]
 
 
 def _domain(address: str) -> str:
@@ -145,13 +198,18 @@ def outsiders(firm: Firm, members: Sequence[Person]) -> list[Person]:
     ]
 
 
-def chosen(firm: Firm, keys: Collection[str]) -> list[Person]:
+def picked(firm: Firm, keys: Collection[str]) -> list[Person]:
+    """Also who refuses our emails."""
     members = team(firm)
     return [
         person
         for person in [*members, *outsiders(firm, members)]
-        if person.key in keys and not person.refused and not own_address(person.address)
+        if person.key in keys and not own_address(person.address)
     ]
+
+
+def chosen(firm: Firm, keys: Collection[str]) -> list[Person]:
+    return [person for person in picked(firm, keys) if not person.refused]
 
 
 def unfamiliar_domain(firm: Firm, address: str) -> bool:

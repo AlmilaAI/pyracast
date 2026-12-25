@@ -9,6 +9,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.core.mail.backends.base import BaseEmailBackend
+from django.test import Client
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
@@ -110,6 +111,21 @@ def draft(operator: User, firm: Firm, keys: Sequence[str] = ()) -> UUID:
         MESSAGE,
     )
     return submission
+
+
+def own_text(client: Client, page: str, *, language: str = "en", **typed: object) -> dict[str, Any]:
+    """The form of the operator's own text, as the page holds it."""
+    people = client.get(page, headers={"accept-language": language}).context["people"]
+    return {"submission": str(uuid4()), "people": people} | typed
+
+
+def join(firm: Firm, name: str) -> User:
+    """A new member of the team."""
+    user = User.objects.create_user(name, f"{name}@firma.example", first_name=name.title())
+    EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
+    tenant = Tenant.objects.get(pk=firm.tenant_id or 0)
+    Membership.objects.create(tenant=tenant, user=user, role=WorkspaceRole.VIEWER)
+    return user
 
 
 def seen(submission: UUID, now: datetime) -> str:
