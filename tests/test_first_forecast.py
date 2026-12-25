@@ -18,6 +18,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayForecast, MethodOutput
 from pyracast.hosted_weather.models import WeatherFeed
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import recorded_call
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -374,6 +375,26 @@ def test_only_a_plant_fed_by_files_is_told_its_file_is_short(
     else:
         assert answer["provisional_record_days"] == days
         assert answer["production_by_upload"] is not metered
+    wait = first_email_wait(plant, timezone.now())
+    assert wait is not None
+    assert wait.starts_on == (TODAY + (14 - days) * DAY if metered else None)
+
+
+def test_a_meter_without_a_counted_day_names_no_first_email_day(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, _, plant = seeded(1)
+    midnight = local_day_bounds(TODAY, plant.region.timezone)[0]
+    ProductionObservation.objects.filter(starts_at__lt=midnight - 2 * HOUR).delete()
+    _weather_history_downloaded()
+    meter_source(plant, member)
+    run_morning_schedule(plant, monkeypatch)
+
+    (reason,) = _reasons(member, plant, TOMORROW)
+    assert reason["progress"]["meter_days"] == 0
+    wait = first_email_wait(plant, timezone.now())
+    assert wait is not None
+    assert wait.starts_on is None
 
 
 def test_a_confirmed_longer_file_is_known_until_a_forecast_counts_it(

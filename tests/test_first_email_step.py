@@ -27,8 +27,10 @@ from pyracast.mail.send import send as transport
 from pyracast.metering.plant_codes import propose_code, workspace_code_state
 from pyracast.notifications import outbox, runtime, step_request
 from pyracast.notifications.event_messages import awaited_step
+from pyracast.notifications.first_email import FirstEmailWait, first_email_wait
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.step_request import ask_for_first_steps
+from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import Plant, PlantRegimeEvidence
 from pyracast.regions.delivery import next_midnight
@@ -37,7 +39,7 @@ from pyracast.regions.zones import ISTANBUL_ZONE
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker
-from tests.support.domain import NOW
+from tests.support.domain import NOW, make_system
 from tests.support.metering import connect
 from tests.support.method_email import HOUR, TODAY
 from tests.support.method_email import local_mail as local_mail
@@ -220,8 +222,23 @@ def test_a_plant_that_waits_for_its_company_is_asked_for_twice_and_never_again(
         assert f"/app/w/{company.tenant.pk}/plants/{plant.region_id}/{page}" in message.body
 
 
-def test_a_plant_that_waits_for_us_or_for_time_gets_no_mail(company: Company) -> None:
-    company.plant(eic=CODE)
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"eic": CODE},
+        {
+            "mount_card": "other",
+            "mount_other": "Floating",
+            "licence_choice": "unlicensed_all_grid",
+            "seller": None,
+        },
+    ],
+    ids=["code being checked", "layout without a forecast, no file"],
+)
+def test_a_plant_that_waits_for_us_or_for_time_gets_no_mail(
+    company: Company, answers: dict[str, Any]
+) -> None:
+    company.plant(**answers)
     assert company.three_weeks() == []
 
 
@@ -259,6 +276,11 @@ def test_a_forecast_on_enough_days_waits_for_nothing(morning: Morning) -> None:
     record_of(morning, 14)
     morning.at(local(f"{TUESDAY} 08:30"))
     assert first_email(morning) is None
+
+
+def test_a_plant_without_details_waits_without_a_reason() -> None:
+    plant = Plant.objects.create(region=make_system(approved=True).region, name="Bare")
+    assert first_email_wait(plant, NOW) == FirstEmailWait((), None)
 
 
 def record_of(morning: Morning, days: int) -> None:
@@ -393,13 +415,18 @@ def forecasts_end_tonight(_company: Company, plant: Plant) -> None:
     plant.region.save(update_fields=["delivery_ends_at"])
 
 
-@pytest.mark.parametrize("change", [only_ours, internal, forecasts_end_tonight])
+def suspended(company: Company, plant: Plant) -> None:
+    assert decide_review(company.operator, plant.region_id, "suspend", reason="Check")
+
+
+@pytest.mark.parametrize("change", [only_ours, internal, forecasts_end_tonight, suspended])
 def test_a_plant_that_no_longer_mails_a_customer_is_not_asked_about(
     company: Company, change: Callable[[Company, Plant], None]
 ) -> None:
-    plant = company.file_plant()
+    plant = company.plant(permitted_power_mw=None, eic=CODE)
     now = company.at(local(f"{TUESDAY} 09:50"))
     ask_for_first_steps(now)
+    assert OutboundMail.objects.filter(kind=STEP).exists()
     change(company, plant)
 
     deliver_mail(now)
