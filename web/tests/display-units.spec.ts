@@ -1429,7 +1429,8 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
     });
 
     let perfCall = 0;
-    let releaseRefresh!: () => void;
+    // A poll refetches on focus and again on the unit mismatch, so every read waits on one gate.
+    let refresh = Promise.withResolvers<void>();
     let failNext = false;
     const basePerf = {
         plant_id: 21,
@@ -1492,9 +1493,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
                 }),
             });
         }
-        await new Promise<void>((resolve) => {
-            releaseRefresh = resolve;
-        });
+        await refresh.promise;
         if (failNext) {
             return route.fulfill({
                 status: 500,
@@ -1558,14 +1557,14 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
     await expect(page.getByText("450")).toHaveCount(0);
 
     // Release with fresh 800 kW precision
-    await expect.poll(() => perfCall).toBe(2);
-    releaseRefresh();
+    refresh.resolve();
     await expect(page.getByText("456").first()).toBeVisible();
     await expect(page.getByText("452").first()).toBeVisible();
     await expect(page.getByText("−4").first()).toBeVisible();
 
     // Switch again and fail refresh: must show failure with zero stale figures
     failNext = true;
+    refresh = Promise.withResolvers<void>();
     livePlant = {
         ...ROOF_30_PLANT,
         id: 21,
@@ -1574,8 +1573,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
     };
     await pollSites();
     await expect(page.getByText("Loading…")).toBeVisible();
-    await expect.poll(() => perfCall).toBe(3);
-    releaseRefresh();
+    refresh.resolve();
     await expect(page.getByText("Comparison failed.")).toBeVisible();
     await expect(page.getByText("456")).toHaveCount(0);
 });
