@@ -30,6 +30,7 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     PlantConfiguration,
 )
+from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.shared_correction.centre_version import (
     CENTRE_VERSIONS,
     OPEN_BLEND_V6,
@@ -71,9 +72,9 @@ LONG_RECORD_DAYS = 180
 # For every live day the first that answers, from the first days that allow a forecast; the last
 # gives a day its status whatever that is. A past day takes the first and the last alone.
 SERVED: tuple[Calculation, ...] = (
-    Calculation(OPEN_BLEND_V7),
+    Calculation(PRESENT_VERSION),
     Calculation(OPEN_BLEND_V6),
-    Calculation(OPEN_BLEND_V7, corrected=False),
+    Calculation(PRESENT_VERSION, corrected=False),
 )
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)

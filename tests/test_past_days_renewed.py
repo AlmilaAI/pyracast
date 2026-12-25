@@ -5,9 +5,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from django.db.models import QuerySet
+from django.urls import reverse
 
 from pyracast.method_forecasts import retrospective_runtime
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.issue import SERVED
 from pyracast.method_forecasts.models import RetrospectiveRequest
+from pyracast.method_forecasts.other_versions import other_version_days
 from pyracast.method_forecasts.retrospective import (
     computable_period,
     day_ahead_slot,
@@ -17,7 +21,7 @@ from pyracast.method_forecasts.retrospective import (
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.scheduler import regions_with_stopped_forecasts
 from pyracast.notifications.issue_mail_status import forget_forecasts
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.kinds import RETROSPECTIVE_UNIT
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import (
@@ -31,6 +35,9 @@ from pyracast.plants.models import (
     Plant,
     PlantMethodFacts,
 )
+from pyracast.plants.present_version import PRESENT_VERSION
+from pyracast.platform_admin.forecast_renewal import all_plants
+from tests.support.api import verified_admin
 from tests.support.incidents import incident
 from tests.support.method_issues import (
     VERSION,
@@ -49,6 +56,7 @@ from tests.support.past_days import (
     planned_days,
     plans_nothing,
     production_arrives,
+    sent_mail,
     weather_arrives,
 )
 from tests.support.past_days import site as site
@@ -74,7 +82,7 @@ def live(
     **changes: Any,
 ) -> MethodIssue:
     slot = day_ahead_slot(day).slot_at - (days_before - 1) * STEP + later
-    issue = held_issue(
+    return held_issue(
         site.facts,
         day=day,
         slot=slot,
@@ -82,16 +90,8 @@ def live(
         issued_at=slot + timedelta(minutes=5),
         cutoff_at=day_ahead_slot(day).slot_at + 22 * HOUR,
         version=version,
+        **changes,
     )
-    if not changes:
-        return issue
-    row = {
-        field.attname: getattr(issue, field.attname)
-        for field in MethodIssue._meta.concrete_fields
-        if field.attname != "id"
-    }
-    issue.delete()
-    return MethodIssue.objects.create(**row | changes)
 
 
 def calculated(site: Morning, day: date, version: str = OLDEST) -> MethodIssue:
@@ -104,39 +104,8 @@ def calculated(site: Morning, day: date, version: str = OLDEST) -> MethodIssue:
     )
 
 
-def mail(
-    site: Morning,
-    day: date,
-    *,
-    today: MethodIssue | None = None,
-    tomorrow: MethodIssue | None = None,
-    status: str = "sent",
-) -> NotificationDelivery:
-    schedule, _ = ReminderSchedule.objects.get_or_create(
-        region=site.system.region, defaults={"effective_from": site.facts.recorded_at}
-    )
-    at = datetime.combine(day, time(6), UTC)
-    return NotificationDelivery.objects.create(
-        schedule=schedule,
-        scheduled_for=at,
-        available_at=at,
-        region_revision=site.system.region.revision,
-        preparation_deadline=at + HOUR,
-        status=status,
-        sent_at=at if status == "sent" else None,
-        transmit_started_at=at,
-        prepared_at=at,
-        forecast_kind="current",
-        forecast_complete=True,
-        today_issue=today,
-        today_overlay_revision_ids=None if today is None else [],
-        today_served_minutes=None if today is None else 60,
-        today_update_status="" if today is None else "failed",
-        method_issue=tomorrow,
-        tomorrow_overlay_revision_ids=None if tomorrow is None else [],
-        tomorrow_served_minutes=None if tomorrow is None else 60,
-        tomorrow_update_status="" if tomorrow is None else "failed",
-    )
+def mail(site: Morning, day: date, **sides: Any) -> NotificationDelivery:
+    return sent_mail(site.system.region, site.facts.recorded_at, day, **sides)
 
 
 def updated(site: Morning, issue: MethodIssue) -> MethodIssueVersion:
@@ -214,6 +183,10 @@ def ready(site: Morning) -> Morning:
     return site
 
 
+def test_the_version_that_holds_a_day_is_the_first_that_makes_one() -> None:
+    assert SERVED[0] == Calculation(PRESENT_VERSION)
+
+
 def test_a_press_leaves_one_forecast_a_day_and_the_mails_as_they_were(ready: Morning) -> None:
     last, middle, first = QUALIFYING
     calculated(ready, first)
@@ -263,6 +236,42 @@ def test_a_press_leaves_one_forecast_a_day_and_the_mails_as_they_were(ready: Mor
         }
     assert forecasts(ready, last + STEP) == [(VERSION, "live")]
     plans_nothing(ready)
+
+
+def test_a_press_asks_for_the_days_that_are_left_and_leaves_none(ready: Morning) -> None:
+    plant = ready.plant.pk
+    short_record, before_the_weather, gap = date(2025, 11, 5), date(2026, 3, 20), date(2026, 11, 20)
+    live(ready, short_record)
+    calculated(ready, before_the_weather)
+    live(ready, LAST + STEP)
+    live(ready, LAST, version=VERSION, diagnostics=RESERVE)
+    live(ready, QUALIFYING[1], version=VERSION)
+    live(ready, QUALIFYING[1], later=HOUR)
+    live(ready, QUALIFYING[2], status="missing_hours")
+    unseen = QUALIFYING[2] - STEP
+    live(ready, unseen, origin=MethodIssueOrigin.SHADOW)
+    left = other_version_days([plant])[plant]
+    assert left == {short_record, before_the_weather, unseen, *QUALIFYING}
+    [named] = all_plants(ready.now)
+    assert named.left == left
+
+    verified_admin()[0].post(reverse("admin:workspace_renew_all"))
+
+    request = RetrospectiveRequest.objects.get()
+    assert set(request.units.filter(status="pending").values_list("target_date", flat=True)) == left
+    assert request.units.count() == len(left)
+    finish(request)
+    assert other_version_days([plant]) == {plant: frozenset()}
+    refused = request.units.filter(outcome="not_computed").values_list("target_date", "reason")
+    assert dict(refused) == named.out_of_reach
+    assert dict(refused) == {
+        short_record: "short_meter_history",
+        before_the_weather: "too_few_members",
+    }
+    for day in left:
+        assert bool(forecasts(ready, day)) == (day not in named.out_of_reach)
+    assert forecasts(ready, gap) == []
+    assert forecasts(ready, LAST + STEP) == [(OLDER, "live")]
 
 
 def test_an_interrupted_renewal_leaves_every_forecast_and_link(ready: Morning) -> None:
@@ -357,15 +366,7 @@ def test_the_day_of_a_reserve_is_put_right_alone_and_follows_a_late_outage(ready
 
 def test_a_forecast_from_two_mornings_before_or_a_refused_one_holds_no_day(ready: Morning) -> None:
     early = live(ready, LAST, version=VERSION, days_before=2)
-    refused = live(
-        ready,
-        QUALIFYING[1],
-        version=VERSION,
-        status="too_few_members",
-        payloads=None,
-        outage_scenarios=None,
-        steps=None,
-    )
+    refused = live(ready, QUALIFYING[1], version=VERSION, status="too_few_members")
     assert planned_days(ready) == QUALIFYING
     assert deliver(ready) == [(day, "computed", "") for day in QUALIFYING]
     assert MethodIssue.objects.filter(pk=early.pk).exists()
@@ -376,7 +377,7 @@ def test_a_forecast_from_two_mornings_before_or_a_refused_one_holds_no_day(ready
 def test_a_failed_calculation_takes_a_refused_forecast_of_another_version_too(
     ready: Morning,
 ) -> None:
-    live(ready, LAST, status="too_few_members", payloads=None, outage_scenarios=None, steps=None)
+    live(ready, LAST, status="too_few_members")
     fake_version(ready.monkeypatch, status="missing_hours")
     assert finish(press(ready, LAST)) == [("not_computed", "missing_hours")]
     assert forecasts(ready, LAST) == []
@@ -388,8 +389,7 @@ def test_a_day_too_early_to_calculate_loses_its_old_forecast_at_the_press(site: 
     period = computable_period(site.plant, site.now)
     assert period is not None
     assert (period.first, period.last) == (early, LAST)
-    fake_version(site.monkeypatch, status="short_meter_history")
-    assert finish(press(site, early, early)) == [("not_computed", "short_meter_history")]
+    assert finish(press(site, early, early)) == [("not_computed", "too_few_members")]
     assert forecasts(site, early) == []
     later = computable_period(site.plant, site.now)
     assert later is not None

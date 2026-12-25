@@ -5,17 +5,17 @@ fills from the newest day back as each is calculated. A platform administrator c
 A day holds its forecast when the live issue made the morning before, ahead of first light, is of the
 present version and no reserve (`src/pyracast/plants/present_version.py`); nothing replaces that one.
 Estimates start at least two days into the named weather archive and 60 days after the plant's
-[history start](forecast-issuance.md#when-a-morning-runs), including any later capacity start.
+[history start](forecast-issuance.md#when-a-morning-runs), including any later capacity start; a day that shows
+a forecast is renewed from the seventh day on.
 A plant can have one open request.
 
 - Days whose forecast is of another version become the present one's. From the plant's first held day on
-  this happens alone, and a reserve goes as soon as its day is over, even on a record under 60 days;
-  earlier days wait for a platform administrator, who can reach every day that still has such a
+  this happens alone, and a reserve goes as soon as its day is over; earlier days wait for a platform administrator, who can reach every day that still has such a
   forecast, or for a record edit that makes their estimate out of date. In one transaction per day the
   emails' links to the old forecasts are cleared, their updates and every row of other versions deleted
   and the new estimate stored (`src/pyracast/method_forecasts/retrospective_swap.py`). Sent emails keep
   their status, time and recipients. A day without enough data keeps only the reason; after a
-  technical fault everything stays and the day is offered again.
+  technical fault everything stays and the day is offered again. Deleted plants keep their rows.
 - No unit starts between 08:30 and 10:00 plant time (`past_days_rest` in `src/pyracast/update_clock.py`);
   a running one may end.
 - Missing days are queued newest first, after estimates an outage or capacity edit made stale, once the
@@ -52,7 +52,7 @@ A plant can have one open request.
   [the version of tomorrow](../FORECAST_METHOD.md#versions). It never calls a provider.
   Units share the [background slot](background-processing.md) and yield to live work without spending an
   attempt.
-- The old estimate remains visible until its replacement commits. A change during calculation can
+- A change during calculation can
   invalidate the replacement and trigger fresh planning; a changed location makes a missing day due again.
 - If renewing an estimate of the present version fails, the old result stays and the console gives the
   reason. After a final refusal, automatic work waits for the records to change; a platform

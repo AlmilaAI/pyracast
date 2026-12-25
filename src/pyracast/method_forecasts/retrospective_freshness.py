@@ -77,6 +77,12 @@ class SlotAssessment:
         return self.state in (SlotState.HELD_LIVE, SlotState.CURRENT)
 
     @property
+    def by_an_earlier_method(self) -> bool:
+        return self.state == SlotState.OTHER_VERSION or (
+            self.state == SlotState.STALE and self.source_version != present_version.PRESENT_VERSION
+        )
+
+    @property
     def saved(self) -> bool:
         return self.stands and not self.has_other_rows
 

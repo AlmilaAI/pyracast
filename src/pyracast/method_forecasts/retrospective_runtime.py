@@ -57,10 +57,11 @@ from .models import (
 )
 from .plan_replay import verified_plan_replays
 from .retrospective import (
+    KEEPS_THE_DAY,
     classify_withdrawal_slots,
     finish_if_complete,
-    first_day_with_history,
     latest_inputs,
+    too_early,
 )
 from .retrospective_freshness import (
     Slot,
@@ -79,14 +80,6 @@ from .retrospective_swap import (
 from .runtime import lock_plant_for_forecast, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
-# A fault, or records that moved on, says nothing about the day: what it shows stays.
-KEEPS_THE_DAY = frozenset(
-    (
-        MethodIssueStatus.METHOD_ERROR,
-        MethodIssueStatus.ATTEMPTS_EXHAUSTED,
-        *RetrospectiveRefusalReason,
-    )
-)
 
 
 @dataclass(frozen=True)
@@ -403,7 +396,7 @@ def _leaves_no_forecast(
     request = unit.request
     asked = request.origin == RequestOrigin.MANUAL and request.withdrawal_id is None
     return assessment.state == SlotState.OTHER_VERSION or (
-        asked and assessment.source_version != present_version.PRESENT_VERSION
+        asked and assessment.by_an_earlier_method
     )
 
 
@@ -553,10 +546,13 @@ def deliver_retrospective_unit(
     try:
         if horizons(unit.slot_at, plant.region.timezone)[0] != unit.target_date:
             result = RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
-        elif unit.target_date < first_day_with_history(
-            request.facts, request.capacity, renewing=unit.replaces_issue_id is not None
+        elif reason := too_early(
+            request.facts,
+            request.capacity,
+            unit.target_date,
+            renewing=unit.replaces_issue_id is not None,
         ):
-            result = RetrospectiveResult([], None, MethodIssueStatus.SHORT_METER_HISTORY)
+            result = RetrospectiveResult([], None, reason)
         else:
             result = compute_retrospective(
                 plant,

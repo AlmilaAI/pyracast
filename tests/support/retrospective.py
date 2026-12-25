@@ -86,6 +86,7 @@ def held_issue(
     reference_at: datetime | None = None,
     version: str = VERSION,
     diagnostics: dict[str, object] | None = None,
+    status: str = "issued",
 ) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=facts.plant,
@@ -100,10 +101,10 @@ def held_issue(
         issued_at=issued_at,
         mode="paid",
         origin=origin,
-        status="issued",
+        status=status,
         inputs=held_inputs(issued_at) if inputs is None else inputs,
         diagnostics={} if diagnostics is None else diagnostics,
-        payloads={"60": {}},
-        outage_scenarios={"60": {}},
-        steps=[{}],
+        payloads={"60": {}} if status == "issued" else None,
+        outage_scenarios={"60": {}} if status == "issued" else None,
+        steps=[{}] if status == "issued" else None,
     )

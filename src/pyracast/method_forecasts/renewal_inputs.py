@@ -4,20 +4,13 @@ from collections.abc import Collection, Mapping
 from datetime import date
 from decimal import Decimal
 
-from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantCapacity, PlantMethodFacts
+from pyracast.plants.models import MethodIssue, MethodIssueStatus
 from pyracast.regions.models import Region
 
-from .gate import DAY
-from .retrospective import first_day_with_history
 from .weather_history_state import active_feeds
 
 type Point = tuple[Decimal, Decimal]
-
-
-def first_calculable_day(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
-    return max(SINGLE_RUNS_FROM.date() + 2 * DAY, first_day_with_history(facts, capacity))
 
 
 def weather_points() -> dict[Point, bool]:

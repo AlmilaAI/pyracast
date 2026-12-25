@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.db import DatabaseError
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -34,16 +34,15 @@ from pyracast.method_forecasts.renewal_inputs import (
     Point,
     days_with_a_forecast,
     earlier_weather_is_in,
-    first_calculable_day,
     weather_points,
 )
 from pyracast.method_forecasts.retrospective import (
+    KEEPS_THE_DAY,
     MAX_UNITS,
     Selection,
-    first_day_with_history,
-    issue_keys,
+    days_left_empty,
+    missing_days,
     read_selection,
-    refused_units,
     selection_plant,
     start_retrospective,
 )
@@ -52,13 +51,9 @@ from pyracast.method_forecasts.retrospective_progress import (
     rounded_minutes,
     time_left,
 )
-from pyracast.plants.models import (
-    MethodIssueStatus,
-    Plant,
-    ProductionObservation,
-)
+from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
-from pyracast.update_clock import update_windows
+from pyracast.update_clock import PAST_DAYS_AFTER, update_windows
 
 from .retrospective_labels import DAY_TAKES, duration_label, reason_label
 
@@ -67,9 +62,6 @@ if TYPE_CHECKING:
 
 DAY = timedelta(days=1)
 PANEL = "past-forecasts"
-FAULTS = (MethodIssueStatus.METHOD_ERROR, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
-KEEPS_THE_DAY = frozenset((*FAULTS, RetrospectiveRefusalReason.INVALID_EVIDENCE))
-SHORT_RECORD = (MethodIssueStatus.SHORT_METER_HISTORY, MethodIssueStatus.SHORT_ANALOG_HISTORY)
 BLOCKS = {
     "not_now": gettext_lazy("The plant cannot be calculated at present"),
     "no_weather": gettext_lazy("No stored weather data for this location"),
@@ -100,6 +92,8 @@ class PlantDays:
     busy: bool = False
     # Why no day of the plant can be calculated yet.
     block: str = ""
+    # Days left whose records or weather never allow a forecast.
+    out_of_reach: Mapping[date, str] = field(default_factory=dict)
     missing: frozenset[date] = frozenset()
     # Refused days without any forecast; the page of one plant lists them with its calculation.
     empty: Mapping[date, str] = field(default_factory=dict)
@@ -111,20 +105,6 @@ class PlantDays:
     @property
     def waits(self) -> bool:
         return bool(self.block) or self.running or self.busy
-
-    @property
-    def out_of_reach(self) -> dict[date, str]:
-        """Days left whose records or weather never allow a forecast."""
-        selection = self.selection
-        if self.block or selection is None:
-            return {}
-        history = first_day_with_history(selection.facts, selection.capacity)
-        calculable = first_calculable_day(selection.facts, selection.capacity)
-        return {
-            day: "short_meter_history" if day < history else "too_few_members"
-            for day in self.left
-            if day < calculable
-        }
 
     @property
     def renewed(self) -> int:
@@ -145,9 +125,7 @@ class PlantDays:
     @property
     def renewable(self) -> frozenset[date]:
         """Days left that a press asks for; those out of reach only lose their old forecast."""
-        if self.waits or self.selection is None or (period := self.selection.period) is None:
-            return frozenset()
-        return frozenset(day for day in self.left if day >= period.first)
+        return frozenset() if self.waits else self.left
 
     @property
     def fresh(self) -> frozenset[date]:
@@ -242,6 +220,12 @@ def _block(selection: Selection | None, weather: Mapping[Point, bool]) -> str:
     return "" if complete else "weather_arriving"
 
 
+def _out_of_reach(
+    selection: Selection | None, left: frozenset[date], block: str
+) -> Mapping[date, str]:
+    return {} if block or selection is None else days_left_empty(selection, left)
+
+
 def all_plants(now: datetime) -> list[PlantDays]:
     """The plants with a day left or a run of their own, ordinary workspaces first."""
     plants = list(
@@ -259,6 +243,7 @@ def all_plants(now: datetime) -> list[PlantDays]:
         if not left[plant.pk] and plant.pk not in runs:
             continue
         selection = read_selection(plant, now) if left[plant.pk] else None
+        block = _block(selection, weather)
         rows.append(
             PlantDays(
                 plant,
@@ -266,51 +251,28 @@ def all_plants(now: datetime) -> list[PlantDays]:
                 selection,
                 runs.get(plant.pk),
                 plant.pk in busy,
-                _block(selection, weather),
+                block,
+                _out_of_reach(selection, left[plant.pk], block),
                 empty=empty.get(plant.pk, {}),
             )
         )
     return rows
 
 
-def _missing_days(selection: Selection | None) -> frozenset[date]:
-    """The days without a forecast, except those that the same records cannot give one."""
-    if selection is None or (period := selection.period) is None:
-        return frozenset()
-    plant = selection.plant
-    newer_production = ProductionObservation.objects.filter(
-        plant=plant,
-        is_current=True,
-        starts_at__lt=OuterRef("slot_at"),
-        created_at__gt=OuterRef("finished_at"),
-    )
-    impossible = (
-        refused_units(plant)
-        .filter(request__facts=selection.facts, request__capacity=selection.capacity)
-        .exclude(reason__in=FAULTS)
-        .exclude(Exists(newer_production), reason__in=SHORT_RECORD)
-    )
-    issued = issue_keys(plant).filter(status=MethodIssueStatus.ISSUED)
-    taken = {
-        *issued.values_list("target_date", flat=True),
-        *impossible.values_list("target_date", flat=True),
-    }
-    first = max(period.first, first_calculable_day(selection.facts, selection.capacity))
-    span = (period.last - first).days + 1
-    return frozenset(first + offset * DAY for offset in range(span)) - taken
-
-
 def one_plant(plant: Plant, selection: Selection | None) -> PlantDays:
     left = other_version_days([plant.pk])
     runs, busy = _latest_runs(left)
+    block = _block(selection, weather_points())
+    days = left[plant.pk]
     return PlantDays(
         plant,
-        left[plant.pk],
+        days,
         selection,
         runs.get(plant.pk),
         plant.pk in busy,
-        _block(selection, weather_points()),
-        _missing_days(selection),
+        block,
+        _out_of_reach(selection, days, block),
+        frozenset() if days or selection is None else missing_days(selection),
     )
 
 
@@ -378,7 +340,7 @@ def _time_left(running: Sequence[PlantDays], now: datetime) -> str:
     )
     remaining = sum(row.run.total - row.run.done for row in running if row.run is not None)
     finishes = cast("tuple[datetime, ...]", tuple(reversed(newest)))
-    minutes = time_left(now, remaining, finishes, update_windows(now, DAY))
+    minutes = time_left(now, remaining, finishes, update_windows(now, DAY, after=PAST_DAYS_AFTER))
     return "" if minutes is None else duration_label(minutes)
 
 
@@ -443,7 +405,7 @@ def plant_panel(
     if (plant := selection_plant(region_id)) is None:
         return None
     row = one_plant(plant, selection)
-    missing = 0 if row.left else len(row.missing)
+    missing = len(row.missing)
     if not (row.left or missing or row.run):
         return None
     return {
@@ -470,6 +432,7 @@ def _start(actor: User, row: PlantDays, now: datetime) -> bool:
             expected_facts=selection.facts.pk,
             expected_capacity=selection.capacity.pk,
             now=now,
+            only=days,
         )
     except DomainError as refusal:
         return refusal.code == ErrorCode.PENDING_REQUEST_LIMIT

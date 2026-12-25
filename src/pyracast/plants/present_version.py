@@ -4,7 +4,13 @@ from datetime import timedelta
 
 from django.db.models import DateTimeField, F, Func, Q, QuerySet
 
-from .models import ForecastSeries, MethodIssue, MethodIssueOrigin, MethodIssueStatus
+from .models import (
+    RESERVE_FOR,
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+)
 
 PRESENT_VERSION: str = ForecastSeries.OPEN_BLEND_V7
 
@@ -15,7 +21,7 @@ def of_another_version() -> Q:
 
 def reserve() -> Q:
     """A forecast that stood in for a morning on which the usual one could not be made."""
-    return Q(diagnostics__has_key="reserve_for")
+    return Q(diagnostics__has_key=RESERVE_FOR)
 
 
 def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
