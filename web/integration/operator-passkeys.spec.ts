@@ -730,6 +730,7 @@ test("retrospective Start confirms once and sends the selected dates once", asyn
     await useSeededPasskey(page, context);
     const path = referencePlant + "retrospective/";
     await page.goto(path);
+    await page.getByText("Only certain days", { exact: true }).click();
     const firstDay = page.getByLabel("First day");
     const lastDay = page.getByLabel("Last day");
     const start = page.getByRole("button", {
