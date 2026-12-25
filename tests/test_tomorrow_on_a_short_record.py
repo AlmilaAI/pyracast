@@ -11,6 +11,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
+from pyracast.method_forecasts.issued_days import forward_identity
 from pyracast.method_forecasts.replay_reads import run_arm
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -23,6 +24,7 @@ from pyracast.weather_centres.runs import cloud_run, ensemble_run, evening_run
 from tests.support.centre_weather import keep
 from tests.support.clouded_morning import SITE, clouded_plant, updated
 from tests.support.forecast_replay import prepare_recorded_issue
+from tests.support.invariants import stored_again
 from tests.support.method_issues import enrol_capacity
 from tests.support.morning_history import (
     AFTER,
@@ -66,13 +68,13 @@ def _tomorrow(plant: Plant) -> MethodIssue:
     return MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
 
 
-def _provisional_days(member: User, plant: Plant) -> int | None:
+def _provisional_days(member: User, plant: Plant, day: date = TOMORROW) -> int | None:
     client = Client()
     client.force_login(member)
     answer = client.get(
         f"/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}"
         f"/plants/{plant.pk}/forecast/",
-        {"date": TOMORROW.isoformat()},
+        {"date": day.isoformat()},
     ).json()
     assert answer["result"]["energy_mwh"] > 0
     days: int | None = answer["provisional_record_days"]
@@ -105,6 +107,22 @@ def test_tomorrow_takes_the_newest_version_from_the_first_forecast_on(
     row = _tomorrow(plant)
     assert (row.status, row.diagnostics["method"]["record_days"]) == ("issued", record_days)
     assert _provisional_days(member, plant) == provisional
+
+
+def test_a_long_record_is_provisional_where_the_models_in_hand_know_few_of_its_days(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, plant = seeded(180)
+    run_morning_schedule(plant, monkeypatch)
+    row = MethodIssue.objects.get(plant=plant, target_date=AFTER)
+    assert row.version == SHARED
+    assert forward_identity(plant.pk, AFTER, SEND) is not None
+
+    method = row.diagnostics["method"] | {"record_days": 13}
+    stored_again(row, diagnostics=row.diagnostics | {"method": method})
+
+    assert _provisional_days(member, plant, AFTER) == 13
+    assert forward_identity(plant.pk, AFTER, SEND) is None
 
 
 def test_six_counted_days_bring_no_forecast(seeded: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
