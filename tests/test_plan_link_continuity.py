@@ -268,7 +268,7 @@ def test_a_renumbered_unit_held_by_another_plant_of_the_workspace_goes_to_review
         OfficialScheduleDiscoveryError.AMBIGUOUS,
     )
     assert list(OfficialScheduleMapping.objects.filter(plant=world.plant)) == [mapping]
-    assert schedule_steps(world.plant, world.clock.now).review
+    assert schedule_steps([world.plant.pk], world.clock.now)[world.plant.pk].review
 
 
 def test_daily_collection_uses_the_dated_organization_of_an_unchanged_unit(
@@ -608,7 +608,7 @@ def test_a_removed_plan_link_stays_removed_across_a_reconnect(
     world.clock.at(market_time(RECONNECT_DAY, 12))
     assert DISCOVERY not in world.settle()
     assert world.server.catalogue_calls()[rounds:] == CATALOGUE_ROUND
-    assert schedule_steps(world.plant, world.clock.now).review
+    assert schedule_steps([world.plant.pk], world.clock.now)[world.plant.pk].review
 
 
 def test_a_same_day_automatic_closure_does_not_veto_its_plan_identity(
@@ -743,7 +743,7 @@ def test_a_mapping_change_hold_survives_a_reconnect(
         ).exists()
         world.meter_readings((LAST_DAY,))
         assert world.plan_differences(world.viewer)[LAST_DAY] is None
-        assert schedule_steps(world.plant, world.clock.now).basis
+        assert schedule_steps([world.plant.pk], world.clock.now)[world.plant.pk].basis
         return
     assert list(OfficialScheduleMapping.objects.all()) == [mapping]
     mapping.refresh_from_db()
@@ -759,7 +759,7 @@ def test_a_mapping_change_hold_survives_a_reconnect(
     assert not OfficialScheduleJob.objects.filter(
         mapping=mapping, target_date=LAST_DAY, status=EpiasJobStatus.RUNNING
     ).exists()
-    assert schedule_steps(world.plant, world.clock.now).review
+    assert schedule_steps([world.plant.pk], world.clock.now)[world.plant.pk].review
     assert request_official_schedule_recheck(
         world.operator, world.plant.pk, FIRST_DAY, now=world.clock.now
     )

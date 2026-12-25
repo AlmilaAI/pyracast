@@ -27,7 +27,7 @@ BEFORE = [
     ("forecasts", "0015_remove_collection_phase"),
     ("incidents", "0018_drop_seasonal_reference_reason"),
     ("notifications", "0032_updates_throughout_the_day"),
-    ("plants", "0046_open_blend_v5_shared"),
+    ("plants", "0047_open_blend_v6"),
     ("regions", "0013_region_purge_not_before"),
 ]
 # A release may stop between two of the migrations; the next one goes on from there.

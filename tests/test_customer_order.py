@@ -41,11 +41,7 @@ from pyracast.method_forecasts.scheduler import (
     dispatch_method_issues,
     pending_method_job_ids,
 )
-from pyracast.notifications.models import (
-    ReminderRecipient,
-    ReminderRecipientTie,
-    ReminderSchedule,
-)
+from pyracast.notifications.models import ReminderRecipientTie, ReminderSchedule
 from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.background import dispatch_background
 from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
@@ -60,7 +56,7 @@ from pyracast.plants.production_import_jobs import upload
 from pyracast.regions.customer_order import CustomerRank, plant_rank
 from pyracast.regions.models import Region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.customer_ranks import only_pyracast_looks
+from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.domain import NOW, System
 from tests.support.meter_acquisition import install_store
 from tests.support.method_issues import LIVE_SLOT, enroll, pending_slot
@@ -70,15 +66,6 @@ from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 MINUTE = timedelta(minutes=1)
-
-
-def mail_to(plant: Plant, *, enabled: bool = True) -> ReminderRecipient:
-    schedule = ReminderSchedule.objects.create(
-        region=plant.region, enabled=enabled, effective_from=NOW
-    )
-    return ReminderRecipient.objects.create(
-        schedule=schedule, address="plant@example.com", key="plant@example.com"
-    )
 
 
 def untied(_: System, plant: Plant) -> None:

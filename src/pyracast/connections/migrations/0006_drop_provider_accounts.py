@@ -19,7 +19,7 @@ class Migration(migrations.Migration):
         ("admin", "0003_logentry_add_action_flag_choices"),
         ("connections", "0005_provider_account_key_fingerprint"),
         ("forecasts", "0016_drop_provider_forecasts"),
-        ("plants", "0047_drop_calibration"),
+        ("plants", "0048_drop_calibration"),
         ("regions", "0014_drop_provider_records"),
     ]
 

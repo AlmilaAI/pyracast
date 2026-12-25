@@ -5192,7 +5192,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/IncidentListOutput"
+                                    "$ref": "#/components/schemas/StillOpenOutput"
                                 }
                             }
                         },
@@ -11413,11 +11413,10 @@
                     "licence_power",
                     "agreement_power",
                     "export_limit",
-                    "inverter_capacity",
-                    "agreement_and_export_limit"
+                    "inverter_capacity"
                 ],
                 "type": "string",
-                "description": "* `licence_power` - Licence Power\n* `agreement_power` - Agreement Power\n* `export_limit` - Export Limit\n* `inverter_capacity` - Inverter Capacity\n* `agreement_and_export_limit` - Agreement And Export Limit"
+                "description": "* `licence_power` - Licence Power\n* `agreement_power` - Agreement Power\n* `export_limit` - Export Limit\n* `inverter_capacity` - Inverter Capacity"
             },
             "MountCardEnum": {
                 "enum": ["roof", "ground_fixed", "tracker", "other"],
@@ -11632,9 +11631,9 @@
                 "description": "* `valid` - Valid\n* `outage` - Outage\n* `curtailed` - Curtailed\n* `invalid` - Invalid"
             },
             "OpenLossQuestionKindEnum": {
-                "enum": ["still_so", "expected_return"],
+                "enum": ["still_so", "expected_return", "ran_over"],
                 "type": "string",
-                "description": "* `still_so` - Still so\n* `expected_return` - Expected return"
+                "description": "* `still_so` - Still so\n* `expected_return` - Expected return\n* `ran_over` - Ran over"
             },
             "OutageCandidate": {
                 "type": "object",
@@ -12178,8 +12177,21 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "forecast_updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
                     "forecast_calculated_afterwards": {
                         "type": "boolean"
+                    },
+                    "assumed_state": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AssumedStateOutput"
+                            }
+                        ],
+                        "nullable": true
                     },
                     "provisional_production": {
                         "$ref": "#/components/schemas/ProvisionalProductionEnum"
@@ -12246,6 +12258,7 @@
                     }
                 },
                 "required": [
+                    "assumed_state",
                     "compared_intervals",
                     "date",
                     "forecast_calculated_afterwards",
@@ -12253,6 +12266,7 @@
                     "forecast_error_share",
                     "forecast_error_total_mwh",
                     "forecast_slot_at",
+                    "forecast_updated_at",
                     "hours",
                     "lower_error",
                     "plan_error_average_mwh",
@@ -12389,6 +12403,11 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "first_daily_forecast_date": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "evaluated_at": {
                         "type": "string",
                         "format": "date-time"
@@ -12412,6 +12431,9 @@
                         "type": "integer"
                     },
                     "compared_days": {
+                        "type": "integer"
+                    },
+                    "daylight_intervals": {
                         "type": "integer"
                     },
                     "compared_intervals": {
@@ -12475,10 +12497,12 @@
                     "compared_intervals",
                     "comparison_interval_minutes",
                     "configuration_id",
+                    "daylight_intervals",
                     "days",
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "first_daily_forecast_date",
                     "first_forecast_date",
                     "forecast_error_average_mwh",
                     "forecast_error_share",
@@ -12820,6 +12844,11 @@
                     "production_by_upload": {
                         "type": "boolean",
                         "default": false
+                    },
+                    "has_confirmed_file": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "True while a confirmed production file is still being saved."
                     },
                     "old_production_day": {
                         "type": "string",
@@ -13176,11 +13205,11 @@
                         "minimum": 0,
                         "nullable": true
                     },
-                    "surplus_to_grid": {
+                    "zero_export_device": {
                         "nullable": true,
                         "oneOf": [
                             {
-                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                                "$ref": "#/components/schemas/ZeroExportDeviceEnum"
                             },
                             {
                                 "$ref": "#/components/schemas/NullEnum"
@@ -14926,17 +14955,6 @@
                         "format": "double",
                         "nullable": true
                     },
-                    "export_limit_source": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/ValueSourceEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
                     "seller": {
                         "$ref": "#/components/schemas/SellerKindEnum"
                     },
@@ -14987,7 +15005,6 @@
                 "required": [
                     "arrays",
                     "export_limit_mw",
-                    "export_limit_source",
                     "forecast_reasons",
                     "grid_level",
                     "grid_level_source",
@@ -15472,6 +15489,16 @@
                     "ends_at": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "stations_back": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 100,
+                            "minimum": 1
+                        },
+                        "maxItems": 100,
+                        "minItems": 1
                     }
                 },
                 "required": ["ends_at", "expected_revision"]
@@ -16094,11 +16121,11 @@
                         "minimum": 0,
                         "nullable": true
                     },
-                    "surplus_to_grid": {
+                    "zero_export_device": {
                         "nullable": true,
                         "oneOf": [
                             {
-                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                                "$ref": "#/components/schemas/ZeroExportDeviceEnum"
                             },
                             {
                                 "$ref": "#/components/schemas/NullEnum"
@@ -16210,11 +16237,11 @@
                         "minimum": 0,
                         "nullable": true
                     },
-                    "surplus_to_grid": {
+                    "zero_export_device": {
                         "nullable": true,
                         "oneOf": [
                             {
-                                "$ref": "#/components/schemas/SurplusToGridEnum"
+                                "$ref": "#/components/schemas/ZeroExportDeviceEnum"
                             },
                             {
                                 "$ref": "#/components/schemas/NullEnum"
@@ -16274,6 +16301,190 @@
                 },
                 "required": ["expected_revision", "question"]
             },
+            "StillOpenOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "kind": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentKindEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "title": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "notes": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "planned": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "ended_from_production": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "effect": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/OutageEffectEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 32767,
+                            "minimum": 0
+                        },
+                        "readOnly": true
+                    },
+                    "available_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "declared_configuration_id": {
+                        "type": "integer"
+                    },
+                    "status": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentStatusEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "pending_request_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "pending_return_request_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_question": {
+                        "nullable": true,
+                        "readOnly": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/OpenLossQuestionKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "open_loss_next_ask_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_answer_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_recorded_by": {
+                        "type": "string",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_confirmed_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "forecast_update": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastUpdateImpactOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "change_follow_up": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ChangeFollowUpOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "available_dc_mw",
+                    "created_at",
+                    "declared_configuration_id",
+                    "effect",
+                    "ended_from_production",
+                    "ends_at",
+                    "expected_return_on",
+                    "id",
+                    "kind",
+                    "notes",
+                    "open_loss_answer_id",
+                    "open_loss_confirmed_on",
+                    "open_loss_next_ask_on",
+                    "open_loss_question",
+                    "open_loss_recorded_by",
+                    "pending_request_id",
+                    "pending_return_request_id",
+                    "planned",
+                    "revision",
+                    "starts_at",
+                    "stations_out",
+                    "status",
+                    "title",
+                    "updated_at"
+                ]
+            },
             "StorageCouplingEnum": {
                 "enum": ["ac", "dc"],
                 "type": "string",
@@ -16299,11 +16510,6 @@
                     }
                 },
                 "required": ["editing"]
-            },
-            "SurplusToGridEnum": {
-                "enum": ["yes", "no", "not_sure"],
-                "type": "string",
-                "description": "* `yes` - Yes\n* `no` - No\n* `not_sure` - Not sure"
             },
             "TariffTimeStructureEnum": {
                 "enum": ["single_rate", "time_of_use"],
@@ -16523,6 +16729,11 @@
                 "enum": ["admin", "viewer"],
                 "type": "string",
                 "description": "* `admin` - Administrator\n* `viewer` - Viewer"
+            },
+            "ZeroExportDeviceEnum": {
+                "enum": ["no", "yes", "not_sure"],
+                "type": "string",
+                "description": "* `no` - No\n* `yes` - Yes, nothing goes to the grid\n* `not_sure` - Not sure"
             },
             "ZeroPriceHoursOutput": {
                 "type": "object",

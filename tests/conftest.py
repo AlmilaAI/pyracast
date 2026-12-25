@@ -19,6 +19,7 @@ from pytest_django import DjangoDbBlocker
 from pyracast import provider_retry
 
 pytest.register_assert_rewrite("tests.support")
+pytest_plugins = ("tests.support.hung_tests",)
 
 # The gate must be reproducible across runs and workers; `explore` is for local searches.
 settings.register_profile("gate", derandomize=True, deadline=None, database=None)
@@ -35,6 +36,7 @@ TOOLING = frozenset(
         "test_capacity_measurement",
         "test_ci_artifacts",
         "test_ci_images",
+        "test_ci_ports",
         "test_ci_result",
         "test_container_log_lines",
         "test_database_dead_peer",
@@ -55,9 +57,11 @@ TOOLING = frozenset(
         "test_dev_dependencies",
         "test_dev_launcher",
         "test_documentation",
+        "test_draft_tests",
         "test_same_tree",
         "test_edge_gate",
         "test_er_diagram",
+        "test_example_mail",
         "test_forecast_method_reference_script",
         "test_gmail_authorization",
         "test_hooks",
@@ -107,6 +111,7 @@ SUBPROCESS = frozenset(
         "test_deployment_previous_helper",
         "test_deployment_reset",
         "test_dev_launcher",
+        "test_draft_tests",
         "test_environment",
         "test_er_diagram",
         "test_forecast_method_purity",

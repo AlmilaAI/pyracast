@@ -94,9 +94,9 @@ function sizeErrors(answers: DraftAnswers, context: AnswerContext): StepErrors {
     }
     if (
         answers.licence_choice === "unlicensed_own_site" &&
-        !answers.surplus_to_grid
+        !answers.zero_export_device
     )
-        errors.surplus_to_grid = "chooseOne";
+        errors.zero_export_device = "chooseOne";
     if (!answers.production_start)
         errors.production_start = "chooseProductionStart";
     else if (answers.production_start > context.today)

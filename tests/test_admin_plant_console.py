@@ -2221,7 +2221,7 @@ def test_console_add_plant_records_layout_regime_and_equipment(
             "licence_choice": "unlicensed_own_site",
             "dc_capacity_mw": "1.5",
             "permitted_power_mw": "1.2",
-            "surplus_to_grid": "no",
+            "zero_export_device": "yes",
             "production_start": plant_today().isoformat(),
             "site_equipment": "storage",
         },
@@ -2275,7 +2275,7 @@ def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> No
             "licence_choice": "unlicensed_own_site",
             "dc_capacity_mw": "1.5",
             "permitted_power_mw": "1.2",
-            "surplus_to_grid": "yes",
+            "zero_export_device": "no",
             "production_start": plant_today().isoformat(),
             "site_equipment": "none",
         },
@@ -2283,7 +2283,7 @@ def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> No
     assert created.status_code == 302, created.content
     region = Region.objects.get(tenant=tenant)
     plant = Plant.objects.get(region=region)
-    both_assumed = {"inverter_capacity_mw": "assumed", "export_limit_mw": "assumed"}
+    assumed = {"inverter_capacity_mw": "assumed"}
 
     def save(**changes: str) -> tuple[int, dict[str, str]]:
         saved = client.post(
@@ -2294,9 +2294,8 @@ def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> No
         [row] = capacity_rows(capacity)
         return capacity.revision, dict(row.provenance)
 
-    assert save(name="Renamed") == (1, both_assumed)
-    assert save(inverter_capacity_mw="1.1") == (2, {"export_limit_mw": "assumed"})
-    assert save(export_limit_mw="0.9") == (3, {})
+    assert save(name="Renamed") == (1, assumed)
+    assert save(inverter_capacity_mw="1.1") == (2, {})
 
 
 def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
@@ -2765,7 +2764,7 @@ def test_console_regime_renders_localized_badges_numbers_and_scheme_labels() -> 
     assert "<dt>Yerli katk\u0131 veya ek destek</dt><dd>Evet · Domestic panel</dd>" in tr
 
 
-def test_console_add_plant_surplus_refusal_direction_prompt_and_seller_other_limit() -> None:
+def test_console_add_plant_device_refusal_direction_prompt_and_seller_other_limit() -> None:
     admin_client, _ = verified_admin()
     system = make_system(approved=True)
     url = f"/admin/workspaces/{system.tenant.pk}/plants/new/"
@@ -2783,12 +2782,12 @@ def test_console_add_plant_surplus_refusal_direction_prompt_and_seller_other_lim
     assert ">Choose</option>" in _select_html(en_page, "direction")
     assert ">Not applicable</option>" not in _select_html(en_page, "direction")
     assert ">Not applicable</option>" in _select_html(en_page, "seller")
-    assert ">Not applicable</option>" in _select_html(en_page, "surplus_to_grid")
+    assert ">Not applicable</option>" in _select_html(en_page, "zero_export_device")
 
     assert ">Seçin</option>" in _select_html(tr_page, "direction")
     assert ">Geçerli değil</option>" not in _select_html(tr_page, "direction")
     assert ">Geçerli değil</option>" in _select_html(tr_page, "seller")
-    assert ">Geçerli değil</option>" in _select_html(tr_page, "surplus_to_grid")
+    assert ">Geçerli değil</option>" in _select_html(tr_page, "zero_export_device")
 
     assert 'name="seller_other"' in en_page
     assert 'maxlength="200"' in en_page.split('name="seller_other"', 1)[1].split(">", 1)[0]
@@ -2802,7 +2801,7 @@ def test_console_add_plant_surplus_refusal_direction_prompt_and_seller_other_lim
         "licence_choice": "unlicensed_all_grid",
         "dc_capacity_mw": "10",
         "permitted_power_mw": "8",
-        "surplus_to_grid": "yes",
+        "zero_export_device": "no",
         "production_start": today,
         "site_equipment": "none",
     }

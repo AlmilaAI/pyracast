@@ -2077,7 +2077,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ),
     **_noted(OUTAGE, "PUT", INCIDENT_FORM | _body({"/expected_revision": VERSION})),
     (OUTAGE + "cancel/", "POST", "body:/expected_revision"): VERSION,
-    **_noted(OUTAGE + "resolve/", "POST", _body({"/expected_revision": VERSION, "/ends_at": TIME})),
+    **_noted(
+        OUTAGE + "resolve/",
+        "POST",
+        _body({"/expected_revision": VERSION, "/ends_at": TIME, "/stations_back/*": STATION}),
+    ),
     (OUTAGE + "still-open/", "POST", "body:/expected_revision"): VERSION,
     **{
         (route, "GET", pointer): TIME

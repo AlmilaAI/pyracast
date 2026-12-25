@@ -1018,6 +1018,7 @@ class ForecastSeries(models.TextChoices):
     OPEN_BLEND_V4 = "open-blend-v4", "Open Blend v4"
     OPEN_BLEND_V5 = "open-blend-v5", "Open Blend v5"
     OPEN_BLEND_V5_SHARED = "open-blend-v5-shared", "Open Blend v5 shared"
+    OPEN_BLEND_V6 = "open-blend-v6", "Open Blend v6"
 
 
 METHOD_SERIES = (
@@ -1026,9 +1027,14 @@ METHOD_SERIES = (
     ForecastSeries.OPEN_BLEND_V4,
     ForecastSeries.OPEN_BLEND_V5,
     ForecastSeries.OPEN_BLEND_V5_SHARED,
+    ForecastSeries.OPEN_BLEND_V6,
 )
 # These lower the cap in a recorded partial outage; the others take the method input alone.
-INVERTER_AC_SERIES = (ForecastSeries.OPEN_BLEND_V5, ForecastSeries.OPEN_BLEND_V5_SHARED)
+INVERTER_AC_SERIES = (
+    ForecastSeries.OPEN_BLEND_V5,
+    ForecastSeries.OPEN_BLEND_V5_SHARED,
+    ForecastSeries.OPEN_BLEND_V6,
+)
 
 
 class MethodIssueOrigin(models.TextChoices):
@@ -1191,6 +1197,10 @@ class PlantFactsValidity(models.Model):
 class MethodIssueQuerySet[M: MethodIssue = MethodIssue, Row = M](models.QuerySet[M, Row]):
     def customer_visible(self) -> Self:
         return self.filter(origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.RETROSPECTIVE))
+
+
+# In the diagnostics of an issue: the versions that failed for its day before the one that made it.
+FAILED_VERSIONS = "failed_versions"
 
 
 class MethodIssue(models.Model):

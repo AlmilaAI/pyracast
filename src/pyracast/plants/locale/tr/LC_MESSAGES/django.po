@@ -13,6 +13,12 @@ msgid_plural "%(count)d hours"
 msgstr[0] "%(count)d saat"
 msgstr[1] "%(count)d saat"
 
+msgid "%(count)d of %(daylight)d hours"
+msgstr "%(count)d/%(daylight)d saat"
+
+msgid "%(count)d of %(daylight)d quarter hours"
+msgstr "%(count)d/%(daylight)d çeyrek saat"
+
 msgid "%(count)d quarter hour"
 msgid_plural "%(count)d quarter hours"
 msgstr[0] "%(count)d çeyrek saat"
@@ -52,6 +58,12 @@ msgstr "Montaj açıklaması yalnızca montaj Başka seçildiğinde geçerlidir.
 
 msgid "AC-coupled"
 msgstr "AC bağlı"
+
+msgid "Absolute difference from production in every 15 minutes"
+msgstr "Her 15 dakikada üretimden farkın mutlak değeri"
+
+msgid "Absolute difference from production in every hour"
+msgstr "Her saatte üretimden farkın mutlak değeri"
 
 msgid "Acceptance date"
 msgstr "Kabul tarihi"
@@ -261,9 +273,6 @@ msgstr "Belge veya kayıt referansı"
 msgid "Does the plant hold a generation licence?"
 msgstr "Santralin üretim lisansı var mı?"
 
-msgid "Does the surplus go to the grid? (own site first)"
-msgstr "Fazla enerji şebekeye veriliyor mu? (önce kendi tesisi)"
-
 msgid "Domestic parts or other addition"
 msgstr "Yerli katkı veya ek destek"
 
@@ -369,6 +378,9 @@ msgstr[1] "En fazla %(decimals)d ondalık basamak girin."
 msgid "Enter values only for intervals that have already ended."
 msgstr "Yalnızca bitmiş aralıklar için değer girin."
 
+msgid "Error"
+msgstr "Hata"
+
 msgid "Evidence recorded."
 msgstr "Belge kaydedildi."
 
@@ -386,6 +398,9 @@ msgstr "MWh başına ücret"
 
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
+
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
 
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
@@ -465,6 +480,11 @@ msgstr "İnverter gücü bilinmiyor"
 
 msgid "Inverter power (AC)"
 msgstr "İnverter gücü (AC)"
+
+msgid ""
+"Is there a device that stops energy going to the grid? (own site first)"
+msgstr ""
+"Şebekeye enerji verilmesini engelleyen bir cihaz var mı? (önce kendi tesisi)"
 
 msgid ""
 "Is there energy storage (a battery) or other generation (wind, cogeneration)"
@@ -561,6 +581,9 @@ msgstr "Kuzeybatı"
 msgid "Not applicable"
 msgstr "Geçerli değil"
 
+msgid "Not counted"
+msgstr "Sayılmayan"
+
 msgid "Not declared yet."
 msgstr "Henüz girilmedi."
 
@@ -636,8 +659,20 @@ msgstr "Platform"
 msgid "Power in licence or connection agreement (MW, optional)"
 msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
 
+msgid "Prepared on"
+msgstr "Hazırlandığı gün"
+
+msgid "Production"
+msgstr "Üretim"
+
 msgid "Production changed"
 msgstr "Üretim değişti"
+
+msgid "Production in compared hours (%(unit)s)"
+msgstr "Karşılaştırılan saatlerde üretim (%(unit)s)"
+
+msgid "Production in compared quarter hours (%(unit)s)"
+msgstr "Karşılaştırılan çeyrek saatlerde üretim (%(unit)s)"
 
 msgid "Production missing"
 msgstr "Üretim eksik"
@@ -648,6 +683,9 @@ msgstr "Üretim henüz gelmedi"
 msgid "Provisional"
 msgstr "Geçici"
 
+msgid "Provisional meter values"
+msgstr "Geçici sayaç değerleri"
+
 msgid "Public and private services"
 msgstr "Kamu ve özel hizmetler"
 
@@ -656,6 +694,9 @@ msgstr "Alım başlangıcı"
 
 msgid "Pyracast (%(unit)s)"
 msgstr "Pyracast (%(unit)s)"
+
+msgid "Pyracast and first KGÜP"
+msgstr "Pyracast ve ilk KGÜP"
 
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"
@@ -675,6 +716,9 @@ msgstr "Mesken"
 
 msgid "Roof"
 msgstr "Çatı"
+
+msgid "Same"
+msgstr "Aynı"
 
 msgid "Same metering point"
 msgstr "Aynı ölçüm noktası"
@@ -705,6 +749,9 @@ msgstr "Yarı bütünleşik"
 
 msgid "Separate metering point"
 msgstr "Ayrı ölçüm noktası"
+
+msgid "Settlement (UEVM)"
+msgstr "Uzlaştırmaya esas veriş miktarı (UEVM)"
 
 msgid "Several directions"
 msgstr "Birkaç yöne"
@@ -772,6 +819,9 @@ msgstr ""
 
 msgid "The end date must be after the start date."
 msgstr "Bitiş tarihi başlangıç tarihinden sonra olmalıdır."
+
+msgid "The first version filed for the day"
+msgstr "Gün için girilen ilk sürüm"
 
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "
@@ -872,6 +922,12 @@ msgstr "Lisanssız, enerjinin tamamı şebekeye veriliyor"
 msgid "Unlicensed, its own site uses the energy first"
 msgstr "Lisanssız, enerjiyi önce kendi tesisi kullanıyor"
 
+msgid "Updated"
+msgstr "Güncellendi"
+
+msgid "Uploaded or typed in"
+msgstr "Dosyadan yüklenen veya elle girilen"
+
 msgid "West"
 msgstr "Batı"
 
@@ -902,5 +958,20 @@ msgstr "YEKDEM"
 msgid "Yes"
 msgstr "Evet"
 
+msgid "Yes, nothing goes to the grid"
+msgstr "Evet, şebekeye hiç verilmiyor"
+
 msgid "comparison"
 msgstr "karsilastirma"
+
+msgid "curtailment %(count)d"
+msgstr "kısıtlama %(count)d"
+
+msgid "missing data %(count)d"
+msgstr "veri eksik %(count)d"
+
+msgid "outage %(count)d"
+msgstr "kesinti %(count)d"
+
+msgid "the same as the Pyracast forecast on %(copied)d of %(days)d days"
+msgstr "%(days)d günün %(copied)d gününde Pyracast tahminiyle aynı"

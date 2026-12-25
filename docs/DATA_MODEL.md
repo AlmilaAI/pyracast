@@ -839,7 +839,7 @@ erDiagram
 - `methodissue_slot_day_uniq`: `UNIQUE INDEX ("plant_id", "slot_at", "target_date") WHERE "origin" IN ('live', 'retrospective')`
 - `methodissue_stages_chk`: `CHECK (("stages" IS NULL OR ("status" = 'issued' AND jsonb_typeof("stages") = 'object')))`
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'undeclared_array_direction', 'unsupported_export_limit', 'missing_inverter_capacity', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
-- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3', 'open-blend-v4', 'open-blend-v5', 'open-blend-v5-shared'))`
+- `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3', 'open-blend-v4', 'open-blend-v5', 'open-blend-v5-shared', 'open-blend-v6'))`
 
 #### `plants_methodissuerefusal`
 
@@ -1545,6 +1545,7 @@ erDiagram
         timestamp_with_time_zone created_at
         integer created_by_id FK "references auth_user.id"
         bigint tenant_id FK "nullable; references accounts_tenant.id"
+        varchar_120 source
     }
     outreach_mailrefusal {
         bigint id PK
@@ -1582,6 +1583,9 @@ erDiagram
         bigint mail_id FK, UK "references outreach_outreachmail.id"
         bigint plant_id FK "nullable; references plants_plant.id"
         bigint reminder_id FK, UK "nullable; references outreach_outreachmail.id"
+        date confirmed_on "nullable"
+        date extended_until "nullable"
+        bigint replaces_id FK "nullable; references outreach_offer.id"
     }
     outreach_offercounter {
         smallint year PK
@@ -1628,6 +1632,7 @@ erDiagram
         varchar_300 closing
         bigint comparison_id FK "nullable; references outreach_comparison.id"
         varchar_320 message_id
+        varchar_64 opened_digest
     }
     outreach_senderdetails {
         smallint id PK
@@ -1649,6 +1654,7 @@ erDiagram
     outreach_outreachmail ||--o| outreach_offer : "mail_id"
     plants_plant |o--o{ outreach_offer : "plant_id"
     outreach_outreachmail |o--o| outreach_offer : "reminder_id"
+    outreach_offer |o--o{ outreach_offer : "replaces_id"
     outreach_outreachmail ||--o{ outreach_outreachfile : "mail_id"
     auth_user ||--o{ outreach_outreachmail : "author_id"
     outreach_contact |o--o{ outreach_outreachmail : "contact_id"
@@ -1679,15 +1685,17 @@ erDiagram
 
 #### `outreach_offer`
 
-- `offer_accepted_chk`: `CHECK ((("accepted_on" IS NOT NULL AND "state" = 'accepted' AND "accepted_on" >= ("issued_on") AND "accepted_on" <= ("valid_until") AND NOT ("accepted_by" = '') AND NOT ("accepted_role" = '') AND NOT ("acceptance" = '')) OR (NOT ("state" = 'accepted') AND "acceptance" = '' AND "accepted_on" IS NULL)))`
+- `offer_accepted_chk`: `CHECK ((("accepted_on" IS NOT NULL AND "state" = 'accepted' AND "accepted_on" >= ("issued_on") AND "accepted_on" <= ("ends_on") AND NOT ("accepted_by" = '') AND NOT ("accepted_role" = '') AND NOT ("acceptance" = '')) OR (NOT ("state" = 'accepted') AND "acceptance" = '' AND "accepted_on" IS NULL)))`
+- `offer_confirmed_chk`: `CHECK (("confirmed_on" IS NULL OR ("confirmed_on" >= ("accepted_on") AND "state" = 'accepted')))`
 - `offer_dates_chk`: `CHECK (("ends_on" > ("starts_on") AND "valid_until" <= ("ends_on")))`
+- `offer_extended_chk`: `CHECK (("extended_until" IS NULL OR ("extended_until" > ("valid_until") AND "extended_until" <= ("ends_on"))))`
 - `offer_firm_chk`: `CHECK (("typed_firm_key" = '' OR "plant_id" IS NULL))`
 - `offer_issued_chk`: `CHECK ((("issued_on" IS NULL AND "state" = 'draft') OR (NOT ("state" = 'draft') AND "issued_on" IS NOT NULL AND "issued_on" <= ("valid_until") AND NOT ("seller_name" = '') AND NOT ("seller_mailbox" = ''))))`
 - `offer_number_uniq`: `UNIQUE ("year", "counter")`
-- `offer_plant_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, (DATERANGE("starts_on", "ends_on", '[]')) WITH &&, (DATERANGE("issued_on", CASE WHEN "state" = 'accepted' THEN NULL ELSE "valid_until" END, '[]')) WITH &&) WHERE (("state" IN ('open', 'talking', 'accepted') AND "plant_id" IS NOT NULL))`
+- `offer_plant_excl`: `EXCLUDE USING GIST ("plant_id" WITH =, (DATERANGE("starts_on", "ends_on", '[]')) WITH &&, (DATERANGE("issued_on", CASE WHEN "state" = 'accepted' THEN NULL ELSE COALESCE("extended_until", "valid_until") END, '[]')) WITH &&) WHERE (("state" IN ('open', 'talking', 'accepted') AND "plant_id" IS NOT NULL))`
 - `offer_price_chk`: `CHECK (("net_price" > 0 AND "total_price" >= ("net_price") AND "vat_rate" >= 0))`
 - `offer_state_chk`: `CHECK ("state" IN ('draft', 'open', 'talking', 'accepted', 'declined', 'new_terms', 'undelivered'))`
-- `offer_typed_plant_excl`: `EXCLUDE USING GIST ("typed_firm_key" WITH =, "plant_key" WITH =, (DATERANGE("starts_on", "ends_on", '[]')) WITH &&, (DATERANGE("issued_on", CASE WHEN "state" = 'accepted' THEN NULL ELSE "valid_until" END, '[]')) WITH &&) WHERE (("state" IN ('open', 'talking', 'accepted') AND NOT ("typed_firm_key" = '')))`
+- `offer_typed_plant_excl`: `EXCLUDE USING GIST ("typed_firm_key" WITH =, "plant_key" WITH =, (DATERANGE("starts_on", "ends_on", '[]')) WITH &&, (DATERANGE("issued_on", CASE WHEN "state" = 'accepted' THEN NULL ELSE COALESCE("extended_until", "valid_until") END, '[]')) WITH &&) WHERE (("state" IN ('open', 'talking', 'accepted') AND NOT ("typed_firm_key" = '')))`
 - column check (name generated by PostgreSQL): `CHECK ("counter" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("year" >= 0)`
 

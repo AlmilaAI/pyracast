@@ -38,12 +38,12 @@ class Migration(migrations.Migration):
         ("admin", "0003_logentry_add_action_flag_choices"),
         ("connections", "0005_provider_account_key_fingerprint"),
         ("forecasts", "0015_remove_collection_phase"),
-        ("plants", "0046_open_blend_v5_shared"),
+        ("plants", "0047_open_blend_v6"),
     ]
 
     operations: ClassVar[list[Operation]] = [
         migrations.RunPython(delete_calibration_events, migrations.RunPython.noop),
-        *operations("plants", "0047_drop_calibration"),
+        *operations("plants", "0048_drop_calibration"),
         migrations.DeleteModel(name="ForecastIssuance"),
         migrations.DeleteModel(name="PublishedSeries"),
         migrations.RemoveField(model_name="calibrationrun", name="comparison_activation"),

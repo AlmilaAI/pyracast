@@ -26,6 +26,7 @@ import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import { ComparisonExport } from "./comparison-export";
 import {
     calculatedAfterwardsRange,
+    planIsComparedForecast,
     provisionalRange,
     type ComparisonDayData,
     type MarkedRange,
@@ -199,6 +200,7 @@ export function ForecastPerformance({
                           ? first
                           : undefined
                 }
+                firstDailyForecast={known?.first_daily_forecast_date}
                 whole={address.whole}
                 picker={periodPicker}
                 onChoose={(next, whole) =>
@@ -367,20 +369,28 @@ function ComparisonResults({
         days.some((day) => day.date === selectedDay && day.hours.length > 0);
     const coverageKind =
         data.compared_days < data.requested_days ? "partial" : "all";
+    const intervals =
+        data.compared_intervals < data.daylight_intervals ? "partial" : "all";
     const baseCoverage =
         data.comparison_interval_minutes === 15
             ? t("coverage_quarters", {
                   coverage: coverageKind,
+                  intervals,
+                  daylight: data.daylight_intervals,
                   days: data.compared_days,
                   requested: data.requested_days,
                   count: data.compared_intervals,
               })
             : t("coverage_hours", {
                   coverage: coverageKind,
+                  intervals,
+                  daylight: data.daylight_intervals,
                   days: data.compared_days,
                   requested: data.requested_days,
                   hours: data.compared_intervals,
               });
+    const copiedDays = days.filter(planIsComparedForecast).length;
+    const everyPlanCopied = copiedDays > 0 && copiedDays === data.compared_days;
     const provisional = provisionalRange(days);
     const calculatedAfterwards = calculatedAfterwardsRange(days);
     const markEachDay = (range: MarkedRange) =>
@@ -417,7 +427,16 @@ function ComparisonResults({
                             headingLevel="h3"
                             intervalMinutes={data.comparison_interval_minutes}
                             source={data}
+                            sameAsCompared={everyPlanCopied}
                         />
+                        {copiedDays > 0 && !everyPlanCopied && (
+                            <p className="fine">
+                                {t("plan_same_on_days", {
+                                    copied: copiedDays,
+                                    days: data.compared_days,
+                                })}
+                            </p>
+                        )}
                         <p className="fine comparison-coverage">
                             {coverageText}
                         </p>

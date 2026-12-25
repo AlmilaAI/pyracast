@@ -1151,6 +1151,7 @@
             "updated_at": null
           },
           "freshness": "missing",
+          "has_confirmed_file": false,
           "issue": null,
           "old_production_day": null,
           "outage_scenario": null,
@@ -1245,8 +1246,10 @@
           "compared_intervals": 0,
           "comparison_interval_minutes": 60,
           "configuration_id": 1,
+          "daylight_intervals": 11,
           "days": [
             {
+              "assumed_state": null,
               "compared_intervals": 0,
               "date": "2026-11-08",
               "forecast_calculated_afterwards": false,
@@ -1254,6 +1257,7 @@
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
               "forecast_slot_at": null,
+              "forecast_updated_at": null,
               "hours": [],
               "lower_error": null,
               "plan_error_average_mwh": null,
@@ -1279,6 +1283,7 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "first_daily_forecast_date": null,
           "first_forecast_date": null,
           "forecast_error_average_mwh": null,
           "forecast_error_share": null,
@@ -1310,11 +1315,13 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Plant",
                 "Plant (#1)",
+                null,
                 null,
                 null,
                 null,
@@ -1326,6 +1333,7 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
@@ -1334,11 +1342,13 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Coverage",
-                "0 days · 0 hours",
+                "0 days · 0 of 11 hours",
+                null,
                 null,
                 null,
                 null,
@@ -1346,6 +1356,7 @@
               ],
               [
                 "Pyracast hourly error, total (MWh)",
+                null,
                 null,
                 null,
                 null,
@@ -1358,9 +1369,47 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
+                "Production in compared hours (MWh)",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Error",
+                "Absolute difference from production in every hour",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Not counted",
+                "11 hours (missing data 11)",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Prepared on",
+                "9 November 2026",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                null,
                 null,
                 null,
                 null,
@@ -1372,6 +1421,7 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
+                "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
                 "Provisional",
                 "Status"
@@ -1380,6 +1430,7 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
+                null,
                 null,
                 null,
                 "Production not in yet"
@@ -3623,6 +3674,7 @@
             "updated_at": null
           },
           "freshness": "missing",
+          "has_confirmed_file": false,
           "issue": null,
           "old_production_day": null,
           "outage_scenario": null,
@@ -3717,8 +3769,10 @@
           "compared_intervals": 0,
           "comparison_interval_minutes": 60,
           "configuration_id": 1,
+          "daylight_intervals": 11,
           "days": [
             {
+              "assumed_state": null,
               "compared_intervals": 0,
               "date": "2026-11-08",
               "forecast_calculated_afterwards": false,
@@ -3726,6 +3780,7 @@
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
               "forecast_slot_at": null,
+              "forecast_updated_at": null,
               "hours": [],
               "lower_error": null,
               "plan_error_average_mwh": null,
@@ -3751,6 +3806,7 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "first_daily_forecast_date": null,
           "first_forecast_date": null,
           "forecast_error_average_mwh": null,
           "forecast_error_share": null,
@@ -3782,11 +3838,13 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Plant",
                 "Plant (#1)",
+                null,
                 null,
                 null,
                 null,
@@ -3798,6 +3856,7 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
@@ -3806,11 +3865,13 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
                 "Coverage",
-                "0 days · 0 hours",
+                "0 days · 0 of 11 hours",
+                null,
                 null,
                 null,
                 null,
@@ -3818,6 +3879,7 @@
               ],
               [
                 "Pyracast hourly error, total (MWh)",
+                null,
                 null,
                 null,
                 null,
@@ -3830,9 +3892,47 @@
                 null,
                 null,
                 null,
+                null,
                 null
               ],
               [
+                "Production in compared hours (MWh)",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Error",
+                "Absolute difference from production in every hour",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Not counted",
+                "11 hours (missing data 11)",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Prepared on",
+                "9 November 2026",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                null,
                 null,
                 null,
                 null,
@@ -3844,6 +3944,7 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
+                "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
                 "Provisional",
                 "Status"
@@ -3852,6 +3953,7 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
+                null,
                 null,
                 null,
                 "Production not in yet"

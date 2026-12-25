@@ -1,6 +1,5 @@
-from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -20,41 +19,9 @@ from pyracast.outreach.figures import (
 )
 from pyracast.outreach.moved_output import stands_an_hour_off
 from pyracast.outreach.statement import shown_periods, span_name, verdict_text, write_statement
+from tests.support.figures import Change, month
 
-HOURS_A_DAY = 10
 PLANT = "Örnek GES"
-type Change = Callable[[Hour], Hour]
-
-
-def as_it_is(hour: Hour) -> Hour:
-    return hour
-
-
-def month(
-    first: date,
-    ours: str = "3",
-    *,
-    plan: str = "4",
-    days: int = 30,
-    origin: Origin = Origin.RECALCULATED,
-    began_inside: bool = False,
-    change: Change = as_it_is,
-) -> Month:
-    """Ten daylight hours a day; `ours` and `plan` are the errors of each hour in MWh."""
-    hours = [
-        change(
-            Hour(
-                day=day,
-                start=datetime(day.year, day.month, day.day, 5 + index, tzinfo=UTC),
-                production=Decimal(20),
-                plan=Decimal(20) + Decimal(plan),
-                forecast=Decimal(20) - Decimal(ours),
-            )
-        )
-        for day in (first + timedelta(days=offset) for offset in range(days))
-        for index in range(HOURS_A_DAY)
-    ]
-    return Month(first, origin, tuple(hours), began_inside=began_inside)
 
 
 def firsts(count: int, last: int = 11) -> list[date]:
@@ -377,10 +344,10 @@ def test_a_period_over_new_year_names_both_years() -> None:
         (month(NOVEMBER), "", "hatamız %25 daha az"),  # noqa: RUF001 -- Turkish copy.
         (
             month(NOVEMBER, "3.8"),
-            "The difference is only 5 percent; it may be chance.",
+            "There is no clear difference in this period.",
             "belirgin bir fark yok",
         ),
-        (month(NOVEMBER, "0", plan="0"), "The difference is only 0 percent; it may be chance.", ""),
+        (month(NOVEMBER, "0", plan="0"), "There is no clear difference in this period.", ""),
         (
             month(NOVEMBER, "4", plan="3"),
             "The KGÜP was closer to the production than we were.",
@@ -408,6 +375,11 @@ def test_a_period_over_new_year_names_both_years() -> None:
             STOPPED,
             "hesaba katılan 300 saatin 30 saatinde kurulu gücün en az %10’u veya büyüklüğü "  # noqa: RUF001 -- Turkish copy.
             "bilinmeyen bir bölümü durdu ya da kısıtlandı, bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
+        ),
+        (
+            month(NOVEMBER, change=stopped_from(1, A_TENTH)),
+            STOPPED,
+            "hesaba katılan saatlerin tamamında kurulu gücün en az %10’u durdu ",  # noqa: RUF001 -- Turkish copy.
         ),
         (
             month(NOVEMBER, change=without_output(20)),

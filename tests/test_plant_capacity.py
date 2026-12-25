@@ -13,7 +13,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.errors import DomainError
 from pyracast.metering.models import EpiasCollectionJob
-from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.capacity_save import PLATFORM_MANAGED_LAYOUT, save_capacity
 from pyracast.plants.capacity import (
     EQUAL_BEFORE,
     Add,
@@ -1078,7 +1078,11 @@ def test_workspace_admin_cannot_clear_or_zero_positive_export_limit(
             content_type="application/json",
         )
         assert bad_switch.status_code == 400, bad_switch.content
-        assert bad_switch.json()["fields"] == {"export_limit_mw": "Enter a value above 0."}
+        assert bad_switch.json()["fields"] == {
+            "export_limit_mw": str(PLATFORM_MANAGED_LAYOUT)
+            if kept == 0.0
+            else "Enter a value above 0."
+        }
 
 
 def test_customer_capacity_lower_station_count_clears_disagreeing_station_ac_to_not_known(

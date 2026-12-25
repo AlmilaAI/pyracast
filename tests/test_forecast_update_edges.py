@@ -109,7 +109,7 @@ from pyracast.plants.issue_choice import (
     chosen_days,
     scored_day_actuals,
 )
-from pyracast.plants.issued_forecasts import _version_summary_rows, issue_options
+from pyracast.plants.issued_forecasts import _version_rows, issue_options
 from pyracast.plants.method_outlook import display_changed
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -1301,8 +1301,8 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
         compatible_plan_intervals={k12},
     ) == {k9: Decimal("20.0")}
 
-    # 4. _version_summary_rows empty ids, MethodIssueVersionAdmin.get_queryset, and _forecast_day.
-    assert _version_summary_rows(read.plant.pk, [], timezone.now()) == {}
+    # 4. _version_rows empty ids, MethodIssueVersionAdmin.get_queryset, and _forecast_day.
+    assert _version_rows(read.plant.pk, [], timezone.now()) == {}
 
     # Retrospective issue alongside live version on past day exercises _resolve_past_day_versions.
     read.retrospective(-1, timezone.now().time().replace(hour=6, minute=0, second=0, microsecond=0))
@@ -1329,7 +1329,7 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
         known_by=timezone.now(),
         today=local_day(0),
         include_retrospective=True,
-    )
+    ).by_day
     assert opts_with_retro[day]
 
     # MethodIssueVersionAdmin.get_queryset defers blobs.

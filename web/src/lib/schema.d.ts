@@ -2486,15 +2486,13 @@ export interface components {
          *     * `agreement_power` - Agreement Power
          *     * `export_limit` - Export Limit
          *     * `inverter_capacity` - Inverter Capacity
-         *     * `agreement_and_export_limit` - Agreement And Export Limit
          * @enum {string}
          */
         MissingPowerFieldEnum:
             | "licence_power"
             | "agreement_power"
             | "export_limit"
-            | "inverter_capacity"
-            | "agreement_and_export_limit";
+            | "inverter_capacity";
         /**
          * @description * `roof` - On a roof
          *     * `ground_fixed` - On land, fixed
@@ -2651,9 +2649,10 @@ export interface components {
         /**
          * @description * `still_so` - Still so
          *     * `expected_return` - Expected return
+         *     * `ran_over` - Ran over
          * @enum {string}
          */
-        OpenLossQuestionKindEnum: "still_so" | "expected_return";
+        OpenLossQuestionKindEnum: "still_so" | "expected_return" | "ran_over";
         OutageCandidate: {
             readonly id: number;
             readonly revision: number;
@@ -2908,7 +2907,10 @@ export interface components {
                 | null;
             /** Format: date-time */
             forecast_slot_at: string | null;
+            /** Format: date-time */
+            forecast_updated_at: string | null;
             forecast_calculated_afterwards: boolean;
+            assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
             provisional_record_days: number | null;
             plan_state: components["schemas"]["PlanComparisonStateEnum"];
@@ -2994,6 +2996,8 @@ export interface components {
             end_date: string;
             /** Format: date */
             first_forecast_date: string | null;
+            /** Format: date */
+            first_daily_forecast_date: string | null;
             /** Format: date-time */
             evaluated_at: string;
             forecast_times: string[];
@@ -3001,6 +3005,7 @@ export interface components {
             comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
             requested_days: number;
             compared_days: number;
+            daylight_intervals: number;
             compared_intervals: number;
             plan_state: components["schemas"]["PlanComparisonStateEnum"];
             all_provisional: boolean;
@@ -3161,6 +3166,11 @@ export interface components {
             provisional_record_days?: number | null;
             /** @default false */
             production_by_upload?: boolean;
+            /**
+             * @description True while a confirmed production file is still being saved.
+             * @default false
+             */
+            has_confirmed_file?: boolean;
             /** Format: date */
             old_production_day?: string | null;
             /**
@@ -3269,9 +3279,9 @@ export interface components {
             permitted_power_mw?: number | null;
             /** Format: double */
             inverter_capacity_mw?: number | null;
-            surplus_to_grid?:
+            zero_export_device?:
                 | (
-                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["ZeroExportDeviceEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
@@ -3900,12 +3910,6 @@ export interface components {
                 | null;
             /** Format: double */
             export_limit_mw: number | null;
-            export_limit_source:
-                | (
-                      | components["schemas"]["ValueSourceEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
             seller: components["schemas"]["SellerKindEnum"];
             seller_source: components["schemas"]["ValueSourceEnum"];
             grid_level:
@@ -4071,6 +4075,7 @@ export interface components {
             confirm_large_update?: boolean;
             /** Format: date-time */
             ends_at: string;
+            stations_back?: number[];
         };
         /**
          * @description * `trash_retention_expired` - Trash Retention Expired
@@ -4354,9 +4359,9 @@ export interface components {
             permitted_power_mw?: number | null;
             /** Format: double */
             inverter_capacity_mw?: number | null;
-            surplus_to_grid?:
+            zero_export_device?:
                 | (
-                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["ZeroExportDeviceEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
@@ -4397,9 +4402,9 @@ export interface components {
             permitted_power_mw?: number | null;
             /** Format: double */
             inverter_capacity_mw?: number | null;
-            surplus_to_grid?:
+            zero_export_device?:
                 | (
-                      | components["schemas"]["SurplusToGridEnum"]
+                      | components["schemas"]["ZeroExportDeviceEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
@@ -4423,6 +4428,49 @@ export interface components {
             expected_revision: number;
             question: components["schemas"]["OpenLossQuestionKindEnum"];
             previous_answer_id?: number | null;
+        };
+        StillOpenOutput: {
+            readonly id: number;
+            readonly revision: number;
+            readonly kind: components["schemas"]["IncidentKindEnum"];
+            readonly title: string;
+            readonly notes: string;
+            /** Format: date-time */
+            readonly starts_at: string;
+            /** Format: date-time */
+            readonly ends_at: string | null;
+            readonly planned: boolean;
+            readonly ended_from_production: boolean;
+            /** Format: date */
+            readonly expected_return_on: string | null;
+            readonly effect: components["schemas"]["OutageEffectEnum"];
+            readonly stations_out: number[];
+            /** Format: double */
+            readonly available_dc_mw: number | null;
+            declared_configuration_id: number;
+            readonly status: components["schemas"]["IncidentStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly pending_request_id: number | null;
+            readonly pending_return_request_id: number | null;
+            readonly open_loss_question:
+                | (
+                      | components["schemas"]["OpenLossQuestionKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            readonly open_loss_next_ask_on: string | null;
+            readonly open_loss_answer_id: number | null;
+            readonly open_loss_recorded_by: string | null;
+            /** Format: date */
+            readonly open_loss_confirmed_on: string | null;
+            forecast_update?:
+                components["schemas"]["ForecastUpdateImpactOutput"] | null;
+            change_follow_up?:
+                components["schemas"]["ChangeFollowUpOutput"] | null;
         };
         /**
          * @description * `ac` - AC-coupled
@@ -4449,13 +4497,6 @@ export interface components {
         SupportEditingInput: {
             editing: boolean;
         };
-        /**
-         * @description * `yes` - Yes
-         *     * `no` - No
-         *     * `not_sure` - Not sure
-         * @enum {string}
-         */
-        SurplusToGridEnum: "yes" | "no" | "not_sure";
         /**
          * @description * `single_rate` - Single-rate
          *     * `time_of_use` - Three-time
@@ -4562,6 +4603,13 @@ export interface components {
          * @enum {string}
          */
         WorkspaceRoleEnum: "admin" | "viewer";
+        /**
+         * @description * `no` - No
+         *     * `yes` - Yes, nothing goes to the grid
+         *     * `not_sure` - Not sure
+         * @enum {string}
+         */
+        ZeroExportDeviceEnum: "no" | "yes" | "not_sure";
         ZeroPriceHoursOutput: {
             periods: components["schemas"]["PeriodInput"][];
             /** Format: double */
@@ -8285,7 +8333,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IncidentListOutput"];
+                    "application/json": components["schemas"]["StillOpenOutput"];
                 };
             };
             /** @description The request input was refused. */

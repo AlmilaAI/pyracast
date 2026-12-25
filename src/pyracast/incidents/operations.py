@@ -156,6 +156,10 @@ def normalize_incident_values(values: Mapping[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def _recorded_values(row: PlantIncident) -> dict[str, Any]:
+    return {name: getattr(row, name) for name in INCIDENT_VALUES}
+
+
 def _is_calendar_day(value: object) -> bool:
     return isinstance(value, date) and not isinstance(value, datetime)
 
@@ -207,19 +211,38 @@ def _check_expected_return_on(
         )
 
 
-def _validate(values: dict[str, Any], now: datetime, zone: ZoneInfo) -> None:
+def _validate(
+    row: PlantIncident, values: dict[str, Any], now: datetime, stated_at: datetime, zone: ZoneInfo
+) -> None:
     if values.keys() != INCIDENT_VALUES:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED)
-    _validate_period(values, now, zone)
+    _validate_period(
+        values, now, zone, can_be_planned=_can_be_planned(row, values, stated_at, zone)
+    )
     _validate_text(values)
     _validate_effect(values)
     _validate_expected_return_on(values)
 
 
-def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -> None:
+def _can_be_planned(
+    row: PlantIncident, values: Mapping[str, Any], stated_at: datetime, zone: ZoneInfo
+) -> bool:
+    """A job on some stations is stated with its end from the start. One that began without an end
+    is a loss: only its return ends it, never the day on which somebody expects it."""
+    effect: str = values["effect"]
+    if effect != OutageEffect.STATIONS_OUT:
+        return effect == OutageEffect.PLANT_STOPPED
+    if not row._state.adding:
+        return row.ends_at is not None
+    start: datetime = values["starts_at"]
+    return start.astimezone(zone).date() >= stated_at.astimezone(zone).date()
+
+
+def _validate_period(
+    values: Mapping[str, Any], now: datetime, zone: ZoneInfo, *, can_be_planned: bool
+) -> None:
     start: datetime = values["starts_at"]
     end: datetime | None = values["ends_at"]
-    can_be_planned = values["effect"] == OutageEffect.PLANT_STOPPED
     if start.utcoffset() is None:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="starts_at")
     if start > now:
@@ -233,10 +256,24 @@ def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -
     if end is None:
         return
     _validate_end(start, end)
-    if end > now:
-        if not can_be_planned:
-            raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
-        _validate_planned_time("ends_at", end, now, zone)
+    if can_be_planned:
+        if end > now:
+            _validate_planned_time("ends_at", end, now, zone)
+    else:
+        _refuse_later_end(values["effect"], end, now, zone)
+
+
+def _refuse_later_end(effect: str, end: datetime, now: datetime, zone: ZoneInfo) -> None:
+    """A partial loss covers whole days: one repaired today can end at the coming midnight."""
+    if effect in PARTIAL_EFFECTS:
+        if end > local_day_bounds(now.astimezone(zone).date(), zone.key)[1]:
+            raise DomainError(
+                ErrorCode.INCIDENT_ENDS_IN_FUTURE,
+                _("Choose tomorrow or an earlier day."),
+                field="ends_at",
+            )
+    elif end > now:
+        raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
 
 
 def _refuse_start_before_production(
@@ -437,7 +474,7 @@ def prepare_incident(
             row.ended_from_production = False
     now = timezone.now()
     zone = ZoneInfo(plant.region.timezone)
-    _validate(values, now, zone)
+    _validate(row, values, now, stated_at or now, zone)
     if values["starts_at"] != row.starts_at:
         _refuse_start_before_production(
             values["starts_at"], plant.current_configuration or configuration, zone
@@ -575,7 +612,8 @@ def prepare_incident_finish(
     if row.revision != expected_revision and not overrules:
         raise StaleIncidentError(row)
     now = timezone.now()
-    ended = row.ends_at is not None and row.ends_at <= now
+    # A partial return may be stated before its midnight; only an edit corrects it from then on.
+    ended = row.ends_at is not None and (row.ends_at <= now or row.effect in PARTIAL_EFFECTS)
     if row.cancelled_at is not None or (ended and not cancel and not overrules):
         raise DomainError(ErrorCode.INCIDENT_CLOSED)
     if cancel:
@@ -586,8 +624,7 @@ def prepare_incident_finish(
         )
     else:
         _validate_end(row.starts_at, ends_at)
-        if ends_at > now:
-            raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
+        _refuse_later_end(row.effect, ends_at, now, ZoneInfo(plant.region.timezone))
         row.ends_at = ends_at
         row.ended_from_production = actor is None
         _refuse_overlap(plant, row, field="ends_at")
@@ -626,12 +663,94 @@ def finish_incident(
         return _write(plant, row, actor)
 
 
+def return_stations(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    incident_id: int,
+    expected_revision: int,
+    ends_at: datetime,
+    stations_back: list[int],
+    check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None,
+) -> PlantIncident:
+    """Some stations of an open record are back: they get an ended record of their own, and the
+    record stays open for the rest, so every past day keeps all the stations that were out."""
+    with transaction.atomic():
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        plant = lock_incident_plant(tenant_id, region_id, plant_id)
+        row = PlantIncident.objects.select_for_update().get(pk=incident_id, plant=plant)
+        if row.revision != expected_revision:
+            raise StaleIncidentError(row)
+        if not is_open_loss(row):
+            raise DomainError(ErrorCode.INCIDENT_CLOSED)
+        if not set(stations_back) < set(row.stations_out):
+            raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="stations_back")
+        now = timezone.now()
+        _refuse_later_end(row.effect, ends_at, now, ZoneInfo(plant.region.timezone))
+        today = plant_today(plant, now)
+        recorded = _recorded_values(row)
+        expected = row.expected_return_on
+        back = prepare_incident(
+            actor,
+            plant,
+            values={
+                **recorded,
+                "stations_out": stations_back,
+                "ends_at": ends_at,
+                "expected_return_on": None,
+            },
+        )
+        rest = prepare_incident(
+            actor,
+            plant,
+            incident_id=incident_id,
+            expected_revision=expected_revision,
+            values={
+                **recorded,
+                "stations_out": [
+                    number for number in row.stations_out if number not in stations_back
+                ],
+                "expected_return_on": expected if expected and expected > today else None,
+            },
+        )
+        if check_impact is not None:
+            check_impact(plant, (back, rest))
+        # In this order no moment between the two revisions reads fewer stations out than were.
+        _write(plant, back, actor)
+        _write(plant, rest, actor)
+        OpenLossAnswer.objects.create(
+            revision=rest.revisions.get(revision=rest.revision),
+            actor=actor,
+            answered_at=now,
+            answered_on=today,
+        )
+        return rest
+
+
 def end_stop_from_production(plant: Plant, row: PlantIncident, resumed_at: datetime) -> None:
     """The caller holds the locks a person's own correction takes."""
     ended = prepare_incident_finish(
         None, plant, incident_id=row.pk, expected_revision=row.revision, ends_at=resumed_at
     )
     _write(plant, ended, None)
+
+
+def _reopen(
+    actor: User, plant: Plant, row: PlantIncident, check_impact: ImpactCheck | None
+) -> PlantIncident:
+    """The job runs past its planned end; from now on its return ends it."""
+    reopened = prepare_incident(
+        actor,
+        plant,
+        incident_id=row.pk,
+        expected_revision=row.revision,
+        values={**_recorded_values(row), "ends_at": None},
+    )
+    if check_impact is not None:
+        check_impact(plant, reopened)
+    return _write(plant, reopened, actor)
 
 
 @dataclass(frozen=True, slots=True)
@@ -651,6 +770,7 @@ def record_open_loss_answer(
     expected_revision: int,
     question: str,
     previous_answer_id: int | None = None,
+    check_impact: ImpactCheck | None = None,
 ) -> RecordedOpenLossAnswer:
     if not isinstance(question, str) or question not in OpenLossQuestionKind.values:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="question")
@@ -661,12 +781,16 @@ def record_open_loss_answer(
         row = PlantIncident.objects.select_for_update().get(pk=incident_id, plant=plant)
         if row.revision != expected_revision:
             raise StaleIncidentError(row)
-        if not is_open_loss(row):
-            raise DomainError(ErrorCode.INCIDENT_CLOSED)
         now = timezone.now()
-        current_revision, state = current_open_loss_state(plant, row, now)
+        asked = current_open_loss_state(plant, row, now)
+        if asked is None:
+            raise DomainError(ErrorCode.INCIDENT_CLOSED)
+        current_revision, state = asked
         if state.kind != question_kind or state.latest_answer_id != previous_answer_id:
             raise StaleIncidentError(row)
+        if row.ends_at is not None:
+            row = _reopen(actor, plant, row, check_impact)
+            current_revision = row.revisions.get(revision=row.revision)
         today = plant_today(plant, now)
         answer = OpenLossAnswer.objects.create(
             revision=current_revision,

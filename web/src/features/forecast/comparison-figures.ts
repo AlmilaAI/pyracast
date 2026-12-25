@@ -6,6 +6,9 @@ export type Performance = components["schemas"]["PerformanceOutput"];
 export type ComparisonDayData = Performance["days"][number];
 export type ComparisonInterval = ComparisonDayData["hours"][number];
 
+export const planIsComparedForecast = (day: ComparisonDayData) =>
+    day.plan_matches_forecast?.kind === "compared";
+
 function hourOf(
     quarters: ComparisonInterval[],
     start: string,

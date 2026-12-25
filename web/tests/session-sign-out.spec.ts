@@ -458,6 +458,17 @@ test("a tab restored after another user signed in drops its pending invitation a
     await expect(page.getByText(changedNotice)).toHaveCount(0);
 });
 
+test("the app opened without its trailing slash by another user drops the tab's pending invitation", async ({
+    page,
+}) => {
+    const account = await invitedTab(page);
+    account.current = secondAccount;
+    await page.goto("/app");
+    await expect(plants(page)).toBeVisible();
+    await expect(page).toHaveURL("/app/w/1/");
+    expect(await pendingInvitation(page)).toBeNull();
+});
+
 test("accepting an invitation and using another account exclude each other", async ({
     page,
 }) => {

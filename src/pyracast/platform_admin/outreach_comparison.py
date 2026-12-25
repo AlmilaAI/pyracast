@@ -9,6 +9,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone, translation
+from django.utils.formats import number_format
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -25,18 +26,22 @@ from pyracast.outreach.evidence import next_to_close
 from pyracast.outreach.figures import Origin, Period, Verdict
 from pyracast.outreach.models import TRANSMITTED, Comparison, OutreachKind, OutreachMail
 from pyracast.outreach.people import chosen, firm_of, greeting_of_all
-from pyracast.outreach.statement import month_name, span_name
+from pyracast.outreach.statement import month_name, shown_errors, span_name
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.platform_admin.forms import form_data, submitted
 from pyracast.platform_admin.outreach import (
     SECTION,
     Pages,
-    _addressees,
-    _chosen_firm,
+    _asked,
+    _asked_firms,
+    _first_step,
+    _picked_people,
     _platform,
-    _same_people,
-    firm_query,
+    _same_choice,
+    _written_to,
     kind_choices,
+    leave_out,
+    plant_field,
 )
 from pyracast.platform_admin.outreach_comparison_forms import (
     CLOSING_SENTENCES,
@@ -45,6 +50,8 @@ from pyracast.platform_admin.outreach_comparison_forms import (
     comparison_text,
     table_text,
 )
+from pyracast.platform_admin.outreach_several import new_comparisons
+from pyracast.platform_admin.outreach_shown import people_shown, seal_people
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -67,11 +74,18 @@ class PeriodRow:
         return "" if self.sendable else _("Not suitable")
 
     @property
+    def mean_errors(self) -> str:
+        if not self.sendable:
+            return ""
+        plan, ours = map(number_format, shown_errors(self.period))
+        return _("KGÜP %(plan)s, we %(ours)s MWh") % {"plan": plan, "ours": ours}
+
+    @property
     def reason(self) -> str:
         return reason_text(self.period)
 
 
-def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow]:
+def period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow]:
     if compared is None:
         return []
     labels = (_("Last month"), _("Last 3 months"), _("Longest period"))
@@ -83,17 +97,23 @@ def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRo
 
 @require_http_methods(["GET", "POST"])
 def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    firm = _chosen_firm(request)
-    addressees = _addressees(request, firm)
-    whom = f"{reverse('admin:workspace_email_people')}?{firm_query(firm)}"
-    if not addressees:
+    # Also a company whose people all refused since the page opened counts as chosen.
+    if sum(bool(keys) for keys in _asked_firms(request).values()) > 1:
+        return new_comparisons(request, site=site)
+    everyone, left = _picked_people(request)
+    if not everyone:
         messages.error(request, _("Choose at least one person."))
-        return redirect(whom)
+        return redirect(_first_step(request))
+    firm = everyone[0].firm
     plants = list(comparable_plants(firm))
     asked = request.GET.get("plant", "")
-    plant = next((plant for plant in plants if str(plant.pk) == asked), None)
-    if not plants or (asked and plant is None):
+    wanted = asked or request.GET.get(plant_field(firm), "")
+    plant = next((plant for plant in plants if str(plant.pk) == wanted), None)
+    if asked and plant is None:
         raise Http404
+    text_page = f"{reverse('admin:workspace_email_text')}?{_same_choice(request)}"
+    if not plants:
+        return redirect(text_page)
     if len(plants) == 1:
         plant = plants[0]
     now, to_a_user, compared = timezone.now(), uses_us(firm), None
@@ -102,60 +122,65 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             compared = compare_plant(plant, now)
         except ValidationError as refusal:
             messages.error(request, " ".join(refusal.messages))
-    rows = _period_rows(compared, to_a_user=to_a_user)
-    sendable = [index for index, row in enumerate(rows) if row.sendable]
+    addressees, outside = compared.readers(everyone) if compared else (everyone, [])
+    left += outside
+    rows = period_rows(compared, to_a_user=to_a_user)
+    seen = compared.seen(compared.figures.offered) if compared else ""
+    sendable = [index for index, row in enumerate(rows) if row.sendable and addressees]
     form = ComparisonForm(
         form_data(request),
         sendable=sendable,
-        to_a_user=to_a_user,
+        to_users=[to_a_user],
         initial={
             "submission": uuid.uuid4(),
-            "seen": compared.seen if compared else "",
+            "seen": seen,
             "period": sendable[0] if sendable else None,
         },
     )
 
     def write() -> HttpResponse:
         data = form.cleaned_data
-        if compared is None or data["seen"] != compared.seen:
+        if compared is None or data["seen"] != seen:
             raise ConflictError(
                 ErrorCode.CONFLICT,
                 _("The figures changed after you opened this page. Look at them again."),
             )
+        going, left_then = people_shown(request.POST.get("people", ""), [firm])
         period = rows[data["period"]].period
         with translation.override("tr"):
             span = span_name(period.first, period.last)
         subject, message = comparison_text(
-            greeting_of_all(addressees), compared.plant.name, span, to_a_user=to_a_user
+            greeting_of_all(going), compared.plant.name, span, to_a_user=to_a_user
         )
         written = operations.write_drafts(
             _platform(request),
             data["submission"],
-            addressees,
+            going,
             subject,
             message,
             kind=OutreachKind.COMPARISON,
             closing=CLOSING_SENTENCES[Closing(data["closing"])],
             comparison=compared.freeze(period),
         )
+        leave_out(request, written, left_then)
         return redirect("admin:workspace_email_look", submission=written)
 
     if response := submitted(request, form, write):
         return response
     next_month, closes_on = next_to_close(departure.local(now).date())
-    text_page = f"{reverse('admin:workspace_email_text')}?{_same_people(request)}"
     return site.workspace_response(
         request,
         SECTION,
         _("What do we send?"),
         {
             "form": form,
-            "seen": compared.seen if compared else "",
-            "firm": firm,
-            "names": [person.label for person in addressees],
+            "seen": seen,
+            "people": seal_people(addressees, left),
+            "written_to": _written_to(addressees) if addressees else "",
+            "left": left,
             "plants": plants,
             "plant": plant,
-            "asked": [(key, value) for key in ("firm", "to") for value in request.GET.getlist(key)],
+            "asked": _asked(request),
             "compared": compared,
             "rows": rows,
             "sendable": bool(sendable),
@@ -164,8 +189,8 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             ),
             "next_month": month_name(next_month),
             "closes_on": closes_on,
-            "back": whom,
-            "kinds": kind_choices(request, firm, OutreachKind.COMPARISON, len(addressees)),
+            "back": _first_step(request),
+            "kinds": kind_choices(request, everyone, OutreachKind.COMPARISON),
             "introduction": f"{text_page}&introduce={plant.pk}" if plant else "",
         },
         status=400 if request.method == "POST" else 200,

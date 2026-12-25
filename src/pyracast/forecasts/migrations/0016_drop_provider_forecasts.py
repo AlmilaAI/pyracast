@@ -25,7 +25,7 @@ class Migration(migrations.Migration):
         ("admin", "0003_logentry_add_action_flag_choices"),
         ("forecasts", "0015_remove_collection_phase"),
         ("notifications", "0033_drop_provider_snapshots"),
-        ("plants", "0047_drop_calibration"),
+        ("plants", "0048_drop_calibration"),
         ("regions", "0014_drop_provider_records"),
     ]
 

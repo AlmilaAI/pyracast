@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -122,7 +123,7 @@ test("each chunk counts once: in a first load, in the entry of the export it reg
             }),
         ).toEqual([
             { name: "/app", bytes: 123, limit: 132 },
-            { name: "ProductionSection", bytes: 40, limit: 44 },
+            { name: "ProductionSection", bytes: 40, limit: 8232 },
             { name: "other on-demand chunks", bytes: 69, limit: 66 },
         ]);
         expect(() =>
@@ -159,6 +160,71 @@ const entries = (onDemand: Record<string, number>) => ({
     otherOnDemand: 0,
 });
 
+const grown = () =>
+    onDemandOnly({
+        "card.js": sized('e.s(["SmallCard",0,c]);', 6_000),
+        "section.js": sized('e.s(["Section",0,s]);', 54_614),
+        "english.js": sized('e.s(["english",0,en]);', 88_001),
+        "turkish.js": sized('e.s(["turkish",0,tr]);', 88_000),
+        "shared.js": "r".repeat(110_001),
+    });
+
+const recorded = {
+    tolerancePercent: 3,
+    // The first page is the runtime's one byte and the page's one.
+    firstLoad: { "/app": 1 },
+    onDemand: {
+        SmallCard: 4_000,
+        Section: 40_960,
+        english: 80_000,
+        turkish: 80_000,
+    },
+    otherOnDemand: 100_000,
+};
+
+test("a part may grow by a quarter or 8 KB, the texts and the rest by a tenth and a first page by its tolerance", () => {
+    const dist = grown();
+    try {
+        expect(measure(dist, recorded)).toEqual([
+            { name: "/app", bytes: 2, limit: 1 },
+            { name: "SmallCard", bytes: 6_000, limit: 12_192 },
+            { name: "Section", bytes: 54_614, limit: 51_200 },
+            { name: "english", bytes: 88_001, limit: 88_000 },
+            { name: "turkish", bytes: 88_000, limit: 88_000 },
+            { name: "other on-demand chunks", bytes: 110_001, limit: 110_000 },
+        ]);
+    } finally {
+        rmSync(dist, { recursive: true, force: true });
+    }
+});
+
+test("the check prints every size and names each part over its limit", () => {
+    const dist = grown();
+    writeFileSync(
+        path.join(dist, "bundle-budget.json"),
+        JSON.stringify(recorded),
+    );
+    try {
+        const run = spawnSync(
+            process.execPath,
+            [path.resolve("testing/check-bundle-budget.mjs")],
+            {
+                cwd: dist,
+                env: { ...process.env, NEXT_DIST_DIR: dist },
+                encoding: "utf8",
+            },
+        );
+        expect(run.status).toBe(1);
+        expect(run.stdout).toContain("SmallCard: 6000 bytes (limit 12192)");
+        expect(run.stderr).toContain(
+            "Section is 54614 bytes, over its limit of 51200; record a larger size in bundle-budget.json only as a decision.",
+        );
+        expect(run.stderr).not.toContain("SmallCard");
+    } finally {
+        rmSync(dist, { recursive: true, force: true });
+    }
+});
+
 test("an on-demand entry is found by its exact name at any position of its chunk's registration", () => {
     const dist = onDemandOnly({
         "section.js": sized('e.s(["helper",0,h,"ProductionSection",0,c]);', 50),
@@ -172,8 +238,8 @@ test("an on-demand entry is found by its exact name at any position of its chunk
         expect(
             measure(dist, entries({ ProductionSection: 50, $Panel: 30 })),
         ).toEqual([
-            { name: "ProductionSection", bytes: 50, limit: 50 },
-            { name: "$Panel", bytes: 30, limit: 30 },
+            { name: "ProductionSection", bytes: 50, limit: 8242 },
+            { name: "$Panel", bytes: 30, limit: 8222 },
             { name: "other on-demand chunks", bytes: 60, limit: 0 },
         ]);
     } finally {

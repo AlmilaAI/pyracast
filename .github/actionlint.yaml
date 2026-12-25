@@ -2,6 +2,9 @@ paths:
   .github/workflows/ci.yml:
     ignore:
       - '^unexpected key "queue" for "concurrency" section[.] expected one of "cancel-in-progress", "group"$'
+  .github/workflows/draft.yml:
+    ignore:
+      - '^unexpected key "cache-mode" for "workflow" section[.] expected one of "concurrency", "defaults", "env", "jobs", "name", "on", "permissions", "run-name"$'
   .github/workflows/image-rescan.yml:
     ignore:
       - '^unexpected key "cache-mode" for "workflow" section[.] expected one of "concurrency", "defaults", "env", "jobs", "name", "on", "permissions", "run-name"$'

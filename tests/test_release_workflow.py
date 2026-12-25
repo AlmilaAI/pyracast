@@ -521,7 +521,7 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
 def test_each_part_count_is_written_once_in_its_matrix() -> None:
     text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     jobs = ci_jobs()
-    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 14
+    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 40
     for suite in ("python", "web"):
         part = jobs[f"{suite}_part"]
         parts = part["strategy"]["matrix"]["part"]
@@ -562,9 +562,9 @@ def test_part_limits_nest_from_test_to_job() -> None:
     test_limit = int(pytest_settings["timeout"])
 
     assert pytest_settings["timeout_method"] == "thread"
-    assert pytest_settings["faulthandler_timeout"] < test_limit
     (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
     assert int(session) == 1620
+    assert test_limit < pytest_settings["faulthandler_timeout"] < int(session)
     assert tests["timeout-minutes"] == 34
     assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
     assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 39
@@ -643,7 +643,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
     assert "--combine-shards" in commands(jobs["python_coverage"])
     assert "npm run test:coverage-combine" in commands(jobs["web_coverage"])
     assert set(jobs["sonar"]["needs"]) == {PROOF_JOB, "python_coverage", "web_coverage"}
-    for name in ("audit", "web_coverage", "same_tree"):
+    for name in ("audit", "same_tree"):
         assert jobs[name]["runs-on"] == "ubuntu-slim"
     assert {
         name: jobs[name]["timeout-minutes"]
@@ -2364,21 +2364,15 @@ SLIM_JOBS = {
         "ci_result",
         "same_tree",
         "audit",
-        "web_coverage",
         *STOP_JOBS,
     },
+    "draft.yml": {"changed_tests"},
     "release.yml": {"authorize", "cleanup"},
     SCHEDULED_AUDIT: {"audit"},
 }
 SLIM_TOOL_JOBS = {
     f"{SCHEDULED_AUDIT} audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
     "ci.yml audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
-    "ci.yml web_coverage": [
-        "actions/checkout",
-        "actions/setup-node",
-        "actions/download-artifact",
-        "actions/upload-artifact",
-    ],
 }
 SLIM_PYTHON = (3, 12)
 SLIM_JOB_MINUTES = 15
@@ -2423,6 +2417,7 @@ def test_every_slim_job_fits_the_slim_runner_and_its_python() -> None:
         scripts |= set(SYSTEM_PYTHON_SCRIPT.findall(commands(job)))
     assert scripts == {
         "scripts/ci_result.py",
+        "scripts/draft_tests.py",
         "scripts/same_tree.py",
         "deploy/release_authorization.py",
         "deploy/release_scope.py",

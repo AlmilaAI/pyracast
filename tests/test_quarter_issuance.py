@@ -43,6 +43,7 @@ from pyracast.plants.models import (
     MountKind,
     ThermalClass,
 )
+from tests.support.customer_ranks import mail_to
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     HISTORY_FROM,
@@ -263,6 +264,7 @@ def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shad
     run_00z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=morning_ref - 4 * DAY)
+    mail_to(plant)
     recorded_access(monkeypatch, settings)
     now = morning_ref
     monkeypatch.setattr(timezone, "now", lambda: now)

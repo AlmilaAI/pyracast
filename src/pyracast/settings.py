@@ -306,7 +306,7 @@ SPECTACULAR_SETTINGS = {
         "RegistrationLicenceChoiceEnum": (
             "pyracast.plants.registration_rules.RegistrationLicenceChoice"
         ),
-        "SurplusToGridEnum": "pyracast.plants.registration_rules.SurplusToGrid",
+        "ZeroExportDeviceEnum": "pyracast.plants.registration_rules.ZeroExportDevice",
         "SiteEquipmentChoiceEnum": "pyracast.plants.registration_rules.SiteEquipmentChoice",
         "RegistrationNotKnownEnum": "pyracast.plants.registration_rules.RegistrationNotKnown",
         "RegistrationWarningEnum": "pyracast.plants.registration_rules.RegistrationWarning",

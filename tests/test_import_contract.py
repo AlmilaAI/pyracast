@@ -319,6 +319,7 @@ def test_only_the_replay_loads_candidate_versions() -> None:
 
 def test_only_issuing_and_replaying_load_the_version_for_short_records() -> None:
     assert _importers(dict(_modules()))["shared_correction.version"] == {
+        "shared_correction.centre_version",
         "method_forecasts.issue",
         "method_forecasts.replay_versions",
     }

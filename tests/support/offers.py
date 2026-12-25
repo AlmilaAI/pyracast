@@ -56,12 +56,12 @@ OFFER = OfferDocument(
 )
 
 
-def plant_of(firm: Firm, name: str = "Örnek GES") -> Plant:
+def plant_of(firm: Firm, name: str = "Örnek GES", *, latitude: float = 39.6) -> Plant:
     assert firm.tenant_id is not None
     region = Region.objects.create(
         tenant_id=firm.tenant_id,
         name=name,
-        latitude=39.6,
+        latitude=latitude,
         longitude=29,
         timezone="Europe/Istanbul",
     )
@@ -120,7 +120,13 @@ def answer(
     result: OfferAnswer,
     on: date | None = None,
     note: str = "",
+    *,
+    open_until: date | None = None,
+    revision: int | None = None,
 ) -> None:
     acceptance = Acceptance("Ayşe Gök", "Genel Müdür", on, SENTENCE) if on else None
-    revision = OutreachMail.objects.get(pk=mail.pk).revision
-    offer_operations.record_answer(Platform(operator), mail.pk, revision, result, acceptance, note)
+    if revision is None:
+        revision = OutreachMail.objects.get(pk=mail.pk).revision
+    offer_operations.record_answer(
+        Platform(operator), mail.pk, revision, result, acceptance, note, open_until
+    )

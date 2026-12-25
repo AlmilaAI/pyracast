@@ -12,6 +12,7 @@ from django.db import connection
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
+    Case,
     Count,
     DateTimeField,
     DurationField,
@@ -24,6 +25,7 @@ from django.db.models import (
     QuerySet,
     Subquery,
     Value,
+    When,
 )
 from django.db.models import Window as SqlWindow
 from django.db.models.functions import Greatest
@@ -42,7 +44,14 @@ from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.market_prices import missing_price_condition
-from pyracast.metering.market_priority import due_requirements, watched_price_feeds
+from pyracast.metering.market_priority import (
+    daily_meter,
+    due_requirements,
+    meter_feed_rank,
+    meters_of,
+    plan_units_of,
+    watched_price_feeds,
+)
 from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -63,6 +72,7 @@ from pyracast.method_forecasts.background_admission import (
     PRODUCTION_IMPORT_WAITING,
     actionable_production_import,
 )
+from pyracast.method_forecasts.feed_ranks import silent_points
 from pyracast.method_forecasts.forecast_update_reconcile import (
     failed_forecast_update_regions,
     overdue_forecast_update_region_ids,
@@ -72,9 +82,13 @@ from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
+    morning_goes_on,
     regions_missing_shadow_issue,
     regions_missing_tomorrow,
+    regions_with_broken_version,
+    regions_with_failed_version,
     regions_with_stopped_forecasts,
+    silent_forecasts_in_turn,
     unreadable_weather,
 )
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
@@ -113,10 +127,12 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
+from pyracast.regions.customer_order import CustomerRank, region_ids, silent_by
 from pyracast.regions.models import Region, RegionStatus, active_region
 from pyracast.update_clock import (
     QUIET_AFTER,
     QUIET_BEFORE,
+    in_update_window,
 )
 
 logger = logging.getLogger(__name__)
@@ -167,6 +183,9 @@ class Check:
     scope: Scope
     condition: Callable[[Window], Q]
     alarm: bool = True
+    # A plant's own trouble can last for weeks. At a plant that nobody outside Pyracast sees it is
+    # counted apart, or its standing alarm would hide the same trouble at a customer's.
+    customers_only: bool = False
 
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
@@ -190,6 +209,16 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     ),
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
     "production_imports": lambda: import_jobs.summaries().filter(active_plant("plant__")),
+}
+
+
+SILENT: Mapping[Scope, Callable[[], Q]] = {
+    "plants": lambda: silent_by("pk", region_ids),
+    "sites": lambda: silent_by("pk", region_ids),
+    "metering": lambda: silent_by("plant__region", region_ids),
+    "market_incidents": lambda: silent_by("collection", meters_of),
+    "official_schedules": lambda: silent_by("resource", plan_units_of),
+    "weather": silent_points,
 }
 
 
@@ -249,7 +278,9 @@ def _method_job_regions(jobs: QuerySet[MethodSlotJob]) -> Q:
 
 def _overdue_method_jobs(window: Window) -> Q:
     return _method_job_regions(
-        due_slot_jobs(window.now).filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
+        due_slot_jobs(window.now)
+        .filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
+        .exclude(pk__in=silent_forecasts_in_turn(window.now).values("pk"))
     )
 
 
@@ -287,7 +318,17 @@ def _no_market_request_since(moment: datetime) -> Q:
 
 
 def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int]:
-    turn = SqlWindow(Count("pk"), order_by="retry_until")
+    # Reads of plants nobody looks at yet may wait for the next night, but their reads of yesterday
+    # go before everybody's older days (market_priority.py).
+    silent = Q(rank=CustomerRank.SILENT)
+    turn = SqlWindow(
+        Count("pk"),
+        order_by=(
+            Case(When(daily_meter(), then=0), default=1),
+            Case(When(silent, then=1), default=0),
+            "retry_until",
+        ),
+    )
     wait = ExpressionWrapper(
         turn * Value(timedelta(seconds=DISPATCH_POLL_SECONDS)), output_field=DurationField()
     )
@@ -298,7 +339,14 @@ def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int
             retry_until__isnull=False,
             period__collection__status="active",
         )
-        .annotate(served_by=ExpressionWrapper(now + wait, output_field=DateTimeField()))
+        .alias(rank=meter_feed_rank("period__collection"))
+        .filter(~silent | daily_meter() & Q(available_at__lte=now))
+        .annotate(
+            served_by=Case(
+                When(silent, then=None),
+                default=ExpressionWrapper(now + wait, output_field=DateTimeField()),
+            )
+        )
         .filter(retry_until__lt=F("served_by"))
         .values_list("pk", flat=True)
     )
@@ -313,17 +361,15 @@ def _waiting_answers() -> Q:
 
 
 def _overdue_metering(window: Window) -> Q:
-    # Only yesterday's answers are stored beside the night's reads; older days wait for their end.
+    # Only yesterday's answers are stored beside the night's reads and the morning's forecasts;
+    # older days wait for the end of both.
     yesterday = window.now.astimezone(TIMEZONE).date() - timedelta(days=1)
-    return (
-        _waiting_answers()
-        & Q(available_at__lt=window.cutoff)
-        & (
-            Q(target_date__gte=yesterday)
-            | _no_market_request_since(window.cutoff)
-            | ~_night_reads_go_on(window)
+    overdue = Q(target_date__gte=yesterday)
+    if not in_update_window(window.now):
+        overdue |= ~morning_goes_on(window.now) & (
+            _no_market_request_since(window.cutoff) | ~_night_reads_go_on(window)
         )
-    )
+    return _waiting_answers() & Q(available_at__lt=window.cutoff) & overdue
 
 
 def _night_reads_go_on(window: Window) -> Q:
@@ -341,7 +387,12 @@ def _meter_identity_contradictions(_window: Window) -> Q:
 
 
 CHECKS: tuple[Check, ...] = (
-    Check("meter_identity_contradictions", "plants", _meter_identity_contradictions),
+    Check(
+        "meter_identity_contradictions",
+        "plants",
+        _meter_identity_contradictions,
+        customers_only=True,
+    ),
     Check(
         "invalid_reminder_recipients",
         "plants",
@@ -351,11 +402,24 @@ CHECKS: tuple[Check, ...] = (
         "tomorrow_missing",
         "plants",
         lambda window: Q(pk__in=regions_missing_tomorrow(window.now)),
+        customers_only=True,
     ),
     Check(
         "forecasts_stopped",
         "plants",
         lambda window: Q(pk__in=regions_with_stopped_forecasts(window.now)),
+        customers_only=True,
+    ),
+    Check(
+        "forecast_version_failed",
+        "plants",
+        lambda window: Q(pk__in=regions_with_failed_version(window.now)),
+        customers_only=True,
+    ),
+    Check(
+        "forecast_version_broken",
+        "plants",
+        lambda window: _regions(regions_with_broken_version(window.now)),
     ),
     Check(
         "regular_mail_not_planned",
@@ -366,15 +430,17 @@ CHECKS: tuple[Check, ...] = (
         "full_stops_not_checked",
         "plants",
         lambda window: Q(pk__in=regions_with_stops_unjudged(window.now)),
+        customers_only=True,
     ),
     Check(
         "meter_days_missing",
         "plants",
         lambda window: Q(pk__in=regions_with_silent_meters(window.now)),
+        customers_only=True,
     ),
     Check("overdue_method_jobs", "plants", _overdue_method_jobs),
     Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),
-    Check("failed_method_jobs", "plants", _failed_method_jobs),
+    Check("failed_method_jobs", "plants", _failed_method_jobs, customers_only=True),
     Check(
         "morning_weather_late",
         "plants",
@@ -396,11 +462,13 @@ CHECKS: tuple[Check, ...] = (
         "weather_history_stopped",
         "weather",
         lambda window: attention_conditions(window.now)["weather_history_stopped"],
+        customers_only=True,
     ),
     Check(
         "weather_history_no_data",
         "weather",
         lambda window: attention_conditions(window.now)["weather_history_no_data"],
+        customers_only=True,
     ),
     Check(
         "weather_history_load_limit",
@@ -424,11 +492,13 @@ CHECKS: tuple[Check, ...] = (
         "market_response_changed",
         "plants",
         lambda window: Q(pk__in=regions_with_changed_market_responses(window.recent)),
+        customers_only=True,
     ),
     Check(
         "open_market_incidents",
         "market_incidents",
         lambda _: Q(collection__status__in=("active", "blocked_directory")),
+        customers_only=True,
     ),
     Check(
         "paused_market_incidents",
@@ -455,6 +525,7 @@ CHECKS: tuple[Check, ...] = (
         "official_schedule_incidents",
         "official_schedules",
         lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
+        customers_only=True,
     ),
     Check(
         "stopped_official_schedule_incidents",
@@ -466,8 +537,9 @@ CHECKS: tuple[Check, ...] = (
         "official_schedule_capacity_refused",
         "plants",
         lambda _: Q(pk__in=regions_with_capacity_refused_official_schedules()),
+        customers_only=True,
     ),
-    Check(waiting.CHECK_KEY, "sites", _steps_waiting),
+    Check(waiting.CHECK_KEY, "sites", _steps_waiting, customers_only=True),
     Check(
         "overdue_notifications",
         "deliveries",
@@ -596,6 +668,7 @@ CHECKS: tuple[Check, ...] = (
         "failed_metering",
         "metering",
         lambda window: _recent(window, status=EpiasJobStatus.FAILED),
+        customers_only=True,
     ),
     Check(
         "overdue_production_imports",
@@ -643,12 +716,13 @@ CHECKS: tuple[Check, ...] = (
         "overdue_forecast_updates",
         "plants",
         lambda window: _regions(overdue_forecast_update_region_ids(window.now)),
-        alarm=True,
+        customers_only=True,
     ),
     Check(
         "failed_forecast_updates",
         "plants",
         lambda _: Q(pk__in=failed_forecast_update_regions()),
+        customers_only=True,
     ),
 )
 _BY_KEY = {item.key: item for item in CHECKS}
@@ -660,6 +734,13 @@ def check(key: str) -> Check:
 
 def listed(item: Check, window: Window) -> QuerySet[Any]:
     return TABLES[item.scope]().filter(item.condition(window), ~_internal(item.scope))
+
+
+def listed_customers_first(item: Check, window: Window, *newest: str) -> QuerySet[Any]:
+    rows = listed(item, window)
+    if not item.customers_only:
+        return rows.order_by(*newest)
+    return rows.order_by(Case(When(SILENT[item.scope](), then=1), default=0), *newest)
 
 
 def _internal(scope: Scope) -> Q:
@@ -695,6 +776,8 @@ def _scope_counts(
         f"c_{pos}": ExpressionWrapper(condition, output_field=BooleanField())
         for pos, condition in enumerate(conditions)
     }
+    if any(item.customers_only for item in checks):
+        annotations["_silent"] = ExpressionWrapper(SILENT[scope](), output_field=BooleanField())
     if scope not in _PLATFORM_SCOPES:
         annotations["_internal"] = ExpressionWrapper(_internal(scope), output_field=BooleanField())
 
@@ -708,21 +791,23 @@ def _scope_counts(
     entries: list[sql.Composable] = []
     for pos, item in enumerate(checks):
         flag = sql.Identifier(f"c_{pos}")
-        groups = (
-            ((item.key, ""),)
-            if scope in _PLATFORM_SCOPES
-            else (
-                (item.key, " AND _internal IS NOT TRUE"),
-                (f"internal_{item.key}", " AND _internal IS TRUE"),
-            )
-        )
+        ordinary = "" if scope in _PLATFORM_SCOPES else " AND _internal IS NOT TRUE"
+        groups = [(item.key, ordinary)]
+        if item.customers_only:
+            groups = [
+                (item.key, f"{ordinary} AND _silent IS NOT TRUE"),
+                (f"silent_{item.key}", f"{ordinary} AND _silent IS TRUE"),
+            ]
+        if ordinary:
+            groups.append((f"internal_{item.key}", " AND _internal IS TRUE"))
         entries.extend(
-            sql.SQL("{}, COUNT(_pk) FILTER (WHERE {} IS TRUE{})").format(
-                sql.Literal(name), flag, sql.SQL(group)
+            sql.SQL("COUNT(_pk) FILTER (WHERE {} IS TRUE{}) AS {}").format(
+                flag, sql.SQL(group), sql.Identifier(name)
             )
             for name, group in groups
         )
-    statement = sql.SQL("SELECT jsonb_build_object({}) FROM ({}) AS _s").format(
+    # A row, since a function such as jsonb_build_object takes 100 arguments at most.
+    statement = sql.SQL("SELECT to_jsonb(_c) FROM (SELECT {} FROM ({}) AS _s) AS _c").format(
         sql.SQL(", ").join(entries), sql.SQL(inner_sql)
     )
     return statement, params
@@ -743,10 +828,21 @@ def _counts_query(window: Window) -> tuple[sql.Composable, list[Any]]:
     return sql.SQL(" UNION ALL ").join(branches), params
 
 
-def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
-    counts: dict[str, int] = weather_counts(
-        {item.key: item.condition(window) for item in CHECKS if item.scope == "weather"}, window.now
-    )
+def _weather_conditions(window: Window) -> dict[str, Q]:
+    silent = SILENT["weather"]()
+    conditions = {}
+    for item in CHECKS:
+        if item.scope != "weather":
+            continue
+        condition = item.condition(window)
+        conditions[item.key] = condition & ~silent if item.customers_only else condition
+        if item.customers_only:
+            conditions[f"silent_{item.key}"] = condition & silent
+    return conditions
+
+
+def _counts(window: Window) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    counts: dict[str, int] = weather_counts(_weather_conditions(window), window.now)
     # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
     # independent of other scopes while reading them in one statement.
     statement, params = _counts_query(window)
@@ -761,6 +857,7 @@ def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
             for item in CHECKS
             if item.scope not in _PLATFORM_SCOPES
         },
+        {item.key: counts[f"silent_{item.key}"] for item in CHECKS if item.customers_only},
     )
 
 
@@ -840,6 +937,8 @@ class HealthReport:
     # While a restore hold stands, no scheduled work runs and only requested mail goes out.
     restore_hold: RestoreHold | None = None
     internal_counts: Mapping[str, int] = field(default_factory=dict)
+    # Plants that nobody outside Pyracast sees; `counts` leaves them out.
+    silent_counts: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -898,6 +997,7 @@ class HealthReport:
             "unconsumed_queues": self.unconsumed_queues,
             "alarms": self.alarms,
             "internal": dict(self.internal_counts),
+            "silent": dict(self.silent_counts),
             **self.counts,
         }
         report["restore_hold"] = (
@@ -921,12 +1021,13 @@ def delivery_health(
     broker: BrokerState | None = None,
 ) -> HealthReport:
     window = Window(now, lag)
-    counts, internal = _counts(window)
+    counts, internal, silent = _counts(window)
     return HealthReport(
         checked_at=now,
         phases=_phases(window),
         counts=counts,
         internal_counts=internal,
+        silent_counts=silent,
         broker=broker,
         restore_hold=window.restore_hold,
     )

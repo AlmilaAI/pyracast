@@ -1659,6 +1659,63 @@ test("a resolution form whose outage comes to wait for the member's own request 
     expect(submissions).toHaveLength(0);
 });
 
+test("a confirmed resolution that was recorded although its answer was lost offers nothing more to send", async ({
+    page,
+}) => {
+    let recorded = false;
+    const confirmed: boolean[] = [];
+    await memberOutages(page, () => memberList(recorded ? 4 : null));
+    await page.route("**/change-requests/incidents/", (route) => {
+        const { confirm_large_update = false } = route
+            .request()
+            .postDataJSON() as { confirm_large_update?: boolean };
+        confirmed.push(confirm_large_update);
+        if (!confirm_large_update)
+            return route.fulfill({
+                status: 409,
+                json: {
+                    code: "outage_update_confirmation_required",
+                    message: "Confirmation required.",
+                    changed_days: 40,
+                    first_date: "2026-10-01",
+                    last_date: "2026-11-09",
+                },
+            });
+        recorded = true;
+        return route.abort("failed");
+    });
+    await openOutages(page);
+    const inverter = outageCard(page, "Inverter offline");
+    await inverter
+        .getByRole("button", { name: "End outage", exact: true })
+        .click();
+    const resolvedAt = inverter.getByLabel("End", { exact: true });
+    await resolvedAt.fill("2026-11-10T14:00");
+    const send = inverter.getByRole("button", {
+        name: "Send for approval",
+        exact: true,
+    });
+    await send.click();
+    const question = inverter
+        .locator(".notice")
+        .filter({ hasText: /forecasts of 40 days/ });
+    await question
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+
+    await expect(
+        inverter.getByRole("status").filter({ hasText: heldText }),
+    ).toBeVisible();
+    await expect(inverter.getByRole("alert")).toContainText("Outcome unknown");
+    await expect(question).toHaveCount(0);
+    await expect(send).toHaveCount(0);
+    await expect(resolvedAt).toHaveValue("2026-11-10T14:00");
+    await expect(
+        inverter.getByRole("button", { name: "Close", exact: true }),
+    ).toBeFocused();
+    expect(confirmed).toEqual([false, true]);
+});
+
 test("a conflict answer that already carries the member's own request holds the editor before the list reloads", async ({
     page,
 }) => {
@@ -2295,6 +2352,7 @@ const stationWords = {
         end: "Back in service",
         saveReturn: "Save",
         backDay: "Back in service on",
+        earlier: "An earlier day",
     },
     tr: {
         outages: "Kesintiler",
@@ -2310,6 +2368,7 @@ const stationWords = {
         end: "Yeniden devrede",
         saveReturn: "Kaydet",
         backDay: "Devreye girdiği gün",
+        earlier: "Daha önceki bir gün",
     },
 };
 
@@ -2403,6 +2462,9 @@ for (const language of ["en", "tr"] as const)
             await page
                 .getByRole("button", { name: words.end, exact: true })
                 .click();
+            await page
+                .getByRole("radio", { name: words.earlier, exact: true })
+                .check();
             const back = page.getByLabel(words.backDay, { exact: true });
             await expect(back).toHaveAttribute("type", "date");
             await expect(back).toHaveAttribute("min", "2026-11-04");
@@ -2762,6 +2824,34 @@ test("a viewer's stations record is sent as a proposal with plant days", async (
     expect(state.incident()).toBeNull();
 });
 
+test("a first report of stations out takes an expected return day", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const form = page.getByRole("region", { name: "Report outage" });
+    await form
+        .getByLabel("Effect", { exact: true })
+        .selectOption("stations_out");
+    await form.getByLabel("Started on", { exact: true }).fill("2026-11-03");
+    await form.getByRole("checkbox", { name: "Station 4" }).check();
+    await form.getByText("Add an expected return", { exact: true }).click();
+    const expected = form.getByLabel("Expected return (optional)", {
+        exact: true,
+    });
+    await expect(expected).toHaveAttribute("min", "2026-11-04");
+    await expected.fill("2026-11-20");
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Expected return: 20 Nov 2026")).toBeVisible();
+    expect(state.incident()).toMatchObject({
+        stations_out: [4],
+        expected_return_on: "2026-11-20",
+    });
+});
+
 for (const language of ["en", "tr"] as const) {
     test(`expected return day appears only for open partial outages, renders on the card and clears on return in ${language}`, async ({
         page,
@@ -2819,8 +2909,8 @@ for (const language of ["en", "tr"] as const) {
             name: en ? "Save" : "Kaydet",
             exact: true,
         });
-        // The day is asked for once the record is edited.
-        await expect(expectedField).toHaveCount(0);
+        // A first entry only offers the day.
+        await expect(expectedField).toBeHidden();
         await save.click();
         await page
             .getByRole("button", {

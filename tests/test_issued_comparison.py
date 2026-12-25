@@ -188,6 +188,34 @@ def test_the_record_begins_on_the_first_estimated_day(series_reads: SeriesReads)
     assert _first_forecast_date(read) == local_day(-220).isoformat()
 
 
+def test_the_days_with_a_daily_forecast_can_be_judged_without_later_estimates(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    for offset in range(-6, 0):
+        _meter_day(read, offset, 24)
+        read.retrospective(offset, time(8, 40), power_mw=3)
+    assert read.read("performance")["first_daily_forecast_date"] is None
+    after_first_light = _slot(-4, 12)
+    read.issue(-4, slot_at=after_first_light, issued_at=after_first_light)
+    for offset in (-3, -2, -1):
+        _issue(read, offset, _slot(offset - 1, 9), 30)
+
+    whole = _comparison(read, first=-6)
+    assert whole["first_forecast_date"] == local_day(-6).isoformat()
+    assert whole["first_daily_forecast_date"] == local_day(-3).isoformat()
+    assert [day["forecast_calculated_afterwards"] for day in whole["days"]] == [True] * 3 + [
+        False
+    ] * 3
+    daily = read.read(
+        "performance",
+        start_date=whole["first_daily_forecast_date"],
+        end_date=local_day(-1).isoformat(),
+    )
+    assert daily["days"] == whole["days"][3:]
+    assert daily["compared_days"] == 3
+
+
 def test_the_record_of_live_forecasts_begins_on_the_first_usable_day(
     series_reads: SeriesReads,
 ) -> None:

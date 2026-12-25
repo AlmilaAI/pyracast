@@ -1066,7 +1066,8 @@ a.stat:hover {
     font-weight: 600;
     overflow-wrap: anywhere;
 }
-[data-coordinate-error]:empty {
+[data-coordinate-error]:empty,
+[data-reading]:empty {
     position: absolute;
 }
 [data-coordinate-error][aria-hidden="true"] {
@@ -1388,6 +1389,11 @@ a.stat:hover {
     padding-top: 0;
     border-top: 0;
 }
-.form:not(:has([name="answer"][value="accepted"]:checked)) .offer-acceptance {
+.form:not(:has([name="answer"][value="accepted"]:checked)) .offer-acceptance,
+.form:not(:has([name="answer"][value="talking"]:checked)) .offer-open-until {
     display: none;
+}
+.ready-letter {
+    margin-top: 12px;
+    field-sizing: content;
 }

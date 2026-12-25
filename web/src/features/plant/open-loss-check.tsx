@@ -29,28 +29,28 @@ import {
 import type { Loaded } from "@/lib/api/query";
 import { plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { dayAfter, plantMidnight, returnOpen } from "@/lib/outage-days";
+import { useAttempt } from "@/lib/idempotency";
+import { returnOpen } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
-import {
-    ActionForm,
-    Field,
-    WriteFailure,
-    followSubmission,
-    formText,
-    useWriteErrorMessage,
-    type Submitted,
-} from "@/ui/form";
+import { ActionForm, useWriteErrorMessage, type Submitted } from "@/ui/form";
 import { routes } from "@/lib/routes";
 import { usePlantUnits } from "@/ui/plant-units";
 import { useReceipt } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import {
     ForecastUpdatingReceipt,
+    forecastUpdateReceipt,
     LargeUpdateConfirmNotice,
     largeUpdateConfirmation,
+    type ForecastUpdateReceipt,
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
-import { hasPendingChange, staleVersion } from "./outage/change";
+import {
+    contentOf,
+    hasPendingChange,
+    repeatsWith,
+    staleVersion,
+} from "./outage/change";
 import type { NamedOutage, OutageRow, OutageChange } from "./outage/model";
 import {
     OutageTimeField,
@@ -58,6 +58,11 @@ import {
     startOfCurrentMinute,
 } from "./outage/outage-time";
 import { useOutageTitle } from "./outage/outage-title";
+import {
+    RETURN_DAY_FIELD,
+    PartialReturnFields,
+    partialReturn,
+} from "./outage/return-fields";
 
 export type LossProps = {
     surface: "forecast" | "outages";
@@ -84,8 +89,6 @@ function focus(control: HTMLElement | null) {
 type ReturnProps = Pick<LossProps, "scope" | "timezone" | "onChanged"> & {
     row: OutageRow;
     direct: boolean;
-    first: string;
-    today: string;
     close: () => void;
     finish: (outcome?: ReturnOutcome | null) => Promise<void>;
 };
@@ -95,8 +98,6 @@ function ReturnForm({
     timezone,
     row,
     direct,
-    first,
-    today,
     close,
     onChanged,
     finish,
@@ -106,136 +107,93 @@ function ReturnForm({
     const proposals = useTranslations("ChangeRequests");
     const byDay = isPartial(row.effect);
     const [openedAt] = useState(startOfCurrentMinute);
-    const [attempt, setAttempt] = useState<{ key: string; payload: string }>();
-    const [pendingConfirm, setPendingConfirm] = useState<{
+    const attempt = useAttempt<ReturnType<typeof contentOf>>();
+    const [largeUpdate, setLargeUpdate] = useState<{
         impact: LargeUpdateConfirmation;
-        change: OutageChange;
         key: string;
-        value: string;
     } | null>(null);
-    const [confirming, setConfirming] = useState(false);
-    const [confirmError, setConfirmError] = useState<unknown>(null);
-    const dateInput = useRef<HTMLInputElement>(null);
+    const [sending, setSending] = useState(false);
+    const container = useRef<HTMLDivElement>(null);
+    const focusFirst = (selector: string) =>
+        container.current?.querySelector<HTMLElement>(selector)?.focus();
     useEffect(() => {
-        dateInput.current?.focus();
+        focusFirst('input:not([type="hidden"]), button[type="submit"]');
     }, []);
-    async function sendReturn(
-        change: OutageChange,
-        key: string,
-        value: string,
-        confirmLargeUpdate: boolean,
-    ): Promise<Submitted> {
-        setConfirmError(null);
+    async function submit(data: FormData): Promise<Submitted> {
+        const change = changeOf(data);
+        const sent = attempt.next(contentOf(change), largeUpdate?.key);
+        setSending(true);
         try {
             const { submitOutageChange } = await import("./outage/submit");
             const { proposal, forecastUpdate } = await submitOutageChange(
                 scope,
                 change,
-                { direct, key, confirmLargeUpdate },
+                { direct, key: sent.key, confirmLargeUpdate: !!largeUpdate },
             );
-            setPendingConfirm(null);
+            attempt.settle(sent);
+            setLargeUpdate(null);
             return () =>
                 finish(classifyReturnChange(change, proposal, forecastUpdate));
         } catch (error) {
-            if (!confirmLargeUpdate) {
-                const impact = largeUpdateConfirmation(error);
-                if (impact) {
-                    setPendingConfirm({ impact, change, key, value });
-                    return "held";
-                }
+            attempt.settle(sent, error);
+            const impact = largeUpdateConfirmation(error);
+            if (impact) {
+                setLargeUpdate({ impact, key: sent.key });
+                return "held";
             }
-            setPendingConfirm(null);
+            if (error instanceof UnconfirmedError) void onChanged();
+            else setLargeUpdate(null);
             if (liftedInPlace(error)) return;
-            if (error instanceof UnconfirmedError) {
-                setAttempt({ key, payload: value });
-                void onChanged();
-            }
             if (!staleVersion(error, row.id)) throw error;
             return () => finish();
+        } finally {
+            setSending(false);
         }
     }
-    function returnOf(data: FormData): string {
-        if (byDay) {
-            const invalid = t("invalidReturn");
-            const day = plantMidnight(data, "ends_at", timezone, () => invalid);
-            if (!day) throw new DisplayError(invalid);
-            return day;
-        }
+    function changeOf(data: FormData): OutageChange {
+        if (byDay) return partialReturn(data, row, timezone, t);
         const time = plantInstant(data, "ends_at", timezone, outages);
         if (!time) throw new DisplayError(outages("chooseEndTime"));
         if (Date.parse(time) <= Date.parse(row.starts_at))
             throw new DisplayError(outages("resolutionAfterStart"));
-        return time;
+        return { action: "resolve", outage: row, ends_at: time };
     }
-    async function submit(data: FormData): Promise<Submitted> {
-        const ends_at = returnOf(data);
-        const value = formText(data, "ends_at");
-        const key =
-            attempt?.payload === value ? attempt.key : crypto.randomUUID();
-        const change: OutageChange = {
-            action: "resolve",
-            outage: row,
-            ends_at,
-        };
-        return sendReturn(change, key, value, false);
-    }
-    async function confirmLarge() {
-        if (!pendingConfirm || confirming) return;
-        const target = pendingConfirm;
-        setConfirming(true);
-        try {
-            await followSubmission(
-                await sendReturn(target.change, target.key, target.value, true),
-            );
-        } catch (error) {
-            setConfirmError(error);
-        } finally {
-            setConfirming(false);
-        }
-    }
-    const minDay = dayAfter(first);
     const submitLabel = direct ? outages("save") : proposals("send");
-    const defaultReturn =
-        row.open_loss_question === "expected_return" &&
-        row.expected_return_on &&
-        row.expected_return_on >= minDay &&
-        row.expected_return_on <= today
-            ? row.expected_return_on
-            : today;
     return (
-        <>
-            {confirmError != null && <WriteFailure error={confirmError} />}
-            {pendingConfirm && (
+        <div ref={container}>
+            {largeUpdate && (
                 <LargeUpdateConfirmNotice
-                    impact={pendingConfirm.impact}
+                    impact={largeUpdate.impact}
                     direct={direct}
                     submitLabel={submitLabel}
-                    pending={confirming}
-                    onConfirm={() => void confirmLarge()}
+                    pending={sending}
+                    onConfirm={() =>
+                        container.current
+                            ?.querySelector("form")
+                            ?.requestSubmit()
+                    }
                     onEditDate={() => {
-                        setPendingConfirm(null);
-                        setConfirmError(null);
-                        dateInput.current?.focus();
+                        setLargeUpdate(null);
+                        focusFirst(
+                            byDay ? RETURN_DAY_FIELD : 'input[name="ends_at"]',
+                        );
                     }}
                 />
             )}
             <ActionForm
                 permitted
-                pending={confirming ? "unanswered" : null}
                 success={null}
-                variant={pendingConfirm ? "secondary" : "primary"}
-                submitDisabled={Boolean(pendingConfirm)}
+                variant={largeUpdate ? "secondary" : "primary"}
                 submit={submitLabel}
                 attempt={
-                    attempt && {
-                        repeats: (data) =>
-                            attempt.payload === formText(data, "ends_at"),
+                    attempt.outstanding && {
+                        repeats: repeatsWith(
+                            (change) => attempt.repeats(contentOf(change)),
+                            changeOf,
+                        ),
                     }
                 }
-                onEdit={() => {
-                    setPendingConfirm(null);
-                    setConfirmError(null);
-                }}
+                onEdit={() => setLargeUpdate(null)}
                 onSubmit={submit}
                 actions={
                     <button
@@ -248,19 +206,18 @@ function ReturnForm({
                 }
             >
                 {byDay ? (
-                    <Field
-                        ref={dateInput}
-                        label={t("backInServiceOn")}
-                        name="ends_at"
-                        type="date"
-                        defaultValue={defaultReturn}
-                        min={minDay}
-                        max={today}
-                        required
+                    <PartialReturnFields
+                        outage={row}
+                        direct={direct}
+                        timezone={timezone}
+                        suggestedDay={
+                            row.open_loss_question === "expected_return"
+                                ? row.expected_return_on
+                                : null
+                        }
                     />
                 ) : (
                     <OutageTimeField
-                        ref={dateInput}
                         label={t("productionResumedAt")}
                         name="ends_at"
                         timezone={timezone}
@@ -269,7 +226,7 @@ function ReturnForm({
                     />
                 )}
             </ActionForm>
-        </>
+        </div>
     );
 }
 
@@ -287,6 +244,7 @@ type AnswerReceipt = {
     outage: NamedOutage;
     answerId: number | null;
     nextAskOn: string;
+    forecastUpdate: ForecastUpdateReceipt | null;
     priorData: components["schemas"]["IncidentPage"] | undefined;
 };
 type LossNotice = {
@@ -430,6 +388,7 @@ function lossState(
 
 function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped") return "resumedQuestion";
+    if (question === "ran_over") return "countedBackQuestion";
     if (question === "expected_return") return "isItBackQuestion";
     return row.effect === "stations_out"
         ? "stillOutQuestion"
@@ -438,6 +397,7 @@ function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
 
 function stillLabel(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped") return "stillStopped";
+    if (question === "ran_over") return "stillOut";
     if (question === "expected_return") return "notYet";
     return row.effect === "stations_out" ? "stillOut" : "stillSo";
 }
@@ -516,7 +476,7 @@ export function OpenLossCheck({
             !current ||
             current.status !== "active" ||
             !isCheckedLoss(current.effect) ||
-            !returnOpen(current, timezone, today) ||
+            !returnOpen(current) ||
             current.revision !== editing.row.revision;
         if (
             resource.denied ||
@@ -594,7 +554,7 @@ export function OpenLossCheck({
         const retryError = failure?.rowId === row.id ? failure : undefined;
         start({ kind: "checking", ...target, retryError });
         const priorData = resource.data;
-        let saved: OutageRow;
+        let saved: components["schemas"]["StillOpenOutput"];
         try {
             saved = await api.post(
                 "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/still-open/",
@@ -671,6 +631,7 @@ export function OpenLossCheck({
                     outage: saved,
                     answerId: saved.open_loss_answer_id,
                     nextAskOn,
+                    forecastUpdate: forecastUpdateReceipt(saved, scope),
                     priorData,
                 });
             setActivity(idle);
@@ -714,7 +675,9 @@ export function OpenLossCheck({
         (id) => surface === "forecast" || !!slots?.[id],
     );
     const forecastUpdate =
-        outcome?.kind === "direct" ? (outcome.forecastUpdate ?? null) : null;
+        outcome?.kind === "direct"
+            ? outcome.forecastUpdate
+            : answerReceipt?.forecastUpdate;
     const questions =
         !propose || shown.some((row) => row.pending_return_request_id == null);
     const disabled = locked || busy;
@@ -722,8 +685,6 @@ export function OpenLossCheck({
         const { upper } = openLossPlacement(row, {
             propose,
             hasCard: inline,
-            timezone,
-            today,
         });
         const active = editing?.row.id === row.id;
         if (!upper && !active) return null;
@@ -738,7 +699,7 @@ export function OpenLossCheck({
             direct &&
             t(askedQuestion(row, upper.question));
         const text = [state, question].filter(Boolean).join(" ");
-        const canReturn = returnOpen(row, timezone, today);
+        const canReturn = returnOpen(row);
         const showAnswer = upper?.kind === "question" && direct;
         const showReturn =
             upper?.kind === "question" &&
@@ -845,8 +806,6 @@ export function OpenLossCheck({
                             timezone,
                             row: editing.row,
                             direct,
-                            first,
-                            today,
                             onChanged,
                             finish,
                         }}

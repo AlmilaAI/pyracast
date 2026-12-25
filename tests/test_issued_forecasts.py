@@ -95,7 +95,9 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     read.plant.current_configuration = current
 
     with django_assert_num_queries(1):
-        options = issue_options(read.plant.pk, target_dates, known_by=NOW, today=local_day(0))
+        options = issue_options(
+            read.plant.pk, target_dates, known_by=NOW, today=local_day(0)
+        ).by_day
     expected = {
         local_day(-2): [polar_night],
         day: [newest, older, delayed_d2, earliest],
@@ -117,7 +119,7 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     assert polar_night.payloads is not None
     assert polar_night.payloads["60"]["daylight"]["status"] == "polar_night"
     with django_assert_num_queries(0):
-        assert issue_options(read.plant.pk, [], known_by=NOW, today=local_day(0)) == {}
+        assert not issue_options(read.plant.pk, [], known_by=NOW, today=local_day(0)).by_day
     with django_assert_num_queries(1):
         issues = issues_by_id(read.plant.pk, {newest.pk, live.pk, foreign.pk})
         assert issues == {
@@ -419,13 +421,16 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
 
     # Before switching basis, all surfaces see the net_export issues.
     assert issued_days(read.plant.pk, today, tomorrow, known_by=NOW)[today].issue == live_today_net
-    assert past_retro in issue_options(
-        read.plant.pk,
-        [past_retro, past_live],
-        known_by=NOW,
-        today=today,
-        include_retrospective=True,
-        retrospective_only=True,
+    assert (
+        past_retro
+        in issue_options(
+            read.plant.pk,
+            [past_retro, past_live],
+            known_by=NOW,
+            today=today,
+            include_retrospective=True,
+            retrospective_only=True,
+        ).by_day
     )
     assert past_live in day_ahead_issues(
         read.plant.pk, {past_live: day_ahead_decision_cutoff(past_live)}
@@ -448,20 +453,17 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
 
     # Customer surfaces, as-issued accuracy and reminder slot hide old-basis issues.
     assert issued_days(read.plant.pk, past_live, tomorrow, known_by=NOW) == {}
-    assert (
-        issue_options(read.plant.pk, [past_live, today, tomorrow], known_by=NOW, today=today) == {}
-    )
+    assert not issue_options(
+        read.plant.pk, [past_live, today, tomorrow], known_by=NOW, today=today
+    ).by_day
     assert day_ahead_issues(read.plant.pk, {past_live: day_ahead_decision_cutoff(past_live)}) == {}
-    assert (
-        issue_options(
-            read.plant.pk,
-            [past_retro, past_live],
-            today=today,
-            known_by=NOW,
-            include_retrospective=True,
-        )
-        == {}
-    )
+    assert not issue_options(
+        read.plant.pk,
+        [past_retro, past_live],
+        today=today,
+        known_by=NOW,
+        include_retrospective=True,
+    ).by_day
     assert published_days(delivery, read.plant.pk, NOW) == {}
     report = as_issued_report(read.plant, past_live, past_live, NOW)
     assert report.days[0].issue is None
@@ -484,7 +486,7 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
     )
     live_today_ac = read.issue(0, issued_at=NOW, slot_at=NOW - timedelta(minutes=5))
     assert issued_days(read.plant.pk, today, tomorrow, known_by=NOW)[today].issue == live_today_ac
-    assert issue_options(read.plant.pk, [today], known_by=NOW, today=today)[today][
+    assert issue_options(read.plant.pk, [today], known_by=NOW, today=today).by_day[today][
         0
     ].forecast_id == (live_today_ac.pk)
     assert (
@@ -500,7 +502,9 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
             today=today,
             known_by=NOW,
             include_retrospective=True,
-        )[past_retro][0].forecast_id
+        )
+        .by_day[past_retro][0]
+        .forecast_id
         == retro_ac.pk
     )
     assert published_days(delivery, read.plant.pk, NOW)[today].issue == live_today_ac
@@ -509,10 +513,7 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
 def test_issue_options_reads_quarter_versions_and_skips_off_day_plan_candidates(
     series_reads: SeriesReads,
 ) -> None:
-    from collections.abc import Mapping
     from copy import deepcopy
-    from decimal import Decimal
-    from typing import Any
 
     from pyracast.epias import TIMEZONE as MARKET_ZONE
     from pyracast.plants.issued_forecasts import issue_options
@@ -565,20 +566,15 @@ def test_issue_options_reads_quarter_versions_and_skips_off_day_plan_candidates(
         stages=issue_d1.stages,
     )
 
-    pre_deadline: dict[date, Any] = {}
-    quarter_intervals: dict[
-        tuple[int, int | None], Mapping[tuple[datetime, datetime], Decimal]
-    ] = {}
-    issue_options(
+    found = issue_options(
         read.plant.pk,
         [target],
         known_by=NOW,
         today=today,
         include_quarter_intervals=True,
-        plan_day_limits={target: deadline},
-        pre_deadline_out=pre_deadline,
-        quarter_intervals_out=quarter_intervals,
+        plan_deadline={target: deadline}.get,
     )
-    assert [opt.forecast_id for opt in pre_deadline[target]] == [issue_d1.pk]
-    assert (issue_d1.pk, ver.pk) in quarter_intervals
-    assert len(quarter_intervals[(issue_d1.pk, ver.pk)]) == 96
+    [ready] = found.before_deadline[target]
+    assert (ready.forecast_id, ready.version_id) == (issue_d1.pk, ver.pk)
+    assert ready.quarter_intervals is not None
+    assert len(ready.quarter_intervals) == 96

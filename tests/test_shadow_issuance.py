@@ -40,6 +40,7 @@ from pyracast.plants.models import (
     WithdrawalIssueImpact,
 )
 from pyracast.regions.models import RegionStatus
+from tests.support.customer_ranks import mail_to
 from tests.support.domain import System
 from tests.support.method_email import issue as seed_issue
 from tests.support.method_issues import (
@@ -67,6 +68,7 @@ RUN_00Z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
 RUN_18Z = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
 PAST_GRACE = datetime(2026, 12, 20, 11, 20, tzinfo=UTC)
 POST_MIDNIGHT_CHECK = datetime(2026, 12, 20, 21, 5, tzinfo=UTC)
+FIRST_MAIL = MORNING_REF + 7 * DAY
 
 
 @dataclass
@@ -136,6 +138,7 @@ class ShadowScenario:
 def _build_scenario(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> ShadowScenario:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
+    mail_to(plant, effective_from=FIRST_MAIL)
     recorded_access(monkeypatch, settings)
     scenario = ShadowScenario(system, plant, facts, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: scenario.now)

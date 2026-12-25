@@ -1,6 +1,6 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal, localcontext
 from typing import Literal, get_args
 from zoneinfo import ZoneInfo
@@ -62,26 +62,43 @@ def _plan_equals_forecast(
     )
 
 
+def _made_at(option: ForecastOption, zone: ZoneInfo) -> time | None:
+    """An updated forecast bears the clock of its update, as the mail that carried it did."""
+    if option.version_id is None or option.committed_at is None:
+        return update_time(option, zone)
+    return option.committed_at.astimezone(zone).time().replace(second=0, microsecond=0, fold=0)
+
+
+def shows_a_copy(positive_plan_hours: int) -> bool:
+    """Fewer hours cannot tell a copied plan from one that happens to agree."""
+    return positive_plan_hours >= MIN_POSITIVE_PLAN_HOURS
+
+
 def match_plan_to_forecast(
     compared_plan: IntervalEnergies,
     compared_forecast: Mapping[IntervalKey, Decimal | None],
-    newest_first: Iterable[ForecastOption],
+    newest_first: Sequence[ForecastOption],
     zone: ZoneInfo,
 ) -> PlanForecastMatch | None:
-    if sum(planned > 0 for planned in compared_plan.values()) < MIN_POSITIVE_PLAN_HOURS:
+    if not shows_a_copy(sum(planned > 0 for planned in compared_plan.values())):
         return None
     quantum = Decimal(1).scaleb(-max(_decimal_places(value) for value in compared_plan.values()))
     if _plan_equals_forecast(compared_plan, compared_forecast, quantum=quantum):
         return PlanForecastMatch("compared")
-    for option in newest_first:
-        clock = update_time(option, zone)
-        if (
-            clock is not None
-            and option.intervals is not None
-            and _plan_equals_forecast(compared_plan, option.intervals, quantum=quantum)
-        ):
-            return PlanForecastMatch("other", clock.isoformat(timespec="minutes"))
-    return None
+    # The plant copied the forecast that first said these figures, not an update that kept them.
+    clocks: list[time] = []
+    equal_before: dict[int, bool] = {}
+    for option in reversed(newest_first):
+        equal = option.intervals is not None and _plan_equals_forecast(
+            compared_plan, option.intervals, quantum=quantum
+        )
+        clock = _made_at(option, zone)
+        if equal and clock is not None and not equal_before.get(option.forecast_id, False):
+            clocks.append(clock)
+        equal_before[option.forecast_id] = equal
+    if not clocks:
+        return None
+    return PlanForecastMatch("other", max(clocks).isoformat(timespec="minutes"))
 
 
 def rounded_decimal(value: Decimal, *, quantum: Decimal) -> Decimal:
