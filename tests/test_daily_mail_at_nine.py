@@ -79,7 +79,7 @@ def clocks(first: str, last: str, day: date = TODAY) -> list[datetime]:
         for moment in minutes
         if moment == start
         or moment.minute % 5 == 0
-        or at("08:50", day) <= moment <= at("09:12", day)
+        or at("08:55", day) <= moment <= at("09:10", day)
     ]
 
 

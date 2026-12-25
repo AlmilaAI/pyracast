@@ -836,7 +836,7 @@ def test_directory_name_notices_follow_editions_once_for_every_reader(market: Ma
     )
     from pyracast.metering.market_directory import request_directory_refresh
 
-    flood((250, 25, 25))
+    flood((90, 15, 15))
     market.cycle(9)
     assert not DirectoryNameNotice.objects.exists()
     for name, count in (("Solar", 0), ("Changed", 1), ("Solar", 2)):

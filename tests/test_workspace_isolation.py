@@ -2215,7 +2215,7 @@ def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> 
 
 @pytest.mark.parametrize(
     "histories",
-    [("connected", "owner"), ("earlier", "later"), ("former",), ("north-first", "south-first")],
+    [("connected", "owner"), ("earlier", "later"), ("north-first", "south-first")],
     ids="-and-".join,
 )
 def test_private_results_survive_neighboring_plant_histories(
@@ -2223,14 +2223,11 @@ def test_private_results_survive_neighboring_plant_histories(
     settings: LazySettings,
     stable_workbook: None,
     solo_run: Callable[[], dict[str, Any]],
-    warm_run: Callable[[], dict[str, Any]],
     histories: tuple[str, ...],
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    # Compare the same public feed age with and without a former subscriber.
-    former = histories == ("former",)
-    baseline = _with_existing_feed(warm_run()) if former else solo_run()
+    baseline = solo_run()
     for history in histories:
         reference, together = _histories(history)
         assert reference is None
@@ -2702,6 +2699,7 @@ def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
 
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
+    # Compare the same public feed age with and without a former subscriber.
     expected = _with_existing_feed(warm_run())
     actual = _twin("former", finish_review=True)
     for key in expected.keys() - {"observations"}:
