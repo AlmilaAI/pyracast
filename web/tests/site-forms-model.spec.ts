@@ -360,7 +360,7 @@ test("each registration step names the answers it still needs", () => {
         dc_capacity_text: "1200",
         permitted_power_mode: "enter",
         permitted_power_text: "1000",
-        surplus_to_grid: "",
+        zero_export_device: "",
         production_start: "2026-01-02",
         site_equipment: "none",
     };
@@ -419,7 +419,7 @@ test("each registration step names the answers it still needs", () => {
             whole: "1000",
             decimal: 1,
         },
-        surplus_to_grid: "chooseOne",
+        zero_export_device: "chooseOne",
         production_start: "productionStartNotFuture",
     });
     expect(
@@ -490,10 +490,30 @@ test("forecast notices follow server facts, role and the date of the refusal", (
         formatForecastReason(
             config,
             onboarding,
+            reasonFor("export_limit_below_inverter_capacity", null, {
+                actor: "workspace_admin",
+            }),
+            options,
+        ),
+    ).toBe(
+        "forecastNotice.export_limit_below_inverter_capacity forecastNotice.clear_export_limit",
+    );
+    expect(
+        formatForecastReason(
+            config,
+            onboarding,
             reasonFor("export_limit_below_inverter_capacity"),
             options,
         ),
     ).toBe("forecastNotice.export_limit_below_inverter_capacity");
+    expect(
+        formatForecastReason(
+            config,
+            onboarding,
+            reasonFor("missing_inverter_capacity"),
+            { ...options, surface: "registration" },
+        ),
+    ).toBe("unknownInverterNotice");
     expect(
         formatForecastReason(
             config,
@@ -575,7 +595,7 @@ test("registration summary row order and labels share one canonical definition",
         "licence",
         "dc_power",
         "permitted_power",
-        "surplus",
+        "zero_export",
         "production_start",
         "equipment",
     ]);
@@ -750,20 +770,42 @@ test("readiness maps server actions without deriving them from capacity", () => 
         ],
         [
             "export_limit_below_inverter_capacity",
-            "export_limit_below_inverter_capacity",
+            "export_limit_below_inverter_capacity forecastNotice.clear_export_limit",
             "export_limit_below_inverter_capacity",
         ],
         ["export_limit_zero", "export_limit_zero", "export_limit_zero"],
     ] as const) {
         for (const canWrite of [true, false]) {
             expect(
-                formatForecastReason(translate, translate, reasonFor(code), {
-                    surface: "settings",
-                    locale: "en",
-                    canWrite,
-                }),
+                formatForecastReason(
+                    translate,
+                    translate,
+                    reasonFor(code, null, { actor: "workspace_admin" }),
+                    { surface: "settings", locale: "en", canWrite },
+                ),
             ).toBe("forecastNotice." + (canWrite ? writer : viewer));
         }
+    }
+    for (const [days, written] of [
+        [0, "gathering_history_file"],
+        [6, "gathering_history_file"],
+        [7, "gathering_history_file_hours"],
+    ] as const) {
+        const reason = reasonFor("gathering_history", null, {
+            remedy: "production_file",
+            progress: {
+                basis: "measured",
+                meter_days: days,
+                required_meter_days: 7,
+            },
+        });
+        expect(
+            formatForecastReason(translate, translate, reason, {
+                surface: "forecast",
+                locale: "en",
+                canWrite: false,
+            }),
+        ).toBe(`forecastNotice.${written}`);
     }
     for (const [remedy, writer, viewer] of [
         ["market_code", "", "_market_code"],

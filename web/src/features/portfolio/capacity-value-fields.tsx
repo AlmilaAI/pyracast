@@ -76,7 +76,7 @@ export function CapacityValueFields({
     onChange,
     onConfirmDecimal,
     exportLimitReadOnly,
-    exportLimitUnknown,
+    exportLimitHint,
 }: {
     values: CapacityValues;
     units: DisplayUnits;
@@ -86,7 +86,8 @@ export function CapacityValueFields({
     onChange: (field: keyof CapacityValues, value: string) => void;
     onConfirmDecimal: (field: keyof CapacityValues, typed: string) => void;
     exportLimitReadOnly: string | undefined;
-    exportLimitUnknown: boolean;
+    /** Given where the limit may stay empty. */
+    exportLimitHint: string | undefined;
 }) {
     const t = useTranslations("PlantConfiguration");
     const locale = useLocale();
@@ -124,9 +125,7 @@ export function CapacityValueFields({
         effectiveLimit > effectivePanels
             ? t("limitAbovePanels")
             : undefined;
-    const exportWarningHint =
-        limitAboveHint ??
-        (exportLimitUnknown ? t("exportLimitUnknownHint") : undefined);
+    const exportWarningHint = limitAboveHint ?? exportLimitHint;
     const thousandsWarning = (field: keyof CapacityValues, unit: string) => {
         const issue = dotIssues[field];
         return (
@@ -160,11 +159,8 @@ export function CapacityValueFields({
                         value={values.export_limit_mw}
                         unit={units.power}
                         hint={exportWarningHint ?? exportEquivalent}
-                        warningHint={
-                            exportWarningHint !== undefined &&
-                            (!exportLimitUnknown || limit !== undefined)
-                        }
-                        allowEmpty={exportLimitUnknown}
+                        warningHint={!!exportWarningHint && limit !== undefined}
+                        allowEmpty={!!exportLimitHint}
                         onChange={(value) => onChange("export_limit_mw", value)}
                     />
                     {exportWarningHint && exportEquivalent && (

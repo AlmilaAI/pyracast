@@ -1,11 +1,11 @@
 import { useLocale, useTranslations } from "next-intl";
 import { Fragment } from "react";
 import {
-    asksForFile,
     formatForecastReason,
     productionActionsFor,
     reasonsToShow,
     sufficientFileRequest,
+    takesFile,
     type ForecastReason,
 } from "@/features/plant/forecast-notice";
 import { ForecastNoticeLine } from "@/features/plant/forecast-notice-line";
@@ -47,7 +47,7 @@ export function ForecastWait({
             )}
             {reason.code === "no_production_data" &&
                 !dated &&
-                !asksForFile(reason) && (
+                !takesFile(reason) && (
                     <p className="fine">{onboarding("reviewFooter")}</p>
                 )}
             {canWrite &&

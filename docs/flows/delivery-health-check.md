@@ -33,23 +33,25 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   until those are read.
 - The printed report goes to Cloud Logging: counts and names, never tenant data, addresses or keys.
 - Overdue checks compare due times with lag; designed waits move their due time without exemption. Morning
-  updates share overdue, interrupted and failed checks; morning method alarms exclude shadow
-  slots, and `failed_method_jobs` excludes `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping
-  `no_configuration`, `facts_incomplete` and runtime faults alarming. `overdue_forecast_updates` leaves
+  updates share overdue, interrupted and failed checks. A forecast that nobody outside Pyracast sees waits
+  behind all others: `overdue_method_jobs` and `tomorrow_missing` count it once no morning weather
+  look or forecast runs or ended within five minutes. Morning method alarms exclude shadow slots, and `failed_method_jobs` excludes
+  `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
+  runtime faults alarming. `overdue_forecast_updates` leaves
   internal workspaces out and alarms on active, approved, configured plants with forward work or dirty history
   over 30 minutes, or a background update past 24 hours; no retry, suspension, restoration or requeue renews
-  a target's age. `delayed_shadow_updates` (`alarm=False`) surfaces a missing or unfinished shadow
+  a target's age. `delayed_shadow_updates` (`alarm=False`) surfaces a mailed plant's missing or unfinished shadow
   slot after `SHADOW_DUE_AFTER`. `tomorrow_missing` alarms only for enrolled plants with a computable layout
   and a live paid issue at their current location and meter point; `forecasts_stopped` for those with such
   issues only from an earlier one. Before the first there, `plants_not_forecast_yet` (`alarm=False`) lists
-  approved plants refused by `LAYOUT_REFUSALS` or awaiting weather data, method facts or warm-up. Reasons
-  come from `src/pyracast/method_forecasts/readiness.py`.
-- A forward forecast update that spent its attempts is retried hourly while its day is ahead.
-  `failed_forecast_updates` alarms from the spent attempts, so a new try never clears it: only success, a
-  changed target, a refusal, the day's end or the plant's removal does. `overdue_forecast_updates` leaves
-  these rows out.
-- `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
-  Only a recorded resolution clears it.
+  approved plants refused by `LAYOUT_REFUSALS` or awaiting weather data, method facts or warm-up.
+- A forward forecast update that spent its attempts is retried hourly while its day is ahead and counts in
+  `failed_forecast_updates` alone: a new try never clears it, only success, a changed target, a refusal, the
+  day's end or the plant's removal.
+- `forecast_version_failed` alarms while a plant's newest forecast of a day ahead names a version that failed
+  before its own (`pyracast.plants.models.FAILED_VERSIONS`); a newer forecast without one or the day's end
+  clears it. A withheld day, such as one whose source came late, raises nothing.
+- Only a recorded resolution clears `meter_identity_contradictions`.
 - A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
   console link to `STEP_ACTIONS` in `src/pyracast/platform_admin/read_models.py`.
 - After 20 minutes the watchdog reports waiting steps as a warning and everything else as delivery unhealthy
@@ -60,8 +62,9 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - An unresolved market incident stays visible until a valid answer for its scope; stopped feeds have
   their own informational count. Valid publication gaps alone raise only `meter_days_missing`.
 - Delayed and interrupted checks count public work once per requirement. A night's read is overdue only when
-  the market account started no request within the lag or the queue no longer fits before the night ends.
-  Answers of days before yesterday wait for these reads: `overdue_metering` counts them when the account
-  stands still, or the reads are done and nobody takes them.
+  the market account started no request within the lag or the reads of plants somebody sees no longer fit
+  before the night ends, behind all reads of yesterday; the others go on the next night.
+  Answers of days before yesterday wait for these reads and the morning's forecasts: `overdue_metering`
+  counts them when the account stands still, or both are done and nobody takes them.
 - `missing_market_prices` alarms from 15:00 when reads fail or stop; when only tomorrow is missing, from the
   first read after 15:45, the latest publication.

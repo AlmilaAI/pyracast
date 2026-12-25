@@ -10,3 +10,6 @@ invented rows. No number comes from a real plant.
 | `input_<name>` | The weather inputs computed from them. |
 | `<case>_mw` | The new base in MW, hour by hour, for each case of `tests.support.shared_correction.BASE_CASES`. |
 | `<case>_corrected_mw` | The same with the correction, for each case of `CORRECTED_CASES`. |
+
+`day_net.npz` holds two invented days in the order of inputs of `open_blend_v6_net.npz`: `<day>_rows`,
+`<day>_hours` (UTC), `<day>_asked`, and `<day>_share`, the mean of the ten nets by the code that fitted them.

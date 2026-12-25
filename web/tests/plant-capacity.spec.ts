@@ -1684,6 +1684,7 @@ for (const language of ["en", "tr"] as const) {
                                                   (r) => r.state === "current",
                                               )?.first_day ?? "2025-10-01",
                                               {
+                                                  actor: "workspace_admin",
                                                   missing_field:
                                                       currentReason ===
                                                       "export_limit_not_known"
@@ -1809,8 +1810,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "8 Mart 2026 tarihinden itibaren: Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
-                    : "From 8 March 2026: Forecasts are not yet available while the grid export limit is below the inverter capacity.",
+                    ? "8 Mart 2026 tarihinden itibaren: Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor. Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin."
+                    : "From 8 March 2026: Forecasts are not yet available while the grid export limit is below the inverter capacity. If no device applies this limit, clear it in Settings → Technical details.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -1920,6 +1921,7 @@ for (const language of ["en", "tr"] as const) {
                                             ? "export_limit_not_known"
                                             : "export_limit_below_inverter_capacity",
                                         unknownRow.first_day,
+                                        { actor: "workspace_admin" },
                                     ),
                                 ],
                                 production_start: "2025-10-01",
@@ -1934,6 +1936,9 @@ for (const language of ["en", "tr"] as const) {
         const genericUnsupported = tr
             ? "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
             : "Forecasts are not yet available while the grid export limit is below the inverter capacity.";
+        const clearLimit = tr
+            ? "Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin."
+            : "If no device applies this limit, clear it in Settings → Technical details.";
         const actionableUnknown = tr
             ? "Tahmin için Ayarlar → Teknik bilgiler bölümünden şebekeye veriş sınırını girin."
             : "Enter the grid export limit in Settings → Technical details to get forecasts.";
@@ -1953,8 +1958,15 @@ for (const language of ["en", "tr"] as const) {
             role = scenario.nextRole;
             supportVisitEditing = scenario.visitEdit;
             await page.goto(settings);
+            const canWrite =
+                scenario.nextRole === "admin" && scenario.visitEdit !== false;
             await expect(
-                page.getByText(genericUnsupported, { exact: true }),
+                page.getByText(
+                    canWrite
+                        ? `${genericUnsupported} ${clearLimit}`
+                        : genericUnsupported,
+                    { exact: true },
+                ),
             ).toBeVisible();
             await expect(page.getByText(actionableUnknown)).toHaveCount(0);
             await expect(page.getByText(readonlyUnknown)).toHaveCount(0);
