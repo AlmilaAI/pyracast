@@ -63,7 +63,7 @@ export function ExportDownload({
                 disabled={pending || state === "preparing"}
                 onClick={() => void download()}
             >
-                {pending ? common("working") : (label ?? t("download"))}
+                {label ?? (pending ? common("working") : t("download"))}
             </button>
             {state === "failed" && <p role="alert">{t("failed")}</p>}
         </>
