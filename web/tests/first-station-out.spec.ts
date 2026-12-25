@@ -359,7 +359,7 @@ test("a record is edited without marks on its own stations", async ({
         .click();
     await expect(station(page, "Station 7")).toBeChecked();
     await expect(
-        station(page, "Station 4, out since 9 November 2026"),
+        station(page, "Station 4, out since 9 Nov 2026"),
     ).toBeDisabled();
 });
 
@@ -377,7 +377,7 @@ test("a job is planned on a station that is out, and asks for the number where i
     const some = page.getByRole("radio", { name: "Some stations" });
     await plan.click();
     await some.check();
-    await station(page, "Station 4, out since 9 November 2026").check();
+    await station(page, "Station 4, out since 9 Nov 2026").check();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => server.writes.length).toBe(1);
     expect(server.writes[0]!.body.stations_out).toEqual([4]);
@@ -453,6 +453,7 @@ test("a stop a colleague recorded meanwhile is named after the refusal", async (
     });
     await openPlant(page, "Outages");
     await reportOutage(page, "Full outage");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-10T09:00");
     await page.getByRole("radio", { name: /^Yes/ }).check();
     const record = page.getByRole("button", { name: "Open the record" });
     await expect(record).toHaveCount(0);

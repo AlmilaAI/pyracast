@@ -72,12 +72,9 @@ export function StationChoice({
     const t = useTranslations("Outages");
     const configuration = useTranslations("PlantConfiguration");
     const format = useFormat();
-    const [known] = useState(() =>
-        nearestStationCount(ceilings.rows, capacity),
-    );
-    const [typed, setTyped] = useState(
-        String(known?.inverter_station_count ?? ""),
-    );
+    const [typed, setTyped] = useState<string>();
+    const known = nearestStationCount(ceilings.rows, capacity);
+    const answer = typed ?? String(known?.inverter_station_count ?? "");
     const recorded = capacity.inverter_station_count;
     if (!recorded && !ceilings.direct)
         return (
@@ -86,7 +83,7 @@ export function StationChoice({
                 {panelsOffered && ` ${t("reportPanelsInstead")}`}
             </Notice>
         );
-    const count = recorded ?? stationCount(typed) ?? 0;
+    const count = recorded ?? stationCount(answer) ?? 0;
     const out = new Map(
         [...openSince].map(([number, since]): [number, StationOut] => [
             number,
@@ -104,7 +101,7 @@ export function StationChoice({
                         label={t("stationCountAsked")}
                         name="inverter_station_count"
                         inputMode="numeric"
-                        value={typed}
+                        value={answer}
                         hint={
                             known &&
                             t("stationCountFrom", {
