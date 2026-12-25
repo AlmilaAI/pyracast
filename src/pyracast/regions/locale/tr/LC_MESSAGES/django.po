@@ -44,11 +44,18 @@ msgstr[0] "%(places)s %(count)s günün tahmini eski yöntemle yapılmış."
 msgstr[1] "%(places)s %(count)s günün tahmini eski yöntemle yapılmış."
 
 #, python-format
-msgid "%(count)s day cannot be calculated and will be empty: %(reasons)s."
+msgid ""
+"%(count)s day cannot be calculated; its old forecast is deleted for good and"
+" the day stays empty: %(reasons)s."
 msgid_plural ""
-"%(count)s days cannot be calculated and will be empty: %(reasons)s."
-msgstr[0] "%(count)s gün hesaplanamıyor, boş kalacak: %(reasons)s."
-msgstr[1] "%(count)s gün hesaplanamıyor, boş kalacak: %(reasons)s."
+"%(count)s days cannot be calculated; their old forecasts are deleted for "
+"good and the days stay empty: %(reasons)s."
+msgstr[0] ""
+"%(count)s gün hesaplanamıyor; eski tahmini kalıcı olarak silinir, gün boş "
+"kalır: %(reasons)s."
+msgstr[1] ""
+"%(count)s gün hesaplanamıyor; eski tahminleri kalıcı olarak silinir, günler "
+"boş kalır: %(reasons)s."
 
 #, python-format
 msgid "%(count)s day cannot be renewed yet: %(reasons)s."
@@ -592,10 +599,6 @@ msgstr "Tümü"
 msgctxt "emails"
 msgid "All"
 msgstr "Tümü"
-
-msgid ""
-"All forecasts were made by the present method. There is nothing to renew."
-msgstr "Tüm tahminler bugünkü yöntemle yapılmış. Yenilenecek bir şey yok."
 
 msgid "All operations"
 msgstr "Tüm işlemler"
@@ -3374,6 +3377,9 @@ msgstr "Bu santralin şimdi gönderilebilecek dönemi yok."
 
 msgid "No plant can be compared yet."
 msgstr "Henüz karşılaştırılabilecek santral yok."
+
+msgid "No plant has a forecast of an earlier method."
+msgstr "Hiçbir santralde eski yöntemden tahmin yok."
 
 msgid "No plant has been submitted for this location."
 msgstr "Bu konum için santral başvurusu yapılmamış."
@@ -6193,6 +6199,17 @@ msgid ""
 msgstr "Olası kesinti değişti. Güncel kanıtları inceleyip tekrar deneyin."
 
 #, python-format
+msgid ""
+"The present method calculates them again and the old forecasts are deleted "
+"for good. The screens stay filled and no email is sent. It takes about "
+"%(duration)s, with a pause between 08:30 and 10:00 in the morning. The "
+"result appears here."
+msgstr ""
+"Hepsi bugünkü yöntemle yeniden hesaplanır, eski tahminler kalıcı olarak "
+"silinir. Ekranlar dolu kalır, e-posta gitmez. Yaklaşık %(duration)s sürer; "
+"sabah 08:30 ile 10:00 arasında ara verir. Sonuç burada görünür."
+
+#, python-format
 msgid "The price is between %(lowest)s and %(highest)s."
 msgstr "Bedel %(lowest)s ile %(highest)s arasında olmalı."
 
@@ -6395,15 +6412,6 @@ msgstr "Yanıt geldi"
 
 msgid "They answered: record it"
 msgstr "Yanıt gelmiş, sonucu gir"
-
-#, python-format
-msgid ""
-"They are calculated again by the present method and the old forecasts are "
-"deleted. This takes about %(duration)s. The screens stay filled and no email"
-" is sent."
-msgstr ""
-"Hepsi bugünkü yöntemle yeniden hesaplanır, eskileri silinir. Yaklaşık "
-"%(duration)s sürer. Ekranlar dolu kalır, e-posta gitmez."
 
 msgid "They asked in writing for other terms; this offer ends"
 msgstr "Yazıyla başka koşul istedi; bu teklif kapanır"

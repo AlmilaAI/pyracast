@@ -26,16 +26,16 @@ review plants and workspaces, change settings and read records.
 - Times are Türkiye time; weather grid, runs and account stay in labelled UTC.
 - Overview, plant list and Operations open without provider or mail calls, counting from the
   [health report](delivery-health-check.md): action first, then delays, waiting work and reviews.
-- Operations counts the past days that an earlier forecast method made and renews them for every plant;
-  a plant's page of past days does it for one (`src/pyracast/platform_admin/forecast_renewal.py`).
-- Plant lists lead with mailed plants, then those a customer can open, then the rest
+- Operations names the past days with a forecast of an earlier method and [renews them](retrospective-values.md)
+  for every plant, a plant's page of past days for one (`src/pyracast/platform_admin/forecast_renewal.py`).
+- Plant lists lead with mailed plants, then those a customer can open
   (`src/pyracast/regions/customer_order.py`).
 - Overview begins with [what waits for us](company-offers.md), the plants we send a forecast without
   an accepted offer and those whose forecasts are off.
 - A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight and on at once; an
   accepted offer covering later days refuses the end. It leads to the page of its last forecast email
   (`src/pyracast/platform_admin/last_mail_day.py`); the workspace's page gives several plants a trial.
-- Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
+- Emails writes to chosen people: a text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their plant's comparison, sent only after each was opened,
   or one text naming no customer.
@@ -57,8 +57,7 @@ review plants and workspaces, change settings and read records.
   Settings retries [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings
   takes verified terms, opening balances or exposure estimates and resolves incidents with dated
-  evidence; stale forms never clear new
-  refusals. Plant changes leave [audit events](audit-trail.md).
+  evidence; stale forms never clear new refusals. Plant changes leave [audit events](audit-trail.md).
 - Only platform administrators may confirm a plant code failing just its check character; history records
   it. The console handles that confirmation, lookup
   retries, disconnects and held-code removal for any plant; resolving review reasons, picking ambiguous
@@ -67,7 +66,7 @@ review plants and workspaces, change settings and read records.
   approved configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant
   use an editing support visit ([support-visit](support-visit.md)).
 - Production data shows paused settlement reads, contradictions and only this plant's connection. A registration in review names another
-  workspace running its code only while nobody outside Pyracast sees it; this decides nothing: codes are public.
+  workspace running its code only while nobody outside Pyracast sees it.
   “Reconnection pending” means a restored plant's connection awaits checks. Outside support visits, verify pairs
   against both directories; mismatches refresh choices and keep the hold. After workspace code removal, verification closes the hold without
   reconnecting only if current revision evidence matches
