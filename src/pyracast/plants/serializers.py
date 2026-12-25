@@ -35,7 +35,7 @@ from pyracast.method_forecasts.readiness import (
     MissingPowerField,
     ProductionDataRemedy,
     ProgressBasis,
-    plant_forecast_reasons,
+    plants_notices,
     registration_forecast_reasons,
 )
 from pyracast.plants.capacity import (
@@ -704,7 +704,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "mounting_type": simple_assumed_mounting(rows),
             "forecast_reasons": reasons[plant.pk]
             if reasons is not None
-            else plant_forecast_reasons(plant),
+            else plants_notices([plant], now=timezone.now())[plant.pk],
             "production_start": record.production_start,
         }
         return dict(PlantParametersOutput(payload).data)

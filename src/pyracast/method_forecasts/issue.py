@@ -77,9 +77,9 @@ SERVED: tuple[Calculation, ...] = (
 )
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
-# Above it a power, direction, unit or meter point is wrong. Sound plants reach 1.13 in autumn and
-# winter. There is no lower bound: standstills in a short record push one to a third.
-MAX_MEAN_LEVEL = 1.20
+# From it on a power, direction, unit or meter point is wrong by a multiple: the fit ends at 1.60.
+# There is no lower bound: standstills in a short record push a sound plant to a third.
+MAX_MEAN_LEVEL = 1.55
 
 
 class UnknownVersionError(ValueError):
@@ -119,7 +119,7 @@ def _refused_above_level(day: DayForecast) -> ComputedDay:
         day.status != "issued"
         or not isinstance(known, NewBaseDiagnostics)
         or known.mean_level is None
-        or known.mean_level <= MAX_MEAN_LEVEL
+        or known.mean_level < MAX_MEAN_LEVEL
     ):
         return day
     return RefusedDay(day.day, day.members_used, known)

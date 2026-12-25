@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from statistics import fmean
 from typing import Any
 from unittest.mock import patch
 
@@ -455,7 +456,7 @@ def test_production_above_the_declared_power_asks_for_the_power(
     assert {(row.version, row.status) for row in rows} == {(NEW, "facts_incomplete")}
     for row in rows:
         assert (row.payloads, row.steps, row.stages) == (None, None, None)
-        assert min(row.diagnostics["method"]["levels"].values()) > 1.2
+        assert fmean(row.diagnostics["method"]["levels"].values()) >= 1.55
     (reason,) = _reasons(member, plant, TOMORROW)
     assert (reason["code"], reason["actor"]) == ("production_above_power", "workspace_admin")
     console, _ = verified_admin()
@@ -548,7 +549,7 @@ def test_a_catch_up_keeps_the_stations_its_outages_were_recorded_for(
     monkeypatch.setattr(timezone, "now", lambda: corrected_at)
     finish_incident(*place, incident_id=outage.pk, expected_revision=outage.revision, cancel=True)
     with_stations(3, corrected_at)
-    _base_at_level(monkeypatch, lambda _day: 1.3 if timezone.now() < corrected_at else 1.0)
+    _base_at_level(monkeypatch, lambda _day: 1.6 if timezone.now() < corrected_at else 1.0)
 
     job = run_morning_schedule(plant, monkeypatch)
 
@@ -573,9 +574,9 @@ def _base_at_level(monkeypatch: pytest.MonkeyPatch, level_on: Callable[[date], f
 
 @pytest.mark.parametrize(
     ("level", "status"),
-    [(1.13, "issued"), (1.2, "issued"), (1.2001, "facts_incomplete"), (0.3, "issued")],
+    [(1.13, "issued"), (1.5499, "issued"), (1.55, "facts_incomplete"), (0.3, "issued")],
 )
-def test_only_a_mean_level_above_the_bound_refuses(
+def test_only_a_mean_level_from_the_bound_on_refuses(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, level: float, status: str
 ) -> None:
     _, _, plant = seeded(20)
@@ -591,7 +592,7 @@ def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
 ) -> None:
     member, _, plant = seeded(20)
     _weather_history_downloaded()
-    _base_at_level(monkeypatch, lambda day: 1.3 if day == TOMORROW else 1.0)
+    _base_at_level(monkeypatch, lambda day: 1.6 if day == TOMORROW else 1.0)
 
     run_morning_schedule(plant, monkeypatch)
 
@@ -609,7 +610,7 @@ def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
     console, _ = verified_admin()
     page = console.get(f"/admin/plants/{plant.region_id}/").content.decode()
     assert (
-        "Production is higher than the plant&#x27;s details allow: level 1.30. Check the panel "
+        "Production is higher than the plant&#x27;s details allow: level 1.60. Check the panel "
         "power (DC), panel direction, meter point and the unit of the production values."
     ) in page
 
@@ -621,7 +622,7 @@ def test_a_planned_battery_does_not_hide_that_production_is_too_high(
     today = Row(1, date(2026, 11, 1), 80, 100, arrays=TRACKING_ARRAYS)
     planned = replace(today, entry=2, first_day=AFTER, storage=StorageSpec(present=True))
     enrol_capacity(plant, admin, REFERENCE - HOUR, (today, planned))
-    _base_at_level(monkeypatch, lambda day: 1.3 if day == TOMORROW else 1.0)
+    _base_at_level(monkeypatch, lambda day: 1.6 if day == TOMORROW else 1.0)
 
     run_morning_schedule(plant, monkeypatch)
 

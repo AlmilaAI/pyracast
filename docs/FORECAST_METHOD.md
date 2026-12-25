@@ -73,9 +73,10 @@ then the base alone, which is `open-blend-v5`. A past day withheld has the base;
   the record's hours as neighbours, 30 to 300. Under
   `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` hours the levelled blend is issued; only a day
   without two models or two levels is refused.
-- A mean level above `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` stops the day, against a grossly wrong
-  power, direction, unit or meter point. Sound plants reach 1.13 in autumn and winter; the level makes up
-  for a panel power slightly too low.
+- The level makes up for a panel power too low; sound plants reach 1.13. A mean above
+  `pyracast.method_forecasts.power_level.WARNED_LEVEL` adds a warning; from
+  `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` on the day has none:
+  power, direction, unit or meter point is wrong.
 - In an hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
   with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.
@@ -107,6 +108,6 @@ then the base alone, which is `open-blend-v5`. A past day withheld has the base;
 - At issuance, `src/pyracast/forecast_method/quarters.py` disaggregates each issued hour into four
   `"15"` quarters by uncapped five-minute clear-sky power share inside that hour, capping each quarter
   at the in-service limit with the excess redistributed so the four quarters sum exactly to the hour.
-- The solar and irradiance code derives from pvlib (`src/pyracast/forecast_method/LICENSE-pvlib.txt`). CI's
+- The solar code derives from pvlib (`src/pyracast/forecast_method/LICENSE-pvlib.txt`). CI's
   scientific check compares fixed and tracking arrays with pvlib's models composed in this sequence, and
   `tests/fixtures/forecast_method/` pins its results.
