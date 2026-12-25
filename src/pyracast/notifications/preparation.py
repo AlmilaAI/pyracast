@@ -56,6 +56,7 @@ from pyracast.notifications.presentation import (
     OUTAGES_UNCHECKED_SINCE,
     open_loss_prompts,
     report_summary,
+    tomorrow_assumed_state,
     tomorrow_total,
 )
 from pyracast.notifications.reminder_notice import due_line, forecast_mail
@@ -757,7 +758,11 @@ def compose(
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     tomorrow_payload = cast(dict[str, object] | None, tomorrow_row["normal"])
     tomorrow_figures = report_summary(tomorrow_payload)
-    if state and (state.stations_back or not state.whole_plant) and _has_data(tomorrow_payload):
+    if (
+        state
+        and (state.stations_back or not state.whole_plant or context["open_losses"])
+        and _has_data(tomorrow_payload)
+    ):
         context["assumed_state"] = state.as_dict()
     unfinished = tomorrow_figures.get("energy_mwh") is None or not outages_read
     if unfinished and (later := later_mail_by(delivery, now)):
@@ -874,6 +879,7 @@ def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
         item["question"],
         None if panels is None else float(panels),
         item["stations_out_count"],
+        tuple(item.get("stations_out") or ()),
         item.get("expected_return_on"),
     )
 
@@ -973,8 +979,9 @@ def _prepare_loss_prompt(
 
     def format_prompt() -> Mapping[str, object]:
         prompts = open_loss_prompts(raw_losses)
+        tomorrow_state = tomorrow_assumed_state(context)
         with translation.override(delivery.language):
-            return format_open_loss_prompt(prompts, units, mail)
+            return format_open_loss_prompt(prompts, units, mail, tomorrow_state=tomorrow_state)
 
     return isolate_optional_part(delivery.pk, format_prompt, None, event=OPEN_LOSS_PROMPT_FAILED)
 

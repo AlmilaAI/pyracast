@@ -2119,3 +2119,74 @@ test("typing the first day of a dated change keeps the seller already chosen", a
         "Local buyer",
     );
 });
+
+for (const kind of ["licensed", "unlicensed"] as const) {
+    test(`saving without touching an assumed seller keeps seller assumed (${kind})`, async ({
+        page,
+    }) => {
+        await page.clock.setFixedTime(new Date("2026-08-01T09:00:00Z"));
+        const assumedRow: MockRegimeRow =
+            kind === "licensed"
+                ? {
+                      ...licensedRow,
+                      seller: "self",
+                      field_sources: {
+                          ...licensedRow.field_sources,
+                          seller: "assumed",
+                      },
+                  }
+                : {
+                      ...unlicensedRow,
+                      seller: "incumbent_supplier",
+                      field_sources: {
+                          ...unlicensedRow.field_sources,
+                          seller: "assumed",
+                      },
+                  };
+        const posted: Record<string, unknown>[] = [];
+        const state = await setupWorkspace(page, {
+            regime: { revision: 1, rows: [assumedRow] },
+        });
+        await page.route("**/plants/21/regime/", (route) => {
+            const body = route.request().postDataJSON() as Record<
+                string,
+                unknown
+            >;
+            posted.push(body);
+            const next = {
+                ...state.getPlant(),
+                regime: {
+                    revision: 2,
+                    rows: [
+                        {
+                            ...assumedRow,
+                            ...(body.seller
+                                ? {
+                                      seller: body.seller as MockRegimeRow["seller"],
+                                      field_sources: {
+                                          ...assumedRow.field_sources,
+                                          seller: "declared" as const,
+                                      },
+                                  }
+                                : {}),
+                        },
+                    ],
+                },
+            };
+            state.setPlant(next);
+            return route.fulfill({ json: next });
+        });
+        await page.goto(SALES_URL);
+        await page
+            .getByRole("button", { name: "Fix this entry", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: "Save licence and sales" })
+            .click();
+        await expect.poll(() => posted.length).toBe(1);
+        expect("seller" in posted[0]!).toBe(false);
+        await expect(
+            page.getByText("Assumed", { exact: true }).first(),
+        ).toBeVisible();
+    });
+}

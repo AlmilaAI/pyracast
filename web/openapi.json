@@ -15885,11 +15885,16 @@
                         ],
                         "nullable": true,
                         "readOnly": true
+                    },
+                    "has_open_question": {
+                        "type": "boolean",
+                        "readOnly": true
                     }
                 },
                 "required": [
                     "attention",
                     "edit_blocked_reason",
+                    "has_open_question",
                     "id",
                     "latitude",
                     "longitude",

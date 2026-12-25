@@ -168,7 +168,8 @@
         "tracking": "On the ground, tracking",
         "dcCapacityLabel": "Panel power (DC, {unit})",
         "inverterCapacityLabel": "Inverter capacity ({unit}, optional)",
-        "exportLimitLabel": "Grid export limit ({unit})",
+        "exportLimitLabel": "Grid export limit (AC, {unit})",
+        "licensedExportLimitHint": "Usually the electrical power on the licence.",
         "acGeneration": "Inverter output",
         "forecastNotice": {
             "unsupported_mounting": "Forecasts are not yet available for this panel mounting.",
@@ -202,6 +203,7 @@
             "no_production_data_file_after_sending": "No production data yet. You upload the production file right after sending this for approval.",
             "no_production_data_production_file_received": "We have your production file; it is being saved.",
             "no_production_data_production_file_received_pending": "We have your production file; it is saved once the plant is approved.",
+            "no_production_data_file_direct": "No production data yet. Upload a production file on the Production screen.",
             "no_production_data_file_readonly": "No production data yet. The workspace administrator needs to upload a production file on the Production screen.",
             "production_file_length": "The file should cover at least the last three weeks of hourly production. A file of three months or longer also shows your past days in Comparison.",
             "add_code": "Add EIC code",
@@ -765,7 +767,7 @@
         "pasteHint": "In a map app, press and hold the middle of the panels, then copy the two numbers and paste them here."
     },
     "PlantCapacity": {
-        "title": "Capacity",
+        "title": "Capacity (DC / AC)",
         "add": "Add a change",
         "past": "{date} – {end}",
         "since": "Since {date}",

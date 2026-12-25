@@ -4345,6 +4345,7 @@ export interface components {
                 | null;
             readonly reminder:
                 components["schemas"]["ReminderSummaryOutput"] | null;
+            readonly has_open_question: boolean;
         };
         SitePreviewInput: {
             /** Format: double */

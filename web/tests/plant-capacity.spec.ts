@@ -129,7 +129,10 @@ async function mockCapacity(
 
 function panel(page: Page) {
     return page.locator("section").filter({
-        has: page.getByRole("heading", { name: "Capacity", exact: true }),
+        has: page.getByRole("heading", {
+            name: "Capacity (DC / AC)",
+            exact: true,
+        }),
     });
 }
 
@@ -142,7 +145,9 @@ function fields(page: Page) {
             exact: true,
         }),
         date: capacity.getByLabel("Applies from"),
-        limit: capacity.getByLabel("Grid export limit (MW)", { exact: true }),
+        limit: capacity.getByLabel("Grid export limit (AC, MW)", {
+            exact: true,
+        }),
         panels: capacity.getByLabel("Panel power (DC, MWp)", { exact: true }),
         stations: capacity.getByLabel(
             "Number of inverter stations (optional)",
@@ -225,7 +230,10 @@ test("capacity rows show stored figures and fit phone and desktop widths", async
     });
     await page.goto(settings);
     const capacity = page.locator("section").filter({
-        has: page.getByRole("heading", { name: "Kurulu güç", exact: true }),
+        has: page.getByRole("heading", {
+            name: "Kurulu güç (DC / AC)",
+            exact: true,
+        }),
     });
     await expect(
         capacity.getByRole("button", { name: /Planlandı/ }),
@@ -381,7 +389,10 @@ test("only one correction can open and deleting shows the preceding values and s
     await confirmDelete.click();
     await expect(form.capacity.getByRole("status")).toHaveText("Deleted.");
     await expect(
-        form.capacity.getByRole("heading", { name: "Capacity", exact: true }),
+        form.capacity.getByRole("heading", {
+            name: "Capacity (DC / AC)",
+            exact: true,
+        }),
     ).toBeFocused();
     expect(writes).toEqual([{ operation: "delete", revision: 3, entry: 2 }]);
     await form.row(/Since 23 October 2025/).click();
@@ -1289,7 +1300,7 @@ test("Turkish capacity and Location inputs prefill editable decimal commas", asy
     await expect
         .soft(page.getByLabel("Panel gücü (DC, MWp)"))
         .toHaveValue("130,48");
-    await expect(page.getByLabel("Şebekeye veriş sınırı (MW)")).toHaveValue(
+    await expect(page.getByLabel("Şebekeye veriş sınırı (AC, MW)")).toHaveValue(
         "100",
     );
     await page.getByRole("button", { name: "Değiştir", exact: true }).click();
@@ -1413,7 +1424,7 @@ test("the capacity editor spaces its actions and shows programmatic row focus on
     const duplicate = form.capacity.getByRole("button", {
         name: "Correct this day's change",
     });
-    const limitLabel = form.capacity.getByText("Grid export limit (MW)", {
+    const limitLabel = form.capacity.getByText("Grid export limit (AC, MW)", {
         exact: true,
     });
     const bottom = await duplicate.evaluate(
@@ -1447,12 +1458,12 @@ const counted: Row = { ...current, inverter_station_count: 28 };
 for (const { language, heading, line } of [
     {
         language: "en",
-        heading: "Capacity",
+        heading: "Capacity (DC / AC)",
         line: "Export limit 100 MW · Panel power (DC) 130.48 MWp · 28 inverter stations",
     },
     {
         language: "tr",
-        heading: "Kurulu güç",
+        heading: "Kurulu güç (DC / AC)",
         line: "Şebekeye veriş sınırı 100 MW · Panel gücü (DC) 130,48 MWp · 28 inverter istasyonu",
     },
 ] as const) {
@@ -1775,7 +1786,7 @@ for (const language of ["en", "tr"] as const) {
 
         const capacity = page.locator("section").filter({
             has: page.getByRole("heading", {
-                name: tr ? "Kurulu güç" : "Capacity",
+                name: tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
                 exact: true,
             }),
         });
@@ -2089,3 +2100,59 @@ test("capacity keeps past and current blockers under the corresponding dates", a
         }),
     ).toHaveCount(1);
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`licensed plant names export limit in MWe (AC) with licence hint and panel power in MWp (DC) (${language})`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        const licensedSite = snapshot([
+            {
+                ...current,
+                export_limit_mw: 50,
+                dc_capacity_mw: 60,
+                inverter_station_count: 20,
+            },
+        ]);
+        await mockCapacity(page, {
+            language,
+            read: () => ({
+                ...licensedSite,
+                display_units: {
+                    ...licensedSite.display_units,
+                    regime: "licensed",
+                },
+            }),
+        });
+        await page.goto(settings);
+        const heading = tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)";
+        const capacity = page.locator("section").filter({
+            has: page.getByRole("heading", { name: heading, exact: true }),
+        });
+        const rowText = tr
+            ? /Şebekeye veriş sınırı 50 MWe · Panel gücü \(DC\) 60 MWp · 20 inverter istasyonu/
+            : /Export limit 50 MWe · Panel power \(DC\) 60 MWp · 20 inverter stations/;
+        const rowButton = capacity.getByRole("button", { name: rowText });
+        await expect(rowButton).toBeVisible();
+        await rowButton.click();
+        await expect(
+            capacity.getByLabel(
+                tr
+                    ? "Şebekeye veriş sınırı (AC, MWe)"
+                    : "Grid export limit (AC, MWe)",
+                { exact: true },
+            ),
+        ).toHaveValue("50");
+        await expect(capacity).toContainText(
+            tr
+                ? "Genellikle lisanstaki elektriksel güçtür."
+                : "Usually the electrical power on the licence.",
+        );
+        await expect(
+            capacity.getByLabel(
+                tr ? "Panel gücü (DC, MWp)" : "Panel power (DC, MWp)",
+                { exact: true },
+            ),
+        ).toHaveValue("60");
+    });
+}

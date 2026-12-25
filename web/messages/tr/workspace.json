@@ -168,7 +168,8 @@
         "tracking": "Arazide, güneşi izleyen",
         "dcCapacityLabel": "Panel gücü (DC, {unit})",
         "inverterCapacityLabel": "İnverter gücü ({unit}, isteğe bağlı)",
-        "exportLimitLabel": "Şebekeye veriş sınırı ({unit})",
+        "exportLimitLabel": "Şebekeye veriş sınırı (AC, {unit})",
+        "licensedExportLimitHint": "Genellikle lisanstaki elektriksel güçtür.",
         "acGeneration": "İnverter çıkışındaki üretim",
         "forecastNotice": {
             "unsupported_mounting": "Bu panel montajı için henüz tahmin yapılmıyor.",
@@ -202,6 +203,7 @@
             "no_production_data_file_after_sending": "Henüz üretim verisi yok. Üretim dosyasını, onaya gönderdikten hemen sonra yüklersiniz.",
             "no_production_data_production_file_received": "Üretim dosyanız alındı; kaydediliyor.",
             "no_production_data_production_file_received_pending": "Üretim dosyanız alındı; santral onaylanınca kaydedilecek.",
+            "no_production_data_file_direct": "Henüz üretim verisi yok. Üretim ekranından üretim dosyası yükleyin.",
             "no_production_data_file_readonly": "Henüz üretim verisi yok. Çalışma alanı yöneticisinin Üretim ekranından üretim dosyası yüklemesi gerekiyor.",
             "production_file_length": "Dosyada en az son üç haftanın saatlik üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir.",
             "add_code": "EIC kodunu ekle",
@@ -765,7 +767,7 @@
         "pasteHint": "Harita uygulamasında panellerin ortasına basılı tutun; çıkan iki sayıyı kopyalayıp buraya yapıştırın."
     },
     "PlantCapacity": {
-        "title": "Kurulu güç",
+        "title": "Kurulu güç (DC / AC)",
         "add": "Değişiklik ekle",
         "past": "{date} – {end}",
         "since": "{date} tarihinden beri",

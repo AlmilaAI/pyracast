@@ -16,6 +16,7 @@ from pyracast.plants.models import (
     ValueSource,
 )
 from pyracast.plants.regime import (
+    SELLER_REQUIRED,
     AddRegime,
     CorrectRegime,
     DeleteRegime,
@@ -28,7 +29,6 @@ from pyracast.plants.regime import (
 )
 
 LICENCE_KIND_REQUIRED = _("Choose whether the plant is licensed or unlicensed.")
-SELLER_REQUIRED = _("Choose who sells the electricity.")
 
 
 class RegimeOperationInput(InputSerializer):
@@ -75,8 +75,9 @@ class RegimeOperationInput(InputSerializer):
         required_messages = {
             "first_day": ENTER_A_VALUE,
             "licence_kind": LICENCE_KIND_REQUIRED,
-            "seller": SELLER_REQUIRED,
         }
+        if operation == "add" and attrs.get("revision") is None:
+            required_messages["seller"] = SELLER_REQUIRED
         if operation == "correct":
             required_messages["entry"] = ENTER_A_VALUE
         errors = {}
@@ -99,7 +100,7 @@ class RegimeOperationInput(InputSerializer):
             licence_kind=data["licence_kind"],
             licence_power_mwe=data.get("licence_power_mwe"),
             connection_power_mw=data.get("connection_power_mw"),
-            seller=data["seller"],
+            seller=data.get("seller", ""),
             seller_other=data.get("seller_other"),
             scheme=data.get("scheme"),
             scheme_ends_on=data.get("scheme_ends_on"),

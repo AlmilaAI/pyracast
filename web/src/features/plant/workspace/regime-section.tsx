@@ -158,6 +158,10 @@ function draftGridLevel(row: RegimeRow): GridLevel | "" {
     return "";
 }
 
+function draftSeller(row: RegimeRow): SellerKind | "" {
+    return row.field_sources.seller === "assumed" ? "" : row.seller;
+}
+
 function fieldsFromRow(row: RegimeRow | null): RegimeAnswers {
     if (!row) {
         return {
@@ -170,7 +174,7 @@ function fieldsFromRow(row: RegimeRow | null): RegimeAnswers {
     }
     return {
         licence_kind: row.licence_kind,
-        seller: row.seller,
+        seller: draftSeller(row),
         seller_other: row.seller_other ?? "",
         grid_level: draftGridLevel(row),
         feeds_consumer_at_connection_point:
@@ -599,9 +603,16 @@ function RegimeRowCard({
                 <Fact label={t("licenceLabel")}>
                     {label("LicenceKind", row.licence_kind)}
                 </Fact>
-                <Fact label={t("sellerLabel")}>
-                    {label("SellerKind", row.seller)}
-                    {row.seller_other ? ` — ${row.seller_other}` : ""}
+                <Fact label={t("sellerLabel")} className="capacity-period">
+                    <span>
+                        {label("SellerKind", row.seller)}
+                        {row.seller_other ? ` — ${row.seller_other}` : ""}
+                    </span>
+                    {row.field_sources.seller === "assumed" && (
+                        <Tag tone="neutral">
+                            {label("ValueSource", "assumed")}
+                        </Tag>
+                    )}
                 </Fact>
                 <Fact label={t("gridLevel")} className="capacity-period">
                     <span>
@@ -854,6 +865,10 @@ function RegimeEditor({
     const allowedSellers = form.licence_kind
         ? sellersByLicence[form.licence_kind]
         : [];
+    const sellerAssumed =
+        baseRow !== null &&
+        baseRow.field_sources.seller === "assumed" &&
+        form.licence_kind === baseRow.licence_kind;
     const yesNo = [
         ["yes", t("yes")],
         ["no", t("no")],
@@ -910,7 +925,7 @@ function RegimeEditor({
                                     name="seller"
                                     legend={t("sellerQuestion")}
                                     value={form.seller}
-                                    required
+                                    required={!sellerAssumed}
                                     options={allowedSellers.map(
                                         (v) =>
                                             [

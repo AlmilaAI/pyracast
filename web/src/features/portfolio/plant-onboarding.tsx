@@ -166,11 +166,10 @@ const LICENCE_CARDS: readonly RegistrationLicenceValue[] = [
     "unlicensed_all_grid",
 ];
 
-const LICENSED_SELLERS: readonly RegistrationSellerValue[] = [
-    "self",
-    "aggregator",
-    "other",
-];
+const LICENSED_SELLERS: readonly Exclude<
+    RegistrationSellerValue,
+    "not_sure"
+>[] = ["self", "aggregator", "other"];
 
 const ZERO_EXPORT_OPTIONS: readonly ZeroExportDeviceValue[] = [
     "no",
@@ -1209,15 +1208,21 @@ export function PlantOnboarding({
                                                 })
                                             }
                                             error={fieldErrors.seller}
-                                            options={LICENSED_SELLERS.map(
-                                                (seller) => ({
-                                                    value: seller,
-                                                    label: label(
-                                                        "SellerKind",
-                                                        seller,
-                                                    ),
-                                                }),
-                                            )}
+                                            options={[
+                                                ...LICENSED_SELLERS.map(
+                                                    (seller) => ({
+                                                        value: seller,
+                                                        label: label(
+                                                            "SellerKind",
+                                                            seller,
+                                                        ),
+                                                    }),
+                                                ),
+                                                {
+                                                    value: "not_sure",
+                                                    label: t("notSure"),
+                                                },
+                                            ]}
                                         />
                                         {answers.seller === "other" && (
                                             <Field

@@ -403,6 +403,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 1,
+            "stations_out": [17],
             "expected_return_on": None,
         },
         {
@@ -411,6 +412,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 1,
+            "stations_out": [18],
             "expected_return_on": None,
         },
         {
@@ -426,14 +428,14 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     assert not message.attachments
     link = f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/"
     for text in (message.body, str(message.alternatives[0][0]).replace("\xa0", " ")):
-        assert text.count("1 inverter station out since 8 Nov 2026. Still out?") == 2
+        assert text.count("Inverter station 17 out since 8 Nov 2026. Still out?") == 1
+        assert text.count("Inverter station 18 out since 8 Nov 2026. Still out?") == 1
         assert (
             text.count("Only 80 MWp of panel capacity in service since 8 Nov 2026. Still so?") == 1
         )
         assert text.count(link) == 1
         assert not any(
-            secret in text
-            for secret in ("Private inverter", "Private note", "station 17", "Elsewhere", "token=")
+            secret in text for secret in ("Private inverter", "Private note", "Elsewhere", "token=")
         )
     assert link not in unavailable_text(delivery, SLOT)[1]
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=10))
@@ -726,6 +728,7 @@ def test_rendered_mail_matrix_en_and_tr(
         for invalid in (
             {**station_prompt, "stations_out_count": None},
             {**panel_prompt, "question": "ran_over"},
+            {**panel_prompt, "panels_mwp": None},
         ):
             with pytest.raises(ValueError, match=r"Invalid .*open-loss prompt"):
                 render_message(
@@ -1084,6 +1087,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 1,
+            "stations_out": [23],
             "expected_return_on": None,
         },
         {
@@ -1092,6 +1096,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 2,
+            "stations_out": [24, 27],
             "expected_return_on": None,
         },
         {
@@ -1104,7 +1109,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
         },
     ]
     for prompt_row in stored_losses:
-        assert set(prompt_row) == {
+        expected_keys = {
             "effect",
             "since",
             "question",
@@ -1112,6 +1117,9 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "stations_out_count",
             "expected_return_on",
         }
+        if prompt_row["effect"] == "stations_out":
+            expected_keys.add("stations_out")
+        assert set(prompt_row) == expected_keys
 
     # Control: the exact same delivery with all three losses answered (resting) just before mail.
     NotificationDelivery.objects.filter(pk=asked_delivery.pk).delete()
@@ -1152,8 +1160,11 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
     expected_by_language: dict[str, tuple[list[str], str]] = {
         "en": (
             [
-                "1 inverter station out since 1 Dec 2026. Still out?",
-                "2 inverter stations out since 5 Dec 2026. Still out?",
+                "Inverter station 23 out since 1 Dec 2026, counted as out for tomorrow. Still out?",
+                (
+                    "Inverter stations 24, 27 out since 5 Dec 2026, counted as out for tomorrow. "
+                    "Still out?"
+                ),
                 "Only 122 MWp of panel capacity in service since 7 Dec 2026. Still so?",
             ],
             "Update outages",
@@ -1161,12 +1172,16 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
         "tr": (
             [
                 (
-                    "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu "
-                    "devre d\u0131\u015f\u0131. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
+                    "23 numaral\u0131 inverter istasyonu 1 Aral\u0131k 2026 tarihinden beri "
+                    "devre d\u0131\u015f\u0131; yar\u0131n\u0131n tahmininde de devre "
+                    "d\u0131\u015f\u0131 say\u0131l\u0131yor. H\u00e2l\u00e2 devre "
+                    "d\u0131\u015f\u0131 m\u0131?"
                 ),
                 (
-                    "5 Aral\u0131k 2026 tarihinden beri 2 inverter istasyonu "
-                    "devre d\u0131\u015f\u0131. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
+                    "24, 27 numaral\u0131 inverter istasyonlar\u0131 5 Aral\u0131k 2026 "
+                    "tarihinden beri devre d\u0131\u015f\u0131; yar\u0131n\u0131n "
+                    "tahmininde de devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
+                    "H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
                 ),
                 (
                     "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel "
@@ -1266,12 +1281,17 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
         ],
     }
     kwp_units = display_units_for(0.5, "unlicensed").as_dict()
-    station_line, kwp_line = {
+    station_line_forecast, station_line_no_forecast, kwp_line = {
         "en": (
+            "1 inverter station out since 1 Dec 2026. Still out?",
             "1 inverter station out since 1 Dec 2026. Still out?",
             "Only 450.5 kWp of panel capacity in service since 7 Dec 2026. Still so?",
         ),
         "tr": (
+            (
+                "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131\u015f\u0131."
+                " H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
+            ),
             (
                 "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131\u015f\u0131."
                 " H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
@@ -1283,14 +1303,17 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             ),
         ),
     }[language]
-    for base_ctx in (asked_context, no_forecast_context):
+    for base_ctx, expected_station_line in (
+        (asked_context, station_line_forecast),
+        (no_forecast_context, station_line_no_forecast),
+    ):
         msg_st = render_message(
             control_delivery,
             {**base_ctx, "open_losses": single_station_prompt},
             prepared_at=send_at,
             stale=False,
         )
-        assert station_line in str(msg_st.body)
+        assert expected_station_line in str(msg_st.body)
         msg_kw = render_message(
             control_delivery,
             {**base_ctx, "open_losses": single_panel_prompt, "display_units": kwp_units},
@@ -1485,7 +1508,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
         composed_at.isoformat(),
     )
     after_body = str(mail.outbox[-1].body)
-    assert "1 inverter station out since 1 Dec 2026. Still out?" in after_body
+    assert "Inverter station 4 out since 1 Dec 2026. Still out?" in after_body
     assert "122 MWp" not in after_body
 
     # A loss-state edit ends the hold: the email asks again from the next day.
@@ -1616,8 +1639,14 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     frozen_prepared_at = delivery.prepared_at
     frozen_method_issue_id = delivery.method_issue_id
     frozen_today_issue_id = delivery.today_issue_id
-    station_line = "1 inverter station out since 8 Nov 2026. Still out?"
-    assert frozen_body.count(station_line) == 2
+    station_17_line = (
+        "Inverter station 17 out since 8 Nov 2026, counted as out for tomorrow. Still out?"
+    )
+    station_18_line = (
+        "Inverter station 18 out since 8 Nov 2026, counted as out for tomorrow. Still out?"
+    )
+    assert frozen_body.count(station_17_line) == 1
+    assert frozen_body.count(station_18_line) == 1
 
     # Variant D (removal-only): making an already-pinned loss newly askable after freeze
     # (without altering effective plant capacity or overlay) reaches _refresh_open_losses
@@ -1688,8 +1717,9 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert reminder_footer() in sent.body
     assert "Sent late (due at" not in sent.body
     assert "Sent late (due at" not in sent_html
-    assert sent.body == frozen_body.replace(f"{station_line}\n", "", 1)
-    assert sent.body.count(station_line) == 1
+    assert sent.body == frozen_body.replace(f"{station_17_line}\n", "", 1)
+    assert sent.body.count(station_17_line) == 0
+    assert sent.body.count(station_18_line) == 1
     assert "110 MWp of panel capacity in service" not in sent.body
     assert "was given as the expected return" not in sent.body
     assert "/outages/" in sent.body

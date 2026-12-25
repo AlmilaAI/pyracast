@@ -25,6 +25,8 @@ from pyracast.incidents.models import (
     OPEN_LOSS_EFFECTS,
     IncidentRevision,
     OpenLossAnswer,
+    OutageCandidate,
+    OutageCandidateKind,
     OutageEffect,
     OutageReviewStatus,
     PlantIncident,
@@ -79,32 +81,38 @@ def is_open_loss(row: PlantIncident) -> bool:
 
 
 def _asked_about(
-    rows: Sequence[PlantIncident], now: datetime, zone: ZoneInfo
+    rows: Sequence[PlantIncident], now: datetime, zones: Mapping[int, ZoneInfo]
 ) -> list[PlantIncident]:
-    """Of one plant's outages, the open ones and those that gave something back at midnight."""
-    midnight = local_day_bounds(now.astimezone(zone).date(), zone.key)[0]
+    """Of plants' outages, the open ones and those that gave something back at local midnight."""
+    midnights = {
+        pk: local_day_bounds(now.astimezone(zone).date(), zone.key)[0] for pk, zone in zones.items()
+    }
     ended = {
         row.pk
         for row in rows
         if row.cancelled_at is None
-        and row.ends_at == midnight
+        and row.ends_at == midnights[row.plant_id]
         and (row.planned if _stops_plant(row) else row.stations_out)
     }
-    since_midnight = (
-        PlantIncident.objects.filter(
-            Q(ends_at__isnull=True) | Q(ends_at__gt=midnight),
-            plant_id=rows[0].plant_id,
+    since_by_plant: dict[int, list[PlantIncident]] = {}
+    if ended:
+        plant_filter = Q()
+        for pk in {row.plant_id for row in rows if row.pk in ended}:
+            plant_filter |= Q(plant_id=pk) & (
+                Q(ends_at__isnull=True) | Q(ends_at__gt=midnights[pk])
+            )
+        for item in PlantIncident.objects.filter(
+            plant_filter,
             cancelled_at__isnull=True,
             starts_at__lte=now,
-        )
-        if ended
-        else ()
-    )
+        ):
+            since_by_plant.setdefault(item.plant_id, []).append(item)
 
     def is_back(row: PlantIncident) -> bool:
+        since_midnight = since_by_plant.get(row.plant_id, ())
         if _stops_plant(row):
             return _may_still_stand(row.starts_at, row.created_at, since_midnight)
-        return bool(_stations_back(row.stations_out, since_midnight, midnight, now))
+        return bool(_stations_back(row.stations_out, since_midnight, midnights[row.plant_id], now))
 
     return [row for row in rows if is_open_loss(row) or (row.pk in ended and is_back(row))]
 
@@ -320,7 +328,7 @@ def current_open_loss_state(
     plant: Plant, row: PlantIncident, now: datetime
 ) -> tuple[IncidentRevision, OpenLossQuestionState] | None:
     today, zone = plant_today(plant, now), ZoneInfo(plant.region.timezone)
-    if not _asked_about([row], now, zone):
+    if not _asked_about([row], now, {plant.pk: zone}):
         return None
     revisions_desc = list(
         IncidentRevision.objects.filter(incident=row, revision__lte=row.revision).order_by(
@@ -360,13 +368,11 @@ def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
     return None if latest is None else latest.pk
 
 
-def open_loss_states_for_incidents(
-    plant: Plant, rows: Sequence[PlantIncident], now: datetime
+def _open_loss_states(
+    zones: Mapping[int, ZoneInfo], rows: Sequence[PlantIncident], now: datetime
 ) -> dict[int, OpenLossQuestionState]:
-    today = plant_today(plant, now)
-    zone = ZoneInfo(plant.region.timezone)
     begun = [row for row in rows if row.starts_at <= now]
-    row_by_incident = {row.pk: row for row in _asked_about(begun, now, zone)}
+    row_by_incident = {row.pk: row for row in _asked_about(begun, now, zones)}
     if not row_by_incident:
         return {}
     by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in row_by_incident}
@@ -383,12 +389,52 @@ def open_loss_states_for_incidents(
             row_by_incident[incident_id].expected_return_on,
             effect=row_by_incident[incident_id].effect,
             ends_at=row_by_incident[incident_id].ends_at,
-            today=today,
-            zone=zone,
+            today=now.astimezone(zones[row_by_incident[incident_id].plant_id]).date(),
+            zone=zones[row_by_incident[incident_id].plant_id],
         )
         for incident_id, suffix_answers in answers_by_incident.items()
     }
     return {incident_id: state for incident_id, state in states.items() if state is not None}
+
+
+def open_loss_states_for_incidents(
+    plant: Plant, rows: Sequence[PlantIncident], now: datetime
+) -> dict[int, OpenLossQuestionState]:
+    return _open_loss_states({plant.pk: ZoneInfo(plant.region.timezone)}, rows, now)
+
+
+def plants_with_open_question(plants: Sequence[Plant], now: datetime) -> frozenset[int]:
+    """Plant ids that have a pending outage candidate or an unanswered open-loss question."""
+    if not plants:
+        return frozenset()
+    zones = {plant.pk: ZoneInfo(plant.region.timezone) for plant in plants}
+    flagged = set(
+        OutageCandidate.objects.filter(
+            plant_id__in=zones,
+            retired_at__isnull=True,
+            review_status=OutageReviewStatus.PENDING,
+        )
+        .filter(~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"))
+        .values_list("plant_id", flat=True)
+    )
+    remaining = {pk: zone for pk, zone in zones.items() if pk not in flagged}
+    if not remaining:
+        return frozenset(flagged)
+    midnights = {
+        local_day_bounds(now.astimezone(zone).date(), zone.key)[0] for zone in remaining.values()
+    }
+    rows = list(
+        PlantIncident.objects.filter(
+            Q(ends_at__isnull=True) | Q(ends_at__in=midnights),
+            plant_id__in=remaining,
+            cancelled_at__isnull=True,
+            starts_at__lte=now,
+            effect__in=OPEN_LOSS_EFFECTS,
+        )
+    )
+    states = _open_loss_states(remaining, rows, now)
+    flagged.update(row.plant_id for row in rows if row.pk in states and states[row.pk].kind)
+    return frozenset(flagged)
 
 
 @dataclass(frozen=True)
@@ -399,6 +445,7 @@ class OpenLossPrompt:
     since_clock: str | None = None
     panels_mwp: float | None = None
     stations_out_count: int | None = None
+    stations_out: tuple[int, ...] = ()
     expected_return_on: date | None = None
 
 
@@ -564,6 +611,7 @@ def _recorded_loss_prompts(
                     ),
                     panels_mwp=panels_mwp,
                     stations_out_count=len(asked_stations) or None,
+                    stations_out=tuple(sorted(asked_stations)),
                     expected_return_on=(
                         state.expected_return_on
                         if state.kind == OpenLossQuestionKind.EXPECTED_RETURN
