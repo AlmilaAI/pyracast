@@ -164,7 +164,11 @@ def read_correction(content: bytes, expected_sha256: str) -> SharedCorrection:
     return correction
 
 
+def packaged_correction(name: str, expected_sha256: str) -> SharedCorrection:
+    package = __name__.rpartition(".")[0]
+    return read_correction(files(package).joinpath(name).read_bytes(), expected_sha256)
+
+
 @cache
 def shared_correction() -> SharedCorrection:
-    package = __name__.rpartition(".")[0]
-    return read_correction(files(package).joinpath(FILE_NAME).read_bytes(), FILE_SHA256)
+    return packaged_correction(FILE_NAME, FILE_SHA256)

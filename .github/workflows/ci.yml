@@ -653,7 +653,7 @@ jobs:
     timeout-minutes: 15
     env: &test-database
       PGHOST: 127.0.0.1
-      PGPORT: 55432
+      PGPORT: 15432
       PGUSER: pyracast
       PGDATABASE: pyracast
       PYRACAST_SECRET_KEY: ci-only-key-not-for-deployment

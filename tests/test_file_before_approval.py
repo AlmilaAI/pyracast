@@ -98,7 +98,7 @@ class Applicant:
                 "longitude": 35,
                 "mount_card": "tracker",
                 "licence_choice": "unlicensed_own_site",
-                "surplus_to_grid": "not_sure",
+                "zero_export_device": "not_sure",
                 "dc_capacity_mw": 12,
                 "permitted_power_mw": 10,
                 "production_start": "2025-10-01",
