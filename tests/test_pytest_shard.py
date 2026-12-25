@@ -597,6 +597,7 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
         }.get(defect or "")
         return subprocess.CompletedProcess(command, 2 if failure in command else 0)
 
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 1)
     monkeypatch.setattr(subprocess, "run", record)
     code = check.main(["--combine-shards", str(parts), "--parts", "2"])
 

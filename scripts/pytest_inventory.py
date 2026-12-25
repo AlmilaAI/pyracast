@@ -20,3 +20,9 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     if len(set(nodes)) != len(nodes):
         raise pytest.UsageError("The full collection contains repeated test IDs")
     path.write_text(json.dumps(nodes), encoding="utf-8")
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    # A suite with few modules leaves a slice empty; the slices are only judged together.
+    if exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED:
+        session.exitstatus = pytest.ExitCode.OK
