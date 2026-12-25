@@ -49,6 +49,9 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - A forward forecast update that spent its attempts is retried hourly while its day is ahead and counts in
   `failed_forecast_updates` alone: a new try never clears it, only success, a changed target, a refusal, the
   day's end or the plant's removal.
+- `forecast_version_failed` alarms while a plant's newest forecast of a day ahead names a version that failed
+  before its own (`pyracast.plants.models.FAILED_VERSIONS`); a newer forecast without one or the day's end
+  clears it. A withheld day, such as one whose source came late, raises nothing.
 - Only a recorded resolution clears `meter_identity_contradictions`.
 - A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
   console link to `STEP_ACTIONS` in `src/pyracast/platform_admin/read_models.py`.

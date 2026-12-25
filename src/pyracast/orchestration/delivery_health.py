@@ -86,6 +86,7 @@ from pyracast.method_forecasts.scheduler import (
     morning_goes_on,
     regions_missing_shadow_issue,
     regions_missing_tomorrow,
+    regions_with_failed_version,
     regions_with_stopped_forecasts,
     silent_forecasts_in_turn,
     unreadable_weather,
@@ -407,6 +408,11 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_with_stopped_forecasts(window.now)),
         customers_only=True,
+    ),
+    Check(
+        "forecast_version_failed",
+        "plants",
+        lambda window: Q(pk__in=regions_with_failed_version(window.now)),
     ),
     Check(
         "regular_mail_not_planned",

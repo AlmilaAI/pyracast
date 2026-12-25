@@ -29,7 +29,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
     official_schedule_spans,
 )
-from pyracast.method_forecasts.assumed_state import assumed_state_payload
+from pyracast.method_forecasts.assumed_state import assumed_state_payload, reduced_states
 from pyracast.method_forecasts.capacity_save import (
     UNSET,
     revise_plant_declaration,
@@ -282,6 +282,7 @@ class PerformanceView(ScopedView[Plant]):
             *scope,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
+            reduced_states=reduced_states,
             **data.validated_data,
         )
         return Response(PerformanceOutput(comparison_payload(result)).data)

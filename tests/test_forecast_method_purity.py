@@ -160,6 +160,7 @@ settings.configure(
         "pyracast.plants",
         "pyracast.incidents",
         "pyracast.metering",
+        "pyracast.weather_centres",
         "pyracast.method_forecasts",
         "pyracast.notifications",
         "pyracast.change_requests",

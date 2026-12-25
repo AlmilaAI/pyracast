@@ -1,0 +1,2 @@
+{% load i18n %}<h2>{% translate "These get no email" %}</h2>
+<ul class="rows">{% for row in left %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ row.firm }}</p><p class="row-meta">{{ row.people }}</p><p class="row-meta">{{ row.reason }}</p></div></li>{% endfor %}</ul>
