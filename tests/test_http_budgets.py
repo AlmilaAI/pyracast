@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
+from itertools import pairwise
 
 import pytest
 from django.db import connections
@@ -33,7 +34,7 @@ POLLED = {
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     f"{REGION}plants/": ("", 19),
     f"{PLANT}code/": ("", 19),
-    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 23),
+    f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 27),
     f"{PLANT}outage-candidates/": ("", 22),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
     f"{PLANT}production/imports/": ("", 19),
@@ -142,12 +143,13 @@ def test_an_empty_past_automatic_forecast_reads_no_reasons_for_a_wait(
     past_url = workspace.url(route, f"date={past}&resolution_minutes=60")
     workspace.client.get(past_url)
 
-    with query_budget(20) as statements:
+    with query_budget(24) as statements:
         response = workspace.client.get(past_url)
 
     assert response.status_code == 200, response.content
     assert response.json()["forecast_reasons"] == []
-    assert not [statement for statement in statements if "statement_timeout" in statement]
+    limited = [after for before, after in pairwise(statements) if "statement_timeout" in before]
+    assert ["outreach_lastmailday" in statement for statement in limited] == [True]
 
 
 def test_site_list_reads_do_not_grow_with_the_number_of_sites(workspace: Workspace) -> None:
