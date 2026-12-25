@@ -93,15 +93,9 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.node.outcome == 'success' }}
         timeout-minutes: 3
         run: npm --prefix web ci --ignore-scripts
-      - &start-postgres
-        name: Start PostgreSQL
-        id: database
-        if: &after-sync ${{ !cancelled() && steps.sync.outcome == 'success' }}
-        timeout-minutes: 3
-        run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
       - name: Run source checks
         id: source_checks
-        if: *after-sync
+        if: &after-sync ${{ !cancelled() && steps.sync.outcome == 'success' }}
         env:
           PYRACAST_WEB_DEPENDENCIES: ${{ steps.web_dependencies.outcome }}
         run: uv run --locked --no-sync --no-build python scripts/check.py --static-only
@@ -137,7 +131,12 @@ jobs:
             fi
           done
           exit 1
-      - *start-postgres
+      - &start-postgres
+        name: Start PostgreSQL
+        id: database
+        if: *after-sync
+        timeout-minutes: 3
+        run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
       - name: Start RabbitMQ
         id: rabbitmq
         timeout-minutes: 3

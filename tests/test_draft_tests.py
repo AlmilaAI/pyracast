@@ -269,6 +269,18 @@ OWN_STEPS = {
 }
 
 
+CHECKOUT_RETRIES = {"checkout_first", "checkout_wait", "checkout_retry"}
+LEFT_OUT = {
+    "static": {
+        *("database", "migrate", "migration_check", "application_check"),
+        *("wheel", "wheel_import", "summary"),
+    },
+    "python_part": {*CHECKOUT_RETRIES, "evidence", "summary"},
+    "web_part": {*CHECKOUT_RETRIES, "build_and_test", "evidence", "summary"},
+    "browser_scenarios": {"summary"},
+}
+
+
 def test_a_draft_sets_up_its_jobs_with_the_steps_of_the_full_run() -> None:
     known = [candidate for job in ci_jobs().values() for candidate in job["steps"]]
     jobs = draft()["jobs"]
@@ -278,14 +290,9 @@ def test_a_draft_sets_up_its_jobs_with_the_steps_of_the_full_run() -> None:
         steps = jobs[name]["steps"]
         assert [found["name"] for found in steps if found not in known] == own, name
         assert jobs[name]["env"] == ci_jobs()[name]["env"], name
-        # The Python and web parts of the full run also repeat a failed checkout.
         needed = {found["id"] for found in ci_jobs()[name]["steps"] if "id" in found}
         missing = needed - {found["id"] for found in steps}
-        assert missing <= {
-            *("checkout_first", "checkout_wait", "checkout_retry", "evidence", "summary"),
-            *("migrate", "migration_check", "application_check", "wheel", "wheel_import"),
-            "build_and_test",
-        }, name
+        assert missing <= LEFT_OUT[name], name
 
 
 def test_a_draft_runs_its_tests_as_the_full_run_does() -> None:
