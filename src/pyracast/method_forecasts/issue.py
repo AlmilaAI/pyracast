@@ -69,7 +69,7 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 # The correction of `open-blend-v5-shared` was measured on longer records alone.
 LONG_RECORD_DAYS = 180
 # For every live day the first that answers, from the first days that allow a forecast; the last
-# gives a day its status whatever that is. A past day takes those of the first version alone.
+# gives a day its status whatever that is. A past day takes the first and the last alone.
 SERVED: tuple[Calculation, ...] = (
     Calculation(OPEN_BLEND_V7),
     Calculation(OPEN_BLEND_V6),
@@ -466,11 +466,11 @@ class _Issuance:
 
     def rows_in_turn(self) -> list[MethodIssue]:
         """One for each target day, by the first calculation that answers."""
-        present, days = SERVED[0].version, self.prepared.inputs.target_days
+        days = self.prepared.inputs.target_days
         *corrections, last = (
             calculation
             for calculation in SERVED
-            if not self.of_a_past_day or calculation.version == present
+            if not self.of_a_past_day or calculation in (SERVED[0], SERVED[-1])
         )
         counted = self.counted_days(corrections[0]) if corrections else {}
         rows: dict[date, MethodIssue] = {}
@@ -533,12 +533,13 @@ class _Issuance:
         notes: dict[str, object] = {}
         if failed := self.failed.get(day):
             notes[FAILED_VERSIONS] = failed
-        why = self.unanswered.get(day)
-        if why is None or row.status != MethodIssueStatus.ISSUED:
+        if row.status != MethodIssueStatus.ISSUED:
             return notes
-        if row.version == present:
-            notes |= uncorrected(why.reason)
-        if not self.of_a_past_day and (row.version != present or why.may_answer_later):
+        why = self.unanswered.get(day)
+        corrected = recorded_calculation(row.version, row.inputs).corrected
+        if not corrected:
+            notes |= uncorrected(why.reason if why else "no_correction_served")
+        if why and not self.of_a_past_day and (corrected or why.may_answer_later):
             notes[RESERVE_FOR] = present
         return notes
 

@@ -6,7 +6,6 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
-from importlib.resources import files
 from typing import Any
 
 import numpy as np
@@ -14,7 +13,7 @@ import numpy.typing as npt
 
 from pyracast.forecast_method.contract import BoolArray, FloatArray
 
-from .correction_file import CorrectionInput, DamagedCorrectionFileError, _require
+from .correction_file import CorrectionInput, DamagedCorrectionFileError, _require, packaged_content
 
 FORMAT = "pyracast-day-net/1"
 DAY_HOURS = 24
@@ -139,5 +138,4 @@ def read_net(content: bytes, expected_sha256: str) -> DayNet:
 
 
 def packaged_net(name: str, expected_sha256: str) -> DayNet:
-    package = __name__.rpartition(".")[0]
-    return read_net(files(package).joinpath(name).read_bytes(), expected_sha256)
+    return read_net(packaged_content(name), expected_sha256)

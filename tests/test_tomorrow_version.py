@@ -27,6 +27,7 @@ from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_matc
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.replay_reads import ReplayArms, replay_report, run_arm
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.status import export_inputs
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
@@ -35,12 +36,17 @@ from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
+from pyracast.shared_correction import centre_version
+from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.centre_version import (
     CENTRE_VERSIONS,
     Fit,
     WithheldError,
     centre_forecast,
 )
+from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
+from pyracast.shared_correction.day_net import DayNet
+from pyracast.shared_correction.version import NewBaseDiagnostics
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     Run,
@@ -301,6 +307,74 @@ def test_an_update_computes_each_day_with_the_runs_of_its_own(
             assert again[row.pk].inputs[name] == row.inputs[name]
     after, tomorrow = rows
     assert after.inputs["centre_runs"]["ids"] != tomorrow.inputs["centre_runs"]["ids"]
+
+
+def _version_of(payloads: object) -> str:
+    assert isinstance(payloads, dict)
+    version: str = payloads["60"]["model_version"]
+    return version
+
+
+def test_an_update_gives_only_the_day_that_the_version_refuses_to_the_one_before(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    run_morning_schedule(plant, monkeypatch)
+    rows = _days_ahead()
+
+    def above_the_level(version: str, record: BaseRecord, *asked: Any, **how: Any) -> DayForecast:
+        day = centre_forecast(version, record, *asked, **how)
+        if (version, day.day) != (NEW, TOMORROW):
+            return day
+        assert isinstance(day.diagnostics, NewBaseDiagnostics)
+        levels = dict.fromkeys(day.diagnostics.levels, issue.MAX_MEAN_LEVEL + 0.01)
+        return replace(day, diagnostics=replace(day.diagnostics, levels=levels))
+
+    monkeypatch.setattr(issue, "centre_forecast", above_the_level)
+
+    again = updated(rows, rows[0].capacity)
+
+    versions = [_version_of(again[row.pk].values["payloads"]) for row in rows]
+    assert versions == [NEW, BEFORE]
+    assert f"version={NEW} reason=facts_incomplete" in caplog.text
+
+
+def test_an_update_whose_fit_can_no_longer_be_read_takes_the_version_before(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    run_morning_schedule(plant, monkeypatch)
+    rows = _days_ahead()
+    whole = centre_version.centre_net
+
+    def damaged(fit: Fit) -> DayNet:
+        if fit in CENTRE_VERSIONS[NEW].fits:
+            raise DamagedCorrectionFileError("unreadable")
+        return whole(fit)
+
+    monkeypatch.setattr(centre_version, "centre_net", damaged)
+
+    again = updated(rows, rows[0].capacity)
+
+    after, tomorrow = (again[row.pk] for row in rows)
+    assert _version_of(tomorrow.values["payloads"]) == BEFORE
+    assert after.inputs["calculation"] == {"corrected": False}
+    assert after.diagnostics["correction_withheld"] == "unreadable"
+
+
+def test_the_export_names_the_days_that_its_pins_made(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    run_morning_schedule(plant, monkeypatch)
+
+    exported: Any = export_inputs(plant, REFERENCE)
+
+    assert exported["digests_equal"]
+    assert [call["issue_days"] for call in exported["calls"]] == [[TODAY], [TOMORROW], [AFTER]]
+    for call in exported["calls"]:
+        (day,) = call["issue_days"]
+        assert call["pins"] == _row(plant, day).inputs
 
 
 def test_fewer_panels_than_the_version_learnt_update_the_days_ahead_with_its_base(
@@ -829,8 +903,20 @@ def test_one_constant_takes_a_version_back(
     run_morning_schedule(plant, monkeypatch)
 
     assert _versions(plant) == _all(answers)
-    assert _row(plant, AFTER).inputs["calculation"] == {"corrected": False}
     assert _tomorrow(plant).issued_at < WINDOW[0] + MINUTE
+    row = _row(plant, AFTER)
+    why = "no_run_of_a_weather_centre" if versions else "no_correction_served"
+    again = updated([row], row.capacity)[row.pk]
+    assert again.values["steps"] == row.steps
+    for made in (row, again):
+        assert made.inputs["calculation"] == {"corrected": False}
+        assert made.diagnostics["correction_withheld"] == why
+
+    CentreRun.objects.filter(day=TOMORROW).delete()
+    tomorrow = _tomorrow(plant)
+    tomorrow.inputs.pop("centre_runs", None)
+    past = _again(tomorrow, MethodIssueOrigin.RETROSPECTIVE)
+    assert (past.status, past.diagnostics["correction_withheld"]) == ("issued", why)
 
 
 @pytest.mark.parametrize(

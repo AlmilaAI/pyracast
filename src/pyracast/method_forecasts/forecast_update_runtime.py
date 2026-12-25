@@ -40,6 +40,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.customer_order import plant_rank
 from pyracast.shared_correction.centre_version import WithheldError
+from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.stored_data import DamagedStoredDataError
 
 from . import issue
@@ -72,6 +73,13 @@ from .runtime import lock_plant_for_forecast
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = FORECAST_UPDATE_MAX_ATTEMPTS
+# Any other fault may pass, so the update is tried again.
+_CANNOT_ANSWER = (
+    WithheldError,
+    issue.UnknownVersionError,
+    DamagedStoredDataError,
+    DamagedCorrectionFileError,
+)
 
 
 class _PermanentRefusalError(Exception):
@@ -541,27 +549,41 @@ class _Answer:
 
 
 def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> dict[date, _Answer]:
-    """Where the changed record leaves what the version learnt, its runs of the weather centres
-    can no longer be read, or only a later release knows it, those served after it answer: a stale
-    day would hide the outage."""
-    asked = tuple(day for day in days if day in prepared.inputs.target_days)
+    """Where the version gives a day no forecast on the changed record, its files or its runs of
+    the weather centres can no longer be read, or only a later release knows it, those served after
+    it answer: a stale day would hide the outage."""
+    left = tuple(day for day in days if day in prepared.inputs.target_days)
     own = prepared.calculation(version)
     *corrections, last = (own, *issue.served_after(own))
-    withheld: str | None = None
-
-    def answers(calculation: Calculation) -> dict[date, _Answer]:
-        computed = issue.compute(calculation, prepared, asked)
-        return {day.day: _Answer(calculation, day, withheld) for day in computed}
-
+    answers: dict[date, _Answer] = {}
+    withheld: dict[date, str] = {}
     for calculation in corrections:
+        if not left:
+            break
+        refused: dict[date, str] = {}
         try:
-            return answers(calculation)
-        except (WithheldError, issue.UnknownVersionError, DamagedStoredDataError) as reason:
+            computed = issue.compute(calculation, prepared, left)
+        except _CANNOT_ANSWER as reason:
+            refused = dict.fromkeys(left, str(reason))
+        else:
+            for day in computed:
+                if day.status == "issued":
+                    answers[day.day] = _Answer(calculation, day, withheld.get(day.day))
+                else:
+                    refused[day.day] = day.status
+        for target, why in refused.items():
             logger.warning(
-                "forecast_update_withheld version=%s reason=%s", calculation.version, reason
+                "forecast_update_withheld day=%s version=%s reason=%s",
+                target,
+                calculation.version,
+                why,
             )
-            withheld = withheld or str(reason)
-    return answers(last)
+        withheld = refused | withheld
+        left = tuple(refused)
+    if left:
+        for day in issue.compute(last, prepared, left):
+            answers[day.day] = _Answer(last, day, withheld.get(day.day))
+    return answers
 
 
 def _computed_days(

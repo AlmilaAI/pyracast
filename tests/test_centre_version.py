@@ -503,6 +503,8 @@ def test_a_file_that_is_not_the_fits_own_is_refused() -> None:
     for read in (centre_trees, centre_net):
         with pytest.raises(DamagedCorrectionFileError, match="fingerprint"):
             read(fit)
+        with pytest.raises(DamagedCorrectionFileError, match="unreadable"):
+            read(replace(fit, trees="gone.npz", net="gone.npz"))
 
 
 def test_a_fit_answers_for_the_same_days_for_good() -> None:

@@ -138,6 +138,8 @@ def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
     configuration = issue.configuration
     return {
         "target_days": replay.inputs.target_days,
+        # Of the days prepared, those that `pins` made.
+        "issue_days": [row.target_date for row in rows],
         "inputs": asdict(replay.inputs),
         "meter_evidence": _meter_evidence(replay, call.window.cutoff),
         "weather_availability": _weather_availability(pinned_ids(replay.manifest["weather_ids"])),

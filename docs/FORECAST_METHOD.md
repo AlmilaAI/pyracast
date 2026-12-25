@@ -56,14 +56,14 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   (`pyracast.forecast_method.contract.DayStages`), or is issued without them.
 
 ## Versions
-`src/pyracast/shared_correction/` holds five versions. From the seventh counted day on `open-blend-v7` makes every
-day, live and past. Where it fails or withholds a live day the next in
-`pyracast.method_forecasts.issue.SERVED` answers: `open-blend-v6`, then the base alone, which is
-`open-blend-v5`. A past day withheld has the base; after a fault it is tried again.
-- The day after tomorrow, which no run of a weather centre reaches, is corrected from the weather models and
-  the last days alone. Any other day needs the ensemble or the Met Office run.
-- An issue records the fits or the base that made it; updates and replays follow. Its diagnostics say why it
-  has the base (`correction_withheld`) and mark a live day that the first version may still answer (`reserve_for`).
+From the seventh counted day on `open-blend-v7` (`src/pyracast/shared_correction/`) makes every day. Where it
+fails or withholds a live day the next in `pyracast.method_forecasts.issue.SERVED` answers: `open-blend-v6`,
+then the base alone, which is `open-blend-v5`. A past day withheld has the base; a fault is tried three times.
+- The day after tomorrow, which no [weather centre's run](flows/weather-centres.md) reaches, is corrected from
+  the weather models and the last days alone. Other days need the ensemble or the Met Office run.
+- An issue records the fits or the base that made it. Replays keep to them; an update they cannot answer takes
+  the next in `SERVED`. Diagnostics say why a day has the base (`correction_withheld`) and mark a live one
+  that the first version may still answer (`reserve_for`).
 - Turn back by taking a line out of `SERVED`; stored days keep theirs. A later release's version or fit is
   shown and mailed, recomputed only when the day's power changes.
 - `open-blend-v5` is the mean of two runs of one step, levels included: on the whole record, and on its
@@ -87,7 +87,6 @@ day, live and past. Where it fails or withholds a live day the next in
 - `open-blend-v7` adds WeatherNext 3 to that base. Half comes from trees that also read what that base missed
   here by hour over the last 28 days, a quarter each from trees that do not and from the net. Without a
   known miss in the 16 days before, the last two answer alone, half each.
-- Neither waits for a [run](flows/weather-centres.md).
 - A version holds fits by the first day they answer for (`src/pyracast/shared_correction/centre_version.py`), so
   that none makes a day whose production it saw. A new fit adds a line; files stay for good.
 
