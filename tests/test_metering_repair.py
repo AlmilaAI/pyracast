@@ -3,6 +3,8 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
+from functools import partial
 from threading import Barrier
 
 import pytest
@@ -414,8 +416,9 @@ def test_claimed_repair_abandoned_before_send_and_expired_at_09_spends_zero_repa
     assert day in repairs(night(3))
 
 
+@pytest.mark.parametrize("withdrawn", ["1.5", "2.5"], ids=["older answer", "newest answer"])
 def test_withdrawing_a_complete_edition_resets_an_exhausted_repair_budget(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, withdrawn: str
 ) -> None:
     from pyracast.metering import acquisition, period_store
     from pyracast.metering.models import MeterPeriod
@@ -439,22 +442,34 @@ def test_withdrawing_a_complete_edition_resets_an_exhausted_repair_budget(
         REPAIR_NIGHTS,
         True,
     )
-    recheck_at = window(night(REPAIR_NIGHTS))[1] + timedelta(hours=1)
-    recheck = MeterRequirement.objects.create(
-        period=period,
-        check_key=f"incident:recheck:{day.isoformat()}",
-        reason="incident_recheck",
-        scheduled_for=recheck_at,
-        available_at=recheck_at,
-    )
-    monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(day_data))
-    acquisition.acquire_meter_period(recheck.pk, admit=lambda *_: True, now=recheck_at)
-    period.refresh_from_db()
+
+    def answer(energy: str, plant: EpiasPlant, asked: date) -> EpiasDay:
+        data = day_data(plant, asked)
+        readings = tuple(replace(row, total=Decimal(energy)) for row in data.readings)
+        return replace(data, readings=readings)
+
+    recheck_at = window(night(REPAIR_NIGHTS))[1]
+    editions = {}
+    for energy in ("1.5", "2.5"):
+        recheck_at += timedelta(hours=1)
+        recheck = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"incident:recheck:{energy}",
+            reason="incident_recheck",
+            scheduled_for=recheck_at,
+            available_at=recheck_at,
+        )
+        monkeypatch.setattr(
+            acquisition, "get_epias_client", partial(FixtureMeter, partial(answer, energy))
+        )
+        acquisition.acquire_meter_period(recheck.pk, admit=lambda *_: True, now=recheck_at)
+        period.refresh_from_db()
+        assert period.latest_receipt is not None
+        assert period.latest_receipt.edition is not None
+        editions[energy] = period.latest_receipt.edition
     assert period.coverage_state == "complete"
     assert period.repair_nights_used == REPAIR_NIGHTS
-    assert period.latest_receipt is not None
-    edition = period.latest_receipt.edition
-    assert edition is not None
+    edition = editions[withdrawn]
 
     withdraw_meter_edition(
         system.admin.pk,

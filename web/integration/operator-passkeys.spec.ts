@@ -60,8 +60,20 @@ function submittedFields(requests: Request[]) {
         .map((request) => {
             const fields = new URLSearchParams(request.postData() ?? "");
             fields.delete("csrfmiddlewaretoken");
+            fields.delete("listed_plant");
             return Object.fromEntries(fields);
         });
+}
+
+function listedPlantCounts(requests: Request[]) {
+    return requests
+        .filter((request) => request.method() === "POST")
+        .map(
+            (request) =>
+                new URLSearchParams(request.postData() ?? "").getAll(
+                    "listed_plant",
+                ).length,
+        );
 }
 
 function proofMethods(requests: Request[]) {
@@ -841,5 +853,5 @@ test("an expired pause acknowledgment requires reviewing the affected plants and
         expected_max_recipients: "5",
         confirm_pause: "on",
     });
-    expect(submittedFields(saves)).toHaveLength(3);
+    expect(listedPlantCounts(saves)).toEqual([0, 1, 2]);
 });

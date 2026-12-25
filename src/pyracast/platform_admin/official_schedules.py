@@ -1,3 +1,4 @@
+from contextlib import suppress
 from datetime import date, datetime
 from time import monotonic
 from typing import TYPE_CHECKING, cast
@@ -57,6 +58,7 @@ from pyracast.metering.official_schedules import (
 )
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
+from pyracast.platform_admin.plan_steps import plants_with_missed_days, read_plan_steps
 from pyracast.regions.models import Region
 
 if TYPE_CHECKING:
@@ -307,14 +309,7 @@ def _missed_lines(days: tuple[MissedScheduleDay, ...]) -> list[tuple[bool, str, 
     ]
 
 
-def _retry_missed(
-    request: HttpRequest, plant: Plant, now: datetime, history_url: str
-) -> HttpResponse | None:
-    try:
-        count = retry_missed_official_schedules(cast(User, request.user), plant.pk, now=now)
-    except ObjectDoesNotExist:
-        messages.error(request, _("The plant changed while its missing plans were retried."))
-        return None
+def _report_retried(request: HttpRequest, count: int) -> None:
     if count:
         messages.success(
             request,
@@ -327,7 +322,30 @@ def _retry_missed(
         )
     else:
         messages.info(request, _("No day is waiting to be tried again."))
+
+
+def _retry_missed(
+    request: HttpRequest, plant: Plant, now: datetime, history_url: str
+) -> HttpResponse | None:
+    try:
+        count = retry_missed_official_schedules(cast(User, request.user), plant.pk, now=now)
+    except ObjectDoesNotExist:
+        messages.error(request, _("The plant changed while its missing plans were retried."))
+        return None
+    _report_retried(request, count)
     return redirect(history_url)
+
+
+@require_POST
+def retry_all_missed(request: HttpRequest) -> HttpResponse:
+    now = timezone.now()
+    days = 0
+    for plant in plants_with_missed_days(read_plan_steps(now)):
+        # A plant that left since the list was read has no plan to ask for.
+        with suppress(ObjectDoesNotExist):
+            days += retry_missed_official_schedules(cast(User, request.user), plant.pk, now=now)
+    _report_retried(request, days)
+    return redirect("admin:index")
 
 
 @require_http_methods(["GET", "POST"])

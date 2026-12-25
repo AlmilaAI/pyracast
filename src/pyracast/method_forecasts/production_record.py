@@ -5,6 +5,8 @@ from enum import Enum
 from itertools import groupby
 from zoneinfo import ZoneInfo
 
+from django.db.models import Exists, OuterRef, QuerySet
+
 from pyracast.background.failures import limited_read
 from pyracast.incidents.evidence import select_incidents
 from pyracast.metering.code_state import is_operator_hold
@@ -58,6 +60,17 @@ def production_record(plant: Plant, now: datetime) -> ProductionRecord:
         event="old_production_read_failed",
         plant_id=plant.pk,
     )
+
+
+def old_upload_days(plants: QuerySet[Plant], now: datetime) -> dict[Plant, date]:
+    """The plants whose mail calls the record old. Plants with a live meter cost no read each."""
+    live_meter = EpiasConnection.objects.filter(plant_id=OuterRef("pk"), enabled=True)
+    others = plants.exclude(
+        Exists(live_meter),
+        current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+    ).select_related("region", "current_configuration")
+    records = {plant: production_record(plant, now) for plant in others}
+    return {plant: record.old_day for plant, record in records.items() if record.old_day}
 
 
 def _read_record(plant: Plant, now: datetime) -> ProductionRecord:

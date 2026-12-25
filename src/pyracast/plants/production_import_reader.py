@@ -8,12 +8,15 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
+from itertools import chain, islice
 from math import isfinite
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 from zoneinfo import ZoneInfo
 
 from openpyxl import load_workbook
+
+from pyracast.plants.production_import_review import RefusalCode
 
 MAX_PRODUCTION_IMPORT_BYTES = 7 * 1024 * 1024
 MAX_IMPORT_ROWS = 100_000
@@ -22,6 +25,8 @@ MAX_CELL_CHARS = 512
 MAX_XLSX_MEMBERS = 100
 MAX_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_XLSX_COMPRESSION_RATIO = 100
+# How far a CSV is read under a separator to see whether it fits.
+SEPARATOR_PROBE_ROWS = 20
 # About what Excel itself allows; each one costs the reader a kilobyte of memory.
 MAX_XLSX_CELL_STYLES = 65_536
 
@@ -80,12 +85,17 @@ _DECIMAL_POINT = re.compile(
 )
 # 1,234 or 1.234: a thousand or a little over one.
 _UNCLEAR_SEPARATOR = re.compile(r"[+-]?[1-9]\d{0,2}[.,]\d{3}")
+# A date with or without its clock time, and nothing else in the cell.
+_DATE_CELL = re.compile(
+    r"(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\.\d{1,2}\.\d{4})(?:[ T][\d:.+ -]*Z?)?", re.ASCII
+)
 _CELL_STYLE = re.compile(rb"<(?:\w+:)?xf[\s/>]")
 
 
 class FileRefusedError(ValueError):
-    def __init__(self, code: str, mixed_days: Sequence[date] = ()) -> None:
+    def __init__(self, code: RefusalCode, mixed_days: Sequence[date] = ()) -> None:
         super().__init__(code)
+        self.code = code
         self.mixed_days = mixed_days
 
 
@@ -107,6 +117,13 @@ class Record:
 
     def text(self, index: int) -> str:
         return str(self.cells[index])
+
+    def is_title(self) -> bool:
+        """A file needs a time and a value, so a line with one filled cell is a title."""
+        return sum(bool(str(cell).strip()) for cell in self.cells) < 2
+
+    def is_dated(self) -> bool:
+        return any(_DATE_CELL.fullmatch(str(cell).strip()) for cell in self.cells)
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,22 +319,33 @@ def _workbook(data: bytes) -> Generator[Iterator[Record]]:
             yield _checked_rows(enumerate(rows, 1), sheet.title)
 
 
+def _headings(sheet: Iterator[Record]) -> Record | None:
+    """Pass over the title lines of a sheet up to its headings."""
+    return next((row for row in sheet if not row.is_title()), None)
+
+
 def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -> Table:
     columns: tuple[str, ...] = ()
     records: list[Record] = []
+    blank = True
     for sheet in sheets:
-        first = next(sheet, None)
-        if first is None:
+        if (first := next(sheet, None)) is None:
             continue
-        header = tuple(str(c).strip() for c in first.cells)
+        blank = False
+        headings = _headings(chain([first], sheet))
+        if headings is None:
+            continue
+        if headings is not first and headings.is_dated():
+            raise FileRefused("column_without_heading")
+        header = tuple(str(c).strip() for c in headings.cells)
         named = [i for i, name in enumerate(header) if name]
         unnamed = [i for i, name in enumerate(header) if not name]
         names = tuple(header[i] for i in named)
         normalized = tuple(c.casefold() for c in names)
-        if len(set(normalized)) != len(names) or (
-            columns and normalized != tuple(c.casefold() for c in columns)
-        ):
-            raise FileRefused("incompatible_columns")
+        if columns and normalized != tuple(c.casefold() for c in columns):
+            raise FileRefused("sheets_differ")
+        if len(set(normalized)) != len(names):
+            raise FileRefused("repeated_heading")
         columns = columns or names
         for row in sheet:
             if len(records) >= MAX_IMPORT_ROWS:
@@ -325,13 +353,13 @@ def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -
             if len(row.cells) > len(header) or any(
                 str(row.cells[i]).strip() for i in unnamed if i < len(row.cells)
             ):
-                raise FileRefused("incompatible_columns")
+                raise FileRefused("column_without_heading")
             cells = row.cells + ("",) * (len(header) - len(row.cells))
             if unnamed:
                 cells = tuple(cells[i] for i in named)
             records.append(Record(row.sheet, row.number, cells))
     if not records:
-        raise FileRefused("empty_file")
+        raise FileRefused("empty_file" if columns or blank else "no_production_column")
     return Table(columns, records, download_decimal_comma)
 
 
@@ -343,14 +371,31 @@ def _csv_text(data: bytes) -> str:
         return data.decode("cp1254")
 
 
+def _fits(text: str, delimiter: str) -> bool:
+    """Whether a separator parts the headings and, below them, the date from its value."""
+    rows = _checked_rows(_csv_rows(text, delimiter), "CSV")
+    try:
+        return _headings(rows) is not None and any(
+            row.is_dated() and not row.is_title() for row in islice(rows, SEPARATOR_PROBE_ROWS)
+        )
+    except csv.Error, FileRefused:
+        return False
+
+
+def _separator(text: str) -> str:
+    """The separator of the first line, unless only the other one fits: a title may have its own."""
+    first = text.lstrip().partition("\n")[0]
+    likely, other = (";", ",") if first.count(";") > first.count(",") else (",", ";")
+    return other if _fits(text, other) and not _fits(text, likely) else likely
+
+
 def read_file(data: bytes, file_format: str) -> Table:
     if not 0 < len(data) <= MAX_PRODUCTION_IMPORT_BYTES:
         raise FileRefused("file_limits")
     try:
         if file_format == "csv":
             text = _csv_text(data)
-            first = text.lstrip().partition("\n")[0]
-            delimiter = ";" if first.count(";") > first.count(",") else ","
+            delimiter = _separator(text)
             return _combine([_checked_rows(_csv_rows(text, delimiter), "CSV")], delimiter == ";")
         with closing(_workbook(data)) as sheets:
             return _combine(sheets, download_decimal_comma=True)
