@@ -9431,6 +9431,9 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "calculated_afterwards": {
+                        "type": "boolean"
+                    },
                     "daylight_windows": {
                         "type": "array",
                         "items": {
@@ -9484,6 +9487,7 @@
                 "required": [
                     "affected",
                     "assumed_state",
+                    "calculated_afterwards",
                     "date",
                     "forecast_basis",
                     "freshness",

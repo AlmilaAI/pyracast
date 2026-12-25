@@ -191,7 +191,7 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             offset, EARLY, calculated_at=NOW + timedelta(seconds=1)
         )
     series_reads.retrospective(-8, LATE)
-    series_reads.retrospective(-1, LATE)
+    yesterday = series_reads.retrospective(-1, LATE)
     for offset in (0, 1):
         series_reads.retrospective(offset, LATE, calculated_at=NOW + timedelta(days=2))
     series_reads.issue(-3)
@@ -247,7 +247,10 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             include_retrospective=True,
             retrospective_only=True,
         ).by_day
-        assert {day: opts[0].forecast_id for day, opts in found_wide.items()} == expected_ids
+        assert {day: opts[0].forecast_id for day, opts in found_wide.items()} == {
+            **expected_ids,
+            local_day(-1): yesterday.pk,
+        }
     with django_assert_num_queries(1):
         assert not issue_options(
             plant_id,
@@ -305,7 +308,10 @@ def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
         assert value["resolution_minutes"] == 60
         after["forecast"][key]["retrospective"] = None
     assert after["forecast"] == before["forecast"]
+    past, live = after["days"].pop("forecast")[:5], before["days"].pop("forecast")[5:]
     assert after["days"] == before["days"]
+    assert [day["calculated_afterwards"] for day in past + live] == [True] * 5 + [False] * 5
+    assert all(day["total_mwh"] for day in past)
     original = before["comparison"]["forecast"]
     compared = after["comparison"]["forecast"]
     assert original["compared_days"] == 2

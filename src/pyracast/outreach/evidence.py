@@ -32,6 +32,7 @@ from pyracast.outreach.figures import (
 from pyracast.outreach.moved_output import stands_an_hour_off
 from pyracast.plants.capacity import Row, in_force, plant_capacity
 from pyracast.plants.compared_hours import as_decimal
+from pyracast.plants.forecast_selection import is_day_ahead
 from pyracast.plants.issued_forecasts import (
     counted_outage_ids,
     day_ahead_issues,
@@ -102,9 +103,13 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
     first, last = months[0], month_after(months[-1]) - timedelta(days=1)
     with read_snapshot(), limited_savepoint(READ_LIMIT), no_query_after(READ_LIMIT):
         truth = span_truth(plant, first, last, now)
-        issued = day_ahead_issues(
+        standing = day_ahead_issues(
             plant.pk, {day: day_ahead_decision_cutoff(day) for day in _days(first, last)}
         )
+        # A renewed day can keep only the forecast from two mornings before, which was not its last.
+        issued = {
+            day: issue for day, issue in standing.items() if is_day_ahead(issue.slot_at, day, ZONE)
+        }
         recalculated = recalculated_issues(plant.pk, first, last, today, known_by=now)
         meter = _covering_meter(truth.meters)
         reading = _Reading(

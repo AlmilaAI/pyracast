@@ -17,8 +17,8 @@ _ORIGINS = {
         "son tahmindir. Sonradan değiştirilmedi."
     ),
     Origin.RECALCULATED: (
-        "Buradaki tahminlerimiz o günlerde gönderilmedi. Yöntemimizle, her gün için bir gün önceki "
-        "sabah elde olan hava verisinden sonradan hesaplandı."  # noqa: RUF001 -- Turkish copy.
+        "Buradaki tahminlerimiz, her gün için bir gün önceki sabahın hava tahmini ve "  # noqa: RUF001 -- Turkish copy.
+        "santralin bugünkü kayıtlarıyla sonradan hesaplandı."  # noqa: RUF001 -- Turkish copy.
     ),
 }
 _PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu’ndan."  # noqa: RUF001 -- Turkish copy.

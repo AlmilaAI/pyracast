@@ -62,8 +62,9 @@ then the base alone, which is `open-blend-v5`. A past day withheld has the base;
 - An issue records the fits, with K and the share where its readings were old, or the base that made it. Replays
   keep to them; an update they cannot answer takes the next in `SERVED`. Diagnostics say why a day has
   the base (`correction_withheld`) and mark a live one that the first version may still answer (`reserve_for`).
-- Turn back by taking a line out of `SERVED`; stored days keep theirs. A later release's version or fit is
-  shown and mailed, recomputed only when the day's power changes.
+- Turn back by naming the version before in `PRESENT_VERSION` (`src/pyracast/plants/present_version.py`), which
+  `SERVED` begins with. A later version or fit is shown and mailed, recomputed when the day's power changes
+  or an administrator [renews the past](flows/retrospective-values.md).
 - `open-blend-v5` is the mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models.
