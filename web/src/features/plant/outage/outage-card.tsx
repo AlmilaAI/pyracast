@@ -10,6 +10,7 @@ import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useOutageTitle } from "./outage-title";
+import { endsAhead, plannedDays } from "@/lib/outage-days";
 import { isPartial } from "@/lib/outages";
 import type { Outage, OutageChange, OutageRow, Workflow } from "./model";
 import {
@@ -46,7 +47,11 @@ function OutagePeriod({
     const lines = [];
     // The heading of a record without a title names its kind.
     if (outage.title) lines.push(label("IncidentKind", outage.kind));
-    if (isPartial(outage.effect)) {
+    if (status !== "cancelled" && endsAhead(outage, timezone)) {
+        const { first, last } = plannedDays(outage, timezone);
+        lines.push(t("firstDayLine", { day: format.day(first) }));
+        lines.push(t("lastDayLine", { day: format.day(last) }));
+    } else if (isPartial(outage.effect)) {
         const day = format.date(starts_at, timezone);
         lines.push(
             t(status === "active" ? "sinceLine" : "startedOnLine", { day }),

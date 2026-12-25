@@ -1,0 +1,4 @@
+{% autoescape off %}{{ greeting }}
+
+{{ offer.number }} sayılı teklifimizi {{ open_until }} günü sonuna kadar uzattık. Bedel ve koşullar aynı. Karar için eksik bir şey varsa yazmanız yeterli.
+{% endautoescape %}

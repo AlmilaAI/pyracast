@@ -131,6 +131,17 @@ def test_the_link_opens_the_acceptance_ready_to_send() -> None:
     }
 
 
+def test_a_new_paper_names_the_one_it_replaces() -> None:
+    offer = replace(OFFER, number="2026-14", replaces="2026-13")
+    sentence = "2026-13 sayılı teklifin yerini alır"  # noqa: RUF001 -- Turkish copy.
+    for page in pages(offer):
+        assert f"No 2026-14 · 24 Aralık 2026 {sentence}" in page  # noqa: RUF001 -- Turkish copy.
+    mail = mail_of(offer)
+    assert f"ekte sunuyoruz; {sentence}." in mail.text
+    assert f"ekte sunuyoruz; {sentence}." in mail.html
+    assert "yerini alır" not in " ".join((*pages(OFFER)[:1], mail_of(OFFER).text))  # noqa: RUF001 -- Turkish copy.
+
+
 def test_an_offer_of_the_first_terms_keeps_their_words() -> None:
     offer = replace(OFFER, seller=replace(OFFER.seller, address=""), terms_version="2026-12")
     first, second = pages(offer)

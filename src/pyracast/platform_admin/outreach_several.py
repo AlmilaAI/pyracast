@@ -47,6 +47,7 @@ from pyracast.platform_admin.outreach import (
     hints_of,
     kind_choices,
     leave_out,
+    plant_field,
 )
 from pyracast.platform_admin.outreach_comparison_forms import (
     CLOSING_SENTENCES,
@@ -69,10 +70,6 @@ _SPANS = {
 }
 
 
-def _plant_field(firm: Firm) -> str:
-    return f"plant-{firm.tenant_id}"
-
-
 def _shown(figures: FirmFigures) -> dict[str, object]:
     period = figures.period
     return {
@@ -80,7 +77,7 @@ def _shown(figures: FirmFigures) -> dict[str, object]:
         "people": figures.people,
         "plant": figures.plant,
         "plants": figures.plants,
-        "field": _plant_field(figures.firm),
+        "field": plant_field(figures.firm),
         "span": span_name(period.first, period.last) if period else "",
         "verdict": verdict_text(period) if period else "",
     }
@@ -222,7 +219,7 @@ def new_comparisons(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRes
     chosen: dict[Firm, list[Person]] = {}
     for person in everyone:
         chosen.setdefault(person.firm, []).append(person)
-    plants = {firm: request.GET.get(_plant_field(firm), "") for firm in chosen}
+    plants = {firm: request.GET.get(plant_field(firm), "") for firm in chosen}
     each = figures_of_each(chosen, span, plants)
     going = [figures for figures in each if figures.sendable]
     left = [*refused, *(row for figures in each for row in figures.without_a_mail)]
