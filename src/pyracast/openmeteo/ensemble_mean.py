@@ -43,7 +43,7 @@ def unreadable() -> OpenMeteoError:
 class EnsembleMean:
     client: httpx.Client
     access: Access
-    now: Callable[[], datetime]
+    clock: Callable[[], datetime]
     meter: ExchangeMeter
 
     def __post_init__(self) -> None:
@@ -120,7 +120,7 @@ class EnsembleMean:
             spec.endpoint,
             path,
             params,
-            self.now,
+            self.clock,
             meter=self.meter,
             spec=spec,
         )
