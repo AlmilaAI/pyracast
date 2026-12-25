@@ -242,7 +242,7 @@ export function CandidateReview({
         } catch (error) {
             setBusy(false);
             const impact = largeUpdateConfirmation(error);
-            setLargeUpdate(impact);
+            if (!(error instanceof UnconfirmedError)) setLargeUpdate(impact);
             if (impact) return "held";
             const current = currentCandidate(error, candidate.id);
             if (current) onCurrent(current);
