@@ -1,5 +1,6 @@
 .figure {
     --band: var(--teal-729);
+    container-type: inline-size;
     margin: var(--space-6) 0;
     padding: var(--space-3) 0;
     border-block: 1px solid var(--rule);
@@ -33,5 +34,16 @@
 @media (prefers-color-scheme: dark) {
     .figure {
         --band: var(--green-267);
+    }
+}
+.summary {
+    display: none;
+}
+@container (width < 17rem) {
+    .figure svg {
+        display: none;
+    }
+    .summary {
+        display: block;
     }
 }

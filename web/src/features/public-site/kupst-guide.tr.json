@@ -1,14 +1,15 @@
 {
     "intro": "Diyelim ki lisanslı güneş santralinizde bir saat için {example:plan} planladınız ama {example:produced} ürettiniz. PTF {example:dayAheadPrice}, SMF {example:systemMarginalPrice} ise {example:amount} KÜPST ödersiniz.",
     "definition": "KÜPST’yi yalnızca toleransı aşan fark için ödersiniz. Aynı saatte ayrıca enerji dengesizlik bedeli çıkabilir. Dengeden sorumlu grup (DSG) üyesi olsanız da KÜPST mahsuplaşmaya girmez.",
-    "calculator": "Kendi saatinizi veya gününüzü hesaplayın",
+    "calculator": "Kendi saatinizi hesaplayın",
+    "compare": "Depolamalı GES ile karşılaştırın",
+    "next": "Bir günün toplam KÜPST tutarını hesaplayın",
     "sections": {
         "calculate": {
             "title": "KÜPST nasıl hesaplanır?",
             "before": [
                 "Açılımı kesinleşmiş günlük üretim/tüketim programından sapma tutarıdır. Her saat ayrı hesaplanır. Sabahki fazla üretim öğlenki eksiği kapatmaz, planın üstüne çıkmak da sapma sayılır.",
-                "Lisanslı santralde net üretiminizi (veriş eksi çekiş) son planınızla karşılaştırın. Toleransı son plan üzerinden hesaplayın. Fark tolerans içindeyse KÜPST çıkmaz.",
-                "Örnekteki {example:amount} şöyle çıkar:"
+                "Lisanslı santralde net üretiminizi (veriş eksi çekiş) son planınızla karşılaştırın. Toleransı son plan üzerinden hesaplayın. Fark tolerans içindeyse KÜPST çıkmaz."
             ],
             "after": [
                 "EPİAŞ'ın {obs:noonFloorPeriod} verilerine göre, saat {obs:noonFloorHour} arasında toplam {obs:noonFloorDays} gün içinde hem PTF hem SMF {obs:noonFloorBelow} gün bu tabanın altında kaldı. Fiyat sıfıra inse bile KÜPST taban fiyattan hesaplanır."
@@ -16,7 +17,6 @@
         },
         "rates": {
             "title": "Santral türüne göre tolerans ve katsayı",
-            "before": [],
             "after": [
                 "Depolamalı GES oranları ({rule:kupst.tolerance.storage} tolerans ve {rule:kupst.coefficient.storage} katsayı), depolama taahhüdüyle kurulan santraller içindir. Mevcut santrale sonradan depolama şartıyla kapasite artışı yapıldıysa bu oranlar sadece yeni eklenen üniteler için geçerlidir. Santralinize bütünleşik depolama kurduysanız standart lisanslı GES toleransı ({rule:kupst.tolerance.licensed}) değişmez.",
                 "Lisanssız santralde çekiş düşülmez, sadece üretime bakılır. Dağıtımdan bağlı lisanssız santralde KÜPST tek tesis için ayrı hesaplanmaz. Görevli tedarik şirketi ya da toplayıcı, portföyündeki bu tesislerin toplam plan ve üretimi üzerinden ödeme yapar. İletimden bağlı lisanssızlarda üretilen elektriğin tamamı şebekeye verilmeden tüketiliyorsa KÜPST çıkmaz.",
@@ -26,18 +26,19 @@
         "plan": {
             "title": "Planı ne zamana kadar düzeltebilirsiniz?",
             "before": [
-                "Bir gün önce verdiğiniz ilk KGÜP değil, güncellediğiniz son plan geçerlidir. Gün içinde tahmininiz değişirse, o saatin gün içi piyasası (GİP) kapanışından sonraki {rule:plan.updateAfterIntradayGate} içinde planınızı güncelleyebilirsiniz.",
-                "O saat başlamadan önce TEİAŞ'tan talimat geldiyse ya da santral kısıt listesine alındıysa planı artık değiştiremezsiniz. Bu durumda kayıtlı KGÜP geçerli olur. Varsa yük alma talimatı (YAL) son plana eklenir, yük atma talimatı (YAT) son plandan çıkarılır."
+                "Bir gün önce verdiğiniz ilk KGÜP değil, güncellediğiniz son plan geçerlidir. Gün içinde tahmininiz değişirse, o saatin gün içi piyasası (GİP) kapanışından sonraki {rule:plan.updateAfterIntradayGate} içinde planınızı güncelleyebilirsiniz."
             ],
-            "after": []
+            "after": [
+                "O saat başlamadan önce TEİAŞ'tan talimat geldiyse ya da santral kısıt listesine alındıysa planı artık değiştiremezsiniz. Bu durumda kayıtlı KGÜP geçerli olur. Varsa yük alma talimatı (YAL) son plana eklenir, yük atma talimatı (YAT) son plandan çıkarılır."
+            ]
         },
         "change": {
             "title": "{from:kupst.coefficient.consumption} düzenlemesi GES'leri etkiliyor mu?",
-            "before": [
-                "Güneş santrallerinde taban fiyat, tolerans ve katsayılar değişmiyor. Yeni uygulama sadece tüketicileri ilgilendiriyor. Düzenlemeye tabi tarifedeki tüketicilerde tolerans {rule:kupst.tolerance.consumptionOfCategories}, diğer tüketicilerde {rule:kupst.tolerance.otherConsumption}, katsayı ise {rule:kupst.coefficient.consumption} olacak.",
+            "after": [
+                "Yeni uygulama sadece tüketicileri ilgilendiriyor. Düzenlemeye tabi tarifedeki tüketicilerde tolerans {rule:kupst.tolerance.consumptionOfCategories}, diğer tüketicilerde {rule:kupst.tolerance.otherConsumption}, katsayı ise {rule:kupst.coefficient.consumption} olacak.",
                 "Dengeleme güç piyasasında uzlaştırma dönemi {from:balancing.quarterHour} tarihine kadar saatlik devam edecek. {rule:balancing.quarterHour} uygulaması bundan önce başlamayacak."
             ],
-            "after": []
+            "note": "Güneş santrallerinde taban fiyat, tolerans ve katsayılar değişmiyor."
         }
     },
     "table": {

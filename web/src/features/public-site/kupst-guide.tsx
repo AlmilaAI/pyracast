@@ -1,75 +1,29 @@
-import type { ReactNode } from "react";
 import {
     deviationDecision,
     ruleOnOrAfter,
     type MarketRule,
 } from "@/lib/market-rules";
-import { marketPages, publicPath } from "@/lib/public-metadata";
-import { ArticlePage } from "./article-page";
-import { CheckedOn } from "./checked-on";
-import { example, percent, withFigures } from "./figures";
-import { plantKinds } from "./kupst";
-import { FloorFigure, HourFigure } from "./kupst-figures";
-import { KupstSteps } from "./kupst-steps";
-import calculator from "./kupst-calculator.tr.json";
+import { publicPath } from "@/lib/public-metadata";
+import { GuidePage } from "./guide-page";
+import type { Block } from "./guide-blocks";
+import { withFigures } from "./figures";
+import { exampleHour } from "./kupst";
+import type { KupstInputs } from "./kupst-calculator";
 import copy from "./kupst-guide.tr.json";
-import styles from "./market-page.module.css";
-import { RuleSource } from "./rule-source";
 
 type Reference = Pick<MarketRule, "source" | "article">;
-
-function Sources({ references }: { references: Reference[] }) {
-    return (
-        <p className={styles.sources}>
-            {copy.sources}:{" "}
-            {references.map((reference) => (
-                <RuleSource key={reference.article} rule={reference} />
-            ))}
-        </p>
-    );
-}
-
-function RateTable({ day }: { day: string }) {
-    const rate = (id: Parameters<typeof ruleOnOrAfter>[0]) =>
-        percent(ruleOnOrAfter(id, day).value);
-    const rows = plantKinds.map((kind) => ({
-        name: calculator.kinds[kind].name,
-        tolerance: rate(`kupst.tolerance.${kind}`),
-        coefficient: rate(`kupst.coefficient.${kind}`),
-    }));
-    const manyFaults = {
-        name: withFigures(copy.table.manyFaults, day),
-        tolerance: rate("kupst.tolerance.licensed"),
-        coefficient: rate("kupst.coefficient.licensedManyFaults"),
-    };
-    return (
-        <table className={styles.rates}>
-            <thead>
-                <tr>
-                    <th scope="col">{copy.table.kind}</th>
-                    <th scope="col">{copy.table.tolerance}</th>
-                    <th scope="col">{copy.table.coefficient}</th>
-                </tr>
-            </thead>
-            <tbody>
-                {rows.toSpliced(1, 0, manyFaults).map((row) => (
-                    <tr key={row.name}>
-                        <th scope="row">{row.name}</th>
-                        <td>{row.tolerance}</td>
-                        <td>{row.coefficient}</td>
-                    </tr>
-                ))}
-            </tbody>
-        </table>
-    );
-}
+const { sections } = copy;
+const inputs: KupstInputs = {
+    kind: "kupst",
+    plant: "licensed",
+    plan: exampleHour.planMwh,
+    actual: exampleHour.producedMwh,
+    ptf: exampleHour.dayAheadPrice,
+    smf: exampleHour.systemMarginalPrice,
+};
+const text = (text: string): Block => ({ tag: "text", text });
 
 export function KupstGuide({ day }: { day: string }) {
-    const { sections } = copy;
-    const hour = example(day);
-    const text = (value: string) => withFigures(value, day);
-    const paragraphs = (values: string[]) =>
-        values.map((value) => <p key={value}>{text(value)}</p>);
     const planUpdate = ruleOnOrAfter("plan.updateAfterIntradayGate", day);
     const decision = (article: string): Reference => ({
         source: deviationDecision,
@@ -77,70 +31,89 @@ export function KupstGuide({ day }: { day: string }) {
     });
     const section = (
         id: string,
-        { title, before, after }: (typeof sections)["calculate"],
-        middle: ReactNode,
+        title: string,
+        blocks: Block[],
         references: Reference[],
     ) => ({
         id,
-        title: text(title),
-        content: (
-            <div className={styles.section}>
-                {paragraphs(before)}
-                {middle}
-                {paragraphs(after)}
-                {references.length > 0 && <Sources references={references} />}
-            </div>
-        ),
+        title: withFigures(title, day),
+        blocks: [...blocks, { tag: "sources" as const, references }],
     });
     return (
-        <ArticlePage
-            language="tr"
+        <GuidePage
             page="kupstGuide"
-            title={marketPages.kupstGuide.title}
-            intro={
-                <>
-                    <p>{text(copy.intro)}</p>
-                    <HourFigure {...hour} />
-                    <p>{text(copy.definition)}</p>
-                    <p className={styles.next}>
-                        <a href={publicPath("tr", "kupstCalculator")}>
-                            {copy.calculator}
-                        </a>
-                    </p>
-                </>
-            }
-            dated={<CheckedOn />}
+            day={day}
+            answer={[text(copy.intro), { tag: "chart", name: "kupst.hour" }]}
+            exercise={{
+                id: "hesapla",
+                title: copy.calculator,
+                blocks: [{ tag: "calc", title: copy.calculator, inputs }],
+            }}
             sections={[
                 section(
                     "nasil-hesaplanir",
-                    sections.calculate,
-                    <>
-                        <KupstSteps {...hour} />
-                        <FloorFigure {...hour} />
-                    </>,
+                    sections.calculate.title,
+                    [
+                        text(copy.definition),
+                        ...sections.calculate.before.map(text),
+                        { tag: "chart", name: "kupst.floor" },
+                        ...sections.calculate.after.map(text),
+                    ],
                     [
                         decision("madde 1"),
                         ruleOnOrAfter("kupst.priceFloor", day),
                     ],
                 ),
-                section("oranlar", sections.rates, <RateTable day={day} />, [
-                    decision("madde 1/3 ve 2-5"),
-                ]),
-                section("hangi-plan", sections.plan, null, [
-                    planUpdate,
-                    { ...planUpdate, article: "Yönetmelik 71/3" },
-                ]),
-                section("ne-degisiyor", sections.change, null, [
-                    decision("geçici madde 1"),
-                    ruleOnOrAfter("balancing.quarterHour", day),
-                ]),
+                section(
+                    "oranlar",
+                    sections.rates.title,
+                    [
+                        { tag: "table", name: "kupst.rates" },
+                        {
+                            tag: "calc",
+                            title: copy.compare,
+                            inputs: { ...inputs, plant: "storage" },
+                            folded: true,
+                        },
+                        ...sections.rates.after.map(text),
+                    ],
+                    [decision("madde 1/3 ve 2-5")],
+                ),
+                section(
+                    "hangi-plan",
+                    sections.plan.title,
+                    [
+                        ...sections.plan.before.map(text),
+                        { tag: "chart", name: "plan.window" },
+                        ...sections.plan.after.map(text),
+                    ],
+                    [planUpdate, { ...planUpdate, article: "Yönetmelik 71/3" }],
+                ),
+                section(
+                    "ne-degisiyor",
+                    sections.change.title,
+                    [
+                        { tag: "note", text: sections.change.note },
+                        ...sections.change.after.map(text),
+                    ],
+                    [
+                        decision("geçici madde 1"),
+                        ruleOnOrAfter("balancing.quarterHour", day),
+                    ],
+                ),
             ]}
-            closing={
-                <>
-                    <p>{copy.notAdvice}</p>
-                    <p>{copy.about}</p>
-                </>
-            }
+            closing={[
+                text(copy.notAdvice),
+                {
+                    tag: "link",
+                    text: copy.about,
+                    href: publicPath("tr", "home"),
+                },
+            ]}
+            next={{
+                href: publicPath("tr", "kupstCalculator"),
+                question: copy.next,
+            }}
         />
     );
 }

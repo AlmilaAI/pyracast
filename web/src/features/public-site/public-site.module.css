@@ -488,7 +488,7 @@
     }
 }
 @media (prefers-color-scheme: dark) {
-    .site[data-page="kupstGuide"] {
+    .site:is([data-page="kupstGuide"], [data-page="guideIndex"]) {
         color-scheme: dark;
         --paper: var(--forest);
         --ink: var(--cream);
@@ -497,15 +497,17 @@
         --line: var(--rule);
         --article-link: var(--amber);
     }
-    .site[data-page="kupstGuide"] a:focus-visible {
+    .site:is([data-page="kupstGuide"], [data-page="guideIndex"])
+        a:focus-visible {
         outline-color: var(--amber);
     }
-    .site[data-page="kupstGuide"]
+    .site:is([data-page="kupstGuide"], [data-page="guideIndex"])
         :is(.brand, .footerBrand)
         :is(g[fill], path:last-child[fill]) {
         fill: var(--ink);
     }
-    .site[data-page="kupstGuide"] :is(.skipLink, .login:hover, tbody tr:hover) {
+    .site:is([data-page="kupstGuide"], [data-page="guideIndex"])
+        :is(.skipLink, .login:hover, tbody tr:hover) {
         background: var(--forest-822);
     }
 }

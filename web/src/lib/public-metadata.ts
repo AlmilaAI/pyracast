@@ -8,6 +8,15 @@ export const publicPages = ["home", "privacy", "terms"] as const;
 
 // Pages about one market's law, written in that market's language only: they have no twin.
 export const marketPages = {
+    guideIndex: {
+        market: "TR",
+        language: "tr",
+        path: "/tr/rehber/",
+        updated: "2026-12-26",
+        title: "Rehberler ve hesaplayıcılar",
+        description:
+            "Güneş santraliniz için üretim planını ne zaman değiştirebileceğinizi öğrenin ve plandan sapmanın bedelini hesaplayın.",
+    },
     kupstGuide: {
         market: "TR",
         language: "tr",

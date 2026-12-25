@@ -115,7 +115,7 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     await page.goto(guide.path);
     await expect(page.locator("h1")).toHaveText(guide.title);
     const main = page.locator("main");
-    await expect(main.locator("header p").nth(1)).toHaveText(
+    await expect(main.locator("header > p").first()).toHaveText(
         /^Diyelim ki .*10\sMWh.*8\sMWh.*45\sTL/,
     );
     const text = plainSpaces(await main.innerText());
@@ -132,9 +132,11 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     );
     expect(new Set(prices)).toEqual(new Set(["750", "600", "400"]));
     await expect(main).toContainText("45,00");
+    const calculation = main.locator("#nasil-hesaplanir");
+    await calculation.getByText("Dayanak", { exact: true }).click();
     await expect(
-        main.locator('a[href*="resmigazete.gov.tr"]').first(),
-    ).toBeVisible();
+        calculation.getByRole("link", { name: /14907 sayılı/ }),
+    ).toHaveAttribute("href", /resmigazete.gov.tr\/.*pdf$/);
     await expect(main.locator(`a[href="${calculator.path}"]`)).toBeVisible();
     const schema = await page
         .locator('script[type="application/ld+json"]')
@@ -181,6 +183,16 @@ test.describe("guide without scripts", () => {
         page,
     }) => {
         await page.goto(guide.path);
+        const example = page.getByRole("form", {
+            name: "Kendi saatinizi hesaplayın",
+        });
+        await expect(example.locator("output")).toHaveText(/^45,00\sTL$/);
+        await expect(example.getByLabel("Son plan (MWh)")).toHaveAttribute(
+            "readonly",
+            "",
+        );
+        await example.getByText("Hesap adımları").click();
+        await expect(example.getByRole("list")).toBeVisible();
         const energy = page.getByRole("img", {
             name: /Son plan 10\sMWh.*9,2–10,8\sMWh.*1,2\sMWh/,
         });
@@ -190,6 +202,75 @@ test.describe("guide without scripts", () => {
         });
         await expect(floor).toContainText(/\+9,00\sTL/);
     });
+});
+
+test("the guide keeps the two hourly calculations independent", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(guide.path);
+    const licensed = page.getByRole("form", {
+        name: "Kendi saatinizi hesaplayın",
+    });
+    const storage = page.getByRole("form", {
+        name: "Depolamalı GES ile karşılaştırın",
+    });
+    await expect(licensed.locator("output")).toHaveText(/^45,00\sTL$/);
+    const actual = licensed.getByLabel("Net üretim (MWh)");
+    await expect(actual).toBeEditable();
+    await actual.fill("9,2");
+    await expect(licensed.locator("output")).toHaveText(/^0,00\sTL$/);
+    await page
+        .locator("#oranlar summary", {
+            hasText: "Depolamalı GES ile karşılaştırın",
+        })
+        .click();
+    await expect(storage.locator("output")).toHaveText(/^112,50\sTL$/);
+    await storage.getByLabel("Net üretim (MWh)").fill("9");
+    await expect(storage.locator("output")).toHaveText(/^37,50\sTL$/);
+    await expect(licensed.locator("output")).toHaveText(/^0,00\sTL$/);
+    await storage.getByText("Hesap adımları").click();
+    await expect(storage.getByRole("list")).toContainText("37,50");
+    await expect(licensed.getByRole("list")).toHaveCount(0);
+});
+
+test("the question list and the contents reach a section by keyboard", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(marketPages.guideIndex.path);
+    await page
+        .getByRole("link", { name: /Planımı ne zamana kadar/ })
+        .press("Enter");
+    await expect(page).toHaveURL(guide.path + "#hangi-plan");
+    await expect(page.locator("#hangi-plan h2")).toBeInViewport();
+    const menu = page.getByRole("navigation", { name: "Rehber menüsü" });
+    await menu.getByText("İçindekiler").press("Enter");
+    await menu
+        .getByRole("link", { name: "Santral türüne göre tolerans ve katsayı" })
+        .press("Enter");
+    await expect(page.locator("#oranlar > h2")).toBeInViewport();
+    await expect(menu.locator("details")).not.toHaveAttribute("open", "");
+});
+
+test("the guide and index reflow at double text size", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    for (const path of [guide.path, marketPages.guideIndex.path]) {
+        await page.goto(path);
+        await page.evaluate(() => {
+            document.styleSheets[0]!.insertRule(":root { font-size: 200% }");
+        });
+        if (path === guide.path) {
+            await expect(
+                page.getByText(/Son plan 10\sMWh.*9,2–10,8/),
+            ).toBeVisible();
+            await expect(page.getByRole("table")).toBeVisible();
+        }
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(390);
+    }
 });
 
 test("the market pages fit a phone and meet the accessibility checks", async ({

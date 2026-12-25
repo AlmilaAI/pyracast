@@ -1,0 +1,120 @@
+.index {
+    max-width: 1240px;
+    padding: var(--space-8) var(--space-5) var(--space-16);
+    margin: auto;
+    overflow-wrap: anywhere;
+}
+.index header {
+    margin-bottom: var(--space-10);
+}
+.index header p {
+    margin-bottom: var(--space-2);
+}
+.index nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-8);
+}
+.index nav a {
+    padding: var(--space-2) 0;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+.index section {
+    border-top: 1px solid var(--rule);
+    padding-block: var(--space-6);
+    display: grid;
+    align-items: start;
+    gap: var(--space-4);
+}
+.index section h2 {
+    border-left: 4px solid var(--amber);
+    padding-left: var(--space-3);
+    font-size: 1.25rem;
+    letter-spacing: -0.035em;
+}
+.index ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.index li + li {
+    border-top: 1px solid var(--rule);
+}
+.index li a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2) var(--space-4);
+    align-items: center;
+    font-size: clamp(1.2rem, 2vw, 1.6rem);
+    letter-spacing: -0.035em;
+    line-height: 1.3;
+    font-weight: 600;
+    padding: var(--space-5) 0;
+}
+.index li a:hover {
+    color: var(--article-link);
+}
+.index span {
+    color: var(--muted);
+    font-size: 0.9rem;
+    letter-spacing: normal;
+    font-weight: 400;
+}
+.index b {
+    grid-area: 1 / 2 / 3;
+    font-weight: 400;
+    font-size: 1.6rem;
+}
+@media (min-width: 58rem) {
+    .index {
+        padding: var(--space-16) var(--space-12);
+    }
+    .index section {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr);
+        gap: var(--space-12);
+    }
+    .index section h2 {
+        margin-top: var(--space-5);
+    }
+}
+.index header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    container-type: inline-size;
+}
+.index header svg {
+    width: 27%;
+    height: auto;
+    max-width: 14rem;
+    flex-shrink: 0;
+}
+@container (width < 20rem) {
+    .index header svg {
+        display: none;
+    }
+    .index header h1 {
+        font-size: 1.4rem;
+    }
+}
+.search {
+    display: grid;
+    gap: var(--space-1);
+    margin-bottom: var(--space-5);
+    max-width: 34rem;
+}
+.search input {
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    background: var(--paper);
+    border: 1px solid var(--muted);
+    border-radius: 6px;
+    color: var(--ink);
+}
+@media (scripting: none) {
+    .search {
+        display: none;
+    }
+}

@@ -1,7 +1,3 @@
-.section > * + * {
-    margin-top: var(--space-4) !important;
-}
-.next a,
 .closing a {
     display: inline-flex;
     align-items: center;
@@ -9,9 +5,6 @@
     color: var(--article-link);
     text-decoration: underline !important;
     text-underline-offset: 3px;
-}
-.next {
-    margin-top: var(--space-2) !important;
 }
 .sources {
     font-size: 0.8rem;
@@ -37,9 +30,8 @@
 }
 .rates :is(th, td):not(:first-child) {
     text-align: right;
-    white-space: nowrap;
+    white-space: normal;
 }
-.section .steps,
 .steps {
     margin: var(--space-4) 0 0;
     padding: 0;
@@ -137,4 +129,150 @@
 .closing {
     max-width: 38rem;
     margin-top: var(--space-10);
+}
+.embedded {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-3);
+    padding: var(--space-5);
+    background: var(--olive-94);
+    border-radius: 16px;
+    container-type: inline-size;
+}
+.embedded.embedded h2 {
+    font-size: 1.45rem;
+    letter-spacing: -0.035em;
+}
+.embedded p,
+.embedded > label {
+    font-size: 0.9rem;
+}
+.embedded > label {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+    min-height: 44px;
+}
+.embedded input[type="checkbox"] {
+    accent-color: var(--ink);
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    flex-shrink: 0;
+}
+.embedded .field {
+    gap: var(--space-1);
+    margin: 0;
+    font-size: 0.85rem;
+}
+.embedded .field input {
+    border-radius: 6px;
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
+}
+.embedded .pair {
+    gap: var(--space-3);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.embedded .total {
+    margin: var(--space-1) 0 0 !important;
+    background: var(--forest);
+    color: var(--cream);
+    padding: var(--space-2) var(--space-4);
+    border-radius: 8px;
+}
+.embedded output {
+    color: var(--amber);
+    font-variant-numeric: tabular-nums;
+}
+.embedded details {
+    margin: 0;
+    border: 0;
+}
+.embedded summary {
+    padding: var(--space-2) 0;
+    font-size: 0.95rem;
+    color: var(--ink);
+}
+.embedded .steps .source {
+    color: var(--muted);
+}
+@media (prefers-color-scheme: dark) {
+    .embedded {
+        background: var(--forest-822);
+    }
+    .embedded .field input {
+        background: var(--forest);
+        border-color: var(--green-267);
+    }
+    .embedded .field span {
+        color: var(--amber);
+    }
+}
+.sources .source {
+    color: var(--muted);
+}
+.sources {
+    border: 0;
+    margin-top: var(--space-3);
+}
+.sources summary {
+    font-weight: 500;
+    font-size: 0.875rem;
+}
+.sources summary::marker {
+    color: var(--muted);
+}
+.rates {
+    table-layout: fixed;
+}
+.rates th:first-child {
+    width: 54%;
+}
+.rates thead th {
+    font-size: 0.85rem;
+}
+@container (width < 17rem) {
+    .embedded .pair {
+        grid-template-columns: 1fr;
+    }
+}
+.rates td span {
+    display: none;
+}
+@container (width < 20rem) {
+    .rates thead {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+    }
+    .rates tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .rates tbody th:first-child {
+        grid-column: 1 / -1;
+        width: auto;
+        border-bottom: 0;
+        padding-bottom: 0;
+        font-weight: 600;
+    }
+    .rates tbody td:not(:first-child) {
+        text-align: left;
+    }
+    .rates td span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.8rem;
+    }
+}
+@container (width < 13rem) {
+    .embedded .total {
+        padding: var(--space-2);
+    }
+    .embedded output {
+        font-size: 1.28rem;
+    }
 }

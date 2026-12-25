@@ -1,12 +1,13 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { money, withFigures } from "./figures";
 import {
     exampleHour,
     kupstOfHour,
     kupstRules,
     plantKinds,
+    type Hour,
     type KupstRules,
     type PlantKind,
 } from "./kupst";
@@ -22,12 +23,15 @@ import {
 import { KupstSteps } from "./kupst-steps";
 import styles from "./market-page.module.css";
 
-const typedExample: HourText = {
-    planMwh: String(exampleHour.planMwh),
-    producedMwh: String(exampleHour.producedMwh),
-    dayAheadPrice: String(exampleHour.dayAheadPrice),
-    systemMarginalPrice: String(exampleHour.systemMarginalPrice),
-};
+function initialFields(hour: Hour): HourText {
+    const input = (value: number) => String(value).replace(".", ",");
+    return {
+        planMwh: input(hour.planMwh),
+        producedMwh: input(hour.producedMwh),
+        dayAheadPrice: input(hour.dayAheadPrice),
+        systemMarginalPrice: input(hour.systemMarginalPrice),
+    };
+}
 
 function Labelled({
     label,
@@ -78,11 +82,17 @@ function Total({ label, amount }: { label: string; amount: number }) {
 function OneHour({
     kind,
     rules,
+    initial,
+    readOnly = false,
 }: {
     kind: PlantKind;
     rules: KupstRules | undefined;
+    initial?: Hour;
+    readOnly?: boolean;
 }) {
-    const [typed, setTyped] = useState(typedExample);
+    const [typed, setTyped] = useState(() =>
+        initialFields(initial ?? exampleHour),
+    );
     const read = readHour(typed, kind);
     const problems = "problems" in read ? read.problems : {};
     const field = (name: HourField, label: string) => (
@@ -100,6 +110,7 @@ function OneHour({
                             : "decimal"
                     }
                     autoComplete="off"
+                    readOnly={readOnly}
                     value={typed[name]}
                     onFocus={(event) => event.target.select()}
                     onChange={(event) =>
@@ -123,14 +134,97 @@ function OneHour({
                 {field("dayAheadPrice", copy.fields.dayAheadPrice)}
                 {field("systemMarginalPrice", copy.fields.systemMarginalPrice)}
             </div>
-            <p className={styles.hint}>{copy.planHint}</p>
+            {!initial && <p className={styles.hint}>{copy.planHint}</p>}
             {rules && charge && (
                 <>
                     <Total label={copy.result} amount={charge.amount} />
-                    <KupstSteps charge={charge} rules={rules} />
+                    {initial ? (
+                        <details>
+                            <summary>Hesap adımları</summary>
+                            <KupstSteps charge={charge} rules={rules} />
+                        </details>
+                    ) : (
+                        <KupstSteps charge={charge} rules={rules} />
+                    )}
                 </>
             )}
         </>
+    );
+}
+
+export type KupstInputs = {
+    kind: "kupst";
+    plant: PlantKind;
+    plan: number;
+    actual: number;
+    ptf: number;
+    smf: number;
+};
+
+const subscribe = () => () => {};
+
+export function KupstBlock({
+    inputs,
+    folded,
+    day,
+    title,
+}: {
+    inputs: KupstInputs;
+    folded?: boolean;
+    day: string;
+    title: string;
+}) {
+    const { plant, plan, actual, ptf, smf } = inputs;
+    const enabled = useSyncExternalStore(
+        subscribe,
+        () => true,
+        () => false,
+    );
+    const [manyFaults, setManyFaults] = useState(false);
+    const rules = kupstRules(plant, manyFaults, day);
+    return (
+        <form
+            className={styles.embedded}
+            aria-label={title}
+            onSubmit={(event) => event.preventDefault()}
+        >
+            {!folded && <h2>{title}</h2>}
+            <p>{copy.kinds[plant].name}</p>
+            {!enabled && (
+                <p>
+                    Örnek hesap. Değerleri değiştirmek için JavaScript gerekir.
+                </p>
+            )}
+            {plant === "licensed" && (
+                <label>
+                    <input
+                        type="checkbox"
+                        disabled={!enabled}
+                        checked={manyFaults}
+                        onChange={(event) =>
+                            setManyFaults(event.target.checked)
+                        }
+                    />
+                    {withFigures(copy.manyFaults, day)}
+                </label>
+            )}
+            {plant !== "licensed" && <p>{copy.kinds[plant].note}</p>}
+            {rules ? (
+                <OneHour
+                    kind={plant}
+                    rules={rules}
+                    readOnly={!enabled}
+                    initial={{
+                        planMwh: plan,
+                        producedMwh: actual,
+                        dayAheadPrice: ptf,
+                        systemMarginalPrice: smf,
+                    }}
+                />
+            ) : (
+                <p>{withFigures(copy.noRule, day)}</p>
+            )}
+        </form>
     );
 }
 
