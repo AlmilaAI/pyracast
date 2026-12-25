@@ -3,7 +3,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
 from django.db import DatabaseError, close_old_connections, transaction
@@ -74,6 +74,7 @@ from pyracast.notifications.rendering import (
     render_forecast_bodies,
 )
 from pyracast.notifications.report_data import (
+    LAST_MAIL_FAILED,
     OPEN_LOSS_PROMPT_FAILED,
     PREVIOUS_TOTAL_FAILED,
     UPDATE_DETAILS_FAILED,
@@ -82,8 +83,10 @@ from pyracast.notifications.report_data import (
     report_plant,
     serialize_open_loss_prompt,
 )
+from pyracast.notifications.report_notes import last_mail_text
 from pyracast.notifications.send_window import may_wait, next_check, overdue
 from pyracast.notifications.zero_price_question import question_for_update
+from pyracast.outreach.last_mail import LastMailLine, LastMailState, last_mail_line
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.intervals import (
@@ -102,6 +105,9 @@ logger = logging.getLogger(__name__)
 _WAITING_STATUSES = (NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY)
 
 ASKS_ABOUT_LOSSES = Q(prepared_message__report_context__open_losses__0__isnull=False)
+
+# Less than the other reads: the email is complete without this line.
+LAST_MAIL_LIMIT = timedelta(seconds=1)
 
 _NOT_PREPARED: Mapping[str, object] = {
     "method_issue": None,
@@ -425,6 +431,15 @@ type IssueKey = tuple[int, int | None]
 
 
 @dataclass(frozen=True, slots=True)
+class LastMailRead:
+    """What the plant's last mail day has the email say now. Unread, an email that waits keeps the
+    line it was prepared with and a new one has none."""
+
+    line: LastMailLine | None = None
+    read: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class ProductionDays:
     """Read before the delivery's locks; the plant state belongs to the issue in `latest_usable`.
     Without `outages_read` the email keeps the outages its forecast was issued with, and says so."""
@@ -437,6 +452,7 @@ class ProductionDays:
     outages_read: bool = True
     # Why an updated forecast leaves; empty where that could not be read.
     update_causes: tuple[UpdateCause, ...] = ()
+    last_mail: LastMailRead | None = None
 
 
 NOTHING_READ = ProductionDays({})
@@ -521,6 +537,92 @@ def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> 
         event="missing_forecast_read_failed",
         delivery_id=delivery.pk,
     )
+
+
+def _was_said(delivery: NotificationDelivery, line: LastMailLine) -> bool:
+    said = "prepared_message__report_context__last_mail"
+    # Of an email from months ago only the date is kept; the first one after the change said it.
+    trimmed = Q(prepared_message__isnull=True)
+    return NotificationDelivery.objects.filter(
+        trimmed | Q(**{f"{said}__state": line.state, f"{said}__day": line.day.isoformat()}),
+        schedule=delivery.schedule_id,
+        status=NotificationDeliveryStatus.SENT,
+        sent_at__gte=line.since,
+    ).exists()
+
+
+def _read_last_mail(delivery: NotificationDelivery) -> LastMailRead:
+    line = last_mail_line(delivery.schedule.region_id, slot_days(delivery)[0])
+    if line is None or line.state == LastMailState.TRIAL:
+        return LastMailRead()
+    old_news = line.state == LastMailState.GOES_ON and not line.is_news
+    if old_news and _was_said(delivery, line):
+        return LastMailRead()
+    return LastMailRead(line)
+
+
+def limited_last_mail(delivery: NotificationDelivery, known: LastMailRead | None) -> LastMailRead:
+    """Read anew each time, as a yes may come while the email waits; a read that failed once is
+    not tried again."""
+    if known is not None and not known.read:
+        return known
+    return limited_read(
+        lambda: _read_last_mail(delivery),
+        LastMailRead(read=False),
+        limit=LAST_MAIL_LIMIT,
+        logger=logger,
+        event="last_mail_day_read_failed",
+        delivery_id=delivery.pk,
+    )
+
+
+def _last_mail_under_lock(
+    delivery: NotificationDelivery, production: ProductionDays | None
+) -> ProductionDays | None:
+    """An answer that held the plant's lock while the day was read before it is seen only here. A
+    look that fails or takes too long leaves what was read."""
+    if production is None or production.last_mail is None or not production.last_mail.read:
+        return production
+    try:
+        with limited_savepoint(LAST_MAIL_LIMIT):
+            last_mail = _read_last_mail(delivery)
+    except DatabaseError as error:
+        log_failure(logger, "last_mail_day_read_failed", error, delivery_id=delivery.pk)
+        return production
+    return replace(production, last_mail=last_mail)
+
+
+def _last_mail_context(
+    delivery: NotificationDelivery, last_mail: LastMailRead | None, *, has_forecast: bool
+) -> dict[str, object]:
+    if last_mail is None or (line := last_mail.line) is None:
+        return {}
+    # Without tomorrow's forecast the email covers nothing, and the forecast may still follow.
+    in_last_mail = has_forecast and line.day == slot_days(delivery)[0]
+
+    def written() -> dict[str, object]:
+        with translation.override(delivery.language):
+            return {
+                "last_mail": {
+                    **line.as_dict(),
+                    "text": last_mail_text(line, in_last_mail=in_last_mail),
+                }
+            }
+
+    return isolate_optional_part(delivery.pk, written, {}, event=LAST_MAIL_FAILED)
+
+
+def _last_mail_holds(delivery: NotificationDelivery, last_mail: LastMailRead | None) -> bool:
+    if last_mail is None or not last_mail.read:
+        return True
+    line = "prepared_message__report_context__last_mail"
+    frozen: tuple[str | None, str | None] = (
+        NotificationDelivery.objects.filter(pk=delivery.pk)
+        .values_list(KT(f"{line}__state"), KT(f"{line}__day"))
+        .get()
+    )
+    live = last_mail.line
+    return frozen == ((live.state, live.day.isoformat()) if live else (None, None))
 
 
 def _latest_production_day(
@@ -623,6 +725,11 @@ def compose(
         context["old_production_day"] = record.old_day.isoformat()
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
+    context |= _last_mail_context(
+        delivery,
+        production.last_mail if production else limited_last_mail(delivery, None),
+        has_forecast=issue is not None,
+    )
     if issue is None:
         missing = (
             production.missing_forecast if production else _limited_missing_forecast(delivery, now)
@@ -662,9 +769,11 @@ def _message_matches_live(
     now: datetime,
     production: ProductionDays | None,
 ) -> bool:
-    return delivery_matches_live(
-        delivery, plant, now, outages_read=_outages_read(production)
-    ) and _question_holds(delivery, plant, now)
+    return (
+        delivery_matches_live(delivery, plant, now, outages_read=_outages_read(production))
+        and _question_holds(delivery, plant, now)
+        and _last_mail_holds(delivery, production.last_mail if production else None)
+    )
 
 
 def _outages_were_read(delivery: NotificationDelivery) -> bool:
@@ -876,9 +985,13 @@ def _recompose(
     production: ProductionDays | None,
 ) -> None:
     minutes = _frozen_resolution_minutes(delivery.prepared_message)
+    frozen = cast(Mapping[str, Any], delivery.prepared_message or {}).get("report_context") or {}
     prepared = compose(
         delivery, now, plant=plant, resolution_minutes=minutes, production=production
     )
+    last_mail = production.last_mail if production else None
+    if last_mail is not None and not last_mail.read and "last_mail" in frozen:
+        prepared.context["last_mail"] = frozen["last_mail"]
     _freeze(delivery, prepared, now)
 
 
@@ -889,6 +1002,7 @@ def revalidate_before_transmit(
     answered since; return whether the message is another one."""
     if not is_proven_unsent(delivery):
         return False
+    production = _last_mail_under_lock(delivery, production)
     plant = report_plant(delivery)
     if _message_matches_live(delivery, plant, now, production):
         return _drop_questions_just_answered(delivery, now)

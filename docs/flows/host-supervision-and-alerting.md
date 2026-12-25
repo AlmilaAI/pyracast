@@ -9,10 +9,9 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
 - It starts a stopped or missing container as it is and restarts an unhealthy application service; a paused
   container, or one the Engine is restarting, is reported and left alone. It ignores `compose run` containers.
   A `worker`, `background` or `notifications` container whose check finds a thread past its actor's
-  bound is restarted only once that check fails again, right before its stop. A restart begins only with time left to wait for its
-  stop, start and inspect what it acted on. It restarts RabbitMQ only when it does not answer `ping`, and
-  never restarts a running PostgreSQL. After three heals of one service in an hour it reports `cap_reached`
-  instead.
+  bound is restarted only once that check fails again, right before its stop. It restarts
+  RabbitMQ only when it does not answer `ping`, and never restarts a running PostgreSQL. After three heals
+  of one service in an hour it reports `cap_reached` instead.
 - `notifications` is restarted only while no sender is at work and no claimed mail may still begin
   (`src/pyracast/notifications/transmitting.py`). A sender holds a database session lock from its transmit
   marker until its outcome is stored, and PostgreSQL drops it when the sender dies, so a cancellation, reclaim
@@ -51,7 +50,8 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   and settles the archive's claimed mail, so none holds off a `notifications` restart. No phase runs; only
   sign-in codes, reset codes and invitations asked for meanwhile go out.
 - It turns on every plant whose [forecasts were off](forecast-email.md#settings), prints them, and Overview
-  names them for a week; turn off again whoever wants none. Until the lift that counts at once.
+  names them for a week with those whose [last mail day](company-offers.md) it closed. Turn off again whoever
+  wants none; until the lift that counts at once.
 - The restored database forgets changes since the dump to members, recipients and invitations, and sign-in
   works during the hold: at once revoke invitations that should be closed, remove who should not be
   a member or recipient, and invite who lacks an invitation.

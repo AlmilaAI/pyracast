@@ -153,6 +153,13 @@ msgstr[0] "%(counter)s ziyaret"
 msgstr[1] "%(counter)s ziyaret"
 
 #, python-format
+msgid ""
+"%(day)s cannot be the last day: somebody must be here on the two days after "
+"it. We took %(next)s."
+msgstr ""
+"%(day)s son gün olamaz: sonraki iki gün iş günü olmalı. %(next)s alındı."
+
+#, python-format
 msgid "%(days)s days outside the archive"
 msgstr "%(days)s gün arşiv kapsamı dışında"
 
@@ -567,6 +574,9 @@ msgstr "Tutar"
 
 msgid "An answer to this offer is recorded; no reminder is sent."
 msgstr "Bu teklifin yanıtı kaydedildi; hatırlatma gönderilmez."
+
+msgid "An early end does not need that."
+msgstr "Erken bitiş için gerekmez."
 
 msgid "An email of this plant is being sent. Try again in a minute."
 msgstr ""
@@ -1024,6 +1034,10 @@ msgstr "Bugünden önce biten, en fazla bir yıllık bir tarih aralığı seçin
 msgid "Choose a day after %(date)s, or leave this blank."
 msgstr "%(date)s tarihinden sonraki bir gün seçin veya boş bırakın."
 
+#, python-format
+msgid "Choose a day after %(day)s."
+msgstr "%(day)s gününden sonraki bir günü seçin."
+
 msgid "Choose a day after the day it started."
 msgstr "Başladığı günden sonraki bir gün seçin."
 
@@ -1076,6 +1090,9 @@ msgstr ""
 
 msgid "Choose at least one person."
 msgstr "En az bir kişi seçin."
+
+msgid "Choose at least one plant and a day."
+msgstr "En az bir santral ve bir gün seçin."
 
 msgid "Choose at least one plant."
 msgstr "En az bir santral seçin."
@@ -1680,6 +1697,9 @@ msgstr ""
 "Daha eski hava verisi geçmişi için %(calls)s ek çağrı gerekiyor "
 "(%(admissible)s sınır içinde)."
 
+msgid "Early end"
+msgstr "Erken bitiş"
+
 msgid "Edit forecast details"
 msgstr "Tahmin bilgilerini düzenle"
 
@@ -1742,8 +1762,20 @@ msgstr ""
 msgid "End the active support visit before writing emails."
 msgstr "E-posta yazmadan önce açık destek ziyaretini bitirin."
 
+msgctxt "offer"
+msgid "Ended"
+msgstr "Bitti"
+
+msgctxt "offer"
+msgid "Ended early"
+msgstr "Erken bitti"
+
 msgid "Ended for new terms"
 msgstr "Yeni koşul için kapandı"
+
+#, python-format
+msgid "Ended on %(day)s"
+msgstr "%(day)s günü bitti"
 
 msgid "Energy (MWh)"
 msgstr "Enerji (MWh)"
@@ -2172,6 +2204,9 @@ msgstr "Önceki yöntemle yapılan tahminler"
 msgid "Forecasts calculated afterwards"
 msgstr "Tahminler sonradan hesaplandı"
 
+msgid "Forecasts end only on the day the company was told."
+msgstr "Tahminler yalnız firmaya bildirilen günde kapatılır."
+
 msgid "Forecasts issued in advance"
 msgstr "Tahminler önceden verildi"
 
@@ -2248,6 +2283,15 @@ msgstr "Üretim türü"
 
 msgid "German ICON model"
 msgstr "Alman ICON modeli"
+
+msgid "Give a trial"
+msgstr "Deneme ver"
+
+msgid "Give a trial, or tell the company that it ends"
+msgstr "Deneme verin ya da firmaya bitişi bildirin"
+
+msgid "Give more time"
+msgstr "Süre ver"
 
 msgid "Goes to one person; choose one in step 1"
 msgstr "Tek kişiye gider; 1. adımda bir kişi seçin"
@@ -2336,6 +2380,12 @@ msgstr "Kaydoldum"
 msgid "I sent the confirmation"
 msgstr "Teyidi gönderdim"
 
+msgid "I told the firm"
+msgstr "Firmaya bildirdim"
+
+msgid "If money goes back, write it in the note."
+msgstr "Para iade edilirse nota yazın."
+
 msgid "If someone else files the plan, add their address too."
 msgstr "Planı başkası giriyorsa onun adresini de ekleyin."
 
@@ -2361,6 +2411,9 @@ msgstr "Varsa yazın."
 #, python-format
 msgid "If you told the company %(day)s, do not write an earlier day."
 msgstr "Firmaya %(day)s gününü yazdıysanız daha erken bir gün seçmeyin."
+
+msgid "If you want to go on, write and we will send our offer."
+msgstr "Devam etmek isterseniz yazın, teklifimizi gönderelim."
 
 msgid ""
 "In more than 2% of the hours at least 10% of the installed capacity, or a "
@@ -2609,12 +2662,26 @@ msgstr "Son değişiklik"
 msgid "Last day"
 msgstr "Son gün"
 
+msgid "Last day the offer covers"
+msgstr "Teklifin kapsadığı son gün"
+
 #, python-format
 msgid "Last day with data: %(day)s."
 msgstr "Verisi olan son gün: %(day)s."
 
 msgid "Last error"
 msgstr "Son hata"
+
+msgid "Last forecast email"
+msgstr "Son tahmin e-postası"
+
+#, python-format
+msgid "Last forecast email: %(day)s"
+msgstr "Son tahmin e-postası: %(day)s"
+
+#, python-format
+msgid "Last forecast email: %(day)s."
+msgstr "Son tahmin e-postası: %(day)s."
 
 msgid "Last month"
 msgstr "Geçen ay"
@@ -3050,11 +3117,18 @@ msgstr "Montaj türü desteklenmiyor"
 msgid "Multiple market units or organizations matched"
 msgstr "Birden fazla piyasa birimi veya kuruluş eşleşti"
 
+#, python-format
+msgid "My telephone: %(phone)s"
+msgstr "Telefonum: %(phone)s"
+
 msgid "Name (optional)"
 msgstr "Ad (isteğe bağlı)"
 
 msgid "Needed for an acceptance."
 msgstr "Kabul için gerekli."
+
+msgid "Needed for an early end."
+msgstr "Erken bitiş için gerekli."
 
 msgid "Needed if they asked us to write."
 msgstr "Yazmamızı kendisi istediyse gerekli."
@@ -3415,6 +3489,13 @@ msgstr ""
 "Silinmedi: bu e-posta artık taslak değil. Gidiş: %(time)s. Buradan "
 "durdurabilirsiniz."
 
+msgid ""
+"Not every plant needs one. Without it nothing ends and nobody is told "
+"anything."
+msgstr ""
+"Her santrale gerekmez. Verilmezse hiçbir şey bitmez, kimseye bir şey "
+"yazılmaz."
+
 msgid "Not in the bank? Send this text to the company."
 msgstr "Hesapta yok mu? Firmaya bu metni gönderin."
 
@@ -3496,6 +3577,9 @@ msgstr "Ayarlanmadı"
 
 msgid "Not suitable"
 msgstr "Uygun değil"
+
+msgid "Not told yet"
+msgstr "Henüz bildirilmedi"
 
 msgid "Not used yet"
 msgstr "Henüz kullanılmadı"
@@ -3584,6 +3668,11 @@ msgstr ""
 "sonucunu kaydedin."
 
 #, python-format
+msgid "Offer %(number)s is accepted for this plant; it needs no trial."
+msgstr ""
+"Bu santral için %(number)s sayılı teklif kabul edildi; denemeye gerek yok."
+
+#, python-format
 msgid "Offer %(number)s: record the answer there"
 msgstr "Teklif %(number)s: yanıtı orada kaydedin"
 
@@ -3628,6 +3717,9 @@ msgstr[1] "Açık, saat %(time)s, %(count)s kişiye"
 
 msgid "On for every plant"
 msgstr "Her santralde açık"
+
+msgid "On the last mail day the company was told."
+msgstr "Firmaya bildirilen son e-posta gününde kapatıldı."
 
 msgid "On, but held back: check its recipients"
 msgstr "Açık ama gönderilmiyor: alıcılarını kontrol edin"
@@ -3686,12 +3778,19 @@ msgstr ""
 msgid "Only active members can be chosen."
 msgstr "Yalnızca etkin üyeler seçilebilir."
 
+msgid "Only an accepted offer can end early."
+msgstr "Yalnız kabul edilmiş bir teklif erken bitebilir."
+
 msgid ""
 "Only at plants that nobody outside Pyracast sees, so no alarm email was "
 "sent. Look when you have time."
 msgstr ""
 "Yalnızca Pyracast dışından kimsenin görmediği santrallerde; bu yüzden uyarı "
 "e-postası gitmedi. Vaktiniz olunca bakın."
+
+msgid "Only we receive this plant's emails. Add a person of the firm first."
+msgstr ""
+"Bu santralin e-postasını yalnız biz alıyoruz. Önce firmadan birini ekleyin."
 
 msgid "Only you see it."
 msgstr "Yalnız siz görürsünüz."
@@ -4161,8 +4260,22 @@ msgstr "Okunan santraller"
 msgid "Plants that get our forecast without an accepted offer"
 msgstr "Tahminimizi alan, geçerli teklifi olmayan santraller"
 
+msgid "Plants whose forecasts are off"
+msgstr "Tahminleri kapalı santraller"
+
 msgid "Platform administrator accounts cannot join a workspace."
 msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
+
+msgid ""
+"Please look at this: does the email come on time, does the file fit your "
+"work, do the outages you enter show in the forecast. This period alone does "
+"not show how close we are to your plan; for that I am sending the last 12 "
+"months of your plant by the hour."
+msgstr ""
+"Bu sürede şunlara bakın: e-posta saatinde geliyor mu, dosya işinize uyuyor "
+"mu, girdiğiniz duruşlar tahmine yansıyor mu. Bu süre, planınıza ne kadar "
+"yakın olduğumuzu tek başına göstermez; bunun için santralinizin son 12 ayını"
+" saat saat ayrıca gönderiyorum."
 
 msgid "Positive value (MW)"
 msgstr "Pozitif değer (MW)"
@@ -4911,6 +5024,9 @@ msgstr "Açılış bakiyesini kaydet"
 msgid "Save the answer"
 msgstr "Yanıtı kaydet"
 
+msgid "Save the day"
+msgstr "Günü kaydet"
+
 msgid "Save the invoice"
 msgstr "Faturayı kaydet"
 
@@ -5018,6 +5134,14 @@ msgstr "Önce bana gönder"
 
 msgid "Send the hourly table"
 msgstr "Saatlik tabloyu gönder"
+
+#, python-format
+msgid ""
+"Send this text first. From then on the forecast emails and the Forecast page"
+" name %(day)s too."
+msgstr ""
+"Önce bu metni gönderin. Sonra tahmin e-postaları ve Tahmin sayfası da son "
+"gün olarak %(day)s gününü yazar."
 
 msgid "Send: %(only)s"
 msgstr "Gönder: %(only)s"
@@ -5333,6 +5457,9 @@ msgstr ""
 "%(eic)s birimi için toplama durduruldu. Açık olaylar durdurulmuş durumdayken"
 " uyarı vermeden kayıtlı kalır."
 
+msgid "Stopped last night: look in the inbox"
+msgstr "Dün gece kapandı: gelen kutusuna bakın"
+
 #, python-format
 msgid "Stopped. The email waits as a draft."
 msgid_plural "%(count)s emails stopped. They wait as drafts."
@@ -5410,6 +5537,9 @@ msgstr ""
 msgid "Switch connection"
 msgstr "Bağlantıyı değiştir"
 
+msgid "Take the last day away"
+msgstr "Son günü kaldır"
+
 msgid "Talking"
 msgstr "Görüşülüyor"
 
@@ -5437,8 +5567,14 @@ msgstr "Teknik bilgiler kaydedildi"
 msgid "Tell the company by phone"
 msgstr "Firmaya telefonda söyleyin"
 
+msgid "Tell the company that it ends"
+msgstr "Bittiğini firmaya bildirin"
+
 msgid "Tell the company the new day"
 msgstr "Yeni günü firmaya yazın"
+
+msgid "Text for the start of the trial"
+msgstr "Deneme başlangıcı için metin"
 
 msgid "The %(total)s day since %(first)s is received."
 msgid_plural "All %(total)s days since %(first)s received."
@@ -5598,6 +5734,14 @@ msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 msgid "The first KGÜP is missing on %(gap)s of %(days)s days."
 msgstr "%(days)s günün %(gap)s gününde ilk KGÜP eksik."
 
+#, python-format
+msgid "The forecast emails now say that the last one comes on %(day)s."
+msgstr ""
+"Tahmin e-postaları artık sonuncusunun %(day)s günü geleceğini yazıyor."
+
+msgid "The forecast emails of this plant are off. Turn them on first."
+msgstr "Bu santralin tahmin e-postaları kapalı. Önce açın."
+
 msgid "The forecast for this day could not be calculated."
 msgstr "Bu günün tahmini hesaplanamadı."
 
@@ -5631,6 +5775,14 @@ msgstr[1] ""
 msgid "The forecasts turn off at midnight."
 msgstr "Tahminler gece yarısı kapanacak."
 
+#, python-format
+msgid ""
+"The free trial for %(plant)s has started. The last forecast email comes on "
+"%(day)s; nothing is owed at the end."
+msgstr ""
+"%(plant)s için ücretsiz deneme başladı. Son tahmin e-postası %(day)s günü "
+"gelir; süre sonunda ücret doğmaz."
+
 msgid "The hourly table (Excel)"
 msgstr "Saatlik tablo (Excel)"
 
@@ -5650,8 +5802,50 @@ msgid ""
 "The invitation to %(email)s is being sent; its state appears in the list."
 msgstr "%(email)s adresine davet gönderiliyor; durumu listede görünür."
 
+msgid "The last day fell away; the forecast emails go on."
+msgstr "Son gün kaldırıldı; tahmin e-postaları sürüyor."
+
 msgid "The last day must not be before the first day."
 msgstr "Son gün ilk günden önce olamaz."
+
+#, python-format
+msgid "The last forecast email comes on %(day)s: tell the company"
+msgstr "Son tahmin e-postası %(day)s günü: firmaya bildirin"
+
+#, python-format
+msgid ""
+"The last forecast email for %(plant)s comes on %(day)s and covers "
+"%(next_day)s. From then on you need a forecast of your own. Your sign-in, "
+"past days and files stay open; no data is deleted."
+msgstr ""
+"%(plant)s için son tahmin e-postası %(day)s günü gelir ve %(next_day)s "
+"gününü kapsar. Sonraki günlerin tahminini sizin hazırlamanız gerekir. "
+"Girişiniz, geçmiş günleriniz ve dosyalarınız açık kalır; hiçbir veri "
+"silinmez."
+
+#, python-format
+msgid ""
+"The last mail day %(day)s has passed; the emails go on. Name a new day."
+msgstr ""
+"Son e-posta günü %(day)s geçti; e-postalar sürüyor. Yeni bir gün yazın."
+
+msgid ""
+"The last mail day changed after you opened this page. Look at it again."
+msgstr "Bu sayfayı açtıktan sonra son e-posta günü değişti. Yeniden bakın."
+
+#, python-format
+msgid ""
+"The last mail day of %(count)s plant fell away. Look for its answer, then "
+"name a new day if it still holds:"
+msgid_plural ""
+"The last mail days of %(count)s plants fell away. Look for their answers, "
+"then name new days where they still hold:"
+msgstr[0] ""
+"%(count)s santralin son e-posta günü geri yüklemeyle düştü. Yanıtı arayın, "
+"gün hâlâ geçerliyse yeniden yazın:"
+msgstr[1] ""
+"%(count)s santralin son e-posta günü geri yüklemeyle düştü. Yanıtı arayın, "
+"gün hâlâ geçerliyse yeniden yazın:"
 
 #, python-format
 msgid ""
@@ -5891,6 +6085,13 @@ msgid "The plant will need approval again at its new location."
 msgstr "Santralin yeni konumunda yeniden onaylanması gerekir."
 
 msgid ""
+"The plant's latest forecast email has not left with this day in it. Try "
+"again once it has, or give more time."
+msgstr ""
+"Santralin en son tahmin e-postası bu günü yazarak gitmedi. Gidince yeniden "
+"deneyin ya da süre verin."
+
+msgid ""
 "The plant's layout, limit or equipment is not forecast yet, or it is still "
 "gathering initial history. Open the plant to review it."
 msgstr ""
@@ -6005,6 +6206,14 @@ msgstr ""
 "Teknik bilgiler siz açtıktan sonra değişti. Değerleri kontrol edip yeniden "
 "kaydedin."
 
+#, python-format
+msgid "The trial ends on %(day)s: send an offer, or tell the company"
+msgstr "Deneme %(day)s günü bitiyor: teklif gönderin ya da firmaya bildirin"
+
+#, python-format
+msgid "The trial has started. Last forecast email: %(day)s."
+msgstr "Deneme başladı. Son tahmin e-postası: %(day)s."
+
 msgid "The verified market unit mapping changed"
 msgstr "Doğrulanmış piyasa birimi eşlemesi değişti"
 
@@ -6055,6 +6264,9 @@ msgstr "Bu çalışma alanına erişimi hemen sona erer."
 
 msgid "Their account, the plants and the saved data stay."
 msgstr "Hesabı, santraller ve kaydedilmiş veriler korunur."
+
+msgid "Then nothing ends."
+msgstr "O zaman hiçbir şey bitmez."
 
 msgid "There are no days to calculate for this plant."
 msgstr "Bu santral için hesaplanabilecek gün yok."
@@ -6114,6 +6326,9 @@ msgstr "Bu değerler şu günden beri geçerli (isteğe bağlı)"
 
 msgid "They accepted"
 msgstr "Kabul etti"
+
+msgid "They accepted, and it ends early"
+msgstr "Kabul ettiler, erken bitiyor"
 
 msgid "They answered"
 msgstr "Yanıt geldi"
@@ -6305,11 +6520,11 @@ msgid ""
 msgstr "Bu kayıt zaten incelenmiş veya kanıtları sayfayla eşleşmiyor."
 
 msgid ""
-"This offer fits more than one plant, so no forecasts were turned on. Which "
-"one is it for? Turn it on there."
+"This offer fits more than one plant, so no forecasts were turned on and no "
+"last day was taken away. Which one is it for? Do it there."
 msgstr ""
-"Bu teklif birden fazla santrale uyuyor, bu yüzden hiçbirinin tahminleri "
-"açılmadı. Teklif hangisi için? Tahminleri orada açın."
+"Bu teklif birden çok santrale uyuyor; bu yüzden hiçbirinin tahmini açılmadı,"
+" son günü kaldırılmadı. Hangisi için? Orada yapın."
 
 msgid "This offer was sent; it can no longer be changed."
 msgstr "Bu teklif gönderildi; artık değiştirilemez."
@@ -6337,6 +6552,9 @@ msgid ""
 msgstr ""
 "Bu santral toplam en fazla %(limit)s farklı alıcı adresine izin verir."
 
+msgid "This plant already has a last mail day."
+msgstr "Bu santralin son e-posta günü zaten var."
+
 msgid ""
 "This plant changed after you opened this page. Reload it to see the current "
 "details."
@@ -6349,22 +6567,26 @@ msgstr "Bu santral okunamadı. Yeniden denemek için açın."
 
 #, python-format
 msgid ""
-"This plant has an accepted offer until %(day)s (%(number)s). Ask us before "
-"you turn its forecasts off."
+"This plant has an accepted offer until %(day)s (%(number)s). If the company "
+"leaves earlier, record its end on the offer's page first."
 msgstr ""
 "Bu santralin %(day)s gününe kadar kabul edilmiş teklifi var (%(number)s). "
-"Tahminlerini kapatmadan önce bize sorun."
+"Firma daha erken ayrılıyorsa önce teklifin sayfasına bitişini yazın."
 
 #, python-format
 msgid ""
-"This plant has an accepted offer until %(day)s and its invoice is paid. Ask "
-"us before you change the answer."
+"This plant has an accepted offer until %(day)s and its invoice is paid. If "
+"the company leaves earlier, choose that the offer ended."
 msgstr ""
 "Bu santralin %(day)s gününe kadar kabul edilmiş teklifi var ve faturası "
-"ödenmiş. Yanıtı değiştirmeden önce bize sorun."
+"ödendi. Firma daha erken ayrılıyorsa erken bitişi seçin."
 
 msgid "This plant has no current technical details."
 msgstr "Bu santralin geçerli teknik bilgileri yok."
+
+msgid ""
+"This plant has no forecast yet. Give the trial once the first one is there."
+msgstr "Bu santralin henüz tahmini yok. İlk tahmini çıkınca deneme verin."
 
 msgid "This plant is already approved."
 msgstr "Bu santral zaten onaylı."
@@ -6380,6 +6602,18 @@ msgstr "Bu santral EPİAŞ'a bağlı değil."
 
 msgid "This plant is not one of the company's."
 msgstr "Bu santral firmanın santrallerinden biri değil."
+
+msgid ""
+"This plant is on trial: the paid period must start after the offer's last "
+"day, not on %(day)s. Write an offer with a later start."
+msgstr ""
+"Bu santral denemede: ücretli dönem %(day)s günü değil, teklifin son gününden"
+" sonra başlamalı. Başlangıcı daha geç olan bir teklif yazın."
+
+msgid ""
+"This plant is on trial: the paid period starts after the offer's last day."
+msgstr ""
+"Bu santral denemede: ücretli dönem, teklifin son gününden sonra başlar."
 
 msgid "This plant no longer belongs to the company."
 msgstr "Bu santral artık firmanın değil."
@@ -6476,8 +6710,23 @@ msgstr "Kime"
 msgid "To calculate: %(count)s"
 msgstr "Hesaplanacak: %(count)s"
 
+#, python-format
+msgid ""
+"To go on, it is enough to accept offer %(number)s by the end of %(day)s. If "
+"the decision is still open, write and we will extend it."
+msgstr ""
+"Devam etmek için %(number)s sayılı teklifi %(day)s günü sonuna kadar kabul "
+"etmeniz yeterli. Karar sürüyorsa yazın, süreyi uzatalım."
+
 msgid "To whom?"
 msgstr "Kime?"
+
+msgid "Today is the last forecast email: stop, or give more time"
+msgstr "Bugün son tahmin e-postası: kapatın ya da süre verin"
+
+#, python-format
+msgid "Told on %(day)s"
+msgstr "%(day)s bildirildi"
 
 msgid "Too few similar past days"
 msgstr "Benzer gün geçmişi yetersiz"
@@ -6493,6 +6742,9 @@ msgstr "Kısa sürede çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin
 
 msgid "Too many invitations were sent. Try again later."
 msgstr "Çok fazla davet gönderildi. Daha sonra tekrar deneyin."
+
+msgid "Trial"
+msgstr "Deneme"
 
 msgctxt "email"
 msgid "Tried"
@@ -6589,6 +6841,11 @@ msgstr "Okunamayan değer"
 
 msgid "Unspecified"
 msgstr "Belirtilmedi"
+
+#, python-format
+msgid "Until %(day)s an offer may still be accepted. We took %(next)s."
+msgstr ""
+"%(day)s gününe kadar bir teklif hâlâ kabul edilebilir. %(next)s alındı."
 
 msgid "Until it is connected, emails are prepared but not sent."
 msgstr "Bağlanana kadar e-posta hazırlanır ama gitmez."
@@ -6950,11 +7207,21 @@ msgstr "Önce hangi firma?"
 msgid "Who accepted?"
 msgstr "Kabul eden"
 
+msgid "Who asked for it, and when?"
+msgstr "Kim, ne zaman istedi?"
+
 msgid "Who asked for it, and when? Only you see it."
 msgstr "Kim, ne zaman istedi? Yalnız siz görürsünüz."
 
 msgid "Who sees it"
 msgstr "Kim görüyor"
+
+msgid ""
+"Who will decide, and which documents does your purchasing department need "
+"from us? If you tell me now, I will prepare them."
+msgstr ""
+"Kararı kim verecek, satın alma biriminiz bizden hangi belgeleri ister? "
+"Şimdiden yazarsanız hazırlarım."
 
 msgid "Whole period (%(first)s – %(last)s)"
 msgstr "Tüm dönem (%(first)s – %(last)s)"

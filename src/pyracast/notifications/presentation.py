@@ -16,6 +16,7 @@ from pyracast.incidents.open_losses import (
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.notifications.event_messages import Step
+from pyracast.outreach.last_mail import LastMailState
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, FORECAST_INTERVAL_MINUTES
@@ -65,6 +66,12 @@ class ReportDay:
 
 
 @dataclass(frozen=True)
+class LastMailNote:
+    text: str
+    is_warning: bool
+
+
+@dataclass(frozen=True)
 class ForecastReport(MailIdentity):
     timezone: str
     prepared_at: datetime
@@ -86,6 +93,7 @@ class ForecastReport(MailIdentity):
     today_provisional: bool = False
     outages_unchecked_since: datetime | None = None
     missing_forecast: Step | None = None
+    last_mail: LastMailNote | None = None
 
     @property
     def mailed_days(self) -> tuple[ReportDay, ...]:
@@ -504,6 +512,9 @@ def present_report(
         today_provisional=context.get("today_provisional") is True,
         outages_unchecked_since=datetime.fromisoformat(unchecked)
         if isinstance(unchecked := context.get(OUTAGES_UNCHECKED_SINCE), str)
+        else None,
+        last_mail=LastMailNote(last_mail["text"], last_mail["state"] == LastMailState.ENDS)
+        if isinstance(last_mail := context.get("last_mail"), dict)
         else None,
         missing_forecast=Step(**step)
         if isinstance(step := context.get("missing_forecast"), dict)

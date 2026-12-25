@@ -14,6 +14,10 @@ class WaitingRow:
     @property
     def page(self) -> str:
         """Where it is done; the calendar has no page."""
+        if self.line.plant is not None:
+            stopped = self.line.task == Task.STOPPED
+            page = "admin:workspace_plant" if stopped else "admin:workspace_plant_last_mail"
+            return reverse(page, args=(self.line.plant.region_id,))
         if self.line.offer is None:
             restored = self.line.task == Task.AFTER_RESTORE
             return reverse("admin:workspace_emails") if restored else ""

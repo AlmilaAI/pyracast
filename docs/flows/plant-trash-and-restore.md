@@ -44,8 +44,8 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
 
 ## Emptying a test plant
 - `src/pyracast/plant_reset.py` deletes, in one transaction and with the purge's own order, what the plant
-  produced, what stopped it, what was forecast for it and the emails with those forecasts. The plant, its facts, codes and
-  meter connection, its users, history and the shared weather stay; admin history keeps the counts.
+  produced, what stopped it, what was forecast for it and the emails with those forecasts. The plant, its facts,
+  codes and meter connection, its users, history and the shared weather stay; admin history keeps the counts.
 - Only a plant of an internal workspace is emptied, and none with an offer, a comparison sent or about to leave,
   or an email that went to an address of neither a member nor a platform administrator.
 - A calculation that is running finds its row gone and stores nothing. The next cycle opens the day's forecast

@@ -19,7 +19,8 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from pyracast.accounts.authorization import Platform
 from pyracast.outreach import offer_letters, offer_operations, operations
-from pyracast.outreach.forecast_delivery import stopped_plants_to_choose_from
+from pyracast.outreach.forecast_delivery import ending_plants_to_choose_from
+from pyracast.outreach.last_mail import on_trial
 from pyracast.outreach.models import (
     TRANSMITTED,
     Offer,
@@ -47,6 +48,8 @@ if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
 
 VALID_FOR = timedelta(days=30)
+# A period of twelve months, its first day included.
+YEAR = timedelta(days=364)
 # The browser's own reader shows the file.
 FILE_POLICY = {
     "default-src": ["'self'"],
@@ -79,6 +82,9 @@ def _initial(firm: Firm, today: date) -> dict[str, Any]:
         initial["plant"] = before.plant_id
     elif firm.tenant_id is not None:
         initial["plant"] = plants_of(firm.tenant_id).values_list("pk", flat=True).first()
+    if (plant_id := initial.get("plant")) is not None and on_trial(plant_id):
+        starts_on = initial["valid_until"] + timedelta(days=1)
+        initial |= {"starts_on": starts_on, "ends_on": starts_on + YEAR}
     return initial
 
 
@@ -179,6 +185,8 @@ def mail_file(request: HttpRequest, mail_id: int) -> HttpResponse:
 
 
 def _letter(offer: Offer) -> str:
+    if offer.ended_on is not None:
+        return ""
     if offer.state == OfferState.ACCEPTED:
         return offer_letters.confirmation(offer)
     talking = offer.state == OfferState.TALKING and offer.extended_until is not None
@@ -211,6 +219,7 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
             form.accepted(),
             form.cleaned_data["note"],
             form.cleaned_data["open_until"],
+            form.ended(),
         )
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)
@@ -225,6 +234,8 @@ def _answer_form(offer: Offer, data: QueryDict | None = None) -> OfferAnswerForm
         "revision": offer.mail.revision,
         "answer": answer_of(offer),
         "open_until": offer.last_day,
+        "ended_on": offer.ended_on,
+        "end_asked_by": offer.end_asked_by,
         "note": offer.mail.note,
     }
     return OfferAnswerForm(data, promised=offer.extended_until, initial=initial)
@@ -260,7 +271,7 @@ def offer_response(
             "answered": answer_of(offer) != OfferAnswer.NONE,
             "file": mail.files.values_list("name", flat=True).first(),
             "letter": _letter(offer),
-            "stopped_plants": stopped_plants_to_choose_from(offer),
+            "ending_plants": ending_plants_to_choose_from(offer),
         },
         status=400 if request.method == "POST" else 200,
         template="email_offer_answer",

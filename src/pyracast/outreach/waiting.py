@@ -1,5 +1,6 @@
-"""What waits for us today. Every line follows from an offer, its invoice, a restore or the
-calendar, and is gone once the missing fact is typed; nothing here stores that somebody saw it."""
+"""What waits for us today. Every line follows from an offer, its invoice, a plant's last mail day,
+a restore or the calendar, and is gone once the missing fact is typed; nothing here stores that
+somebody saw it."""
 
 import re
 from collections.abc import Callable, Iterator, Sequence
@@ -8,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
+from django.db.models import Exists, OuterRef
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
@@ -20,21 +22,32 @@ from pyracast.outreach.models import (
     TRANSMITTED,
     UNSETTLED,
     Invoice,
+    LastMailDay,
+    LastMailDayEnd,
     Offer,
     OfferState,
     OutreachMail,
 )
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import REMIND_AFTER, reminder_due
-from pyracast.outreach.offers import MAIL_BODY, concern_one_plant, istanbul_day
+from pyracast.outreach.offers import (
+    MAIL_BODY,
+    concern_one_plant,
+    istanbul_day,
+    names_the_firm,
+    open_offers,
+)
 from pyracast.outreach.people import regions_mailing_their_firm
 from pyracast.outreach.refusals import refused_among
 from pyracast.outreach.wording import name_key
+from pyracast.plants.capacity import local_day
 from pyracast.plants.models import Plant
-from pyracast.regions.models import approved_at_current_revision
+from pyracast.regions.delivery import forecasts_off_since
+from pyracast.regions.models import active_region, approved_at_current_revision
 
 TELEPHONE_WORKDAYS = 3
 RENEW_BEFORE = timedelta(days=75)
+TELL_BEFORE = timedelta(days=14)
 AFTER_RESTORE = timedelta(days=7)
 # The moment of its dump stands in the name of an archive.
 _DUMPED_AT = re.compile(r"\d{8}T\d{6}Z")
@@ -47,6 +60,11 @@ class Task(StrEnum):
     REMIND = "remind"
     TELEPHONE = "telephone"
     RENEW = "renew"
+    TRIAL_ENDS = "trial"
+    TELL = "tell"
+    LAST_MAIL = "last"
+    DAY_PASSED = "passed"
+    STOPPED = "stopped"
     AFTER_RESTORE = "restore"
     HOLIDAYS = "holidays"
 
@@ -57,11 +75,30 @@ class WaitingLine:
     since: date
     text: str
     offer: Offer | None = None
+    plant: Plant | None = None
     also_open: str = ""
     turned_on: Sequence[Plant] = ()
+    last_days_gone: Sequence[Plant] = ()
 
     @property
-    def turned_on_note(self) -> str:
+    def plant_lists(self) -> list[tuple[str, Sequence[Plant]]]:
+        """What a restore undid, each with the plants it concerns."""
+        lists = [
+            (self._turned_on_note(), self.turned_on),
+            (self._last_days_gone_note(), self.last_days_gone),
+        ]
+        return [(note, plants) for note, plants in lists if plants]
+
+    def _last_days_gone_note(self) -> str:
+        return ngettext(
+            "The last mail day of %(count)s plant fell away. Look for its answer, then name a new "
+            "day if it still holds:",
+            "The last mail days of %(count)s plants fell away. Look for their answers, then name "
+            "new days where they still hold:",
+            len(self.last_days_gone),
+        ) % {"count": len(self.last_days_gone)}
+
+    def _turned_on_note(self) -> str:
         return ngettext(
             "The forecasts of %(count)s plant had been turned off and are on again. Turn them off "
             "if the company still wants none:",
@@ -73,7 +110,8 @@ class WaitingLine:
     @property
     def key(self) -> str:
         """The same on every day the line stands; another one once a new step or period begins."""
-        return f"{self.task}:{self.offer.pk if self.offer else ''}:{self.since.isoformat()}"
+        subject = f"plant-{self.plant.pk}" if self.plant else self.offer.pk if self.offer else ""
+        return f"{self.task}:{subject}:{self.since.isoformat()}"
 
 
 def _day(value: date) -> str:
@@ -122,14 +160,18 @@ def late_line(invoice: Invoice, invoices: Sequence[Invoice], today: date) -> Wai
         DECIDE: _("Invoice %(number)s is %(days)s days late: decide what to do"),
     }[late.step] % {"number": invoice.number, "days": late.days}
     return WaitingLine(
-        Task.LATE, late.step_began, text, invoice.offer, also_open(invoice, invoices)
+        Task.LATE,
+        late.step_began,
+        text,
+        invoice.offer,
+        also_open=also_open(invoice, invoices),
     )
 
 
 def _accepted_lines(
     offer: Offer, invoices: Sequence[Invoice], today: date
 ) -> Iterator[WaitingLine | None]:
-    if offer.confirmed_on is None:
+    if offer.confirmed_on is None and offer.ended_on is None:
         assert offer.accepted_on is not None  # noqa: S101 -- a constraint of the table.
         yield WaitingLine(
             Task.CONFIRM, offer.accepted_on, _("Accepted: send the confirmation"), offer
@@ -138,7 +180,7 @@ def _accepted_lines(
     valid = next((invoice for invoice in written if invoice.cancelled_on is None), None)
     if valid is not None:
         yield late_line(valid, invoices, today)
-    elif offer.confirmed_on is not None:
+    elif offer.confirmed_on is not None and offer.covered_until >= offer.starts_on:
         returned = [invoice.cancelled_on for invoice in written if invoice.cancelled_on]
         since = max([offer.confirmed_on, *returned]) + timedelta(days=1)
         if since <= today:
@@ -170,6 +212,8 @@ def _plant_was_removed(offer: Offer) -> bool:
 
 def _renewal_line(offer: Offer, offers: Sequence[Offer], today: date) -> WaitingLine | None:
     begins = offer.ends_on - RENEW_BEFORE
+    if offer.ended_on is not None:
+        return None
     if not begins <= today <= offer.ends_on or _plant_was_removed(offer):
         return None
     following = [
@@ -185,6 +229,77 @@ def _renewal_line(offer: Offer, offers: Sequence[Offer], today: date) -> Waiting
     ]
     text = _("The paid year ends on %(day)s: write the next offer") % {"day": _day(offer.ends_on)}
     return WaitingLine(Task.RENEW, max([begins, *ran_out]), text, offer)
+
+
+def _last_mail_line(row: LastMailDay, now: datetime) -> WaitingLine | None:
+    region = row.plant.region
+    today = local_day(now, region.timezone)
+    day = {"day": _day(row.day)}
+    if row.day < today:
+        text = _("The last mail day %(day)s has passed; the emails go on. Name a new day.") % day
+        return WaitingLine(Task.DAY_PASSED, row.day + timedelta(days=1), text, plant=row.plant)
+    if row.told_on is not None:
+        if row.day > today:
+            return None
+        text = _("Today is the last forecast email: stop, or give more time")
+        return WaitingLine(Task.LAST_MAIL, row.day, text, plant=row.plant)
+    if (since := row.day - TELL_BEFORE) > today:
+        return None
+    since = max(since, istanbul_day(row.set_at))
+    if row.trial and not open_offers(region, today):
+        text = _("The trial ends on %(day)s: send an offer, or tell the company") % day
+        return WaitingLine(Task.TRIAL_ENDS, since, text, plant=row.plant)
+    text = _("The last forecast email comes on %(day)s: tell the company") % day
+    return WaitingLine(Task.TELL, since, text, plant=row.plant)
+
+
+def _last_mail_lines(now: datetime) -> list[WaitingLine]:
+    rows = (
+        LastMailDay.objects.filter(active_region("plant__region__"), closed_as="")
+        .select_related("plant__region__tenant")
+        .order_by("day", "pk")
+    )
+    lines = [_last_mail_line(row, now) for row in rows]
+    return [line for line in lines if line is not None]
+
+
+def _stopped_line(plant: Plant, now: datetime) -> WaitingLine | None:
+    """Until the first working day without an email is over."""
+    if (off_since := forecasts_off_since(plant.region, now)) is None:
+        return None
+    look_on = departure.workday_after(off_since - timedelta(days=1))
+    if local_day(now, plant.region.timezone) > look_on:
+        return None
+    text = _("Stopped last night: look in the inbox")
+    return WaitingLine(Task.STOPPED, off_since, text, plant=plant)
+
+
+def _stopped_plants() -> list[Plant]:
+    return list(
+        Plant.objects.filter(
+            active_region("region__"),
+            region__tenant__is_internal=False,
+            region__delivery_ends_at__isnull=False,
+        )
+        .select_related("region__tenant")
+        .order_by("region__tenant__name", "name", "pk")
+    )
+
+
+def _last_days_gone(after: datetime) -> list[Plant]:
+    """Those a restore after this moment closed and nobody has named anew since."""
+    named_anew = LastMailDay.objects.filter(
+        plant=OuterRef("plant"), set_at__gt=OuterRef("closed_at")
+    )
+    closed = LastMailDay.objects.filter(
+        ~Exists(named_anew), closed_as=LastMailDayEnd.RESTORED, closed_at__gt=after
+    )
+    return list(
+        Plant.objects.active()
+        .filter(pk__in=closed.values("plant"))
+        .select_related("region__tenant")
+        .order_by("region__tenant__name", "name")
+    )
 
 
 def _restore_line(now: datetime) -> WaitingLine | None:
@@ -203,8 +318,13 @@ def _restore_line(now: datetime) -> WaitingLine | None:
         "what came since."
     ) % {"time": date_format(departure.local(dumped_at), "j F Y H:i")}
     since = istanbul_day(hold.restored_at)
-    turned_on = turned_on_by_a_restore(told_after)
-    return WaitingLine(Task.AFTER_RESTORE, since, text, turned_on=turned_on)
+    return WaitingLine(
+        Task.AFTER_RESTORE,
+        since,
+        text,
+        turned_on=turned_on_by_a_restore(told_after),
+        last_days_gone=_last_days_gone(told_after),
+    )
 
 
 def _holiday_line(today: date) -> WaitingLine | None:
@@ -239,34 +359,36 @@ def _offer_lines(offers: Sequence[Offer], now: datetime) -> list[WaitingLine]:
     return sorted((line for line in found if line is not None), key=lambda line: line.since)
 
 
-def _all_lines(offers: Sequence[Offer], now: datetime) -> list[WaitingLine]:
+def _all_lines(
+    offers: Sequence[Offer], stopped: Sequence[Plant], now: datetime
+) -> list[WaitingLine]:
     restore, holidays = _restore_line(now), _holiday_line(istanbul_day(now))
-    lines = [restore, *_offer_lines(offers, now), holidays]
+    ending = [*_last_mail_lines(now), *(_stopped_line(plant, now) for plant in stopped)]
+    lines = [restore, *ending, *_offer_lines(offers, now), holidays]
     return [line for line in lines if line is not None]
 
 
 def waiting_lines(now: datetime) -> list[WaitingLine]:
-    return _all_lines(_offers(), now)
+    return _all_lines(_offers(), _stopped_plants(), now)
 
 
 def _signed(plant: Plant) -> Callable[[Offer], bool]:
     """A plant that was offered by its typed name counts by its own and its firm's name."""
-    name, firm = name_key(plant.name), name_key(plant.region.tenant.name)
+    name = name_key(plant.name)
 
     def signed(offer: Offer) -> bool:
         if offer.plant_id is not None:
             return offer.plant_id == plant.pk
-        return offer.plant_key == name and firm in (
-            name_key(offer.mail.firm_name),
-            name_key(offer.legal_name),
-        )
+        return offer.plant_key == name and names_the_firm(offer, plant.region.tenant)
 
     return signed
 
 
 def _without_an_offer(offers: Sequence[Offer], today: date) -> list[Plant]:
     accepted = [
-        offer for offer in offers if offer.state == OfferState.ACCEPTED and offer.ends_on >= today
+        offer
+        for offer in offers
+        if offer.state == OfferState.ACCEPTED and offer.covered_until >= today
     ]
     plants = (
         Plant.objects.filter(
@@ -286,8 +408,14 @@ class Waiting:
     lines: list[WaitingLine]
     # They go on getting our forecast and have accepted no offer that still runs.
     without_an_offer: list[Plant]
+    # Their forecasts are off or end tonight.
+    stopped: list[Plant]
 
 
 def waiting(now: datetime) -> Waiting:
-    offers = _offers()
-    return Waiting(_all_lines(offers, now), _without_an_offer(offers, istanbul_day(now)))
+    offers, stopped = _offers(), _stopped_plants()
+    return Waiting(
+        _all_lines(offers, stopped, now),
+        _without_an_offer(offers, istanbul_day(now)),
+        stopped,
+    )

@@ -1,4 +1,5 @@
 import re
+from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 from functools import partial
@@ -14,8 +15,15 @@ from django.utils.safestring import SafeString
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
+from pyracast.outreach.last_mail import on_trial
 from pyracast.outreach.offer_document import lira
-from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, OfferTerms, plants_of
+from pyracast.outreach.offer_operations import (
+    Acceptance,
+    EarlyEnd,
+    OfferAnswer,
+    OfferTerms,
+    plants_of,
+)
 from pyracast.outreach.people import Firm
 from pyracast.outreach.wording import readable, refuse_figures_and_verdicts
 from pyracast.plants.models import Plant
@@ -137,8 +145,17 @@ class OfferForm(forms.Form):
             self.add_error("ends_on", _("The end comes after the start, at most three years."))
         elif ends and valid and valid > ends:
             self.add_error("valid_until", _("The offer ends before its period does."))
+        if starts and valid and starts <= valid and self._on_trial():
+            self.add_error(
+                "starts_on",
+                _("This plant is on trial: the paid period starts after the offer's last day."),
+            )
         if valid and not today <= valid <= today + LONGEST_VALIDITY:
             self.add_error("valid_until", _("Choose a day from today to six months ahead."))
+
+    def _on_trial(self) -> bool:
+        plant: Plant | None = self.cleaned_data.get("plant")
+        return plant is not None and on_trial(plant.pk)
 
     def terms(self) -> OfferTerms:
         data = self.cleaned_data
@@ -175,27 +192,37 @@ class OfferConfirmationForm(forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput)
 
 
+_ANSWERS: tuple[tuple[str, Any], ...] = (
+    (OfferAnswer.NONE, gettext_lazy("Nothing yet")),
+    (
+        OfferAnswer.TALKING,
+        _with_hint(
+            gettext_lazy("We are talking"),
+            gettext_lazy("An order form or “it is with purchasing” belongs here."),
+        ),
+    ),
+    (OfferAnswer.ACCEPTED, gettext_lazy("They accepted")),
+    (
+        OfferAnswer.ENDED,
+        _with_hint(
+            gettext_lazy("They accepted, and it ends early"),
+            gettext_lazy("If money goes back, write it in the note."),
+        ),
+    ),
+    (OfferAnswer.DECLINED, gettext_lazy("They do not want it; the offer ends")),
+    (
+        OfferAnswer.NEW_TERMS,
+        gettext_lazy("They asked in writing for other terms; this offer ends"),
+    ),
+    (OfferAnswer.UNDELIVERED, gettext_lazy("It did not reach the address")),
+    (OfferAnswer.NO_MORE_MAIL, gettext_lazy("They want no more of these emails")),
+)
+
+
 class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
     answer = forms.ChoiceField(
         required=False,
-        choices=(
-            (OfferAnswer.NONE, gettext_lazy("Nothing yet")),
-            (
-                OfferAnswer.TALKING,
-                _with_hint(
-                    gettext_lazy("We are talking"),
-                    gettext_lazy("An order form or “it is with purchasing” belongs here."),
-                ),
-            ),
-            (OfferAnswer.ACCEPTED, gettext_lazy("They accepted")),
-            (OfferAnswer.DECLINED, gettext_lazy("They do not want it; the offer ends")),
-            (
-                OfferAnswer.NEW_TERMS,
-                gettext_lazy("They asked in writing for other terms; this offer ends"),
-            ),
-            (OfferAnswer.UNDELIVERED, gettext_lazy("It did not reach the address")),
-            (OfferAnswer.NO_MORE_MAIL, gettext_lazy("They want no more of these emails")),
-        ),
+        choices=_ANSWERS,
         widget=forms.RadioSelect,
         label=gettext_lazy("What happened?"),
     )
@@ -203,6 +230,10 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
         gettext_lazy("Until when do we keep the offer open?"),
         gettext_lazy("Write a later day if they need time."),
         required=False,
+    )
+    ended_on = day_field(gettext_lazy("Last day the offer covers"), required=False)
+    end_asked_by = LineField(
+        required=False, max_length=200, label=gettext_lazy("Who asked for it, and when?")
     )
     accepted_by = LineField(
         required=False,
@@ -227,9 +258,14 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
     )
 
     EVIDENCE = ("accepted_by", "accepted_role", "accepted_on", "acceptance")
+    END = ("ended_on", "end_asked_by")
 
     def __init__(self, *args: Any, promised: date | None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        if self.initial["answer"] not in (OfferAnswer.ACCEPTED, OfferAnswer.ENDED):
+            cast(forms.ChoiceField, self.fields["answer"]).choices = [
+                choice for choice in _ANSWERS if choice[0] != OfferAnswer.ENDED
+            ]
         if promised is not None:
             self.fields["open_until"].help_text = _(
                 "If you told the company %(day)s, do not write an earlier day."
@@ -237,14 +273,25 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
 
     def clean(self) -> dict[str, Any] | None:
         data = super().clean()
-        if self.cleaned_data.get("answer") == OfferAnswer.ACCEPTED:
-            for field in self.EVIDENCE:
-                if not self.cleaned_data.get(field) and field not in self.errors:
-                    self.add_error(field, _("Needed for an acceptance."))
+        answer = self.cleaned_data.get("answer")
+        if answer == OfferAnswer.ACCEPTED:
+            self._require(self.EVIDENCE, _("Needed for an acceptance."))
+        elif answer == OfferAnswer.ENDED:
+            self._require(self.END, _("Needed for an early end."))
         return data
+
+    def _require(self, fields: Sequence[str], reason: str) -> None:
+        for field in fields:
+            if not self.cleaned_data.get(field) and field not in self.errors:
+                self.add_error(field, reason)
 
     def recorded(self) -> OfferAnswer:
         return OfferAnswer(self.cleaned_data["answer"])
+
+    def ended(self) -> EarlyEnd | None:
+        if self.recorded() != OfferAnswer.ENDED:
+            return None
+        return EarlyEnd(self.cleaned_data["ended_on"], self.cleaned_data["end_asked_by"])
 
     def accepted(self) -> Acceptance | None:
         data = self.cleaned_data

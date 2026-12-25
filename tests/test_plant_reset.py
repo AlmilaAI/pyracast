@@ -83,6 +83,7 @@ KEPT = frozenset(
         "notifications.ReminderRecipient",
         "notifications.ReminderRecipientTie",
         "notifications.ReminderSchedule",
+        "outreach.LastMailDay",
         "plants.Plant",
         "plants.PlantCapacity",
         "plants.PlantCapacityArray",

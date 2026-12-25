@@ -67,6 +67,7 @@ from pyracast.outreach.forecast_delivery import (
     turn_off_tonight,
     turn_on_again,
 )
+from pyracast.outreach.last_mail import open_day
 from pyracast.plant_reset import last_reset, reset_plant, reset_refusal
 from pyracast.plants.approval import (
     DECLARATION_CHANGED,
@@ -743,16 +744,22 @@ def _console_regime_row(
 def _delivery(page: PlantPage, now: datetime) -> dict[str, Any]:
     region = page.region
     if region.delivery_ends_at is None:
-        return {"offered": reaches_its_firm(region), "letter": back_again_letter(region, now)}
+        return {
+            "offered": reaches_its_firm(region),
+            "letter": back_again_letter(region, now),
+            "last_mail": open_day(region),
+        }
     ended = AuditEvent.objects.filter(region=region, action=AuditAction.DELIVERY_ENDED)
+    asked_by = ended.latest("pk").details["asked_by"]
     off_since = forecasts_off_since(region, now)
     name = region.name if page.plant is None else page.plant.name
     first_email = first_email_at(region, now)
     return {
         "ends": True,
         "off_since": off_since,
-        "asked_by": ended.latest("pk").details["asked_by"],
-        "letter": "" if off_since else last_email_letter(region, name),
+        "asked_by": asked_by,
+        # A firm that was told a week before asked for nothing and needs no answer.
+        "letter": last_email_letter(region, name) if asked_by and not off_since else "",
         "first_email": first_email and departure_text(first_email, now),
     }
 

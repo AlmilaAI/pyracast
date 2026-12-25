@@ -484,7 +484,7 @@ def test_an_acceptance_stands_while_its_invoice_is_valid(operator: User, firm: F
     offer.refresh_from_db()
     assert offer.state == "accepted"
     pay(operator, offer, TODAY)
-    paid = "accepted offer until 31 December 2027 and its invoice is paid. Ask us"
+    paid = "accepted offer until 31 December 2027 and its invoice is paid. If the company"
     with pytest.raises(DomainError, match=paid):
         answer(operator, offer.mail, OfferAnswer.DECLINED)
     pay(operator, offer, None)

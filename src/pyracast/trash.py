@@ -88,7 +88,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellation
 from pyracast.notifications.transmitting import try_lock_delivery_sender
-from pyracast.outreach.models import Comparison, Offer
+from pyracast.outreach.models import Comparison, LastMailDay, Offer
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     ForecastUpdateState,
@@ -495,6 +495,7 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
 
 def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete_plant_records(plant, budget)
+    _delete(LastMailDay.objects.filter(plant=plant), budget)
     _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
     _delete(PlantFactsValidity.objects.filter(plant=plant), budget)
     _delete(PlantMethodFacts.objects.filter(plant=plant), budget)
