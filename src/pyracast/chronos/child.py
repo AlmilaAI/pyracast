@@ -37,10 +37,10 @@ def ask(series: Floats, seconds: float) -> Floats:
     np.save(order, series)
     try:
         child = subprocess.run(  # noqa: S603 -- our own module; the numbers go in as bytes.
-            (*PROGRAM, settings.PYRACAST_CHRONOS_WEIGHTS),
+            PROGRAM,
             input=order.getvalue(),
             capture_output=True,
-            env=_ENVIRONMENT,
+            env={**_ENVIRONMENT, "PYRACAST_CHRONOS_WEIGHTS": settings.PYRACAST_CHRONOS_WEIGHTS},
             timeout=seconds,
             check=False,
         )

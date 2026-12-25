@@ -1,4 +1,5 @@
 import io
+import os
 import resource
 import sys
 from pathlib import Path
@@ -19,7 +20,7 @@ from pyracast.chronos.weights import Weights, WeightsError  # noqa: E402
 
 series = np.load(io.BytesIO(sys.stdin.buffer.read()))
 try:
-    answer = median_ahead(Weights(Path(sys.argv[1])), series)
+    answer = median_ahead(Weights(Path(os.environ["PYRACAST_CHRONOS_WEIGHTS"])), series)
 except WeightsError as error:
     print(error, file=sys.stderr)
     raise SystemExit(NO_WEIGHTS_STATUS) from None

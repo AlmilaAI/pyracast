@@ -155,7 +155,7 @@ def test_the_child_bounds_itself_so_that_no_fault_of_it_ends_the_worker(
     monkeypatch: pytest.MonkeyPatch,
     capsysbinary: pytest.CaptureFixture[bytes],
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["chronos", str(path)])
+    monkeypatch.setenv("PYRACAST_CHRONOS_WEIGHTS", str(path))
 
     runpy.run_module(child.__package__, run_name="__main__")
 
@@ -170,7 +170,7 @@ def test_the_child_bounds_itself_so_that_no_fault_of_it_ends_the_worker(
 def test_the_child_says_that_it_has_no_weights(
     tmp_path: Path, limits: dict[object, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["chronos", str(tmp_path / "none.st")])
+    monkeypatch.setenv("PYRACAST_CHRONOS_WEIGHTS", str(tmp_path / "none.st"))
 
     with pytest.raises(SystemExit) as ended:
         runpy.run_module(child.__package__, run_name="__main__")
