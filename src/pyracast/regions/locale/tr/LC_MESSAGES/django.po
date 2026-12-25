@@ -4234,14 +4234,10 @@ msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
 
 msgid ""
 "Please look at this: does the email come on time, does the file fit your "
-"work, do the outages you enter show in the forecast. This period alone does "
-"not show how close we are to your plan; for that I am sending the last 12 "
-"months of your plant by the hour."
+"work, do the outages you enter show in the forecast."
 msgstr ""
 "Bu sürede şunlara bakın: e-posta saatinde geliyor mu, dosya işinize uyuyor "
-"mu, girdiğiniz duruşlar tahmine yansıyor mu. Bu süre, planınıza ne kadar "
-"yakın olduğumuzu tek başına göstermez; bunun için santralinizin son 12 ayını"
-" saat saat ayrıca gönderiyorum."
+"mu, girdiğiniz duruşlar tahmine yansıyor mu."
 
 msgid "Positive value (MW)"
 msgstr "Pozitif değer (MW)"
@@ -6476,6 +6472,14 @@ msgstr "Bu kesinti artık devam etmiyor."
 
 msgid "This page already wrote to other people. Start a new email."
 msgstr "Bu sayfayla başka kişilere yazıldı. Yeni bir e-posta başlatın."
+
+#, python-format
+msgid ""
+"This period alone does not show how close we are to your plan; for that I am"
+" sending the hourly comparison for %(span)s separately."
+msgstr ""
+"Bu süre, planınıza ne kadar yakın olduğumuzu tek başına göstermez; bunun "
+"için %(span)s döneminin saat saat karşılaştırmasını ayrıca gönderiyorum."
 
 msgid "This person can get no emails from us any more."
 msgstr "Bu kişiye artık e-posta gönderemeyiz."

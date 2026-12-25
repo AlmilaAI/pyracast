@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from html import unescape
 from typing import Any
@@ -15,9 +16,11 @@ from django.utils import timezone, translation
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.errors import ConflictError, DomainError
+from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
-from pyracast.outreach import offer_operations, queue
+from pyracast.outreach import last_mail_letters, offer_operations, queue
+from pyracast.outreach.comparisons import Compared
+from pyracast.outreach.figures import Hour, Month, compare
 from pyracast.outreach.forecast_delivery import turn_off_tonight
 from pyracast.outreach.last_mail_letters import end_letter, trial_letter
 from pyracast.outreach.last_mail_operations import first_told_day, tell, tell_refusal
@@ -34,6 +37,7 @@ from pyracast.platform_admin.outreach_offer_forms import OfferForm
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
+from tests.support.figures import month
 from tests.support.invoices import confirm, pay, revision_of, write_invoice
 from tests.support.last_mail import named_day
 from tests.support.offers import (
@@ -121,6 +125,22 @@ def mailed(plant: Plant, language: str = "en", address: str = "filer@plan.exampl
         region=plant.region, enabled=True, effective_from=NOON, language=language
     )
     ReminderRecipient.objects.create(schedule=schedule, address=address, key=address)
+
+
+def without_a_plan(hour: Hour) -> Hour:
+    return replace(hour, plan=None)
+
+
+def only_the_first_two_weeks(hour: Hour) -> Hour:
+    return hour if hour.day.day <= 14 else replace(hour, production=None)
+
+
+def compared_months(monkeypatch: pytest.MonkeyPatch, months: list[Month]) -> None:
+    monkeypatch.setattr(
+        last_mail_letters,
+        "compare_plant",
+        lambda plant, now: Compared(plant, now, compare(months), public=True),
+    )
 
 
 def test_plants_we_only_study_never_get_a_last_day(
@@ -272,11 +292,14 @@ def test_the_told_day_lies_after_the_offers(operator: User, firm: Firm) -> None:
     assert tell(Platform(operator), plant.region_id, None, day).day == day
 
 
-def test_the_letters_are_in_the_language_of_the_emails(operator: User, firm: Firm) -> None:
+def test_the_letters_are_in_the_language_of_the_emails(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plant = Plant.objects.select_related("region__tenant").get()
     mailed(plant, "tr")
     day = date(2027, 2, 1)
-    letter = trial_letter(plant.region, plant.name, day)
+    compared_months(monkeypatch, [month(date(2026, 11, 1))])
+    letter = trial_letter(plant.region, plant, day, NOON)
     assert letter.startswith(
         "Örnek GES için ücretsiz deneme başladı. Son tahmin e-postası 1 Şubat Pazartesi günü "  # noqa: RUF001
         "gelir; süre sonunda ücret doğmaz.\n\nBu sürede şunlara bakın:"  # noqa: RUF001
@@ -291,6 +314,49 @@ def test_the_letters_are_in_the_language_of_the_emails(operator: User, firm: Fir
         f"{offer.number} sayılı teklifi 31 Ocak Pazar günü sonuna kadar kabul etmeniz yeterli."  # noqa: RUF001
         in end_letter(plant.region, plant.name, day, NOON)
     )
+
+
+@pytest.mark.parametrize(
+    ("months", "promised"),
+    [
+        (
+            [month(date(2026, 10, 1)), month(date(2026, 11, 1))],
+            "bunun için Ekim - Kasım 2026 döneminin saat saat karşılaştırmasını",  # noqa: RUF001
+        ),
+        ([month(date(2026, 11, 1), change=without_a_plan)], None),
+        ([month(date(2026, 11, 1), change=only_the_first_two_weeks)], None),
+    ],
+    ids=["compared", "no plan", "short record"],
+)
+def test_the_trial_letter_promises_a_comparison_only_where_there_is_one(
+    firm: Firm, monkeypatch: pytest.MonkeyPatch, months: list[Month], promised: str | None
+) -> None:
+    plant = Plant.objects.select_related("region__tenant").get()
+    mailed(plant, "tr")
+    compared_months(monkeypatch, months)
+
+    letter = trial_letter(plant.region, plant, date(2027, 2, 1), NOON)
+
+    if promised:
+        assert promised.replace(" - ", " – ") in letter  # noqa: RUF001 -- An en dash.
+    else:
+        assert "planınıza" not in letter  # noqa: RUF001
+
+
+def test_a_plant_that_takes_too_long_to_read_gets_a_trial_letter_without_the_promise(
+    firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = Plant.objects.select_related("region__tenant").get()
+    mailed(plant, "tr")
+
+    def too_long(plant: Plant, now: datetime) -> Compared:
+        raise DomainError(ErrorCode.INVALID_REQUEST, "Too long.", status=503)
+
+    monkeypatch.setattr(last_mail_letters, "compare_plant", too_long)
+
+    letter = trial_letter(plant.region, plant, date(2027, 2, 1), NOON)
+
+    assert "planınıza" not in letter  # noqa: RUF001
 
 
 @pytest.fixture

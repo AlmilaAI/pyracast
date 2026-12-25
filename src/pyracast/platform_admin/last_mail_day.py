@@ -147,7 +147,7 @@ def _state(plant: Plant, row: LastMailDay | None, now: datetime) -> dict[str, An
         "end_letter": end_letter(region, plant.name, told_day, now)
         if untold and not refusal
         else "",
-        "trial_letter": trial_letter(region, plant.name, row.day)
+        "trial_letter": trial_letter(region, plant, row.day, now)
         if row and row.trial and untold
         else "",
         "is_last_day": row is not None and not untold and row.day == today,
