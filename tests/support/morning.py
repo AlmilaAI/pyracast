@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -22,6 +22,7 @@ from pyracast.hosted_weather.store import store_series
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
@@ -153,11 +154,17 @@ class Morning:
                 slot = REFERENCE - offset * DAY
                 hold_run(member, gate_run(member, slot), slot)
 
-    def cycle(self, at: datetime, *, deliver: bool = True) -> dict[str, list[int]]:
+    def cycle(
+        self, at: datetime, *, deliver: bool = True, leave_out: Container[str] = ()
+    ) -> dict[str, list[int]]:
+        """Without a market connection the metering phase, a third of a cycle, finds nothing."""
         self.now = at
         broker = StubBroker()
         actors = register_actors(broker)
-        for _, operation in phases(actors, at):
+        market = EpiasConnection.objects.exists()
+        for name, operation in phases(actors, at):
+            if name in leave_out or (name == "metering" and not market):
+                continue
             assert not operation().error
         messages = {
             name: [Message.decode(queue.get_nowait()) for _ in range(queue.qsize())]

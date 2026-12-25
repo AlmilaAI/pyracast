@@ -47,7 +47,7 @@ from tests.support.openmeteo import empty_run
 from tests.support.weather_accounts import key_refusal
 from tests.support.weather_acquisitions import purchase
 from tests.support.weather_loads import (
-    JUNE,
+    ENTRY_START,
     WeatherKey,
     WeatherScenario,
     midnight,
@@ -335,7 +335,7 @@ def test_past_days_never_take_the_store(
 
     monkeypatch.setattr(fetch, "read_run_apart", read)
     load = new_load(
-        scenario, missing_keys(scenario, {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))})
+        scenario, missing_keys(scenario, {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))})
     )
     scenario.answer = lambda request: (
         key_refusal(401) if request.url.host.startswith("customer-") else weather_answer(request)

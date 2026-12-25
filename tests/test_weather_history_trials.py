@@ -45,9 +45,9 @@ from pyracast.plants.production_changes import ObservationInput
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.production_files import enter_observations
 from tests.support.weather_loads import (
-    ANNUAL_FLOOR,
     AS_OF,
     DAY,
+    ENTRY_START,
     HOUR,
     MIDNIGHT_MODELS,
     SECOND,
@@ -62,6 +62,7 @@ from tests.support.weather_loads import (
     missing_weather,
     request_key,
     seed_held,
+    shorten_history,
     store_answer,
     weather_answer,
     weather_feed,
@@ -97,9 +98,11 @@ def _plant(
     first: date = FIRST_DAY,
     measured: bool = True,
 ) -> Plant:
+    opened = min(first, ENTRY_START)
+    shorten_history(weather, opened)
     plant = weather.plant(first=first, longitude=longitude)
     weather.connect(plant, measured=measured)
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR).difference(missing))
+    seed_held(plant, complete_horizon(opened).difference(missing))
     return plant
 
 
@@ -289,8 +292,9 @@ def test_finished_twentieth_miss_preserves_the_breaker_for_forward_work(
     additional = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY + DAY))
     keys = [*initial, additional]
     production_days = sorted({key.first_hour.date() + DAY for key in initial})
+    shorten_history(weather)
     plant = weather.plant(first=FIRST_DAY)
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR).difference(keys))
+    seed_held(plant, complete_horizon(ENTRY_START).difference(keys))
     for day in production_days:
         _record_production(plant, day)
     load = _load(weather, plant)
@@ -318,7 +322,7 @@ def test_finished_twentieth_miss_preserves_the_breaker_for_forward_work(
     weather.clock.now = AS_OF.replace(hour=10) + DAY
     seed_held(
         plant,
-        complete_horizon(ANNUAL_FLOOR, TODAY + DAY) - complete_horizon(ANNUAL_FLOOR) - {additional},
+        complete_horizon(ENTRY_START, TODAY + DAY) - complete_horizon(ENTRY_START) - {additional},
     )
     assert _pinned(successor, weather) == [additional]
     weather.answer = weather_answer
@@ -341,9 +345,10 @@ def test_single_request_slices_share_the_weather_history_response_count(
         fixed,
         *(WeatherKey(Model.ICON_GLOBAL, midnight(day)) for day in production_days[1:]),
     ]
+    shorten_history(weather, first)
     plant = weather.plant(first=first)
     sequence.reverse()
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR).difference(sequence))
+    seed_held(plant, complete_horizon(first).difference(sequence))
     original = weather.feeds(plant).get()
 
     for index, (key, day) in enumerate(zip(sequence, production_days, strict=True), 1):
@@ -384,9 +389,7 @@ def test_short_claims_across_days_trip_before_buying_the_next_key(
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
     weather.answer = missing_weather
-    seed_held(
-        plant, complete_horizon(ANNUAL_FLOOR, TODAY + 4 * DAY) - complete_horizon(ANNUAL_FLOOR)
-    )
+    seed_held(plant, complete_horizon(ENTRY_START, TODAY + 4 * DAY) - complete_horizon(ENTRY_START))
     for sent in (6, 12, 18, 19):
         _short_claim(weather, monkeypatch, load.pk, 1 if sent == 19 else 6)
         assert _sent(weather) == keys[:sent]
@@ -467,8 +470,7 @@ def test_recheck_misses_between_first_misses_neither_add_nor_reset(
     weather.clock.now = AS_OF.replace(hour=10) + 2 * DAY
     seed_held(
         plant,
-        complete_horizon(ANNUAL_FLOOR, TODAY + 2 * DAY)
-        - complete_horizon(ANNUAL_FLOOR, TODAY + DAY),
+        complete_horizon(ENTRY_START, TODAY + 2 * DAY) - complete_horizon(ENTRY_START, TODAY + DAY),
     )
     weather.slice(load.pk)
     assert _breaker(load) == (20, weather.requests[-1][0] + HOUR)
@@ -1441,6 +1443,7 @@ def test_summer_history_counts_a_complete_run_after_its_permanent_leading_gap(
     day = date(2026, 6, 21)
     key = WeatherKey(Model.ECMWF_AIFS025_SINGLE, midnight(day))
     weather.clock.now = midnight(day + 2 * DAY) + 9 * HOUR
+    shorten_history(weather, day)
     plant = weather.plant(first=day)
     weather.connect(plant)
     keys = complete_horizon(day, day + 2 * DAY)

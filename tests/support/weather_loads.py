@@ -23,7 +23,14 @@ from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherPointS
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.plant_codes import propose_code
-from pyracast.method_forecasts import background_admission, weather_history_reconcile
+from pyracast.method_forecasts import (
+    background_admission,
+    operator,
+    readiness,
+    weather_feeds,
+    weather_history_eligibility,
+    weather_history_reconcile,
+)
 from pyracast.method_forecasts.weather_feeds import active_feeds, ensure_weather_feed, point_fields
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import open_client
@@ -52,6 +59,7 @@ TODAY = AS_OF.date()
 DECLARED_START = date(2025, 1, 1)
 ANNUAL_FLOOR = date(2025, 12, 10)
 JUNE = date(2026, 6, 1)
+ENTRY_START = TODAY - 60 * DAY
 ZONE = ZoneInfo("Europe/Istanbul")
 WEATHER_ACTOR = "deliver_weather_feed"
 MIDNIGHT_MODELS = (
@@ -409,7 +417,17 @@ def weather_feed(
     return feed
 
 
-def missing_keys(weather: WeatherScenario, keys: set[WeatherKey], *, first: date = JUNE) -> Plant:
+def shorten_history(weather: WeatherScenario, first: date = ENTRY_START) -> None:
+    """New points buy weather from `first` on instead of a whole year, thousands of requests."""
+    window = weather.clock.now.date() - first
+    for module in (weather_feeds, weather_history_eligibility, readiness, operator):
+        weather.monkeypatch.setattr(module, "ANNUAL_WINDOW", window)
+
+
+def missing_keys(
+    weather: WeatherScenario, keys: set[WeatherKey], *, first: date = ENTRY_START
+) -> Plant:
+    shorten_history(weather, first)
     plant = weather.plant(first=first)
     weather.connect(plant)
     expected = (

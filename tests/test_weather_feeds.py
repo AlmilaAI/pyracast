@@ -68,6 +68,7 @@ from tests.support.weather_loads import (
     AS_OF,
     DAY,
     DECLARED_START,
+    ENTRY_START,
     HOUR,
     SECOND,
     TODAY,
@@ -78,6 +79,7 @@ from tests.support.weather_loads import (
     midnight,
     request_key,
     seed_held,
+    shorten_history,
     verified_absence,
     weather_answer,
     weather_feed,
@@ -245,9 +247,11 @@ def test_an_unpublished_run_keeps_entry_open_without_scheduling_a_duplicate(
 ) -> None:
     from pyracast.hosted_weather.store import store_series
 
+    first = NAMED.window.start.date()
+    shorten_history(weather, first)
     plant = weather.plant()
     feed = weather.feeds(plant).get()
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {WeatherKey(NAMED.model, NAMED.window.start)})
+    seed_held(plant, complete_horizon(first) - {WeatherKey(NAMED.model, NAMED.window.start)})
     with transaction.atomic():
         assert store_series(NAMED, series(NAMED, AS_OF), POINT) == "stored"
         refresh_progress(feed, AS_OF)
@@ -308,6 +312,7 @@ def test_raising_entry_limits_preserves_a_stop_and_an_exhausted_point(
 def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant()
     feed = weather.feeds(plant).get()
     repairs = [WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - offset * DAY)) for offset in (55, 56)]
@@ -316,7 +321,7 @@ def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     remaining = {
         WeatherKey(Model.GFS_GLOBAL, MISSING.first_hour - offset * DAY) for offset in (1, 2)
     }
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {MISSING, *remaining, *repairs})
+    seed_held(plant, complete_horizon(ENTRY_START) - {MISSING, *remaining, *repairs})
     weather.limits(1, 10)
     WeatherPointRepairAllowance.objects.create(
         latitude=39, longitude=35, mode="paid", month=TODAY.replace(day=1), calls=9
@@ -607,8 +612,9 @@ def test_approval_quotes_all_six_morning_runs_but_leaves_them_to_live_checks(
     from pyracast.method_forecasts.weather_history_progress import initial_requests
 
     weather.clock.now = AS_OF.replace(hour=8)
+    shorten_history(weather)
     plant = weather.plant(approved=False)
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR, TODAY - DAY), fetched_at=weather.clock.now)
+    seed_held(plant, complete_horizon(ENTRY_START, TODAY - DAY), fetched_at=weather.clock.now)
     quote = initial_requests(declarations(plant.region_id), weather.clock.now)
     assert quote is not None
     assert quote.calls == 6
@@ -630,9 +636,10 @@ def test_approval_quotes_all_six_morning_runs_but_leaves_them_to_live_checks(
 def test_forward_waits_without_dispatch_until_the_next_eligible_opportunity(
     weather: WeatherScenario, partial: bool
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant()
     feed = weather.feeds(plant).get()
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR, TOMORROW) - {FUTURE})
+    seed_held(plant, complete_horizon(ENTRY_START, TOMORROW) - {FUTURE})
     weather.clock.now = FORWARD_AT - SECOND
     weather.reconcile()
     assert not has_background_candidates()
@@ -753,9 +760,10 @@ def test_identical_transport_after_the_last_plant_leaves_or_more_arrive(
     weather: WeatherScenario, plants: int
 ) -> None:
     weather.clock.now = AS_OF.replace(hour=8)
+    shorten_history(weather)
     first = weather.plant()
     feed = weather.feeds(first).get()
-    seed_held(first, complete_horizon(ANNUAL_FLOOR) - {MISSING}, fetched_at=weather.clock.now)
+    seed_held(first, complete_horizon(ENTRY_START) - {MISSING}, fetched_at=weather.clock.now)
     weather.reconcile()
     weather.slice(feed.pk)
     if plants == 0:
@@ -790,8 +798,8 @@ def test_identical_transport_after_the_last_plant_leaves_or_more_arrive(
         Model.ECMWF_IFS025,
     )
     pending = sorted(
-        complete_horizon(ANNUAL_FLOOR, weather.clock.now.date() - DAY)
-        - complete_horizon(ANNUAL_FLOOR),
+        complete_horizon(ENTRY_START, weather.clock.now.date() - DAY)
+        - complete_horizon(ENTRY_START),
         key=lambda key: (key.first_hour, publication_order.index(key.model)),
         reverse=True,
     )

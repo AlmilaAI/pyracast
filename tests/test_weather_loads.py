@@ -94,6 +94,7 @@ from tests.support.weather_loads import (
     AS_OF,
     DAY,
     DECLARED_START,
+    ENTRY_START,
     EVENING_MODELS,
     HOUR,
     JUNE,
@@ -112,6 +113,7 @@ from tests.support.weather_loads import (
     new_load,
     request_key,
     seed_held,
+    shorten_history,
     store_answer,
     verified_absence,
     weather_answer,
@@ -1372,10 +1374,11 @@ def _morning_check(weather: WeatherScenario, plant: Plant, at: datetime) -> dict
 
 def _caught_up(weather: WeatherScenario) -> Plant:
     first = TODAY - 3 * DAY
+    shorten_history(weather)
     plant = weather.plant(first=first)
     weather.connect(plant)
     _facts(weather, plant, first)
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR))
+    seed_held(plant, complete_horizon(ENTRY_START))
     fake_version(weather.monkeypatch)
     return plant
 
@@ -1578,7 +1581,7 @@ def _incident_pair(weather: WeatherScenario) -> tuple[Plant, list[WeatherKey]]:
     hours = (midnight(date(2026, 6, 11)), midnight(date(2026, 6, 10)) + 18 * HOUR)
     missing = [WeatherKey(Model.ECMWF_AIFS025_SINGLE, hour) for hour in hours]
     observed = {WeatherKey(Model.ECMWF_IFS025, hour) for hour in hours}
-    plant = missing_keys(weather, set(missing) | observed)
+    plant = missing_keys(weather, set(missing) | observed, first=JUNE)
     for key in observed:
         _observe_missing_run(plant, key, weather.clock.now - 10 * DAY)
     return plant, missing
@@ -1659,7 +1662,7 @@ def test_mature_missing_pair_finishes_and_leaves_the_plant_free_for_new_work(
 
     weather.clock.now = AS_OF + DAY
     unrelated = WeatherKey(Model.ICON_GLOBAL, GATE_DAY + DAY)
-    newly_ready = complete_horizon(JUNE, TODAY + DAY) - complete_horizon(JUNE, TODAY)
+    newly_ready = complete_horizon(ENTRY_START, TODAY + DAY) - complete_horizon(ENTRY_START, TODAY)
     seed_held(plant, newly_ready - {unrelated}, fetched_at=weather.clock.now)
     weather.reconcile()
     weather.clock.now = weather.clock.now.replace(hour=10)
@@ -1684,7 +1687,7 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
         reserve_weather_call,
     )
 
-    key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
     plant = missing_keys(weather, {key})
     load = new_load(weather, plant)
 
@@ -1754,7 +1757,7 @@ def test_weather_feed_retries_add_boundary_jitter(
 
     retry_jitter(30)
     if mode == "delivery-failed":
-        key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+        key = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
         load = new_load(weather, missing_keys(weather, {key}))
         monkeypatch.setattr(
             delivery, "reserve_weather_call", lambda *args, **kwargs: ReservationDecision.SKIP
@@ -1937,8 +1940,8 @@ def test_mature_missing_run_rechecks_after_thirty_days_and_stores_a_later_repair
 
     # The plant's own past days would share the one background turn with the recheck.
     monkeypatch.setattr(retrospective, "missing_work", lambda *_: None)
-    missing = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
-    repaired_elsewhere = WeatherKey(Model.GFS_GLOBAL, midnight(JUNE))
+    missing = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
+    repaired_elsewhere = WeatherKey(Model.GFS_GLOBAL, midnight(ENTRY_START))
     plant = missing_keys(weather, {missing, repaired_elsewhere})
     _observe_missing_run(plant, repaired_elsewhere, AS_OF - 10 * DAY)
     first = new_load(weather, plant)
@@ -1966,7 +1969,7 @@ def test_mature_missing_run_rechecks_after_thirty_days_and_stores_a_later_repair
         first_deadline,
     )
     weather.clock.now = AS_OF + DAY
-    _hold_new_eligible_runs(weather, plant, JUNE, TODAY)
+    _hold_new_eligible_runs(weather, plant, ENTRY_START, TODAY)
     weather.reconcile()
     assert weather.publish() == []
     assert weather.feeds(plant).count() == len(weather.requests) == 1
@@ -1976,7 +1979,7 @@ def test_mature_missing_run_rechecks_after_thirty_days_and_stores_a_later_repair
     for cycle in (1, 2):
         deadline = AS_OF + cycle * RECHECK_INTERVAL
         weather.clock.now = deadline - timedelta(microseconds=1)
-        _hold_new_eligible_runs(weather, plant, JUNE, last_seeded_day)
+        _hold_new_eligible_runs(weather, plant, ENTRY_START, last_seeded_day)
         last_seeded_day = weather.clock.now.date()
         connections.close_all()
         monkeypatch.setattr(planner, "_admissions", planner._Rotation())
@@ -2222,7 +2225,9 @@ def test_only_an_empty_fixed_lead_sets_a_shared_recheck(
 def test_weather_progress_resets_the_streak_before_a_transient_cooldown(
     weather: WeatherScenario, code: int
 ) -> None:
-    keys = {WeatherKey(model, midnight(JUNE)) for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)}
+    keys = {
+        WeatherKey(model, midnight(ENTRY_START)) for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)
+    }
     load = new_load(weather, missing_keys(weather, keys))
     WeatherFeed.objects.filter(pk=load.pk).update(failures=5)
 
@@ -2249,7 +2254,7 @@ def test_weather_storage_faults_consume_the_bounded_failure_budget(
     fault: type[Exception],
     attempts: int,
 ) -> None:
-    key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
     load = new_load(weather, missing_keys(weather, {key}))
 
     def fail_to_store(*args: object, **kwargs: object) -> None:
@@ -2429,8 +2434,8 @@ def test_a_mature_miss_gets_its_own_recheck_regardless_of_its_sibling(
 def test_weather_permanent_faults_stop_without_recording_a_recheck(
     weather: WeatherScenario, failure: str, expected: str
 ) -> None:
-    faulty = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
-    sibling = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+    faulty = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + DAY))
+    sibling = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
     plant = missing_keys(weather, {faulty, sibling})
     load = new_load(weather, plant)
 
@@ -2769,7 +2774,7 @@ def test_pinned_weather_continues_after_the_horizon_and_purge_preserves_shared_e
         AS_OF.replace(second=0),
         1,
     )
-    keeper = weather.plant("Other tenant on the same cell", first=JUNE)
+    keeper = weather.plant("Other tenant on the same cell", first=ENTRY_START)
     weather.connect(keeper)
     observation = HostedRunRecheck.objects.create(
         contract_sha256=contract_sha256("paid", Model.GFS_GLOBAL, "single_run"),
@@ -3051,7 +3056,7 @@ def test_weather_load_resumes_through_its_existing_retry_or_queued_schedule(
     from django.contrib.admin.models import LogEntry
 
     if initial == "stopped-empty":
-        keys = [WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))]
+        keys = [WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))]
         plant = missing_keys(weather, set(keys))
     else:
         plant, keys = _incident_pair(weather)

@@ -57,6 +57,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 NEVER = "23:59"
+UPKEEP = ("reconcile", "retention")
 QUIET_CHECKS = (
     "overdue_notifications",
     "regular_mail_not_planned",
@@ -111,12 +112,15 @@ def dispatch(
     each: Callable[[datetime], None] = lambda _: None,
     day: date = TODAY,
 ) -> list[str]:
-    """The dispatcher and the workers at each clock; the clock of each email that left."""
+    """The dispatcher and the workers at each clock; the clock of each email that left.
+
+    Upkeep of other records takes no part in an email and runs every quarter of an hour.
+    """
     left = []
     for moment in clocks(first, last, day):
         morning.now = moment
         each(moment)
-        morning.cycle(moment)
+        morning.cycle(moment, leave_out=() if moment.minute % 15 == 0 else UPKEEP)
         left += mails(morning.now)
     return left
 

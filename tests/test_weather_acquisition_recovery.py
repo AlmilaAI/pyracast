@@ -45,7 +45,13 @@ from tests.support.morning import morning as morning
 from tests.support.openmeteo import payload
 from tests.support.weather_accounts import deny_access, history_calls, refused
 from tests.support.weather_acquisitions import AT, FIXED, LATER, NAMED, POINT, purchase, series
-from tests.support.weather_loads import ANNUAL_FLOOR, WeatherScenario, charged, weather_feed
+from tests.support.weather_loads import (
+    ENTRY_START,
+    WeatherScenario,
+    charged,
+    shorten_history,
+    weather_feed,
+)
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -307,12 +313,13 @@ def _one_missing_run(weather: WeatherScenario) -> tuple[Plant, HistoryItem]:
     from pyracast.openmeteo.series import HourWindow
     from tests.support.weather_loads import TODAY, WeatherKey, complete_horizon, midnight, seed_held
 
+    shorten_history(weather)
     first = TODAY - 3 * DAY
     plant = weather.plant(first=first)
     weather.connect(plant)
     start = midnight(TODAY)
     item = replace(NAMED, run_time=start, window=HourWindow(start, start + 3 * DAY))
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {WeatherKey(item.model, start)})
+    seed_held(plant, complete_horizon(ENTRY_START) - {WeatherKey(item.model, start)})
     return plant, item
 
 
@@ -382,12 +389,13 @@ def test_history_continues_past_an_item_claimed_after_planning(weather: WeatherS
         seed_held,
     )
 
+    shorten_history(weather)
     first = TODAY - 3 * DAY
     plant = weather.plant(first=first)
     weather.connect(plant)
     icon = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY))
     gfs = WeatherKey(Model.GFS_GLOBAL, midnight(TODAY))
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {icon, gfs})
+    seed_held(plant, complete_horizon(ENTRY_START) - {icon, gfs})
     weather.reconcile()
     load = weather.feeds(plant).get()
     weather.feeds(plant).update(failures=5)
@@ -621,11 +629,12 @@ def test_failed_quiet_closure_does_not_strand_a_peer_under_a_hold(weather: Weath
     from pyracast.method_forecasts import weather_history_reconcile as planner
     from tests.support.weather_loads import TODAY, complete_horizon, seed_held
 
+    shorten_history(weather)
     first = TODAY - 3 * DAY
     plants = [weather.plant(str(i), first=first, longitude=35 + i) for i in range(2)]
     for plant in plants:
         weather.connect(plant)
-        seed_held(plant, complete_horizon(ANNUAL_FLOOR))
+        seed_held(plant, complete_horizon(ENTRY_START))
     blocked, peer = [weather_feed(plant, entry_limit_reached=True) for plant in plants]
 
     deny_access(weather.clock.now)
@@ -885,12 +894,13 @@ def test_partial_run_recovery_is_shared_even_when_it_adds_no_weather(
         weather_answer,
     )
 
+    shorten_history(weather)
     first = TODAY - 5 * DAY
     plant = weather.plant(first=first)
     weather.connect(plant)
     start = midnight(TODAY - 3 * DAY if legacy else TODAY)
     key = WeatherKey(Model.ICON_GLOBAL, start)
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {key})
+    seed_held(plant, complete_horizon(ENTRY_START) - {key})
     seed_held(plant, [key], fetched_at=start + 6 * HOUR, missing_hour=10)
     now = weather.clock.now
     if legacy:
@@ -957,11 +967,12 @@ def test_a_load_waits_only_for_outstanding_work_after_progress(
         seed_held,
     )
 
+    shorten_history(weather)
     first = TODAY - 5 * DAY
     plant = weather.plant(first=first)
     weather.connect(plant)
     keys = {WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - n * DAY)) for n in (1, 2, 3)}
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - keys)
+    seed_held(plant, complete_horizon(ENTRY_START) - keys)
     weather.reconcile()
     load = weather.feeds(plant).get()
     now = weather.clock.now
@@ -1018,6 +1029,7 @@ def test_a_peer_repair_does_not_hide_days_already_covered(weather: WeatherScenar
         seed_held,
     )
 
+    shorten_history(weather)
     first = TODAY - 4 * DAY
     plant = weather.plant(first=first + DAY)
     weather.connect(plant)
@@ -1025,7 +1037,7 @@ def test_a_peer_repair_does_not_hide_days_already_covered(weather: WeatherScenar
     weather.connect(peer)
     start = midnight(first)
     key = WeatherKey(Model.ICON_GLOBAL, start)
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {key})
+    seed_held(plant, complete_horizon(ENTRY_START) - {key})
     seed_held(plant, [key], fetched_at=start + 6 * HOUR, missing_hour=10)
     now = weather.clock.now
     (item,) = quote_weather_history(peer, now).keys
