@@ -22,6 +22,7 @@ from pyracast.outreach.forecast_delivery import turn_off_tonight
 from pyracast.outreach.last_mail_letters import end_letter, trial_letter
 from pyracast.outreach.last_mail_operations import first_told_day, tell, tell_refusal
 from pyracast.outreach.models import Invoice, LastMailDay, Offer, OfferState, OutreachMail
+from pyracast.outreach.offer_letters import extension
 from pyracast.outreach.offer_mail import document_of
 from pyracast.outreach.offer_operations import EarlyEnd, OfferAnswer, answer_of
 from pyracast.outreach.people import Firm, team
@@ -265,8 +266,8 @@ def test_the_told_day_lies_after_the_offers(operator: User, firm: Firm) -> None:
         "The last forecast email for Örnek GES comes on Monday 1 February and covers Tuesday 2 "
         "February. From then on you need a forecast of your own. Your sign-in, past days and "
         "files stay open; no data is deleted.\n\n"
-        f"To go on, it is enough to accept offer {offer.number} by Sunday 31 January. If the "
-        "decision is still open, write and we will extend it. My telephone: 0500 000 00 00"
+        f"To go on, it is enough to accept offer {offer.number} by the end of Sunday 31 January. "
+        "If the decision is still open, write and we will extend it. My telephone: 0500 000 00 00"
     )
     assert tell(Platform(operator), plant.region_id, None, day).day == day
 
@@ -275,12 +276,20 @@ def test_the_letters_are_in_the_language_of_the_emails(operator: User, firm: Fir
     plant = Plant.objects.select_related("region__tenant").get()
     mailed(plant, "tr")
     day = date(2027, 2, 1)
-    assert trial_letter(plant.region, plant.name, day).startswith(
+    letter = trial_letter(plant.region, plant.name, day)
+    assert letter.startswith(
         "Örnek GES için ücretsiz deneme başladı. Son tahmin e-postası 1 Şubat Pazartesi günü "  # noqa: RUF001
         "gelir; süre sonunda ücret doğmaz.\n\nBu sürede şunlara bakın:"  # noqa: RUF001
     )
+    assert "Bu süre, planınıza ne kadar yakın olduğumuzu tek başına göstermez;" in letter  # noqa: RUF001
+    assert "satın alma biriminiz bizden hangi belgeleri ister?" in letter  # noqa: RUF001
     assert end_letter(plant.region, plant.name, day, NOON).endswith(
         "\n\nDevam etmek isterseniz yazın, teklifimizi gönderelim."  # noqa: RUF001
+    )
+    offer = sent_offer(operator, firm)
+    assert (
+        f"{offer.number} sayılı teklifi 31 Ocak Pazar günü sonuna kadar kabul etmeniz yeterli."  # noqa: RUF001
+        in end_letter(plant.region, plant.name, day, NOON)
     )
 
 
@@ -458,16 +467,19 @@ def test_the_offer_page_records_the_early_end(console: Client, operator: User, f
     assert offer_state(offer, local("2027-02-01 10:00")).label == "Ended"
 
 
-def test_an_offer_says_that_emails_end_only_where_they_still_come(
+def test_an_offer_and_its_extension_speak_of_emails_only_where_they_still_come(
     operator: User, firm: Firm
 ) -> None:
     plant = Plant.objects.select_related("region").get()
     mailed(plant)
     offer = sent_offer(operator, firm)
     assert document_of(offer, None, NOON).mails_the_firm
+    go_on = "aynı. Tahmin e-postaları bu sürede gelmeye devam eder. Karar için"  # noqa: RUF001
+    assert go_on in extension(offer)
     turn_off_tonight(Platform(operator), plant.region_id, ASKED)
     offer = Offer.objects.get(pk=offer.pk)
     assert not document_of(offer, None, NOON).mails_the_firm
+    assert "Bedel ve koşullar aynı. Karar için" in extension(offer)  # noqa: RUF001
 
 
 def test_a_yes_that_fits_two_plants_asks_whose_last_day_falls_away(

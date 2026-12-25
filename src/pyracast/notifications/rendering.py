@@ -28,6 +28,7 @@ from pyracast.notifications.models import PreparedMessageFormat
 from pyracast.notifications.presentation import (
     Figure,
     ForecastReport,
+    LastMailNote,
     ReportDay,
     figure,
     interval_value,
@@ -364,7 +365,7 @@ def render_no_forecast(
     units: DisplayUnits,
     subject: str | None = None,
     loss_prompt: Mapping[str, object] | None = None,
-    last_mail: str = "",
+    last_mail: LastMailNote | None = None,
 ) -> dict[str, str]:
     label = plant.mail_plant()
     resolved_subject = no_forecast_subject(plant, tomorrow) if subject is None else subject

@@ -29,13 +29,13 @@ def trial_letter(region: Region, plant_name: str, day: date) -> str:
                 % {"plant": plant_name, "day": nearby_day(day)},
                 _(
                     "Please look at this: does the email come on time, does the file fit your "
-                    "work, do the outages you enter show in the forecast. One month alone does "
-                    "not show how close we are to your plan; for that I am sending the last 12 "
-                    "months of your plant by the hour."
+                    "work, do the outages you enter show in the forecast. This period "
+                    "alone does not show how close we are to your plan; for that I am sending "
+                    "the last 12 months of your plant by the hour."
                 ),
                 _(
-                    "Who will decide, and what does your purchasing need from us? If you tell me "
-                    "now, I will prepare it."
+                    "Who will decide, and which documents does your purchasing department need "
+                    "from us? If you tell me now, I will prepare them."
                 ),
             )
         )
@@ -57,8 +57,8 @@ def end_letter(region: Region, plant_name: str, day: date, now: datetime) -> str
             return f"{end}\n\n{_('If you want to go on, write and we will send our offer.')}"
         offer = max(offers, key=lambda each: each.last_day)
         go_on = _(
-            "To go on, it is enough to accept offer %(number)s by %(day)s. If the decision is "
-            "still open, write and we will extend it."
+            "To go on, it is enough to accept offer %(number)s by the end of %(day)s. If the "
+            "decision is still open, write and we will extend it."
         ) % {"number": offer.number, "day": nearby_day(offer.last_day)}
         if sender := SenderDetails.objects.first():
             go_on = f"{go_on} {_('My telephone: %(phone)s') % {'phone': sender.phone}}"

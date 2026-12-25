@@ -778,9 +778,10 @@ for (const { state, english, turkish } of [
     },
     {
         state: "goes_on",
-        english: "The forecast emails go on after Monday 7 December.",
+        english:
+            "The forecast emails will keep coming after Monday 7 December.",
         turkish:
-            "Tahmin e-postaları 7 Aralık Pazartesi gününden sonra da sürüyor.",
+            "Tahmin e-postaları 7 Aralık Pazartesi gününden sonra da gelmeye devam edecek.",
     },
 ])
     for (const language of ["en", "tr"] as const)

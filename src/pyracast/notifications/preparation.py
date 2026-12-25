@@ -539,9 +539,24 @@ def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> 
     )
 
 
+def _was_said(delivery: NotificationDelivery, line: LastMailLine) -> bool:
+    said = "prepared_message__report_context__last_mail"
+    return NotificationDelivery.objects.filter(
+        schedule=delivery.schedule_id,
+        status=NotificationDeliveryStatus.SENT,
+        sent_at__gte=line.since,
+        **{f"{said}__state": line.state, f"{said}__day": line.day.isoformat()},
+    ).exists()
+
+
 def _read_last_mail(delivery: NotificationDelivery) -> LastMailRead:
     line = last_mail_line(delivery.schedule.region_id, slot_days(delivery)[0])
-    return LastMailRead(line if line and line.state != LastMailState.TRIAL else None)
+    if line is None or line.state == LastMailState.TRIAL:
+        return LastMailRead()
+    old_news = line.state == LastMailState.GOES_ON and not line.is_news
+    if old_news and _was_said(delivery, line):
+        return LastMailRead()
+    return LastMailRead(line)
 
 
 def limited_last_mail(delivery: NotificationDelivery, known: LastMailRead | None) -> LastMailRead:
@@ -576,14 +591,21 @@ def _last_mail_under_lock(
 
 
 def _last_mail_context(
-    delivery: NotificationDelivery, last_mail: LastMailRead | None
+    delivery: NotificationDelivery, last_mail: LastMailRead | None, *, has_forecast: bool
 ) -> dict[str, object]:
     if last_mail is None or (line := last_mail.line) is None:
         return {}
+    # Without tomorrow's forecast the email covers nothing, and the forecast may still follow.
+    in_last_mail = has_forecast and line.day == slot_days(delivery)[0]
 
     def written() -> dict[str, object]:
         with translation.override(delivery.language):
-            return {"last_mail": {**line.as_dict(), "text": last_mail_text(line)}}
+            return {
+                "last_mail": {
+                    **line.as_dict(),
+                    "text": last_mail_text(line, in_last_mail=in_last_mail),
+                }
+            }
 
     return isolate_optional_part(delivery.pk, written, {}, event=LAST_MAIL_FAILED)
 
@@ -702,7 +724,9 @@ def compose(
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
     context |= _last_mail_context(
-        delivery, production.last_mail if production else limited_last_mail(delivery, None)
+        delivery,
+        production.last_mail if production else limited_last_mail(delivery, None),
+        has_forecast=issue is not None,
     )
     if issue is None:
         missing = (

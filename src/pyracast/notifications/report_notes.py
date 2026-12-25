@@ -36,9 +36,16 @@ def since_day_text(day: date) -> str:
     return assumed_day(day).replace(" ", NBSP)
 
 
-def last_mail_text(line: LastMailLine) -> str:
+def last_mail_text(line: LastMailLine, *, in_last_mail: bool) -> str:
     if line.state == LastMailState.GOES_ON:
-        return _("The forecast emails go on after %(day)s.") % {"day": nearby_day(line.day)}
+        return _("The forecast emails will keep coming after %(day)s.") % {
+            "day": nearby_day(line.day)
+        }
+    if in_last_mail:
+        return _(
+            "This is the last forecast email; it covers %(next_day)s. From then on you need a "
+            "forecast of your own. Questions: %(contact)s"
+        ) % {"next_day": nearby_day(line.day + timedelta(days=1)), "contact": CONTACT_EMAIL}
     return _(
         "The last forecast email comes on %(day)s and covers %(next_day)s. From then on you need a "
         "forecast of your own. Questions: %(contact)s"

@@ -27,8 +27,9 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   message is refused or eight workers in a row die on it. An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
 - If outages cannot be read by then, tomorrow's forecast leaves as issued, without today, saying since when
   they are unchecked; updates follow once read. Emails due together wait once.
-- Once the company was told, it says when the last one comes, or that they go on after all
-  ([trial](company-offers.md)). If that day cannot be read, it leaves without the line.
+- Once the company was told, it says when the last one comes ([trial](company-offers.md)). If that day falls
+  away, the emails of the next three days say that they go on; if none said it, the next one does. If the day
+  cannot be read, it leaves without the line.
 - A late email says when it was due. Slots from before a database restore
   ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
 

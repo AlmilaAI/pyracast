@@ -186,7 +186,7 @@ def give_more_time(access: Platform, region_id: int, seen: date, day: date) -> L
 
 @transaction.atomic
 def withdraw(access: Platform, region_id: int, seen: date) -> None:
-    """Nothing ends any more; a firm that was told reads so until the day it was told."""
+    """Nothing ends any more; a firm that was told reads that the emails go on."""
     _operator(access)
     (region,) = _locked([region_id])
     close(_seen_day(region, seen), LastMailDayEnd.WITHDRAWN, timezone.now())

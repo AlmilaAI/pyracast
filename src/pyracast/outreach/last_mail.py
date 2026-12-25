@@ -2,12 +2,16 @@
 nothing here writes or needs more than the one table."""
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 
 from pyracast.outreach.models import LastMailDay, LastMailDayEnd
+from pyracast.plants.capacity import local_day
 from pyracast.regions.delivery import last_delivered_day
 from pyracast.regions.models import Region
+
+# So long after a told day fell away it is news that the emails go on.
+NEWS = timedelta(days=3)
 
 
 class LastMailState(StrEnum):
@@ -22,6 +26,9 @@ class LastMailState(StrEnum):
 class LastMailLine:
     state: LastMailState
     day: date
+    # When the told day fell away, and whether that is still news.
+    since: datetime | None = None
+    is_news: bool = False
 
     def as_dict(self) -> dict[str, str]:
         return {"state": self.state.value, "day": self.day.isoformat()}
@@ -54,26 +61,38 @@ def close_after_restore(now: datetime) -> None:
     )
 
 
+def _goes_on(newest_first: list[LastMailDay], region: Region, today: date) -> LastMailLine | None:
+    """A told day that is over counts while that is news: its email said that it was the last."""
+    for row in newest_first:
+        if row.told_on is None or row.closed_at is None:
+            continue
+        is_news = today <= local_day(row.closed_at, region.timezone) + NEWS
+        if is_news or row.day >= today:
+            return LastMailLine(LastMailState.GOES_ON, row.day, row.closed_at, is_news)
+    return None
+
+
 def last_mail_line(region_id: int, today: date) -> LastMailLine | None:
     """What the email and the Forecast page of `today`, a day of the plant, say; in one query."""
     rows = list(
-        LastMailDay.objects.filter(plant__region_id=region_id, day__gte=today)
+        LastMailDay.objects.filter(plant__region_id=region_id)
         .exclude(closed_as=LastMailDayEnd.RESTORED)
         .select_related("plant__region")
-        .order_by("-day", "-pk")
+        .order_by("-pk")
     )
     if not rows:
         return None
-    standing = next((row for row in rows if row.closed_as == ""), None)
-    told = next((row for row in rows if row.told_on is not None), None)
-    last = last_delivered_day(rows[0].plant.region)
+    region = rows[0].plant.region
+    ahead = [row for row in rows if row.day >= today]
+    last = last_delivered_day(region)
     if last is not None:
-        as_told = any(row.told_on is not None and row.day == last for row in rows)
+        as_told = any(row.told_on is not None and row.day == last for row in ahead)
         return LastMailLine(LastMailState.ENDS, last) if as_told else None
+    standing = next((row for row in ahead if row.closed_as == ""), None)
     if standing and standing.told_on is not None:
         return LastMailLine(LastMailState.ENDS, standing.day)
-    if told:
-        return LastMailLine(LastMailState.GOES_ON, told.day)
+    if goes_on := _goes_on(rows, region, today):
+        return goes_on
     if standing and standing.trial:
         return LastMailLine(LastMailState.TRIAL, standing.day)
     return None

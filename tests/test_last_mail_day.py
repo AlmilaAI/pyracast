@@ -27,7 +27,7 @@ from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSchedule
 from pyracast.outreach.departure import last_day_from, may_be_last
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
-from pyracast.outreach.last_mail import close
+from pyracast.outreach.last_mail import close, last_mail_line
 from pyracast.outreach.last_mail_letters import end_letter
 from pyracast.outreach.last_mail_operations import (
     LONGEST,
@@ -47,7 +47,7 @@ from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.last_mail import named_day
 from tests.support.mail_day import DAY, at, day_of, look
-from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import TODAY, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
 from tests.support.offers import answer, sent_offer
@@ -62,7 +62,16 @@ ENDS = (
     "The last forecast email comes on Tuesday 10 November and covers Wednesday 11 November. From "
     "then on you need a forecast of your own. Questions: info@pyracast.app"
 )
-GOES_ON = "The forecast emails go on after Tuesday 10 November."
+LAST = (
+    "This is the last forecast email; it covers Wednesday 11 November. From then on you need a "
+    "forecast of your own. Questions: info@pyracast.app"
+)
+NOTICE_STYLE = (
+    ' style="margin:0 0 24px;padding:12px 16px;border-left:3px solid #b45309;'
+    "background-color:#fdf6e7;font-family:Arial,Helvetica,sans-serif;font-size:14px;"
+    'line-height:1.5;color:#172b36;">'
+)
+GOES_ON = "The forecast emails will keep coming after Tuesday 10 November."
 
 
 @pytest.fixture
@@ -121,26 +130,104 @@ def test_the_email_and_the_page_carry_the_last_day_once_the_firm_was_told(plant:
 
     look(plant, SLOT)
 
-    told, untold = sorted(bodies(), key=lambda body: ENDS not in body[0])
-    assert all(ENDS in part for part in told)
+    told, untold = sorted(bodies(), key=lambda body: LAST not in body[0])
+    assert all(LAST in part for part in told)
     assert not any("last forecast email" in part.lower() for part in untold)
     assert "100.00 MWh" in told[0]
 
 
-def test_the_line_is_in_the_language_of_the_emails(plant: Morning) -> None:
+@pytest.mark.parametrize(
+    ("day", "line"),
+    [
+        pytest.param(
+            TOMORROW,
+            "Son tahmin e-postası 11 Kasım Çarşamba günü gelir ve 12 Kasım Perşembe gününü "  # noqa: RUF001
+            "kapsar.",
+            id="day-before",
+        ),
+        pytest.param(
+            TODAY,
+            "Bu son tahmin e-postasıdır; 11 Kasım Çarşamba gününü kapsar.",  # noqa: RUF001
+            id="last-mail",
+        ),
+    ],
+)
+def test_the_line_is_in_the_language_of_the_emails(plant: Morning, day: date, line: str) -> None:
     plant.configure(SLOT - DAY, addresses=(READER,), language="tr")
-    named(plant)
+    named(plant, day)
 
     look(plant, SLOT)
 
     ((text, html),) = bodies()
-    line = (
-        "Son tahmin e-postası 10 Kasım Salı günü gelir ve 11 Kasım Çarşamba gününü kapsar. "  # noqa: RUF001
+    own = (
         "Sonraki günlerin tahminini sizin hazırlamanız gerekir. Sorularınız için: "  # noqa: RUF001
         "info@pyracast.app"
     )
-    assert line in text
-    assert line in html
+    assert f"{line} {own}" in text
+    assert f'<p class="mail-notice"{NOTICE_STYLE}{line} {own}</p>' in html
+
+
+def fell_away(m: Morning, day: date, closed_at: datetime) -> LastMailDay:
+    row = named(m, day)
+    close(row, LastMailDayEnd.WITHDRAWN, closed_at)
+    return row
+
+
+def left(m: Morning, slot: datetime, last_mail: dict[str, str] | None) -> Delivery:
+    return Delivery.objects.create(
+        schedule=m.schedule,
+        scheduled_for=slot,
+        language="en",
+        region_revision=m.schedule.region.revision,
+        preparation_deadline=slot + 5 * MINUTE,
+        available_at=slot,
+        status=NotificationDeliveryStatus.SENT,
+        sent_at=slot,
+        transmit_started_at=slot,
+        attempts=1,
+        prepared_message={"report_context": {"last_mail": last_mail} if last_mail else {}},
+    )
+
+
+SAID = {"state": "goes_on", "day": (TODAY + 20 * DAY).isoformat()}
+
+
+@pytest.mark.parametrize(
+    ("closed_on", "earlier", "says"),
+    [
+        pytest.param(TODAY - 3 * DAY, SAID, True, id="third-day"),
+        pytest.param(TODAY - 4 * DAY, SAID, False, id="fourth-day"),
+        pytest.param(TODAY - 4 * DAY, {}, True, id="said-by-none"),
+        pytest.param(TODAY - 4 * DAY, None, True, id="no-mail-in-between"),
+    ],
+)
+def test_the_first_emails_say_that_they_go_on(
+    plant: Morning, closed_on: date, earlier: dict[str, str] | None, says: bool
+) -> None:
+    plant.configure(SLOT - DAY, addresses=(READER,), language="tr")
+    fell_away(plant, TODAY + 20 * DAY, at("00:30", closed_on))
+    if earlier is not None:
+        left(plant, SLOT - 2 * DAY, earlier)
+
+    look(plant, SLOT)
+    finished_morning(plant.facts.plant, SLOT + DAY)
+    look(plant, SLOT + DAY)
+
+    first, second = bodies()
+    line = "Tahmin e-postaları 30 Kasım Pazartesi gününden sonra da gelmeye devam edecek."  # noqa: RUF001
+    assert (line in first[0], line in first[1]) == (says, says)
+    assert "mail-notice" not in first[1].partition(line)[0].rpartition("<p ")[2]
+    assert line not in second[0] + second[1]
+
+
+def test_the_day_that_fell_away_last_is_the_news(plant: Morning) -> None:
+    fell_away(plant, TODAY + 20 * DAY, SLOT - 6 * DAY)
+    fell_away(plant, TODAY, at("08:00"))
+
+    look(plant, SLOT)
+
+    ((text, _html),) = bodies()
+    assert GOES_ON in text
 
 
 def test_a_mail_without_any_forecast_carries_the_line_too(morning: Morning) -> None:
@@ -232,7 +319,7 @@ def test_a_yes_while_the_email_waits_turns_its_line(plant: Morning) -> None:
     row.refresh_from_db()
     assert row.closed_as == "accepted"
     ((text, html),) = bodies()
-    assert ENDS not in text + html
+    assert LAST not in text + html
     assert GOES_ON in text
     assert GOES_ON in html
 
@@ -248,7 +335,7 @@ def test_a_waiting_email_keeps_its_line_while_the_day_cannot_be_read(plant: Morn
         look(plant, SLOT + MINUTE)
 
     ((text, _html),) = bodies()
-    assert ENDS in text
+    assert LAST in text
 
 
 def test_a_rebuilt_email_keeps_its_line_while_the_day_cannot_be_read(plant: Morning) -> None:
@@ -262,12 +349,12 @@ def test_a_rebuilt_email_keeps_its_line_while_the_day_cannot_be_read(plant: Morn
 
     ((text, html),) = bodies()
     assert "120.00 MWh" in text
-    assert ENDS in text
-    assert ENDS in html
+    assert LAST in text
+    assert LAST in html
 
 
 @pytest.mark.parametrize(
-    ("meanwhile", "line"), [pytest.param("yes", GOES_ON), pytest.param("unreadable", ENDS)]
+    ("meanwhile", "line"), [pytest.param("yes", GOES_ON), pytest.param("unreadable", LAST)]
 )
 def test_what_happens_between_the_last_read_and_the_lock(
     plant: Morning, meanwhile: str, line: str
@@ -298,7 +385,7 @@ def test_what_happens_between_the_last_read_and_the_lock(
 def test_a_line_that_cannot_be_written_is_left_out(plant: Morning) -> None:
     named(plant)
 
-    def fail(_line: object) -> str:
+    def fail(_line: object, *, in_last_mail: bool) -> str:
         raise ValueError("private detail")
 
     plant.patch.setattr(preparation, "last_mail_text", fail)
@@ -306,10 +393,10 @@ def test_a_line_that_cannot_be_written_is_left_out(plant: Morning) -> None:
 
     ((text, _html),) = bodies()
     assert "100.00 MWh" in text
-    assert ENDS not in text
+    assert LAST not in text
 
 
-def test_a_yes_in_the_afternoon_of_the_last_day_misses_nothing(plant: Morning) -> None:
+def test_a_yes_after_the_last_email_is_news_in_the_next(plant: Morning) -> None:
     offer = sent_offer(plant.facts.plant, plant.system.admin, SLOT - DAY)
     named(plant)
 
@@ -319,8 +406,11 @@ def test_a_yes_in_the_afternoon_of_the_last_day_misses_nothing(plant: Morning) -
     assert day_of(plant, steps={"17:00": accept}) == ["09:00"]
     assert day_of(plant, day=TOMORROW) == ["09:00"]
     today, tomorrow = bodies()
-    assert ENDS in today[0]
-    assert "after Tuesday" not in tomorrow[0]
+    assert LAST in today[0]
+    assert GOES_ON in tomorrow[0]
+    region = plant.system.region.pk
+    assert last_mail_line(region, TODAY + 3 * DAY) is not None
+    assert last_mail_line(region, TODAY + 4 * DAY) is None
 
 
 def test_the_forecasts_end_the_night_after_the_mail_that_said_so(plant: Morning) -> None:
@@ -343,6 +433,7 @@ def test_the_forecasts_end_the_night_after_the_mail_that_said_so(plant: Morning)
     row.refresh_from_db()
     assert row.closed_as == "stopped"
     assert day_of(plant, day=TOMORROW) == []
+    assert api._last_mail(region, "Europe/Istanbul") is None
     event = AuditEvent.objects.get(action=AuditAction.DELIVERY_ENDED)
     assert event.details == {"asked_by": ""}
 
@@ -416,21 +507,7 @@ def test_a_plant_mailed_in_the_evening_stops_on_the_mail_of_the_day_before(plant
     plant.schedule.save()
     named(plant)
     evening = at("18:00", TODAY - DAY)
-    earlier = Delivery.objects.create(
-        schedule=plant.schedule,
-        scheduled_for=evening,
-        language="en",
-        region_revision=plant.schedule.region.revision,
-        preparation_deadline=evening + 5 * MINUTE,
-        available_at=evening,
-        status=NotificationDeliveryStatus.SENT,
-        sent_at=evening,
-        transmit_started_at=evening,
-        attempts=1,
-        prepared_message={
-            "report_context": {"last_mail": {"state": "ends", "day": TODAY.isoformat()}}
-        },
-    )
+    earlier = left(plant, evening, {"state": "ends", "day": TODAY.isoformat()})
     plant.at(at("10:00"))
     stop_as_told(operator(plant), plant.system.region.pk)
     assert region_of(plant).delivery_ends_at == at("00:00", TOMORROW)
