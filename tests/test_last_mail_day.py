@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from html import unescape
 from io import StringIO
 from typing import Any
@@ -22,11 +22,12 @@ from psycopg import sql
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ForbiddenError
-from pyracast.notifications import preparation
+from pyracast.notifications import jobs, preparation
 from pyracast.notifications.models import NotificationDelivery as Delivery
-from pyracast.notifications.models import NotificationDeliveryStatus
+from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSchedule
 from pyracast.outreach.departure import last_day_from, may_be_last
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
+from pyracast.outreach.last_mail import close
 from pyracast.outreach.last_mail_letters import end_letter
 from pyracast.outreach.last_mail_operations import (
     LONGEST,
@@ -37,7 +38,7 @@ from pyracast.outreach.last_mail_operations import (
     tell,
     withdraw,
 )
-from pyracast.outreach.models import LastMailDay, Offer, OfferState
+from pyracast.outreach.models import LastMailDay, LastMailDayEnd, Offer, OfferState
 from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.outreach.waiting import Task, WaitingLine, waiting, waiting_lines
 from pyracast.plants import api
@@ -250,6 +251,50 @@ def test_a_waiting_email_keeps_its_line_while_the_day_cannot_be_read(plant: Morn
     assert ENDS in text
 
 
+def test_a_rebuilt_email_keeps_its_line_while_the_day_cannot_be_read(plant: Morning) -> None:
+    named(plant)
+    prepared(plant)
+    plant.publish(SLOT - 10 * MINUTE, 60)
+    plant.patch.setattr(preparation, "LAST_MAIL_LIMIT", timedelta(milliseconds=200))
+
+    with _locked():
+        look(plant, SLOT + MINUTE)
+
+    ((text, html),) = bodies()
+    assert "120.00 MWh" in text
+    assert ENDS in text
+    assert ENDS in html
+
+
+@pytest.mark.parametrize(
+    ("meanwhile", "line"), [pytest.param("yes", GOES_ON), pytest.param("unreadable", ENDS)]
+)
+def test_what_happens_between_the_last_read_and_the_lock(
+    plant: Morning, meanwhile: str, line: str
+) -> None:
+    offer = sent_offer(plant.facts.plant, plant.system.admin, SLOT - DAY)
+    named(plant)
+    plant.patch.setattr(preparation, "LAST_MAIL_LIMIT", timedelta(milliseconds=200))
+    read, reads = jobs._read_before_locks, []
+
+    with psycopg.connect(**connection.get_connection_params()) as other:
+
+        def then_something_happens(*args: Any) -> preparation.ProductionDays:
+            reads.append(read(*args))
+            if len(reads) == 2 and meanwhile == "yes":
+                answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TODAY)
+            elif len(reads) == 2:
+                other.execute("LOCK TABLE outreach_lastmailday IN ACCESS EXCLUSIVE MODE")
+            return reads[-1]
+
+        plant.patch.setattr(jobs, "_read_before_locks", then_something_happens)
+        assert look(plant, SLOT) == ["09:00"]
+
+    assert len(reads) == 2
+    ((text, _html),) = bodies()
+    assert line in text
+
+
 def test_a_line_that_cannot_be_written_is_left_out(plant: Morning) -> None:
     named(plant)
 
@@ -300,6 +345,58 @@ def test_the_forecasts_end_the_night_after_the_mail_that_said_so(plant: Morning)
     assert day_of(plant, day=TOMORROW) == []
     event = AuditEvent.objects.get(action=AuditAction.DELIVERY_ENDED)
     assert event.details == {"asked_by": ""}
+
+
+def test_a_new_send_time_does_not_undo_the_mail_that_said_so(plant: Morning) -> None:
+    named(plant)
+    ReminderSchedule.objects.update(send_time=time(10))
+    assert look(plant, at("10:00")) == ["10:00"]
+    ReminderSchedule.objects.update(send_time=time(9), effective_from=at("10:02"))
+
+    plant.at(at("10:05"))
+    stop_as_told(operator(plant), plant.system.region.pk)
+
+    assert region_of(plant).delivery_ends_at == at("00:00", TOMORROW)
+
+
+@pytest.mark.parametrize("more_time_on", [TODAY, TOMORROW])
+def test_more_time_takes_back_a_told_stop_until_midnight(
+    plant: Morning, more_time_on: date
+) -> None:
+    offer = sent_offer(plant.facts.plant, plant.system.admin, SLOT - 25 * DAY)
+    named(plant)
+    look(plant, SLOT)
+    plant.at(at("14:00"))
+    stop_as_told(operator(plant), plant.system.region.pk)
+    plant.at(at("15:00", more_time_on))
+
+    answer(plant.system.admin, offer.mail, OfferAnswer.TALKING, open_until=offer.starts_on - DAY)
+
+    if more_time_on == TOMORROW:
+        assert region_of(plant).delivery_ends_at == at("00:00", TOMORROW)
+        assert not LastMailDay.objects.filter(closed_as="").exists()
+        return
+    assert region_of(plant).delivery_ends_at is None
+    row = LastMailDay.objects.get(closed_as="")
+    assert (row.day, row.trial, row.told_on) == (last_day_from(offer.starts_on), True, None)
+    assert api._last_mail(plant.system.region.pk, "Europe/Istanbul") == {
+        "state": "goes_on",
+        "day": TODAY.isoformat(),
+    }
+
+
+def test_a_later_day_that_fell_away_does_not_hide_the_told_one(plant: Morning) -> None:
+    withdrawn = named(plant, TODAY + 5 * DAY)
+    close(withdrawn, LastMailDayEnd.WITHDRAWN, SLOT - 8 * DAY)
+    named(plant)
+    look(plant, SLOT)
+    plant.at(at("14:00"))
+    stop_as_told(operator(plant), plant.system.region.pk)
+
+    assert api._last_mail(plant.system.region.pk, "Europe/Istanbul") == {
+        "state": "ends",
+        "day": TODAY.isoformat(),
+    }
 
 
 @pytest.mark.parametrize("day", [TODAY + DAY, TODAY - DAY])

@@ -35,7 +35,14 @@ from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
 from tests.support.invoices import confirm, pay, revision_of, write_invoice
 from tests.support.last_mail import named_day
-from tests.support.offers import SENTENCE, answer, planned_offer, plant_of, typed_firm
+from tests.support.offers import (
+    SENTENCE,
+    answer,
+    planned_offer,
+    plant_of,
+    typed_firm,
+    write_offer,
+)
 from tests.support.outbox import deliver_mail
 from tests.support.outreach import (
     CONNECTED,
@@ -44,6 +51,7 @@ from tests.support.outreach import (
     Mailbox,
     firm_with_team,
     local,
+    plan,
     platform_operator,
     sender,
 )
@@ -54,6 +62,8 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth
 TODAY = NOON.date()
 DAY = timedelta(days=1)
 ASKED = "Ms Gök, by email on 24 December"
+# A paid period that leaves the offer room to stay open.
+LATER = {"starts_on": date(2027, 3, 15), "ends_on": date(2028, 3, 14)}
 
 
 @pytest.fixture(autouse=True)
@@ -155,7 +165,7 @@ def test_the_last_day_follows_the_offer_and_never_comes_back(
 ) -> None:
     row = named_day(Plant.objects.get(), operator, date(2027, 1, 12))
 
-    sent_offer(operator, firm, valid_until=date.fromisoformat(valid_until))
+    sent_offer(operator, firm, valid_until=date.fromisoformat(valid_until), **LATER)
 
     assert open_day() == date.fromisoformat(last_mail)
     row.refresh_from_db()
@@ -164,7 +174,7 @@ def test_the_last_day_follows_the_offer_and_never_comes_back(
 
 def test_an_offer_kept_open_twice_moves_the_day_twice(operator: User, firm: Firm) -> None:
     named_day(Plant.objects.get(), operator, date(2027, 1, 12), told=False)
-    offer = sent_offer(operator, firm, valid_until=date(2027, 1, 17))
+    offer = sent_offer(operator, firm, valid_until=date(2027, 1, 17), **LATER)
     for until, last_mail in (
         (date(2027, 1, 29), date(2027, 2, 1)),
         (date(2027, 2, 7), date(2027, 2, 8)),
@@ -187,7 +197,7 @@ def test_an_offer_moves_only_the_day_of_its_own_plant(operator: User, firm: Firm
     for plant in (offered, other):
         named_day(plant, operator, date(2027, 1, 12))
 
-    sent_offer(operator, firm, plant=offered)
+    sent_offer(operator, firm, plant=offered, **LATER)
 
     days = dict(LastMailDay.objects.filter(closed_as="").values_list("plant", "day"))
     assert days == {offered.pk: date(2027, 2, 1), other.pk: date(2027, 1, 12)}
@@ -200,8 +210,47 @@ def test_a_plant_without_a_day_gets_none_from_an_offer(operator: User, firm: Fir
 
 def test_a_typed_offer_moves_the_day_of_the_plant_it_means(operator: User, firm: Firm) -> None:
     named_day(Plant.objects.get(), operator, date(2027, 1, 12))
-    sent_offer(operator, typed_firm(operator, firm.name.upper()))
+    sent_offer(operator, typed_firm(operator, firm.name.upper()), **LATER)
     assert open_day() == date(2027, 2, 1)
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_no_draft_from_before_the_trial_bills_its_days(
+    operator: User, firm: Firm, typed: bool
+) -> None:
+    receiver = typed_firm(operator, firm.name.upper()) if typed else firm
+    draft = write_offer(operator, receiver)
+    named_day(Plant.objects.get(), operator, date(2027, 1, 12), told=False)
+
+    with pytest.raises(DomainError, match="not on 1 January 2027"):
+        plan(operator, draft, NOON)
+
+    assert Offer.objects.get().state == OfferState.DRAFT
+    assert open_day() == date(2027, 1, 12)
+
+
+def test_an_offer_on_trial_stays_open_only_until_its_paid_period(
+    operator: User, firm: Firm
+) -> None:
+    offer = sent_offer(operator, firm, starts_on=date(2027, 2, 8))
+    named_day(Plant.objects.get(), operator, date(2027, 2, 1), told=False)
+
+    with pytest.raises(DomainError, match="not on 8 February 2027"):
+        answer(operator, offer.mail, OfferAnswer.TALKING, open_until=date(2027, 2, 8))
+    assert open_day() == date(2027, 2, 1)
+
+    answer(operator, offer.mail, OfferAnswer.TALKING, open_until=date(2027, 2, 7))
+    assert open_day() == date(2027, 2, 8)
+
+
+def test_an_answer_about_an_older_offer_is_recorded_during_a_trial(
+    operator: User, firm: Firm
+) -> None:
+    offer = sent_offer(operator, firm)
+    named_day(Plant.objects.get(), operator, date(2027, 2, 1), told=False)
+    answer(operator, offer.mail, OfferAnswer.TALKING)
+    offer.refresh_from_db()
+    assert offer.state == OfferState.TALKING
 
 
 def test_the_told_day_lies_after_the_offers(operator: User, firm: Firm) -> None:
@@ -273,13 +322,18 @@ def test_the_offer_of_a_plant_on_trial_starts_after_its_last_day(
     assert OfferForm(firm, typed | {"starts_on": "2027-01-01"}).is_valid()
 
 
-def test_an_offer_ends_early_and_stays_accepted_and_paid(operator: User, firm: Firm) -> None:
+def test_an_offer_ends_early_and_stays_accepted_and_paid(
+    console: Client, operator: User, firm: Firm
+) -> None:
     plant = Plant.objects.select_related("region__tenant").get()
     mailed(plant)
     offer = accepted_offer(operator, firm)
     confirm(operator, offer)
     write_invoice(operator, offer, "PYR-1", TODAY, date(2027, 1, 24))
+    page = reverse("admin:workspace_email_offer_answer", args=(offer.mail_id,))
+    assert "Cancel the invoice first" in shown(console.get(page))
     pay(operator, offer, TODAY)
+    assert "Cancel the invoice first" not in shown(console.get(page))
     last = date(2027, 3, 31)
 
     end_early(operator, offer, last)
@@ -315,6 +369,30 @@ def test_the_forecasts_go_on_until_an_early_end(
         stop(local("2027-01-13 14:00"))
     stop(local("2027-01-14 14:00"))
     assert Region.objects.get().delivery_ends_at == local("2027-01-15 00:00")
+
+    end_early(operator, offer, date(2027, 1, 13))
+    assert Region.objects.get().delivery_ends_at == local("2027-01-15 00:00")
+    end_early(operator, offer, date(2027, 1, 29))
+    assert Region.objects.get().delivery_ends_at is None
+
+    stop(local("2027-01-29 14:00"))
+    monkeypatch.setattr(timezone, "now", lambda: local("2027-02-10 14:00"))
+    end_early(operator, offer, date(2027, 2, 9))
+    assert Region.objects.get().delivery_ends_at == local("2027-01-30 00:00")
+
+
+def test_a_later_end_takes_the_told_day_away(operator: User, firm: Firm) -> None:
+    plant = Plant.objects.get()
+    offer = accepted_offer(operator, firm)
+    end_early(operator, offer, date(2027, 1, 14))
+    row = named_day(plant, operator, date(2027, 1, 14))
+
+    end_early(operator, offer, date(2027, 1, 13))
+    assert open_day() == row.day
+    end_early(operator, offer, date(2027, 1, 29))
+
+    row.refresh_from_db()
+    assert row.closed_as == "accepted"
 
 
 def test_a_new_offer_takes_the_days_an_early_end_left(operator: User, firm: Firm) -> None:

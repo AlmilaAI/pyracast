@@ -13,7 +13,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.outreach.forecast_delivery import turn_on_for_accepted
+from pyracast.outreach.forecast_delivery import turn_on_for_accepted, turn_on_for_later_end
 from pyracast.outreach.invoices import valid_invoice
 from pyracast.outreach.last_mail_operations import follow_offer, lock_plants
 from pyracast.outreach.models import (
@@ -325,7 +325,9 @@ def record_answer(
             "end_asked_by",
         ]
     )
-    follow_offer(operator, offer)
+    if answer == OfferAnswer.ENDED:
+        turn_on_for_later_end(operator, offer)
+    follow_offer(operator, offer, open_longer=offer.last_day > last_day)
     if answer == OfferAnswer.NO_MORE_MAIL:
         record_mail_refusal(mail, RefusalSource.TOLD, now, recorded_by=operator.pk)
     evidence = {

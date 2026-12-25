@@ -2,11 +2,11 @@
 nothing here writes or needs more than the one table."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from enum import StrEnum
-from zoneinfo import ZoneInfo
 
 from pyracast.outreach.models import LastMailDay, LastMailDayEnd
+from pyracast.regions.delivery import last_delivered_day
 from pyracast.regions.models import Region
 
 
@@ -66,11 +66,10 @@ def last_mail_line(region_id: int, today: date) -> LastMailLine | None:
         return None
     standing = next((row for row in rows if row.closed_as == ""), None)
     told = next((row for row in rows if row.told_on is not None), None)
-    ends_at = rows[0].plant.region.delivery_ends_at
-    if ends_at is not None:
-        zone = ZoneInfo(rows[0].plant.region.timezone)
-        last = ends_at.astimezone(zone).date() - timedelta(days=1)
-        return LastMailLine(LastMailState.ENDS, last) if told and told.day == last else None
+    last = last_delivered_day(rows[0].plant.region)
+    if last is not None:
+        as_told = any(row.told_on is not None and row.day == last for row in rows)
+        return LastMailLine(LastMailState.ENDS, last) if as_told else None
     if standing and standing.told_on is not None:
         return LastMailLine(LastMailState.ENDS, standing.day)
     if told:

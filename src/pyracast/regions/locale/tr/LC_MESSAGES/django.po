@@ -6519,6 +6519,13 @@ msgid "This plant is not one of the company's."
 msgstr "Bu santral firmanın santrallerinden biri değil."
 
 msgid ""
+"This plant is on trial: the paid period must start after the offer's last "
+"day, not on %(day)s. Write an offer with a later start."
+msgstr ""
+"Bu santral denemede: ücretli dönem %(day)s günü değil, teklifin son gününden"
+" sonra başlamalı. Başlangıcı daha geç olan bir teklif yazın."
+
+msgid ""
 "This plant is on trial: the paid period starts after the offer's last day."
 msgstr ""
 "Bu santral denemede: ücretli dönem, teklifin son gününden sonra başlar."

@@ -14,9 +14,9 @@ A platform administrator sends one person a numbered offer for one plant from Em
   Mail and page say that silence ends the forecast emails only where somebody of the firm gets them
   (`outreach/people.py`).
 - **Trial.** The operator names a plant's last mail day by hand (`last_mail_operations.py`); no plant gets one by
-  itself. It is a working day before two others. A sent or extended offer moves it past its own last day, a yes closes
-  it. The offer of a plant on trial starts after the offer's last day. The company is told a week ahead; only the
-  operator's press on that day ends anything.
+  itself. It is a working day before two others. A sent or extended offer moves it past its own last day, even once
+  that evening's stop is pressed; a yes closes it. The paid period starts after the offer's last day; more time than
+  that needs a new offer. The company is told a week ahead; only the operator's press on that day ends anything.
 - **Number.** Never used twice.
 - **Last day.** The day on the paper, or a later one we promised (`Offer.last_day`); every rule asks this one.
   "We are talking" may set a later day, up to the end of the period; the page then shows the text for the company. An
@@ -31,7 +31,7 @@ A platform administrator sends one person a numbered offer for one plant from Em
   An acceptance turns [forecasts](forecast-email.md#settings) that were off on again; where a typed name fits several
   plants, the offer's page asks which.
 - **Early end.** An accepted offer may end on an earlier day: it stays accepted and its invoice paid, but it covers no
-  later day. Money given back is a note.
+  later day. A later one brings forecasts back. Money given back is a note.
 - **Confirmation.** An accepted offer's page shows the text to send by hand as an answer to the acceptance; no
   code sends it. A late acceptance holds only once it is confirmed in writing. The
   recorded day of the confirmation falls away when state, name, role or date of the acceptance is corrected.

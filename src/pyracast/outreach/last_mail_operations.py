@@ -23,6 +23,7 @@ from pyracast.outreach.forecast_delivery import (
     _locked,
     _operator,
     end_tonight,
+    turn_on,
 )
 from pyracast.outreach.last_mail import LastMailState, close, open_day
 from pyracast.outreach.models import (
@@ -37,6 +38,7 @@ from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.plants.capacity import local_day
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import Plant
+from pyracast.regions.delivery import delivery_is_on, last_delivered_day
 from pyracast.regions.models import Region
 
 TRIAL_LENGTH = timedelta(days=30)
@@ -215,14 +217,20 @@ def tell(access: Platform, region_id: int, seen: date | None, told: date) -> Las
     return row
 
 
+def _latest_regular_mail(schedule: ReminderSchedule, now: datetime) -> int | None:
+    if slots := due_slots(schedule, now):
+        return regular_deliveries(schedule, slots, now).get(slots[-1])
+    # Saved settings make no earlier slot due any more; the email that left before them counts.
+    regular = NotificationDelivery.objects.filter(schedule=schedule, gate="")
+    return regular.order_by("-pk").values_list("pk", flat=True).first()
+
+
 def _latest_mail_told(region: Region, day: date, now: datetime) -> bool:
     """A plant without emails to its firm was told by hand alone."""
     if not regions_mailing_their_firm([region.pk]):
         return True
     schedule = ReminderSchedule.objects.select_related("region").get(region=region)
-    if not (slots := due_slots(schedule, now)):
-        return False
-    if (delivery_id := regular_deliveries(schedule, slots, now).get(slots[-1])) is None:
+    if (delivery_id := _latest_regular_mail(schedule, now)) is None:
         return False
     line = "prepared_message__report_context__last_mail"
     return (
@@ -262,15 +270,41 @@ def lock_plants(offers: list[Offer]) -> None:
     _locked([region_ids[0] for offer in offers if len(region_ids := regions_of(offer)) == 1])
 
 
-def follow_offer(operator: User, offer: Offer) -> None:
+def _ending(region: Region, now: datetime) -> LastMailDay | None:
+    """The row whose day still ends the forecasts, also after the stop was pressed on that day."""
+    last = last_delivered_day(region)
+    if last is None or not delivery_is_on(region, now):
+        return open_day(region)
+    stopped = LastMailDay.objects.filter(
+        plant__region=region, closed_as=LastMailDayEnd.STOPPED, day=last
+    )
+    return stopped.order_by("-pk").first()
+
+
+def follow_offer(operator: User, offer: Offer, *, open_longer: bool) -> None:
     """Call it in the transaction that lets the firm accept the offer until its last day: nobody
     stops the forecasts of a firm that may still say yes. Of an offer that fits several plants
     only the operator knows which one it is for."""
     region_ids = regions_of(offer)
     if offer.state not in UNSETTLED or len(region_ids) != 1:
         return
+    now = timezone.now()
     for region in _locked(region_ids):
-        row = open_day(region)
+        if (row := _ending(region, now)) is None:
+            continue
+        if open_longer and row.trial and offer.starts_on <= offer.last_day:
+            raise _refuse(
+                _(
+                    "This plant is on trial: the paid period must start after the offer's last "
+                    "day, not on %(day)s. Write an offer with a later start."
+                )
+                % {"day": formats.date_format(offer.starts_on, "j F Y")}
+            )
         day = last_day_from(offer.last_day + timedelta(days=1))
-        if row is not None and row.day < day:
-            _move(row, day, operator, timezone.now())
+        if row.day >= day:
+            continue
+        if row.closed_as == "":
+            _move(row, day, operator, now)
+        else:
+            turn_on(operator, region.pk)
+            _open(row.plant, day, operator, now, trial=row.trial)

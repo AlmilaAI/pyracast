@@ -2,7 +2,7 @@
 recorded yes brings them back too. Locks: the operator, the workspace, the plant."""
 
 from collections.abc import Collection
-from datetime import datetime, timedelta
+from datetime import date, datetime
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -20,13 +20,13 @@ from pyracast.notifications.formats import long_day
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.regular_plan import first_slot
 from pyracast.orchestration.models import RestoreHold
-from pyracast.outreach.last_mail import close_open_day
+from pyracast.outreach.last_mail import close_open_day, open_day
 from pyracast.outreach.models import LastMailDay, LastMailDayEnd, Offer, OfferState
 from pyracast.outreach.offers import accepted_offers_from, istanbul_day, regions_of
 from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.plants.models import Plant
 from pyracast.regions.audit import record_audit
-from pyracast.regions.delivery import next_midnight
+from pyracast.regions.delivery import last_delivered_day, next_midnight
 from pyracast.regions.models import AuditAction, AuditEvent, Region
 
 
@@ -95,7 +95,7 @@ def end_tonight(operator: User, region: Region, asked_by: str) -> None:
 
 @transaction.atomic
 def turn_on_again(access: Platform, region_id: int) -> None:
-    _turn_on(_operator(access), region_id)
+    turn_on(_operator(access), region_id)
 
 
 def turn_on_for_accepted(operator: User, offer: Offer) -> None:
@@ -105,10 +105,24 @@ def turn_on_for_accepted(operator: User, offer: Offer) -> None:
         return
     region_ids = regions_of(offer)
     if len(region_ids) == 1:
-        _turn_on(operator, region_ids[0], accepted=True)
+        turn_on(operator, region_ids[0], accepted=True)
 
 
-def _turn_on(operator: User, region_id: int, *, accepted: bool = False) -> None:
+def turn_on_for_later_end(operator: User, offer: Offer) -> None:
+    """Call it under the plant's lock once the early end of an accepted offer is recorded: a stop
+    or a last mail day before the last day the offer now covers falls away."""
+    region_ids = regions_of(offer)
+    if offer.covered_until < istanbul_day(timezone.now()) or len(region_ids) != 1:
+        return
+    for region in _locked(region_ids):
+        row = open_day(region)
+        last = last_delivered_day(region) or (row.day if row else None)
+        if last is not None and last < offer.covered_until:
+            turn_on(operator, region.pk, accepted=True)
+
+
+def turn_on(operator: User, region_id: int, *, accepted: bool = False) -> None:
+    """Call it in the transaction of what brings the forecasts back."""
     for region in _locked([region_id]):
         if accepted:
             close_open_day(region, LastMailDayEnd.ACCEPTED, timezone.now())
@@ -171,8 +185,7 @@ def last_email_letter(region: Region, plant_name: str) -> str:
     the last day with an email is today."""
     if (schedule := _schedule_to_the_firm(region)) is None:
         return ""
-    ends_at = cast(datetime, region.delivery_ends_at)
-    day = ends_at.astimezone(ZoneInfo(region.timezone)).date() - timedelta(days=1)
+    day = cast(date, last_delivered_day(region))
     with translation.override(schedule.language):
         return _(
             "Understood, thank you. The last forecast email for %(plant)s comes on %(day)s. Your "

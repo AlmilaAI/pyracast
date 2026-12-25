@@ -511,7 +511,7 @@ def plan_mails(
     for mail, composed in zip(waiting, looked_at.compositions, strict=True):
         _issue_offer(mail, sender, now, planned_at)
         if mail.kind == OutreachKind.OFFER:
-            follow_offer(operator, mail.offer)
+            follow_offer(operator, mail.offer, open_longer=True)
         _plan(mail, composed, sender, planned_at)
         _log(operator, mail, CHANGE, f"Planned for {planned_at.isoformat()}.")
     return waiting
