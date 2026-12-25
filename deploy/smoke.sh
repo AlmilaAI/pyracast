@@ -646,17 +646,20 @@ send_import() {
 "${compose[@]}" stop -t 30 api web
 "${secure_curl[@]}" --output /dev/null https://localhost:18443/app/ &
 held_page=$!
-"${secure_curl[@]}" "${member[@]}" --output /dev/null "$imports" &
+"${secure_curl[@]}" "${member[@]}" --output /dev/null --write-out '%{time_total}' "$imports" \
+  > "$temporary/held-seconds" &
 held_read=$!
 send_import > "$temporary/held-import" &
 held_import=$!
-# With their start, api and web are away for about 6 seconds.
+# Their start takes the rest of the 6 seconds the read must have waited.
 sleep 5
 "${compose[@]}" start api web
 wait "$held_page"
 wait "$held_read"
 wait "$held_import"
 [[ $(<"$temporary/held-import") == 201 ]]
+echo "The gateway held a read for $(<"$temporary/held-seconds") s."
+jq -e '. >= 6' "$temporary/held-seconds" >/dev/null
 "${compose[@]}" exec -T api python -c '
 import sys
 import django
