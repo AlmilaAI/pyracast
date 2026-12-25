@@ -69,7 +69,7 @@ def _report(*days: ReportDay, stale: bool = False) -> ForecastReport:
         timezone="Europe/Berlin",
         prepared_at=datetime(2026, 10, 26, 13, 5, tzinfo=UTC),
         days=days
-        or (_day(TODAY, intervals=(_interval(10, 0.0), _interval(11, None))), _day(TOMORROW)),
+        or (_day(TODAY, intervals=(_interval(10, 0.5), _interval(11, None))), _day(TOMORROW)),
         display_units=display_units_for(None, None),
         stale=stale,
     )
@@ -306,7 +306,7 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
 
 def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> None:
     partial = replace(_interval(11, 0.75), complete=False)
-    sheet = _sheet(_report(_day(TODAY, intervals=(_interval(10, 0.0), partial)), _day(TOMORROW)))
+    sheet = _sheet(_report(_day(TODAY, intervals=(_interval(10, 0.5), partial)), _day(TOMORROW)))
     assert sheet.max_row == 18
     assert sheet.max_column == 3
     assert sheet.freeze_panes is None
@@ -337,7 +337,7 @@ def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> Non
     assert sheet["A17"].value == datetime(2026, 10, 26, 11)
     assert sheet["B17"].value == datetime(2026, 10, 26, 12)
     assert sheet["A17"].number_format == sheet["B17"].number_format == "hh:mm"
-    assert sheet["C17"].value == 0
+    assert sheet["C17"].value == 0.5
     assert sheet["C17"].data_type == "n"
     assert sheet["C17"].number_format == "#,##0.000"
     assert sheet["C17"].font.color.rgb.endswith(INK)

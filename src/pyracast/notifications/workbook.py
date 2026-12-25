@@ -18,7 +18,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.local_time import local_day_bounds
 from pyracast.notifications.formats import day_text, utc_offset
-from pyracast.notifications.presentation import Figure, figure, interval_value
+from pyracast.notifications.presentation import Figure, figure, interval_value, listed_intervals
 from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
@@ -267,7 +267,7 @@ def _interval_section(
         _row(sheet, row, widths, _INK, [(day.day, len(widths), day_format)])
         row += 1
         _row(sheet, row, widths, _INK, titles)
-        for item in items:
+        for item in listed_intervals(items, units):
             row += 1
             cells = [
                 _time(item.start, zone, offset=offset),

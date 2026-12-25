@@ -525,6 +525,25 @@ def solar_day(
     }
 
 
+def tomorrow_message(
+    day: date,
+    normal: dict[str, object],
+    outage: dict[str, object] | None = None,
+    *,
+    zone: str = "Europe/Istanbul",
+) -> dict[str, str]:
+    source = context(normal, outage, status="estimated")
+    source["timezone"] = zone
+    days = cast(list[dict[str, object]], source["days"])
+    days[0]["date"] = (day - timedelta(days=1)).isoformat()
+    days[1]["date"] = day.isoformat()
+    return rendered(source)
+
+
+def body_hours(message: dict[str, str]) -> list[tuple[str, str]]:
+    return re.findall(r"^(\d\d:\d\d)  (\S+)$", message["body"], re.MULTILINE)
+
+
 def tomorrow_file(
     day: date,
     normal: dict[str, object],
@@ -533,12 +552,8 @@ def tomorrow_file(
     zone: str = "Europe/Istanbul",
 ) -> dict[str, list[tuple[object, ...]]]:
     """What the attached file lists of tomorrow under each heading: from, to and values."""
-    source = context(normal, outage, status="estimated")
-    source["timezone"] = zone
-    days = cast(list[dict[str, object]], source["days"])
-    days[0]["date"] = (day - timedelta(days=1)).isoformat()
-    days[1]["date"] = day.isoformat()
-    book = load_workbook(BytesIO(b64decode(rendered(source)["attachment_base64"])))
+    message = tomorrow_message(day, normal, outage, zone=zone)
+    book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
     listed: dict[str, list[tuple[object, ...]]] = {}
     heading, block = "", None
     for first, second, *values in book.worksheets[0].iter_rows(values_only=True):
@@ -571,11 +586,67 @@ def test_the_file_lists_only_the_daylight_hours_of_tomorrow(
     assert hours == [(f"{hour:02}:00", f"{hour + 1:02}:00", 1.5) for hour in range(first, last + 1)]
 
 
-def test_a_daylight_hour_without_a_forecast_stays_in_the_file_and_is_empty() -> None:
+@pytest.mark.parametrize("clock", ["07:00", "12:00", "17:00"])
+def test_a_daylight_hour_without_a_forecast_stays_and_is_empty(clock: str) -> None:
     day = date(2026, 12, 25)
-    hours = tomorrow_file(day, solar_day(day, without_forecast=("12:00",)))["Hourly values"]
+    normal = solar_day(day, without_forecast=(clock,))
+    hours = tomorrow_file(day, normal)["Hourly values"]
     assert len(hours) == 11
-    assert [begin for begin, _, energy in hours if energy is None] == ["12:00"]
+    assert [begin for begin, _, energy in hours if energy is None] == [clock]
+    listed = body_hours(tomorrow_message(day, normal))
+    assert len(listed) == 11
+    assert [begin for begin, energy in listed if energy == "—"] == [clock]
+
+
+def _with_energy(payload: dict[str, object], energies: dict[str, float]) -> dict[str, object]:
+    for row in cast(list[dict[str, object]], payload["intervals"]):
+        start = datetime.fromisoformat(cast(str, row["start"]))
+        clock = start.astimezone(ZoneInfo("Europe/Istanbul")).strftime("%H:%M")
+        row["energy_mwh"] = energies.get(clock, row["energy_mwh"])
+    return payload
+
+
+def test_the_hours_start_and_end_with_one_that_does_not_read_zero() -> None:
+    day = date(2026, 12, 25)
+    faint = {"07:00": 0.0004, "08:00": 0.0005, "12:00": 0.0, "16:00": 0.0, "17:00": 0.0004}
+    normal = _with_energy(solar_day(day), faint)
+    message = tomorrow_message(day, normal)
+    listed = body_hours(message)
+    assert [clock for clock, _ in listed] == [f"{hour:02}:00" for hour in range(8, 16)]
+    assert dict(listed) | {"08:00": "0.001", "12:00": "0.000"} == dict(listed)
+    hours = tomorrow_file(day, normal)["Hourly values"]
+    assert [(begin, f"{energy:.3f}") for begin, _, energy in hours] == listed
+    total = tomorrow_message(day, solar_day(day))["body"].splitlines()
+    assert (
+        [line for line in message["body"].splitlines() if "16.50 MWh" in line]
+        == [line for line in total if "16.50 MWh" in line]
+        != []
+    )
+
+
+def test_the_quarters_start_and_end_with_one_that_does_not_read_zero() -> None:
+    day = date(2026, 12, 25)
+    faint = {"07:45": 0.0004, "12:00": 0.0, "17:00": 0.0, "17:15": 0.0004}
+    listed = tomorrow_file(day, _with_energy(solar_day(day, minutes=15, energy=0.25), faint))
+    quarters = listed["15-minute values"]
+    assert (quarters[0], quarters[-1]) == (("08:00", "08:15", 0.25), ("16:45", "17:00", 0.25))
+    assert ("12:00", "12:15", 0) in quarters
+    hours = listed["Hourly values"]
+    assert (hours[0][0], hours[-1][0]) == ("08:00", "16:00")
+
+
+def test_a_stop_at_the_edge_of_the_day_keeps_its_hours_as_zero() -> None:
+    day = date(2026, 12, 25)
+    faint = {"07:00": 0.0004}
+    stopped = {"07:00": 0.0, "08:00": 0.0, "09:00": 0.0}
+    normal = _with_energy(solar_day(day), faint)
+    outage = _with_energy(solar_day(day), stopped)
+    assert body_hours(tomorrow_message(day, normal, outage))[:3] == [
+        ("08:00", "0.000"),
+        ("09:00", "0.000"),
+        ("10:00", "1.500"),
+    ]
+    assert tomorrow_file(day, normal, outage)["Hourly values"][0] == ("08:00", "09:00", 0, 1.5)
 
 
 def test_a_stopped_daylight_hour_stays_in_the_file_as_zero() -> None:
