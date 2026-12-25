@@ -26,8 +26,10 @@ cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.
   /source/reset_database.py /source/install-units.sh /source/release_record.py \
   /source/release_state.py /source/release_environment.py /source/host_contract.py \
   /source/edge_gate.py \
-  /source/release_recovery.py /source/one-off.sh /fixture/deploy/
-cp -R /source/systemd /fixture/deploy/
+  /source/release_recovery.py /source/one-off.sh /source/routes.yml /source/origin-pull-off.pem \
+  /fixture/deploy/
+cp -R /source/systemd /source/gateway /source/postgres /source/rabbitmq /fixture/deploy/
+export LIGHT='Light release: only the application containers are replaced.'
 # The installer's look for running api one-offs, as the docker mock receives it.
 export ONE_OFF_SCAN='ps --filter label=com.docker.compose.project=pyracast --filter label=com.docker.compose.service=api --filter label=com.docker.compose.oneoff=True --format {{.Names}} {{.Label "pyracast.rehearsal"}}'
 units=(pyracast-backup.service pyracast-backup.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
@@ -58,7 +60,12 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
     cp "$4/runtime.env" /role
   fi
   if [[ ${1:-} == */backup.py ]]; then
-    test -f /var/lib/pyracast/release-blocked || exit 90
+    # A light release dumps while the site is open; any other one dumps a database nobody writes to.
+    if grep -Fxq "$LIGHT" /result; then
+      test ! -e /var/lib/pyracast/release-blocked || exit 90
+    else
+      test -f /var/lib/pyracast/release-blocked || exit 90
+    fi
     test ! -e /support-changed || exit 91
     touch /backup-entered
     case "$MODE" in backup|first-backup|resume-failed|maintenance-backup) exit 45 ;; esac
@@ -114,6 +121,7 @@ else
   [[ "$*" != *'--insecure'* ]] || exit 93
   case "$MODE" in
     tls) exit 60 ;;
+    light-unready) if [[ ! -e /unready ]]; then touch /unready; exit 22; fi; printf 'ok\n' ;;
     response) printf 'unavailable\n' ;;
     resume-unready|resume-after-broker-failed|killed-recovery-cleanup) exit 22 ;;
     finished-unacknowledged-unready) if [[ $RUN == 2 ]]; then exit 22; fi; printf 'ok\n' ;;
@@ -220,6 +228,14 @@ if [[ $1 == compose ]]; then
     grep -q "^$name=." "$environment" || { echo "required variable $name is missing a value" >&2; exit 94; }
   done
 fi
+# Compose hashes a service as rendered: its image, the secrets it gets and the paths it mounts.
+service_hash() {
+  case $1 in
+    postgres) cat "$(sed -n 's/^DATABASE_ENV_FILE=//p' "$environment")" ;;
+    rabbitmq) cat "$(sed -n 's/^BROKER_ENV_FILE=//p' "$environment")" ;;
+    gateway) grep -E '^(GATEWAY_ROUTES|ORIGIN_PULL|ORIGIN_PULL_CA)=' "$environment" ;;
+  esac | cat - <(grep "^${1^^}_IMAGE=" "$environment") | sha256sum | cut -d' ' -f1
+}
 # A container whose runtime secret the role's password does not match cannot connect.
 connects() { cmp -s /role "$1/runtime.env" || exit 58; }
 # A clean shutdown stopped PostgreSQL by hand; only starting its container brings it back.
@@ -284,6 +300,12 @@ case "$MODE:$*" in
   support-rabbit:*' up -d rabbitmq' | resume-unready:*' up -d rabbitmq') exit 42 ;;
   support-postgres:*' up -d postgres') exit 46 ;;
   migration:*' run --rm --no-deps migrate' | maintenance-migration:*' run --rm --no-deps migrate' | maintenance-replaced:*' run --rm --no-deps migrate' | maintenance-prepared:*' run --rm --no-deps migrate' | retry-*:*' run --rm --no-deps migrate') exit 43 ;;
+  light-worker-unhealthy:*"$NEW_RELEASE"*' up '*' worker notifications') exit 44 ;;
+  light-killed:*"$NEW_RELEASE"*' up '*' worker notifications' | light-retry:*"$NEW_RELEASE"*' up '*' worker notifications' | light-killed-promoted:*' up '*' dispatcher background')
+    if [[ $RUN == 1 ]]; then kill -KILL "$PPID"; fi
+    ;;
+  light-hash-unreadable:*' config --hash '*) exit 14 ;;
+  light-migration:*' run --rm --no-deps migrate pyracast migrate --check') if [[ ! -e /support-changed ]]; then exit 1; fi ;;
   held-then-rebooted:*' run --rm --no-deps migrate') if [[ $RUN == 1 ]]; then exit 43; fi ;;
   stray-tempfail:*' run --rm --no-deps migrate') exit 75 ;;
   stray-overtaken:*' run --rm --no-deps migrate') exit 4 ;;
@@ -321,13 +343,20 @@ case "$MODE:$*" in
     ;;
 esac
 case "$*" in
-  *' stop -t 100 api web') rm -f /app-running ;;
+  *' stop -t 100 api') rm -f /app-running ;;
   *'current/deploy/compose.yaml up -d --wait --wait-timeout 180')
     connects "$PREVIOUS_SECRETS"
     cp "$PREVIOUS_SECRETS/runtime.env" /resumed-with
     touch /app-running
     ;;
   *' up -d --wait --wait-timeout 180 --scale background=0') connects "$RELEASE_SECRETS"; touch /app-running ;;
+  *' up -d --no-deps --wait --wait-timeout 180 api web') connects "$RELEASE_SECRETS"; touch /app-running ;;
+  *' config --hash '*) printf '%s %s\n' "${!#}" "$(service_hash "${!#}")" ;;
+  *' ps --quiet postgres' | *' ps --quiet rabbitmq' | *' ps --quiet gateway') printf '%s-container\n' "${!#}" ;;
+  'inspect --format {{.State.Health.Status}} '*)
+    if [[ ! -e /support/${!#} ]]; then exit 1; fi
+    cat "/support/${!#}"
+    ;;
   *' run --rm --no-deps api python -c import django'*) connects "$RELEASE_SECRETS" ;;
   *' config --format json') printf '{"services": {"postgres": {"image": "postgres@sha256:fixture"}}}\n' ;;
   *' config --format json --no-env-resolution')
@@ -371,6 +400,9 @@ web_image=$repository/web@sha256:22222222222222222222222222222222222222222222222
 gateway_image=$repository/gateway@sha256:3333333333333333333333333333333333333333333333333333333333333333
 postgres_image=$repository/postgres@sha256:1111111111111111111111111111111111111111111111111111111111111111
 rabbitmq_image=$repository/rabbitmq@sha256:6666666666666666666666666666666666666666666666666666666666666666
+rebuilt_gateway_image=$repository/gateway@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+rebuilt_postgres_image=$repository/postgres@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+rebuilt_rabbitmq_image=$repository/rabbitmq@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 retired_rabbitmq_image=$repository/rabbitmq@sha256:7777777777777777777777777777777777777777777777777777777777777777
 previous_rabbitmq_image=$repository/rabbitmq@sha256:9999999999999999999999999999999999999999999999999999999999999999
 public_broker=rabbitmq@sha256:8888888888888888888888888888888888888888888888888888888888888888
@@ -380,13 +412,13 @@ older_release=/opt/pyracast/releases/3333333333333333333333333333333333333333-44
 release_run=$revision-77-1
 helper_marker=0123456789abcdef0123456789abcdef
 retry_refused="This maintenance is not this release's: an operator acted on it after the first try. The automatic retry changed nothing; release again by hand when the operator is done."
-recovery_modes=" killed-backup killed killed-recovery-cleanup resume-after-broker-failed mixed-handoff "
+recovery_modes=" light-killed killed-backup killed killed-recovery-cleanup resume-after-broker-failed mixed-handoff "
 
 release_directory() {
   printf '/opt/pyracast/releases/%s-%s' "$revision" "$(printf '%s\n' "$@" | sha256sum | cut -c1-12)"
 }
-new_release=$(release_directory "$backend_image" "$web_image" "$gateway_image" "$postgres_image" "$rabbitmq_image")
-export NEW_RELEASE=$new_release
+usual_release=$(release_directory "$backend_image" "$web_image" "$gateway_image" "$postgres_image" "$rabbitmq_image")
+rebuilt_gateway_release=$(release_directory "$backend_image" "$web_image" "$rebuilt_gateway_image" "$postgres_image" "$rabbitmq_image")
 previous_build=$(release_directory "$rebuilt_backend_image" "$web_image" "$gateway_image" "$postgres_image" "$rabbitmq_image")
 
 run_cancelled_release() {
@@ -657,8 +689,57 @@ forward_after_reboot() {
   absent "$new_release/deploy/compose.yaml up"
   cmp /rows-after /database.rows
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production; do
+# The serving release beside which a release is light: host.json's secrets, the same support folders,
+# and support containers that carry the hashes of its configuration. Most modes break one condition.
+unchanged_support() {
+  local service files hash
+  printf 'PGUSER=new-runtime\n' >"$PREVIOUS_SECRETS/runtime.env"
+  printf 'RABBITMQ_DEFAULT_PASS=new-password\n' >"$PREVIOUS_SECRETS/broker.env"
+  printf 'POSTGRES_PASSWORD=new-password\n' >"$PREVIOUS_SECRETS/database.env"
+  if [[ $MODE == light-secret ]]; then printf 'PGUSER=old-runtime\n' >"$PREVIOUS_SECRETS/runtime.env"; fi
+  cp "$PREVIOUS_SECRETS/runtime.env" /role
+  cp -R /source/gateway /source/postgres /source/rabbitmq /source/routes.yml /source/origin-pull-off.pem "$live/deploy/"
+  case $MODE in
+    light-routes) echo '# serving' >>"$live/deploy/routes.yml" ;;
+    light-gateway) echo '# serving' >>"$live/deploy/gateway/Dockerfile" ;;
+    light-dispatch) sed -i "s#^POSTGRES_IMAGE=.*#POSTGRES_IMAGE=$rebuilt_postgres_image#" "$live/deploy/release.env" ;;
+  esac
+  files=$(/usr/local/bin/python3 - "$live/deploy" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, '/fixture')
+from deploy import release_environment
+files = release_environment.gateway_files(Path(sys.argv[1]), '')
+folder = release_environment.gateway_folder(release_environment.GATEWAY_FILES, files)
+release_environment.store_gateway_files(folder, files)
+print(folder)
+PY
+)
+  printf '%s\n' ORIGIN_PULL=off "GATEWAY_ROUTES=$files/routes.yml" "ORIGIN_PULL_CA=$files/origin-pull-ca.pem" \
+    "DATABASE_ENV_FILE=$PREVIOUS_SECRETS/database.env" "BROKER_ENV_FILE=$PREVIOUS_SECRETS/broker.env" \
+    >>"$live/deploy/release.env"
+  cp "$live/deploy/release.env" /live-release.env
+  mkdir /support
+  for service in postgres rabbitmq gateway; do
+    hash=$(MODE=serving docker compose --env-file "$live/deploy/release.env" -f "$live/deploy/compose.yaml" config --hash "$service")
+    echo "healthy ${hash#* }" >"/support/$service-container"
+  done
+  if [[ $MODE == light-unhealthy ]]; then sed -i 's/^healthy/unhealthy/' /support/rabbitmq-container; fi
+}
+# The previous release serves from its own files, and nothing holds the site.
+previous_serves() {
+  [[ "$(readlink /opt/pyracast/current)" == "$old_release" ]]
+  [[ ! -e /var/lib/pyracast/release-blocked && ! -e "$session" ]]
+  cmp /live-release.env /opt/pyracast/current/deploy/release.env
+  cmp /role "$PREVIOUS_SECRETS/runtime.env"
+  no_rewind
+}
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-units light-secret light-migration light-dispatch; do
   export MODE RUN=1
+  new_release=$usual_release
+  if [[ $MODE == light-gateway ]]; then new_release=$rebuilt_gateway_release; fi
+  export NEW_RELEASE=$new_release
+  rm -rf /opt/pyracast/gateway-files /support /unready
   cp /host.json /etc/pyracast/host.json
   if [[ $MODE == *origin-pull* ]]; then
     /usr/local/bin/python3 - /etc/pyracast/host.json /source/origin-pull-off.pem <<'PY'
@@ -683,7 +764,7 @@ PY
   unset PYRACAST_RELEASE_RUN PYRACAST_RELEASE_TRY RELEASE_AUTOMATIC
   # Modes that model a try of the Release job; the others run the installer as by hand.
   case $MODE in
-    killed|killed-before-swap|killed-migration-locked|reboot-preflight-fails|second-try-*|killed-promoted*|units-fail-after-promotion*|stray-tempfail|stray-overtaken|one-off-timeout|orphaned-one-off)
+    light*|killed|killed-before-swap|killed-migration-locked|reboot-preflight-fails|second-try-*|killed-promoted*|units-fail-after-promotion*|stray-tempfail|stray-overtaken|one-off-timeout|orphaned-one-off)
       export PYRACAST_RELEASE_RUN=$release_run PYRACAST_RELEASE_TRY=1
       ;;
     invalid-try)
@@ -698,6 +779,7 @@ PY
   if [[ $MODE == killed-promoted || $MODE == killed-promoted-retry-first || $MODE == killed-promoted-recovery-fails ]]; then
     export RELEASE_AUTOMATIC=1
   fi
+  if [[ $MODE == light* && $MODE != light-dispatch ]]; then export RELEASE_AUTOMATIC=1; fi
   mkdir /units
   # deploy/reset_database.py leaves its session identity in the marker and the site stopped.
   if [[ $MODE == maintenance-* ]]; then printf 'reset-session\n' >/var/lib/pyracast/release-blocked; fi
@@ -745,7 +827,7 @@ PY
   live=$old_release
   case "$MODE" in
     first-*) live= ;;
-    redeploy*) live=$previous_build ;;
+    redeploy*|light-dispatch) live=$previous_build ;;
     live-artifact) live=$new_release ;;
   esac
   export RELEASE_SECRETS=/run/pyracast/releases/${new_release##*/}
@@ -757,7 +839,7 @@ PY
     # The release $old_release runs another broker image than the candidate, until a release starts
     # that one. In mode recovered both run the same, so the printed recovery may restore.
     live_rabbitmq_image=$rabbitmq_image
-    if [[ $live == "$old_release" && $MODE != recovered ]]; then
+    if [[ $live == "$old_release" && $MODE != recovered && $MODE != light* ]]; then
       live_rabbitmq_image=$previous_rabbitmq_image
     fi
     printf 'RABBITMQ_IMAGE=%s\n' "$live_rabbitmq_image" >>"$live/deploy/release.env"
@@ -785,11 +867,12 @@ PY
     printf 'POSTGRES_PASSWORD=old-password\n' >"$PREVIOUS_SECRETS/database.env"
     cp "$PREVIOUS_SECRETS/runtime.env" /role
     if [[ $MODE != maintenance-* && ! -e /var/lib/pyracast/release-blocked ]]; then touch /app-running; fi
+    if [[ $MODE == light* ]]; then unchanged_support; fi
     # The no-marker already-live branch runs the live release's own unit installer.
     if [[ $MODE == live-artifact ]]; then cp -a /fixture/deploy/. "$live/deploy/"; fi
   fi
   for unit in "${units[@]}"; do
-    if [[ $MODE == redeploy ]]; then
+    if [[ $MODE == redeploy || ($MODE == light* && $MODE != light-units) ]]; then
       cp "/source/systemd/$unit" "/etc/systemd/system/$unit"
     else
       printf 'previous unit\n' >"/etc/systemd/system/$unit"
@@ -799,6 +882,10 @@ PY
   images=("$backend_image" "$web_image" "$gateway_image" "$postgres_image" "$rabbitmq_image")
   if [[ $MODE == image ]]; then images[2]=$web_image; fi
   if [[ $MODE == public-broker ]]; then images[4]=$public_broker; fi
+  # Every build has new digests; $new_release names those of the serving support images.
+  if [[ $MODE == light* && $MODE != light-dispatch ]]; then
+    images[2]=$rebuilt_gateway_image images[3]=$rebuilt_postgres_image images[4]=$rebuilt_rabbitmq_image
+  fi
   printf '{"PGUSER":"owner","PGPASSWORD":"password"}\n' >/migration.json
   held_files >/held-before
   run_entries >/run-before
@@ -841,6 +928,82 @@ PY
       grep -Fxq "Production runs $serving, which this release does not contain; nothing was changed." /result
       held_files | cmp - /held-before
       run_entries | cmp - /run-before
+      continue
+      ;;
+    light)
+      [[ "$result" == 0 ]]
+      grep -Fxq "$LIGHT" /result
+      [[ "$(readlink /opt/pyracast/current)" == "$new_release" && ! -e /var/lib/pyracast/release-blocked ]]
+      [[ ! -e "$RELEASE_SECRETS/migration.env" && ! -e /migration.json ]]
+      maintenance_ended
+      for kept in "GATEWAY_IMAGE=$gateway_image" "POSTGRES_IMAGE=$postgres_image" "RABBITMQ_IMAGE=$rabbitmq_image"; do
+        grep -Fxq "$kept" "$new_release/deploy/release.env"
+      done
+      units_installed
+      absent daemon-reload
+      # After the dump no call names a support service, the migration or a recovery point.
+      sed '1,/ --kind prerelease$/d' /calls >/after-dump
+      if grep -Ew 'postgres|rabbitmq|gateway|migrate|bootstrap_database.py|opening-broker|record|serving' /after-dump; then exit 1; fi
+      awk '
+        / --kind prerelease$/ { dumped=NR }
+        /^sync -f \/var\/lib\/pyracast\/release-blocked$/ { if (!dumped) exit 1; marked=NR }
+        / up -d --no-deps --wait --wait-timeout 180 maintenance$/ { if (!marked) exit 1; notice=NR }
+        / stop -t 660 background$/ { if (!notice) exit 1; background=NR }
+        / stop -t 660 worker$/ { if (!background) exit 1; jobs=NR }
+        / stop -t 660 dispatcher notifications$/ { if (!jobs) exit 1; mail=NR }
+        / up -d --no-deps --wait --wait-timeout 180 api web$/ { if (!mail) exit 1; site=NR }
+        /^curl / { if (!site) exit 1; ready=NR }
+        / up -d --no-deps --wait --wait-timeout 180 worker notifications$/ { if (!ready) exit 1; workers=NR }
+        /^sync -f \/opt\/pyracast$/ { if (!workers) exit 1; promoted=NR }
+        / up -d --no-deps --wait --wait-timeout 180 dispatcher background$/ { if (!promoted) exit 1; publishing=NR }
+        /^systemctl start pyracast.service$/ { if (!publishing) exit 1; finished=NR }
+        END { if (!finished) exit 1 }
+      ' /calls
+      [[ "$(grep -c ' up ' /calls)" == 4 ]]
+      continue
+      ;;
+    light-unready|light-worker-unhealthy)
+      if [[ $MODE == light-unready ]]; then [[ "$result" == 22 ]]; else [[ "$result" == 44 ]]; fi
+      grep -Fxq "$LIGHT" /result
+      grep -Fq "Release $revision failed before migrate; the previous release $old_release serves again" /result
+      previous_serves
+      [[ -e /app-running ]]
+      no_prerelease_files
+      absent ' up .* dispatcher background$'
+      absent ' run --rm --no-deps migrate$'
+      absent daemon-reload
+      continue
+      ;;
+    light-killed|light-killed-promoted)
+      [[ "$result" == 137 && -f /var/lib/pyracast/release-blocked && ! -e "$session" ]]
+      [[ ! -e "$RELEASE_SECRETS/migration.env" ]]
+      grep -Fxq "$LIGHT" /result
+      # A power loss empties /run; the host then recovers without an operator.
+      rm -rf /run/pyracast
+      run_recovery
+      [[ "$recovery_result" == 0 ]]
+      grep -Fq '"recovery": "database_unchanged"' /recovery-run
+      grep -Fxq 'systemctl start pyracast.service' /calls
+      if [[ $MODE == light-killed ]]; then
+        previous_serves
+        continue
+      fi
+      [[ "$(readlink /opt/pyracast/current)" == "$new_release" && ! -e /var/lib/pyracast/release-blocked ]]
+      grep -Fxq "Release recovery: release ${new_release##*/} serves again on its unchanged database; the marker is removed." /recovery-run
+      # The second try keeps the same images, so it finds its own release and only checks it.
+      PYRACAST_RELEASE_TRY=2 next_run 2
+      [[ "$result" == 0 ]]
+      grep -Fxq "$already_live" /result
+      absent ' up '
+      continue
+      ;;
+    light-retry)
+      [[ "$result" == 137 && -f /var/lib/pyracast/release-blocked ]]
+      PYRACAST_RELEASE_TRY=2 next_run 2
+      [[ "$result" == 0 && ! -e /var/lib/pyracast/release-blocked ]]
+      grep -Fxq 'Full release: a maintenance was already open.' /result
+      [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
+      grep -q ' run --rm --no-deps migrate$' /calls
       continue
       ;;
     stray-tempfail|stray-overtaken)
@@ -1034,7 +1197,8 @@ PY
       [[ "$recovery_result" == 0 && -f /var/lib/pyracast/release-blocked ]]
       grep -q ' stop -t 660 dispatcher$' /calls
       grep -q ' stop -t 660 worker background notifications$' /calls
-      grep -q ' stop -t 100 api web$' /calls
+      grep -q ' stop -t 30 web$' /calls
+      grep -q ' stop -t 100 api$' /calls
       absent ' up '
       grep -Fq 'Release recovery: attempts_spent.' /recovery-run
       continue
@@ -1203,7 +1367,7 @@ PY
       cmp /role "$PREVIOUS_SECRETS/runtime.env"
       grep -q "^docker compose --env-file /opt/pyracast/current/deploy/release.env -f /opt/pyracast/current/deploy/compose.yaml up --detach --wait --wait-timeout 180$" /calls
       grep -Fxq 'systemctl start pyracast.service' /calls
-      grep -Fq 'Release recovery: the previous release serves again on its unchanged database; the marker is removed.' /recovery-run
+      grep -Fxq "Release recovery: release ${old_release##*/} serves again on its unchanged database; the marker is removed." /recovery-run
       run_recovery
       [[ "$recovery_result" == 0 && ! -s /calls ]]
     fi
@@ -1283,7 +1447,7 @@ PY
         cmp /role "$PREVIOUS_SECRETS/runtime.env"
         cmp /role "$RELEASE_SECRETS/runtime.env"
         [[ "$(grep -c 'switch-runtime' /calls)" == 1 ]]
-        stopped=$(grep -n ' stop -t 100 api web$' /calls | tail -n 1 | cut -d: -f1)
+        stopped=$(grep -n ' stop -t 100 api$' /calls | tail -n 1 | cut -d: -f1)
         rendered=$(grep -n 'current/deploy/runtime_secrets.py /etc/pyracast/host.json$' /calls | cut -d: -f1)
         resumed=$(grep -n 'current/deploy/compose.yaml up -d --wait --wait-timeout 180$' /calls | cut -d: -f1)
         [[ "$stopped" -lt "$rendered" ]]
@@ -1420,7 +1584,8 @@ PY
         grep -q "$new_release/deploy/compose.yaml up -d --no-deps --wait --wait-timeout 180 maintenance gateway$" /calls
         grep -q 'stop -t 660 dispatcher' /calls
         grep -q 'stop -t 660 worker background notifications' /calls
-        grep -q 'stop -t 100 api web$' /calls
+        grep -q 'stop -t 30 web$' /calls
+        grep -q 'stop -t 100 api$' /calls
         absent 'stop .*gateway'
         if [[ $MODE == stop-failed ]]; then
           grep -Fxq 'The maintenance notice runs; the gateway shows it once api and web stop.' /result
@@ -1454,7 +1619,7 @@ PY
         [[ "$result" == 1 ]]
         [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
         [[ ! -e /var/lib/pyracast/release-blocked ]]
-        [[ "$(grep -c ' stop -t ' /calls)" == 3 ]]
+        [[ "$(grep -c ' stop -t ' /calls)" == 4 ]]
         grep -Fxq "$host_finishes" /result
         units_installed
         grep -Fq '"phase": "starting"' /var/lib/pyracast/release-recovery.json
@@ -1468,19 +1633,32 @@ PY
         run_recovery
         [[ "$recovery_result" == 0 && ! -s /calls ]]
         ;;
-      success|prune|first-success|redeploy|lock-wait|one-off-wait|maintenance-success|recovered|cancelled|origin-pull|first-origin-pull)
+      success|prune|first-success|redeploy|lock-wait|one-off-wait|maintenance-success|recovered|cancelled|origin-pull|first-origin-pull|light-*)
         [[ "$result" == 0 ]]
+        reason=
+        case $MODE in
+          first-success) reason='no release serves yet' ;;
+          success) reason='postgres is not running and healthy' ;;
+          light-unhealthy) reason='rabbitmq is not running and healthy' ;;
+          light-hash-unreadable|light-dispatch) reason='the postgres container changes' ;;
+          light-routes|light-gateway) reason='the gateway container changes' ;;
+          light-units) reason='a systemd unit changes' ;;
+          light-secret) reason='the staged runtime secret does not open the database' ;;
+          light-migration) reason='a migration is due' ;;
+        esac
+        if [[ -n $reason ]]; then grep -Fxq "Full release: $reason." /result; fi
+        if [[ $MODE == light-gateway ]]; then grep -Fxq "GATEWAY_IMAGE=$rebuilt_gateway_image" "$new_release/deploy/release.env"; fi
         maintenance_ended
         if [[ $MODE == *origin-pull ]]; then
           grep -Fxq 'ORIGIN_PULL=required' "$new_release/deploy/release.env"
-          cmp /source/origin-pull-off.pem "$new_release/deploy/origin-pull-ca.pem"
+          cmp /source/origin-pull-off.pem "$(sed -n 's/^ORIGIN_PULL_CA=//p' "$new_release/deploy/release.env")"
           mapfile -t gates < <(grep -n "^python3 $new_release/deploy/edge_gate.py example.com ${new_release##*/}$" /calls | cut -d: -f1)
           [[ "${#gates[@]}" == 1 ]]
           readiness=$(grep -n '^curl ' /calls | tail -n 1 | cut -d: -f1)
           if [[ $MODE == origin-pull ]]; then
             edge=$(grep -n ' up -d --no-deps --wait --wait-timeout 180 maintenance gateway$' /calls | cut -d: -f1)
             [[ "${gates[0]}" -gt "$edge" ]]
-            [[ "${gates[0]}" -lt "$(grep -n ' stop -t 100 api web$' /calls | cut -d: -f1)" ]]
+            [[ "${gates[0]}" -lt "$(grep -n ' stop -t 30 web$' /calls | cut -d: -f1)" ]]
           else
             [[ "${gates[0]}" -gt "$readiness" ]]
             [[ "${gates[0]}" -lt "$(grep -n '^systemctl enable --now ' /calls | cut -d: -f1)" ]]
@@ -1510,7 +1688,7 @@ PY
         [[ ! -e "$RELEASE_SECRETS/migration.env" ]]
         # In mode recovered the second run's failed resume and the printed abort rendered the
         # previous release's files from host.json.
-        if [[ -n $live && $MODE != recovered ]]; then grep -Fxq 'PGUSER=old-runtime' "$PREVIOUS_SECRETS/runtime.env"; fi
+        if [[ -n $live && $MODE != recovered && $MODE != light-* ]]; then grep -Fxq 'PGUSER=old-runtime' "$PREVIOUS_SECRETS/runtime.env"; fi
         kept=$live
         /usr/local/bin/python3 - "$new_release" "$kept" <<'PY'
 import json
@@ -1535,8 +1713,8 @@ PY
         absent 'current/deploy/runtime_secrets.py'
         absent 'current/deploy/compose.yaml up -d --wait'
         units_installed
-        if [[ $MODE == redeploy ]]; then
-          cmp /live-release.env "$previous_build/deploy/release.env"
+        if [[ $live == "$previous_build" ]]; then cmp /live-release.env "$previous_build/deploy/release.env"; fi
+        if [[ $MODE == redeploy || ($MODE == light-* && $MODE != light-units) ]]; then
           absent daemon-reload
         else
           grep -Fxq 'systemctl daemon-reload' /calls
@@ -1550,7 +1728,8 @@ PY
           / stop -t 660 dispatcher$/ { if (!verified || !reset) exit 1; producer=NR }
           / stop -t 660 worker background notifications$/ { if (!producer) exit 1; workers=NR }
           / up -d --no-deps --wait --wait-timeout 180 maintenance gateway$/ { if (!workers) exit 1; edge=NR }
-          / stop -t 100 api web$/ { if (!edge) exit 1; drained=NR }
+          / stop -t 30 web$/ { if (!edge) exit 1; site=NR }
+          / stop -t 100 api$/ { if (!site) exit 1; drained=NR }
           /169\.254\.169\.254/ { if (!verified) exit 1; guarded=NR }
           /bootstrap_database\.py converge / {
             if (!converged) { if (producer || backup) exit 1; converged=NR }
@@ -1558,12 +1737,13 @@ PY
           }
           / run --rm --no-deps migrate pyracast check_secrets$/ { if (!converged || producer) exit 1; secrets=NR }
           /bootstrap_database\.py switch-runtime / { if (!secrets || (!first && !drained) || backup) exit 1; switched=NR }
-          / run --rm --no-deps api python -c import django/ { if (!switched) exit 1; probed=NR }
+          # Before the drain these two probes only decide whether the release is light.
+          / run --rm --no-deps api python -c import django/ { if (!producer && !first) next; if (!switched) exit 1; probed=NR }
           / --kind prerelease$/ { if (!probed || !guarded || (!first && !drained)) exit 1; backup=NR }
           / up -d postgres$/ { if (!backup) exit 1; postgres=NR }
           / up -d rabbitmq$/ { if (!postgres) exit 1; broker=NR }
           / run --rm --no-deps migrate$/ { if (!broker) exit 1; migration=NR }
-          / migrate pyracast migrate --check$/ { if (!migration) exit 1; checked=NR }
+          / migrate pyracast migrate --check$/ { if (!producer && !first) next; if (!migration) exit 1; checked=NR }
           /^curl / { if (!reconverged) exit 1; ready=NR }
           / up -d --no-deps --wait --wait-timeout 180 background$/ { if (!ready) exit 1; background=NR }
           /^systemctl enable --now / { if (!background) exit 1; installed=NR }

@@ -5,37 +5,37 @@ http:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && PathRegexp(`^/api/tenants/[0-9]+/regions/[0-9]+/plants/[0-9]+/production/imports/$`)'
       entryPoints: [websecure, local]
       priority: 110
-      middlewares: [security, api-refusals, client-rate, client-in-flight, production-import-body-limit, maintenance-api, compression]
+      middlewares: [security, api-refusals, client-rate, client-in-flight, production-import-body-limit, maintenance-api, compression, hold-request]
       service: backend
     api:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && (Path(`/api`) || PathPrefix(`/api/`))'
       entryPoints: [websecure, local]
       priority: 100
-      middlewares: [security, api-refusals, client-rate, client-in-flight, api-body-limit, maintenance-api, compression]
+      middlewares: [security, api-refusals, client-rate, client-in-flight, api-body-limit, maintenance-api, compression, hold-request]
       service: backend
     authentication:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && PathPrefix(`/api/auth/`)'
       entryPoints: [websecure, local]
       priority: 110
-      middlewares: [security, api-refusals, authentication-rate, client-rate, client-in-flight, api-body-limit, maintenance-api, compression]
+      middlewares: [security, api-refusals, authentication-rate, client-rate, client-in-flight, api-body-limit, maintenance-api, compression, hold-request]
       service: backend
     admin:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && (Path(`/admin`) || PathPrefix(`/admin/`))'
       entryPoints: [websecure, local]
       priority: 100
-      middlewares: [security, client-rate, client-in-flight, api-body-limit, maintenance-api, compression]
+      middlewares: [security, client-rate, client-in-flight, api-body-limit, maintenance-api, compression, hold-request]
       service: backend
     backend:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && (PathPrefix(`/static/`) || PathPrefix(`/health/`))'
       entryPoints: [websecure, local]
       priority: 100
-      middlewares: [security, client-rate, client-in-flight, page-body-limit, maintenance-api, compression]
+      middlewares: [security, client-rate, client-in-flight, page-body-limit, maintenance-api, compression, hold-request]
       service: backend
     frontend:
       rule: 'Host(`{{ env "SITE_ADDRESS" }}`)'
       entryPoints: [websecure, local]
       priority: 10
-      middlewares: [security, client-rate, client-in-flight, page-body-limit, maintenance-page, compression]
+      middlewares: [security, client-rate, client-in-flight, page-body-limit, maintenance-page, compression, hold-request]
       service: frontend
   services:
     backend:
@@ -101,6 +101,10 @@ http:
         memRequestBodyBytes: 1048576
     compression:
       compress: {}
+    # A release replaces api and web in about 6 seconds. A request that found neither waits for them; one
+    # that reached them is never sent again, so `status` stays unset. The uptime check gives up after 10 s.
+    hold-request:
+      retry: {attempts: 40, initialInterval: 250ms, timeout: 8s}
 
 tls:
   options:

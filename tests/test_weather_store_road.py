@@ -140,7 +140,7 @@ def test_the_store_goes_on_with_the_other_models_when_it_alone_is_left(morning: 
     first = MorningOpportunity.objects.get(check_at=REFERENCE)
     assert [road for road, _ in asked(morning)].count("free") == 1
     assert HostedRun.objects.count() == len(Model) - 1
-    assert (first.status, first.all_gates_settled, first.key_refused) == ("sealed", False, False)
+    assert (first.status, first.all_gates_settled) == ("sealed", False)
     assert not morning.rows().exists()
 
     weather_roads(morning, weather, free=_never)

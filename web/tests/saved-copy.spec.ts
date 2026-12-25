@@ -264,6 +264,23 @@ test("without a database a signed-in start shows the session without loading the
     expect(await readCopy(page)).toEqual(ended);
 });
 
+test("the store's code of a person who signed in here before travels beside the session read", async ({
+    page,
+}) => {
+    await seedCopy(page);
+    await (
+        await tagObserver(page)
+    )(firstAccount.tag);
+    const chunk = await watchStoreChunk(page);
+    await signedIn(page);
+    const read = await holdNextRead(page);
+    await page.goto("/app/w/1/", { waitUntil: "commit" });
+    await Promise.all([read.reached, chunk.reached]);
+    read.release();
+    await expect(plants(page)).toBeVisible();
+    await expectHeldFigures(page);
+});
+
 test("a start as the holder with the stored tag keeps every figure and renews the confirmation and the language", async ({
     page,
 }) => {

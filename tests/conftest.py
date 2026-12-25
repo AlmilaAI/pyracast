@@ -2,6 +2,7 @@ import gc
 import logging
 import math
 import os
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
@@ -28,114 +29,6 @@ settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "gate"))
 
 
 E2E = Path(__file__).resolve().parent / "e2e"
-TOOLING = frozenset(
-    {
-        "test_agent_graph",
-        "test_api_schema_generation",
-        "test_boot_script",
-        "test_capacity_measurement",
-        "test_ci_artifacts",
-        "test_ci_images",
-        "test_ci_ports",
-        "test_ci_result",
-        "test_container_log_lines",
-        "test_database_dead_peer",
-        "test_deadline_ladder",
-        "test_deployment_backup",
-        "test_deployment_backup_lock",
-        "test_deployment_bootstrap",
-        "test_deployment_checks",
-        "test_deployment_entry_points",
-        "test_deployment_helpers",
-        "test_deployment_host",
-        "test_deployment_previous_helper",
-        "test_deployment_rehearsal",
-        "test_deployment_release_state",
-        "test_deployment_reset",
-        "test_deployment_secrets",
-        "test_deployment_watchdog",
-        "test_dev_dependencies",
-        "test_dev_launcher",
-        "test_documentation",
-        "test_draft_tests",
-        "test_same_tree",
-        "test_edge_gate",
-        "test_er_diagram",
-        "test_forecast_method_reference_script",
-        "test_gmail_authorization",
-        "test_hooks",
-        "test_host_contract",
-        "test_host_secrets",
-        "test_image_scans",
-        "test_infrastructure_settings",
-        "test_merge_queue",
-        "test_npm_audit",
-        "test_openmeteo_access",
-        "test_openmeteo_script",
-        "test_operations_contracts",
-        "test_operations_events",
-        "test_pinned_image",
-        "test_probe_origin",
-        "test_probe_origin_pull",
-        "test_pytest_shard",
-        "test_quality_gate",
-        "test_refresh_test_durations",
-        "test_release_authorization",
-        "test_release_environment",
-        "test_release_images",
-        "test_release_recovery",
-        "test_release_scope",
-        "test_release_unit",
-        "test_release_workflow",
-        "test_schema_snapshot",
-        "test_shutdown_process",
-        "test_sonar_configuration",
-        "test_sonar_main",
-        "test_start_postgres",
-        "test_suite_conventions",
-        "test_translations",
-        "test_transmitting_mail",
-        "test_version_pins",
-    }
-)
-SUBPROCESS = frozenset(
-    {
-        "test_agent_graph",
-        "test_api_schema_generation",
-        "test_ci_images",
-        "test_company_registration",
-        "test_container_log_lines",
-        "test_database_dead_peer",
-        "test_deployment_helpers",
-        "test_deployment_previous_helper",
-        "test_deployment_reset",
-        "test_dev_launcher",
-        "test_draft_tests",
-        "test_environment",
-        "test_er_diagram",
-        "test_forecast_method_purity",
-        "test_hooks",
-        "test_image_scans",
-        "test_ledgered_migrations",
-        "test_operations_contracts",
-        "test_package",
-        "test_pinned_image",
-        "test_pytest_shard",
-        "test_release_authorization",
-        "test_release_images",
-        "test_release_recovery",
-        "test_release_scope",
-        "test_release_workflow",
-        "test_retired_history_migrations",
-        "test_shutdown_process",
-        "test_sonar_configuration",
-        "test_sonar_main",
-        "test_stuck_worker_restart",
-        "test_test_settings",
-        "test_translations",
-        "test_version_pins",
-    }
-)
 
 
 def migration_modules(tests: Path) -> frozenset[str]:
@@ -204,8 +97,6 @@ INVARIANT_AUDIT = frozenset(
     }
 )
 SELECTION_SETS = {
-    "tooling": TOOLING,
-    "subprocess": SUBPROCESS,
     "migration": MIGRATION,
     "browser": frozenset(path.stem for path in E2E.glob("test_*.py")),
     "live": frozenset({"test_epias_live"}),
@@ -308,6 +199,12 @@ def fresh_deferrals(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.support.deferrals import reset_deferrals
 
     reset_deferrals(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def fresh_unread_outages(monkeypatch: pytest.MonkeyPatch) -> None:
+    if jobs := sys.modules.get("pyracast.notifications.jobs"):
+        monkeypatch.setattr(jobs._unread_outages, "_found_at", None)
 
 
 @pytest.fixture(autouse=True)

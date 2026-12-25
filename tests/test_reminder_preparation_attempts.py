@@ -594,8 +594,8 @@ def test_a_worker_paused_past_its_lease_before_preparation_composes_nothing(
     claim = jobs._claim
     paused = [True]
 
-    def claim_then_pause(delivery_id: int, clock: Any) -> Any:
-        claimed = claim(delivery_id, clock)
+    def claim_then_pause(delivery_id: int, clock: Any, **options: Any) -> Any:
+        claimed = claim(delivery_id, clock, **options)
         if paused[0]:
             paused[0] = False
             monotonic[0] += (LEASE_DURATION + timedelta(minutes=1)).total_seconds()

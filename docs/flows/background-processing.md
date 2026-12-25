@@ -51,7 +51,6 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   plant on committed claims. The market permit protects deadlines within 30 minutes before rotating.
 - Background admission skips locked rows; the weather account is asked before dispatch and under lock
   before purchase.
-- `uv run --locked python scripts/measure_capacity.py --profile all --json` benchmarks job tables.
 
 ## Shared meter work
 - The market account admits one public period at a time, even without a current plant. Each claim owns

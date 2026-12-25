@@ -151,8 +151,6 @@ addopts = [
 ]
 filterwarnings = ["error"]
 markers = [
-    "tooling: tests of repository tooling, agents, CI and deployment scripts",
-    "subprocess: tests that start processes",
     "migration: tests that migrate the database to an earlier state",
     "browser: tests that drive a browser",
     "live: tests that need a live broker or provider",

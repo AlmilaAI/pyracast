@@ -49,6 +49,10 @@ def region_ids(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
     return regions.values("pk")
 
 
+def workspace_ids(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
+    return regions.values("tenant")
+
+
 def rank_by(field: str, held_by: Callable[[QuerySet[Region]], QuerySet[Any, Any]]) -> Case:
     return Case(
         When(**{f"{field}__in": held_by(mailed_regions())}, then=Value(CustomerRank.MAILED)),

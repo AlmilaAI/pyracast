@@ -1,3 +1,6 @@
+from re import findall
+from typing import Any
+
 import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
@@ -44,6 +47,10 @@ def reminded_plant() -> None:
     )
 
 
+def listed_plants(page: Any) -> list[str]:
+    return findall(r'name="listed_plant" value="([0-9]+)"', page.content.decode())
+
+
 def limit() -> int:
     return NotificationSettings.objects.get().max_recipients
 
@@ -56,7 +63,13 @@ def test_lowering_the_limit_below_a_plant_s_list_asks_for_confirmation_naming_it
 
     refused = client.post(url, {"max_recipients": 2, "expected_max_recipients": 5})
     confirmed = client.post(
-        url, {"max_recipients": 2, "expected_max_recipients": 5, "confirm_pause": "on"}
+        url,
+        {
+            "max_recipients": 2,
+            "expected_max_recipients": 5,
+            "confirm_pause": "on",
+            "listed_plant": listed_plants(refused),
+        },
     )
     after = client.get(url).content.decode()
 
@@ -72,6 +85,27 @@ def test_lowering_the_limit_below_a_plant_s_list_asks_for_confirmation_naming_it
     assert confirmed.status_code == 302
     assert limit() == 2
     assert "Crowded park" in after[after.index('id="over-limit-title"') :]
+
+
+def test_a_tick_never_pauses_a_plant_the_operator_was_not_shown() -> None:
+    reminded_plant()
+    small = crowded_workspace(1)
+    ReminderRecipient.objects.filter(schedule=small).delete()
+    client, _ = verified_admin()
+    url = reverse(URL)
+    first = client.post(url, {"max_recipients": 2, "expected_max_recipients": 5})
+    ticked = {"expected_max_recipients": 5, "confirm_pause": "on"}
+
+    lowered = client.post(
+        url, {**ticked, "max_recipients": 1, "listed_plant": listed_plants(first)}
+    )
+
+    assert lowered.status_code == 400
+    assert limit() == 5
+    assert small.region_id in {int(pk) for pk in listed_plants(lowered)}
+    assert "checked" not in lowered.content.decode()
+    client.post(url, {**ticked, "max_recipients": 1, "listed_plant": listed_plants(lowered)})
+    assert limit() == 1
 
 
 def test_a_change_that_pauses_no_new_plant_needs_no_confirmation() -> None:

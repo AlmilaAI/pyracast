@@ -13,7 +13,7 @@ from pyracast.notifications.formats import (
     update_moment_text,
 )
 from pyracast.notifications.models import ForecastMailUpdateStatus
-from pyracast.notifications.presentation import ForecastReport, ReportDay
+from pyracast.notifications.presentation import ForecastReport, ReportDay, figure
 from pyracast.plants.display_units import DisplayUnits
 
 NBSP = "\u00a0"
@@ -32,20 +32,23 @@ def since_day_text(day: date) -> str:
     return assumed_day(day).replace(" ", NBSP)
 
 
-def assumed_state_line(state: AssumedState, units: DisplayUnits, *, today: date) -> str:
-    in_service = panels_text(state.panels_mwp, units)
+def assumed_state_line(state: AssumedState, report: ForecastReport) -> str:
+    today, tomorrow = report.days
+    in_service = panels_text(state.panels_mwp, report.display_units)
     if state.stations_in_service != state.station_count:
         in_service = _("%(working)d/%(count)d stations, %(panels)s") % {
             "working": state.stations_in_service,
             "count": state.station_count,
             "panels": in_service,
         }
-    if state.since is None or state.since > today:
-        return _("In service: %(state)s") % {"state": in_service}
-    return _("In service: %(state)s (since %(day)s)") % {
-        "state": in_service,
-        "day": recorded_day(state.since, today).replace(" ", NBSP),
-    }
+    if state.since is not None and state.since <= today.day:
+        in_service = _("%(state)s (since %(day)s)") % {
+            "state": in_service,
+            "day": recorded_day(state.since, today.day).replace(" ", NBSP),
+        }
+    if figure(tomorrow).outage == "included":
+        return _("In service outside the full outage: %(state)s") % {"state": in_service}
+    return _("In service: %(state)s") % {"state": in_service}
 
 
 def unchecked_outages_line(report: ForecastReport) -> str:

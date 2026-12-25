@@ -194,6 +194,7 @@ CONSOLE_ROUTES = sorted(
         "admin/plants/<int:region_id>/retrospective/",
         "admin/plants/<int:region_id>/retrospective/progress/",
         "admin/plants/<int:region_id>/retrospective/preview/",
+        "admin/plans/retry/",
         "admin/r/<path:content_type_id>/<path:object_id>/",
         "admin/settings/",
         "admin/settings/weather/",

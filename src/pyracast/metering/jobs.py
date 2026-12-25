@@ -53,21 +53,12 @@ from pyracast.metering.models import (
 from pyracast.metering.period_store import Receipt
 from pyracast.metering.plausibility import refuse_implausible_energy, without_negative_hours
 from pyracast.metering.requirements import (
-    FeedIdentity,
     admitted_requirement,
-    effective_feed_withdrawals,
     fully_withdrawn_editions,
     fully_withdrawn_editions_for_feed,
-    fully_withdrawn_from_rows,
     supersedes_generation,
-    withdrawn_periods_by_feed,
 )
-from pyracast.metering.subscriptions import (
-    eligible_fallback_job_ids,
-    fallback_days_for_job,
-    matches,
-    private_start,
-)
+from pyracast.metering.subscriptions import matches, private_start
 from pyracast.plants.measurements import published_meter_snapshots, winning_meter_snapshots
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.regions.models import Region
@@ -179,15 +170,7 @@ def job_collects_current_meter(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class _CurrentProjection:
-    only_days: frozenset[date] | None = None
-
-
-def _current_projection(
-    job: EpiasCollectionJob, now: datetime | None = None
-) -> _CurrentProjection | None:
-    moment = now or timezone.now()
+def _current(job: EpiasCollectionJob, now: datetime) -> bool:
     sub = job.subscription
     if (
         sub is None
@@ -197,7 +180,7 @@ def _current_projection(
         or not matches(sub, job.connection)
         or not eligible_meter_jobs().filter(pk=job.pk).exists()
     ):
-        return None
+        return False
     req = job.requirement
     if req is not None:
         if (
@@ -208,7 +191,7 @@ def _current_projection(
                 admitted_requirement(), pk=req.pk
             ).exists()
         ):
-            return None
+            return False
         edition_id = (
             MeterReceipt.objects.filter(pk=cast(int, req.receipt_id))
             .values_list("edition_id", flat=True)
@@ -221,10 +204,10 @@ def _current_projection(
         )
         check_ids = {ed for _, ed in newer_rows if ed is not None}
         check_ids.add(edition_id)
-        withdrawn = fully_withdrawn_editions(moment, check_ids)
+        withdrawn = fully_withdrawn_editions(now, check_ids)
         if edition_id in withdrawn:
-            return None
-        if any(
+            return False
+        return not any(
             supersedes_generation(
                 gen,
                 req.generation,
@@ -232,21 +215,19 @@ def _current_projection(
                 fully_withdrawn=ed is not None and ed in withdrawn,
             )
             for gen, ed in newer_rows
-        ):
-            return None
-        return _CurrentProjection()
+        )
     if job.receipt_id is None:
-        return None
-    withdrawn = fully_withdrawn_editions_for_feed(sub.collection, moment)
+        return False
+    withdrawn = fully_withdrawn_editions_for_feed(sub.collection, now)
     if (
         withdrawn
         and MeterReceipt.objects.filter(pk=job.receipt_id, edition_id__in=withdrawn).exists()
     ):
-        return None
+        return False
     admitted = MeterRequirement.objects.filter(admitted_requirement(), period_id=OuterRef("pk"))
     if withdrawn:
         admitted = admitted.exclude(receipt__edition_id__in=withdrawn)
-    is_latest_held = (
+    return (
         MeterPeriod.objects.filter(
             collection_id=sub.collection_id,
             period_start=job.target_date,
@@ -258,14 +239,6 @@ def _current_projection(
         .exclude(Exists(admitted))
         .exists()
     )
-    if is_latest_held:
-        return _CurrentProjection()
-    fallback_days = fallback_days_for_job(job, sub, job.receipt_id, moment)
-    return _CurrentProjection(only_days=fallback_days) if fallback_days else None
-
-
-def _current(job: EpiasCollectionJob, now: datetime | None = None) -> bool:
-    return _current_projection(job, now) is not None
 
 
 def _end_unclaimed(job: EpiasCollectionJob, status: EpiasJobStatus) -> None:
@@ -448,13 +421,7 @@ def readings_equal(
     return existing == incoming or _normalized_readings(existing) == _normalized_readings(incoming)
 
 
-def _write_days(
-    job: EpiasCollectionJob,
-    receipt: Receipt,
-    now: datetime,
-    *,
-    only_days: Collection[date] | None = None,
-) -> None:
+def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> None:
     data = replace(
         receipt.data,
         readings=without_negative_hours(job.configuration, receipt.data.readings),
@@ -473,9 +440,6 @@ def _write_days(
         job.last_error = EpiasJobError.RESPONSE_CHANGED
         job.last_call = job.last_call_status = ""
         return
-    if only_days is not None:
-        wanted = frozenset(only_days)
-        daily = [day for day in daily if day.target_date in wanted]
     prior = winning_meter_snapshots(
         published_meter_snapshots(now).filter(
             connection_id=job.connection_id,
@@ -498,10 +462,8 @@ def _write_days(
         for row in previous.values()
         if row.meter_publication_id is not None
     ]
-    incoming_pub_id = receipt.publication.pk if receipt.publication is not None else None
-    if previous and incoming_pub_id is not None:
-        pub_ids.append(incoming_pub_id)
     notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
+    incoming_pub_id = receipt.publication.pk if receipt.publication is not None else None
     snapshots = []
     for day in daily:
         digest = hashlib.sha256(
@@ -510,23 +472,11 @@ def _write_days(
         known = previous.get(day.target_date)
         withdrawn_replace = (
             known is not None
+            and known.meter_publication_id is not None
+            and incoming_pub_id is not None
             and known.meter_publication_id != incoming_pub_id
-            and (
-                only_days is not None
-                or (
-                    known.meter_publication_id is not None
-                    and incoming_pub_id is not None
-                    and any(
-                        w.overlaps_day(day.target_date)
-                        for w in notices.get(known.meter_publication_id, ())
-                    )
-                )
-                or (
-                    incoming_pub_id is not None
-                    and any(
-                        w.overlaps_day(day.target_date) for w in notices.get(incoming_pub_id, ())
-                    )
-                )
+            and any(
+                w.overlaps_day(day.target_date) for w in notices.get(known.meter_publication_id, ())
             )
         )
         if (
@@ -628,8 +578,7 @@ def _publish(lease: EpiasLease, clock: Clock) -> bool:
         at = clock.now()
         if job is None or not owns(job, lease.token, EpiasJobStatus.RUNNING, at):
             return False
-        current = _current_projection(job, at)
-        if current is None:
+        if not _current(job, at):
             job.status = EpiasJobStatus.SUPERSEDED
         elif (
             period_store.store is None
@@ -644,7 +593,7 @@ def _publish(lease: EpiasLease, clock: Clock) -> bool:
             if receipt.record is not None:
                 job.receipt = receipt.record
             job.attempt_ended_at = at
-            _write_days(job, receipt, at, only_days=current.only_days)
+            _write_days(job, receipt, at)
         job.active_meter_request = None
         job.dispatched_at = None
         release(job)
@@ -703,75 +652,20 @@ def _current_held_period(withdrawn_editions: Collection[int]) -> Exists:
     return Exists(periods)
 
 
-@dataclass(frozen=True, slots=True)
-class WithdrawalProjectionContext:
-    withdrawn_editions: frozenset[int]
-    fallback_job_ids: frozenset[int]
-
-
-def withdrawal_projection_context(now: datetime) -> WithdrawalProjectionContext:
-    rows = list(
-        effective_feed_withdrawals(now).values_list(
-            "edition_id",
-            "edition__period_start",
-            "edition__period_end",
-            "starts_at",
-            "ends_at",
-            "edition__wire_start_day",
-            "edition__wire_end_day",
-            "edition__provider",
-            "edition__product",
-            "edition__market_zone",
-            "edition__provider_identifier",
-            "edition__normalization_contract",
-        )
-    )
-    if not rows:
-        return WithdrawalProjectionContext(frozenset(), frozenset())
-    withdrawn = frozenset(
-        fully_withdrawn_from_rows(
-            (ed_id, p_start, p_end, starts_at, ends_at)
-            for ed_id, p_start, p_end, starts_at, ends_at, *_ in rows
-        )
-    )
-    periods = withdrawn_periods_by_feed(
-        (FeedIdentity(provider, product, zone, identifier, contract), wire_start, wire_end)
-        for (
-            _,
-            _,
-            _,
-            _,
-            _,
-            wire_start,
-            wire_end,
-            provider,
-            product,
-            zone,
-            identifier,
-            contract,
-        ) in rows
-    )
-    fallbacks = frozenset(eligible_fallback_job_ids(now, periods))
-    return WithdrawalProjectionContext(withdrawn, fallbacks)
-
-
 def current_projection_filter(
     now: datetime,
     *,
-    context: WithdrawalProjectionContext | None = None,
+    withdrawn_editions: Collection[int] | None = None,
 ) -> Q:
-    resolved = context if context is not None else withdrawal_projection_context(now)
-    withdrawn = resolved.withdrawn_editions
-    fallbacks = resolved.fallback_job_ids
+    withdrawn = fully_withdrawn_editions(now) if withdrawn_editions is None else withdrawn_editions
     req_branch = (
         admitted_requirement("requirement__")
         & ~Q(_newer_admitted_requirement(withdrawn))
         & _edition_not_in("requirement__receipt__edition_id", withdrawn)
     )
-    held_match = Q(_current_held_period(withdrawn))
-    if fallbacks:
-        held_match |= Q(pk__in=fallbacks)
-    held_branch = Q(requirement__isnull=True, receipt__isnull=False) & held_match
+    held_branch = Q(requirement__isnull=True, receipt__isnull=False) & Q(
+        _current_held_period(withdrawn)
+    )
     return req_branch | held_branch
 
 
@@ -786,21 +680,23 @@ def _open_ready_projections(now: datetime) -> QuerySet[EpiasCollectionJob]:
 def _ready_projections(
     now: datetime,
     *,
-    context: WithdrawalProjectionContext | None = None,
+    withdrawn_editions: Collection[int] | None = None,
 ) -> QuerySet[EpiasCollectionJob]:
     return _projection_rows(
-        _open_ready_projections(now).filter(current_projection_filter(now, context=context))
+        _open_ready_projections(now).filter(
+            current_projection_filter(now, withdrawn_editions=withdrawn_editions)
+        )
     )
 
 
 def _in_flight_projections(
     now: datetime,
     *,
-    context: WithdrawalProjectionContext | None = None,
+    withdrawn_editions: Collection[int] | None = None,
 ) -> QuerySet[EpiasCollectionJob]:
     return _projection_rows(
         EpiasCollectionJob.objects.filter(
-            current_projection_filter(now, context=context),
+            current_projection_filter(now, withdrawn_editions=withdrawn_editions),
             holding(EpiasJobStatus.RUNNING, now)
             | Q(status=EpiasJobStatus.PENDING, dispatched_at__gt=now - DISPATCH_RESERVATION),
             subscription__active=True,
@@ -814,16 +710,14 @@ def pending_epias_ids(
     limit: int = 100,
     include_background: bool | Callable[[], bool] = True,
     classify: ProjectionClassifier | None = None,
-    withdrawal_context: Callable[[], WithdrawalProjectionContext] | None = None,
+    withdrawn_editions: Callable[[], Collection[int]] | None = None,
 ) -> list[int]:
     if limit <= 0 or not _open_ready_projections(now).exists():
         return []
-    context = (
-        withdrawal_context()
-        if withdrawal_context is not None
-        else withdrawal_projection_context(now)
+    withdrawn = (
+        fully_withdrawn_editions(now) if withdrawn_editions is None else withdrawn_editions()
     )
-    ready = list(_ready_projections(now, context=context))
+    ready = list(_ready_projections(now, withdrawn_editions=withdrawn))
     if not ready:
         return []
     classifier = classify or default_projection_priorities
@@ -844,7 +738,7 @@ def pending_epias_ids(
         if background and (
             include_background() if callable(include_background) else include_background
         ):
-            in_flight = list(_in_flight_projections(now, context=context))
+            in_flight = list(_in_flight_projections(now, withdrawn_editions=withdrawn))
             in_flight_priorities = classifier(in_flight, now) if in_flight else {}
             in_flight_bg = sum(
                 1 for priority in in_flight_priorities.values() if not priority.foreground
@@ -859,13 +753,13 @@ def pending_epias_ids(
 def reserve_epias_dispatch(
     job_id: int,
     now: datetime,
-    withdrawal_context: WithdrawalProjectionContext | None = None,
+    withdrawn_editions: Collection[int] | None = None,
 ) -> bool:
     with transaction.atomic():
         row = (
             open_meter_jobs(now)
             .filter(
-                current_projection_filter(now, context=withdrawal_context),
+                current_projection_filter(now, withdrawn_editions=withdrawn_editions),
                 Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
                 pk=job_id,
                 subscription__active=True,
@@ -914,15 +808,11 @@ def _retry_exhausted_jobs(now: datetime) -> None:
 
 
 def _supersede_stale_jobs(now: datetime) -> None:
-    context = withdrawal_projection_context(now)
-    withdrawn = context.withdrawn_editions
-    fallbacks = context.fallback_job_ids
+    withdrawn = fully_withdrawn_editions(now)
     own_withdrawn = Q(requirement__receipt__edition_id__in=withdrawn) if withdrawn else Q(pk__in=())
     stale_held = Q(requirement__isnull=True, receipt__isnull=False) & ~Q(
         _current_held_period(withdrawn)
     )
-    if fallbacks:
-        stale_held &= ~Q(pk__in=fallbacks)
     open_meter_jobs(now).filter(
         Q(requirement__status__in=("failed", "superseded"))
         | (Q(requirement__status__in=ANSWERED) & ~admitted_requirement("requirement__"))

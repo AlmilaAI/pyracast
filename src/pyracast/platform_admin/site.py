@@ -57,6 +57,7 @@ from pyracast.platform_admin.official_schedules import (
     check_official_incident,
     control_official_unit,
     official_schedules,
+    retry_all_missed,
 )
 from pyracast.platform_admin.plants import new_plant, plant_details_page
 from pyracast.platform_admin.read_models import overview_context
@@ -215,6 +216,11 @@ class PlatformAdminSite(admin.AdminSite):
                 "operations/incidents/<int:incident_id>/check/",
                 check_official_incident,
                 "workspace_check_official_incident",
+            ),
+            (
+                "plans/retry/",
+                retry_all_missed,
+                "workspace_retry_missed_plans",
             ),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             (

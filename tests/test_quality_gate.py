@@ -293,7 +293,6 @@ def test_gate_reports_independent_failures_and_runs_every_eligible_stage(
     assert python_commands.count(("scripts/generate_api_schema.py", "--check")) == 1
     assert ("-m", "mypy") in python_commands
     assert ("scripts/translations.py", "--check") in python_commands
-    assert ("scripts/generate_er_diagram.py", "--check") in python_commands
     assert ("-m", "django", "check", "--settings=pyracast.settings") in python_commands
     assert any(parts[2:3] == ("makemigrations",) for parts in python_commands)
     assert commands[-2][0][1:] == ("scripts/translations.py",)

@@ -6,7 +6,7 @@ from datetime import datetime
 from io import StringIO
 from itertools import batched
 from time import monotonic
-from typing import Any
+from typing import cast
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
@@ -51,6 +51,7 @@ from pyracast.plants.production_import_jobs import (
     stop_if_changed,
 )
 from pyracast.plants.production_import_reader import FileRefused, read_file
+from pyracast.plants.production_import_review import Progress, Review, Sample
 from pyracast.plants.production_import_writes import (
     chunks,
     classify,
@@ -149,14 +150,14 @@ def _refused_csv(rows: list[Refusal]) -> bytes | None:
     return data
 
 
-def _review(job: ProductionImportJob, result: Analysis) -> dict[str, Any]:
+def _review(job: ProductionImportJob, result: Analysis) -> Progress:
     review = result.review
     if review.get("refusal_code") or review.get("questions"):
         return {}
     stats: Counter[str] = Counter()
     fingerprints = {}
     days = 0
-    samples: list[dict[str, Any]] = []
+    samples: list[Sample] = []
     with read_snapshot():
         job.reviewed_at = timezone.now()
         job.reviewed_observation_id = (
@@ -189,8 +190,10 @@ def _review(job: ProductionImportJob, result: Analysis) -> dict[str, Any]:
                             "energy_mwh": float(row.energy_mwh),
                         }
                     )
-    review.update(stats)
-    review.update(samples=samples, unchanged=stats["unchanged"], writable=stats["writable"])
+    review.update(cast(Review, dict(stats)))
+    review.update(
+        {"samples": samples, "unchanged": stats["unchanged"], "writable": stats["writable"]}
+    )
     result.count_refusals()
     if not stats["unchanged"] and not stats["writable"]:
         review["refusal_code"] = "no_valid_rows"
@@ -381,7 +384,8 @@ def deliver_production_import(job_id: int, *, admit_background: Admit, mark_serv
     except FileRefused as error:
         with transaction.atomic():
             if current := _active(job_id, token, job.status):
-                current.review = {"refusal_code": str(error)}
+                review: Review = {"refusal_code": error.code}
                 if error.mixed_days:
-                    current.review["mixed_days"] = named_days(error.mixed_days)
+                    review["mixed_days"] = named_days(error.mixed_days)
+                current.review = review
                 finish(current, Status.REFUSED, timezone.now(), Reason.FILE_REFUSED)

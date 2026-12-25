@@ -20,10 +20,19 @@
         {% endfor %}
       </select>
     </div>
+    <div class="field">
+      <label for="plants-seen-by">{% translate "Who sees it" %}</label>
+      <select id="plants-seen-by" name="seen_by">
+        <option value="">{% translate "Any" %}</option>
+        {% for value, label in seen_by_choices %}
+          <option value="{{ value }}"{% if value == seen_by %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
     <div class="filters-actions">
       <button type="submit" class="btn btn--primary">{% translate "Search" %}</button>
       {% if location_change %}<input type="hidden" name="location_change" value="{{ location_change }}">{% endif %}
-      {% if q or status or location_change %}<a class="btn btn--quiet" href="{% if health_filter %}?issue={{ health_filter.key }}{% else %}{% url 'admin:workspace_plants' %}{% endif %}">{% translate "Clear" %}</a>{% endif %}
+      {% if q or status or seen_by or location_change %}<a class="btn btn--quiet" href="{% if health_filter %}?issue={{ health_filter.key }}{% else %}{% url 'admin:workspace_plants' %}{% endif %}">{% translate "Clear" %}</a>{% endif %}
     </div>
   </form>
 
@@ -37,6 +46,7 @@
           <thead>
             <tr>
               <th scope="col">{% translate "Plant" %}</th>
+              <th scope="col">{% translate "Who sees it" %}</th>
               {% if health_filter %}<th scope="col">{% translate "Why listed" %}</th>{% endif %}
               <th scope="col">{% translate "Review" context "review status" %}</th>
               <th scope="col">{% translate "Latest forecast" %}</th>
@@ -51,6 +61,7 @@
                     <span class="row-meta">{{ plant.company }}{% if plant.name != plant.plant_name %} · {{ plant.name }}{% endif %}</span>
                   </span>
                 </th>
+                <td data-label="{% translate "Who sees it" %}">{{ plant.seen_by }}</td>
                 {% if health_filter %}
                   <td data-label="{% translate "Why listed" %}">
                     <span class="cell">
@@ -79,10 +90,10 @@
           </tbody>
         </table>
       </div>
-    {% elif health_filter and not q and not status %}
+    {% elif health_filter and not q and not status and not seen_by %}
       <p class="empty">{% translate "No plants currently match this check." %}</p>
     {% else %}
-      <p class="empty">{% if q or status %}{% translate "No plants match these filters." %}{% else %}{% translate "No plants match." %}{% endif %}</p>
+      <p class="empty">{% if q or status or seen_by %}{% translate "No plants match these filters." %}{% else %}{% translate "No plants match." %}{% endif %}</p>
     {% endif %}
 
     {% if page_obj.has_other_pages %}

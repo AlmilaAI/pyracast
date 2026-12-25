@@ -12,6 +12,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import textwrap
 import threading
 import urllib.request
 from collections import Counter
@@ -115,13 +116,13 @@ def gateway_environment() -> dict[str, str]:
     return environment
 
 
-def stop_groups(script: str, *, cleanup: bool) -> list[tuple[int, tuple[str, ...]]]:
-    suffix = r" \|\| stopped=0" if cleanup else ""
-    pattern = re.compile(rf'^\s*"\$\{{(?:old|compose)\[@\]\}}" stop -t (\d+) ([a-z ]+?){suffix}$')
+def stop_groups(function: str) -> list[tuple[int, tuple[str, ...]]]:
+    """The stops of one installer function, in order: release_in_full, release_lightly or the
+    failure path's stop_application."""
+    pattern = r'^ *"\$\{(?:old|compose)\[@\]\}" stop -t (\d+) ([a-z ]+?)(?: \|\| stopped=0)?$'
     return [
-        (int(match[1]), tuple(match[2].split()))
-        for line in script.splitlines()
-        if (match := pattern.match(line)) and match[2] != "postgres"
+        (int(timeout), tuple(services.split()))
+        for timeout, services in re.findall(pattern, function_body(installer(), function), re.M)
     ]
 
 
@@ -343,17 +344,19 @@ def test_smoke_approves_a_plant_and_leaves_the_worker_a_job_that_shows_its_end(
 
 
 def test_release_drains_every_application_service_within_its_stop_grace_period() -> None:
-    script = text(DEPLOY / "install-release.sh")
-    drain = stop_groups(script, cleanup=False)
+    drain = stop_groups("release_in_full")
+    light = stop_groups("release_lightly")
     services = compose_services()
+    application = long_running_services() - SUPPORT_SERVICES - EDGE_SERVICES
 
-    assert stop_groups(script, cleanup=True) == drain
-    assert sorted(name for _, group in drain for name in group) == sorted(
-        long_running_services() - SUPPORT_SERVICES - EDGE_SERVICES
+    assert stop_groups("stop_application") == drain
+    assert sorted(name for _, group in drain for name in group) == sorted(application)
+    assert sorted(name for _, group in light for name in group) == sorted(
+        application - {"api", "web"}
     )
-    for timeout, group in drain:
+    for timeout, group in drain + light:
         for name in group:
-            assert timeout >= seconds(services[name]["stop_grace_period"]), name
+            assert timeout == seconds(services[name]["stop_grace_period"]), name
 
 
 def test_host_service_stops_within_every_compose_stop_grace_period() -> None:
@@ -975,9 +978,7 @@ def test_the_host_copies_daily_backups_only_when_the_daily_tier_keeps_them() -> 
 def test_watchdog_unit_outlasts_its_deadline_and_runs_while_a_release_is_blocked() -> None:
     unit = shipped_unit("pyracast-watchdog.service")
     application = systemd_unit("pyracast.service")
-    drain = max(
-        timeout for timeout, _ in stop_groups(text(DEPLOY / "install-release.sh"), cleanup=False)
-    )
+    drain = max(timeout for timeout, _ in stop_groups("release_in_full"))
 
     assert int(unit["TimeoutStartSec"][0]) >= watchdog.DEADLINE_SECONDS + 60
     assert unit["ConditionPathExists"] == ["/opt/pyracast/current/deploy/watchdog.py"]
@@ -1177,42 +1178,64 @@ def test_a_service_restarted_three_times_within_an_hour_is_alerted() -> None:
 
 
 def test_release_drains_producers_and_workers_while_the_site_still_serves() -> None:
-    drain = stop_groups(text(DEPLOY / "install-release.sh"), cleanup=False)
-
-    assert [group for _, group in drain] == [
+    assert [group for _, group in stop_groups("release_in_full")] == [
         ("dispatcher",),
         ("worker", "background", "notifications"),
-        ("api", "web"),
+        ("web",),
+        ("api",),
     ]
 
 
+def test_a_light_release_keeps_forecasts_and_mail_running_while_long_jobs_drain() -> None:
+    assert [group for _, group in stop_groups("release_lightly")] == [
+        ("background",),
+        ("worker",),
+        ("dispatcher", "notifications"),
+    ]
+
+
+def test_a_light_release_starts_every_application_service_and_no_support_service() -> None:
+    body = function_body(installer(), "release_lightly")
+    started = re.findall(
+        r'^  "\$\{compose\[@\]\}" up -d --no-deps --wait --wait-timeout 180 ([a-z ]+)$', body, re.M
+    )
+
+    assert body.count(" up ") == len(started)
+    assert sorted(name for group in started for name in group.split()) == sorted(
+        long_running_services() - SUPPORT_SERVICES - {"gateway"}
+    )
+    # What the dispatcher publishes must never wait for a previous release that serves again.
+    assert body.index("worker notifications\n") < body.index("promote\n")
+    assert body.index("promote\n") < body.index("dispatcher background\n")
+    assert body.index("dump_database\n") < body.index("begin_maintenance\n")
+
+
 def test_reset_tool_stops_the_application_in_the_installers_drain_order() -> None:
-    drain = stop_groups(text(DEPLOY / "install-release.sh"), cleanup=False)
+    drain = stop_groups("release_in_full")
 
     assert [(int(timeout), group) for timeout, group in reset_database.STOP_ORDER] == drain
 
 
 def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migrate() -> None:
-    script = installer()
-    record = function_body(script, "record_recovery")
+    script = full_release()
+    record = function_body(installer(), "record_recovery")
+    dump = function_body(installer(), "dump_database")
     command = f'record "$release/{host.PRERELEASE_RECORD}"'
     guard = "if [[ -n $previous ]]; then record_recovery; fi"
     migrate = '"${compose[@]}" run --rm --no-deps migrate\n'
     assert command in record
     assert record.index(command) < record.index("recorded=1")
-    assert script.index("--kind prerelease") < script.index('"${compose[@]}" up -d rabbitmq')
+    assert script.index("\ndump_database\n") < script.index('"${compose[@]}" up -d postgres')
     assert script.index('"${compose[@]}" up -d rabbitmq') < script.index(guard)
     assert script.index(guard) < script.index(migrate)
-    assert script.count("release_record.py") == 7
+    assert installer().count("release_record.py") == 7
     serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving'
     start = script.index(
         '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0\nready\n'
     )
     assert script.index(migrate) < script.index(serving, script.index(migrate)) < start
-    assert script.count(host.PRERELEASE_RECORD) == 2
-    assert (
-        f'rm -f "$release/{host.PRERELEASE_RECORD}"' in script[: script.index("--kind prerelease")]
-    )
+    assert installer().count(host.PRERELEASE_RECORD) == 2
+    assert f'rm -f "$release/{host.PRERELEASE_RECORD}"' in dump[: dump.index("--kind prerelease")]
 
 
 def test_a_failed_release_that_resumes_the_previous_one_clears_the_quiet_dump_first() -> None:
@@ -1232,7 +1255,7 @@ def test_a_release_keeps_no_pre_release_dump_the_held_session_does_not_name() ->
     assert script.count(discard) == 2
     before = script.rindex(discard)
     assert script.index("if [[ ! -L /opt/pyracast/current ]]; then") < before
-    assert before < script.index("\nbegin_maintenance\n", before)
+    assert before < script.index("\nreason=$(full_release_reason)\n")
     assert (
         "      if (( recorded == 0 )); then\n"
         f"        {discard} >&2 \\\n"
@@ -1256,21 +1279,19 @@ def test_a_successful_release_ends_the_maintenance_session_without_risking_the_r
     assert "systemctl start" not in finish
     assert finish.index(end) < finish.index("|| echo 'WARNING: the pre-release archives")
     install = 'bash "$release/deploy/install-units.sh" install "$release"'
-    path = script[script.index('ln -sfn "$release" /opt/pyracast/current.next') :]
-    assert path.index("sync -f /opt/pyracast") < path.index("promoted=1")
+    promote = function_body(script, "promote")
+    assert promote.index("sync -f /opt/pyracast") < promote.index("promoted=1")
+    path = script[script.index("\n  release_in_full\n") :]
     assert path.index(install) < path.index("finish_maintenance")
-    assert path.index("promoted=1") < path.index("finish_maintenance")
     assert path.index("finish_maintenance") < path.index('echo "Release $revision is healthy."')
 
 
 def test_background_starts_only_once_the_host_recovers_with_a_release_that_knows_it() -> None:
-    script = installer()
+    script = full_release()
     beside_the_previous = script.index("--scale background=0\n")
-    current = script.index("mv -Tf /opt/pyracast/current.next /opt/pyracast/current\n")
     alone = script.index("up -d --no-deps --wait --wait-timeout 180 background\n")
 
-    assert beside_the_previous < current < script.index("promoted=1\n") < alone
-    assert alone < script.rindex("finish_maintenance\n")
+    assert beside_the_previous < script.index("\npromote\n") < alone
 
 
 def test_every_printed_recovery_reads_the_maintenance_session() -> None:
@@ -1339,6 +1360,12 @@ def installer() -> str:
     return text(DEPLOY / "install-release.sh")
 
 
+def full_release() -> str:
+    """The body of the path that replaces every container, at the margin."""
+    body = function_body(installer(), "release_in_full").partition("\n")[2]
+    return "\n" + textwrap.dedent(body) + "\n"
+
+
 def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unreachable() -> None:
     services = compose_services()
     queries = {}
@@ -1368,6 +1395,33 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     assert services["maintenance"]["image"] == services["api"]["image"]
     assert "from pyracast.maintenance import main" in services["maintenance"]["command"][-1]
     assert "env_file" not in services["maintenance"]
+
+
+def test_a_held_request_outlasts_a_release_and_ends_before_its_client_gives_up() -> None:
+    retry = middleware("hold-request")["retry"]
+    gateway = gateway_environment()
+    forwarding = "TRAEFIK_SERVERSTRANSPORT_FORWARDINGTIMEOUTS_"
+    uptime = re.search(r'^  timeout += "(\d+)s"$', text(TERRAFORM / "monitoring.tf"), re.M)
+    browser = re.search(
+        r"^const TIMEOUT_MS = (\d+)_000;$", text(ROOT / "web/src/lib/api/lane.ts"), re.M
+    )
+    assert uptime
+    assert browser
+    held = seconds(retry["timeout"])
+    first_pause = int(retry["initialInterval"].removesuffix("ms")) / 1000
+    dial = int(gateway[f"{forwarding}DIALTIMEOUT"].removesuffix("ms")) / 1000
+    # Traefik doubles the pause over all attempts, varies each by half and then dials once more.
+    longest = held + 1.5 * 2 * first_pause + dial
+
+    assert held >= 7
+    assert (retry["attempts"] - 1) * first_pause > held
+    assert longest < int(uptime[1])
+    assert longest + seconds(gateway[f"{forwarding}RESPONSEHEADERTIMEOUT"]) < int(browser[1])
+
+
+def test_a_request_that_reached_the_application_is_never_sent_twice() -> None:
+    # Any further field, `status` above all, would also repeat a request the application has seen.
+    assert set(middleware("hold-request")["retry"]) == {"attempts", "initialInterval", "timeout"}
 
 
 @pytest.mark.parametrize(("path", "status"), [("/health", 0), ("/page", 1)])
@@ -1430,20 +1484,24 @@ def test_each_release_reads_the_secrets_staged_for_it() -> None:
 
 
 def test_the_new_gateway_answers_with_the_notice_before_api_and_web_stop() -> None:
-    script = installer()
+    script = full_release()
+    failure = function_body(installer(), "stop_application")
     edge = '"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway'
     drain = script.index('  "${compose[@]}" stop -t 660 worker background notifications\n')
-    stop = script.index('  "${compose[@]}" stop -t 100 api web\n')
-    cleanup = script.index('"${compose[@]}" stop -t 100 api web || stopped=0')
+    stop = script.index('  "${compose[@]}" stop -t 30 web\n')
+    cleanup = failure.index('"${compose[@]}" stop -t 30 web || stopped=0')
 
     assert drain < script.index(f"  {edge}\n") < stop
-    assert script.index(f"{edge} || noticed=0") < cleanup
-    assert '"${old[@]}" stop -t 100' not in script
+    assert failure.index(f"{edge} || noticed=0") < cleanup
+    assert '"${old[@]}" stop -t 30' not in installer()
+    assert '"${old[@]}" stop -t 100' not in installer()
 
 
 def preflight() -> str:
     script = installer()
-    return script[script.index("trap cleanup EXIT\n") : script.index("\nbegin_maintenance\n")]
+    return script[
+        script.index("trap cleanup EXIT\n") : script.index("\nreason=$(full_release_reason)\n")
+    ]
 
 
 def function_body(script: str, name: str) -> str:
@@ -1473,23 +1531,19 @@ def test_staged_secrets_that_cannot_read_the_stored_secrets_refuse_before_mainte
 
 
 def failure_path() -> str:
-    script = installer()
-    return script[
-        script.index("elif (( maintenance_started == 1 )); then") : script.index(
-            "trap cleanup EXIT"
-        )
-    ]
+    cleanup = function_body(installer(), "cleanup")
+    return cleanup[cleanup.index("elif (( maintenance_started == 1 )); then") :]
 
 
 def test_the_normal_path_switches_the_runtime_role_once_the_serving_api_and_web_stopped() -> None:
-    script = installer()
-    body = script[script.index("\nbegin_maintenance\n") :]
+    body = full_release()
     switch = body.index("\nswitch_runtime\nswitched=1\nprobe_database api\n")
 
-    assert body.index('  "${compose[@]}" stop -t 100 api web\n') < switch
-    assert switch < body.index("--kind prerelease")
-    assert script.count("\nswitch_runtime\n") == 1
-    assert function_body(script, "switch_runtime").endswith('switch-runtime "$release" "$secrets"')
+    assert body.index('  "${compose[@]}" stop -t 100 api\n') < switch
+    assert switch < body.index("\ndump_database\n")
+    assert function_body(installer(), "switch_runtime").endswith(
+        'switch-runtime "$release" "$secrets"'
+    )
 
 
 def test_the_failure_path_switches_and_resumes_only_after_every_stop_succeeded() -> None:
@@ -1523,10 +1577,13 @@ def test_a_resume_starts_the_previous_release_as_pyracast_service_starts_it() ->
 
 def test_a_failure_before_migrate_resumes_the_previous_release() -> None:
     script = installer()
-    migrate = script.index('"${compose[@]}" run --rm --no-deps migrate\n')
+    full = full_release()
+    recorded = full.index("\nif [[ -n $previous ]]; then record_recovery; fi\n")
 
-    assert script.index("resumable=1") < script.index("--kind prerelease") < migrate
-    assert script.rindex("recorded=1", 0, migrate) > script.index('"${compose[@]}" up -d rabbitmq')
+    assert full.index("resumable=1") < full.index("\ndump_database\n")
+    assert full.index('"${compose[@]}" up -d rabbitmq') < recorded
+    assert recorded < full.index('"${compose[@]}" run --rm --no-deps migrate\n')
+    assert "record_recovery" not in function_body(script, "release_lightly")
     assert re.findall(r"recorded=\d", script) == ["recorded=0", "recorded=1"]
     assert "if [[ -e /var/lib/pyracast/release-blocked ]]; then blocked_before=1; fi" in script
 
@@ -1560,24 +1617,21 @@ def test_pruning_runs_after_promotion_and_never_fails_the_release() -> None:
 
 
 def test_preflight_proves_the_metadata_guard_and_the_stored_secrets_before_maintenance() -> None:
-    script = installer()
-    maintenance_begins = script.index("\nbegin_maintenance\n")
+    body = preflight()
 
-    assert script.index("169.254.169.254") < maintenance_begins
-    assert script.index("run --rm --no-deps migrate pyracast check_secrets") < maintenance_begins
+    assert "169.254.169.254" in body
+    assert "run --rm --no-deps migrate pyracast check_secrets" in body
     for service in compose_services().values():
         assert "network_mode" not in service
         assert "dns" not in service
 
 
 def test_every_release_converges_database_provisioning_before_and_after_migrate() -> None:
-    script = installer()
+    full = full_release()
     converge = 'python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"'
-    start = script.index("\nbegin_maintenance\n")
-    migrate = script.index('"${compose[@]}" run --rm --no-deps migrate\n')
     assert converge in preflight()
-    assert start < migrate < script.rindex(converge)
-    assert "if [[ ! -L /opt/pyracast/current ]]; then\n  begin_maintenance\n" in script
+    assert full.index('"${compose[@]}" run --rm --no-deps migrate\n') < full.index(converge)
+    assert "if [[ ! -L /opt/pyracast/current ]]; then\n  begin_maintenance\n" in preflight()
 
 
 def test_postgresql_admits_the_superuser_only_over_its_local_socket() -> None:
@@ -1771,6 +1825,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "production-import-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "api": [
             "security",
@@ -1780,6 +1835,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "api-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "authentication": [
             "security",
@@ -1790,6 +1846,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "api-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "admin": [
             "security",
@@ -1798,6 +1855,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "api-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "backend": [
             "security",
@@ -1806,6 +1864,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "page-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "frontend": [
             "security",
@@ -1814,6 +1873,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "page-body-limit",
             "maintenance-page",
             "compression",
+            "hold-request",
         ],
     }
     for name in ("client-rate", "authentication-rate", "client-in-flight"):
@@ -1977,7 +2037,8 @@ def test_host_local_probes_use_the_loopback_entrypoint_without_the_edge_certific
     assert f'--resolve "$site_address:{host.LOCAL_HTTPS_PORT}:127.0.0.1"' in probe
     assert f'"https://$site_address:{host.LOCAL_HTTPS_PORT}/health/ready/"' in probe
     assert "&& ready \\\n" in shell_function(script, "resume_previous")
-    assert "\nready\n" in script
+    assert "\nready\n" in full_release()
+    assert "\n  ready\n" in function_body(script, "release_lightly")
     assert "LOCAL_HTTPS_BIND=127.0.0.1:18444" in smoke
     assert "https://localhost:18444/health/ready/" in smoke
 
@@ -1990,29 +2051,29 @@ def shell_function(script: str, name: str) -> str:
 def test_with_origin_pulls_required_the_site_answers_through_the_edge_before_it_is_current() -> (
     None
 ):
-    script = installer()
+    script = full_release()
     gateway = '"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway\n'
-    gate = shell_function(script, "edge_answers")
+    gate = shell_function(installer(), "edge_answers")
     upgrade = (
         f"  {gateway}"
         "  if (( resumable == 1 )); then\n"
         "    edge_answers\n"
         "    gated=1\n"
         "  fi\n"
-        '  "${compose[@]}" stop -t 100 api web\n'
+        '  "${compose[@]}" stop -t 30 web\n'
+        '  "${compose[@]}" stop -t 100 api\n'
     )
     final = "\nready\nif (( gated == 0 )); then edge_answers; fi\n"
 
     assert "if grep -qsx 'ORIGIN_PULL=required' \"$release/deploy/release.env\"; then" in gate
     assert 'python3 "$release/deploy/edge_gate.py" "$site_address" "${release##*/}"' in gate
-    assert "edge" not in shell_function(script, "ready")
-    assert "probe_origin_pull" not in script
+    assert "edge" not in shell_function(installer(), "ready")
+    assert "probe_origin_pull" not in installer()
     assert upgrade in script
-    assert script.index(upgrade) < script.index("recorded=1\n")
     assert script.index(upgrade) < script.index('"${compose[@]}" run --rm --no-deps migrate\n')
     assert final in script
-    assert script.index(final) < script.index('ln -sfn "$release" /opt/pyracast/current.next')
-    assert re.findall(r"gated=\d", script) == ["gated=0", "gated=1"]
+    assert script.index(final) < script.index("\npromote\n")
+    assert re.findall(r"gated=\d", installer()) == ["gated=0", "gated=1"]
 
 
 def test_the_harness_proves_each_outcome_of_the_edge_gate_and_the_first_install() -> None:
