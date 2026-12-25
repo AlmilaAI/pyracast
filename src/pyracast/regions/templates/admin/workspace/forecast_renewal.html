@@ -9,7 +9,7 @@
     </ul>
   {% endif %}
   {% if not renewal.left and not renewal.running and not renewal.missing %}
-    <p>{% if renewal.renewed %}{% translate "No forecast of an earlier method is left." %}{% else %}{% translate "All forecasts were made by the present method. There is nothing to renew." %}{% endif %}</p>
+    <p>{% if renewal.tried %}{% translate "No forecast of an earlier method is left." %}{% else %}{% translate "All forecasts were made by the present method. There is nothing to renew." %}{% endif %}</p>
   {% endif %}
   {% if renewal.renewed %}<p>{% blocktranslate count count=renewal.renewed %}{{ count }} day was calculated by the present method.{% plural %}{{ count }} days were calculated by the present method.{% endblocktranslate %}</p>{% endif %}
   {% if renewal.kept %}<p>{% blocktranslate count count=renewal.kept.count with reasons=renewal.kept.reasons %}{{ count }} day could not be renewed and keeps its earlier forecast: {{ reasons }}.{% plural %}{{ count }} days could not be renewed and keep their earlier forecast: {{ reasons }}.{% endblocktranslate %}</p>{% endif %}
@@ -35,7 +35,7 @@
   {% if renewal.days or renewal.missing and not renewal.missing_blocked %}
     <form method="post" action="{{ renewal.action }}" class="form-actions">
       {% csrf_token %}
-      <button class="btn btn--primary" type="submit">{% if renewal.missing %}{% translate "Calculate missing days" %}{% elif not renewal.fresh %}{% blocktranslate count count=renewal.days %}Try the remaining {{ count }} day again{% plural %}Try the remaining {{ count }} days again{% endblocktranslate %}{% elif one_plant %}{% translate "Renew this plant's forecasts" %}{% else %}{% translate "Renew the forecasts of all plants" %}{% endif %}</button>
+      <button class="btn btn--primary" type="submit">{% if renewal.missing %}{% translate "Calculate missing days" %}{% elif renewal.only_kept %}{% blocktranslate count count=renewal.days %}Try the remaining {{ count }} day again{% plural %}Try the remaining {{ count }} days again{% endblocktranslate %}{% elif one_plant %}{% translate "Renew this plant's forecasts" %}{% else %}{% translate "Renew the forecasts of all plants" %}{% endif %}</button>
     </form>
   {% endif %}
 </section>

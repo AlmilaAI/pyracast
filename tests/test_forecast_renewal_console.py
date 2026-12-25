@@ -1,9 +1,11 @@
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date, timedelta
 from html import unescape
 from threading import Barrier
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -11,15 +13,16 @@ from django.contrib.auth.models import User
 from django.db import DatabaseError, connections
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
 from pyracast.accounts.authorization import Member
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.method_forecasts import retrospective as retrospective_reads
-from pyracast.method_forecasts.models import RetrospectiveRequest
+from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.other_versions import PRESENT_VERSION
-from pyracast.method_forecasts.retrospective import day_ahead_slot, start_retrospective
-from pyracast.plants.models import Plant, PlantMethodFacts
+from pyracast.method_forecasts.retrospective import Period, day_ahead_slot, start_retrospective
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from pyracast.platform_admin import forecast_renewal
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
@@ -80,6 +83,16 @@ def settle(request: RetrospectiveRequest, refused: dict[date, str]) -> None:
         unit.outcome = "not_computed" if unit.reason else "computed"
         unit.save()
     RetrospectiveRequest.objects.filter(pk=request.pk).update(status="finished", finished_at=NOW)
+
+
+def fail_issue(day: date) -> None:
+    """Put a failed live row in the place of the day's stored forecast."""
+    issue = MethodIssue.objects.get(target_date=day)
+    issue.delete()
+    issue.pk = None
+    issue.origin, issue.status = "live", "short_meter_history"
+    issue.payloads = issue.outage_scenarios = issue.steps = None
+    issue.save(force_insert=True)
 
 
 def second_plant(system: System, monkeypatch: pytest.MonkeyPatch) -> PlantMethodFacts:
@@ -238,21 +251,99 @@ def test_a_finished_renewal_names_the_days_that_are_empty(site: Site, client: Cl
     assert "Eski yöntemden tahmin kalmad\u0131." in operations(client, "tr")
 
 
-def test_days_before_the_records_or_the_weather_are_named_and_not_started(
-    site: Site, client: Client
+def test_days_out_of_reach_are_named_and_only_lose_their_old_forecast(
+    site: Site, client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     facts = site[2]
-    stored(facts, date(2025, 12, 10), date(2026, 4, 1))
+    too_early = [date(2025, 12, 10), date(2026, 4, 1)]
+    stored(facts, *too_early)
+    period_of = retrospective_reads._period
+
+    def from_the_first_old_day(*args: Any) -> Period | None:
+        period = period_of(*args)
+        return period and replace(period, first=too_early[0])
+
+    monkeypatch.setattr(retrospective_reads, "_period", from_the_first_old_day)
     page = operations(client)
     assert "2 days cannot be calculated and will be empty:" in page
     assert "Production history too short (1)" in page
     assert "Too little weather data (1)" in page
-    renew_all(client)
-    assert not RetrospectiveRequest.objects.exists()
+    assert "The screens stay filled" not in page
+    assert "Renew the forecasts of all plants" in page
     stored(facts, DAYS[0])
+    assert "1 day at 1 plant was forecast by an earlier method." in operations(client)
+    MethodIssue.objects.filter(target_date=DAYS[0]).delete()
     renew_all(client)
     request = RetrospectiveRequest.objects.get()
-    assert (request.first_day, request.last_day) == (DAYS[0], DAYS[0])
+    assert (request.first_day, request.last_day) == (too_early[0], too_early[1])
+
+    settle(request, dict.fromkeys(too_early, "method_error"))
+    RetrospectiveUnit.objects.exclude(target_date__in=too_early).delete()
+    page = operations(client)
+    assert "2 days cannot be calculated and will be empty:" in page
+    assert "keep their earlier forecast" not in page
+    MethodIssue.objects.all().delete()
+    assert "days have no forecast" in plant_page(client, facts.plant)
+    assert str((NOW.date() - date(2026, 4, 4)).days) in plant_page(client, facts.plant)
+
+
+def test_a_calculation_by_an_earlier_method_is_not_taken_for_a_renewal(
+    site: Site, client: Client
+) -> None:
+    facts = site[2]
+    settle(started(facts, DAYS[0], DAYS[4]), {DAYS[4]: "method_error"})
+    stored(facts, *DAYS)
+    page = operations(client)
+    assert "5 days at 1 plant were forecast by an earlier method." in page
+    assert "calculated by the present method" not in page
+    assert "keep" not in page
+    assert "Renew the forecasts of all plants" in page
+
+
+def test_a_day_that_is_left_after_a_refusal_of_its_data_is_renewed(
+    site: Site, client: Client
+) -> None:
+    facts = site[2]
+    settle(started(facts, DAYS[0], DAYS[1]), {DAYS[0]: "delivery_protected"})
+    stored(facts, DAYS[0])
+    page = operations(client)
+    assert "1 day at 1 plant was forecast by an earlier method." in page
+    assert "1 day was calculated by the present method." in page
+    assert "keeps its earlier forecast" not in page
+    assert "empty" not in page
+
+
+def test_a_failed_live_day_of_an_earlier_method_is_listed_once(site: Site, client: Client) -> None:
+    facts = site[2]
+    settle(started(facts, DAYS[0], DAYS[0]), {DAYS[0]: "method_error"})
+    stored(facts, DAYS[0])
+    fail_issue(DAYS[0])
+    page = operations(client)
+    assert "1 day could not be renewed and keeps its earlier forecast" in page
+    assert "empty" not in page
+
+
+def test_only_plants_with_days_not_tried_yet_are_counted(
+    site: Site, client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, _, facts = site
+    settle(started(facts, DAYS[0], DAYS[0]), {DAYS[0]: "method_error"})
+    stored(facts, DAYS[0])
+    stored(second_plant(system, monkeypatch), DAYS[1], DAYS[2])
+    page = operations(client)
+    assert "2 days at 1 plant were forecast by an earlier method." in page
+    assert "Renew the forecasts of all plants" in page
+
+
+def test_a_renewal_that_left_only_empty_days_says_so(site: Site, client: Client) -> None:
+    _, plant, facts = site
+    settle(started(facts, DAYS[0], DAYS[0]), {DAYS[0]: "short_meter_history"})
+    page = operations(client)
+    assert "No forecast of an earlier method is left." in page
+    assert "There is nothing to renew" not in page
+    assert "1 day is empty: Production history too short (1)." in page
+    stored(facts, DAYS[0], version=PRESENT_VERSION)
+    assert "There is nothing to renew" not in plant_page(client, plant)
 
 
 @pytest.mark.parametrize(
@@ -288,6 +379,8 @@ def test_a_plant_that_cannot_be_calculated_yet_keeps_its_forecasts(
         missing = plant_page(client, plant, "tr")
         assert "241 günün tahmini yok. Henüz hesaplanam\u0131yor: Bu konum" in missing
         assert "Eksik günleri hesapla" not in missing
+        client.post(reverse("admin:workspace_renew_plant", args=(plant.region_id,)))
+        assert not RetrospectiveRequest.objects.exists()
     stored(facts, DAYS[0], DAYS[1])
     for page in (operations(client), plant_page(client, plant)):
         assert f"2 days cannot be renewed yet: {reason} (2)." in page
@@ -340,6 +433,37 @@ def test_missing_days_are_calculated_from_the_plants_page(
     client.post(reverse("admin:workspace_renew_plant", args=(plant.region_id,)))
     request = RetrospectiveRequest.objects.latest("pk")
     assert (request.first_day, request.last_day) == (date(2026, 8, 23), date(2026, 11, 30))
+
+
+def test_days_that_a_new_try_can_fill_stay_missing(
+    site: Site, client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant, facts = site
+    refused = {
+        DAYS[0]: "method_error",
+        DAYS[1]: "attempts_exhausted",
+        DAYS[2]: "short_meter_history",
+        DAYS[3]: "missing_hours",
+    }
+    settle(started(facts, DAYS[0], DAYS[3]), refused)
+    stored(facts, DAYS[4], version=PRESENT_VERSION)
+    assert "238 days have no forecast." in plant_page(client, plant)
+    fail_issue(DAYS[4])
+    assert "239 days have no forecast." in plant_page(client, plant)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
+        starts_at=NOW - timedelta(days=60),
+        ends_at=NOW - timedelta(days=60) + timedelta(hours=1),
+        energy_mwh=1,
+        source="meter",
+        recorded_by=system.member,
+    )
+    assert "240 days have no forecast." in plant_page(client, plant)
 
 
 @pytest.mark.parametrize("chosen", [False, True])

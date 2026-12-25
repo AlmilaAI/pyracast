@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django.contrib import messages
 from django.contrib.auth.models import User
 from django.db import DatabaseError
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -20,6 +20,7 @@ from django.views.decorators.http import require_POST
 
 from pyracast.background.lease import holding
 from pyracast.errors import DomainError, ErrorCode, retryable_database_code
+from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.models import (
     RequestOrigin,
@@ -47,7 +48,12 @@ from pyracast.method_forecasts.retrospective_progress import (
     time_left,
 )
 from pyracast.method_forecasts.weather_history_state import active_feeds
-from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueStatus,
+    Plant,
+    ProductionObservation,
+)
 from pyracast.regions.models import Region
 from pyracast.update_clock import update_windows
 
@@ -58,6 +64,9 @@ if TYPE_CHECKING:
 
 DAY = timedelta(days=1)
 PANEL = "past-forecasts"
+FAULTS = (MethodIssueStatus.METHOD_ERROR, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
+KEEPS_THE_DAY = frozenset((*FAULTS, RetrospectiveRefusalReason.INVALID_EVIDENCE))
+SHORT_RECORD = (MethodIssueStatus.SHORT_METER_HISTORY, MethodIssueStatus.SHORT_ANALOG_HISTORY)
 BLOCKS = {
     "not_now": gettext_lazy("The plant cannot be calculated at present"),
     "no_weather": gettext_lazy("No stored weather data for this location"),
@@ -72,7 +81,7 @@ class Run:
     is_open: bool
     total: int
     done: int
-    renewed: int
+    calculated: frozenset[date]
     refused: Mapping[date, str]
 
 
@@ -95,34 +104,63 @@ class PlantDays:
         return self.run is not None and self.run.is_open
 
     @property
+    def waits(self) -> bool:
+        return bool(self.block) or self.running or self.busy
+
+    @property
     def out_of_reach(self) -> dict[date, str]:
         """Days left whose records or weather never allow a forecast."""
         selection = self.selection
-        if self.block or selection is None or (period := selection.period) is None:
+        if self.block or selection is None:
             return {}
         history = first_day_with_history(selection.facts, selection.capacity)
+        calculable = _first_calculable_day(selection)
         return {
             day: "short_meter_history" if day < history else "too_few_members"
             for day in self.left
-            if day < period.first
+            if day < calculable
         }
 
     @property
+    def renewed(self) -> frozenset[date]:
+        return frozenset() if self.run is None else self.run.calculated - self.left
+
+    @property
     def kept(self) -> dict[date, str]:
-        """Days that the newest calculation tried and left as they were."""
-        if self.run is None:
+        """Days that a fault or invalid records left as they were at the newest calculation."""
+        # A day it calculated and that is left again shows that an earlier method did the work.
+        if self.run is None or self.run.calculated & self.left:
             return {}
-        return {day: reason for day, reason in self.run.refused.items() if day in self.left}
+        tried = self.left - self.out_of_reach.keys()
+        return {
+            day: reason
+            for day, reason in self.run.refused.items()
+            if day in tried and reason in KEEPS_THE_DAY
+        }
 
     @property
     def renewable(self) -> frozenset[date]:
-        if self.block or self.running or self.busy:
+        """Days left that a press asks for; those out of reach only lose their old forecast."""
+        if self.waits or self.selection is None or (period := self.selection.period) is None:
             return frozenset()
-        return self.left - self.out_of_reach.keys()
+        return frozenset(day for day in self.left if day >= period.first)
+
+    @property
+    def fresh(self) -> frozenset[date]:
+        return self.renewable - self.kept.keys() - self.out_of_reach.keys()
 
     @property
     def startable(self) -> frozenset[date]:
-        return self.renewable or (frozenset() if self.left else self.missing)
+        if self.left:
+            return self.renewable
+        return frozenset() if self.waits else self.missing
+
+
+def _first_calculable_day(selection: Selection) -> date:
+    return max(
+        SINGLE_RUNS_FROM.date() + 2 * DAY,
+        first_day_with_history(selection.facts, selection.capacity),
+    )
 
 
 def _latest_runs(plant_ids: Collection[int]) -> tuple[dict[int, Run], set[int]]:
@@ -135,6 +173,11 @@ def _latest_runs(plant_ids: Collection[int]) -> tuple[dict[int, Run], set[int]]:
         .distinct("plant_id")
         .values_list("pk", flat=True)
     )
+    calculated: defaultdict[int, set[date]] = defaultdict(set)
+    for plant, day in RetrospectiveUnit.objects.filter(
+        request__in=newest, outcome__in=(UnitOutcome.COMPUTED, UnitOutcome.REPLACED)
+    ).values_list("request__plant_id", "target_date"):
+        calculated[plant].add(day)
     refused: defaultdict[int, dict[date, str]] = defaultdict(dict)
     for plant, day, reason in (
         RetrospectiveUnit.objects.filter(request__in=newest, outcome=UnitOutcome.NOT_COMPUTED)
@@ -144,19 +187,19 @@ def _latest_runs(plant_ids: Collection[int]) -> tuple[dict[int, Run], set[int]]:
         refused[plant][day] = reason
     work = ~Q(units__outcome=UnitOutcome.ALREADY_THERE)
     runs = {
-        plant: Run(status == RequestStatus.OPEN, total, done, renewed, refused[plant])
-        for plant, status, total, done, renewed in RetrospectiveRequest.objects.filter(
-            pk__in=newest
+        plant: Run(
+            status == RequestStatus.OPEN,
+            total,
+            done,
+            frozenset(calculated[plant]),
+            refused[plant],
         )
+        for plant, status, total, done in RetrospectiveRequest.objects.filter(pk__in=newest)
         .annotate(
             total=Count("units", filter=work),
             done=Count("units", filter=work & Q(units__status=UnitStatus.DONE)),
-            renewed=Count(
-                "units",
-                filter=Q(units__outcome__in=(UnitOutcome.COMPUTED, UnitOutcome.REPLACED)),
-            ),
         )
-        .values_list("plant_id", "status", "total", "done", "renewed")
+        .values_list("plant_id", "status", "total", "done")
     }
     busy = set(
         RetrospectiveRequest.objects.filter(plant__in=plant_ids, status=RequestStatus.OPEN)
@@ -166,8 +209,12 @@ def _latest_runs(plant_ids: Collection[int]) -> tuple[dict[int, Run], set[int]]:
     return runs, busy
 
 
-def _empty_days(runs: Mapping[int, Run]) -> dict[int, dict[date, str]]:
-    refused = {(plant, day) for plant, run in runs.items() for day in run.refused}
+def _empty_days(
+    runs: Mapping[int, Run], left: Mapping[int, frozenset[date]]
+) -> dict[int, dict[date, str]]:
+    refused = {
+        (plant, day) for plant, run in runs.items() for day in run.refused if day not in left[plant]
+    }
     if not refused:
         return {}
     filled = set(
@@ -180,7 +227,11 @@ def _empty_days(runs: Mapping[int, Run]) -> dict[int, dict[date, str]]:
         .values_list("plant_id", "target_date")
     )
     return {
-        plant: {day: reason for day, reason in run.refused.items() if (plant, day) not in filled}
+        plant: {
+            day: reason
+            for day, reason in run.refused.items()
+            if (plant, day) in refused and (plant, day) not in filled
+        }
         for plant, run in runs.items()
     }
 
@@ -215,7 +266,7 @@ def all_plants(now: datetime) -> list[PlantDays]:
     ids = [plant.pk for plant in plants]
     left = other_version_days(ids)
     runs, busy = _latest_runs(ids)
-    empty = _empty_days(runs)
+    empty = _empty_days(runs, left)
     weather = _weather()
     rows = []
     for plant in plants:
@@ -237,17 +288,30 @@ def all_plants(now: datetime) -> list[PlantDays]:
 
 
 def _missing_days(selection: Selection | None) -> frozenset[date]:
-    """The days without a forecast that no calculation from the same records has refused."""
+    """The days without a forecast, except those that the same records cannot give one."""
     if selection is None or (period := selection.period) is None:
         return frozenset()
     plant = selection.plant
-    taken = set(issue_keys(plant).values_list("target_date", flat=True)) | set(
+    newer_production = ProductionObservation.objects.filter(
+        plant=plant,
+        is_current=True,
+        starts_at__lt=OuterRef("slot_at"),
+        created_at__gt=OuterRef("finished_at"),
+    )
+    impossible = (
         refused_units(plant)
         .filter(request__facts=selection.facts, request__capacity=selection.capacity)
-        .values_list("target_date", flat=True)
+        .exclude(reason__in=FAULTS)
+        .exclude(Exists(newer_production), reason__in=SHORT_RECORD)
     )
-    span = (period.last - period.first).days + 1
-    return frozenset(period.first + offset * DAY for offset in range(span)) - taken
+    issued = issue_keys(plant).filter(status=MethodIssueStatus.ISSUED)
+    taken = {
+        *issued.values_list("target_date", flat=True),
+        *impossible.values_list("target_date", flat=True),
+    }
+    first = max(period.first, _first_calculable_day(selection))
+    span = (period.last - first).days + 1
+    return frozenset(first + offset * DAY for offset in range(span)) - taken
 
 
 def one_plant(plant: Plant, selection: Selection | None) -> PlantDays:
@@ -342,8 +406,8 @@ def panel(rows: Sequence[PlantDays], now: datetime) -> dict[str, Any]:
     )
     empty = _reasons((row.plant, row.empty) for row in resting)
     days = sum(len(row.renewable) for row in renewable)
-    fresh = sum(len(row.renewable - row.kept.keys()) for row in renewable)
-    count = len(renewable)
+    with_fresh = [row for row in renewable if row.fresh]
+    count = len(with_fresh)
     return {
         "running": [
             {
@@ -359,7 +423,8 @@ def panel(rows: Sequence[PlantDays], now: datetime) -> dict[str, Any]:
         "total": sum(row.run.total for row in running if row.run is not None),
         "time_left": _time_left(running, now) if running else "",
         "days": days,
-        "fresh": fresh,
+        "fresh": sum(len(row.fresh) for row in with_fresh),
+        "only_kept": all(row.renewable <= row.kept.keys() for row in renewable),
         "places": npgettext("past forecasts", "at %(count)s plant", "at %(count)s plants", count)
         % {"count": count},
         "duration": duration_label(rounded_minutes(DAY_TAKES * days)) if days else "",
@@ -367,7 +432,8 @@ def panel(rows: Sequence[PlantDays], now: datetime) -> dict[str, Any]:
         "blocked": blocked,
         "busy": [_plant_name(row.plant) for row in resting if row.busy and row.left],
         "kept": kept,
-        "renewed": sum(row.run.renewed for row in resting if row.run is not None),
+        "renewed": sum(len(row.renewed) for row in resting),
+        "tried": any(row.renewed or row.run.refused for row in resting if row.run is not None),
         "empty": empty,
         "listed": [
             item
