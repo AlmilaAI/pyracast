@@ -12,10 +12,11 @@ import { clearWorkspaceInvitation } from "@/features/workspace/workspace-invitat
 // Asks for what every app page waits for while the page still hydrates, which takes a slow phone
 // about half a second.
 export function openApp({ pathname, search }: Location) {
-    if (!pathname.startsWith(routes.entry())) return;
     // The first answer may end an earlier session, so its clean-up is set before the read.
     clearInvitationWith(clearWorkspaceInvitation);
     clearDraftsWith(clearAllPlantDrafts);
+    // The server also answers the entry without its trailing slash.
+    if (!`${pathname}/`.startsWith(routes.entry())) return;
     openSession();
     const { language } = appQuery(new URLSearchParams(search));
     const rendered = document.documentElement.lang;
