@@ -138,9 +138,29 @@ def test_only_visible_changes_outside_the_hourly_band_or_at_the_daily_threshold_
     sale = morning.update(CHANGE)
     assert sale.predecessor_id == first.pk
     assert process_notification(sale.pk, DUE)
+    # Over 20% of the hour (+1.94 MWh) but under 2% of the 100 MW plant (2.0 MWh): stays silent.
     morning.publish(NOON, hours=(11.640097, 87.3))
+    enqueue_due(SALE + 4 * MINUTE)
+    assert Delivery.objects.filter(schedule=morning.schedule, gate="plan").count() == 0
+    # Over 20% of the hour AND over 2% of the 100 MW plant (+2.01 MWh), under 3% of the day: sends.
+    morning.publish(NOON + MINUTE, hours=(11.71, 87.3))
     plan = morning.update(SALE + 5 * MINUTE, "plan")
     assert process_notification(plan.pk, plan.scheduled_for)
+
+
+def test_dim_hour_weather_move_waits_for_two_percent_of_power_while_outages_keep_eight_percent(
+    morning: Morning,
+) -> None:
+    morning.publish(SLOT - HOUR, hours=(1, 99))
+    morning.sent()
+    # +150% on a dim hour (+1.5 MWh), but under 2% of the 100 MW plant (2.0 MWh): no weather mail.
+    morning.publish(CHANGE, hours=(2.5, 99))
+    _no_change(morning, CHANGE)
+    # Outage record changed on that same dim hour: >8% rule still sends without the 2% floor.
+    recorded = CHANGE + MINUTE
+    outage = morning.outage(recorded, effect="reduced_capacity", since=TODAY, until=None)
+    worked_into(morning.publish(recorded, hours=(2.5, 99)), outage)
+    assert morning.update(recorded).source_changed_at == recorded
 
 
 @pytest.mark.parametrize(
@@ -317,14 +337,17 @@ def test_quarter_hours_offset_and_invisible_shoulder_changes(morning: Morning) -
     morning.sent()
     morning.publish(SLOT + MINUTE, hours=(0.0044, 50))
     _no_change(morning, SLOT + MINUTE)
-    morning.publish(CHANGE, hours=(0, 50))
+    # Dim shoulder hour below 2% of 100 MW AC capacity stays suppressed.
+    morning.publish(SLOT + 2 * MINUTE, hours=(0, 50))
+    _no_change(morning, SLOT + 2 * MINUTE)
+    morning.publish(CHANGE, hours=(2.1, 50))
     row = morning.update(CHANGE)
     assert process_notification(row.pk, DUE)
     p = morning.system
     set_plant_forecast_interval(
         Member(p.member), p.tenant.pk, p.region.pk, morning.facts.plant_id, 15
     )
-    morning.publish(NOON, hours=(0.01, 50), quarters=True)
+    morning.publish(NOON, hours=(0, 50), quarters=True)
     plan = morning.update(SALE + 5 * MINUTE, "plan")
     assert process_notification(plan.pk, plan.scheduled_for)
     plan.refresh_from_db()

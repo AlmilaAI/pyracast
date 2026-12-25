@@ -42,6 +42,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.morning_work import morning_phase
 from pyracast.plants.present_version import (
+    at_the_morning,
     holding,
     of_a_later_version,
     of_another_version,
@@ -116,7 +117,7 @@ def day_ahead_slot(day: date) -> Slot:
 
 def first_morning_at(plant: Plant) -> datetime | None:
     return (
-        MethodSlotJob.objects.filter(morning_phase(), plant=plant)
+        MethodSlotJob.objects.filter(morning_phase(), at_the_morning("slot_at"), plant=plant)
         .order_by("slot_at")
         .values_list("slot_at", flat=True)
         .first()

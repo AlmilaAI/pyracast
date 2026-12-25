@@ -11,7 +11,7 @@ from django.db.models.fields.json import KeyTextTransform
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.capacity import capacity_rows, latest_capacity
+from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
 from pyracast.plants.models import Plant, plant_is_update_eligible
 from pyracast.regions.delivery import last_shown_day
 from pyracast.solar import daylight_window
@@ -206,6 +206,8 @@ def incident_forecast_impact(
     before_incidents: Sequence[IncidentEvidence],
     after_incidents: Sequence[IncidentEvidence],
     now: datetime,
+    *,
+    before_capacity: Sequence[Row] | None = None,
 ) -> ForecastUpdateImpact:
     if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
         return ForecastUpdateImpact(0, None, None, 0, None, None)
@@ -213,6 +215,7 @@ def incident_forecast_impact(
     if cap is None:
         return ForecastUpdateImpact(0, None, None, 0, None, None)
     cap_rows = capacity_rows(cap)
+    before_rows = tuple(before_capacity) if before_capacity is not None else cap_rows
     zone = plant.region.timezone
     basis = config.measurement_basis
     today = now.astimezone(ZoneInfo(zone)).date()
@@ -236,6 +239,7 @@ def incident_forecast_impact(
         return ForecastUpdateImpact(0, None, None, 0, None, None)
 
     layouts = effective_layouts_series(cap_rows)
+    before_layouts = layouts if before_rows is cap_rows else effective_layouts_series(before_rows)
     distinct_days = sorted({row.target_date for row in issues})
     direct_changed: set[date] = set()
     ahead: ChangeAhead | None = None
@@ -243,9 +247,11 @@ def incident_forecast_impact(
         day_start, day_end = local_day_bounds(day, zone)
         by_ac = reads_inverter_ac(row for row in issues if row.target_date == day)
         try:
-            before_facts, after_facts = (
-                call_facts(cap_rows, incidents, zone, basis, day, day, inverter_ac=by_ac)
-                for incidents in (before_incidents, after_incidents)
+            before_facts = call_facts(
+                before_rows, before_incidents, zone, basis, day, day, inverter_ac=by_ac
+            )
+            after_facts = call_facts(
+                cap_rows, after_incidents, zone, basis, day, day, inverter_ac=by_ac
             )
             in_service_differs = value_on_day(before_facts, day) != value_on_day(after_facts, day)
         except ValueError:
@@ -285,30 +291,37 @@ def incident_forecast_impact(
             recorded_meter_window_end(rep.reference_at, inputs_map, call_days, zone),
         )
         try:
-            before_facts, after_facts = (
-                call_facts(
-                    cap_rows,
-                    incidents,
-                    zone,
-                    basis,
-                    rep.facts.history_from,
-                    max(call_days),
-                    inverter_ac=reads_inverter_ac(call_issues),
-                )
-                for incidents in (before_incidents, after_incidents)
+            ac = reads_inverter_ac(call_issues)
+            before_facts = call_facts(
+                before_rows,
+                before_incidents,
+                zone,
+                basis,
+                rep.facts.history_from,
+                max(call_days),
+                inverter_ac=ac,
+            )
+            after_facts = call_facts(
+                cap_rows,
+                after_incidents,
+                zone,
+                basis,
+                rep.facts.history_from,
+                max(call_days),
+                inverter_ac=ac,
             )
         except ValueError:
             continue
         fp_before = call_fingerprint(
             key,
             call_days,
-            capacity_rows_list=cap_rows,
+            capacity_rows_list=before_rows,
             history_from=rep.facts.history_from,
             incidents=before_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
             measurement_basis=basis,
-            layouts_series=layouts,
+            layouts_series=before_layouts,
             facts_series=before_facts,
         )
         fp_after = call_fingerprint(
@@ -338,7 +351,7 @@ def incident_forecast_impact(
             after_incidents, call_history_start, effective_meter_end
         )
         _, fact_spans, excl_spans = effective_changed_spans(
-            before_layouts=layouts,
+            before_layouts=before_layouts,
             after_layouts=layouts,
             before_facts=before_facts,
             after_facts=after_facts,
@@ -373,13 +386,21 @@ def incident_forecast_impact(
 
 
 def incident_impact_for_write(
-    plant: Plant, proposed: PlantIncident, now: datetime
+    plant: Plant,
+    proposed: PlantIncident,
+    now: datetime,
+    *,
+    before_capacity: Sequence[Row] | None = None,
 ) -> ForecastUpdateImpact:
-    return incidents_impact_for_write(plant, (proposed,), now)
+    return incidents_impact_for_write(plant, (proposed,), now, before_capacity=before_capacity)
 
 
 def incidents_impact_for_write(
-    plant: Plant, proposed: Sequence[PlantIncident], now: datetime
+    plant: Plant,
+    proposed: Sequence[PlantIncident],
+    now: datetime,
+    *,
+    before_capacity: Sequence[Row] | None = None,
 ) -> ForecastUpdateImpact:
     if not plant_is_update_eligible(plant):
         return ForecastUpdateImpact(0, None, None, 0, None, None)
@@ -390,11 +411,15 @@ def incidents_impact_for_write(
     after = before
     for row in proposed:
         after = _apply_hypothetical(after, row, now)
-    return incident_forecast_impact(plant, before, after, now)
+    return incident_forecast_impact(plant, before, after, now, before_capacity=before_capacity)
 
 
 def created_incidents_impact(
-    plant: Plant, created: Sequence[PlantIncident], now: datetime
+    plant: Plant,
+    created: Sequence[PlantIncident],
+    now: datetime,
+    *,
+    before_capacity: Sequence[Row] | None = None,
 ) -> ForecastUpdateImpact:
     """What records just written together change, against the plant without any of them."""
     ids = {row.pk for row in created}
@@ -404,7 +429,7 @@ def created_incidents_impact(
         *before,
         *(_evidence_from_row(row, now) for row in created if row.cancelled_at is None),
     ]
-    return incident_forecast_impact(plant, before, after, now)
+    return incident_forecast_impact(plant, before, after, now, before_capacity=before_capacity)
 
 
 def tomorrow_forecast(

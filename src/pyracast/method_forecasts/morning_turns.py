@@ -9,7 +9,7 @@ from operator import itemgetter
 from typing import Any
 
 from django.db import close_old_connections
-from django.db.models import Case, QuerySet
+from django.db.models import Case, QuerySet, When
 from django.utils import timezone
 
 from pyracast.background.deadlines import PUBLISH_BATCH
@@ -21,7 +21,8 @@ from pyracast.plants.models import (
     ForecastUpdateStatus,
     eligible_update_plant,
 )
-from pyracast.regions.customer_order import plant_rank
+from pyracast.plants.present_version import at_the_morning
+from pyracast.regions.customer_order import CustomerRank, plant_rank
 
 from .feed_ranks import point_rank
 from .fetching import LAST_REQUEST_START
@@ -75,16 +76,18 @@ def _ranked(
 
 
 def waiting_turns(now: datetime) -> list[tuple[int, Delivery, int]]:
-    """By customer rank; within a rank weather checks, then forecasts, then forward updates."""
+    """By customer rank (weather, forecasts, updates); pre-bid refreshes follow every morning."""
     checks = MorningOpportunity.objects.all()
+    slot_rank = plant_rank("plant")
+    job_rank = Case(
+        When(at_the_morning("slot_at"), then=slot_rank),
+        default=slot_rank + len(CustomerRank),
+    )
     return sorted(
         (
             *_ranked(_run_check, pending_morning_opportunity_ids(now), checks, point_rank(checks)),
             *_ranked(
-                _run_forecast,
-                pending_method_job_ids(now),
-                MethodSlotJob.objects.all(),
-                plant_rank("plant"),
+                _run_forecast, pending_method_job_ids(now), MethodSlotJob.objects.all(), job_rank
             ),
             *_ranked(
                 _run_update,

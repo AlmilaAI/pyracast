@@ -1161,7 +1161,9 @@ export function ReviewSummary({
         licence: {
             value: [
                 licenceTitle(answers.licence_choice),
-                answers.licence_choice === "licensed" && answers.seller
+                answers.licence_choice === "licensed" &&
+                answers.seller &&
+                answers.seller !== "not_sure"
                     ? `${label("SellerKind", answers.seller)}${
                           answers.seller === "other" && answers.seller_other
                               ? ` (${answers.seller_other})`

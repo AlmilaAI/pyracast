@@ -313,8 +313,11 @@ test("the zero price leads to its own form and leaves the question about yesterd
         .click();
 
     await expect(page.getByLabel("Start", { exact: true }).first()).toHaveValue(
-        "2026-11-11T09:00",
+        "2026-11-11",
     );
+    await expect(
+        page.getByLabel("Start hour", { exact: true }).first(),
+    ).toHaveValue("09:00");
     await page.getByRole("button", { name: "Close", exact: true }).click();
 
     const card = page.getByRole("article");

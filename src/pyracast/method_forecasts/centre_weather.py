@@ -52,10 +52,12 @@ class RecordedRuns:
         return [run for run in self._runs if run.source == source]
 
 
-def _runs_for(source: Source, first: date, day: date, known_at: datetime) -> list[CentreRun]:
+def _runs_for(
+    source: Source, first: date, day: date, known_at: datetime, *, include_bid: bool = False
+) -> list[CentreRun]:
     """No forecast waits for a run. The clouds are read for the day itself."""
     since = day if source == Source.CLOUD_LAYERS else first
-    return list(runs_by_day(source, since, day, known_at).values())
+    return list(runs_by_day(source, since, day, known_at, include_bid=include_bid).values())
 
 
 def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
@@ -136,13 +138,14 @@ def read_source(
     *,
     known_at: datetime,
     recorded: RecordedRuns | None = None,
+    include_bid: bool = False,
 ) -> SourceReading:
     """The newest runs that had come by `known_at` for the days from `first` until `day`; those
     that an issue recorded where its version reads the source."""
     if recorded is not None and source in recorded.sources:
         runs = recorded.of(source)
     else:
-        runs = _runs_for(source, first, day, known_at)
+        runs = _runs_for(source, first, day, known_at, include_bid=include_bid)
     return SourceReading(runs, site)
 
 

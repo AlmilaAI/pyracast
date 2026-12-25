@@ -77,12 +77,14 @@ const waiting = (...reasons: Schemas["ForecastReasonOutput"][]): Forecast => ({
 const update = (
     state: Schemas["ForecastUpdateOutputStateEnum"],
     updated_at: string | null = null,
+    late = false,
 ) => ({
     forecast_update: {
         state,
         updated_at,
         as_issued_available: false,
         showing_as_issued: false,
+        late,
     },
 });
 
@@ -190,7 +192,7 @@ test("eight plants are read one after the other, and a gap keeps its column in t
     );
     replies.set(
         13,
-        forecast([1, 2.5], update("updating", "2026-11-10T06:20:00Z")),
+        forecast([1, 2.5], update("updating", "2026-11-10T06:20:00Z", true)),
     );
     replies.set(14, waiting(reasonFor("gathering_history")));
     replies.set(15, forecast([0.1204, 0.25]));
@@ -551,4 +553,44 @@ test("without any forecast there is no file to offer", async ({ page }) => {
     await page.goto("/app/w/1/");
     await expect(line(page, "West")).toHaveText("No forecast for tomorrow.");
     await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+});
+
+test("all-plants tomorrow Excel is not offered while a plant is updating and not yet late", async ({
+    page,
+}) => {
+    const replies = new Map<number, Reply>([
+        [11, forecast([1])],
+        [
+            12,
+            forecast([2], {
+                forecast_update: {
+                    state: "updating",
+                    updated_at: null,
+                    as_issued_available: false,
+                    showing_as_issued: false,
+                    late: false,
+                },
+            }),
+        ],
+    ]);
+    await serve(page, [site(11, "East"), site(12, "West")], replies);
+    await page.goto("/app/w/1/");
+    await expect(line(page, "West")).toContainText("Updating");
+    await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+
+    // Once the update is marked late, the workbook is offered again.
+    replies.set(
+        12,
+        forecast([2], {
+            forecast_update: {
+                state: "updating",
+                updated_at: null,
+                as_issued_available: false,
+                showing_as_issued: false,
+                late: true,
+            },
+        }),
+    );
+    await page.clock.fastForward(BEAT_MS);
+    await expect(page.getByRole("button", { name: FILE })).toBeVisible();
 });

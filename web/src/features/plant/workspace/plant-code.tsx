@@ -9,6 +9,7 @@ import { ApiError, liftedInPlace } from "@/lib/api/errors";
 import { keys } from "@/lib/api/keys";
 import { cadence, useApiQuery, useOwner, type Stored } from "@/lib/api/query";
 import { contactEmail } from "@/lib/public-metadata";
+import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
 import { normalizeEic } from "@/features/portfolio/eic";
 import { PlantCodeEntry } from "@/features/portfolio/plant-code-entry";
@@ -126,6 +127,7 @@ export function PlantCode({
     const panelFocused = useRef(false);
     const panelRef = useRef<HTMLElement>(null);
     const codeInputRef = useRef<HTMLInputElement>(null);
+    const fragmentFocused = useRef(false);
 
     const data = resource.data;
     if (
@@ -169,6 +171,15 @@ export function PlantCode({
             });
         }
     }, [announce, client, stateKey, owner, revision, scope, waiting]);
+
+    useEffect(() => {
+        if (fragmentFocused.current || resource.loading) return;
+        if (window.location.hash !== "#plant-code") return;
+        const focused = codeInputRef.current
+            ? revealElement(codeInputRef.current, "center")
+            : focusFragmentTarget("plant-code");
+        if (focused) fragmentFocused.current = true;
+    }, [resource.loading, stateKey]);
 
     useEffect(() => {
         function outside(event: PointerEvent) {
@@ -580,6 +591,7 @@ export function PlantCode({
     return (
         <section
             ref={panelRef}
+            id="plant-code"
             className={`panel ${styles.panel}`}
             onFocus={() => {
                 panelFocused.current = true;

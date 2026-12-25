@@ -1,22 +1,9 @@
 from dataclasses import dataclass
 
-from django.contrib.postgres.operations import CreateExtension
-from django.db.migrations.operations import RunSQL
-from django.db.migrations.operations.base import Operation
-
-type MigrationKey = tuple[str, str]
-
 
 @dataclass(frozen=True)
 class Extension:
     name: str
-    migration: MigrationKey
-
-
-@dataclass(frozen=True)
-class Rename:
-    created_as: str
-    migration: MigrationKey
 
 
 @dataclass(frozen=True)
@@ -26,55 +13,6 @@ class CompositeForeignKey:
     columns: tuple[str, ...]
     target: str
     target_columns: tuple[str, ...]
-    migration: MigrationKey
-    rename: Rename | None = None
-    dropped_by: MigrationKey | None = None
-
-    @property
-    def created_as(self) -> str:
-        return self.rename.created_as if self.rename else self.name
-
-    def _add_sql(self, name: str) -> list[str]:
-        return [
-            f"ALTER TABLE {self.table} ADD CONSTRAINT {name} "
-            f"FOREIGN KEY ({', '.join(self.columns)}) "
-            f"REFERENCES {self.target} ({', '.join(self.target_columns)}) "
-            "DEFERRABLE INITIALLY DEFERRED"
-        ]
-
-    def _remove_sql(self, name: str) -> list[str]:
-        return [f"ALTER TABLE {self.table} DROP CONSTRAINT {name}"]
-
-    def create_sql(self) -> list[str]:
-        return self._add_sql(self.created_as)
-
-    def uncreate_sql(self) -> list[str]:
-        return self._remove_sql(self.created_as)
-
-    def drop_sql(self) -> list[str]:
-        return self._remove_sql(self.name)
-
-    def restore_sql(self) -> list[str]:
-        return self._add_sql(self.name)
-
-    def rename_sql(self, old: str, new: str) -> list[str]:
-        return [f"ALTER TABLE {self.table} RENAME CONSTRAINT {old} TO {new}"]
-
-
-@dataclass(frozen=True)
-class BodyRevision:
-    created_with: str
-    migration: MigrationKey
-
-
-def _body_transition(
-    revisions: tuple[BodyRevision, ...], body: str, migration: MigrationKey
-) -> tuple[str, str] | None:
-    for index, revision in enumerate(revisions):
-        if revision.migration == migration:
-            after = revisions[index + 1].created_with if index + 1 < len(revisions) else body
-            return after, revision.created_with
-    return None
 
 
 @dataclass(frozen=True)
@@ -84,196 +22,18 @@ class RowTrigger:
     timing: str
     function: str
     body: str
-    migration: MigrationKey
-    revisions: tuple[BodyRevision, ...] = ()
-    dropped_by: MigrationKey | None = None
-
-    def function_sql(self, body: str, *, replace: bool = False) -> str:
-        create = "CREATE OR REPLACE" if replace else "CREATE"
-        return f"{create} FUNCTION {self.function}() RETURNS trigger LANGUAGE plpgsql AS $${body}$$"
-
-    def trigger_sql(self) -> str:
-        return (
-            f"CREATE TRIGGER {self.name} {self.timing} ON {self.table} "
-            f"FOR EACH ROW EXECUTE FUNCTION {self.function}()"
-        )
-
-    def create_sql(self) -> list[str]:
-        return [
-            self.function_sql(self.revisions[0].created_with if self.revisions else self.body),
-            self.trigger_sql(),
-        ]
-
-    def body_transition(self, migration: MigrationKey) -> tuple[str, str] | None:
-        return _body_transition(self.revisions, self.body, migration)
-
-    def drop_sql(self) -> list[str]:
-        return [f"DROP TRIGGER {self.name} ON {self.table}", f"DROP FUNCTION {self.function}()"]
-
-    def uncreate_sql(self) -> list[str]:
-        return self.drop_sql()
-
-    def restore_sql(self) -> list[str]:
-        return [self.function_sql(self.body), self.trigger_sql()]
 
 
 @dataclass(frozen=True)
 class ConstraintTrigger(RowTrigger):
-    def trigger_sql(self) -> str:
-        return (
-            f"CREATE CONSTRAINT TRIGGER {self.name} {self.timing} ON {self.table} "
-            f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {self.function}()"
-        )
+    """Deferred to the end of the transaction."""
 
 
 type SchemaObject = Extension | CompositeForeignKey | RowTrigger
 
 
-NAMING = {
-    "accounts": "0005_schema_naming_convention",
-    "change_requests": "0004_schema_naming_convention",
-    "connections": "0004_schema_naming_convention",
-    "forecasts": "0004_schema_naming_convention",
-    "incidents": "0003_schema_naming_convention",
-    "metering": "0004_schema_naming_convention",
-    "notifications": "0005_schema_naming_convention",
-    "plants": "0004_schema_naming_convention",
-    "regions": "0003_schema_naming_convention",
-}
-
-
-_REGIONS_DROP = ("regions", "0014_drop_provider_records")
-_PLANTS_DROP = ("plants", "0048_drop_calibration")
-_INCIDENTS_DROP = ("incidents", "0019_drop_reference_scan")
-_FORECASTS_DROP = ("forecasts", "0016_drop_provider_forecasts")
-_REGIME_DROP = ("plants", "0050_drop_unread_licence_fields")
-
-
-def _owner_key(
-    name: str,
-    created_as: str,
-    table: str,
-    columns: tuple[str, ...],
-    target: str,
-    target_columns: tuple[str, ...],
-    app_label: str,
-    migration: str = "0001_initial",
-    *,
-    dropped_by: MigrationKey | None = None,
-) -> CompositeForeignKey:
-    return CompositeForeignKey(
-        name,
-        table,
-        columns,
-        target,
-        target_columns,
-        (app_label, migration),
-        Rename(created_as, (app_label, NAMING[app_label])),
-        dropped_by,
-    )
-
-
-# Bodies are compared verbatim with pg_proc.prosrc, whitespace included; DELETE stays unguarded
-# for the purge.
-_ISSUANCE_GUARD = """
-            BEGIN
-                IF TG_OP = 'UPDATE' THEN
-                    RAISE EXCEPTION 'Published forecast issuances are immutable'
-                        USING ERRCODE = '23514';
-                END IF;
-                IF NOT EXISTS (
-                    SELECT 1
-                    FROM forecasts_forecastsnapshot AS source
-                    JOIN plants_plantconfiguration AS configuration
-                      ON configuration.binding_id = source.binding_id
-                    WHERE source.id = NEW.snapshot_id
-                      AND configuration.id = NEW.configuration_id
-                      AND configuration.plant_id = NEW.plant_id
-                      AND configuration.created_at <= source.collected_at
-                      AND source.source_kind = 'forecast'
-                      AND source.collected_at <= NEW.published_at
-                      AND source.collected_at < NEW.cutoff_at
-                      AND (source.issued_at IS NULL OR source.issued_at <= source.collected_at)
-                      AND (
-                        NEW.calibration_id IS NULL OR EXISTS (
-                            SELECT 1
-                            FROM plants_calibrationrun AS calibration
-                            JOIN plants_calibrationactivation AS activation
-                              ON activation.calibration_id = calibration.id
-                             AND activation.configuration_id = NEW.configuration_id
-                            WHERE calibration.id = NEW.calibration_id
-                              AND calibration.configuration_id = NEW.configuration_id
-                              AND calibration.factor = NEW.factor
-                              AND calibration.status = 'ready'
-                              AND calibration.created_at <= source.collected_at
-                              AND calibration.cutoff_at <= source.collected_at
-                              AND calibration.completed_at <= source.collected_at
-                              AND activation.created_at <= source.collected_at
-                        )
-                      )
-                ) THEN
-                    RAISE EXCEPTION 'Forecast issuance acquisition lineage is invalid'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
-
-# DELETE stays unguarded on every archive table for the trash purge.
-_OBSERVATION_GUARD_BEFORE_CODE_RUN = """
-            BEGIN
-                IF TG_OP = 'UPDATE' THEN
-                    IF NOT (OLD.is_current AND NOT NEW.is_current)
-                        OR to_jsonb(NEW) - 'is_current' <> to_jsonb(OLD) - 'is_current' THEN
-                        RAISE EXCEPTION 'Production observation revisions are immutable'
-                            USING ERRCODE = '23514';
-                    END IF;
-                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
-                    SELECT 1
-                    FROM plants_productionobservation AS previous
-                    WHERE previous.id = NEW.supersedes_id
-                      AND previous.plant_id = NEW.plant_id
-                      AND previous.starts_at = NEW.starts_at
-                      AND previous.ends_at = NEW.ends_at
-                ) THEN
-                    RAISE EXCEPTION 'A production revision supersedes the same plant and interval'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
-
-_OBSERVATION_GUARD_BEFORE_BASIS = """
-            BEGIN
-                IF TG_OP = 'UPDATE' THEN
-                    IF NOT (OLD.is_current AND NOT NEW.is_current)
-                        OR to_jsonb(NEW) - 'is_current' <> to_jsonb(OLD) - 'is_current' THEN
-                        RAISE EXCEPTION 'Production observation revisions are immutable'
-                            USING ERRCODE = '23514';
-                    END IF;
-                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
-                    SELECT 1
-                    FROM plants_productionobservation AS previous
-                    WHERE previous.id = NEW.supersedes_id
-                      AND previous.plant_id = NEW.plant_id
-                      AND previous.starts_at = NEW.starts_at
-                      AND previous.ends_at = NEW.ends_at
-                ) THEN
-                    RAISE EXCEPTION 'A production revision supersedes the same plant and interval'
-                        USING ERRCODE = '23514';
-                ELSIF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
-                    SELECT 1
-                    FROM plants_productionobservation AS previous
-                    WHERE previous.id = NEW.supersedes_id
-                      AND previous.code_run = NEW.code_run
-                ) THEN
-                    RAISE EXCEPTION 'A production revision supersedes the same code run'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
-
+# Bodies are compared verbatim with pg_proc.prosrc, whitespace included. DELETE stays unguarded
+# on every archive table for the trash purge.
 _OBSERVATION_GUARD = """
             BEGIN
                 IF TG_OP = 'UPDATE' THEN
@@ -313,153 +73,6 @@ _OBSERVATION_GUARD = """
             END;
             """
 
-
-# The collection stores a snapshot and publishes it by setting available_at
-# (forecasts/jobs/publish.py); every other column is the acquisition and never changes.
-_SNAPSHOT_GUARD = """
-            BEGIN
-                IF OLD.available_at IS NOT NULL
-                    OR to_jsonb(NEW) - 'available_at' <> to_jsonb(OLD) - 'available_at' THEN
-                    RAISE EXCEPTION 'Forecast snapshot acquisitions are immutable'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
-_MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION = """
-            BEGIN
-                IF TG_OP = 'INSERT' THEN
-                    IF NEW.source = 'epias_pms' AND NOT EXISTS (
-                        SELECT 1 FROM metering_epiasconnectionrevision AS revision
-                        JOIN metering_epiasconnection AS connection
-                            ON connection.id = revision.connection_id
-                        WHERE revision.id = NEW.connection_revision_id
-                            AND connection.plant_id = NEW.plant_id
-                            AND revision.eic = NEW.plant_eic
-                    ) THEN
-                        RAISE EXCEPTION 'Official schedule connection belongs to another identity'
-                            USING ERRCODE = '23514';
-                    END IF;
-                    RETURN NEW;
-                END IF;
-                IF NEW.plant_id IS DISTINCT FROM OLD.plant_id
-                   OR NEW.starts_on IS DISTINCT FROM OLD.starts_on
-                   OR NEW.measurement_basis IS DISTINCT FROM OLD.measurement_basis
-                   OR NEW.created_at IS DISTINCT FROM OLD.created_at
-                   OR NEW.source IS DISTINCT FROM OLD.source
-                   OR NEW.plant_eic IS DISTINCT FROM OLD.plant_eic
-                   OR NEW.pms_plant_id IS DISTINCT FROM OLD.pms_plant_id
-                   OR NEW.connection_revision_id IS DISTINCT FROM OLD.connection_revision_id
-                   OR (OLD.revoked_at IS NOT NULL AND
-                       NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
-                   OR (OLD.ends_before IS NOT NULL AND
-                       (NEW.ends_before IS NULL OR NEW.ends_before > OLD.ends_before))
-                THEN
-                    RAISE EXCEPTION 'Official schedule mapping identity is immutable'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
-
-_METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
-            DECLARE
-                previous metering_epiasconnectionrevision%ROWTYPE;
-            BEGIN
-                PERFORM pg_advisory_xact_lock(1348027721, hashtext(NEW.eic));
-                IF EXISTS (
-                    SELECT 1 FROM metering_epiasconnectionrevision
-                    WHERE eic = NEW.eic AND id >= NEW.id
-                ) THEN
-                    RAISE EXCEPTION 'EPIAS revisions of a plant code are stored in order'
-                        USING ERRCODE = '23514';
-                END IF;
-                IF NEW.meter_period_start = NEW.revision THEN
-                    RETURN NEW;
-                END IF;
-                SELECT * INTO previous FROM metering_epiasconnectionrevision
-                WHERE connection_id = NEW.connection_id AND revision = NEW.revision - 1;
-                IF NOT FOUND
-                    OR previous.eic <> NEW.eic
-                    OR previous.provider_plant_id <> NEW.provider_plant_id
-                    OR previous.meter_period_start <> NEW.meter_period_start
-                    OR EXISTS (
-                        SELECT 1 FROM metering_epiasconnectionrevision AS other
-                        WHERE other.eic = NEW.eic
-                            AND other.connection_id <> NEW.connection_id
-                            AND other.id > previous.id
-                    )
-                THEN
-                    RAISE EXCEPTION 'A meter period continues only the same meter without a break'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
-
-_METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT = """
-            DECLARE
-                activation metering_epiasconnectionrevision%ROWTYPE;
-                previous metering_epiasmeterevidence%ROWTYPE;
-                item jsonb;
-            BEGIN
-                PERFORM 1 FROM metering_epiasconnection WHERE id = NEW.connection_id FOR UPDATE;
-                SELECT * INTO activation FROM metering_epiasconnectionrevision
-                WHERE id = NEW.connection_revision_id AND connection_id = NEW.connection_id;
-                IF NOT FOUND OR NEW.effective_at < activation.connected_at
-                    OR (NEW.entry_kind = 'opening' AND NEW.effective_at <> activation.connected_at)
-                    OR (NEW.local_replacement_reason <> '' AND
-                        (activation.revision <= 1
-                         OR activation.meter_period_start <> activation.revision
-                         OR (NEW.local_replacement_reason = 'eic_changed'
-                             AND activation.code_run_start <> activation.revision)))
-                THEN
-                    RAISE EXCEPTION 'Invalid meter evidence boundary' USING ERRCODE = '23514';
-                END IF;
-                SELECT * INTO previous FROM metering_epiasmeterevidence
-                WHERE connection_revision_id = NEW.connection_revision_id
-                ORDER BY known_at DESC, id DESC LIMIT 1;
-                IF NEW.entry_kind = 'update' AND (
-                    NOT FOUND OR NEW.known_at < previous.known_at OR NEW.id <= previous.id
-                    OR NEW.effective_at < previous.effective_at
-                    OR (previous.settlement_plant_id IS NOT NULL AND
-                        NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id)
-                    OR (NEW.outcome = 'contradicted' AND previous.settlement_plant_id IS NULL)
-                    OR (NEW.outcome <> 'established' AND
-                        NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id)
-                ) THEN
-                    RAISE EXCEPTION 'Invalid settlement evidence update' USING ERRCODE = '23514';
-                END IF;
-                IF NEW.resolves_id IS NOT NULL AND (
-                    NEW.outcome = 'contradicted' OR NOT EXISTS (
-                        SELECT 1 FROM metering_epiasmeterevidence
-                        WHERE id = NEW.resolves_id AND outcome = 'contradicted'
-                            AND connection_id = NEW.connection_id AND known_at <= NEW.known_at
-                    )
-                ) THEN
-                    RAISE EXCEPTION 'Invalid meter contradiction resolution'
-                        USING ERRCODE = '23514';
-                END IF;
-                IF jsonb_typeof(NEW.settlement_candidates) <> 'array'
-                    OR (NEW.outcome = 'ambiguous'
-                        AND jsonb_array_length(NEW.settlement_candidates) < 2)
-                THEN
-                    RAISE EXCEPTION 'Invalid settlement candidates' USING ERRCODE = '23514';
-                END IF;
-                FOR item IN SELECT value FROM jsonb_array_elements(NEW.settlement_candidates) LOOP
-                    IF jsonb_typeof(item) <> 'object'
-                        OR NOT (item ?& ARRAY['directory','id','name'])
-                        OR jsonb_typeof(item->'id') <> 'number'
-                        OR (item->>'id') !~ '^[1-9][0-9]*$'
-                        OR jsonb_typeof(item->'name') <> 'string'
-                        OR item->>'directory' IS DISTINCT FROM 'settlement'
-                    THEN
-                        RAISE EXCEPTION 'Invalid settlement candidate' USING ERRCODE = '23514';
-                    END IF;
-                END LOOP;
-                RETURN NEW;
-            END;
-            """
 
 _METER_EVIDENCE_GUARD = """
             DECLARE
@@ -614,55 +227,6 @@ _OPENING_EVIDENCE_CHECK = """
             END;
             """
 
-_METER_PERIOD_GUARD_BEFORE_INDEPENDENT = """
-            DECLARE
-                previous metering_epiasconnectionrevision%ROWTYPE;
-                has_previous boolean;
-                other_holder boolean;
-                same_code_run boolean;
-            BEGIN
-                PERFORM pg_advisory_xact_lock(1348027721, hashtext(NEW.eic));
-                IF EXISTS (
-                    SELECT 1 FROM metering_epiasconnectionrevision
-                    WHERE eic = NEW.eic AND id >= NEW.id
-                ) THEN
-                    RAISE EXCEPTION 'EPIAS revisions of a plant code are stored in order'
-                        USING ERRCODE = '23514';
-                END IF;
-                SELECT * INTO previous FROM metering_epiasconnectionrevision
-                WHERE connection_id = NEW.connection_id AND revision = NEW.revision - 1;
-                has_previous := FOUND;
-                other_holder := has_previous AND EXISTS (
-                    SELECT 1 FROM metering_epiasconnectionrevision AS other
-                    WHERE other.eic = NEW.eic
-                        AND other.connection_id <> NEW.connection_id
-                        AND other.id > previous.id
-                );
-                same_code_run := has_previous
-                    AND previous.eic = NEW.eic
-                    AND NOT other_holder;
-                IF NEW.meter_period_start <> NEW.revision AND (
-                    NOT same_code_run
-                    OR previous.provider_plant_id <> NEW.provider_plant_id
-                    OR previous.meter_period_start <> NEW.meter_period_start
-                ) THEN
-                    RAISE EXCEPTION 'A meter period continues only the same meter without a break'
-                        USING ERRCODE = '23514';
-                END IF;
-                IF same_code_run THEN
-                    IF NEW.code_run_start <> previous.code_run_start THEN
-                        RAISE EXCEPTION 'A code run continues the same code without a break'
-                            USING ERRCODE = '23514';
-                    END IF;
-                ELSE
-                    IF NEW.code_run_start <> NEW.revision THEN
-                        RAISE EXCEPTION 'A new code run starts at its revision'
-                            USING ERRCODE = '23514';
-                    END IF;
-                END IF;
-                RETURN NEW;
-            END;
-            """
 # At READ COMMITTED the volatile function reads a fresh local tail after waiting for the parent.
 _METER_PERIOD_GUARD = """
             DECLARE
@@ -716,68 +280,6 @@ _METER_PERIOD_GUARD = """
             END;
             """
 
-_MAPPING_IDENTITY_GUARD_BEFORE_CONTRADICTION = """
-            BEGIN
-                IF TG_OP = 'INSERT' THEN
-                    IF NEW.source = 'epias_pms' AND NOT EXISTS (
-                        SELECT 1 FROM metering_epiasconnectionrevision AS revision
-                        JOIN metering_epiasconnection AS connection
-                            ON connection.id = revision.connection_id
-                        WHERE revision.id = NEW.connection_revision_id
-                            AND connection.plant_id = NEW.plant_id
-                            AND revision.eic = NEW.plant_eic
-                    ) OR (
-                        NEW.source = 'epias_pms'
-                        AND NEW.verified_revision_id IS DISTINCT FROM NEW.connection_revision_id
-                    ) THEN
-                        RAISE EXCEPTION 'Official schedule connection belongs to another identity'
-                            USING ERRCODE = '23514';
-                    END IF;
-                    RETURN NEW;
-                END IF;
-                IF NEW.verified_revision_id IS DISTINCT FROM OLD.verified_revision_id
-                   AND NOT EXISTS (
-                        SELECT 1 FROM metering_epiasconnectionrevision AS revision
-                        JOIN metering_epiasconnection AS connection
-                            ON connection.id = revision.connection_id
-                        JOIN metering_epiasconnectionrevision AS previous
-                            ON previous.id = OLD.verified_revision_id
-                        WHERE revision.id = NEW.verified_revision_id
-                            AND connection.plant_id = NEW.plant_id
-                            AND revision.connection_id = previous.connection_id
-                            AND revision.eic = NEW.plant_eic
-                            AND revision.revision > previous.revision
-                   )
-                THEN
-                    RAISE EXCEPTION 'Official schedule mapping may be verified only again later'
-                        USING ERRCODE = '23514';
-                END IF;
-                IF NEW.revoked_by_id IS DISTINCT FROM OLD.revoked_by_id
-                   AND NOT (OLD.revoked_by_id IS NULL AND OLD.revoked_at IS NULL
-                            AND NEW.revoked_at IS NOT NULL)
-                THEN
-                    RAISE EXCEPTION 'Official schedule mapping removal is recorded once'
-                        USING ERRCODE = '23514';
-                END IF;
-                IF NEW.plant_id IS DISTINCT FROM OLD.plant_id
-                   OR NEW.starts_on IS DISTINCT FROM OLD.starts_on
-                   OR NEW.measurement_basis IS DISTINCT FROM OLD.measurement_basis
-                   OR NEW.created_at IS DISTINCT FROM OLD.created_at
-                   OR NEW.source IS DISTINCT FROM OLD.source
-                   OR NEW.plant_eic IS DISTINCT FROM OLD.plant_eic
-                   OR NEW.pms_plant_id IS DISTINCT FROM OLD.pms_plant_id
-                   OR NEW.connection_revision_id IS DISTINCT FROM OLD.connection_revision_id
-                   OR (OLD.revoked_at IS NOT NULL AND
-                       NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
-                   OR (OLD.ends_before IS NOT NULL AND
-                       (NEW.ends_before IS NULL OR NEW.ends_before > OLD.ends_before))
-                THEN
-                    RAISE EXCEPTION 'Official schedule mapping identity is immutable'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
 
 _MAPPING_IDENTITY_GUARD = """
             BEGIN
@@ -849,18 +351,6 @@ _MAPPING_IDENTITY_GUARD = """
             END;
             """
 
-# The body forecasts 0003 created, while the collection still attached a weather reference.
-_SNAPSHOT_GUARD_WITH_WEATHER = """
-            BEGIN
-                IF OLD.available_at IS NOT NULL
-                    OR to_jsonb(NEW) - 'available_at' - 'weather_payload' - 'weather_error'
-                        <> to_jsonb(OLD) - 'available_at' - 'weather_payload' - 'weather_error' THEN
-                    RAISE EXCEPTION 'Forecast snapshot acquisitions are immutable'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
 
 # A choice belongs to a member of the schedule's workspace; DELETE stays unguarded for the purge.
 _MEMBER_ROLE_GUARD = """
@@ -882,50 +372,7 @@ _MEMBER_ROLE_GUARD = """
             """
 
 
-_CONSUMPTION_SITE_UNLICENSED_GUARD = """
-            BEGIN
-                IF NOT EXISTS (
-                    SELECT 1
-                    FROM plants_plantregimerow AS row
-                    WHERE row.id = NEW.regime_row_id
-                      AND row.licence_kind = 'unlicensed'
-                      AND row.feeds_consumer_at_connection_point IS TRUE
-                ) THEN
-                    RAISE EXCEPTION
-                        'Consumption sites require an unlicensed regime row feeding a consumer'
-                        USING ERRCODE = '23514';
-                END IF;
-                RETURN NEW;
-            END;
-            """
-
-_BALANCE_GROUP_IDENTITY_GUARD = """
-            BEGIN
-                IF TG_OP = 'INSERT' THEN
-                    PERFORM 1
-                    FROM plants_marketparticipant
-                    WHERE id = NEW.participant_id AND tenant_id = NEW.tenant_id
-                    FOR UPDATE;
-                    RETURN NEW;
-                END IF;
-                IF OLD.revoked_at IS NULL
-                   AND OLD.revoked_by_id IS NULL
-                   AND NEW.revoked_at IS NOT NULL
-                   AND NEW.revoked_by_id IS NOT NULL
-                   AND to_jsonb(NEW) - 'revoked_at' - 'revoked_by_id' =
-                       to_jsonb(OLD) - 'revoked_at' - 'revoked_by_id'
-                THEN
-                    RETURN NEW;
-                END IF;
-                RAISE EXCEPTION 'Balance group memberships are immutable once recorded'
-                    USING ERRCODE = '23514';
-            END;
-            """
-
-
-def _immutable(
-    table: str, rows: str, migration: MigrationKey, *, dropped_by: MigrationKey | None = None
-) -> RowTrigger:
+def _immutable(table: str, rows: str) -> RowTrigger:
     short = table.split("_", 1)[1]
     body = f"""
             BEGIN
@@ -938,26 +385,10 @@ def _immutable(
         "BEFORE UPDATE",
         f"refuse_{short}_update",
         body,
-        migration,
-        dropped_by=dropped_by,
     )
 
 
-_PRIOR_NOT_MAILED = """(pred.status NOT IN ('sent', 'uncertain')
-                        OR pred.transmit_started_at IS NULL)"""
-_PRIOR_NOT_EARLIER = """pred.id > NEW.id
-                        OR (NEW.gate = 'sale' AND pred.gate IN ('plan', 'day'))
-                        OR (NEW.gate = 'plan' AND pred.gate = 'day')"""
-
-
-def _update_mail_guard(
-    *,
-    prior_not_mailed: str,
-    prior_not_earlier: str,
-    prior_from_provider: str = "",
-    prior_kinds: str = "'current', 'saved_complete', 'unavailable'",
-) -> str:
-    body = """
+_UPDATE_MAIL_GUARD = """
         DECLARE
             pred record;
         BEGIN
@@ -993,11 +424,12 @@ def _update_mail_guard(
                 WHERE prior.id = NEW.predecessor_id
                 FOR KEY SHARE OF prior;
 
-                IF NOT FOUND OR pred.id = NEW.id OR {prior_not_mailed}
+                IF NOT FOUND OR pred.id = NEW.id OR (pred.status NOT IN ('sent', 'uncertain')
+                        OR pred.transmit_started_at IS NULL)
                     OR pred.schedule_id <> NEW.schedule_id
-                    OR pred.region_revision <> NEW.region_revision{prior_from_provider}
+                    OR pred.region_revision <> NEW.region_revision
                     OR pred.forecast_kind NOT IN
-                        ({prior_kinds})
+                        ('current', 'saved_complete', 'unavailable')
                     OR (pred.method_issue_id IS NULL AND (
                         pred.gate <> '' OR pred.forecast_kind <> 'unavailable'
                         OR (pred.scheduled_for AT TIME ZONE pred.timezone)::date + 1
@@ -1006,7 +438,9 @@ def _update_mail_guard(
                     OR (pred.method_issue_id IS NOT NULL AND
                         COALESCE(pred.target_date, pred.issue_day) IS DISTINCT FROM NEW.target_date)
                     OR (pred.gate <> '' AND (
-                        {prior_not_earlier}
+                        pred.id > NEW.id
+                        OR (NEW.gate = 'sale' AND pred.gate IN ('plan', 'day'))
+                        OR (NEW.gate = 'plan' AND pred.gate = 'day')
                         OR pred.method_issue_id IS NULL
                         OR pred.forecast_kind NOT IN ('current', 'saved_complete')
                     ))
@@ -1018,32 +452,9 @@ def _update_mail_guard(
             RETURN NEW;
         END;
         """
-    return body.format(
-        prior_not_mailed=prior_not_mailed,
-        prior_not_earlier=prior_not_earlier,
-        prior_from_provider=prior_from_provider,
-        prior_kinds=prior_kinds,
-    )
 
 
-def _update_mail_guard_beside_provider(*, prior_not_mailed: str, prior_not_earlier: str) -> str:
-    return _update_mail_guard(
-        prior_not_mailed=prior_not_mailed,
-        prior_not_earlier=prior_not_earlier,
-        prior_from_provider="\n                    OR pred.snapshot_id IS NOT NULL",
-        prior_kinds="'current', 'saved_complete', 'saved_partial', 'unavailable'",
-    )
-
-
-def _delivery_figure_guard(*, with_target: bool) -> str:
-    today = "(NEW.scheduled_for AT TIME ZONE issue_row.timezone)::date"
-    tomorrow = f"{today} + 1"
-    target_guard = ""
-    if with_target:
-        target_guard = "\n                AND NEW.target_date IS NOT DISTINCT FROM OLD.target_date"
-        today = f"COALESCE(NEW.target_date - 1, {today})"
-        tomorrow = f"COALESCE(NEW.target_date, {tomorrow})"
-    body = """
+_DELIVERY_FIGURE_GUARD = """
         DECLARE
             expected_plant_id bigint;
             issue_row record;
@@ -1051,7 +462,8 @@ def _delivery_figure_guard(*, with_target: bool) -> str:
             matched_count integer;
         BEGIN
             IF TG_OP = 'UPDATE'
-                AND NEW.schedule_id IS NOT DISTINCT FROM OLD.schedule_id{target_guard}
+                AND NEW.schedule_id IS NOT DISTINCT FROM OLD.schedule_id
+                AND NEW.target_date IS NOT DISTINCT FROM OLD.target_date
                 AND NEW.scheduled_for IS NOT DISTINCT FROM OLD.scheduled_for
                 AND NEW.method_issue_id IS NOT DISTINCT FROM OLD.method_issue_id
                 AND NEW.today_issue_id IS NOT DISTINCT FROM OLD.today_issue_id
@@ -1106,7 +518,7 @@ def _delivery_figure_guard(*, with_target: bool) -> str:
                 END IF;
 
                 IF issue_row.target_date
-                    <> {tomorrow}
+                    <> COALESCE(NEW.target_date, (NEW.scheduled_for AT TIME ZONE issue_row.timezone)::date + 1)
                 THEN
                     RAISE EXCEPTION
                         'Delivery tomorrow issue target date must match local tomorrow'
@@ -1135,7 +547,7 @@ def _delivery_figure_guard(*, with_target: bool) -> str:
                 END IF;
 
                 IF issue_row.target_date
-                    <> {today}
+                    <> COALESCE(NEW.target_date - 1, (NEW.scheduled_for AT TIME ZONE issue_row.timezone)::date)
                 THEN
                     RAISE EXCEPTION
                         'Delivery today issue target date must match the scheduled local today'
@@ -1233,13 +645,9 @@ def _delivery_figure_guard(*, with_target: bool) -> str:
 
             RETURN NEW;
         END;
-        """
-    return body.format(target_guard=target_guard, today=today, tomorrow=tomorrow)
+        """  # noqa: E501
 
 
-# Raw database objects that Django models cannot declare. Each names the migration that
-# creates it; an object added later belongs to the new migration that creates it, never to an
-# applied one. The catalog test compares this list with the built schema.
 _METHOD_ISSUE_VERSION_GUARD = """
             BEGIN
                 IF TG_OP = 'UPDATE' THEN
@@ -1282,195 +690,39 @@ _METHOD_ISSUE_REFUSAL_GUARD = """
             END;
             """
 
+# The living database objects that Django models cannot declare. Migrations hold their SQL in full
+# and never import this list; the catalog test compares it with the schema they build.
 SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     # Needed by the GiST exclusion constraints of plants and incidents. Production provisions it
     # administratively (deploy/bootstrap.sql); the migration then skips the statement.
-    Extension("btree_gist", ("accounts", "0001_initial")),
-    _owner_key(
-        "region_approved_binding_fk",
-        "approved_binding_region_fk",
-        "regions_region",
-        ("approved_binding_id", "id"),
-        "connections_sitebinding",
-        ("id", "region_id"),
-        "connections",
-        "0002_initial",
-        dropped_by=_REGIONS_DROP,
-    ),
-    _owner_key(
-        "requestattempt_binding_provider_account_fk",
-        "request_binding_account_fk",
-        "forecasts_requestattempt",
-        ("binding_id", "provider_account_id"),
-        "connections_sitebinding",
-        ("id", "provider_account_id"),
-        "forecasts",
-        dropped_by=_FORECASTS_DROP,
-    ),
-    _owner_key(
-        "requestattempt_job_binding_fk",
-        "request_job_binding_fk",
-        "forecasts_requestattempt",
-        ("job_id", "binding_id"),
-        "forecasts_collectionjob",
-        ("id", "binding_id"),
-        "forecasts",
-        dropped_by=_FORECASTS_DROP,
-    ),
-    _owner_key(
-        "collectionjob_reference_import_binding_fk",
-        "collection_import_binding_fk",
-        "forecasts_collectionjob",
-        ("reference_import_id", "binding_id"),
-        "forecasts_historicalreferenceimport",
-        ("id", "binding_id"),
-        "forecasts",
-        dropped_by=_FORECASTS_DROP,
-    ),
-    _owner_key(
-        "forecastsnapshot_job_binding_fk",
-        "snapshot_job_binding_fk",
-        "forecasts_forecastsnapshot",
-        ("job_id", "binding_id"),
-        "forecasts_collectionjob",
-        ("id", "binding_id"),
-        "forecasts",
-        dropped_by=_FORECASTS_DROP,
-    ),
-    _owner_key(
-        "referencecapacitynormalization_snapshot_target_binding_fk",
-        "normalization_snapshot_binding_fk",
-        "forecasts_referencecapacitynormalization",
-        ("snapshot_id", "target_binding_id"),
-        "forecasts_forecastsnapshot",
-        ("id", "binding_id"),
-        "forecasts",
-        dropped_by=_FORECASTS_DROP,
-    ),
-    _owner_key(
+    Extension("btree_gist"),
+    CompositeForeignKey(
         "plant_current_configuration_fk",
-        "plant_current_config_owner_fk",
         "plants_plant",
         ("current_configuration_id", "id"),
         "plants_plantconfiguration",
         ("id", "plant_id"),
-        "plants",
     ),
-    _owner_key(
+    CompositeForeignKey(
         "plantconfiguration_plant_region_fk",
-        "configuration_plant_region_fk",
         "plants_plantconfiguration",
         ("plant_id", "region_id"),
         "plants_plant",
         ("id", "region_id"),
-        "plants",
     ),
-    _owner_key(
-        "plantconfiguration_binding_region_fk",
-        "configuration_binding_region_fk",
-        "plants_plantconfiguration",
-        ("binding_id", "region_id"),
-        "connections_sitebinding",
-        ("id", "region_id"),
-        "plants",
-        dropped_by=_PLANTS_DROP,
-    ),
-    _owner_key(
+    CompositeForeignKey(
         "productionobservation_configuration_plant_fk",
-        "observation_config_owner_fk",
         "plants_productionobservation",
         ("configuration_id", "plant_id"),
         "plants_plantconfiguration",
         ("id", "plant_id"),
-        "plants",
     ),
-    _owner_key(
-        "calibrationrun_configuration_plant_fk",
-        "calibration_config_owner_fk",
-        "plants_calibrationrun",
-        ("configuration_id", "plant_id"),
-        "plants_plantconfiguration",
-        ("id", "plant_id"),
-        "plants",
-        dropped_by=_PLANTS_DROP,
-    ),
-    _owner_key(
-        "calibrationrun_configuration_binding_fk",
-        "calibration_config_binding_fk",
-        "plants_calibrationrun",
-        ("configuration_id", "binding_id"),
-        "plants_plantconfiguration",
-        ("id", "binding_id"),
-        "plants",
-        dropped_by=_PLANTS_DROP,
-    ),
-    _owner_key(
-        "calibrationactivation_configuration_plant_fk",
-        "activation_config_owner_fk",
-        "plants_calibrationactivation",
-        ("configuration_id", "plant_id"),
-        "plants_plantconfiguration",
-        ("id", "plant_id"),
-        "plants",
-        dropped_by=_PLANTS_DROP,
-    ),
-    _owner_key(
-        "calibrationactivation_calibration_configuration_fk",
-        "activation_calibration_config_fk",
-        "plants_calibrationactivation",
-        ("calibration_id", "configuration_id"),
-        "plants_calibrationrun",
-        ("id", "configuration_id"),
-        "plants",
-        dropped_by=_PLANTS_DROP,
-    ),
-    _owner_key(
-        "calibrationrun_comparison_activation_configuration_fk",
-        "calibration_comparison_config_fk",
-        "plants_calibrationrun",
-        ("comparison_activation_id", "configuration_id"),
-        "plants_calibrationactivation",
-        ("id", "configuration_id"),
-        "plants",
-        dropped_by=_PLANTS_DROP,
-    ),
-    _owner_key(
-        "forecastissuance_configuration_plant_fk",
-        "issuance_configuration_owner_fk",
-        "plants_forecastissuance",
-        ("configuration_id", "plant_id"),
-        "plants_plantconfiguration",
-        ("id", "plant_id"),
-        "plants",
-        dropped_by=_PLANTS_DROP,
-    ),
-    _owner_key(
-        "forecastissuance_calibration_configuration_fk",
-        "issuance_calibration_configuration_fk",
-        "plants_forecastissuance",
-        ("calibration_id", "configuration_id"),
-        "plants_calibrationrun",
-        ("id", "configuration_id"),
-        "plants",
-        dropped_by=_PLANTS_DROP,
-    ),
-    RowTrigger(
-        "immutable_forecast_issuance",
-        "plants_forecastissuance",
-        "BEFORE INSERT OR UPDATE",
-        "guard_forecast_issuance",
-        _ISSUANCE_GUARD,
-        ("plants", "0001_initial"),
-        dropped_by=_PLANTS_DROP,
-    ),
-    _owner_key(
+    CompositeForeignKey(
         "plantincident_declared_configuration_plant_fk",
-        "incident_declared_config_owner_fk",
         "incidents_plantincident",
         ("declared_configuration_id", "plant_id"),
         "plants_plantconfiguration",
         ("id", "plant_id"),
-        "incidents",
     ),
     CompositeForeignKey(
         "outagecandidate_incident_plant_fk",
@@ -1478,52 +730,34 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("incident_id", "plant_id"),
         "incidents_plantincident",
         ("id", "plant_id"),
-        ("incidents", "0005_outage_detection"),
     ),
     CompositeForeignKey(
-        "outagedetectionscan_configuration_plant_fk",
-        "incidents_outagedetectionscan",
-        ("configuration_id", "plant_id"),
-        "plants_plantconfiguration",
-        ("id", "plant_id"),
-        ("incidents", "0005_outage_detection"),
-        dropped_by=_INCIDENTS_DROP,
-    ),
-    _owner_key(
         "epiascollectionjob_connection_plant_fk",
-        "epias_job_connection_plant_fk",
         "metering_epiascollectionjob",
         ("connection_id", "plant_id"),
         "metering_epiasconnection",
         ("id", "plant_id"),
-        "metering",
     ),
-    _owner_key(
+    CompositeForeignKey(
         "epiascollectionjob_configuration_plant_fk",
-        "epias_job_configuration_plant_fk",
         "metering_epiascollectionjob",
         ("configuration_id", "plant_id"),
         "plants_plantconfiguration",
         ("id", "plant_id"),
-        "metering",
     ),
-    _owner_key(
+    CompositeForeignKey(
         "epiassnapshot_job_connection_configuration_fk",
-        "epias_snapshot_job_lineage_fk",
         "metering_epiassnapshot",
         ("job_id", "connection_id", "configuration_id"),
         "metering_epiascollectionjob",
         ("id", "connection_id", "configuration_id"),
-        "metering",
     ),
-    _owner_key(
+    CompositeForeignKey(
         "changerequest_configuration_plant_fk",
-        "proposal_configuration_owner_fk",
         "change_requests_changerequest",
         ("configuration_id", "plant_id"),
         "plants_plantconfiguration",
         ("id", "plant_id"),
-        "change_requests",
     ),
     CompositeForeignKey(
         "methodissue_configuration_plant_fk",
@@ -1531,7 +765,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("configuration_id", "plant_id"),
         "plants_plantconfiguration",
         ("id", "plant_id"),
-        ("plants", "0011_shadow_forecast_issues"),
     ),
     CompositeForeignKey(
         "methodissue_facts_plant_fk",
@@ -1539,7 +772,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("facts_id", "plant_id"),
         "plants_plantmethodfacts",
         ("id", "plant_id"),
-        ("plants", "0011_shadow_forecast_issues"),
     ),
     CompositeForeignKey(
         "retrospectiverequest_facts_plant_fk",
@@ -1547,7 +779,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("facts_id", "plant_id"),
         "plants_plantmethodfacts",
         ("id", "plant_id"),
-        ("method_forecasts", "0002_retrospective_values"),
     ),
     CompositeForeignKey(
         "methodissue_capacity_plant_fk",
@@ -1555,7 +786,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("capacity_id", "plant_id"),
         "plants_plantcapacity",
         ("id", "plant_id"),
-        ("plants", "0017_plant_capacity"),
     ),
     CompositeForeignKey(
         "retrospectiverequest_capacity_plant_fk",
@@ -1563,24 +793,11 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("capacity_id", "plant_id"),
         "plants_plantcapacity",
         ("id", "plant_id"),
-        ("method_forecasts", "0006_retrospective_capacity"),
     ),
-    _immutable(
-        "plants_plantcapacity", "Recorded capacity lists", ("plants", "0017_plant_capacity")
-    ),
-    _immutable(
-        "plants_plantcapacityrow", "Recorded capacity rows", ("plants", "0017_plant_capacity")
-    ),
-    _immutable(
-        "plants_plantcapacityarray",
-        "Recorded capacity arrays",
-        ("plants", "0027_capacity_layout"),
-    ),
-    _immutable(
-        "plants_plantcapacitystation",
-        "Recorded capacity stations",
-        ("plants", "0027_capacity_layout"),
-    ),
+    _immutable("plants_plantcapacity", "Recorded capacity lists"),
+    _immutable("plants_plantcapacityrow", "Recorded capacity rows"),
+    _immutable("plants_plantcapacityarray", "Recorded capacity arrays"),
+    _immutable("plants_plantcapacitystation", "Recorded capacity stations"),
     ConstraintTrigger(
         "plantcapacityrow_arrays_chk",
         "plants_plantcapacityrow",
@@ -1602,7 +819,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NULL;
             END;
             """,
-        ("plants", "0027_capacity_layout"),
     ),
     ConstraintTrigger(
         "plantcapacityarray_shares_chk",
@@ -1625,7 +841,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NULL;
             END;
             """,
-        ("plants", "0027_capacity_layout"),
     ),
     ConstraintTrigger(
         "plantcapacityrow_stations_chk",
@@ -1656,7 +871,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NULL;
             END;
             """,
-        ("plants", "0027_capacity_layout"),
     ),
     ConstraintTrigger(
         "plantcapacitystation_count_chk",
@@ -1692,13 +906,8 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NULL;
             END;
             """,
-        ("plants", "0027_capacity_layout"),
     ),
-    _immutable(
-        "method_forecasts_methodcheck",
-        "Recorded forecast checks",
-        ("method_forecasts", "0004_morning_checks"),
-    ),
+    _immutable("method_forecasts_methodcheck", "Recorded forecast checks"),
     RowTrigger(
         "plantmethodfacts_site_scope_guard",
         "plants_plantmethodfacts",
@@ -1718,18 +927,9 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
     ),
-    _immutable(
-        "plants_plantfactsvalidity",
-        "Site confirmations",
-        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
-    ),
-    _immutable(
-        "plants_withdrawalissueimpact",
-        "Withdrawal impacts",
-        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
-    ),
+    _immutable("plants_plantfactsvalidity", "Site confirmations"),
+    _immutable("plants_withdrawalissueimpact", "Withdrawal impacts"),
     RowTrigger(
         "plantfactsvalidity_scope_guard",
         "plants_plantfactsvalidity",
@@ -1754,7 +954,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
     ),
     RowTrigger(
         "hostedrunwithdrawal_immutable",
@@ -1766,7 +965,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RAISE EXCEPTION 'Weather withdrawals are immutable' USING ERRCODE = '23514';
         END;
         """,
-        ("hosted_weather", "0015_weather_withdrawals"),
     ),
     RowTrigger(
         "hostedrunwithdrawal_time_guard",
@@ -1784,51 +982,15 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0015_weather_withdrawals"),
     ),
-    _immutable(
-        "plants_plantmethodfacts",
-        "Recorded plant method facts",
-        ("plants", "0011_shadow_forecast_issues"),
-    ),
-    _immutable(
-        "plants_methodissue",
-        "Stored method issues",
-        ("plants", "0011_shadow_forecast_issues"),
-    ),
-    _immutable(
-        "plants_publishedseries",
-        "Recorded forecast publications",
-        ("plants", "0012_published_series"),
-        dropped_by=_PLANTS_DROP,
-    ),
-    _immutable(
-        "forecasts_historicalreferenceimport",
-        "Stored historical reference imports",
-        ("forecasts", "0003_lease_import_and_archive_checks"),
-        dropped_by=_FORECASTS_DROP,
-    ),
-    RowTrigger(
-        "forecastsnapshot_publication_guard",
-        "forecasts_forecastsnapshot",
-        "BEFORE UPDATE",
-        "guard_forecastsnapshot_publication",
-        _SNAPSHOT_GUARD,
-        ("forecasts", "0003_lease_import_and_archive_checks"),
-        (
-            BodyRevision(
-                _SNAPSHOT_GUARD_WITH_WEATHER, ("forecasts", "0007_remove_weather_reference")
-            ),
-        ),
-        dropped_by=_FORECASTS_DROP,
-    ),
+    _immutable("plants_plantmethodfacts", "Recorded plant method facts"),
+    _immutable("plants_methodissue", "Stored method issues"),
     CompositeForeignKey(
         "meterpublication_receipt_edition_fk",
         "metering_meterpublication",
         ("receipt_id", "edition_id"),
         "metering_meterreceipt",
         ("id", "edition_id"),
-        ("metering", "0020_meter_editions"),
     ),
     RowTrigger(
         "meterwithdrawal_period_guard",
@@ -1848,7 +1010,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NEW;
             END;
             """,
-        ("metering", "0020_meter_editions"),
     ),
     *(
         RowTrigger(
@@ -1861,7 +1022,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RAISE EXCEPTION 'Meter evidence is immutable' USING ERRCODE = '23514';
             END;
             """,
-            ("metering", "0020_meter_editions"),
         )
         for table in (
             "meterrequest",
@@ -1872,28 +1032,13 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             "meterwithdrawal",
         )
     ),
-    _immutable(
-        "metering_epiassnapshot",
-        "Stored EPIAS snapshots",
-        ("metering", "0003_lease_check_and_snapshot_trigger"),
-    ),
+    _immutable("metering_epiassnapshot", "Stored EPIAS snapshots"),
     RowTrigger(
         "officialschedulemapping_identity_guard",
         "metering_officialschedulemapping",
         "BEFORE INSERT OR UPDATE",
         "guard_officialschedulemapping_identity",
         _MAPPING_IDENTITY_GUARD,
-        ("metering", "0006_official_plant_schedules"),
-        (
-            BodyRevision(
-                _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION,
-                ("metering", "0014_plan_link_continuity"),
-            ),
-            BodyRevision(
-                _MAPPING_IDENTITY_GUARD_BEFORE_CONTRADICTION,
-                ("metering", "0017_manual_plan_catalogue_contradiction"),
-            ),
-        ),
     ),
     RowTrigger(
         "epiasconnectionrevision_meter_period_guard",
@@ -1901,15 +1046,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT",
         "guard_epiasconnectionrevision_meter_period",
         _METER_PERIOD_GUARD,
-        ("metering", "0015_meter_periods"),
-        (
-            BodyRevision(
-                _METER_PERIOD_GUARD_BEFORE_CODE_RUN, ("metering", "0018_plant_code_proposal")
-            ),
-            BodyRevision(
-                _METER_PERIOD_GUARD_BEFORE_INDEPENDENT, ("metering", "0027_independent_connections")
-            ),
-        ),
     ),
     CompositeForeignKey(
         "epiasmeterevidence_revision_connection_fk",
@@ -1917,7 +1053,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("connection_revision_id", "connection_id"),
         "metering_epiasconnectionrevision",
         ("id", "connection_id"),
-        ("metering", "0022_meter_evidence"),
     ),
     CompositeForeignKey(
         "epiasmeterevidence_resolves_connection_fk",
@@ -1925,26 +1060,14 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("resolves_id", "connection_id"),
         "metering_epiasmeterevidence",
         ("id", "connection_id"),
-        ("metering", "0022_meter_evidence"),
     ),
-    _immutable(
-        "metering_epiasmeterevidence",
-        "Recorded EPIAS meter evidence",
-        ("metering", "0022_meter_evidence"),
-    ),
+    _immutable("metering_epiasmeterevidence", "Recorded EPIAS meter evidence"),
     RowTrigger(
         "epiasmeterevidence_insert_guard",
         "metering_epiasmeterevidence",
         "BEFORE INSERT",
         "guard_epiasmeterevidence_insert",
         _METER_EVIDENCE_GUARD,
-        ("metering", "0022_meter_evidence"),
-        (
-            BodyRevision(
-                _METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT,
-                ("metering", "0027_independent_connections"),
-            ),
-        ),
     ),
     ConstraintTrigger(
         "epiasconnectionrevision_opening_evidence_chk",
@@ -1952,7 +1075,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "AFTER INSERT",
         "check_epiasconnectionrevision_opening_evidence",
         _OPENING_EVIDENCE_CHECK,
-        ("metering", "0027_independent_connections"),
     ),
     CompositeForeignKey(
         "directoryentry_content_scope_fk",
@@ -1960,33 +1082,12 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("content_id", "scope"),
         "metering_directorycontent",
         ("id", "scope"),
-        ("metering", "0023_shared_market_directory"),
     ),
-    _immutable(
-        "metering_directorycontent",
-        "Market directory content records",
-        ("metering", "0023_shared_market_directory"),
-    ),
-    _immutable(
-        "metering_directoryentry",
-        "Market directory entry records",
-        ("metering", "0023_shared_market_directory"),
-    ),
-    _immutable(
-        "metering_directoryedition",
-        "Market directory edition records",
-        ("metering", "0023_shared_market_directory"),
-    ),
-    _immutable(
-        "metering_directorynamenotice",
-        "Market directory namenotice records",
-        ("metering", "0023_shared_market_directory"),
-    ),
-    _immutable(
-        "metering_epiasconnectionrevision",
-        "Recorded EPIAS meter revisions",
-        ("metering", "0015_meter_periods"),
-    ),
+    _immutable("metering_directorycontent", "Market directory content records"),
+    _immutable("metering_directoryentry", "Market directory entry records"),
+    _immutable("metering_directoryedition", "Market directory edition records"),
+    _immutable("metering_directorynamenotice", "Market directory namenotice records"),
+    _immutable("metering_epiasconnectionrevision", "Recorded EPIAS meter revisions"),
     RowTrigger(
         "scheduleknowledge_immutable",
         "metering_scheduleknowledge",
@@ -2012,43 +1113,14 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NEW;
             END;
             """,
-        ("metering", "0019_official_schedule_knowledge"),
     ),
-    _immutable(
-        "metering_schedulestate",
-        "Schedule states",
-        ("metering", "0019_official_schedule_knowledge"),
-    ),
-    _immutable(
-        "metering_schedulereceipt",
-        "Schedule receipts",
-        ("metering", "0019_official_schedule_knowledge"),
-    ),
-    _immutable(
-        "metering_officialschedulebasis",
-        "Recorded KGUP measurement-basis confirmations",
-        ("metering", "0006_official_plant_schedules"),
-    ),
-    _immutable(
-        "metering_officialscheduleunit",
-        "Recorded KGUP unit identities",
-        ("metering", "0006_official_plant_schedules"),
-    ),
-    _immutable(
-        "metering_officialschedulesnapshot",
-        "Archived first KGUP snapshots",
-        ("metering", "0006_official_plant_schedules"),
-    ),
-    _immutable(
-        "metering_officialschedulehour",
-        "Archived first KGUP schedule hours",
-        ("metering", "0006_official_plant_schedules"),
-    ),
-    _immutable(
-        "metering_officialinput",
-        "Official projection inputs",
-        ("metering", "0024_official_publications"),
-    ),
+    _immutable("metering_schedulestate", "Schedule states"),
+    _immutable("metering_schedulereceipt", "Schedule receipts"),
+    _immutable("metering_officialschedulebasis", "Recorded KGUP measurement-basis confirmations"),
+    _immutable("metering_officialscheduleunit", "Recorded KGUP unit identities"),
+    _immutable("metering_officialschedulesnapshot", "Archived first KGUP snapshots"),
+    _immutable("metering_officialschedulehour", "Archived first KGUP schedule hours"),
+    _immutable("metering_officialinput", "Official projection inputs"),
     *(
         RowTrigger(
             f"{table}_immutable",
@@ -2060,7 +1132,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RAISE EXCEPTION 'Official evidence is immutable' USING ERRCODE = '23514';
             END;
             """,
-            ("metering", "0024_official_publications"),
         )
         for table in ("officialedition", "officialreceipt")
     ),
@@ -2091,7 +1162,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("metering", "0024_official_publications"),
     ),
     RowTrigger(
         "hostedrun_immutable",
@@ -2103,7 +1173,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RAISE EXCEPTION 'Stored hosted runs are immutable' USING ERRCODE = '23514';
             END;
             """,
-        ("hosted_weather", "0001_initial"),
     ),
     *(
         RowTrigger(
@@ -2117,7 +1186,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                     USING ERRCODE = '23514';
             END;
             """,
-            ("hosted_weather", "0005_hosted_weather_contracts_and_availability"),
         )
         for table in ("hostedrunevidence", "hostedrunavailability")
     ),
@@ -2131,7 +1199,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RAISE EXCEPTION 'Weather conflicts are immutable' USING ERRCODE = '23514';
         END;
         """,
-        ("hosted_weather", "0006_weather_acquisition_coordination"),
     ),
     RowTrigger(
         "metertransmission_lifecycle",
@@ -2161,7 +1228,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("metering", "0025_meter_collection"),
     ),
     RowTrigger(
         "weatherpurchaseattempt_lifecycle",
@@ -2194,7 +1260,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0006_weather_acquisition_coordination"),
     ),
     *(
         RowTrigger(
@@ -2208,7 +1273,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                     USING ERRCODE = '23514';
             END;
             """,
-            ("hosted_weather", "0013_weather_grid_changes"),
         )
         for table in ("weathergridchange", "weathergriddisposition")
     ),
@@ -2245,7 +1309,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0013_weather_grid_changes"),
     ),
     RowTrigger(
         "weatherterms_lifecycle",
@@ -2257,7 +1320,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RAISE EXCEPTION 'Weather terms are immutable' USING ERRCODE = '23514';
         END;
         """,
-        ("hosted_weather", "0014_weather_accounts"),
     ),
     RowTrigger(
         "weatherreceipt_lifecycle",
@@ -2289,7 +1351,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0014_weather_accounts"),
     ),
     RowTrigger(
         "weatherincident_lifecycle",
@@ -2315,7 +1376,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("hosted_weather", "0014_weather_accounts"),
     ),
     RowTrigger(
         "morningopportunity_lifecycle",
@@ -2346,7 +1406,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RAISE EXCEPTION 'Invalid morning opportunity transition' USING ERRCODE = '23514';
         END;
         """,
-        ("hosted_weather", "0016_morning_opportunity"),
     ),
     RowTrigger(
         "supportvisit_close_once",
@@ -2368,7 +1427,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                     USING ERRCODE = '23514';
             END;
             """,
-        ("accounts", "0010_support_visits"),
     ),
     RowTrigger(
         "supportread_insert_only",
@@ -2385,7 +1443,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                     USING ERRCODE = '23514';
             END;
             """,
-        ("accounts", "0010_support_visits"),
     ),
     RowTrigger(
         "supportediting_insert_only",
@@ -2401,7 +1458,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                     USING ERRCODE = '23514';
             END;
             """,
-        ("accounts", "0014_support_editing_and_changes"),
     ),
     RowTrigger(
         "supportchange_insert_only",
@@ -2417,7 +1473,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                     USING ERRCODE = '23514';
             END;
             """,
-        ("accounts", "0014_support_editing_and_changes"),
     ),
     RowTrigger(
         "membership_platform_account_guard",
@@ -2442,7 +1497,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NEW;
             END;
             """,
-        ("accounts", "0012_platform_accounts_hold_no_membership"),
     ),
     RowTrigger(
         "user_platform_flags_guard",
@@ -2460,7 +1514,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 RETURN NEW;
             END;
             """,
-        ("accounts", "0012_platform_accounts_hold_no_membership"),
     ),
     CompositeForeignKey(
         "plantsubmission_base_configuration_plant_fk",
@@ -2468,7 +1521,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("base_configuration_id", "plant_id"),
         "plants_plantconfiguration",
         ("id", "plant_id"),
-        ("plants", "0007_plant_parameters_revision"),
     ),
     RowTrigger(
         "productionobservation_revision_guard",
@@ -2476,27 +1528,14 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT OR UPDATE",
         "guard_productionobservation_revision",
         _OBSERVATION_GUARD,
-        ("plants", "0003_lease_check_and_observation_trigger"),
-        (
-            BodyRevision(_OBSERVATION_GUARD_BEFORE_CODE_RUN, ("plants", "0029_plant_code_run")),
-            BodyRevision(
-                _OBSERVATION_GUARD_BEFORE_BASIS,
-                ("plants", "0033_production_observation_basis_and_import"),
-            ),
-        ),
     ),
-    _immutable(
-        "plants_productionimport",
-        "Production imports",
-        ("plants", "0033_production_observation_basis_and_import"),
-    ),
+    _immutable("plants_productionimport", "Production imports"),
     CompositeForeignKey(
         "productionobservation_import_plant_basis_fk",
         "plants_productionobservation",
         ("production_import_id", "plant_id", "measurement_basis"),
         "plants_productionimport",
         ("id", "plant_id", "measurement_basis"),
-        ("plants", "0033_production_observation_basis_and_import"),
     ),
     CompositeForeignKey(
         "productionimportjob_config_plant_fk",
@@ -2504,7 +1543,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("configuration_id", "plant_id"),
         "plants_plantconfiguration",
         ("id", "plant_id"),
-        ("plants", "0034_production_import_job"),
     ),
     CompositeForeignKey(
         "productionimportjob_import_plant_basis_fk",
@@ -2512,7 +1550,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("production_import_id", "plant_id", "measurement_basis"),
         "plants_productionimport",
         ("id", "plant_id", "measurement_basis"),
-        ("plants", "0034_production_import_job"),
     ),
     CompositeForeignKey(
         "plantsensorreading_import_plant_fk",
@@ -2520,7 +1557,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("production_import_id", "plant_id"),
         "plants_productionimport",
         ("id", "plant_id"),
-        ("plants", "0041_plant_sensor_readings"),
     ),
     RowTrigger(
         "remindermemberrole_workspace_guard",
@@ -2528,7 +1564,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT OR UPDATE",
         "guard_remindermemberrole_workspace",
         _MEMBER_ROLE_GUARD,
-        ("notifications", "0011_recipient_roles"),
     ),
     RowTrigger(
         "notificationdelivery_no_shadow_issue_guard",
@@ -2556,54 +1591,20 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             RETURN NEW;
         END;
         """,
-        ("notifications", "0024_no_shadow_delivery_issue"),
     ),
     RowTrigger(
         "notificationdelivery_figure_identity_guard",
         "notifications_notificationdelivery",
         "BEFORE INSERT OR UPDATE",
         "guard_notificationdelivery_figure_identity",
-        _delivery_figure_guard(with_target=True),
-        ("notifications", "0025_delivery_figure_identity"),
-        revisions=(
-            BodyRevision(
-                _delivery_figure_guard(with_target=False),
-                ("notifications", "0026_updated_forecast_mail"),
-            ),
-        ),
+        _DELIVERY_FIGURE_GUARD,
     ),
     RowTrigger(
         "notificationdelivery_update_mail_guard",
         "notifications_notificationdelivery",
         "BEFORE INSERT OR UPDATE",
         "guard_notificationdelivery_update_mail",
-        _update_mail_guard(
-            prior_not_mailed=_PRIOR_NOT_MAILED, prior_not_earlier=_PRIOR_NOT_EARLIER
-        ),
-        ("notifications", "0026_updated_forecast_mail"),
-        revisions=(
-            BodyRevision(
-                _update_mail_guard_beside_provider(
-                    prior_not_mailed="pred.status <> 'sent'",
-                    prior_not_earlier="NEW.gate <> 'plan' OR pred.gate <> 'sale'",
-                ),
-                ("notifications", "0030_update_after_an_ended_update"),
-            ),
-            BodyRevision(
-                _update_mail_guard_beside_provider(
-                    prior_not_mailed=_PRIOR_NOT_MAILED,
-                    prior_not_earlier="""pred.id > NEW.id
-                        OR (NEW.gate = 'sale' AND pred.gate = 'plan')""",
-                ),
-                ("notifications", "0032_updates_throughout_the_day"),
-            ),
-            BodyRevision(
-                _update_mail_guard_beside_provider(
-                    prior_not_mailed=_PRIOR_NOT_MAILED, prior_not_earlier=_PRIOR_NOT_EARLIER
-                ),
-                ("notifications", "0033_drop_provider_snapshots"),
-            ),
-        ),
+        _UPDATE_MAIL_GUARD,
     ),
     CompositeForeignKey(
         "plantregimerow_regime_plant_fk",
@@ -2611,64 +1612,16 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("regime_id", "plant_id"),
         "plants_plantregime",
         ("id", "plant_id"),
-        ("plants", "0030_plant_regime"),
     ),
-    CompositeForeignKey(
-        "plantconsumptionsite_row_plant_fk",
-        "plants_plantconsumptionsite",
-        ("regime_row_id", "plant_id"),
-        "plants_plantregimerow",
-        ("id", "plant_id"),
-        ("plants", "0030_plant_regime"),
-        dropped_by=_REGIME_DROP,
-    ),
-    CompositeForeignKey(
-        "balancegroupmembership_participant_tenant_fk",
-        "plants_balancegroupmembership",
-        ("participant_id", "tenant_id"),
-        "plants_marketparticipant",
-        ("id", "tenant_id"),
-        ("plants", "0030_plant_regime"),
-        dropped_by=_REGIME_DROP,
-    ),
-    _immutable("plants_plantregime", "Plant regime revisions", ("plants", "0030_plant_regime")),
-    _immutable("plants_plantregimerow", "Plant regime rows", ("plants", "0030_plant_regime")),
-    _immutable(
-        "plants_plantconsumptionsite",
-        "Plant consumption sites",
-        ("plants", "0030_plant_regime"),
-        dropped_by=_REGIME_DROP,
-    ),
-    _immutable(
-        "plants_plantregimeevidence",
-        "Plant regime evidence records",
-        ("plants", "0030_plant_regime"),
-    ),
-    RowTrigger(
-        "plantconsumptionsite_unlicensed_guard",
-        "plants_plantconsumptionsite",
-        "BEFORE INSERT",
-        "guard_plantconsumptionsite_unlicensed",
-        _CONSUMPTION_SITE_UNLICENSED_GUARD,
-        ("plants", "0030_plant_regime"),
-        dropped_by=_REGIME_DROP,
-    ),
-    RowTrigger(
-        "balancegroupmembership_identity_guard",
-        "plants_balancegroupmembership",
-        "BEFORE INSERT OR UPDATE",
-        "guard_balancegroupmembership_identity",
-        _BALANCE_GROUP_IDENTITY_GUARD,
-        ("plants", "0030_plant_regime"),
-        dropped_by=_REGIME_DROP,
-    ),
+    _immutable("plants_plantregime", "Plant regime revisions"),
+    _immutable("plants_plantregimerow", "Plant regime rows"),
+    _immutable("plants_plantregimeevidence", "Plant regime evidence records"),
     CompositeForeignKey(
         "methodissueversion_issue_plant_fk",
         "plants_methodissueversion",
         ("issue_id", "plant_id"),
         "plants_methodissue",
         ("id", "plant_id"),
-        ("plants", "0039_forecast_updates"),
     ),
     CompositeForeignKey(
         "methodissueversion_capacity_plant_fk",
@@ -2676,7 +1629,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("capacity_id", "plant_id"),
         "plants_plantcapacity",
         ("id", "plant_id"),
-        ("plants", "0039_forecast_updates"),
     ),
     CompositeForeignKey(
         "methodissuerefusal_issue_plant_fk",
@@ -2684,7 +1636,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("issue_id", "plant_id"),
         "plants_methodissue",
         ("id", "plant_id"),
-        ("plants", "0039_forecast_updates"),
     ),
     RowTrigger(
         "methodissueversion_guard",
@@ -2692,7 +1643,6 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT OR UPDATE",
         "guard_methodissueversion",
         _METHOD_ISSUE_VERSION_GUARD,
-        ("plants", "0039_forecast_updates"),
     ),
     RowTrigger(
         "methodissuerefusal_guard",
@@ -2700,61 +1650,5 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "BEFORE INSERT OR UPDATE",
         "guard_methodissuerefusal",
         _METHOD_ISSUE_REFUSAL_GUARD,
-        ("plants", "0039_forecast_updates"),
     ),
 )
-
-
-def operations(app_label: str, migration: str) -> list[Operation]:
-    selected = [item for item in SCHEMA_OBJECTS if item.migration == (app_label, migration)]
-    created: list[Operation] = [
-        CreateExtension(item.name) for item in selected if isinstance(item, Extension)
-    ]
-    raw = [item for item in selected if not isinstance(item, Extension)]
-    if raw:
-        created.append(
-            RunSQL(
-                [sql for item in raw for sql in item.create_sql()],
-                [sql for item in reversed(raw) for sql in item.uncreate_sql()],
-            )
-        )
-    renamed = [
-        item
-        for item in SCHEMA_OBJECTS
-        if isinstance(item, CompositeForeignKey)
-        and item.rename
-        and item.rename.migration == (app_label, migration)
-    ]
-    if renamed:
-        created.append(
-            RunSQL(
-                [sql for item in renamed for sql in item.rename_sql(item.created_as, item.name)],
-                [sql for item in renamed for sql in item.rename_sql(item.name, item.created_as)],
-            )
-        )
-    revised = [
-        (item, transition)
-        for item in SCHEMA_OBJECTS
-        if isinstance(item, RowTrigger)
-        and (transition := item.body_transition((app_label, migration))) is not None
-    ]
-    if revised:
-        created.append(
-            RunSQL(
-                [item.function_sql(after, replace=True) for item, (after, _) in revised],
-                [item.function_sql(before, replace=True) for item, (_, before) in revised],
-            )
-        )
-    dropped = [
-        item
-        for item in SCHEMA_OBJECTS
-        if not isinstance(item, Extension) and item.dropped_by == (app_label, migration)
-    ]
-    if dropped:
-        created.append(
-            RunSQL(
-                [sql for item in dropped for sql in item.drop_sql()],
-                [sql for item in reversed(dropped) for sql in item.restore_sql()],
-            )
-        )
-    return created

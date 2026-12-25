@@ -38,6 +38,7 @@ from pyracast.notifications.first_email import (
 from pyracast.notifications.first_schedule import is_first_approval
 from pyracast.notifications.links import (
     outages_url,
+    plant_code_url,
     plant_url,
     production_url,
     reminders_url,
@@ -166,17 +167,17 @@ PRODUCTION_STEPS: dict[ProductionDataRemedy | None, StepText] = {
     ProductionDataRemedy.MARKET_CODE: (
         _("Add your EIC code; we fetch your production from the market meter."),
         _("Add EIC code"),
-        technical_details_url,
+        plant_code_url,
     ),
     ProductionDataRemedy.MARKET_CODE_CONNECT: (
         _("Your EIC code was found. Confirm it; we fetch your production from the market meter."),
         _("Confirm EIC code"),
-        technical_details_url,
+        plant_code_url,
     ),
     ProductionDataRemedy.MARKET_CODE_CORRECT: (
         _("No registered plant was found for the entered EIC code. Check it."),
         _("Check EIC code"),
-        technical_details_url,
+        plant_code_url,
     ),
 }
 CHECK_DETAILS: StepText = (

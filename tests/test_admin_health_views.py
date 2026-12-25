@@ -33,6 +33,7 @@ from pyracast.platform_admin.read_models import (
     recent_work_context,
 )
 from pyracast.regions.models import Region, RegionStatus
+from pyracast.update_clock import morning_of
 from tests.support.api import expired_admin, verified_admin
 from tests.support.delivery_health import (
     NOW,
@@ -48,6 +49,7 @@ from tests.support.official_schedule import stored_snapshot, verified_schedule
 from tests.support.official_schedule_jobs import JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.restore_hold import hold
+from tests.support.trash_operations import sibling_plant
 from tests.support.weather_accounts import deny_access, seed_calls
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
@@ -216,19 +218,20 @@ def test_a_late_or_failed_forecast_update_is_explained_at_its_plant(
 
 
 def method_job_of(plant: Plant, key: str) -> None:
-    slot_at = NOW - timedelta(hours=2)
+    slot_at = morning_of(NOW)
+    overdue_at = NOW - timedelta(hours=2)
     fields: dict[str, dict[str, object]] = {
-        "overdue_method_jobs": {"available_at": slot_at},
+        "overdue_method_jobs": {"available_at": overdue_at},
         "interrupted_method_jobs": {
-            "available_at": slot_at,
+            "available_at": overdue_at,
             "status": "running",
             "lease_token": uuid4(),
             "lease_expires_at": NOW - timedelta(minutes=1),
         },
         "failed_method_jobs": {
-            "available_at": slot_at,
+            "available_at": overdue_at,
             "status": "failed",
-            "finished_at": slot_at,
+            "finished_at": overdue_at,
             "last_error": "facts_incomplete",
         },
     }
@@ -274,14 +277,14 @@ def method_job_of(plant: Plant, key: str) -> None:
             "en",
             "Failed morning updates",
             "The list gives the reason.",
-            "Morning update of 12 Nov 2026, 14:00: the plant's details are incomplete.",
+            "Morning update of 12 Nov 2026, 08:40: the plant's details are incomplete.",
         ),
         (
             "failed_method_jobs",
             "tr",
             "Ba\u015far\u0131s\u0131z sabah g\u00fcncellemeleri",
             "Nedeni listede yaz\u0131yor.",
-            "12 Kas 2026, 14:00 sabah g\u00fcncellemesi: santralin bilgileri eksik.",
+            "12 Kas 2026, 08:40 sabah g\u00fcncellemesi: santralin bilgileri eksik.",
         ),
     ],
 )
@@ -331,25 +334,26 @@ def test_the_plant_list_gives_the_reason_of_each_failed_morning_update(
 
     page = verified_admin()[0].get("/admin/plants/?issue=failed_method_jobs")
 
-    assert escape(f"Morning update of 12 Nov 2026, 14:00: {reason}") in page.content.decode()
+    assert escape(f"Morning update of 12 Nov 2026, 08:40: {reason}") in page.content.decode()
 
 
 @pytest.mark.parametrize(
-    ("age", "code"),
+    ("days_ago", "code"),
     [
-        (timedelta(hours=3), LAYOUT_REFUSALS[0]),
-        (timedelta(days=1, seconds=1), "facts_incomplete"),
+        (0, LAYOUT_REFUSALS[0]),
+        (1, "facts_incomplete"),
     ],
 )
 def test_the_failed_morning_list_shows_exactly_what_its_alarm_counts(
-    monkeypatch: pytest.MonkeyPatch, age: timedelta, code: str
+    monkeypatch: pytest.MonkeyPatch, days_ago: int, code: str
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     window = Window(NOW, timedelta(minutes=5))
     failed_updates = health_check("failed_method_jobs")
-    uncounted = NOW - age
+    uncounted = morning_of(NOW) - timedelta(days=days_ago)
+    target = sibling_plant(system) if days_ago == 0 else plant
     MethodSlotJob.objects.create(
-        plant=plant,
+        plant=target,
         slot_at=uncounted,
         available_at=uncounted,
         finished_at=uncounted,

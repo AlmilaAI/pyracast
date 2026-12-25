@@ -9704,6 +9704,10 @@
                     },
                     "showing_as_issued": {
                         "type": "boolean"
+                    },
+                    "late": {
+                        "type": "boolean",
+                        "default": false
                     }
                 },
                 "required": [
@@ -10445,6 +10449,19 @@
                     "proposal_unavailable_reason": {
                         "type": "string",
                         "nullable": true
+                    },
+                    "in_service_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "other_in_service_dc_mw": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "number",
+                            "format": "double",
+                            "nullable": true
+                        }
                     },
                     "zero_price_hours": {
                         "$ref": "#/components/schemas/ZeroPriceHoursOutput"
@@ -15868,11 +15885,16 @@
                         ],
                         "nullable": true,
                         "readOnly": true
+                    },
+                    "has_open_question": {
+                        "type": "boolean",
+                        "readOnly": true
                     }
                 },
                 "required": [
                     "attention",
                     "edit_blocked_reason",
+                    "has_open_question",
                     "id",
                     "latitude",
                     "longitude",

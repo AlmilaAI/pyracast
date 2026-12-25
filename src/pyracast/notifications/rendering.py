@@ -11,6 +11,7 @@ from django.utils.translation import ngettext, pgettext
 
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind, StopQuestionKind
+from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import latest_usable_production_is_behind
 from pyracast.notifications.event_messages import Step
 from pyracast.notifications.formats import (
@@ -178,13 +179,38 @@ def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
     return []
 
 
-def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
-    if prompt.effect == OutageEffect.STATIONS_OUT and prompt.stations_out_count is not None:
+def _station_numbers(stations: tuple[int, ...]) -> str:
+    runs: list[list[int]] = []
+    for number in stations:
+        if runs and number == runs[-1][-1] + 1:
+            runs[-1].append(number)
+        else:
+            runs.append([number])
+    return ", ".join(
+        f"{run[0]}–{run[-1]}" if len(run) > 2 else ", ".join(map(str, run))  # noqa: RUF001 -- a range.
+        for run in runs
+    )
+
+
+def _station_subject(prompt: OpenLossPrompt) -> str:
+    if prompt.stations_out:
         return ngettext(
-            "%(count)d inverter station out",
-            "%(count)d inverter stations out",
+            "Inverter station %(numbers)s",
+            "Inverter stations %(numbers)s",
+            len(prompt.stations_out),
+        ) % {"numbers": _station_numbers(prompt.stations_out)}
+    if prompt.stations_out_count is not None:
+        return ngettext(
+            "%(count)d inverter station",
+            "%(count)d inverter stations",
             prompt.stations_out_count,
         ) % {"count": prompt.stations_out_count}
+    raise ValueError("Invalid open-loss prompt.")
+
+
+def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
+    if prompt.effect == OutageEffect.STATIONS_OUT:
+        return _("%(stations)s out") % {"stations": _station_subject(prompt)}
     if prompt.effect == OutageEffect.REDUCED_CAPACITY and prompt.panels_mwp is not None:
         return _("Only %(panels)s of panel capacity in service") % {
             "panels": panels_text(prompt.panels_mwp, units)
@@ -192,7 +218,12 @@ def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
     raise ValueError("Invalid open-loss prompt.")
 
 
-def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
+def _loss_line(
+    prompt: OpenLossPrompt,
+    units: DisplayUnits,
+    *,
+    tomorrow_state: AssumedState | None = None,
+) -> str:
     day = since_day_text(prompt.since)
     if prompt.question == StopQuestionKind.STOPPED_YESTERDAY:
         return _(
@@ -209,16 +240,13 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
         return _(
             "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
         ) % {"day": day, "time": prompt.since_clock}
-    state = _loss_state(prompt, units)
-    if prompt.question == OpenLossQuestionKind.EXPECTED_RETURN:
-        if prompt.expected_return_on is None:
-            raise ValueError("Invalid expected-return open-loss prompt.")
-        return _("%(state)s since %(day)s; expected return %(expected_day)s. Back to normal?") % {
-            "day": day,
-            "state": state,
-            "expected_day": since_day_text(prompt.expected_return_on),
-        }
     if prompt.question == OpenLossQuestionKind.RAN_OVER:
+        if prompt.stations_out:
+            return ngettext(
+                "Inverter station %(numbers)s counts as in service again from today. Still out?",
+                "Inverter stations %(numbers)s count as in service again from today. Still out?",
+                len(prompt.stations_out),
+            ) % {"numbers": _station_numbers(prompt.stations_out)}
         if prompt.stations_out_count is None:
             raise ValueError("Invalid ran-over open-loss prompt.")
         return ngettext(
@@ -226,6 +254,41 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
             "%(count)d inverter stations count as in service again from today. Still out?",
             prompt.stations_out_count,
         ) % {"count": prompt.stations_out_count}
+    counted = None if tomorrow_state is None else tomorrow_state.counts_loss(prompt)
+    if prompt.question == OpenLossQuestionKind.EXPECTED_RETURN:
+        if prompt.expected_return_on is None:
+            raise ValueError("Invalid expected-return open-loss prompt.")
+        expected_day = since_day_text(prompt.expected_return_on)
+        if prompt.effect == OutageEffect.STATIONS_OUT and counted is not None:
+            template = (
+                _(
+                    "%(stations)s out since %(day)s, counted as out for tomorrow; "
+                    "expected return %(expected_day)s. Back to normal?"
+                )
+                if counted
+                else _(
+                    "%(stations)s out since %(day)s, not counted as out for tomorrow; "
+                    "expected return %(expected_day)s. Back to normal?"
+                )
+            )
+            return template % {
+                "day": day,
+                "stations": _station_subject(prompt),
+                "expected_day": expected_day,
+            }
+        return _("%(state)s since %(day)s; expected return %(expected_day)s. Back to normal?") % {
+            "day": day,
+            "state": _loss_state(prompt, units),
+            "expected_day": expected_day,
+        }
+    if prompt.effect == OutageEffect.STATIONS_OUT and counted is not None:
+        template = (
+            _("%(stations)s out since %(day)s, counted as out for tomorrow. Still out?")
+            if counted
+            else _("%(stations)s out since %(day)s, not counted as out for tomorrow. Still out?")
+        )
+        return template % {"day": day, "stations": _station_subject(prompt)}
+    state = _loss_state(prompt, units)
     question = (
         _("%(state)s since %(day)s. Still out?")
         if prompt.effect == OutageEffect.STATIONS_OUT
@@ -235,9 +298,15 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
 
 
 def _loss_prompt(
-    prompts: tuple[OpenLossPrompt, ...], units: DisplayUnits, mail: ForecastMail
+    prompts: tuple[OpenLossPrompt, ...],
+    units: DisplayUnits,
+    mail: ForecastMail,
+    *,
+    tomorrow_state: AssumedState | None = None,
 ) -> dict[str, object]:
-    return _outage_lines([_loss_line(prompt, units) for prompt in prompts], mail)
+    return _outage_lines(
+        [_loss_line(prompt, units, tomorrow_state=tomorrow_state) for prompt in prompts], mail
+    )
 
 
 def _outage_lines(lines: list[str], mail: ForecastMail) -> dict[str, object]:
@@ -269,9 +338,13 @@ def _zero_price_question(report: ForecastReport, mail: ForecastMail) -> dict[str
 
 
 def format_open_loss_prompt(
-    prompts: tuple[OpenLossPrompt, ...], units: DisplayUnits, mail: ForecastMail
+    prompts: tuple[OpenLossPrompt, ...],
+    units: DisplayUnits,
+    mail: ForecastMail,
+    *,
+    tomorrow_state: AssumedState | None = None,
 ) -> dict[str, object]:
-    return _loss_prompt(prompts, units, mail)
+    return _loss_prompt(prompts, units, mail, tomorrow_state=tomorrow_state)
 
 
 def _hourly_rows(
@@ -488,7 +561,12 @@ def _render_report_bodies(
     stale, stale_time = stale_notice(report)
     label = report.mail_plant()
     resolved_loss_prompt = (
-        _loss_prompt(report.open_losses, report.display_units, mail)
+        _loss_prompt(
+            report.open_losses,
+            report.display_units,
+            mail,
+            tomorrow_state=report.tomorrow_assumed_state,
+        )
         if loss_prompt is None
         else loss_prompt
     )

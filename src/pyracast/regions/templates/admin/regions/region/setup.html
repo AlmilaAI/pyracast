@@ -98,7 +98,7 @@
       <ul class="rows">
         {% for row in regime_rows %}
           <li class="row row--block">
-            <p><strong>{{ row.licence_kind_label }}</strong> · {{ row.seller_label }} · <span class="row-meta">{% translate "Applies from" %} {{ row.first_day|date:"j F Y" }}</span>{% if row.state == "current" %} <span class="badge badge--approved">{% translate "Current" %}</span>{% elif row.state == "planned" %} <span class="badge">{% translate "Planned" %}</span>{% endif %}</p>
+            <p><strong>{{ row.licence_kind_label }}</strong> · {{ row.seller_label }}{% if row.seller_assumed %} <span class="badge">{% translate "Assumed" %}</span>{% endif %} · <span class="row-meta">{% translate "Applies from" %} {{ row.first_day|date:"j F Y" }}</span>{% if row.state == "current" %} <span class="badge badge--approved">{% translate "Current" %}</span>{% elif row.state == "planned" %} <span class="badge">{% translate "Planned" %}</span>{% endif %}</p>
             {% for warning in row.warnings %}
               <p class="callout callout--warn">{{ warning }}</p>
             {% endfor %}

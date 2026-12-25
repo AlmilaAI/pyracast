@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.forecast_method.availability import PUBLICATION_LAG
 from pyracast.forecast_method.contract import Member
-from pyracast.update_clock import is_morning, morning_reference
+from pyracast.update_clock import is_bid_slot, is_morning, morning_reference
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -59,6 +59,8 @@ def previous_run(member: Member, slot: datetime) -> datetime | None:
 
 
 def target_candidates(member: Member, slot: datetime, target: date) -> TargetRuns:
+    if is_bid_slot(slot):
+        return target_candidates(member, morning_reference(slot), target)
     gate = gate_run(member, slot)
     floor = cycle_at(target - 2 * DAY, 0)
     if gate <= floor:

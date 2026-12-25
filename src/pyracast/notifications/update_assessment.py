@@ -64,6 +64,8 @@ TRADE_LEAD = timedelta(minutes=90)
 # a guess and must move an hour further than a recorded outage, which is a fact.
 DAY_LIMIT = 3
 HOUR_LIMIT_WEATHER_ONLY = 20
+# Percent of applicable AC capacity per hour: dim hours must not mail on small absolute moves.
+HOUR_POWER_FLOOR_WEATHER_ONLY = 2
 HOUR_LIMIT_OUTAGES_CHANGED = 8
 _LEFT_WITHOUT_OUTAGES = Q(
     **{f"prepared_message__report_context__{OUTAGES_UNCHECKED_SINCE}__isnull": False}
@@ -357,10 +359,20 @@ def _day_moved(old: Decimal, new: Decimal, units: DisplayUnits) -> bool:
     )
 
 
-def _hour_moved(old: Decimal, new: Decimal, units: DisplayUnits, limit: int) -> bool:
-    return abs(new - old) * 100 > limit * old and _reads_differently(
-        old, new, units, units.hourly_decimals
-    )
+def _hour_moved(
+    old: Decimal,
+    new: Decimal,
+    units: DisplayUnits,
+    limit: int,
+    *,
+    power_mw: Decimal | None = None,
+) -> bool:
+    diff = abs(new - old)
+    if not (
+        diff * 100 > limit * old and _reads_differently(old, new, units, units.hourly_decimals)
+    ):
+        return False
+    return power_mw is None or diff * 100 > HOUR_POWER_FLOOR_WEATHER_ONLY * power_mw
 
 
 def _only_effect_unknown(
@@ -399,9 +411,14 @@ def material_energy_change(
         if _day_moved(total, new_total, units):
             return True
     hour_limit = HOUR_LIMIT_OUTAGES_CHANGED if outages_changed else HOUR_LIMIT_WEATHER_ONLY
+    power_mw = (
+        Decimal(repr(current.limit_mw))
+        if not outages_changed and current.limit_mw is not None
+        else None
+    )
     return any(
         not _only_effect_unknown(hour, told, live)
-        and _hour_moved(before[hour], after[hour], units, hour_limit)
+        and _hour_moved(before[hour], after[hour], units, hour_limit, power_mw=power_mw)
         for hour in hours
     )
 
