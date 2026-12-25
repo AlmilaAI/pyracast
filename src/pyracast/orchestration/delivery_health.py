@@ -797,12 +797,13 @@ def _scope_counts(
         if ordinary:
             groups.append((f"internal_{item.key}", " AND _internal IS TRUE"))
         entries.extend(
-            sql.SQL("{}, COUNT(_pk) FILTER (WHERE {} IS TRUE{})").format(
-                sql.Literal(name), flag, sql.SQL(group)
+            sql.SQL("COUNT(_pk) FILTER (WHERE {} IS TRUE{}) AS {}").format(
+                flag, sql.SQL(group), sql.Identifier(name)
             )
             for name, group in groups
         )
-    statement = sql.SQL("SELECT jsonb_build_object({}) FROM ({}) AS _s").format(
+    # A row, since a function such as jsonb_build_object takes 100 arguments at most.
+    statement = sql.SQL("SELECT to_jsonb(_c) FROM (SELECT {} FROM ({}) AS _s) AS _c").format(
         sql.SQL(", ").join(entries), sql.SQL(inner_sql)
     )
     return statement, params
