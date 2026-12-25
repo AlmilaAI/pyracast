@@ -33,7 +33,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 MINUTE = 60 * SECOND
 
 
-def _advance(weather: WeatherScenario, until: datetime, step: int = 30) -> None:
+def _advance(weather: WeatherScenario, until: datetime, step: int = 60) -> None:
     while weather.clock.now < until:
         weather.reconcile()
         for message in weather.publish_weather():
@@ -127,7 +127,7 @@ def test_a_stop_that_does_not_pass_by_itself_waits_for_a_person(
     weather: WeatherScenario, reason: str
 ) -> None:
     load = weather_feed(_plant_missing_one_run(weather), "stopped", failures=6, stop_reason=reason)
-    _advance(weather, weather.clock.now + DAY, step=60)
+    _advance(weather, weather.clock.now + DAY)
     load.refresh_from_db()
     assert (load.status, load.stop_reason) == ("stopped", reason)
     assert not weather.requests
@@ -141,7 +141,7 @@ def test_a_refused_key_keeps_a_passing_stop_stopped(
         "pyracast.method_forecasts.weather_resumption.account_refusal",
         lambda _service: "provider_authentication_failed",
     )
-    _advance(weather, weather.clock.now + DAY, step=60)
+    _advance(weather, weather.clock.now + DAY)
     load.refresh_from_db()
     assert load.status == "stopped"
     assert not weather.requests

@@ -89,7 +89,7 @@ from tests.support.weather_loads import weather as weather
 pytestmark = pytest.mark.django_db(transaction=True)
 TOMORROW = TODAY + DAY
 FORWARD_AT = midnight(TOMORROW) + timedelta(hours=9, minutes=25)
-MISSING = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - 40 * DAY))
+MISSING = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - 36 * DAY))
 FUTURE = WeatherKey(Model.ICON_GLOBAL, midnight(TOMORROW))
 
 
@@ -315,7 +315,7 @@ def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     shorten_history(weather)
     plant = weather.plant()
     feed = weather.feeds(plant).get()
-    repairs = [WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - offset * DAY)) for offset in (55, 56)]
+    repairs = [WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - offset * DAY)) for offset in (41, 42)]
     for key in repairs:
         _due(key)
     remaining = {

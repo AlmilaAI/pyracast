@@ -2214,7 +2214,9 @@ def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> 
 
 
 @pytest.mark.parametrize(
-    "history", ["connected", "owner", "earlier", "later", "former", "north-first", "south-first"]
+    "histories",
+    [("connected", "owner"), ("earlier", "later"), ("former",), ("north-first", "south-first")],
+    ids="-and-".join,
 )
 def test_private_results_survive_neighboring_plant_histories(
     monkeypatch: pytest.MonkeyPatch,
@@ -2222,19 +2224,19 @@ def test_private_results_survive_neighboring_plant_histories(
     stable_workbook: None,
     solo_run: Callable[[], dict[str, Any]],
     warm_run: Callable[[], dict[str, Any]],
-    history: str,
+    histories: tuple[str, ...],
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
     # Compare the same public feed age with and without a former subscriber.
-    baseline = warm_run() if history == "former" else solo_run()
-    reference, together = _histories(history)
-    assert reference is None
-    if history == "former":
-        baseline = _with_existing_feed(baseline)
-    assert baseline.keys() == together.keys()
-    for key, expected in baseline.items():
-        assert expected == together[key], key
+    former = histories == ("former",)
+    baseline = _with_existing_feed(warm_run()) if former else solo_run()
+    for history in histories:
+        reference, together = _histories(history)
+        assert reference is None
+        assert baseline.keys() == together.keys()
+        for key, expected in baseline.items():
+            assert expected == together[key], (history, key)
 
 
 def test_archive_age_and_a_previous_purge_leave_public_results_unchanged(

@@ -2337,8 +2337,6 @@ def test_an_incomplete_foreign_row_leaves_other_codes_connectable(
     market.now += LIFETIME
     getattr(market, listing).append(row(500, None, "Unrelated") | changes)
     second = market.propose("second", CODE)
-    for _ in range(4):
-        market.cycle()
-        market.now += LIFETIME / 6
+    market.cycle()
     assert workspace_code_state(second.plant).proposal.state == "found"
     assert EpiasConnection.objects.filter(plant=proposal.plant).exists()

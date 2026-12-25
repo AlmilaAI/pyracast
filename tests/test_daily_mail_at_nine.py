@@ -481,7 +481,8 @@ def test_an_afternoon_email_leaves_at_its_minute_while_late_weather_is_looked_fo
     held_before(morning)
     icon_arrives(morning, NEVER)
 
-    assert dispatch(morning, "08:40", "15:00") == ["14:00"]
+    assert dispatch(morning, "08:40", "09:30") == []
+    assert dispatch(morning, "13:50", "14:30") == ["14:00"]
 
 
 def test_every_plant_gets_its_email_at_nine(morning: Morning) -> None:

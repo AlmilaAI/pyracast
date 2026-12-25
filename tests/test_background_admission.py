@@ -71,6 +71,7 @@ from tests.support.metering import (
     connect,
     night_jobs,
     repair_jobs,
+    shorten_meter_history,
     unfinished_jobs,
 )
 from tests.support.method_issues import (
@@ -270,6 +271,7 @@ def test_initial_production_keeps_only_the_nightly_deadline_in_the_foreground(
 def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    shorten_meter_history(monkeypatch)
     system, plant = make_plant(monkeypatch)
     linked = meter(system, plant, settlement=True)
     configuration = plant.current_configuration

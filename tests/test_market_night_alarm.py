@@ -34,7 +34,7 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import register_actors
 from tests.support.customer_ranks import mail_to
 from tests.support.meter_acquisition import FixtureMeter
-from tests.support.metering import FixtureClient, connect, day_data
+from tests.support.metering import FixtureClient, connect, day_data, shorten_meter_history
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -125,6 +125,7 @@ class Night:
 @pytest.fixture
 def night(monkeypatch: pytest.MonkeyPatch) -> Night:
     """Eight plants whose reads of this night take the market account longer than the lag."""
+    shorten_meter_history(monkeypatch)
     identities = tuple(_market_plant(index) for index in range(1, PLANTS + 1))
 
     class Directory(FixtureClient):
@@ -134,7 +135,7 @@ def night(monkeypatch: pytest.MonkeyPatch) -> Night:
     for index, identity in enumerate(identities, 1):
         system, plant = make_plant(monkeypatch, label=f"p{index}")
         connect(plant, system.admin, Directory(), identity=identity)
-    # The first year is collected; only this night's own reads remain.
+    # The first history is collected; only this night's own reads remain.
     MeterRequirement.objects.exclude(status="complete").update(
         status="superseded", dispatched_at=None
     )

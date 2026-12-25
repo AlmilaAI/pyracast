@@ -463,6 +463,7 @@ def test_reapproval_quotes_production_at_the_reviewed_point(weather: WeatherScen
 def test_only_private_preparation_waits_for_the_first_current_meter_day(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant()
     link = weather.connect(plant, measured=False)
     jobs = EpiasCollectionJob.objects.filter(connection=link)

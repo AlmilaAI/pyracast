@@ -57,6 +57,7 @@ from tests.support.weather_loads import (
     WeatherScenario,
     charged,
     complete_horizon,
+    held_plant,
     history_rows,
     midnight,
     missing_weather,
@@ -99,7 +100,8 @@ def _plant(
     measured: bool = True,
 ) -> Plant:
     opened = min(first, ENTRY_START)
-    shorten_history(weather, opened)
+    if not Plant.objects.exists():
+        return held_plant(weather, missing, first=first, opened=opened, measured=measured)
     plant = weather.plant(first=first, longitude=longitude)
     weather.connect(plant, measured=measured)
     seed_held(plant, complete_horizon(opened).difference(missing))
