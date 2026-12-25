@@ -357,7 +357,7 @@ def _with_contact(request: HttpRequest, firm: Firm, contact: Contact) -> str:
     return "&".join(
         f"{firm_query(each)}&{urlencode([('to', key) for key in sorted(keys)])}"
         for each, keys in chosen_before.items()
-    ) + _same_plant(request)
+    ) + _same_plants(request)
 
 
 @require_http_methods(["GET", "POST"])
@@ -393,7 +393,7 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             "groups": groups,
             "somebody": any(group.team or group.contacts for group in groups),
             "same_choice": _same_choice(request),
-            "plant": request.GET.get("plant", ""),
+            "plants": _chosen_plants(request),
             "search": search,
             "matches": matches,
             "found": [(found, firm_query(found)) for found in matches if found not in asked],
@@ -450,14 +450,22 @@ def _same_people(request: HttpRequest) -> str:
     return urlencode(_asked(request))
 
 
-def _same_plant(request: HttpRequest) -> str:
-    """The plant the company was opened for."""
-    plant = request.GET.get("plant")
-    return f"&{urlencode({'plant': plant})}" if plant else ""
+def plant_field(firm: Firm) -> str:
+    """Names the company, so its plant is never asked of another one."""
+    return f"plant-{firm.tenant_id}"
+
+
+def _chosen_plants(request: HttpRequest) -> list[tuple[str, str]]:
+    return [(key, request.GET[key]) for key in request.GET if key.startswith("plant-")]
+
+
+def _same_plants(request: HttpRequest) -> str:
+    plants = urlencode(_chosen_plants(request))
+    return f"&{plants}" if plants else ""
 
 
 def _same_choice(request: HttpRequest) -> str:
-    return _same_people(request) + _same_plant(request)
+    return _same_people(request) + _same_plants(request)
 
 
 def _first_step(request: HttpRequest) -> str:

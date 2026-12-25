@@ -252,20 +252,25 @@ def test_the_plant_of_a_lead_stays_chosen_until_its_comparison(
     page = text(console.get(url("email_plant", second.pk)))
     assert "Last month: 25 percent less" in page
     assert "November 2026 · KGÜP 4.00, we 3.00 MWh" in page
-    people = f"{url('email_people')}?firm={firm.tenant_id}&plant={second.pk}"
+    kept = f"&plant-{firm.tenant_id}={second.pk}"
+    people = f"{url('email_people')}?firm={firm.tenant_id}{kept}"
     assert f'href="{people}"' in page
 
     entry = {"name": "Ali Tan", "address": "ali@bozkir.example", "reason": "asked"}
     added = console.post(people, entry | {"request": "By telephone"})
     contact = Contact.objects.get()
-    chosen = f"?firm={firm.tenant_id}&to=contact-{contact.pk}&plant={second.pk}"
+    chosen = f"?firm={firm.tenant_id}&to=contact-{contact.pk}{kept}"
     assert added["Location"] == url("email_people") + chosen
     step = text(console.get(added["Location"]))
     assert f'action="{url("email_comparison")}"' in step
-    assert f'<input type="hidden" name="plant" value="{second.pk}">' in step
+    assert f'<input type="hidden" name="plant-{firm.tenant_id}" value="{second.pk}">' in step
     comparison = console.get(url("email_comparison") + chosen)
     assert comparison.context["plant"] == second
     assert comparison.context["back"] == url("email_people") + chosen
+    other = judged.add("Tepe", figures())
+    add_contact(operator(), firm_of(other), "ece@tepe.example")
+    alone = f"?firm={other.region.tenant_id}&to=contact-{Contact.objects.latest('pk').pk}{kept}"
+    assert console.get(url("email_comparison") + alone).context["plant"] == other
 
 
 def test_a_plant_that_cannot_be_read_still_opens_its_company(

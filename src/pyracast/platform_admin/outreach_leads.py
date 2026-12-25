@@ -28,7 +28,7 @@ from pyracast.outreach.people import Firm
 from pyracast.outreach.statement import month_name, shown_errors
 from pyracast.plants.capacity import in_force, plant_capacity
 from pyracast.plants.models import Plant
-from pyracast.platform_admin.outreach import SECTION, Pages, firm_response
+from pyracast.platform_admin.outreach import SECTION, Pages, firm_response, plant_field
 from pyracast.platform_admin.outreach_comparison import PeriodRow, period_rows
 
 if TYPE_CHECKING:
@@ -108,7 +108,15 @@ def plant_page(request: HttpRequest, plant_id: int, *, site: PlatformAdminSite) 
     except DomainError as error:
         refusal = " ".join(error.messages)
     rows = period_rows(compared, to_a_user=uses_us(firm))
-    return firm_response(request, firm, site=site, plant=plant, rows=rows, refusal=refusal)
+    return firm_response(
+        request,
+        firm,
+        site=site,
+        plant=plant,
+        plant_field=plant_field(firm),
+        rows=rows,
+        refusal=refusal,
+    )
 
 
 def pages(site: PlatformAdminSite) -> Pages:

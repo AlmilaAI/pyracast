@@ -41,6 +41,7 @@ from pyracast.platform_admin.outreach import (
     _written_to,
     kind_choices,
     leave_out,
+    plant_field,
 )
 from pyracast.platform_admin.outreach_comparison_forms import (
     CLOSING_SENTENCES,
@@ -105,7 +106,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
         return redirect(_first_step(request))
     firm = everyone[0].firm
     plants = list(comparable_plants(firm))
-    asked = request.GET.get("plant", "")
+    asked = request.GET.get("plant") or request.GET.get(plant_field(firm), "")
     plant = next((plant for plant in plants if str(plant.pk) == asked), None)
     if not plants or (asked and plant is None):
         raise Http404

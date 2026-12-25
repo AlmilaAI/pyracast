@@ -22,8 +22,8 @@
   </details>
 {% else %}
   <div class="form-page">
-  <form method="get" action="{% if plant %}{% url 'admin:workspace_email_comparison' %}{% else %}{% url 'admin:workspace_email_text' %}{% endif %}" class="panel form">
-    {% if plant %}<input type="hidden" name="plant" value="{{ plant }}">{% endif %}
+  <form method="get" action="{% if plants %}{% url 'admin:workspace_email_comparison' %}{% else %}{% url 'admin:workspace_email_text' %}{% endif %}" class="panel form">
+    {% for field, plant in plants %}<input type="hidden" name="{{ field }}" value="{{ plant }}">{% endfor %}
     {% for group in groups %}<fieldset class="group"><legend>{{ group.firm.name }}</legend>
       <input type="hidden" name="{% if group.firm.tenant_id %}firm{% else %}name{% endif %}" value="{% if group.firm.tenant_id %}{{ group.firm.tenant_id|unlocalize }}{% else %}{{ group.firm.name }}{% endif %}">
       {% if group.team %}<div class="field"><fieldset><legend>{% translate "Team" %}</legend>
