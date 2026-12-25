@@ -43,6 +43,7 @@ export function TomorrowFile({
                         date,
                         locale,
                         file: file("all_plants"),
+                        provisional: t("tomorrowProvisional"),
                     });
                 }}
             />
