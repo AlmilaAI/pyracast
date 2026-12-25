@@ -48,6 +48,7 @@ from pyracast.openmeteo.satellite import SatelliteRequest
 from pyracast.openmeteo.series import Model
 from pyracast.orchestration.delivery_health import delivery_health
 from tests.support.api import verified_admin
+from tests.support.delivery_health import alarm_count
 from tests.support.late_morning import SEND, reminder
 from tests.support.morning import (
     CATCH_UP,
@@ -69,7 +70,7 @@ from tests.support.openmeteo import DEMO_KEY, clock
 from tests.support.satellite import satellite_provider, steady
 from tests.support.weather_accounts import deny_access, key_refusal
 from tests.support.weather_loads import (
-    JUNE,
+    ENTRY_START,
     WeatherKey,
     WeatherScenario,
     midnight,
@@ -243,7 +244,7 @@ def test_a_paused_key_and_a_refused_free_road_leave_only_the_store(morning: Morn
     morning.cycle(REFERENCE + TICK)
     assert _roads(morning) == ["free"]
     assert weather_refusal(Mode.PAID)
-    assert delivery_health(morning.now).alarms["weather_without_access"] == 1
+    assert alarm_count("weather_without_access", morning.now) == 1
 
 
 def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
@@ -624,7 +625,7 @@ def test_an_unanswered_satellite_request_changes_road_only_within_the_jobs_time(
 
 
 def test_a_new_plants_history_goes_on_without_the_paid_account(scenario: WeatherScenario) -> None:
-    missing = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + n * DAY)) for n in range(2)}
+    missing = {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + n * DAY)) for n in range(2)}
     load = new_load(scenario, missing_keys(scenario, missing))
     scenario.answer = _by_road(lambda _: key_refusal(401), weather_answer)
     scenario.slice(load.pk)
@@ -640,7 +641,7 @@ def test_a_new_plants_history_goes_on_without_the_paid_account(scenario: Weather
 def test_history_requests_without_an_answer_take_the_roads_in_turn(
     scenario: WeatherScenario,
 ) -> None:
-    missing = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))}
+    missing = {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))}
     load = new_load(scenario, missing_keys(scenario, missing))
     scenario.answer = _timeout
     for failures in range(1, 3):
@@ -659,7 +660,7 @@ def test_history_requests_without_an_answer_take_the_roads_in_turn(
 def test_history_stays_on_the_paid_road_while_the_free_one_has_no_room(
     scenario: WeatherScenario,
 ) -> None:
-    missing = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))}
+    missing = {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))}
     load = new_load(scenario, missing_keys(scenario, missing))
     scenario.answer = _timeout
     scenario.slice(load.pk)

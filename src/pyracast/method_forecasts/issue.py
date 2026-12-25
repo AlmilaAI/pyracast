@@ -28,7 +28,12 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     PlantConfiguration,
 )
-from pyracast.shared_correction.centre_version import OPEN_BLEND_V6, WithheldError, open_blend_v6
+from pyracast.shared_correction.centre_version import (
+    CENTRE_FITS,
+    OPEN_BLEND_V6,
+    WithheldError,
+    centre_forecast,
+)
 from pyracast.shared_correction.version import (
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
@@ -47,7 +52,7 @@ from .payloads import day_diagnostics, figures
 logger = logging.getLogger(__name__)
 
 
-VERSIONS = (*method.VERSIONS, OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, OPEN_BLEND_V6)
+VERSIONS = (*method.VERSIONS, OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, *CENTRE_FITS)
 choose_version = method.choose_version
 HISTORY_THRESHOLDS = HistoryThresholds(
     METER_LAG_DAYS,
@@ -59,8 +64,9 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 LONG_RECORD_DAYS = 180
 # Set to the usual version, new forecasts go back to it; stored ones keep their own.
 LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
-# Of a long record, for the day after the forecast's own. Set to the version above, it goes back.
-TOMORROW_VERSION = OPEN_BLEND_V6
+# For the day after the forecast's own, from the first days that allow a forecast: the first that
+# answers. Without any, each record's own version answers again.
+TOMORROW_VERSIONS: tuple[str, ...] = (OPEN_BLEND_V6,)
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
@@ -73,6 +79,23 @@ class UnknownVersionError(ValueError):
 
     def __init__(self, version: str) -> None:
         super().__init__(f"unknown_version:{version}")
+
+
+def versions_by_record(prepared: Prepared) -> dict[date, str]:
+    """The version of each target day's record. The correction of `open-blend-v5-shared` was
+    measured on long records alone."""
+    return {
+        day: LONG_RECORD_VERSION if counted >= LONG_RECORD_DAYS else OPEN_BLEND_V5
+        for day, counted in record_days(prepared.record).items()
+    }
+
+
+def version_on_record(version: str, day: date, prepared: Prepared) -> str:
+    """The version itself, unless the day's record is too short for its correction."""
+    if version != OPEN_BLEND_V5_SHARED:
+        return version
+    counted = record_days(prepared.record).get(day, 0)
+    return version if counted >= LONG_RECORD_DAYS else OPEN_BLEND_V5
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:
@@ -103,11 +126,12 @@ def compute_version(
         output = open_blend_v5(prepared.record, days)
     elif version == OPEN_BLEND_V5_SHARED:
         output = open_blend_v5_shared(prepared.record, days)
-    elif version == OPEN_BLEND_V6:
+    elif version in CENTRE_FITS:
         output = MethodOutput(
             version,
             tuple(
-                open_blend_v6(prepared.record, prepared.centre(day).weather, day) for day in days
+                centre_forecast(version, prepared.record, prepared.centre(day, version), day)
+                for day in days
             ),
         )
     elif version not in VERSIONS:
@@ -248,8 +272,8 @@ def _inputs_of(inputs: MethodInput, days: tuple[date, ...]) -> MethodInput:
 
 def recorded_inputs(prepared: Prepared, day: date, version: str) -> dict[str, object]:
     recorded = {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
-    if version == OPEN_BLEND_V6:
-        recorded["centre_runs"] = prepared.centre(day).pins
+    if version in CENTRE_FITS:
+        recorded["centre_runs"] = prepared.centre_pins(day, version)
     return recorded
 
 
@@ -402,16 +426,11 @@ class _Issuance:
             self.note_failure(version, days, error)
             return None
 
-    def days_by_record(self) -> tuple[tuple[date, ...], tuple[date, ...]]:
-        """The target days with a short and with a long record; none where the count fails."""
-        inputs = self.prepared.inputs
-        counted = self._or_none(
-            OPEN_BLEND_V5, inputs.target_days, lambda: record_days(self.prepared.record)
-        )
-        if counted is None:
-            return (), ()
-        short = tuple(day for day in inputs.target_days if counted[day] < LONG_RECORD_DAYS)
-        return short, tuple(day for day in inputs.target_days if day not in short)
+    def counted_days(self) -> dict[date, int]:
+        """Of the record behind each target day; empty where the count fails."""
+        days = self.prepared.inputs.target_days
+        count = self._or_none(OPEN_BLEND_V5, days, lambda: record_days(self.prepared.record))
+        return count or {}
 
     def may_have_long_record(self) -> bool:
         """The readings of a long record span at least its counted days."""
@@ -432,29 +451,44 @@ class _Issuance:
             self.log_withheld(version, ",".join(sorted(withheld)))
         return [row for row in rows if row.status == MethodIssueStatus.ISSUED]
 
-    def long_record_rows(self, days: tuple[date, ...]) -> list[MethodIssue]:
+    def rows_by_record(self, usual: str) -> list[MethodIssue]:
         """None for a day the usual version answers for."""
-        tomorrow = horizons(self.site.slot, self.prepared.inputs.plant.timezone)[0]
-        rows: list[MethodIssue] = []
-        if tomorrow in days and self.origin != MethodIssueOrigin.RETROSPECTIVE:
-            rows += self.tomorrow_rows(tomorrow)
-        done = {row.target_date for row in rows}
-        left = tuple(day for day in days if day not in done)
-        return rows + self._issued_or_none(LONG_RECORD_VERSION, left)
-
-    def tomorrow_rows(self, tomorrow: date) -> list[MethodIssue]:
-        if TOMORROW_VERSION == OPEN_BLEND_V6 and not self.centres_read(tomorrow):
+        past = self.origin == MethodIssueOrigin.RETROSPECTIVE
+        corrected = usual != LONG_RECORD_VERSION
+        if past and not (corrected and self.may_have_long_record()):
             return []
-        return self._issued_or_none(TOMORROW_VERSION, (tomorrow,))
+        counted = self.counted_days()
+        rows = self.tomorrow_rows(counted) if corrected and not past else []
+        answered = {row.target_date for row in rows}
+        left = [day for day in counted if day not in answered]
+        if not past:
+            short = tuple(day for day in left if counted[day] < LONG_RECORD_DAYS)
+            rows += self.short_record_rows(short)
+        if corrected:
+            long = tuple(day for day in left if counted[day] >= LONG_RECORD_DAYS)
+            rows += self._issued_or_none(LONG_RECORD_VERSION, long)
+        return rows
 
-    def centres_read(self, day: date) -> bool:
+    def tomorrow_rows(self, counted_days: Mapping[date, int]) -> list[MethodIssue]:
+        """None where the version of the day's record answers."""
+        tomorrow = horizons(self.site.slot, self.prepared.inputs.plant.timezone)[0]
+        if counted_days.get(tomorrow, 0) < MIN_METER_DAYS:
+            return []
+        for version in TOMORROW_VERSIONS:
+            if self.centres_read(version, tomorrow) and (
+                rows := self._issued_or_none(version, (tomorrow,))
+            ):
+                return rows
+        return []
+
+    def centres_read(self, version: str, day: date) -> bool:
         try:
             with limited_savepoint(CENTRE_READ_LIMIT):
-                self.prepared.centre(day)
+                self.prepared.centre(day, version)
         except Exception as error:
             if not isinstance(error, OperationalError) and not _connection_is_sound():
                 raise
-            self.note_failure(TOMORROW_VERSION, (day,), error)
+            self.note_failure(version, (day,), error)
             return False
         return True
 
@@ -489,16 +523,10 @@ def compute_rows(
     issuance = _Issuance(
         site, configuration, prepared, elapsed, site.slot if label is None else label, origin
     )
-    past = origin == MethodIssueOrigin.RETROSPECTIVE
     usual = choose_version(prepared.inputs.plant.layouts_by_date)
     target_days = prepared.inputs.target_days
     try:
-        rows = []
-        if not past or (usual != LONG_RECORD_VERSION and issuance.may_have_long_record()):
-            short, long = issuance.days_by_record()
-            rows += [] if past else issuance.short_record_rows(short)
-            if usual != LONG_RECORD_VERSION:
-                rows += issuance.long_record_rows(long)
+        rows = issuance.rows_by_record(usual)
         done = {row.target_date for row in rows}
         if days := tuple(day for day in target_days if day not in done):
             rows += issuance.usual_rows(usual, days)

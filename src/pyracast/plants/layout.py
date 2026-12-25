@@ -292,84 +292,62 @@ def layout_filters() -> LayoutFilters:
         | ~Q(Exists(latest_rows))
         | Q(Exists(latest_rows.filter(arrays__isnull=True)))
     )
-    unsupported_mount = Q(
-        Exists(latest_arrays.filter(mount__in=(MountKind.DUAL_AXIS, MountKind.OTHER)))
+    # One subquery for all faults of a table: PostgreSQL plans each EXISTS of its own.
+    unsupported_or_undeclared = Q(mount__in=(MountKind.DUAL_AXIS, MountKind.OTHER)) | Q(
+        Q(azimuth__isnull=True) | Q(provenance__azimuth="assumed"), mount=MountKind.FIXED
     )
-    undeclared_direction = Q(
-        Exists(
-            latest_arrays.filter(mount=MountKind.FIXED).filter(
-                Q(azimuth__isnull=True) | Q(provenance__azimuth="assumed")
-            )
-        )
-    )
-    incomplete_geometry = Q(
-        Exists(
-            latest_arrays.filter(
-                Q(gamma_pdc__isnull=True)
-                | Q(thermal_class__isnull=True)
-                | ~Q(thermal_class__in=THERMAL_CLASS_COEFFICIENTS)
-                | Q(mount=MountKind.FIXED, tilt__isnull=True)
-                | Q(mount=MountKind.FIXED, azimuth__isnull=True)
-                | Q(mount=MountKind.SINGLE_AXIS, axis_azimuth__isnull=True)
-                | Q(mount=MountKind.SINGLE_AXIS, gcr__isnull=True)
-                | Q(mount=MountKind.SINGLE_AXIS, max_angle__isnull=True)
-                | Q(mount=MountKind.SINGLE_AXIS, backtrack__isnull=True)
-                | Q(mount__isnull=True)
-                | ~Q(mount__in=(MountKind.FIXED, MountKind.SINGLE_AXIS))
-            )
-        )
+    incomplete_geometry = (
+        Q(gamma_pdc__isnull=True)
+        | Q(thermal_class__isnull=True)
+        | ~Q(thermal_class__in=THERMAL_CLASS_COEFFICIENTS)
+        | Q(mount=MountKind.FIXED, tilt__isnull=True)
+        | Q(mount=MountKind.FIXED, azimuth__isnull=True)
+        | Q(mount=MountKind.SINGLE_AXIS, axis_azimuth__isnull=True)
+        | Q(mount=MountKind.SINGLE_AXIS, gcr__isnull=True)
+        | Q(mount=MountKind.SINGLE_AXIS, max_angle__isnull=True)
+        | Q(mount=MountKind.SINGLE_AXIS, backtrack__isnull=True)
+        | Q(mount__isnull=True)
+        | ~Q(mount__in=(MountKind.FIXED, MountKind.SINGLE_AXIS))
     )
     net_export = Q(current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT)
     ac_generation = Q(current_configuration__measurement_basis=MeasurementBasis.AC_GENERATION)
-    net_bad_inverter = net_export & Q(
-        Exists(latest_rows.filter(inverter_capacity_mw__isnull=False, inverter_capacity_mw__lte=0))
-    )
-    net_cap_refusal = net_export & Q(
-        Exists(latest_rows.filter(Q(export_limit_mw__isnull=True) | Q(export_limit_mw__lte=0)))
-    )
-    net_equipment_refusal = (
-        net_export
-        & ~net_bad_inverter
-        & Q(Exists(latest_rows.filter(Q(storage_present=True) | Q(other_generation_present=True))))
-    )
-    ac_cap_or_equipment_refusal = ac_generation & (
-        Q(
-            Exists(
-                latest_rows.filter(
-                    Q(inverter_capacity_mw__isnull=True) | Q(inverter_capacity_mw__lte=0)
-                )
-            )
+    net_bad_inverter = Q(inverter_capacity_mw__isnull=False, inverter_capacity_mw__lte=0)
+    net_cap = Q(export_limit_mw__isnull=True) | Q(export_limit_mw__lte=0)
+    net_equipment = Q(storage_present=True) | Q(other_generation_present=True)
+    ac_cap_or_equipment = (
+        Q(inverter_capacity_mw__isnull=True)
+        | Q(inverter_capacity_mw__lte=0)
+        | Q(
+            export_limit_mw__isnull=False,
+            inverter_capacity_mw__isnull=False,
+            export_limit_mw__lt=F("inverter_capacity_mw"),
         )
         | Q(
-            Exists(
-                latest_rows.filter(
-                    export_limit_mw__isnull=False,
-                    inverter_capacity_mw__isnull=False,
-                    export_limit_mw__lt=F("inverter_capacity_mw"),
-                )
-            )
-        )
-        | Q(
-            Exists(
-                latest_rows.filter(
-                    Q(storage_present=True)
-                    & (Q(storage_coupling__isnull=True) | ~Q(storage_coupling=StorageCoupling.AC))
-                )
-            )
+            Q(storage_coupling__isnull=True) | ~Q(storage_coupling=StorageCoupling.AC),
+            storage_present=True,
         )
     )
-    cap_or_equipment_refusal = net_cap_refusal | net_equipment_refusal | ac_cap_or_equipment_refusal
+
+    def any_array(fault: Q) -> Q:
+        return Q(Exists(latest_arrays.filter(fault)))
+
+    def any_row(fault: Q) -> Q:
+        return Q(Exists(latest_rows.filter(fault)))
+
+    ac_refusal = ac_generation & any_row(ac_cap_or_equipment)
+    net_refusal = net_export & (
+        any_row(net_cap) | (~any_row(net_bad_inverter) & any_row(net_equipment))
+    )
     base = Q(current_configuration__isnull=False) & ~missing_rows
     refusal = base & (
-        unsupported_mount | undeclared_direction | (~incomplete_geometry & cap_or_equipment_refusal)
+        any_array(unsupported_or_undeclared)
+        | (~any_array(incomplete_geometry) & (net_refusal | ac_refusal))
     )
     computable = (
         base
-        & ~unsupported_mount
-        & ~undeclared_direction
-        & ~incomplete_geometry
-        & ~net_bad_inverter
-        & ~cap_or_equipment_refusal
+        & ~any_array(unsupported_or_undeclared | incomplete_geometry)
+        & ~(net_export & any_row(net_bad_inverter | net_cap | net_equipment))
+        & ~ac_refusal
     )
     return LayoutFilters(computable=computable, refusal=refusal)
 

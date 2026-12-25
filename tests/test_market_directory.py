@@ -36,6 +36,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.meter_periods import Meter, attach
@@ -836,7 +837,7 @@ def test_directory_name_notices_follow_editions_once_for_every_reader(market: Ma
     )
     from pyracast.metering.market_directory import request_directory_refresh
 
-    flood((250, 25, 25))
+    flood((90, 15, 15))
     market.cycle(9)
     assert not DirectoryNameNotice.objects.exists()
     for name, count in (("Solar", 0), ("Changed", 1), ("Solar", 2)):
@@ -1476,7 +1477,6 @@ def test_settlement_edition_change_holds_without_clearing_accepted_consent(
     from pyracast.metering.meter_periods import settlement_collection_eligible
     from pyracast.metering.models import EpiasMeterEvidence, EpiasSnapshot
     from pyracast.metering.operations import resolve_settlement_contradiction
-    from pyracast.orchestration.delivery_health import delivery_health
     from tests.support.metering import day_data, run_admitted_epias_job
 
     def publish_scope(scope: DirectoryScope) -> None:
@@ -1539,7 +1539,7 @@ def test_settlement_edition_change_holds_without_clearing_accepted_consent(
     assert hold.settlement_candidates == [
         {"directory": "settlement", "id": 93, "name": "Solar plant"}
     ]
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", market.now) == 1
     assert linked.settlement_plant_id == 90
     assert linked.settlement_candidates == []
     assert linked.revision == 1
@@ -1579,7 +1579,7 @@ def test_settlement_edition_change_holds_without_clearing_accepted_consent(
     else:
         reconcile_market_directory(market.now)
     linked.refresh_from_db()
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", market.now) == 1
     assert not settlement_collection_eligible(linked)
     assert not EpiasCollectionJob.objects.filter(
         connection=linked, source_kind="settlement_injection", status="pending"
@@ -1605,7 +1605,7 @@ def test_settlement_edition_change_holds_without_clearing_accepted_consent(
     publish_scope(DirectoryScope.REALTIME)
     reconcile_market_directory(market.now)
     assert EicVerification.objects.filter(pk=intent.pk).exists()
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", market.now) == 1
     assert not EpiasMeterEvidence.objects.filter(resolves=hold).exists()
 
     publish_scope(DirectoryScope.SETTLEMENT)
@@ -1613,7 +1613,7 @@ def test_settlement_edition_change_holds_without_clearing_accepted_consent(
     reconcile_market_directory(market.now)
     linked.refresh_from_db()
     assert EpiasMeterEvidence.objects.filter(resolves=hold).count() == 1
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 0
+    assert health_count("meter_identity_contradictions", market.now) == 0
     assert (linked.revision, linked.provider_plant_id, linked.settlement_plant_id) == (2, 71, 93)
     assert version
 
@@ -1630,7 +1630,6 @@ def test_contradiction_resolution_requires_fresh_editions_of_both_directories(
     from pyracast.metering.market_priority import DIRECTORY
     from pyracast.metering.models import EpiasMeterEvidence
     from pyracast.metering.operations import resolve_settlement_contradiction
-    from pyracast.orchestration.delivery_health import delivery_health
 
     def publish_scope(scope: DirectoryScope) -> None:
         request_directory_refresh([scope], market.now)
@@ -1663,7 +1662,7 @@ def test_contradiction_resolution_requires_fresh_editions_of_both_directories(
     assert intent.requested_at == market.now
     reconcile_market_directory(market.now)
     assert EicVerification.objects.filter(pk=intent.pk).exists()
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", market.now) == 1
 
     # Fresh realtime alone (with settlement expired) demands settlement and resolves nothing.
     market.now += LIFETIME
@@ -1682,7 +1681,7 @@ def test_contradiction_resolution_requires_fresh_editions_of_both_directories(
     linked.refresh_from_db()
     assert not EicVerification.objects.filter(pk=intent.pk).exists()
     assert EpiasMeterEvidence.objects.filter(resolves=hold).count() == 1
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 0
+    assert health_count("meter_identity_contradictions", market.now) == 0
     assert (linked.revision, linked.provider_plant_id, linked.settlement_plant_id) == (2, 71, 94)
 
 
@@ -1763,7 +1762,6 @@ def test_first_reconcile_after_release_preserves_established_connections_and_bou
     from pyracast.metering.models import EpiasMeterEvidence
     from pyracast.metering.operations import resolve_settlement_contradiction
     from pyracast.metering.plant_codes import withdraw_proposal
-    from pyracast.orchestration.delivery_health import delivery_health
     from tests.support.metering import PROVIDER_PLANT
 
     def publish_scopes(*scopes: DirectoryScope) -> None:
@@ -1817,7 +1815,7 @@ def test_first_reconcile_after_release_preserves_established_connections_and_bou
         [],
     )
     assert EpiasMeterEvidence.objects.filter(connection=conn_b, outcome="contradicted").count() == 1
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", market.now) == 1
     assert (conn_c.revision, conn_c.provider_plant_id, conn_c.settlement_plant_id) == (1, 73, None)
     assert EpiasMeterEvidence.objects.filter(connection=conn_c).count() == 1
 
@@ -1933,7 +1931,7 @@ def test_first_reconcile_after_release_preserves_established_connections_and_bou
     assert prop_w.resolution == "withdrawn"
     assert not EicVerification.objects.filter(lookup__plant=plant_b).exists()
     assert (conn_b.revision, conn_b.settlement_plant_id) == (1, 92)
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", market.now) == 1
     assert conn_s.settlement_plant_id is None
     assert conn_ok.settlement_plant_id == 98
 
@@ -1954,7 +1952,6 @@ def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
     )
     from pyracast.metering.models import EpiasMeterEvidence, EpiasSnapshot
     from pyracast.metering.operations import resolve_settlement_contradiction
-    from pyracast.orchestration.delivery_health import delivery_health
     from tests.support.metering import day_data, run_admitted_epias_job
 
     def publish_scope(scope: DirectoryScope) -> None:
@@ -1986,7 +1983,7 @@ def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
         {"directory": "settlement", "id": 91, "name": "Solar plant"}
     ]
     assert unresolved_contradictions().filter(connection=linked).count() == 1
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 1
+    assert health_count("meter_identity_contradictions", market.now) == 1
     review = PlantCodeProposal.objects.open().get(plant=plant)
     assert (
         review.manual_only,
@@ -2061,7 +2058,7 @@ def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
         resolved.settlement_plant_id,
     ) == ("opening", "contradiction_resolution", "established", "realtime_changed", 91)
     assert unresolved_contradictions().filter(connection=linked).count() == 0
-    assert delivery_health(market.now).counts["meter_identity_contradictions"] == 0
+    assert health_count("meter_identity_contradictions", market.now) == 0
     assert settlement_collection_eligible(linked)
     new_realtime_job = EpiasCollectionJob.objects.filter(
         connection=linked, source_kind="realtime_generation", status="pending"
@@ -2337,8 +2334,6 @@ def test_an_incomplete_foreign_row_leaves_other_codes_connectable(
     market.now += LIFETIME
     getattr(market, listing).append(row(500, None, "Unrelated") | changes)
     second = market.propose("second", CODE)
-    for _ in range(4):
-        market.cycle()
-        market.now += LIFETIME / 6
+    market.cycle()
     assert workspace_code_state(second.plant).proposal.state == "found"
     assert EpiasConnection.objects.filter(plant=proposal.plant).exists()

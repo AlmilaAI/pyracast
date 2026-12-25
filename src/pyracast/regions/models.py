@@ -60,6 +60,8 @@ class AuditAction(models.TextChoices):
         "reminder_schedule_updated",
         gettext_lazy("Forecast email updated"),
     )
+    DELIVERY_ENDED = "delivery_ended", gettext_lazy("Forecast delivery turned off")
+    DELIVERY_RESUMED = "delivery_resumed", gettext_lazy("Forecast delivery turned on again")
 
 
 def location_coordinate(field: str) -> models.Func:
@@ -104,6 +106,9 @@ class Region(models.Model):
     approved_revision = models.PositiveIntegerField(null=True)
     approved_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # From this midnight of the plant on no forecast leaves and coming days stay closed; only the
+    # operator sets it. Null: delivered.
+    delivery_ends_at = models.DateTimeField(null=True)
     deleted_at = models.DateTimeField(null=True, db_index=True)
     # Set by the first purge transaction; such a region can no longer be restored.
     purge_started_at = models.DateTimeField(null=True)

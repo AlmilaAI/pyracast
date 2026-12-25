@@ -25,7 +25,11 @@ from pyracast.outreach.models import (
 from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.wording import name_key
+from pyracast.plants.models import Plant
+from pyracast.regions.models import Region, active_region
 
+# What a mail says fills most of its row; a list of offers needs none of it.
+MAIL_BODY = ("mail__message", "mail__text", "mail__html")
 # The last number given by hand before the console gave them.
 _GIVEN_BY_HAND = {2026: 12}
 
@@ -91,26 +95,57 @@ def _plant_is_the_firms(offer: Offer, mail: OutreachMail) -> bool:
     return region.tenant_id == mail.tenant_id and region.deleted_at is None
 
 
-def _concern_one_plant(one: Offer, other: Offer) -> bool:
-    """For two offers whose plants have the same name or the same record."""
-    return (
-        (one.plant_id is not None and one.plant_id == other.plant_id)
-        or name_key(one.legal_name) == name_key(other.legal_name)
+def concern_one_plant(one: Offer, other: Offer) -> bool:
+    """The same record or, where a plant was only typed or was removed, the same names."""
+    if one.plant_id is not None and other.plant_id is not None:
+        return one.plant_id == other.plant_id
+    return one.plant_key == other.plant_key and (
+        name_key(one.legal_name) == name_key(other.legal_name)
         or name_key(one.mail.firm_name) == name_key(other.mail.firm_name)
+    )
+
+
+def _concerns_registered(offer: Offer, plant: Plant) -> bool:
+    """`concern_one_plant` for an offer whose plant was typed and a plant that has its name."""
+    tenant = plant.region.tenant
+    of_the_plant = Offer.objects.filter(plant=plant).select_related("mail")
+    return (
+        offer.mail.tenant_id == tenant.pk
+        or name_key(tenant.name) in (name_key(offer.legal_name), name_key(offer.mail.firm_name))
+        or any(concern_one_plant(offer, other) for other in of_the_plant)
+    )
+
+
+def regions_of(offer: Offer) -> list[int]:
+    if offer.plant is not None:
+        return [offer.plant.region_id]
+    plants = Plant.objects.filter(active_region("region__")).select_related("region__tenant")
+    return [
+        plant.region_id
+        for plant in plants
+        if name_key(plant.name) == offer.plant_key and _concerns_registered(offer, plant)
+    ]
+
+
+def accepted_offer_from(region: Region, day: date) -> Offer | None:
+    """The accepted offer that covers `day` or starts later: its days must be delivered."""
+    accepted = Offer.objects.filter(state=OfferState.ACCEPTED, ends_on__gte=day).select_related(
+        "mail", "plant"
+    )
+    return next(
+        (offer for offer in accepted.order_by("pk") if region.pk in regions_of(offer)), None
     )
 
 
 def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Iterator[Offer]:
     """Those of the others for the same plant and an overlapping period."""
-    named = Q(plant_key=offer.plant_key)
-    if offer.plant_id is not None:
-        named = Q(plant=offer.plant_id) | (named & Q(plant=None))
     overlapping = (
-        others.filter(named, starts_on__lte=offer.ends_on, ends_on__gte=offer.starts_on)
+        others.filter(starts_on__lte=offer.ends_on, ends_on__gte=offer.starts_on)
         .exclude(pk=offer.pk)
         .select_related("mail")
+        .defer(*MAIL_BODY)
     )
-    return (other for other in overlapping if _concern_one_plant(offer, other))
+    return (other for other in overlapping if concern_one_plant(offer, other))
 
 
 def _went_to_the_same_company(offer: Offer, earlier: Offer) -> bool:

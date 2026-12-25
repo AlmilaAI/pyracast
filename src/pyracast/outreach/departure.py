@@ -8,8 +8,12 @@ TIME_TO_STOP = timedelta(minutes=5)
 WORKDAY_TIME = time(10, 0)
 # The worker that sends these mails also makes the morning forecast.
 MORNING_START, MORNING_END = time(8, 0), time(9, 45)
-# Month and day; the religious holidays move each year and are not known here.
+# Month and day.
 FIXED_HOLIDAYS = frozenset({(1, 1), (4, 23), (5, 1), (5, 19), (7, 15), (8, 30), (10, 29)})
+# They move each year; a year is entered here by hand and the console asks for it in December.
+RELIGIOUS_HOLIDAYS = {
+    2027: frozenset({(3, 9), (3, 10), (3, 11), (5, 16), (5, 17), (5, 18), (5, 19)}),
+}
 
 
 def local(moment: datetime) -> datetime:
@@ -33,12 +37,31 @@ def soon(now: datetime) -> datetime:
     return after_the_morning(now + TIME_TO_STOP)
 
 
-def workday_after(day: date, count: int = 1) -> date:
+def is_workday(day: date) -> bool:
+    holidays = FIXED_HOLIDAYS | RELIGIOUS_HOLIDAYS.get(day.year, frozenset())
+    return day.weekday() < 5 and (day.month, day.day) not in holidays
+
+
+def _workday(day: date, count: int, step: timedelta) -> date:
     while count:
-        day += timedelta(days=1)
-        if day.weekday() < 5 and (day.month, day.day) not in FIXED_HOLIDAYS:
+        day += step
+        if is_workday(day):
             count -= 1
     return day
+
+
+def workday_after(day: date, count: int = 1) -> date:
+    return _workday(day, count, timedelta(days=1))
+
+
+def workday_before(day: date, count: int = 1) -> date:
+    return _workday(day, count, timedelta(days=-1))
+
+
+def year_without_holidays(today: date) -> int | None:
+    """This year, or from 1 December the next one, if nobody has entered its religious holidays."""
+    year = (today + timedelta(days=31)).year
+    return None if year in RELIGIOUS_HOLIDAYS else year
 
 
 def next_workday(now: datetime) -> datetime:

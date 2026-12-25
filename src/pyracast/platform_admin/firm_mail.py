@@ -61,6 +61,7 @@ def _our_keys(addresses: Iterable[str]) -> set[str]:
 
 @dataclass(frozen=True)
 class PlantMail:
+    at: datetime
     name: str
     plant_id: int | None
     schedule: ReminderSchedule
@@ -81,7 +82,7 @@ class PlantMail:
     @property
     def approved(self) -> bool:
         region = self.schedule.region
-        return region_can_notify(region, region.revision)
+        return region_can_notify(region, region.revision, self.at)
 
     @property
     def sending(self) -> bool:
@@ -97,6 +98,8 @@ class PlantMail:
 
     @property
     def obstacle(self) -> str:
+        if self.schedule.region.delivery_ends_at is not None:
+            return _("Its forecasts are off or end tonight. Turn them on from the plant's page.")
         if not self.approved:
             return _("Not approved yet.")
         if not self.schedule.hide_recipients:
@@ -164,7 +167,7 @@ def plant_mails(tenant: Tenant, members: Workspace, now: datetime) -> list[Plant
         schedule = saved.get(region.pk) or ReminderSchedule(effective_from=now)
         schedule.region = region
         schedules.append(schedule)
-    assessments = assess(schedules, members, recipient_limit())
+    assessments = assess(schedules, members, recipient_limit(), now)
     ours = _our_keys(address for row in assessments for address in row.recipients)
     rows = []
     for assessment in assessments:
@@ -172,6 +175,7 @@ def plant_mails(tenant: Tenant, members: Workspace, now: datetime) -> list[Plant
         plant_id, name = plants.get(region.pk, (None, region.name))
         rows.append(
             PlantMail(
+                now,
                 name,
                 plant_id,
                 assessment.schedule,
@@ -318,7 +322,7 @@ def _report(
     on: dict[tuple[str, str], list[str]] = {}
     for region_id, name in _names(tenant, press.shown).items():
         row = rows.get(region_id)
-        if row is not None and row.sending and row.reaches(press.people):
+        if row and row.sending and row.reaches(press.people) and not row.obstacle:
             answer = _next_email(row, press.people, now), _recipients(row, members)
             on.setdefault(answer, []).append(name)
         elif row is not None and region_id not in refused:

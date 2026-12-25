@@ -114,14 +114,14 @@ logger = logging.getLogger(__name__)
 _unread_outages = UnreadOutages()
 
 
-def _authority_refusal(delivery: NotificationDelivery) -> str:
+def _authority_refusal(delivery: NotificationDelivery, now: datetime) -> str:
     schedule = delivery.schedule
     region = schedule.region
     approved_at = region.approved_at
     if (
         approved_at is None
         or (delivery.cutoff_at or delivery.scheduled_for) < approved_at
-        or not revision_can_notify(region.pk, delivery.region_revision)
+        or not revision_can_notify(region.pk, delivery.region_revision, now)
     ):
         return NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
     if not schedule.enabled:
@@ -130,10 +130,10 @@ def _authority_refusal(delivery: NotificationDelivery) -> str:
 
 
 def _authorize(
-    delivery: NotificationDelivery, limit: int, *, check_authority: bool = True
+    delivery: NotificationDelivery, limit: int, now: datetime, *, check_authority: bool = True
 ) -> tuple[Resolved | None, str]:
     """What permits the delivery, its addresses narrowed in the database, or the skip reason."""
-    if check_authority and (refusal := _authority_refusal(delivery)):
+    if check_authority and (refusal := _authority_refusal(delivery, now)):
         return None, refusal
     schedule = delivery.schedule
     region = schedule.region
@@ -294,7 +294,7 @@ def _mark_transmit(
         check_now = clock.now()
         if delivery.is_update and _stopped(delivery, check_now):
             return False
-        if delivery.is_update and (refusal := _authority_refusal(delivery)):
+        if delivery.is_update and (refusal := _authority_refusal(delivery, check_now)):
             _stopped(delivery, clock.now(), refusal)
             return False
         try:
@@ -302,7 +302,9 @@ def _mark_transmit(
                 delivery, peers, assessment, check_now, limit
             ):
                 return False
-            resolved, reason = _authorize(delivery, limit, check_authority=not delivery.is_update)
+            resolved, reason = _authorize(
+                delivery, limit, check_now, check_authority=not delivery.is_update
+            )
             if _stopped(delivery, check_now := clock.now(), reason) or resolved is None:
                 return False
             if _only_on_page(delivery, check_now):
@@ -345,6 +347,7 @@ class ReminderClaim:
     now: datetime
     addresses: list[str]
     readiness: Readiness
+    outages_read: bool
 
 
 def _only_on_page(delivery: NotificationDelivery, now: datetime) -> bool:
@@ -442,6 +445,11 @@ def _catch_up(delivery: NotificationDelivery, now: datetime) -> None:
 
 
 def _claim(delivery_id: int, clock: Clock, *, outages_read: bool = True) -> ReminderClaim | None:
+    found_unread: list[bool] = []
+
+    def look(delivery: NotificationDelivery) -> None:
+        found_unread.append(_unread_outages.found_by(delivery, clock))
+
     for _ in range(3):
         peek = (
             NotificationDelivery.objects.exclude(gate="")
@@ -455,9 +463,12 @@ def _claim(delivery_id: int, clock: Clock, *, outages_read: bool = True) -> Remi
             return None
         assessment = _assess_update(peek, clock) if peek else None
         try:
-            return _claim_assessed(delivery_id, clock, assessment, outages_read=outages_read)
+            claim = _claim_assessed(
+                delivery_id, clock, assessment, outages_read=outages_read, on_unread=look
+            )
         except FigureChangedError:
             continue
+        return replace(claim, outages_read=False) if claim and any(found_unread) else claim
     return None
 
 
@@ -474,14 +485,19 @@ def _postpone_update(delivery_id: int, clock: Clock) -> None:
         for delivery in locked_deliveries(Q(pk=delivery_id, status__in=WAITING)):
             next_try = _next_try(delivery, clock.now())
             if delivery_closed(delivery, next_try):
-                close_update(delivery)
+                close_update(delivery, next_try)
             else:
                 delivery.last_error = MailFailure.PREPARATION_FAILED
                 defer_before_marker(delivery, next_try)
 
 
 def _claim_assessed(
-    delivery_id: int, clock: Clock, assessment: Assessment | None, *, outages_read: bool
+    delivery_id: int,
+    clock: Clock,
+    assessment: Assessment | None,
+    *,
+    outages_read: bool,
+    on_unread: Callable[[NotificationDelivery], None],
 ) -> ReminderClaim | None:
     with transaction.atomic():
         _lock_workspace(delivery_id)
@@ -496,7 +512,7 @@ def _claim_assessed(
                 _recover_interrupted(delivery, now)
             return None
         if delivery.is_update and delivery.status in WAITING and delivery_closed(delivery, now):
-            close_update(delivery)
+            close_update(delivery, now)
             return None
         if delivery.status not in WAITING or delivery.available_at > now:
             return None
@@ -505,12 +521,12 @@ def _claim_assessed(
         if internal and (protected_mail_due(now) or reminders(now, internal=False).exists()):
             return None
         if delivery.is_update:
-            if refusal := _authority_refusal(delivery):
+            if refusal := _authority_refusal(delivery, now):
                 _skip(delivery, refusal)
                 return None
             if not _verified_update(delivery, peers, assessment, now, limit):
                 return None
-        resolved, reason = _authorize(delivery, limit, check_authority=not delivery.is_update)
+        resolved, reason = _authorize(delivery, limit, now, check_authority=not delivery.is_update)
         if resolved is None:
             _skip(delivery, reason)
             return None
@@ -522,9 +538,7 @@ def _claim_assessed(
             delivery,
             now,
             outages_read=outages_read,
-            on_unread=lambda: transaction.on_commit(
-                partial(_unread_outages.found_by, delivery, clock), robust=True
-            ),
+            on_unread=lambda: transaction.on_commit(partial(on_unread, delivery), robust=True),
         )
         if readiness is Readiness.WAIT:
             return None
@@ -541,7 +555,7 @@ def _claim_assessed(
             is_internal=internal,
             now=now,
         )
-        return ReminderClaim(delivery, token, now, resolved.addresses, readiness)
+        return ReminderClaim(delivery, token, now, resolved.addresses, readiness, outages_read)
 
 
 def _read_before_locks(
@@ -591,8 +605,9 @@ def _leaves_as_issued(delivery: NotificationDelivery, now: datetime) -> bool:
 
 
 def _prepare_or_defer(
-    claim: ReminderClaim, clock: Clock, *, outages_read: bool
+    claim: ReminderClaim, clock: Clock
 ) -> tuple[EmailMultiAlternatives, ProductionDays] | None:
+    outages_read = claim.outages_read
     if outages_read:
         try:
             return _prepare(claim, clock)
@@ -656,7 +671,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     )
     if claim is None:
         return False
-    prepared = _prepare_or_defer(claim, clock, outages_read=outages_read)
+    prepared = _prepare_or_defer(claim, clock)
     if prepared is None:
         return False
     message, prepared_production = prepared

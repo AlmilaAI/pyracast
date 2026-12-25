@@ -66,12 +66,12 @@ def forget_dropped_models(apps: StateApps, editor: BaseDatabaseSchemaEditor) -> 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
         ("admin", "0003_logentry_add_action_flag_choices"),
-        ("plants", "0048_drop_calibration"),
+        ("plants", "0049_open_blend_v7"),
     ]
 
     operations: ClassVar[list[Operation]] = [
         pyracast.db.Precondition(refuse_recorded_values),
-        *operations("plants", "0049_drop_unread_licence_fields"),
+        *operations("plants", "0050_drop_unread_licence_fields"),
         *(migrations.DeleteModel(name=name) for name in UNREAD_MODELS),
         migrations.RemoveConstraint(
             model_name="plantregimerow", name="plantregimerow_id_plant_uniq"

@@ -181,6 +181,7 @@ from tests.support.epias import TICKET
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.market_prices import price_rows
 from tests.support.meter_periods import CODE, OTHER_CODE, job_for
+from tests.support.metering import shorten_meter_history
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
 from tests.support.plan_link import MarketServer
@@ -2167,14 +2168,7 @@ LIVE_SETTLEMENT_MONTHS = 1
 
 
 def sample_meter_horizon(patch: pytest.MonkeyPatch) -> None:
-    from pyracast.metering import market_calendar, requirements
-
-    def sampled(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
-        if settlement:
-            return market_calendar.completed_months(today, LIVE_SETTLEMENT_MONTHS)
-        return tuple((day, day) for day in market_calendar.recent_days(today, LIVE_METER_DAYS))
-
-    patch.setattr(requirements, "horizon", sampled)
+    shorten_meter_history(patch, days=LIVE_METER_DAYS, months=LIVE_SETTLEMENT_MONTHS)
 
 
 def meter_horizon_sampled() -> bool:

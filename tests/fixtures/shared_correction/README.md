@@ -13,3 +13,7 @@ invented rows. No number comes from a real plant.
 
 `day_net.npz` holds two invented days in the order of inputs of `open_blend_v6_net.npz`: `<day>_rows`,
 `<day>_hours` (UTC), `<day>_asked`, and `<day>_share`, the mean of the ten nets by the code that fitted them.
+
+`last_days.npz` holds, for each case of `tests.support.last_days.CENTRE_CASES`, what the code that fitted
+`open-blend-v7` gives for tomorrow: `<case>_mw`, its power hour by hour, and `<case>_last_days`, the inputs named in
+`last_days_names` at the daylight hours.

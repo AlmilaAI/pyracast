@@ -420,7 +420,7 @@ def test_a_site_free_plant_is_forecast_and_mailed_from_its_issue(
     with transaction.atomic():
         locked = _locked_delivery(delivery.pk)
         assert locked is not None
-        resolved, reason = _authorize(locked, recipient_limit())
+        resolved, reason = _authorize(locked, recipient_limit(), REMINDER_TICK)
         assert resolved is not None
         assert reason == ""
 

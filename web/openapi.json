@@ -8156,10 +8156,12 @@
                     "region_resubmitted",
                     "region_trashed",
                     "region_restored",
-                    "reminder_schedule_updated"
+                    "reminder_schedule_updated",
+                    "delivery_ended",
+                    "delivery_resumed"
                 ],
                 "type": "string",
-                "description": "* `region_created` - Plant sent for approval\n* `region_renamed` - Plant renamed\n* `location_change_requested` - Location change requested\n* `location_change_approved` - Location change approved\n* `location_change_rejected` - Location change rejected\n* `location_change_withdrawn` - Location change withdrawn\n* `location_change_rebased` - Location change request moved to the new revision\n* `region_approved` - Plant approved\n* `region_rejected` - Plant not approved\n* `region_suspended` - Plant suspended\n* `region_resubmitted` - Plant sent for approval again\n* `region_trashed` - Plant moved to recycle bin\n* `region_restored` - Plant restored\n* `reminder_schedule_updated` - Forecast email updated"
+                "description": "* `region_created` - Plant sent for approval\n* `region_renamed` - Plant renamed\n* `location_change_requested` - Location change requested\n* `location_change_approved` - Location change approved\n* `location_change_rejected` - Location change rejected\n* `location_change_withdrawn` - Location change withdrawn\n* `location_change_rebased` - Location change request moved to the new revision\n* `region_approved` - Plant approved\n* `region_rejected` - Plant not approved\n* `region_suspended` - Plant suspended\n* `region_resubmitted` - Plant sent for approval again\n* `region_trashed` - Plant moved to recycle bin\n* `region_restored` - Plant restored\n* `reminder_schedule_updated` - Forecast email updated\n* `delivery_ended` - Forecast delivery turned off\n* `delivery_resumed` - Forecast delivery turned on again"
             },
             "BaselineSourceKindEnum": {
                 "enum": [
@@ -12426,6 +12428,12 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "forecasts_off_since": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "description": "Set on a coming day that is not shown because the plant's forecasts are off."
+                    },
                     "readings_unavailable": {
                         "type": "boolean",
                         "default": false,
@@ -15063,6 +15071,11 @@
                         "items": {
                             "$ref": "#/components/schemas/ReminderDeliveryOutput"
                         }
+                    },
+                    "forecasts_off_since": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
                     }
                 },
                 "required": [
@@ -15070,6 +15083,7 @@
                     "deliveries",
                     "enabled",
                     "files_plan",
+                    "forecasts_off_since",
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
@@ -15151,6 +15165,11 @@
                             "$ref": "#/components/schemas/ReminderDeliveryOutput"
                         }
                     },
+                    "forecasts_off_since": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "disclosure": {
                         "type": "string",
                         "pattern": "^[0-9a-f]{64}$"
@@ -15162,6 +15181,7 @@
                     "disclosure",
                     "enabled",
                     "files_plan",
+                    "forecasts_off_since",
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
@@ -15180,6 +15200,7 @@
             "ReminderStateEnum": {
                 "enum": [
                     "sending",
+                    "forecasts_off",
                     "paused_by_user",
                     "waiting_for_approval",
                     "no_recipients",
@@ -15187,7 +15208,7 @@
                     "over_recipient_limit"
                 ],
                 "type": "string",
-                "description": "* `sending` - Sending\n* `paused_by_user` - Paused\n* `waiting_for_approval` - Waiting for approval\n* `no_recipients` - No recipients\n* `invalid_recipient` - Invalid recipient\n* `over_recipient_limit` - Over the recipient limit"
+                "description": "* `sending` - Sending\n* `forecasts_off` - Off until the operator turns the forecasts on again\n* `paused_by_user` - Paused\n* `waiting_for_approval` - Waiting for approval\n* `no_recipients` - No recipients\n* `invalid_recipient` - Invalid recipient\n* `over_recipient_limit` - Over the recipient limit"
             },
             "ReminderSummaryOutput": {
                 "type": "object",
@@ -15659,9 +15680,14 @@
                 ]
             },
             "SiteAttentionEnum": {
-                "enum": ["setup_incomplete", "review_rejected", "suspended"],
+                "enum": [
+                    "setup_incomplete",
+                    "review_rejected",
+                    "suspended",
+                    "forecasts_off"
+                ],
                 "type": "string",
-                "description": "* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended"
+                "description": "* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended\n* `forecasts_off` - Forecasts Off"
             },
             "SiteEquipmentChoiceEnum": {
                 "enum": ["none", "storage", "other_generation", "both"],
@@ -15728,7 +15754,7 @@
                     "attention": {
                         "readOnly": true,
                         "nullable": true,
-                        "description": "The first thing the plant needs from the customer; none when nothing.\n\n* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended",
+                        "description": "The first thing the plant needs from the customer; none when nothing.\n\n* `setup_incomplete` - Setup Incomplete\n* `review_rejected` - Review Rejected\n* `suspended` - Suspended\n* `forecasts_off` - Forecasts Off",
                         "oneOf": [
                             {
                                 "$ref": "#/components/schemas/SiteAttentionEnum"

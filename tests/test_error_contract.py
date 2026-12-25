@@ -689,8 +689,8 @@ CASES: dict[str, Case] = {
     ),
     "unsupported_import_format": Case(
         400,
-        "Choose a CSV or Excel (.xlsx) file.",
-        "Bir CSV veya Excel (.xlsx) dosyas\u0131 seçin.",
+        "Choose a CSV, .txt or Excel (.xlsx) file.",
+        "Bir CSV, .txt veya Excel (.xlsx) dosyas\u0131 seçin.",
         domain("DomainError", "unsupported_import_format"),
     ),
     "import_file_too_large": Case(

@@ -15,6 +15,12 @@ import {
 
 const STATES = [
     ["sending", "On", "Forecast email: Not sent", "approved"],
+    [
+        "forecasts_off",
+        "Forecasts off",
+        "Forecast email: Forecasts off",
+        "approved",
+    ],
     ["paused_by_user", "Off", null, "approved"],
     [
         "waiting_for_approval",
@@ -124,6 +130,8 @@ async function reminders(
                 send_time: "09:00",
                 updates: "plan",
                 next_send_at: null,
+                forecasts_off_since:
+                    state === "forecasts_off" ? "2025-02-04" : null,
                 files_plan: true,
                 deliveries,
             },
@@ -261,6 +269,21 @@ for (const state of schema.components.schemas.ReminderStateEnum.enum) {
                         hasText: /The email was rejected|E-posta reddedildi/,
                     }),
                 ).toBeVisible();
+                await expect(
+                    panel.getByText(
+                        language === "en"
+                            ? "Forecast emails have been off since Tuesday 4 February 2025. To turn them on again, write to info@pyracast.app."
+                            : "Tahmin e-postaları 4 Şubat 2025 Salı gününden beri kapalı. Yeniden açmak için info@pyracast.app adresine yazın.",
+                    ),
+                ).toHaveCount(state === "forecasts_off" ? 1 : 0);
+                if (role === "viewer")
+                    await expect(
+                        panel.getByText(/^(Every day at|Her gün saat) 09:00/),
+                    ).toHaveCount(
+                        state === "forecasts_off" || state === "paused_by_user"
+                            ? 0
+                            : 1,
+                    );
                 await expect(
                     panel.getByText(
                         /Forecast email paused|Tahmin e-postası duraklatıldı/i,

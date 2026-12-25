@@ -111,6 +111,7 @@ from pyracast.plants.models import (
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, trash_region
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System
 from tests.support.market_directory import publish
 from tests.support.meter_periods import CODE, OTHER_CODE
@@ -1305,7 +1306,6 @@ def test_purge_and_future_days_cannot_resolve_a_broken_publication(
     from pyracast.metering.market_controls import recheck_official_incident, stop_official_resource
     from pyracast.metering.models import OfficialIncident, OfficialRequest, OfficialResource
     from pyracast.metering.official_publication_runtime import run_official_publication
-    from pyracast.orchestration.delivery_health import delivery_health
 
     system, plant = make_plant(monkeypatch)
     provider = JobProvider()
@@ -1318,20 +1318,20 @@ def test_purge_and_future_days_cannot_resolve_a_broken_publication(
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert trash.purge_expired(NOW + RETENTION)["plants"] == 1
     at = NOW + RETENTION + timedelta(days=2)
-    assert delivery_health(at).counts["official_schedule_incidents"] == 1
+    assert health_count("official_schedule_incidents", at) == 1
     provider.error = None
     actors = register_actors(StubBroker())
     assert dispatch_epias(actors, now=at) == 1
     request = OfficialRequest.objects.get(product="plan", status="pending")
     assert run_official_publication(request.pk, now=at, client=provider)
     assert provider.requests == [TODAY, request.target_date]
-    assert delivery_health(at).counts["official_schedule_incidents"] == 1
+    assert health_count("official_schedule_incidents", at) == 1
     resource = OfficialResource.objects.get()
     stop_official_resource(
         resource.pk, actor=system.admin, expected_revision=resource.revision, reason="End"
     )
     assert dispatch_epias(actors, now=at + timedelta(days=1)) == 0
-    assert delivery_health(at).counts["stopped_official_schedule_incidents"] == 1
+    assert health_count("stopped_official_schedule_incidents", at) == 1
     assert recheck_official_incident(incident.pk, actor=system.admin, now=at)
     check = OfficialRequest.objects.get(product="plan", status="pending")
     assert run_official_publication(check.pk, now=at, client=provider)

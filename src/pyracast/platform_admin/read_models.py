@@ -79,6 +79,7 @@ from pyracast.orchestration.waiting_steps import (
     approvals_waiting,
     waiting_steps,
 )
+from pyracast.outreach.waiting import waiting
 from pyracast.plants.capacity import local_day
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
@@ -114,6 +115,7 @@ from pyracast.platform_admin.plan_steps import (
 )
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import all_records, region_records
+from pyracast.platform_admin.waiting_rows import WaitingRow
 from pyracast.regions.customer_order import (
     CustomerRank,
     mailed_regions,
@@ -767,7 +769,9 @@ def _market_totals(now: datetime, *, internal: bool) -> dict[str, int]:
 
 def _ended_production_files(now: datetime) -> tuple[EndedProductionFile, ...]:
     mailed = Plant.objects.active().filter(
-        region__in=mailed_regions().filter(status=RegionStatus.APPROVED, tenant__is_internal=False)
+        region__in=mailed_regions().filter(
+            status=RegionStatus.APPROVED, tenant__is_internal=False, delivery_ends_at=None
+        )
     )
     return tuple(
         EndedProductionFile(plant.name, production_review_url(plant.region_id), last_day)
@@ -817,7 +821,10 @@ def overview_context() -> dict[str, Any]:
     totals.update(_market_totals(now, internal=True))
     plan_steps = read_plan_steps(now)
     health = delivery_health(now, broker=read_broker(), plan_steps=plan_steps)
+    waits = waiting(now)
     return {
+        "waiting": [WaitingRow(line) for line in waits.lines],
+        "without_an_offer": waits.without_an_offer,
         "internal_counts": totals,
         "internal_totals": [
             (label, totals[key])
@@ -922,6 +929,11 @@ def _plant_activity(region_id: int, limit: int) -> list[tuple[datetime, str, int
     ]
 
 
+def _audit_label(action: str) -> str:
+    """After a way back the trail may hold an action that only a later version names."""
+    return str(AuditAction(action).label) if action in AuditAction else action
+
+
 def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
     """Audit events of live plants; for one plant, its plant events merged in, newest first."""
     events = AuditEvent.objects.filter(active_region("region__"))
@@ -931,7 +943,7 @@ def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> 
         )[:limit]
         return [
             ActivityRow(
-                str(AuditAction(row["action"]).label),
+                _audit_label(row["action"]),
                 row["created_at"],
                 row["actor__username"] or "",
                 row["region__name"],
@@ -943,7 +955,7 @@ def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> 
             created_at,
             "audit",
             pk,
-            ActivityRow(str(AuditAction(action).label), created_at, who or _("Automatic")),
+            ActivityRow(_audit_label(action), created_at, who or _("Automatic")),
         )
         for pk, action, created_at, who in events.filter(region_id=region_id)
         .order_by("-created_at", "-pk")

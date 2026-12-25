@@ -17,7 +17,7 @@ from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapp
 from tests.support.plant_operations import make_plant
 from tests.support.weather_loads import (
     DAY,
-    JUNE,
+    ENTRY_START,
     SECOND,
     WeatherKey,
     WeatherScenario,
@@ -65,7 +65,7 @@ def test_one_odd_refusal_does_not_stop_the_market_account_for_years(
 def test_one_odd_refusal_does_not_stop_weather_for_years(
     weather: WeatherScenario, caplog: pytest.LogCaptureFixture
 ) -> None:
-    key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
     load = new_load(weather, missing_keys(weather, {key}))
     epoch = str(int(weather.clock.now.timestamp()) + 60)
     weather.answer = lambda _: httpx.Response(429, headers={"Retry-After": epoch})

@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
+from functools import cached_property
 from hashlib import sha256
 from typing import Any
 
@@ -10,38 +11,56 @@ import numpy as np
 
 from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.hosted_weather.points import rounded_point
-from pyracast.shared_correction.centre_light import CentreWeather, MetOfficeLight
+from pyracast.shared_correction.centre_light import DAY_HOURS, CentreWeather, MetOfficeLight
+from pyracast.shared_correction.centre_version import CENTRE_FITS
+from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reads import clouds_at, light_at, runs_by_day
+from pyracast.weather_centres.reads import light_at, runs_by_day, values_at_point
 from pyracast.weather_centres.runs import Source
 
 # Cells around the plant's own whose mean is its light: one cell of ten kilometres misses clouds.
 _MET_OFFICE_RING = 2
 _AT_ONCE = 20
+_SOURCES = (Source.ENSEMBLE, Source.MET_OFFICE, Source.CLOUD_LAYERS)
+
+
+def sources_of(version: str) -> tuple[Source, ...]:
+    """What a version reads; none where only a later release knows it."""
+    fit = CENTRE_FITS.get(version)
+    if fit is None:
+        return ()
+    return (*_SOURCES, Source.WEATHERNEXT) if fit.reads_last_days else _SOURCES
 
 
 @dataclass(frozen=True)
-class CentreReading:
-    weather: CentreWeather
-    pins: dict[str, object]
+class RecordedRuns:
+    """The runs that an issue recorded, of the sources that its version reads."""
+
+    ids: list[int]
+    sources: tuple[Source, ...]
+
+    @cached_property
+    def _runs(self) -> list[CentreRun]:
+        held = CentreRun.objects.defer("content").in_bulk(self.ids)
+        runs = []
+        for number in self.ids:
+            with decoding("centre_run", number):
+                runs.append(held[number])
+        return runs
+
+    def of(self, source: Source) -> list[CentreRun]:
+        return [run for run in self._runs if run.source == source]
 
 
-def _runs_for(first: date, day: date, known_at: datetime) -> list[CentreRun]:
+def _runs_for(source: Source, first: date, day: date, known_at: datetime) -> list[CentreRun]:
     """No forecast waits for a run. The clouds are read for the day itself."""
-    return [
-        *runs_by_day(Source.ENSEMBLE, first, day, known_at).values(),
-        *runs_by_day(Source.MET_OFFICE, first, day, known_at).values(),
-        *runs_by_day(Source.CLOUD_LAYERS, day, day, known_at).values(),
-    ]
+    since = day if source == Source.CLOUD_LAYERS else first
+    return list(runs_by_day(source, since, day, known_at).values())
 
 
-def _pinned_runs(ids: list[int]) -> list[CentreRun]:
-    runs = CentreRun.objects.defer("content").in_bulk(ids)
-    return [runs[number] for number in ids]
-
-
-def _pins(runs: Iterable[CentreRun], day: date) -> dict[str, object]:
-    held = sorted(runs, key=lambda run: run.pk)
+def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
+    """The runs that an issue for the day records."""
+    held = sorted((run for reading in readings for run in reading.runs), key=lambda run: run.pk)
     lines = "".join(f"{run.pk}:{run.sha256}\n" for run in held)
     return {
         "ids": [run.pk for run in held],
@@ -64,39 +83,76 @@ def _met_office_light(run: CentreRun, site: Site) -> MetOfficeLight:
     return MetOfficeLight(total, direct, run.layout["light_is"] == "at_the_stamp")
 
 
-def _cloud_cover(run: CentreRun, site: Site) -> FloatArray | None:
-    """By layer and hour of the day; an hour takes the instant it ends at."""
+def _at_the_point(run: CentreRun, site: Site, hours_end: str) -> FloatArray | None:
+    """By hour of the day, the last axis of the values, whose hours end as the layout names."""
     point = rounded_point(site.latitude, site.longitude)  # as the weather points are kept
-    clouds = clouds_at(run, point.latitude, point.longitude)
-    if clouds is None:
+    values = values_at_point(run, point.latitude, point.longitude)
+    if values is None:
         return None
-    ends = np.array(run.layout["instants_utc"])
-    hours = np.full((len(clouds), 24), np.nan)
-    inside = (ends >= 1) & (ends <= 24)
-    hours[:, ends[inside] - 1] = clouds[:, inside]
+    ends = np.array(run.layout[hours_end])
+    hours = np.full((*values.shape[:-1], DAY_HOURS), np.nan)
+    inside = (ends >= 1) & (ends <= DAY_HOURS)
+    hours[..., ends[inside] - 1] = values[..., inside]
     return hours
 
 
-def read_centre(
+def _at_the_plant(run: CentreRun, site: Site) -> FloatArray | MetOfficeLight | None:
+    """None for a point that came after the reading."""
+    match Source(run.source):
+        case Source.ENSEMBLE:
+            return light_at(run, site.latitude, site.longitude)
+        case Source.MET_OFFICE:
+            return _met_office_light(run, site)
+        case Source.CLOUD_LAYERS:  # An hour takes the instant it ends at.
+            return _at_the_point(run, site, "instants_utc")
+    return _at_the_point(run, site, "hours_end_utc")
+
+
+@dataclass(frozen=True)
+class SourceReading:
+    """The runs of one source, without their values until the plant's are asked for."""
+
+    runs: list[CentreRun]
+    site: Site
+
+    @cached_property
+    def by_day(self) -> Mapping[date, Any]:
+        """What each day's run says at the plant."""
+        by_day = {}
+        # With their values the runs of a year are a hundred megabytes.
+        held = CentreRun.objects.filter(pk__in=[run.pk for run in self.runs])
+        for run in held.iterator(chunk_size=_AT_ONCE):
+            with decoding("centre_run", run.pk):
+                if (said := _at_the_plant(run, self.site)) is not None:
+                    by_day[run.day] = said
+        return by_day
+
+
+def read_source(
+    source: Source,
     site: Site,
     first: date,
     day: date,
     *,
     known_at: datetime,
-    pinned: Mapping[str, Any] | None = None,
-) -> CentreReading:
-    """The newest runs that had come by `known_at` for the days from `first` until `day`, or those
-    that an issue recorded."""
-    runs = _runs_for(first, day, known_at) if pinned is None else _pinned_runs(pinned["ids"])
-    ensemble, met_office, clouds = {}, {}, {}
-    # With their values the runs of a year are a hundred megabytes.
-    held = CentreRun.objects.filter(pk__in=[run.pk for run in runs])
-    for run in held.iterator(chunk_size=_AT_ONCE):
-        match Source(run.source):
-            case Source.ENSEMBLE:
-                ensemble[run.day] = light_at(run, site.latitude, site.longitude)
-            case Source.MET_OFFICE:
-                met_office[run.day] = _met_office_light(run, site)
-            case Source.CLOUD_LAYERS if (cover := _cloud_cover(run, site)) is not None:
-                clouds[run.day] = cover
-    return CentreReading(CentreWeather(ensemble, met_office, clouds), _pins(runs, day))
+    recorded: RecordedRuns | None = None,
+) -> SourceReading:
+    """The newest runs that had come by `known_at` for the days from `first` until `day`; those
+    that an issue recorded where its version reads the source."""
+    if recorded is not None and source in recorded.sources:
+        runs = recorded.of(source)
+    else:
+        runs = _runs_for(source, first, day, known_at)
+    return SourceReading(runs, site)
+
+
+def centre_weather(readings: Mapping[Source, SourceReading]) -> CentreWeather:
+    def by_day(source: Source) -> Mapping[date, Any]:
+        return readings[source].by_day if source in readings else {}
+
+    return CentreWeather(
+        by_day(Source.ENSEMBLE),
+        by_day(Source.MET_OFFICE),
+        by_day(Source.CLOUD_LAYERS),
+        by_day(Source.WEATHERNEXT),
+    )

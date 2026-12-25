@@ -1047,6 +1047,7 @@ function reminderAnswer(
                 : "no_recipients",
         send_time: store.sendTime,
         updates: store.updates,
+        forecasts_off_since: null,
         next_send_at: null,
         files_plan: true,
         language: store.saved ? store.language : requested,

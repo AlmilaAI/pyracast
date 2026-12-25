@@ -115,8 +115,9 @@ and release the file as a runtime change.
   follow "A release that fails during maintenance"; dispatch only as its branch says.
 - Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
-  schema. A revert that takes a service out of the Compose file leaves its container running: stop and
-  remove that container by hand.
+  schema. Never revert the [end of a plant's delivery](flows/forecast-email.md#settings) once a plant was
+  turned off: the older code mails it again. A revert that takes a service out of the Compose file leaves
+  its container running: stop and remove that container by hand.
 - Account erasure cannot be undone: run `pyracast erase_account --account ID` (a dry run), take a backup
   (`systemctl start pyracast-backup.service`, check its upload), then add `--execute`.
 - Before enabling `backup_daily_tier`, which keeps copies past seven days, change the legal copy

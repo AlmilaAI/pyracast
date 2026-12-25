@@ -17,6 +17,10 @@ from pyracast.regions.models import Region
 MAX_RECIPIENT_LIMIT = 100
 
 
+def default_send_time() -> time:
+    return DEFAULT_SEND_TIME
+
+
 class NotificationSettings(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     max_recipients = models.PositiveSmallIntegerField(
@@ -73,7 +77,7 @@ class ReminderSchedule(models.Model):
     effective_from = models.DateTimeField()
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)
     revision = models.PositiveIntegerField(default=0)
-    send_time = models.TimeField(default=DEFAULT_SEND_TIME, db_default=DEFAULT_SEND_TIME)
+    send_time = models.TimeField(default=default_send_time, db_default=DEFAULT_SEND_TIME)
     updates = models.CharField(
         max_length=4,
         choices=ForecastUpdates,
@@ -520,6 +524,7 @@ class DeliveryRecipient(models.Model):
 
 class ReminderState(models.TextChoices):
     SENDING = "sending", "Sending"
+    FORECASTS_OFF = "forecasts_off", "Off until the operator turns the forecasts on again"
     PAUSED_BY_USER = "paused_by_user", "Paused"
     WAITING_FOR_APPROVAL = "waiting_for_approval", "Waiting for approval"
     NO_RECIPIENTS = "no_recipients", "No recipients"

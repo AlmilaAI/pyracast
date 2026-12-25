@@ -19,8 +19,7 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   (`pyracast.forecast_method.analog.LEGACY_MIN_REFERENCE_MW`). A version built outside the package is
   listed in `pyracast.method_forecasts.replay_versions` for the replay. Declarations the method cannot model
   are refused before compute by one named status ([forecast-issuance.md](flows/forecast-issuance.md)).
-- Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per
-  day.
+- Days are plant-local, so daylight-saving days have 23 or 25 hours; the plant facts apply per day.
 - Four intervals stay independent: each measurement row carries its own (`15`, `30` or `60` minutes), the
   method calculates hourly, delivery follows the plant's, and market periods follow the contract.
 - The DC per day is the capacity in service: the capacity rows scaled by that day's recorded partial
@@ -29,7 +28,7 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   are left out, of a planned one only those without production. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
   `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter
   capacity is unknown) and `inverter_capacity_mw` on `ac_generation` — and stays unchanged during partial
-  outages, so near the cap the forecast assumes the stations still in service can reach it.
+  outages.
 - Meter hours of an unrecorded [proven stop](flows/full-stops.md), dim hours beside the proof included, are
   left out once a later reading shows production, unless a battery or another source feeds the meter
   (`src/pyracast/method_forecasts/standing_hours.py`). Zeros of a plant that a person says was running are
@@ -38,8 +37,7 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 - `measurement_basis` is not dated with capacity rows, so changing the meter point re-caps the whole history.
 - An array's share is of the DC in service, so a partial outage counted in stations derates every array
   alike unless the caller passes a layout of the arrays still in service for the days one is out.
-- All arrays share one power cap; per-inverter clipping on a multi-face plant (around 1% on
-  clear days) is not modelled.
+- All arrays share one power cap; per-inverter clipping (around 1% on clear days) is not modelled.
 - Night hours are 0 MW. A daylight hour without an estimate is missing, never zero.
 - A day that lacks members or history returns no hours and a status naming why
   (`src/pyracast/forecast_method/open_blend.py`). No forecast is issued from the physical chain alone: the
@@ -53,53 +51,53 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   equal weights. An hour needs at least `pyracast.forecast_method.blend.MIN_MEMBERS` models.
 - A target day D uses only meter readings up to D minus `pyracast.forecast_method.levels.METER_LAG_DAYS` and
   the level fitted on them, whatever day it is issued.
-- Meter readings near the export limit (`pyracast.forecast_method.analog.PLATEAU_SHARE`) count as capped, not
-  as true output.
+- Meter readings near the export limit (`pyracast.forecast_method.analog.PLATEAU_SHARE`) count as capped.
 - A median correction from the nearest historical hours follows the blend; under `open-blend-v4` a day with
   too little history (`pyracast.forecast_method.analog.MIN_HISTORY_HOURS`) is not issued.
 - An issued day records its hourly output after each step with its daylight mask
   (`pyracast.forecast_method.contract.DayStages`), or is issued without them.
 
 ## By the record
-`src/pyracast/shared_correction/` holds three versions. `open-blend-v5` issues the days with fewer than
-`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them. With more, `open-blend-v6` issues
-tomorrow and `open-blend-v5-shared` today and the day after. Where one fails or withholds a day the next
-answers: v6, v5-shared, `open-blend-v4`.
-- `TOMORROW_VERSION` and `LONG_RECORD_VERSION` in `pyracast.method_forecasts.issue`, set to an earlier version,
-  return every plant to it; stored days keep theirs. A release with
-  `pyracast.method_forecasts.issue.UnknownVersionError` shows and mails later releases' days, recomputing one
-  only when its own capacity in service changes; under an earlier one turn back only by `TOMORROW_VERSION`.
-- `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
+`src/pyracast/shared_correction/` holds four versions: `open-blend-v6` for tomorrow, from the seventh counted
+day on; for today and the day after `open-blend-v5`, or `open-blend-v5-shared` from
+`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days on. Where one fails or withholds a day the next
+answers: v6, that of the record, `open-blend-v4`. `open-blend-v7` is computed in replays.
+- Turn back by taking a version out of `TOMORROW_VERSIONS` in `pyracast.method_forecasts.issue`, or setting
+  `LONG_RECORD_VERSION` to an earlier one; stored days keep theirs. A release that does not hold `open-blend-v6`
+  under 14 counted days as provisional would mail it. A later release's version is shown and mailed, recomputed
+  only when the day's power changes.
+- `open-blend-v5` is the mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models.
 - The step is that of `open-blend-v4` with the first level also held for the days before it, and an eighth of
   the record's hours as neighbours, 30 to 300. Under
-  `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` hours the levelled blend is issued, so only a
-  day without two models or two levels is refused.
-- A mean level above `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` says that the declared power is too low,
-  or a direction, unit or meter point wrong: the day is not issued.
+  `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` hours the levelled blend is issued; only a day
+  without two models or two levels is refused.
+- A mean level above `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` means a wrong power, direction, unit or
+  meter point: the day is not issued.
 - In an hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
   with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.
-- `open-blend-v5-shared` adds the miss that decision trees learnt from other solar plants, as a share of the cap
-  in service, held between zero and that cap. The trees read the weather models' cloudiness and disagreement,
-  the sun, the forecast itself and how far `open-blend-v5` missed this plant's meter over the last 14 and 60
-  days. An hour with the sun under 5 degrees or an input outside what they were fitted to, such as a DC-to-cap
-  ratio outside 1.13 to 1.80, keeps `open-blend-v5`.
+- `open-blend-v5-shared` adds the miss that decision trees learnt from other solar plants, held between zero and
+  the cap in service. The trees read the weather models' cloudiness and disagreement, the sun, the forecast
+  itself and how far `open-blend-v5` missed this plant's meter over the last 14 and 60 days. An hour with the
+  sun under 5 degrees or an input outside what they were fitted to, such as a DC-to-cap ratio outside 1.13 to
+  1.80, keeps `open-blend-v5`.
 - `open-blend-v6` adds the ECMWF ensemble's mean power and the Met Office run to the models of `open-blend-v5`;
-  the latter replaces the American model where held. It issues the mean of what trees and a small net make
-  of that base; the net sees the whole day, each model's power and light, and the clouds.
-- It waits for no [run](flows/weather-centres.md). One missing source changes the mix; without either source of
-  light, or with an input outside what was learnt, it withholds the day.
-- A version keeps its files for good, each named with its SHA-256 in the code. A new fit is a new version; a
-  damaged file is refused.
+  the latter replaces the American model where held. It issues the mean of what trees and a net make of
+  that base; the net sees the whole day and the clouds.
+- `open-blend-v7` adds WeatherNext 3 to that base. Half comes from trees that also read what that base missed
+  here by hour over the last 28 days, a quarter each from trees that do not and from the net. Without a
+  known miss in the 16 days before, the last two answer alone, half each.
+- Neither waits for a [run](flows/weather-centres.md). One missing source changes the mix; without ensemble and
+  Met Office, or with an input outside what was learnt, they withhold the day.
+- A version keeps its files for good, each named with its SHA-256 in the code. A new fit is a new version.
 
 ## Weather-to-power chain
 - GHI, DNI and DHI are means over the hour in W/m²; temperature and wind are instants at the hour's end, held
   for that hour. Missing wind uses 1 m/s; any other missing input blanks the hour.
 - The sun's position is taken at six ten-minute midpoints per hour. The hourly GHI and DNI are shaped within
-  the hour by the clear-sky profile, beam light is cut below the true horizon and diffuse light follows by
-  closure.
+  the hour by the clear-sky profile, beam light is cut below the true horizon and diffuse light closes the sum.
 - Each array's plane, cell temperature and DC power are computed on its own with its own module and thermal
   values, and only on the hours its layout is in force. The arrays' power is summed per ten-minute sub-step
   before the levels and the cap.
@@ -108,7 +106,7 @@ answers: v6, v5-shared, `open-blend-v4`.
   zenith.
 - The cell is heated by the array's effective irradiance, after the optical losses. A negative wind speed is
   refused on the days whose layout has an array whose heat loss depends on wind.
-- Power is floored at zero, and the same chain on clear-sky light gives the reference the correction needs.
+- Power is floored at zero.
 - At issuance, `src/pyracast/forecast_method/quarters.py` disaggregates each issued hour into four
   `"15"` quarters by uncapped five-minute clear-sky power share inside that hour, capping each quarter
   at the in-service limit with the excess redistributed so the four quarters sum exactly to the hour.

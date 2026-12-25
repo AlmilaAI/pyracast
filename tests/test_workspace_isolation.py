@@ -99,6 +99,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, USERNAME
 from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
@@ -1163,15 +1164,16 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
     now = timezone.now()
     waiting = waiting_steps(now).get(region, ())
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting
-    regions = list(listed(check(CHECK_KEY), Window(now, DISPATCH_LAG)).values_list("pk", flat=True))
-    health = delivery_health(now)
-    assert len(regions) == health.counts.get(CHECK_KEY, 0)
+    window = Window(now, DISPATCH_LAG)
+    regions = list(listed(check(CHECK_KEY), window).values_list("pk", flat=True))
+    assert len(regions) == health_count(CHECK_KEY, now)
     alarms = tuple(
         item.key
         for item in CHECKS
         if item.scope in read_models.PLANT_SCOPES
-        and item.key in health.alarms
-        and listed(item, Window(now, DISPATCH_LAG)).filter(pk=region).exists()
+        and item.alarm
+        and health_count(item.key, now)
+        and listed(item, window).filter(pk=region).exists()
     )
     proposals = PlantCodeProposal.objects.open().filter(plant=a.plant)
     attention = read_models._production_attention(proposals)
@@ -2201,27 +2203,26 @@ def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> 
 
 
 @pytest.mark.parametrize(
-    "history", ["connected", "owner", "earlier", "later", "former", "north-first", "south-first"]
+    "histories",
+    [("connected", "owner"), ("earlier", "later"), ("north-first", "south-first")],
+    ids="-and-".join,
 )
 def test_private_results_survive_neighboring_plant_histories(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     stable_workbook: None,
     solo_run: Callable[[], dict[str, Any]],
-    warm_run: Callable[[], dict[str, Any]],
-    history: str,
+    histories: tuple[str, ...],
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    # Compare the same public feed age with and without a former subscriber.
-    baseline = warm_run() if history == "former" else solo_run()
-    reference, together = _histories(history)
-    assert reference is None
-    if history == "former":
-        baseline = _with_existing_feed(baseline)
-    assert baseline.keys() == together.keys()
-    for key, expected in baseline.items():
-        assert expected == together[key], key
+    baseline = solo_run()
+    for history in histories:
+        reference, together = _histories(history)
+        assert reference is None
+        assert baseline.keys() == together.keys()
+        for key, expected in baseline.items():
+            assert expected == together[key], (history, key)
 
 
 def test_archive_age_and_a_previous_purge_leave_public_results_unchanged(
@@ -2687,6 +2688,7 @@ def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
 
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
+    # Compare the same public feed age with and without a former subscriber.
     expected = _with_existing_feed(warm_run())
     actual = _twin("former", finish_review=True)
     for key in expected.keys() - {"observations"}:
@@ -3889,7 +3891,6 @@ def test_capacity_refusal_is_private_and_a_larger_neighbor_uses_the_same_edition
     from decimal import Decimal
 
     from pyracast.metering.models import OfficialEdition
-    from pyracast.orchestration.delivery_health import delivery_health
     from tests.support.plant_operations import add_capacity_row, make_plant
 
     first, left = make_plant(monkeypatch, label="Smaller")

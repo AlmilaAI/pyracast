@@ -146,7 +146,7 @@ _REGIONS_DROP = ("regions", "0014_drop_provider_records")
 _PLANTS_DROP = ("plants", "0048_drop_calibration")
 _INCIDENTS_DROP = ("incidents", "0019_drop_reference_scan")
 _FORECASTS_DROP = ("forecasts", "0016_drop_provider_forecasts")
-_REGIME_DROP = ("plants", "0049_drop_unread_licence_fields")
+_REGIME_DROP = ("plants", "0050_drop_unread_licence_fields")
 
 
 def _owner_key(

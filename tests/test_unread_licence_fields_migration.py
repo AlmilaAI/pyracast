@@ -16,9 +16,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 BEFORE = [
     ("contenttypes", "0002_remove_content_type_name"),
-    ("plants", "0048_drop_calibration"),
+    ("plants", "0049_open_blend_v7"),
 ]
-AFTER = [("plants", "0049_drop_unread_licence_fields")]
+AFTER = [("plants", "0050_drop_unread_licence_fields")]
 KEPT = {
     "entry": 1,
     "first_day": date(2026, 1, 1),

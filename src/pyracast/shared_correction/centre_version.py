@@ -1,9 +1,10 @@
-"""`open-blend-v6`: the runs of two weather centres in the base, corrected by trees and a net."""
+"""The versions with the runs of the weather centres in the base, corrected by trees and a net."""
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import cache
+from types import MappingProxyType
 from typing import cast
 
 import numpy as np
@@ -15,17 +16,53 @@ from .base_record import BaseRecord
 from .centre_base import CentreBase
 from .centre_light import DAY_HOURS, CentreWeather
 from .correction_file import SharedCorrection, packaged_correction
-from .day_net import day_net
+from .day_net import DayNet, packaged_net
 from .hourly_inputs import WEATHER_MODELS
+from .last_days import LastDays
 from .version import NewBaseDiagnostics, base_forecast, plant_inputs, with_misses
 
 type Hours = npt.NDArray[np.intp]
 
 OPEN_BLEND_V6 = "open-blend-v6"
-TREES_NAME = "open_blend_v6_trees.npz"
-TREES_SHA256 = "5f5e08a65be54edd65a91efba2f58e0378b22d29a2881dd05872f278ca954d86"
+OPEN_BLEND_V7 = "open-blend-v7"
 CENTRE_MODEL = "centres"
+LAST_DAYS_MODEL = "centres_and_last_days"
 CLOUD_LAYERS = ("low", "mid", "high")
+
+
+@dataclass(frozen=True)
+class Fit:
+    trees: str
+    trees_sha256: str
+    net: str
+    net_sha256: str
+    # Reads WeatherNext 3 too and, in trees of their own, what the base missed over the last days.
+    reads_last_days: bool
+
+
+# One version keeps its files for good: a new fit of the same steps is one more line.
+CENTRE_FITS: Mapping[str, Fit] = MappingProxyType(
+    {
+        OPEN_BLEND_V6: Fit(
+            "open_blend_v6_trees.npz",
+            "5f5e08a65be54edd65a91efba2f58e0378b22d29a2881dd05872f278ca954d86",
+            "open_blend_v6_net.npz",
+            "f2593e3558495f7b24bd98a6e156c44223d4a1cbae9bcf162204ced1906571a5",
+            reads_last_days=False,
+        ),
+        OPEN_BLEND_V7: Fit(
+            "open_blend_v7_trees.npz",
+            "28a01ed93241edb726b014ad02287c5e1ae1674969534749792ec35e7590d9f7",
+            "open_blend_v7_net.npz",
+            "140a634ac9cb366a6ec04db2d10f77af166c5baba85fe6655aeb9c02f10de548",
+            reads_last_days=True,
+        ),
+    }
+)
+# Of the trees by the start of their names in the file; the rest is the net's.
+_HALF_TREES = MappingProxyType({"seed": 0.5})
+_WITH_LAST_DAYS = MappingProxyType({"F": 0.5, "T": 0.25})
+_WITHOUT_LAST_DAYS = MappingProxyType({"T": 0.5})
 
 
 class WithheldError(ValueError):
@@ -33,8 +70,15 @@ class WithheldError(ValueError):
 
 
 @cache
-def centre_trees() -> SharedCorrection:
-    return packaged_correction(TREES_NAME, TREES_SHA256)
+def centre_trees(version: str) -> SharedCorrection:
+    fit = CENTRE_FITS[version]
+    return packaged_correction(fit.trees, fit.trees_sha256)
+
+
+@cache
+def centre_net(version: str) -> DayNet:
+    fit = CENTRE_FITS[version]
+    return packaged_net(fit.net, fit.net_sha256)
 
 
 def _net_only_inputs(record: BaseRecord, centre: CentreWeather, day: int) -> dict[str, FloatArray]:
@@ -44,7 +88,7 @@ def _net_only_inputs(record: BaseRecord, centre: CentreWeather, day: int) -> dic
     count, cap_mw = int(target.sum()), world.cap_mw[target]
     out: dict[str, FloatArray] = {}
     for name, member in WEATHER_MODELS.items():
-        run, level = record.weather.get(member), record.base.level(member)
+        run, level = record.weather.get(member), record.base.level(member, day)
         absent = np.full(count, np.nan)
         out[f"{name}_dni"] = absent if run is None else run.dni[target]
         out[f"{name}_dhi"] = absent if run is None else run.dhi[target]
@@ -54,50 +98,59 @@ def _net_only_inputs(record: BaseRecord, centre: CentreWeather, day: int) -> dic
             power = record.chains[member].power_mw[target] * level[day]
             out[f"{name}_power"] = np.minimum(power, cap_mw[:, None]).mean(axis=1) / cap_mw
     clouds = centre.clouds.get(world.days[day], np.full((len(CLOUD_LAYERS), DAY_HOURS), np.nan))
-    hours = _utc_hours(record, day)
+    hours = record.utc_hours(day)
     return out | {
         f"cloud_{layer}": cover[hours] for layer, cover in zip(CLOUD_LAYERS, clouds, strict=True)
     }
 
 
-def _utc_hours(record: BaseRecord, day: int) -> Hours:
-    starts = record.world.starts[record.world.day_index == day]
-    hours: Hours = (starts.astype("datetime64[h]").astype(np.int64) % DAY_HOURS).astype(np.intp)
-    return hours
-
-
 def _misses(
-    base: FloatArray, inputs: Mapping[str, FloatArray], hours: Hours, light: BoolArray
+    version: str,
+    base: FloatArray,
+    inputs: Mapping[str, FloatArray],
+    hours: Hours,
+    light: BoolArray,
+    shares: Mapping[str, float],
 ) -> FloatArray:
-    """The mean of what trees and net expect the base to miss, as a share of the cap; NaN where
-    the base stays. Each is held between zero and the cap by itself."""
-    trees, net = centre_trees(), day_net()
+    """What trees and net expect the base to miss, as a share of the cap, weighed by `shares`; NaN
+    where the base stays. Each is held between zero and the cap by itself."""
+    trees, net = centre_trees(version), centre_net(version)
     sun = next(rule for rule in trees.inputs if rule.name == "sun")
     asked = light & (inputs["sun"].astype(np.float32) >= sun.low) & np.isfinite(inputs["kb"])
     if not asked.any():
         raise WithheldError("no_hour_to_answer_for")
     by_light = {name: values[light] for name, values in inputs.items()}
-    # The net is asked for everything that the trees are, inside the same limits.
+    # The net is asked for everything that every tree is but the last days, whose limits hold
+    # whatever a plant can have.
     if outside := net.outside(by_light, asked[light]):
         raise WithheldError(f"outside_what_was_learnt:{'+'.join(outside)}")
     at_asked = {name: values[asked] for name, values in inputs.items()}
-    by_trees = np.mean([trees.share(model, at_asked) for model in trees.models], axis=0)
-    by_net = net.share(by_light, hours[light], asked[light])[asked[light]]
     known = base[asked]
+
+    def held(miss: FloatArray) -> FloatArray:
+        within_cap: FloatArray = np.clip(known + miss, 0, 1) - known
+        return within_cap
+
+    by_net = net.share(by_light, hours[light], asked[light])[asked[light]]
+    total = (1 - sum(shares.values())) * held(by_net)
+    for group, share in shares.items():
+        fitted = [name for name in trees.models if name.startswith(group)]
+        by_trees = np.mean([trees.share(name, at_asked) for name in fitted], axis=0)
+        total += share * held(by_trees)
     misses = np.full(len(base), np.nan)
-    misses[asked] = np.mean(
-        [np.clip(known + miss, 0, 1) - known for miss in (by_trees, by_net)], axis=0
-    )
+    misses[asked] = total
     return misses
 
 
-def open_blend_v6(record: BaseRecord, centre: CentreWeather, day: date) -> DayForecast:
+def centre_forecast(
+    version: str, record: BaseRecord, centre: CentreWeather, day: date
+) -> DayForecast:
     """The base of `open-blend-v5` with the weather centres' runs beside the weather models, and
     the mean of what decision trees and a net, learnt from other solar plants, make of it."""
-    world = record.world
+    fit, world = CENTRE_FITS[version], record.world
     index = world.days.index(day)
-    centres = CentreBase(record, centre, day_net().direct_share)
-    if not centres.held_on(index):
+    centres = CentreBase(record, centre, centre_net(version).direct_share, index)
+    if not centres.rests_on_a_run:
         raise WithheldError("no_run_of_a_weather_centre")
     base = base_forecast(record, day, centres.base)
     if base.status != "issued":
@@ -112,9 +165,17 @@ def open_blend_v6(record: BaseRecord, centre: CentreWeather, day: date) -> DayFo
         **_net_only_inputs(record, centre, index),
         "ens_spread": centres.spread[target],
     }
-    light, hours = world.daylight[target], _utc_hours(record, index)
-    misses = _misses(base_mw / cap_mw, inputs, hours, light)
+    light, hours = world.daylight[target], record.utc_hours(index)
+    model, shares = CENTRE_MODEL, _HALF_TREES
+    if fit.reads_last_days:
+        last_days = LastDays.before(record, index, past_mw)
+        inputs |= last_days.inputs(hours, inputs["base"], inputs["clear"])
+        inputs["d_weathernext"] = centres.clear_share_of_weathernext[target] - inputs["kb"]
+        shares = _WITHOUT_LAST_DAYS
+        if last_days.fresh:
+            model, shares = LAST_DAYS_MODEL, _WITH_LAST_DAYS
+    misses = _misses(version, base_mw / cap_mw, inputs, hours, light, shares)
     named = replace(
-        base, diagnostics=replace(cast(NewBaseDiagnostics, base.diagnostics), model=CENTRE_MODEL)
+        base, diagnostics=replace(cast(NewBaseDiagnostics, base.diagnostics), model=model)
     )
     return with_misses(named, misses * cap_mw, record)

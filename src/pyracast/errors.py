@@ -197,7 +197,7 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
         "Five production files already wait for approval in this workspace. "
         "Upload this one once a plant is approved."
     ),
-    ErrorCode.UNSUPPORTED_IMPORT_FORMAT: _("Choose a CSV or Excel (.xlsx) file."),
+    ErrorCode.UNSUPPORTED_IMPORT_FORMAT: _("Choose a CSV, .txt or Excel (.xlsx) file."),
     ErrorCode.IMPORT_FILE_TOO_LARGE: _(
         "This file is larger than 7 MB. Split it into smaller files and try again."
     ),

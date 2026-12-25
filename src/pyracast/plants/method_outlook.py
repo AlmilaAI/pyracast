@@ -48,6 +48,14 @@ from pyracast.solar import daylight_window
 from pyracast.stored_data import DamagedStoredDataError, decoding, finite_numbers, log_fault
 
 SETTLED_RECORD_DAYS = 14
+# These store the record days of the weather models in hand, which are few also behind a long
+# record on a morning without the others.
+_COUNTED_RECORD_SERIES = (
+    ForecastSeries.OPEN_BLEND_V5,
+    ForecastSeries.OPEN_BLEND_V5_SHARED,
+    ForecastSeries.OPEN_BLEND_V6,
+    ForecastSeries.OPEN_BLEND_V7,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +107,7 @@ def issue_figure_source(
 
 def may_be_provisional(version: str) -> bool:
     """Of a version that only a later release knows, the record days it stored decide."""
-    return version == ForecastSeries.OPEN_BLEND_V5 or version not in METHOD_SERIES
+    return version in _COUNTED_RECORD_SERIES or version not in METHOD_SERIES
 
 
 def provisional_record_days(
@@ -137,7 +145,7 @@ def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
         _eligible_issues(plant_id, known_by, current_basis_only=False)
         .annotate(shown_diagnostics=Coalesce(Subquery(updated), F("diagnostics")))
         .exclude(
-            Q(version=ForecastSeries.OPEN_BLEND_V5) | ~Q(version__in=METHOD_SERIES),
+            Q(version__in=_COUNTED_RECORD_SERIES) | ~Q(version__in=METHOD_SERIES),
             shown_diagnostics__method__has_key="record_days",
             shown_diagnostics__method__record_days__lt=SETTLED_RECORD_DAYS,
         )

@@ -437,6 +437,36 @@ class Offer(models.Model):
         return self.state in UNSETTLED and self.last_day >= today
 
 
+class Invoice(models.Model):
+    """The invoice we wrote elsewhere for an accepted offer. One the firm returned is cancelled and
+    a new one is typed."""
+
+    offer = models.ForeignKey(Offer, on_delete=models.PROTECT, related_name="invoices")
+    number = models.CharField(max_length=30)
+    issued_on = models.DateField()
+    due_on = models.DateField()
+    order_number = models.CharField(max_length=60, blank=True, default="")
+    note = models.TextField(blank=True, default="")
+    promised_on = models.DateField(null=True)
+    paid_on = models.DateField(null=True)
+    cancelled_on = models.DateField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("offer",),
+                condition=Q(cancelled_on__isnull=True),
+                name="%(class)s_one_valid_uniq",
+            ),
+            models.CheckConstraint(
+                condition=~Q(number="") & Q(due_on__gte=F("issued_on")), name="%(class)s_typed_chk"
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Invoice {self.number}"
+
+
 class OfferCounter(models.Model):
     """The last number taken in a year. It only grows, so no number names two offers."""
 

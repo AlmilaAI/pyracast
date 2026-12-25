@@ -1,13 +1,14 @@
 """The console pages of an offer: write it, send its reminder, record its answer."""
 
 import uuid
+from collections.abc import Callable
 from datetime import date, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone
@@ -16,7 +17,9 @@ from django.utils.translation import gettext as _
 from django.views.decorators.csp import csp_override
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from pyracast.accounts.authorization import Platform
 from pyracast.outreach import offer_letters, offer_operations, operations
+from pyracast.outreach.forecast_delivery import stopped_plants_to_choose_from
 from pyracast.outreach.models import (
     TRANSMITTED,
     Offer,
@@ -31,7 +34,8 @@ from pyracast.outreach.offers import istanbul_day
 from pyracast.outreach.people import Firm, Person, firm_of, person_of
 from pyracast.platform_admin import outreach as emails
 from pyracast.platform_admin.forms import form_data, form_page, submitted
-from pyracast.platform_admin.offer_rows import OfferRow
+from pyracast.platform_admin.offer_rows import OfferRow, invoice_panel
+from pyracast.platform_admin.outreach_invoice_forms import InvoiceForm, PaymentForm
 from pyracast.platform_admin.outreach_offer_forms import (
     OfferAnswerForm,
     OfferConfirmationForm,
@@ -189,16 +193,8 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
     mail = offer.mail
     if mail.status not in TRANSMITTED:
         return redirect("admin:workspace_email", mail_id=mail.pk)
-    fields = OfferAnswerForm.EVIDENCE
-    initial = {field: getattr(offer, field) for field in fields} | {
-        "revision": mail.revision,
-        "answer": answer_of(offer),
-        "open_until": offer.last_day,
-        "note": mail.note,
-    }
     note_only = request.POST.get("action") == "note"
-    data = None if note_only else form_data(request)
-    form = OfferAnswerForm(data, promised=offer.extended_until, initial=initial)
+    form = _answer_form(offer, None if note_only else form_data(request))
     note = OfferNoteForm(request.POST) if note_only else form
 
     def record_note() -> HttpResponse:
@@ -219,9 +215,33 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)
 
-    if response := submitted(request, note, record_note if note_only else record):
-        return response
-    firm = firm_of(mail)
+    return submitted(request, note, record_note if note_only else record) or offer_response(
+        request, site, offer, form=form, note=note
+    )
+
+
+def _answer_form(offer: Offer, data: QueryDict | None = None) -> OfferAnswerForm:
+    initial = {field: getattr(offer, field) for field in OfferAnswerForm.EVIDENCE} | {
+        "revision": offer.mail.revision,
+        "answer": answer_of(offer),
+        "open_until": offer.last_day,
+        "note": offer.mail.note,
+    }
+    return OfferAnswerForm(data, promised=offer.extended_until, initial=initial)
+
+
+def offer_response(
+    request: HttpRequest,
+    site: PlatformAdminSite,
+    offer: Offer,
+    *,
+    form: OfferAnswerForm | None = None,
+    note: OfferNoteForm | None = None,
+    invoice: InvoiceForm | PaymentForm | None = None,
+) -> HttpResponse:
+    """The offer's page, with the form that was refused, if any."""
+    mail, firm = offer.mail, firm_of(offer.mail)
+    form = form or _answer_form(offer)
     return site.workspace_response(
         request,
         emails.SECTION,
@@ -232,10 +252,15 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
             "firm": firm,
             "firm_query": emails.firm_query(firm),
             "form": form,
-            "note": note,
+            "note": note or form,
+            "invoice": invoice_panel(offer, invoice),
+            "refused": next(
+                (sent for sent in (note, invoice) if sent is not None and sent.errors), None
+            ),
             "answered": answer_of(offer) != OfferAnswer.NONE,
             "file": mail.files.values_list("name", flat=True).first(),
             "letter": _letter(offer),
+            "stopped_plants": stopped_plants_to_choose_from(offer),
         },
         status=400 if request.method == "POST" else 200,
         template="email_offer_answer",
@@ -253,24 +278,30 @@ def reminder(request: HttpRequest, mail_id: int) -> HttpResponse:
     return redirect("admin:workspace_email_look", submission=submission)
 
 
-@require_POST
-def confirmation(request: HttpRequest, mail_id: int) -> HttpResponse:
-    get_object_or_404(Offer, mail_id=mail_id)
+def record_revision(
+    request: HttpRequest, mail_id: int, operation: Callable[[Platform, int, int], None]
+) -> HttpResponse:
+    """A button that sends nothing but the revision of the page it stands on."""
     form = OfferConfirmationForm(request.POST)
     page = redirect("admin:workspace_email_offer_answer", mail_id=mail_id)
 
-    def confirm() -> HttpResponse:
-        revision = form.cleaned_data["revision"]
-        offer_operations.record_confirmation(emails._platform(request), mail_id, revision)
+    def record() -> HttpResponse:
+        operation(emails._platform(request), mail_id, form.cleaned_data["revision"])
         messages.success(request, _("Saved."))
         return page
 
-    if response := submitted(request, form, confirm):
+    if response := submitted(request, form, record):
         return response
     messages.error(
         request, " ".join(str(error) for errors in form.errors.values() for error in errors)
     )
     return page
+
+
+@require_POST
+def confirmation(request: HttpRequest, mail_id: int) -> HttpResponse:
+    get_object_or_404(Offer, mail_id=mail_id)
+    return record_revision(request, mail_id, offer_operations.record_confirmation)
 
 
 def pages(site: PlatformAdminSite) -> emails.Pages:

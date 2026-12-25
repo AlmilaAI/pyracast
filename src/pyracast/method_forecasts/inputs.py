@@ -61,6 +61,8 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
+from pyracast.shared_correction.centre_light import CentreWeather
+from pyracast.weather_centres.runs import Source
 
 from .assemble import (
     HistoryCoverageRefusal,
@@ -78,7 +80,14 @@ from .assemble import (
 from .assemble import (
     history_refusal as assemble_history_refusal,
 )
-from .centre_weather import CentreReading, read_centre
+from .centre_weather import (
+    RecordedRuns,
+    SourceReading,
+    centre_weather,
+    pins_of,
+    read_source,
+    sources_of,
+)
 from .gate import HOUR, cycle_at, history_candidates
 from .models import RetrospectiveRequest
 from .standing_hours import LeftOut, stood_hours, without_hours
@@ -111,21 +120,31 @@ class Prepared:
     meter_sources: tuple[Measurement, ...] = ()
     capacity_periods: tuple[CapacityPeriod, ...] = ()
     # The weather centres' runs that an issue recorded; else those that had come are read.
-    centre_runs: Mapping[str, Any] | None = None
-    _centres: dict[date, CentreReading] = field(default_factory=dict, compare=False, repr=False)
+    centre_runs: RecordedRuns | None = None
+    _sources: dict[tuple[date, Source], SourceReading] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
-    def centre(self, day: date) -> CentreReading:
-        """What a forecast of the day reads of the weather centres."""
-        if day not in self._centres:
+    def centre(self, day: date, version: str) -> CentreWeather:
+        """What the version reads of the weather centres for the day."""
+        return centre_weather({source: self._source(source, day) for source in sources_of(version)})
+
+    def centre_pins(self, day: date, version: str) -> dict[str, object]:
+        """The runs that it reads, known without their values."""
+        return pins_of((self._source(source, day) for source in sources_of(version)), day)
+
+    def _source(self, source: Source, day: date) -> SourceReading:
+        if (day, source) not in self._sources:
             first = min((run.day for run in self.inputs.history), default=day)
-            self._centres[day] = read_centre(
+            self._sources[day, source] = read_source(
+                source,
                 self.inputs.plant.site,
                 first,
                 day,
                 known_at=datetime.fromisoformat(cast(str, self.manifest["as_of"])),
-                pinned=self.centre_runs,
+                recorded=self.centre_runs,
             )
-        return self._centres[day]
+        return self._sources[day, source]
 
     @property
     def inverter_ac(self) -> tuple[InverterAcInService, ...]:
@@ -385,7 +404,7 @@ def prepare(
     recorded_left_out: LeftOut | None = None,
     stops_known_at: datetime | None = None,
     capacity_until: date | None = None,
-    centre_runs: Mapping[str, Any] | None = None,
+    centre_runs: RecordedRuns | None = None,
 ) -> Prepared:
     """Capacity rows that begin after `capacity_until`, by default the last target day, are not
     read: they cannot change a figure and one of them may not be computable."""
@@ -547,7 +566,7 @@ class RecordedCall:
     # An issue made before stops were left out holds none and is replayed with every hour.
     left_out: LeftOut = field(default_factory=LeftOut)
     capacity_until: date | None = None
-    centre_runs: Mapping[str, Any] | None = None
+    centre_runs: RecordedRuns | None = None
 
     @property
     def window(self) -> MeterWindow:
@@ -642,6 +661,14 @@ def recorded_capacity_until(inputs: Mapping[str, Any]) -> date:
     return date.max if recorded is None else date.fromisoformat(recorded)
 
 
+def _recorded_runs(version: str, pins: Mapping[str, Any] | None) -> RecordedRuns | None:
+    """None also for a version that only a later release knows: how it pins runs is unknown."""
+    sources = sources_of(version)
+    if pins is None or not sources:
+        return None
+    return RecordedRuns(pinned_ids(pins["ids"]), sources)
+
+
 def recorded_call(
     row: MethodIssue,
     *,
@@ -678,7 +705,7 @@ def recorded_call(
         pinned_ids(source["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in source else None,
         recorded_left_out(source),
         recorded_capacity_until(source) if capacity is None or stored is not None else None,
-        source.get("centre_runs"),
+        _recorded_runs(row.version, source.get("centre_runs")),
     )
 
 
@@ -786,7 +813,7 @@ def recorded_weather_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
 
 def recorded_centre_runs_match(row: MethodIssue, replay: Prepared) -> bool:
     recorded = row.inputs.get("centre_runs")
-    return recorded is None or replay.centre(row.target_date).pins == recorded
+    return recorded is None or replay.centre_pins(row.target_date, row.version) == recorded
 
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
