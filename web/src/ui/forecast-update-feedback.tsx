@@ -4,11 +4,36 @@ import { useEffect, useRef } from "react";
 import { ApiError } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
+import { routes } from "@/lib/routes";
 import { AppLink } from "./app-link";
 import { Notice } from "./ui";
 
-export type ForecastUpdateReceipt =
-    components["schemas"]["ForecastUpdateImpactOutput"];
+type Schemas = components["schemas"];
+
+// What a saved outage change does to the forecast, and which email tells of it today.
+export type ForecastUpdateReceipt = {
+    update: Schemas["ForecastUpdateImpactOutput"] | null;
+    followUp: Schemas["ChangeFollowUpOutput"] | null;
+    settingsHref: string;
+};
+
+export function forecastUpdateReceipt(
+    saved: Pick<
+        Schemas["IncidentOutput"],
+        "forecast_update" | "change_follow_up"
+    >,
+    { tenant_id, region_id }: { tenant_id: number; region_id: number },
+): ForecastUpdateReceipt | null {
+    const update = saved.forecast_update ?? null;
+    const followUp = saved.change_follow_up ?? null;
+    return update || followUp
+        ? {
+              update,
+              followUp,
+              settingsHref: routes.plant(tenant_id, region_id, "settings"),
+          }
+        : null;
+}
 
 export type LargeUpdateConfirmation = {
     changed_days: number;
@@ -38,13 +63,13 @@ export function largeUpdateConfirmation(
         : null;
 }
 
-export function receiptForecastDate(
-    receipt: ForecastUpdateReceipt,
+function updatedDay(
+    update: NonNullable<ForecastUpdateReceipt["update"]>,
     today: string,
 ): string {
-    return today >= receipt.first_date && today <= receipt.last_date
+    return today >= update.first_date && today <= update.last_date
         ? today
-        : receipt.last_date;
+        : update.last_date;
 }
 
 export function LargeUpdateConfirmNotice({
@@ -108,28 +133,65 @@ export function LargeUpdateConfirmNotice({
 }
 
 export function ForecastUpdatingReceipt({
-    receipt,
-    forecastHref,
+    receipt: { update, followUp, settingsHref },
+    forecast,
 }: {
     receipt: ForecastUpdateReceipt;
-    forecastHref?: string;
+    // Left out where the forecast is already on the screen.
+    forecast?: { today: string; href: (date: string) => string };
 }) {
     const t = useTranslations("ForecastUpdates");
     const format = useFormat();
-    const first = format.day(receipt.first_date);
-    const last = format.day(receipt.last_date);
-    const text =
-        receipt.first_date === receipt.last_date
-            ? t("forecastUpdatingDay", { day: first })
-            : t("forecastsUpdatingRange", { first, last });
+    const updating = () => {
+        if (!update) return null;
+        const first = format.day(update.first_date);
+        const last = format.day(update.last_date);
+        return (
+            <p>
+                {update.first_date === update.last_date
+                    ? t("forecastUpdatingDay", { day: first })
+                    : t("forecastsUpdatingRange", { first, last })}
+                {forecast && (
+                    <>
+                        {" "}
+                        <AppLink
+                            href={forecast.href(
+                                updatedDay(update, forecast.today),
+                            )}
+                        >
+                            {t("viewForecast")}
+                        </AppLink>
+                    </>
+                )}
+            </p>
+        );
+    };
     return (
         <Notice>
-            {text}
-            {forecastHref && (
-                <>
-                    {" "}
-                    <AppLink href={forecastHref}>{t("viewForecast")}</AppLink>
-                </>
+            {updating()}
+            {followUp && (
+                <p>
+                    {followUp.email === "none"
+                        ? t(
+                              followUp.files_plan
+                                  ? "tellWhoFilesThePlan"
+                                  : "tellWhoUsesTheForecast",
+                          )
+                        : t(
+                              followUp.email === "regular"
+                                  ? "inTodaysEmail"
+                                  : "updateIfLarge",
+                              { time: followUp.leaves_at ?? "" },
+                          )}
+                    {followUp.all_day_reaches && (
+                        <>
+                            {" "}
+                            <AppLink href={settingsHref}>
+                                {t("followTheDay")}
+                            </AppLink>
+                        </>
+                    )}
+                </p>
             )}
         </Notice>
     );

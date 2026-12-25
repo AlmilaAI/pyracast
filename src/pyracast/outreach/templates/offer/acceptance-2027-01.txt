@@ -1,0 +1,4 @@
+{% autoescape off %}Kabul için bir e-posta yeterli
+Şirketinizi temsile yetkili kişi **{{ offer.seller.mailbox }}** adresine **“{{ offer.acceptance }}”** yazar; adını ve görevini ekler. [Hazır e-postayı açın]({{ offer.ready_email }})
+Teklif **{{ offer.last_day }}** günü sonuna kadar geçerlidir. Kabul gelmezse ücret doğmaz{% if offer.mails_the_firm %} ve aldığınız tahmin e-postaları sona erer{% endif %}.
+Sorumluluk sınırı ve iade kuralları dâhil hizmet koşulları 2. sayfadadır ve teklifin parçasıdır.{% endautoescape %}

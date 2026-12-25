@@ -1388,6 +1388,13 @@ export interface components {
             in_licence: boolean | null;
             in_market_unit: boolean | null;
         };
+        ChangeFollowUpOutput: {
+            email: components["schemas"]["EmailEnum"];
+            /** Format: time */
+            leaves_at: string | null;
+            files_plan: boolean;
+            all_day_reaches: boolean;
+        };
         /**
          * @description * `production` - Production
          *     * `incident` - Incident
@@ -1435,6 +1442,8 @@ export interface components {
             incident_title: string | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
+            change_follow_up?:
+                components["schemas"]["ChangeFollowUpOutput"] | null;
             display_units: components["schemas"]["DisplayUnitsOutput"];
             conflict: components["schemas"]["ConflictOutput"] | null;
             review_fingerprint: string | null;
@@ -1493,6 +1502,8 @@ export interface components {
             incident_title: string | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
+            change_follow_up?:
+                components["schemas"]["ChangeFollowUpOutput"] | null;
         };
         CheckingPlantCodeProposalOutput: {
             /**
@@ -1723,6 +1734,13 @@ export interface components {
             hourly_step: number;
             hourly_decimals: number;
         };
+        /**
+         * @description * `regular` - Today's regular email
+         *     * `update` - An update, if the forecast changes enough
+         *     * `none` - None today
+         * @enum {string}
+         */
+        EmailEnum: "regular" | "update" | "none";
         /** @description Body of every failed /api/ response. */
         Error: {
             code: components["schemas"]["ErrorCode"];
@@ -2293,6 +2311,9 @@ export interface components {
             /** Format: date */
             readonly open_loss_next_ask_on: string | null;
             readonly open_loss_answer_id: number | null;
+            readonly open_loss_recorded_by: string | null;
+            /** Format: date */
+            readonly open_loss_confirmed_on: string | null;
         };
         IncidentOutput: {
             readonly id: number;
@@ -2320,6 +2341,8 @@ export interface components {
             readonly updated_at: string;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
+            change_follow_up?:
+                components["schemas"]["ChangeFollowUpOutput"] | null;
         };
         IncidentPage: {
             count: number;
@@ -4205,6 +4228,7 @@ export interface components {
             confirm_large_update?: boolean;
             /** Format: date-time */
             ends_at: string;
+            stations_back?: number[];
         };
         /**
          * @description * `trash_retention_expired` - Trash Retention Expired

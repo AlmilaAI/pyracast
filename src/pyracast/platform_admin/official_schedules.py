@@ -26,7 +26,7 @@ from pyracast.metering.market_controls import (
     stop_official_resource,
 )
 from pyracast.metering.models import OfficialScheduleMapping
-from pyracast.metering.official_schedule_discovery import official_schedule_discovery_status
+from pyracast.metering.official_schedule_discovery import current_discoveries
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
     HISTORY_DAYS,
@@ -485,7 +485,7 @@ def official_schedules(
             if retry_response is not None:
                 return retry_response
     facts = None if advanced else schedule_collection_facts(plant, today)
-    discovery = official_schedule_discovery_status(plant.pk, now=now)
+    discovery = current_discoveries((plant.pk,), now=now).get(plant.pk)
     collection = schedule_collection(plant, today, discovery)
     context = {
         **site.each_context(request),
@@ -550,7 +550,7 @@ def official_schedules(
         stored_basis_form.auto_id = f"id_stored_{mapping_id}_%s"
     pending = unconfirmed_plan_days(plant)
     basis_items = _stored_basis_items(pending, stored_basis_form)
-    review_mapping = needs_mapping_review(collection, facts)
+    review_mapping = needs_mapping_review(collection, held_day_missing=facts.held_day_missing)
     source_needs_attention = review_mapping or collection.status == "disconnected"
     return TemplateResponse(
         request,

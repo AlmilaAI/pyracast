@@ -11,6 +11,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from pyracast.accounts import support
 from pyracast.accounts.authorization import Platform
+from pyracast.accounts.console_proof import has_console_passkey_proof, has_console_proof
 from pyracast.accounts.invitations import (
     has_workspace_admin,
     reissue_workspace_invitation,
@@ -26,13 +27,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import remove_workspace_member, set_workspace_designation
 from pyracast.accounts.processes import confirmation
-from pyracast.accounts.security import (
-    CONFIRMATION,
-    CONSOLE_PROOF,
-    has_mfa_evidence,
-    holds_passkey,
-    latest_passkey_confirmation,
-)
+from pyracast.accounts.security import CONSOLE_PROOF, holds_passkey, latest_passkey_proof
 from pyracast.platform_admin.forms import (
     ConfirmationForm,
     SupportEntryForm,
@@ -96,12 +91,7 @@ def new_workspace(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRespo
 @require_GET
 def workspace(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     tenant = get_object_or_404(Tenant, pk=tenant_id)
-    proof = (
-        None
-        if holds_passkey(request.user) or has_mfa_evidence(request, within=CONFIRMATION)
-        else ConfirmationForm(user=request.user)
-    )
-    return _workspace_page(request, site, tenant, SupportEntryForm(), proof)
+    return _workspace_page(request, site, tenant, SupportEntryForm())
 
 
 def _workspace_page(
@@ -109,20 +99,18 @@ def _workspace_page(
     site: PlatformAdminSite,
     tenant: Tenant,
     entry: SupportEntryForm,
-    proof: ConfirmationForm | None,
     *,
     status: int = 200,
     passkey_refused: bool = False,
 ) -> HttpResponse:
     visit = support.current_visit(request)
     passkey = holds_passkey(request.user)
-    passkey_proof = latest_passkey_confirmation(request) if passkey else None
+    passkey_proof = latest_passkey_proof(request, within=CONSOLE_PROOF) if passkey else None
     context = workspace_context(tenant) | {
         "confirmation_next": reverse("admin:workspace_tenant", args=(tenant.pk,)),
         "can_designate": not support.has_live_support_visit(_actor(request).pk),
         "support_return": visit is not None and visit.tenant_id == tenant.pk,
         "support_entry": entry,
-        "support_proof": proof,
         "support_passkey": passkey,
         "support_passkey_milliseconds": 0
         if passkey_proof is None
@@ -139,37 +127,19 @@ def workspace_support_open(
     request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
     destination = reverse("admin:workspace_tenant", args=(tenant_id,))
-    if not has_mfa_evidence(request, within=CONSOLE_PROOF):
+    if not has_console_proof(request):
         return site.confirmation(
             request, ConfirmationForm(user=request.user), destination, status=403, refused=True
         )
     tenant = get_object_or_404(Tenant, pk=tenant_id)
     entry = SupportEntryForm(request.POST)
-    if holds_passkey(request.user):
-        if not entry.is_valid():
-            return _workspace_page(request, site, tenant, entry, None, status=400)
-        with confirmation(request):
-            if support.has_current_passkey_confirmation(request):
-                support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
-                return _visited_workspace(tenant_id)
-        return _workspace_page(request, site, tenant, entry, None, status=400, passkey_refused=True)
-    proof = (
-        None
-        if has_mfa_evidence(request, within=CONFIRMATION)
-        else ConfirmationForm(request.POST, user=request.user)
-    )
     if not entry.is_valid():
-        empty_proof = ConfirmationForm(user=request.user) if proof is not None else None
-        return _workspace_page(request, site, tenant, entry, empty_proof, status=400)
-    if proof is not None:
-        with confirmation(request):
-            valid = proof.is_valid()
-            if valid:
-                proof.save()
-        if not valid:
-            return _workspace_page(request, site, tenant, entry, proof, status=400)
-    support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
-    return _visited_workspace(tenant_id)
+        return _workspace_page(request, site, tenant, entry, status=400)
+    with confirmation(request):
+        if not holds_passkey(request.user) or has_console_passkey_proof(request):
+            support.open_visit(request, tenant_id, entry.cleaned_data["reason"])
+            return _visited_workspace(tenant_id)
+    return _workspace_page(request, site, tenant, entry, status=400, passkey_refused=True)
 
 
 def _visited_workspace(tenant_id: int) -> HttpResponse:

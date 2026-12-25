@@ -21,8 +21,9 @@ const htmlEntities: Record<string, string> = {
     ">": "&gt;",
 };
 
-type FailureScope =
-    { browser: true } | { part: Pick<CoveragePartIdentity, "index" | "count"> };
+type Part = Pick<CoveragePartIdentity, "index" | "count">;
+type FailureScope = { browser: true } | { part: Part };
+type ReporterOptions = { browser?: true; part?: Part };
 
 export function literalText(text: string): string {
     return stripVTControlCharacters(text)
@@ -125,6 +126,16 @@ function failedCaseLines(test: TestCase, root: string): string[] {
     );
 }
 
+// Playwright gives a reporter named on its command line no options: the part is then its shard.
+function failureScope(
+    { browser, part }: ReporterOptions,
+    config?: FullConfig,
+): FailureScope {
+    if (browser) return { browser };
+    const { current, total } = config?.shard ?? { current: 1, total: 1 };
+    return { part: part ?? { index: current, count: total } };
+}
+
 function failureContext(scope: FailureScope, cases: readonly TestCase[]) {
     const browser = "browser" in scope;
     const label = browser
@@ -201,13 +212,13 @@ function writeFailureSummary(
 }
 
 export default class FailureReporter implements Reporter {
-    private readonly scope: FailureScope;
+    private readonly options: ReporterOptions;
     private tests: TestCase[] = [];
     private config?: FullConfig;
     private readonly runnerErrors: string[] = [];
 
-    constructor(scope: FailureScope) {
-        this.scope = scope;
+    constructor(options: ReporterOptions) {
+        this.options = options;
     }
 
     onBegin(config: FullConfig, suite: Suite): void {
@@ -238,7 +249,10 @@ export default class FailureReporter implements Reporter {
             : (this.config?.rootDir ?? process.cwd());
         const cases = failedCases(this.tests, this.config?.failOnFlakyTests);
         const testErrors = cases.flatMap((test) => failedCaseLines(test, root));
-        const { label, heading } = failureContext(this.scope, cases);
+        const { label, heading } = failureContext(
+            failureScope(this.options, this.config),
+            cases,
+        );
         const sections = failureSections(
             cases.length,
             testErrors,

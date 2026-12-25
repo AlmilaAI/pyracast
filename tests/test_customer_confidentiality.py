@@ -149,6 +149,7 @@ CUSTOMER_FIELDS = {
     "aggregated",
     "aggregator_code",
     "aggregator_name",
+    "all_day_reaches",
     "all_provisional",
     "applied_observation_id",
     "applied_revision_id",
@@ -184,6 +185,7 @@ CUSTOMER_FIELDS = {
     "can_withdraw",
     "candidate_id",
     "capacity",
+    "change_follow_up",
     "changed_days",
     "changes",
     "charges_from_grid",
@@ -241,6 +243,7 @@ CUSTOMER_FIELDS = {
     "inverter_capacity_source",
     "inverter_make",
     "kind",
+    "leaves_at",
     "licence_choice",
     "max_angle",
     "measurement_basis_source",
@@ -393,8 +396,10 @@ CUSTOMER_FIELDS = {
     "observation",
     "observed_through",
     "open_loss_answer_id",
+    "open_loss_confirmed_on",
     "open_loss_next_ask_on",
     "open_loss_question",
+    "open_loss_recorded_by",
     "operation",
     "options",
     "organization_id",
@@ -509,6 +514,7 @@ CUSTOMER_FIELDS = {
     "starts_at",
     "starts_on",
     "state",
+    "stations_back",
     "stations_out",
     "status",
     "subscriber_group",
@@ -1250,13 +1256,23 @@ def test_the_customer_schema_names_an_actor_only_by_the_name_shown_to_customers(
     call_command("spectacular", format="openapi-json", stdout=output)
     schema = json.loads(output.getvalue())
     shapes = dict(_actor_shapes(schema["components"]))
-    assert sorted(shapes) == ["inviter", "proposed_by", "reviewed_by"]
+    assert sorted(shapes) == [
+        "inviter",
+        "open_loss_recorded_by",
+        "proposed_by",
+        "reviewed_by",
+    ]
     assert schema["components"]["schemas"]["UserOutput"] == {
         "type": "object",
         "properties": {"name": {"type": "string"}},
         "required": ["name"],
     }
     assert shapes["inviter"] == {"type": "string", "nullable": True}
+    assert shapes["open_loss_recorded_by"] == {
+        "type": "string",
+        "nullable": True,
+        "readOnly": True,
+    }
 
 
 def _shown(answer: Any) -> str:

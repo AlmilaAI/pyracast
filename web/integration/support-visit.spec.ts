@@ -1,11 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { recordCspViolations, signInToConsole } from "./support/console";
+import {
+    confirmWithCode,
+    recordCspViolations,
+    signInToConsole,
+} from "./support/console";
 
 const readOnly = "Editing is off. Turn it on, then try again.";
 
-async function addPasskey(page: Page) {
+async function addPasskey(page: Page, code: string) {
     await page.goto("/admin/passkeys/");
     await page.getByRole("link", { name: "Add a passkey" }).first().click();
+    await confirmWithCode(page, code);
     await page.getByLabel("Name (optional)").fill("Console key");
     await page.waitForLoadState();
     await page.getByRole("button", { name: "Create passkey" }).click();
@@ -94,7 +99,7 @@ test("the console opens one visit and leave returns to the workspace", async ({
 
     await other.close();
 
-    await addPasskey(page);
+    await addPasskey(page, codes.split(",")[1]!);
     await page.goto(first);
     await page.getByLabel(/^Reason/).fill("Correct the technical details");
     await page.getByRole("button", { name: "Start support visit" }).click();

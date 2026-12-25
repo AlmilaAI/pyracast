@@ -203,8 +203,6 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(trWorkspace.OpenLosses.backInServiceOn).toBe(
             "Devreye girdiği gün",
         );
-        expect(enWorkspace.Outages.backInService).toBe("Back in service on");
-        expect(trWorkspace.Outages.backInService).toBe("Devreye girdiği gün");
         expect(enWorkspace.OutageTiming?.cutoffHelp).toBeUndefined();
         expect(trWorkspace.OutageTiming?.cutoffHelp).toBeUndefined();
         expect(enWorkspace.ChangeRequests.partialImpact).toBe(
@@ -705,6 +703,7 @@ test.describe("Forecast update copy and offline contracts", () => {
                         json: {
                             code: "validation_error",
                             message: "Outage dates need review.",
+                            fields: { starts_at: "Outage dates need review." },
                         },
                     });
                 }
@@ -772,18 +771,15 @@ test.describe("Forecast update copy and offline contracts", () => {
                 .locator(".notice")
                 .filter({ hasText: expectedConfirmText });
             await expect(confirmNotice).toBeFocused();
-            // Form's own submit is disabled while confirmation holds the one primary action.
-            await expect(formSubmit).toBeDisabled();
             await confirmNotice
                 .getByRole("button", { name: "Edit date", exact: true })
                 .click();
             await expect(page.getByLabel("Started on")).toBeFocused();
-            await expect(formSubmit).toBeEnabled();
+            await expect(confirmNotice).toHaveCount(0);
 
             // Submit again and confirm inline using the form's own action label.
             await formSubmit.click();
             await expect(confirmNotice).toBeFocused();
-            await expect(formSubmit).toBeDisabled();
             const confirmButton = confirmNotice.getByRole("button", {
                 name: submitButtonName,
                 exact: true,
@@ -793,11 +789,11 @@ test.describe("Forecast update copy and offline contracts", () => {
 
             if (role === "admin") {
                 await expect(
-                    page
-                        .locator(".notice.error")
-                        .filter({ hasText: "Outage dates need review." }),
-                ).toBeVisible();
-                await expect(formSubmit).toBeEnabled();
+                    editor
+                        .getByRole("alert")
+                        .filter({ hasText: "Started on: Outage dates" }),
+                ).toBeFocused();
+                await expect(confirmNotice).toHaveCount(0);
                 await formSubmit.click();
                 await expect(confirmNotice).toBeFocused();
                 await confirmNotice
@@ -1122,6 +1118,8 @@ test.describe("Forecast update copy and offline contracts", () => {
             open_loss_question: "still_so",
             open_loss_next_ask_on: null,
             open_loss_answer_id: null,
+            open_loss_recorded_by: null,
+            open_loss_confirmed_on: null,
             pending_request_id: null,
             pending_return_request_id: null,
             created_at: "2026-09-16T06:00:00Z",
@@ -1279,6 +1277,9 @@ test.describe("Forecast update copy and offline contracts", () => {
         await lossesRegion
             .getByRole("button", { name: "Back in service", exact: true })
             .click();
+        await lossesRegion
+            .getByRole("radio", { name: "An earlier day", exact: true })
+            .check();
         const returnInput = lossesRegion.getByLabel("Back in service on", {
             exact: true,
         });
@@ -1292,12 +1293,11 @@ test.describe("Forecast update copy and offline contracts", () => {
                 "This change updates the forecasts of 40 days from 16 Sep 2026 to 25 Oct 2026.",
         });
         await expect(returnConfirm).toBeFocused();
-        await expect(returnSubmit).toBeDisabled();
         await returnConfirm
             .getByRole("button", { name: "Edit date", exact: true })
             .click();
         await expect(returnInput).toBeFocused();
-        await expect(returnSubmit).toBeEnabled();
+        await expect(returnConfirm).toHaveCount(0);
 
         // Submit again, hit one 500 error on confirm, then re-submit and succeed.
         await returnSubmit.click();
@@ -1307,9 +1307,9 @@ test.describe("Forecast update copy and offline contracts", () => {
             .click();
         await expect(
             lossesRegion
-                .locator(".notice.error")
+                .getByRole("alert")
                 .filter({ hasText: "Return day rejected." }),
-        ).toBeVisible();
+        ).toBeFocused();
         await returnSubmit.click();
         await returnConfirm
             .getByRole("button", { name: "Save", exact: true })
@@ -1340,11 +1340,10 @@ test.describe("Forecast update copy and offline contracts", () => {
                 "This change updates the forecasts of 40 days from 16 Sep 2026 to 25 Oct 2026.",
         });
         await expect(resolveConfirm).toBeFocused();
-        await expect(resolveSubmit).toBeDisabled();
         await resolveConfirm
             .getByRole("button", { name: "Edit date", exact: true })
             .click();
-        await expect(resolveSubmit).toBeEnabled();
+        await expect(resolveConfirm).toHaveCount(0);
         await gridCard
             .getByRole("button", { name: "Close", exact: true })
             .click();
@@ -1361,7 +1360,6 @@ test.describe("Forecast update copy and offline contracts", () => {
                 "This change updates the forecasts of 38 days from 16 Sep 2026 to 23 Oct 2026.",
         });
         await expect(cancelConfirm).toBeFocused();
-        await expect(cancelSubmit).toBeDisabled();
         await expect(cancelConfirm.getByRole("button")).toHaveCount(1);
         await cancelConfirm
             .getByRole("button", {

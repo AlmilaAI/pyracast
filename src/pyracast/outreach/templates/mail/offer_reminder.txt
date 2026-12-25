@@ -1,8 +1,10 @@
 {% extends "mail/outreach.txt" %}{% block body %}{{ greeting }}
 
-{{ sent_on }} günü {{ offer.plant_name }} için {{ offer.years }} tahmin hizmeti teklifimizi (No {{ offer.number }}) göndermiştim; teklif yine ekte. {{ offer.fee|capfirst }} {{ offer.net }} + KDV; teklif {{ offer.valid }} günü sonuna kadar geçerli.
+{{ sent_on }} günü {{ offer.plant_name }} için {{ offer.years }} tahmin hizmeti teklifimizi (No {{ offer.number }}) göndermiştim; teklif yine ekte. {{ offer.fee|capfirst }} {{ offer.net }} + KDV; teklif {{ offer.last_day }} günü sonuna kadar geçerli.
 
 Kararınız için eksik bir bilgi varsa bu e-postayı yanıtlamanız yeterli, telefonla da anlatabilirim.
+
+Kabul için ekteki teklifin 1. sayfasındaki cümleyi {{ offer.seller.mailbox }} adresine yazmanız yeterli.
 
 Şu an ihtiyacınız yoksa sorun değil; bu teklif için başka hatırlatma göndermeyeceğim.
 {% endblock %}

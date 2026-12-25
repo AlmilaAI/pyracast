@@ -1,6 +1,9 @@
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
-import type { ForecastUpdateReceipt } from "@/ui/forecast-update-feedback";
+import {
+    forecastUpdateReceipt,
+    type ForecastUpdateReceipt,
+} from "@/ui/forecast-update-feedback";
 import { contentOf } from "./change";
 import type { Proposal } from "./loss-placement";
 import type { OutageChange } from "./model";
@@ -60,7 +63,7 @@ export async function submitOutageChange(
         );
         return {
             proposal: null,
-            forecastUpdate: incident.forecast_update ?? null,
+            forecastUpdate: forecastUpdateReceipt(incident, scope),
         };
     }
     const path = { ...scope, incident_id: change.outage.id };
@@ -75,7 +78,7 @@ export async function submitOutageChange(
         );
         return {
             proposal: null,
-            forecastUpdate: incident.forecast_update ?? null,
+            forecastUpdate: forecastUpdateReceipt(incident, scope),
         };
     }
     if (change.action === "resolve") {
@@ -86,13 +89,14 @@ export async function submitOutageChange(
                 body: {
                     expected_revision,
                     ends_at: change.ends_at,
+                    stations_back: change.stations_back,
                     ...confirm,
                 },
             },
         );
         return {
             proposal: null,
-            forecastUpdate: incident.forecast_update ?? null,
+            forecastUpdate: forecastUpdateReceipt(incident, scope),
         };
     }
     const incident = await api.post(
@@ -104,6 +108,6 @@ export async function submitOutageChange(
     );
     return {
         proposal: null,
-        forecastUpdate: incident.forecast_update ?? null,
+        forecastUpdate: forecastUpdateReceipt(incident, scope),
     };
 }
