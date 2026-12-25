@@ -927,6 +927,11 @@ def _plant_activity(region_id: int, limit: int) -> list[tuple[datetime, str, int
     ]
 
 
+def _audit_label(action: str) -> str:
+    """After a way back the trail may hold an action that only a later version names."""
+    return str(AuditAction(action).label) if action in AuditAction else action
+
+
 def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
     """Audit events of live plants; for one plant, its plant events merged in, newest first."""
     events = AuditEvent.objects.filter(active_region("region__"))
@@ -936,7 +941,7 @@ def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> 
         )[:limit]
         return [
             ActivityRow(
-                str(AuditAction(row["action"]).label),
+                _audit_label(row["action"]),
                 row["created_at"],
                 row["actor__username"] or "",
                 row["region__name"],
@@ -948,7 +953,7 @@ def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> 
             created_at,
             "audit",
             pk,
-            ActivityRow(str(AuditAction(action).label), created_at, who or _("Automatic")),
+            ActivityRow(_audit_label(action), created_at, who or _("Automatic")),
         )
         for pk, action, created_at, who in events.filter(region_id=region_id)
         .order_by("-created_at", "-pk")
