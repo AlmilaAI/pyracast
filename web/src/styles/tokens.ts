@@ -15,7 +15,6 @@ export const brandProperties = {
     "--amber-220": "#eecfa0",
     "--amber-329-a0": "#f7bb5f00",
     "--amber-329-a20": "#f7bb5f33",
-    "--amber-608": "#a17027",
     "--amber-684": "#a16100",
     "--amber-755": "#7d4b00",
     "--cream": brand.cream,

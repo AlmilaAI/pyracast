@@ -22,9 +22,12 @@ def test_the_shown_email_has_no_link_and_no_heading_of_its_own(language: str) ->
     assert generate_example_mail.NAMES[language][0] in html
 
 
-def test_the_email_is_written_where_it_is_asked_for(tmp_path: Path) -> None:
+def test_the_command_writes_the_email_in_both_languages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     output = tmp_path / "mail.json"
-    assert generate_example_mail.main(["--output", str(output)]) == 0
+    monkeypatch.setattr(generate_example_mail, "OUTPUT", output)
+    assert generate_example_mail.main() == 0
     assert set(json.loads(output.read_text(encoding="utf-8"))) == {"en", "tr"}
 
 

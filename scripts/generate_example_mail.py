@@ -1,6 +1,5 @@
 """Writes the forecast email of an invented plant, as the public front page shows it."""
 
-import argparse
 import json
 import os
 import re
@@ -108,14 +107,11 @@ def generate() -> str:
     return json.dumps(mails, ensure_ascii=False, indent=4) + "\n"
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=OUTPUT)
-    args = parser.parse_args(argv)
+def main() -> int:
     if not apps.ready:
         os.environ["DJANGO_SETTINGS_MODULE"] = "pyracast.settings"
         django.setup()
-    args.output.write_text(generate(), encoding="utf-8")
+    OUTPUT.write_text(generate(), encoding="utf-8")
     return 0
 
 
