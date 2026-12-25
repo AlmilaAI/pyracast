@@ -52,28 +52,15 @@ class RecordedRuns:
         return [run for run in self._runs if run.source == source]
 
 
-@dataclass(frozen=True)
-class SourceReading:
-    """The runs of one source, and what each day's says at the plant."""
-
-    runs: list[CentreRun]
-    by_day: Mapping[date, Any]
-
-
-@dataclass(frozen=True)
-class CentreReading:
-    weather: CentreWeather
-    pins: dict[str, object]
-
-
 def _runs_for(source: Source, first: date, day: date, known_at: datetime) -> list[CentreRun]:
     """No forecast waits for a run. The clouds are read for the day itself."""
     since = day if source == Source.CLOUD_LAYERS else first
     return list(runs_by_day(source, since, day, known_at).values())
 
 
-def _pins(runs: Iterable[CentreRun], day: date) -> dict[str, object]:
-    held = sorted(runs, key=lambda run: run.pk)
+def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
+    """The runs that an issue for the day records."""
+    held = sorted((run for reading in readings for run in reading.runs), key=lambda run: run.pk)
     lines = "".join(f"{run.pk}:{run.sha256}\n" for run in held)
     return {
         "ids": [run.pk for run in held],
@@ -122,6 +109,26 @@ def _at_the_plant(run: CentreRun, site: Site) -> FloatArray | MetOfficeLight | N
             return _at_the_point(run, site, "hours_end_utc")
 
 
+@dataclass(frozen=True)
+class SourceReading:
+    """The runs of one source, without their values until the plant's are asked for."""
+
+    runs: list[CentreRun]
+    site: Site
+
+    @cached_property
+    def by_day(self) -> Mapping[date, Any]:
+        """What each day's run says at the plant."""
+        by_day = {}
+        # With their values the runs of a year are a hundred megabytes.
+        held = CentreRun.objects.filter(pk__in=[run.pk for run in self.runs])
+        for run in held.iterator(chunk_size=_AT_ONCE):
+            with decoding("centre_run", run.pk):
+                if (said := _at_the_plant(run, self.site)) is not None:
+                    by_day[run.day] = said
+        return by_day
+
+
 def read_source(
     source: Source,
     site: Site,
@@ -137,26 +144,16 @@ def read_source(
         runs = recorded.of(source)
     else:
         runs = _runs_for(source, first, day, known_at)
-    by_day = {}
-    # With their values the runs of a year are a hundred megabytes.
-    held = CentreRun.objects.filter(pk__in=[run.pk for run in runs])
-    for run in held.iterator(chunk_size=_AT_ONCE):
-        with decoding("centre_run", run.pk):
-            if (said := _at_the_plant(run, site)) is not None:
-                by_day[run.day] = said
-    return SourceReading(runs, by_day)
+    return SourceReading(runs, site)
 
 
-def centre_reading(readings: Mapping[Source, SourceReading], day: date) -> CentreReading:
+def centre_weather(readings: Mapping[Source, SourceReading]) -> CentreWeather:
     def by_day(source: Source) -> Mapping[date, Any]:
         return readings[source].by_day if source in readings else {}
 
-    return CentreReading(
-        CentreWeather(
-            by_day(Source.ENSEMBLE),
-            by_day(Source.MET_OFFICE),
-            by_day(Source.CLOUD_LAYERS),
-            by_day(Source.WEATHERNEXT),
-        ),
-        _pins((run for reading in readings.values() for run in reading.runs), day),
+    return CentreWeather(
+        by_day(Source.ENSEMBLE),
+        by_day(Source.MET_OFFICE),
+        by_day(Source.CLOUD_LAYERS),
+        by_day(Source.WEATHERNEXT),
     )

@@ -61,6 +61,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
+from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.weather_centres.runs import Source
 
 from .assemble import (
@@ -80,10 +81,10 @@ from .assemble import (
     history_refusal as assemble_history_refusal,
 )
 from .centre_weather import (
-    CentreReading,
     RecordedRuns,
     SourceReading,
-    centre_reading,
+    centre_weather,
+    pins_of,
     read_source,
     sources_of,
 )
@@ -124,10 +125,13 @@ class Prepared:
         default_factory=dict, compare=False, repr=False
     )
 
-    def centre(self, day: date, version: str) -> CentreReading:
+    def centre(self, day: date, version: str) -> CentreWeather:
         """What the version reads of the weather centres for the day."""
-        sources = sources_of(version)
-        return centre_reading({source: self._source(source, day) for source in sources}, day)
+        return centre_weather({source: self._source(source, day) for source in sources_of(version)})
+
+    def centre_pins(self, day: date, version: str) -> dict[str, object]:
+        """The runs that it reads, known without their values."""
+        return pins_of((self._source(source, day) for source in sources_of(version)), day)
 
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
@@ -809,7 +813,7 @@ def recorded_weather_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
 
 def recorded_centre_runs_match(row: MethodIssue, replay: Prepared) -> bool:
     recorded = row.inputs.get("centre_runs")
-    return recorded is None or replay.centre(row.target_date, row.version).pins == recorded
+    return recorded is None or replay.centre_pins(row.target_date, row.version) == recorded
 
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:

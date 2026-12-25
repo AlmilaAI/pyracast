@@ -3,6 +3,7 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 from threading import Barrier
 
 import pytest
@@ -14,6 +15,7 @@ from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
@@ -21,7 +23,7 @@ from pyracast.method_forecasts import inputs, issue
 from pyracast.method_forecasts.centre_weather import read_source
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
-from pyracast.method_forecasts.replay_reads import run_arm
+from pyracast.method_forecasts.replay_reads import ReplayArms, replay_report, run_arm
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, check, listed
 from pyracast.orchestration.dispatcher import phases
@@ -367,7 +369,7 @@ def test_runs_of_weathernext_change_no_forecast_and_no_record(
         prepared = prepare_recorded_issue(row)
         produced = run_arm(NEW, prepared, call.site)
         assert produced.error is None
-        return produced.days[TOMORROW], prepared.centre(TOMORROW, NEW).pins
+        return produced.days[TOMORROW], prepared.centre_pins(TOMORROW, NEW)
 
     without = forecast()
     keep(SITE, *weathernext_runs(TOMORROW), *weathernext_runs(TODAY))
@@ -428,7 +430,7 @@ def test_an_issue_of_the_version_before_is_compared_on_what_had_come_by_then(
     compared = run_arm(NEW, prepared, recorded_call(row).site)
 
     assert (compared.error, set(compared.days)) == (None, {TOMORROW})
-    target = prepared.centre(TOMORROW, NEW).pins["target"]
+    target = prepared.centre_pins(TOMORROW, NEW)["target"]
     assert isinstance(target, dict)
     assert target["met_office"]["starts_at"] == "2026-12-09T18:00:00+00:00"
 
@@ -661,7 +663,7 @@ def test_an_issue_with_the_last_days_is_computed_again_and_the_version_before_be
     assert recorded_inputs_match(row, prepared)
     assert _figures(row, LAST_DAYS) == row.steps
     assert _figures(row, NEW) == before != row.steps
-    target = prepared.centre(TOMORROW, NEW).pins["target"]
+    target = prepared.centre_pins(TOMORROW, NEW)["target"]
     assert target == {name: run for name, run in _target(row).items() if name != "weathernext"}
 
 
@@ -678,10 +680,36 @@ def test_an_issue_of_the_version_before_is_compared_with_the_runs_that_only_the_
 
     assert _figures(row, LAST_DAYS) != without
     assert _figures(row, NEW) == row.steps
-    target = prepare_recorded_issue(row).centre(TOMORROW, LAST_DAYS).pins["target"]
+    target = prepare_recorded_issue(row).centre_pins(TOMORROW, LAST_DAYS)["target"]
     assert isinstance(target, dict)
     assert target["met_office"] == _target(row)["met_office"]
     assert "weathernext" in target
+
+
+@pytest.mark.usefixtures("last_days_first")
+def test_a_recorded_run_of_weathernext_that_is_damaged_stops_only_the_version_that_reads_it(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    _keep_weathernext(5)
+    run_morning_schedule(plant, monkeypatch)
+    assert _tomorrow(plant).version == LAST_DAYS
+    CentreRun.objects.filter(source=Source.WEATHERNEXT, day=TODAY).update(content=b"damaged")
+
+    with read_snapshot():
+        report = replay_report(
+            plant,
+            TOMORROW,
+            TOMORROW,
+            timezone.now(),
+            ReplayArms(NEW, None),
+            tolerance_percent=Decimal(8),
+        )
+
+    (day,) = report.days
+    assert (day.a.error, day.b.error, day.b.status) == ("DamagedStoredDataError", None, "issued")
+    (mismatch,) = report.replay_check.mismatches
+    assert (mismatch.inputs_equal, mismatch.output_equal) == (True, False)
 
 
 @pytest.mark.usefixtures("last_days_first")

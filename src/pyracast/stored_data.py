@@ -34,7 +34,7 @@ def decoding(kind: str, identity: int) -> Iterator[None]:
         yield
     except DamagedStoredDataError:
         raise
-    except (KeyError, TypeError, ValueError, OverflowError) as error:
+    except (LookupError, TypeError, ValueError, OverflowError) as error:
         # Not chained: a traceback would quote the stored value.
         raise DamagedStoredDataError(kind, identity, type(error).__name__) from None
 

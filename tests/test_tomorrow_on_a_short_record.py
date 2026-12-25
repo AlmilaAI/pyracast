@@ -20,7 +20,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.runs import cloud_run, ensemble_run, evening_run
+from pyracast.weather_centres.runs import Source, cloud_run, ensemble_run, evening_run
 from tests.support.centre_weather import keep
 from tests.support.clouded_morning import SITE, clouded_plant, updated
 from tests.support.forecast_replay import prepare_recorded_issue
@@ -227,7 +227,7 @@ def test_an_outage_lowers_tomorrow_and_never_takes_the_correction_of_long_record
     assert 0 < sum(step["power_mw"] for step in steps) < issued_mw
 
 
-@pytest.mark.parametrize("damage", ["lost", "unreadable"])
+@pytest.mark.parametrize("damage", ["lost", "unreadable", "an hour unnamed"])
 def test_an_outage_lowers_tomorrow_also_without_the_recorded_runs_of_the_centres(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, damage: str
 ) -> None:
@@ -238,6 +238,10 @@ def test_an_outage_lowers_tomorrow_also_without_the_recorded_runs_of_the_centres
     runs = CentreRun.objects.filter(day=TODAY)
     if damage == "lost":
         runs.delete()
+    elif damage == "an hour unnamed":
+        clouds = CentreRun.objects.get(source=Source.CLOUD_LAYERS, day=TOMORROW)
+        clouds.layout["instants_utc"].pop()
+        clouds.save()
     else:
         runs.update(content=b"damaged")
     (held,) = capacity_rows(row.capacity)

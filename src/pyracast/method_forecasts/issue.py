@@ -130,9 +130,7 @@ def compute_version(
         output = MethodOutput(
             version,
             tuple(
-                centre_forecast(
-                    version, prepared.record, prepared.centre(day, version).weather, day
-                )
+                centre_forecast(version, prepared.record, prepared.centre(day, version), day)
                 for day in days
             ),
         )
@@ -275,7 +273,7 @@ def _inputs_of(inputs: MethodInput, days: tuple[date, ...]) -> MethodInput:
 def recorded_inputs(prepared: Prepared, day: date, version: str) -> dict[str, object]:
     recorded = {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
     if version in CENTRE_FITS:
-        recorded["centre_runs"] = prepared.centre(day, version).pins
+        recorded["centre_runs"] = prepared.centre_pins(day, version)
     return recorded
 
 
