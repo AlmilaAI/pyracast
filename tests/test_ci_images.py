@@ -35,8 +35,8 @@ def test_the_archives_are_loaded_and_published_for_every_release_image() -> None
     [
         (True, 9, 0, []),
         (False, 0, 1, []),
-        (False, 2, 3, ["5", "10"]),
-        (False, 5, 5, ["5", "10", "20", "40"]),
+        (False, 2, 3, ["4", "8"]),
+        (False, 5, 5, ["4", "8", "16", "32"]),
     ],
 )
 def test_the_pinned_image_tool_is_pulled_before_its_first_use_and_retried(
