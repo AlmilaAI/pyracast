@@ -37,7 +37,8 @@ from deploy.operations_log import access_token
 STOP_ORDER = (
     ("660", ("dispatcher",)),
     ("660", ("worker", "background", "notifications")),
-    ("100", ("api", "web")),
+    ("30", ("web",)),
+    ("100", ("api",)),
 )
 APPLICATION_SERVICES = frozenset(service for _, group in STOP_ORDER for service in group)
 SUPPORT_SERVICES = ("postgres", "rabbitmq")

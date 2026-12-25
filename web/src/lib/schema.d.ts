@@ -2235,6 +2235,12 @@ export interface components {
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
             change_follow_up?:
                 components["schemas"]["ChangeFollowUpOutput"] | null;
+            tomorrow_forecast?:
+                | (
+                      | components["schemas"]["TomorrowForecastEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
         };
         IncidentPage: {
             count: number;
@@ -4609,6 +4615,12 @@ export interface components {
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
             change_follow_up?:
                 components["schemas"]["ChangeFollowUpOutput"] | null;
+            tomorrow_forecast?:
+                | (
+                      | components["schemas"]["TomorrowForecastEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
         };
         /**
          * @description * `ac` - AC-coupled
@@ -4672,6 +4684,12 @@ export interface components {
          * @enum {string}
          */
         TimestampEdgeEnum: "start" | "end";
+        /**
+         * @description * `zero` - Zero
+         *     * `unaffected` - Unaffected
+         * @enum {string}
+         */
+        TomorrowForecastEnum: "zero" | "unaffected";
         TrashedRegionOutput: {
             readonly id: number;
             readonly name: string;

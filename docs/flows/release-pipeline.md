@@ -12,8 +12,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   as `deploy` begins, contains it. A deployed commit goes out again only by a dispatch. `admit` compares again
   with the serving commit and those whose release failed, so unreadable GitHub deployments decide nothing;
   unreadable waiting releases stop the job.
-- GitHub runs the newest `release.yml`, so a commit from before a change to it leaves its release to a newer
-  one. `deployment_record.cjs` records deployments: GitHub's own would name the newest commit of `main`.
+- GitHub runs the newest `release.yml`, so a commit from before its change leaves its release to a newer one.
+  So does a commit whose waiting `main` run a newer landing replaced.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
 - A push of `main` skips what the newest merge queue run of that exact commit passed, if that run ended before
   `main` reached it, within 24 hours and at its first attempt, still has its images, and nothing `main` gained
@@ -28,8 +28,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its lock.
 - An automatic release keeps the serving `postgres`, `rabbitmq` or `gateway` image while its folder under
   `deploy/` is unchanged; a dispatch or re-run installs its own. A release is light when these containers can
-  run on (healthy, same Compose hash) and no migration, unit or runtime password changes: the site then
-  closes only for the seconds `api` and `web` are replaced. The log names the path and why it is full.
+  run on (healthy, same Compose hash) and no migration, unit or runtime password changes: it replaces `api`
+  and `web` while the gateway holds requests up to 8 s. The log names the path and, if full, why.
 - The gateway mounts its files from `/opt/pyracast/gateway-files/<content hash>`, never pruned: Compose
   compares mounted paths, not contents.
 - Commits that each touch only unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) do not release; a
