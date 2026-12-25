@@ -29,12 +29,13 @@ from pyracast.weather_centres.runs import (
     evening_run,
     last_look,
     morning_run,
+    weathernext_runs,
 )
 from pyracast.weather_centres.values import digest, packed
 from tests.support import weather_centres as recorded
 from tests.support.api import verified_admin
 from tests.support.method_issues import open_point_feed
-from tests.support.weather_centres import ENSEMBLE_RUN, MET_OFFICE_RUN, CentreStores
+from tests.support.weather_centres import ENSEMBLE_RUN, MET_OFFICE_RUN, CentreStores, deliver
 
 pytestmark = pytest.mark.django_db
 
@@ -134,10 +135,16 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
 
     found = runs_from(NIGHT)
 
-    assert found[:3] == [ensemble_run(DAY), evening_run(DAY), cloud_run(DAY)]
-    assert found[3:6] == [morning_run(before), ensemble_run(before), evening_run(before)]
+    assert found[:4] == [
+        ensemble_run(DAY),
+        evening_run(DAY),
+        cloud_run(DAY),
+        weathernext_runs(DAY)[1],
+    ]
+    assert found[4:7] == [morning_run(before), ensemble_run(before), evening_run(before)]
     assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
     assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 2
+    assert [run.source for run in found].count(Source.WEATHERNEXT) == 3
 
 
 @pytest.mark.usefixtures("feed")
@@ -290,7 +297,7 @@ def test_one_run_is_read_at_a_time(
     at(NIGHT)
 
     assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 0
-    collection.deliver_centre_run(ensemble_run(DAY).job)
+    deliver(ensemble_run(DAY))
 
     assert asked.asked == []
 
@@ -302,7 +309,7 @@ def test_run_is_kept_with_its_provenance(
     asked = roads(google=answer(run))
     at(NIGHT)
 
-    collection.deliver_centre_run(run.job)
+    deliver(run)
 
     row = CentreRun.objects.get()
     assert (row.source, row.starts_at, row.day, row.road, row.gap) == (
@@ -328,14 +335,14 @@ def test_run_read_again_keeps_the_first_values(
     run = ensemble_run(DAY)
     at(NIGHT)
     roads(google=answer(run))
-    collection.deliver_centre_run(run.job)
+    deliver(run)
     asked = roads(google=answer(run, (1, 2)))
-    collection.deliver_centre_run(run.job)
+    deliver(run)
     assert asked.asked == []
 
     # A worker that had asked before the first one kept its values.
     monkeypatch.setattr(collection, "_held", lambda _: False)
-    collection.deliver_centre_run(run.job)
+    deliver(run)
 
     assert CentreRun.objects.get().sha256 == digest(answer(run).content)
 
@@ -349,11 +356,11 @@ def test_worker_that_ends_in_the_middle_leaves_the_run_to_the_next(
     at(NIGHT)
     monkeypatch.setattr(collection, "read_apart", MagicMock(side_effect=SystemExit))
     with pytest.raises(SystemExit):
-        collection.deliver_centre_run(run.job)
+        deliver(run)
     assert not CentreRun.objects.exists()
 
     roads(google=answer(run))
-    collection.deliver_centre_run(run.job)
+    deliver(run)
 
     assert CentreRun.objects.get().gap == ""
 
@@ -366,7 +373,7 @@ def test_second_road_serves_what_the_first_refuses(
     at(NIGHT)
     asked = roads(google=first, aws=answer(run))
 
-    collection.deliver_centre_run(run.job)
+    deliver(run)
 
     assert CentreRun.objects.get().road == "aws"
     assert asked.asked == [
@@ -403,7 +410,7 @@ def test_gap_is_kept_only_when_no_road_will_have_the_run(
     at(MORNING.replace(hour=7) + timedelta(days=days))
     roads(aws=late if aws == "late" else aws, azure=late if azure == "late" else azure)
 
-    collection.deliver_centre_run(run.job)
+    deliver(run)
 
     assert [row.gap for row in CentreRun.objects.all()] == ([] if gap is None else [gap])
     if gap == "late":
@@ -418,7 +425,7 @@ def test_morning_waits_on_one_road_and_ends_at_the_last_look(
     asked = roads(aws=NOT_READY)
     at(MORNING.replace(minute=minute))
 
-    collection.deliver_centre_run(run.job)
+    deliver(run)
 
     assert asked.asked == [(Road.AWS, seconds, True)]
     assert MORNING.replace(minute=minute) + timedelta(seconds=seconds) <= last_look(DAY)
@@ -440,7 +447,7 @@ def test_message_that_waited_into_the_quiet_minutes_reads_nothing(
     asked = roads()
     at(moment)
 
-    collection.deliver_centre_run(run.job)
+    deliver(run)
 
     assert asked.asked == []
 
@@ -460,7 +467,7 @@ def test_wait_for_the_database_counts_against_the_last_look(
     for second in (30, 45):
         at(MORNING.replace(minute=49, second=25))
         monkeypatch.setattr(collection, "_held", held_after(second))
-        collection.deliver_centre_run(morning_run(DAY).job)
+        deliver(morning_run(DAY))
 
     assert asked.asked == [(Road.AWS, 30, True)]
 
@@ -472,7 +479,7 @@ def test_clouds_are_read_at_the_points_of_the_plants(
     asked = roads(aws=answer(cloud_run(DAY)))
     at(EVENING)
 
-    collection.deliver_centre_run(cloud_run(DAY).job)
+    deliver(cloud_run(DAY))
 
     assert asked.points == [(38.81, 29.94)]
     assert CentreRun.objects.get().source == Source.CLOUD_LAYERS
@@ -488,7 +495,7 @@ def stored(
         monkeypatch.setattr(collection, "_points", lambda _: recorded.CLOUD_POINTS)
         at(last_look(run.day) + timedelta(hours=2))
         with recorded.opened(CentreStores(), monkeypatch):
-            collection.deliver_centre_run(run.job)
+            deliver(run)
         return CentreRun.objects.get(source=run.source, starts_at=run.starts_at)
 
     return store
@@ -582,5 +589,6 @@ def test_settings_tell_the_state_of_each_source() -> None:
             "Last run 24 Dec 00:00 UTC · arrived 24 Dec 05:45 UTC · days held: 2 · missing: 1",
         ),
         ("ECMWF cloud layers", "No run yet · days held: 0 · missing: 0"),
+        ("Google WeatherNext 3 mean", "No run yet · days held: 0 · missing: 0"),
     ):
         assert f'<strong>{source}</strong> <p class="row-meta">{state}</p>' in text

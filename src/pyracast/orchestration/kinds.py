@@ -30,6 +30,7 @@ from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
+from pyracast.method_forecasts.weather_requests import centre_run_meter
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.plants.models import ForecastUpdateLane
@@ -129,7 +130,12 @@ PRODUCTION_IMPORT = JobKind(
     priority=80,
 )
 WEATHER_FEED = JobKind("deliver_weather_feed", BACKGROUND_QUEUE, deliver_weather_feed, priority=80)
-CENTRE_RUN = JobKind("collect_centre_run", BACKGROUND_QUEUE, deliver_centre_run, priority=80)
+CENTRE_RUN = JobKind(
+    "collect_centre_run",
+    BACKGROUND_QUEUE,
+    partial(deliver_centre_run, paid_meter=centre_run_meter),
+    priority=80,
+)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
 KINDS = (

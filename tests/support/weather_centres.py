@@ -12,6 +12,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from pyracast.method_forecasts.weather_requests import centre_run_meter
+from pyracast.weather_centres import collection
 from pyracast.weather_centres.reading import child, cloud_layers, ensemble, met_office, roads
 from pyracast.weather_centres.runs import Road, Run, Source
 from tests.support.public_store import StoredObject, part_of, refusal, served, whole
@@ -34,6 +36,11 @@ _SECOND_ROADS = {
 _TOKEN = "sv=2026&sig=anybody"  # noqa: S105
 _AZURE = httpx.URL(roads.ADDRESSES[Source.MET_OFFICE, Road.AZURE]).host
 _TOKEN_ADDRESS = roads.TOKEN_ADDRESS.removeprefix("https://")
+
+
+def deliver(run: Run) -> None:
+    """As the job does (`orchestration/kinds.py`)."""
+    collection.deliver_centre_run(run.job, paid_meter=centre_run_meter)
 
 
 class CentreStores:
