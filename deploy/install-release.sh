@@ -22,18 +22,13 @@ for image in backend web gateway postgres rabbitmq; do
     || refuse "Invalid $image image reference; expected an Artifact Registry digest."
 done
 [[ -f "$bundle/deploy/compose.yaml" && -f "$migration" ]] || refuse 'Missing release bundle or migration secret.'
-# A rebuild of a live revision has new digests and so its own directory; the live one is never written.
-references=$(printf '%s\n' "$backend" "$web" "$gateway" "$postgres" "$rabbitmq" | sha256sum)
-release="/opt/pyracast/releases/$revision-${references:0:12}"
 # The Release job names its run and try; admit lets a later try act only on its run's maintenance.
-# The commits this release contains: it never replaces one that is not among them.
-admission=(--commits "$bundle/commits")
-if [[ ${RELEASE_AUTOMATIC:-} == 1 ]]; then admission+=(--automatic "${release##*/}"); fi
+run=()
 if [[ -n ${PYRACAST_RELEASE_RUN:-} ]]; then
-  admission+=(--run "$PYRACAST_RELEASE_RUN")
+  run=(--run "$PYRACAST_RELEASE_RUN")
   if [[ ${PYRACAST_RELEASE_TRY:-} != 1 ]]; then
     [[ ${PYRACAST_RELEASE_TRY:-} =~ ^[1-9][0-9]*$ ]] || refuse 'Invalid release try; expected a positive whole number.'
-    admission+=(--retry)
+    run+=(--retry)
   fi
 fi
 # A lock still held after 300 s ends the installer with 75, which the Release job tries once more.
@@ -50,7 +45,27 @@ take_lock() {
 exec 9>>/var/lib/pyracast/release.lock
 # systemd stop takes the same lock; releases must drain containers directly.
 take_lock 9 'another release, backup or watchdog operation' 'release lock'
-python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit "${admission[@]}" || exit $?
+# Every build gives its images new digests. An automatic release keeps the serving image of a support
+# service whose build folder is unchanged, so its container can run on; a dispatch takes its own.
+keep_serving_image() {
+  local service=$1 serving=/opt/pyracast/current/deploy image
+  diff -r "$bundle/deploy/$service" "$serving/$service" >/dev/null 2>&1 || return 0
+  image=$(sed -n "s/^${service^^}_IMAGE=//p" "$serving/release.env") || return 0
+  if [[ ${image%@*} == "${!service%@*}" && ${image#*@} =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf -v "$service" %s "$image"
+  fi
+}
+if [[ ${RELEASE_AUTOMATIC:-} == 1 ]]; then
+  for service in postgres rabbitmq gateway; do keep_serving_image "$service"; done
+fi
+# The name holds the images that run: a rebuild of a live revision has other digests and so its own
+# directory; the live one is never written.
+references=$(printf '%s\n' "$backend" "$web" "$gateway" "$postgres" "$rabbitmq" | sha256sum)
+release="/opt/pyracast/releases/$revision-${references:0:12}"
+# The commits this release contains: it never replaces one that is not among them.
+admission=(--commits "$bundle/commits")
+if [[ ${RELEASE_AUTOMATIC:-} == 1 ]]; then admission+=(--automatic "${release##*/}"); fi
+python3 "$bundle/deploy/release_record.py" /etc/pyracast/host.json admit "${admission[@]}" "${run[@]}" || exit $?
 # Each one-off of deploy/one-off.sh holds this lock shared while it runs: holding it to the end keeps
 # a one-off's open transaction away from the drain and the migration.
 exec 8>>/var/lib/pyracast/one-off.lock
@@ -217,6 +232,122 @@ cleanup() {
   rm -rf -- "$session"
   exit "$result"
 }
+probe_database() {
+  "${compose[@]}" run --rm --no-deps "$1" python -c \
+    'import django; django.setup(); from django.db import connection; connection.ensure_connection()'
+}
+wait_for_database() {
+  for attempt in {1..12}; do
+    if probe_database migrate; then return 0; fi
+    if (( attempt == 12 )); then return 1; fi
+    sleep 5
+  done
+}
+# The first thing that keeps this release from being a light one; empty when nothing does. Compose
+# labels a container with the hash of its rendered service. The hash covers secrets: never print it.
+full_release_reason() {
+  local service container running expected
+  if [[ -z $previous ]]; then echo 'no release serves yet'; return; fi
+  if (( blocked_before == 1 )); then echo 'a maintenance was already open'; return; fi
+  for service in postgres rabbitmq gateway; do
+    container=$("${compose[@]}" ps --quiet "$service") || container=
+    running=$(docker inspect --format '{{.State.Health.Status}} {{index .Config.Labels "com.docker.compose.config-hash"}}' "$container") || running=
+    expected=$("${compose[@]}" config --hash "$service") || expected=
+    if [[ $running != 'healthy '?* ]]; then echo "$service is not running and healthy"; return; fi
+    if [[ $running != "healthy ${expected#* }" ]]; then echo "the $service container changes"; return; fi
+  done
+  if ! bash "$release/deploy/install-units.sh" unchanged "$release" >&2; then echo 'a systemd unit changes'; return; fi
+  if ! probe_database api >&2; then echo 'the staged runtime secret does not open the database'; return; fi
+  if ! "${compose[@]}" run --rm --no-deps migrate pyracast migrate --check >&2; then echo 'a migration is due'; fi
+}
+dump_database() {
+  rm -f "$release/prerelease-backup.json"
+  python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" --lock-fd 9 --kind prerelease
+  sync -f "$release"
+}
+# Once per maintenance, before the database changes, the reset helper's session names the object
+# that holds what the previous release served, kept on the data disk and counted by a throwaway
+# restore.
+record_recovery() {
+  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json record "$release/prerelease-backup.json" "${release##*/}"
+  recorded=1
+}
+# A mail failure must not undo a healthy release; the warning reaches the release log.
+warn_if_mail_fails() {
+  if ! "${compose[@]}" exec -T api pyracast check_mail; then
+    echo "WARNING: the mail probe failed; run pyracast check_mail and fix mail before customers need it." >&2
+  fi
+}
+promote() {
+  ln -sfn "$release" /opt/pyracast/current.next
+  mv -Tf /opt/pyracast/current.next /opt/pyracast/current
+  sync -f /opt/pyracast
+  promoted=1
+}
+# Schema, database, broker and gateway stay as they run, so the previous release can serve again
+# until this one is current, and the site closes only while api and web are replaced.
+release_lightly() {
+  rm -f "$secrets/migration.env"
+  dump_database
+  resumable=1
+  begin_maintenance
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance
+  # Mail keeps leaving while the long jobs end.
+  "${compose[@]}" stop -t 660 worker background
+  "${compose[@]}" stop -t 660 dispatcher notifications
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api web
+  ready
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 worker notifications
+  promote
+  # Only the dispatcher publishes work: it starts last, so a previous release that returns meets none of this one's.
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 dispatcher background
+  warn_if_mail_fails
+}
+release_in_full() {
+  begin_maintenance
+  if [[ -L /opt/pyracast/current ]]; then
+    if (( blocked_before == 0 )); then resumable=1; fi
+    # Only the dispatcher publishes work, so the site keeps serving while it and the workers drain.
+    "${old[@]}" stop -t 660 dispatcher
+    "${compose[@]}" stop -t 660 worker background notifications
+    # This release's gateway answers with the notice once api and web stop.
+    "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway
+    if (( resumable == 1 )); then
+      edge_answers
+      gated=1
+    fi
+    "${compose[@]}" stop -t 100 api web
+  fi
+  switch_runtime
+  switched=1
+  probe_database api
+  # Back up the running database before a new support image can modify its data directory.
+  dump_database
+  "${compose[@]}" up -d postgres
+  wait_for_database
+  # RabbitMQ does not guarantee downgrades: the host's recovery reads which images opened this data.
+  python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json opening-broker "$rabbitmq"
+  "${compose[@]}" up -d rabbitmq
+  if [[ -n $previous ]]; then record_recovery; fi
+  "${compose[@]}" run --rm --no-deps migrate
+  "${compose[@]}" run --rm --no-deps migrate pyracast migrate --check
+  # Migrate creates the ledger table with the runtime role's default privileges; converge again.
+  python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
+  rm -f "$secrets/migration.env"
+
+  # From here an application may send, so a restore of the recorded dump must hold until lifted.
+  if (( recorded == 1 )); then
+    python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
+  fi
+  # Until this release is current, the host recovers with the previous one, which may not know
+  # `background` and would leave it running.
+  "${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0
+  ready
+  if (( gated == 0 )); then edge_answers; fi
+  warn_if_mail_fails
+  promote
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background
+}
 trap cleanup EXIT
 
 already_live="Release $revision with these images is already live; its units, service and readiness are checked."
@@ -274,17 +405,6 @@ compose=(docker compose --env-file "$release/deploy/release.env" -f "$release/de
 "${compose[@]}" run --rm --no-deps api python -c 'import socket, sys; probe = socket.socket(); probe.settimeout(3); reached = probe.connect_ex(("169.254.169.254", 80)) == 0; sys.exit("Containers reach the metadata server; restore the host network guard.") if reached else socket.getaddrinfo("oauth2.googleapis.com", 443)'
 systemctl enable pyracast.service
 systemctl reset-failed pyracast.service
-probe_database() {
-  "${compose[@]}" run --rm --no-deps "$1" python -c \
-    'import django; django.setup(); from django.db import connection; connection.ensure_connection()'
-}
-wait_for_database() {
-  for attempt in {1..12}; do
-    if probe_database migrate; then return 0; fi
-    if (( attempt == 12 )); then return 1; fi
-    sleep 5
-  done
-}
 if [[ ! -L /opt/pyracast/current ]]; then
   begin_maintenance
   "${compose[@]}" up -d --no-recreate --wait --wait-timeout 180 postgres
@@ -304,64 +424,14 @@ wait_for_database
 # Only the dump the held session names is a recovery point; the data disk keeps no other.
 python3 "$release/deploy/release_record.py" /etc/pyracast/host.json discard
 
-begin_maintenance
-if [[ -L /opt/pyracast/current ]]; then
-  if (( blocked_before == 0 )); then resumable=1; fi
-  # Only the dispatcher publishes work, so the site keeps serving while it and the workers drain.
-  "${old[@]}" stop -t 660 dispatcher
-  "${compose[@]}" stop -t 660 worker background notifications
-  # This release's gateway answers with the notice once api and web stop.
-  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway
-  if (( resumable == 1 )); then
-    edge_answers
-    gated=1
-  fi
-  "${compose[@]}" stop -t 100 api web
+reason=$(full_release_reason)
+if [[ -z $reason ]]; then
+  echo 'Light release: only the application containers are replaced.'
+  release_lightly
+else
+  echo "Full release: $reason."
+  release_in_full
 fi
-switch_runtime
-switched=1
-probe_database api
-# Back up the running database before a new support image can modify its data directory.
-rm -f "$release/prerelease-backup.json"
-python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" --lock-fd 9 --kind prerelease
-sync -f "$release"
-"${compose[@]}" up -d postgres
-wait_for_database
-# RabbitMQ does not guarantee downgrades: the host's recovery reads which images opened this data.
-python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json opening-broker "$rabbitmq"
-"${compose[@]}" up -d rabbitmq
-# Once per maintenance, before the database changes, the reset helper's session names the object
-# that holds what the previous release served, kept on the data disk and counted by a throwaway
-# restore.
-record_recovery() {
-  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json record "$release/prerelease-backup.json" "${release##*/}"
-  recorded=1
-}
-if [[ -n $previous ]]; then record_recovery; fi
-"${compose[@]}" run --rm --no-deps migrate
-"${compose[@]}" run --rm --no-deps migrate pyracast migrate --check
-# Migrate creates the ledger table with the runtime role's default privileges; converge again.
-python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
-rm -f "$secrets/migration.env"
-
-# From here an application may send, so a restore of the recorded dump must hold until lifted.
-if (( recorded == 1 )); then
-  python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
-fi
-# Until this release is current, the host recovers with the previous one, which may not know
-# `background` and would leave it running.
-"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0
-ready
-if (( gated == 0 )); then edge_answers; fi
-# A mail failure must not undo a healthy release; the warning reaches the release log.
-if ! "${compose[@]}" exec -T api pyracast check_mail; then
-  echo "WARNING: the mail probe failed; run pyracast check_mail and fix mail before customers need it." >&2
-fi
-ln -sfn "$release" /opt/pyracast/current.next
-mv -Tf /opt/pyracast/current.next /opt/pyracast/current
-sync -f /opt/pyracast
-promoted=1
-"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background
 # The marker keeps the old units from starting until the new ones match the promoted scripts.
 bash "$release/deploy/install-units.sh" install "$release"
 finish_maintenance

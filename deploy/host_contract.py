@@ -160,8 +160,15 @@ SECRET_FILES = {
     "DATABASE_ENV_FILE": "database.env",
     "MIGRATION_ENV_FILE": "migration.env",
 }
-RELEASE_KEYS = (*IMAGE_KEYS, "SITE_ADDRESS", "ACME_EMAIL", *SECRET_FILES, "ORIGIN_PULL")
-ORIGIN_PULL_CA_KEY = "ORIGIN_PULL_CA"
+RELEASE_KEYS = (
+    *IMAGE_KEYS,
+    "SITE_ADDRESS",
+    "ACME_EMAIL",
+    *SECRET_FILES,
+    "ORIGIN_PULL",
+    "GATEWAY_ROUTES",
+    "ORIGIN_PULL_CA",
+)
 # Defaults in deploy/compose.yaml that only the smoke changes.
 COMPOSE_DEFAULTS = ("HTTP_BIND", "HTTPS_BIND", "LOCAL_HTTPS_BIND", "DATA_ROOT")
 

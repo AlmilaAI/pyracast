@@ -3,8 +3,9 @@
 One Compute Engine VM runs every service under Docker Compose behind Cloudflare; PostgreSQL, RabbitMQ and the
 gateway's certificates live on a persistent data disk. Hourly and pre-release dumps go to a private bucket
 that deletes each generation seven days after creation, as the public legal text promises; there is no
-point-in-time recovery and no failover. A release keeps the site in maintenance while it migrates and may run
-at any time. On the VM, `compose` stands for `docker compose --env-file deploy/release.env -f deploy/compose.yaml`,
+point-in-time recovery and no failover. A release may run at any time; it closes the site while it migrates,
+and only for seconds when nothing migrates and no support container changes. On the VM, `compose` stands for
+`docker compose --env-file deploy/release.env -f deploy/compose.yaml`,
 typed in full as root in `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
 `bash deploy/one-off.sh pyracast replay_forecast_method` runs a one-off the watchdog ignores and releases
 wait for).
