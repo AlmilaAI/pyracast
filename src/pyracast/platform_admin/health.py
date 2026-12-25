@@ -134,8 +134,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "meter_days_missing": Presentation(
         gettext_lazy("No production from the meter"),
         gettext_lazy(
-            "EPİAŞ has given no complete day for at least three days. Look first whether EPİAŞ "
-            "still publishes the plant's production, then at its market code."
+            "EPİAŞ has given fewer than 12 hours for each of the last three days. Look first "
+            "whether EPİAŞ still publishes the plant's production, then at its market code."
         ),
         PLANTS,
         "action",

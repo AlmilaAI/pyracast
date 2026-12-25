@@ -188,6 +188,11 @@ class JsonPathExists(models.Func):
     output_field = models.BooleanField()
 
 
+class JsonPathCount(models.Func):
+    template = "jsonb_array_length(jsonb_path_query_array(%(expressions)s::jsonpath, '{}', true))"
+    output_field = models.IntegerField()
+
+
 TIME_ITEMS = (
     'strict $[*] ? (@.type() != "string" || !(@ like_regex "^([01][0-9]|2[0-3]):[0-5][0-9]$"))'
 )

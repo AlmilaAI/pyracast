@@ -17,8 +17,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - Three alarms ask for the result, whatever stopped it: `regular_mail_not_planned` (no delivery 15 minutes after
   a due daily email, outside a restore hold), `full_stops_not_checked` (the first day waiting for
   [its check](full-stops.md) last changed two days ago; an older day reopened during
-  the morning forecasts raises it until they end) and `meter_days_missing` (a connected meter gave no
-  complete day among the last three due).
+  the morning forecasts raises it until they end) and `meter_days_missing` (a connected meter gave
+  fewer than 12 hours for each of the last three due days).
 - Production file imports count exhausted attempts of the last 24 hours, expired leases and unstarted waits
   past the quiet-and-lease window plus lag.
 - Weather checks stay active without plants. Each stopped point, open paid incident and paused or
