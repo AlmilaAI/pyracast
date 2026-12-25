@@ -390,6 +390,30 @@ def test_a_plant_with_another_calculation_waits_for_it(site: Site, client: Clien
     assert RetrospectiveRequest.objects.count() == 1
 
 
+@pytest.mark.parametrize(
+    ("waits_for", "said"),
+    [
+        ("review", "2 days cannot be renewed yet: The plant cannot be calculated at present (2)."),
+        ("calculation", "Another calculation is running for"),
+    ],
+)
+def test_failed_days_of_a_plant_that_waits_are_named_once(
+    site: Site, client: Client, waits_for: str, said: str
+) -> None:
+    system, _, facts = site
+    settle(started(facts, *DAYS[:2]), dict.fromkeys(DAYS[:2], "method_error"))
+    stored(facts, *DAYS[:2])
+    if waits_for == "review":
+        Region.objects.filter(pk=system.region.pk).update(status="suspended")
+    else:
+        other = started(facts, *DAYS[2:4])
+        RetrospectiveRequest.objects.filter(pk=other.pk).update(origin="automatic", actor=None)
+    page = operations(client)
+    assert said in page
+    assert "keep their earlier forecast" not in page
+    assert page.count("10 Nov 2026") == (1 if waits_for == "review" else 0)
+
+
 def test_one_plant_is_renewed_from_its_own_page(site: Site, client: Client) -> None:
     _, plant, facts = site
     stored(facts, DAYS[0], DAYS[2])

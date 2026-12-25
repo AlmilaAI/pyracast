@@ -348,8 +348,8 @@ def panel(rows: Sequence[PlantDays], now: datetime) -> dict[str, Any]:
     running = [row for row in rows if row.running]
     resting = [row for row in rows if not row.running]
     renewable = [row for row in resting if row.renewable]
-    kept = _reasons((row.plant, row.kept) for row in resting)
-    out_of_reach = _reasons((row.plant, row.out_of_reach) for row in resting)
+    kept = _reasons((row.plant, row.kept) for row in renewable)
+    out_of_reach = _reasons((row.plant, row.out_of_reach) for row in renewable)
     blocked = _reasons(
         (row.plant, dict.fromkeys(row.left, row.block)) for row in resting if row.block
     )
