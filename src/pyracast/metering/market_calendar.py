@@ -11,6 +11,8 @@ ROLLING_DAYS = 7
 ROLLING_MONTHS = 3
 # The market publishes a day's output on the next day (docs/MARKET.md), so one late day is no fault.
 SILENT_METER_DAYS = 3
+# Some plants' last evening hours never come, so a day counts as given from half of its hours on.
+GIVEN_DAY_HOURS = 12
 # A slot whose repairs keep failing after a request is repaired on at most this many nights, so a
 # deterministic failure ends visibly; each repair job ends after three requests.
 REPAIR_NIGHTS = 3

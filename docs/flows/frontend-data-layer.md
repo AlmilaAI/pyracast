@@ -5,6 +5,8 @@ How screens read and write: `web/src/lib/api`, `web/src/lib/idempotency.ts`, `we
 - Screens call the API only through the typed client in `web/src/lib/api` (CSRF and session headers, one
   retry of `session_busy`); the public language link is the one other caller. Read the session again after
   sign-in, sign-out or a password change: it carries the new tokens.
+- `web/src/features/session/opening.ts` asks for the session and the language's texts before the page
+  hydrates; the first render takes them over. Its code travels with every page, so it stays small.
 - Query keys start with the session owner and workspace and carry no language, so accounts and workspaces
   never share cached data and a language change reads the active queries again. Polls run only in a visible
   tab.

@@ -1,20 +1,19 @@
 {
     "tolerancePercent": 3,
     "firstLoad": {
-        "/app": 661058,
-        "/app/w/[tenantId]": 712119,
-        "/app/w/[tenantId]/inbox": 714094,
-        "/app/w/[tenantId]/members": 690006,
-        "/app/w/[tenantId]/trash": 685179,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 731087
+        "/tr": 556531,
+        "/app": 657819,
+        "/app/w/[tenantId]": 706314,
+        "/app/w/[tenantId]/inbox": 708948,
+        "/app/w/[tenantId]/members": 684334,
+        "/app/w/[tenantId]/trash": 679471,
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 737321
     },
     "onDemand": {
-        "PendingPlantSummary": 8117,
-        "Outages": 8596,
+        "PendingPlantSummary": 7854,
+        "Outages": 41615,
         "OpenLossCheck": 19478,
         "submitOutageChange": 1595,
-        "OutageCard": 8235,
-        "OutageCandidates": 10844,
         "ProductionSection": 53892,
         "ProductionImport": 13271,
         "ForecastPerformance": 25211,
@@ -24,12 +23,12 @@
         "RegimeSection": 13211,
         "MarketParticipantSection": 9061,
         "PlantOnboarding": 42998,
-        "tomorrowSheet": 7469,
+        "tomorrowSheet": 7452,
         "NewWorkspaceDialog": 5233,
         "workbookBlob": 89732,
         "copyState": 7452,
         "english": 86816,
         "turkish": 92289
     },
-    "otherOnDemand": 121365
+    "otherOnDemand": 104919
 }
