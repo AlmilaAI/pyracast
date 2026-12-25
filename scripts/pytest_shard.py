@@ -42,8 +42,8 @@ FAILED = {"failed", "error"}
 
 def parse_shard(value: str) -> tuple[int, int]:
     index, count = (int(part) for part in value.split("/"))
-    if not 1 <= index <= count or count < 2:
-        raise ValueError("A shard must be INDEX/COUNT with 1 <= INDEX <= COUNT and COUNT >= 2")
+    if not 1 <= index <= count:
+        raise ValueError("A shard must be INDEX/COUNT with 1 <= INDEX <= COUNT")
     return index, count
 
 
@@ -63,6 +63,15 @@ def suite_modules(config: pytest.Config) -> list[str]:
             if not path.is_relative_to(browser)
         }
     )
+
+
+def modules_to_share(config: pytest.Config) -> list[str]:
+    """The modules the command names, or the whole suite."""
+    root = config.rootpath
+    named = [root / module_of(argument) for argument in config.args]
+    if named and all(path.is_file() for path in named):
+        return sorted({path.relative_to(root).as_posix() for path in named})
+    return suite_modules(config)
 
 
 def measured_seconds(durations: Path) -> dict[str, Fraction]:
@@ -143,7 +152,7 @@ def run_identity() -> dict[str, str]:
 class PartSelection:
     def __init__(self, shard: str, config: pytest.Config) -> None:
         self.index, self.count = parse_shard(shard)
-        self.modules = suite_modules(config)
+        self.modules = modules_to_share(config)
         self.measured = measured_seconds(config.rootpath / DURATIONS)
         self.units = shared_out(self.modules, self.measured, self.count)[self.index - 1]
         others = set(self.modules) - {unit.module for unit in self.units}
