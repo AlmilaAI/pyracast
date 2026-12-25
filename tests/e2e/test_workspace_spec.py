@@ -1,11 +1,13 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
+from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants import operations
-from pyracast.plants.capacity import Values
+from pyracast.plants.capacity import Values, local_day
 from pyracast.plants.models import CapacityOrigin, Plant, PlantCapacity, ProductionObservation
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
@@ -29,6 +31,12 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth
 def test_a_member_configures_plants_production_and_forecast_mail(
     web_gateway: Gateway, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Pin to midday in plant time so the browser outage (now - 10 min) never crosses midnight into
+    # yesterday's meter history, which would queue a forecast renewal without a worker running.
+    midday = local_day_bounds(local_day(timezone.now(), "Europe/Istanbul"), "Europe/Istanbul")[
+        0
+    ] + timedelta(hours=12)
+    monkeypatch.setattr(timezone, "now", lambda: midday)
     accounts = seed_accounts()
     system = accounts.system
     days = seed_forecast_days(system)
