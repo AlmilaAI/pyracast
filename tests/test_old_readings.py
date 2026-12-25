@@ -30,7 +30,7 @@ from pyracast.shared_correction.old_readings import (
 from pyracast.shared_correction.repaired_base import YearBase
 from pyracast.shared_correction.version import NewBaseDiagnostics
 from tests.support.last_days import CENTRE_CASES, TOMORROW, without_readings_since
-from tests.support.shared_correction import DAY, invented_plant, with_meter
+from tests.support.shared_correction import DAY, invented_plant, with_meter, without_runs
 
 YESTERDAY = TOMORROW - 2 * DAY
 RECORD_DAYS = 200
@@ -173,6 +173,22 @@ def test_a_level_of_more_than_a_year_ago_no_longer_counts(monkeypatch: pytest.Mo
 
     assert level is not None
     assert level[index] == np.median(newest[index - 20 - 29 : index - 20 + 1])
+
+
+def test_a_weather_model_begun_since_the_last_reading_has_no_level_of_the_year() -> None:
+    first_run = YESTERDAY - 13 * DAY
+    record = BaseRecord(
+        without_runs(
+            without_readings_since(_plant(), first_run),
+            lambda run: run.member is Member.IFS025 and run.day < first_run,
+        )
+    )
+    index = record.world.days.index(TOMORROW)
+
+    of_the_year = YearBase(record.base, index, index - 2 - 14)
+
+    assert of_the_year.level(Member.IFS025, index) is None
+    assert of_the_year.levelled(index) == tuple(m for m in Member if m is not Member.IFS025)
 
 
 @pytest.mark.parametrize(("days_unread", "model"), [(14, "centres_and_last_days"), (15, "centres")])
