@@ -4,6 +4,7 @@ from collections import Counter
 from django.core.management.base import CommandError
 from django.db import transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 from psycopg import sql
 
@@ -96,6 +97,9 @@ def holds_replaced_history(connection: BaseDatabaseWrapper) -> bool:
 
 def adopt_new_history(connection: BaseDatabaseWrapper, *, write: bool) -> None:
     """Gives a database built by the replaced migrations the ledger of the new ones."""
+    # The replaced ledger holds every name of the new one, so Django's own check of the
+    # migrations of other packages answers before the ledger changes.
+    MigrationLoader(connection).check_consistent_history(connection)
     recorder = MigrationRecorder(connection)
     replaced = recorder.migration_qs.filter(app__in={app for app, _ in REPLACED})
     with transaction.atomic(using=connection.alias):

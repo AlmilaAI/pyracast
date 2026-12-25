@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connections
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.migrations.exceptions import InconsistentMigrationHistory
 from django.db.migrations.recorder import MigrationRecorder
 from psycopg import sql
 
@@ -126,6 +127,29 @@ def test_any_other_state_is_refused_and_left_as_it_is(
         with pytest.raises(CommandError, match="Nothing was changed") as refusal:
             call_command("migrate", database=earlier, verbosity=0, **options)
         assert named in str(refusal.value)
+        assert state(db) == before
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [("orchestration", "zero"), ("plants",), ("--fake",), ("--fake-initial",)],
+    ids=["backwards", "one-app", "fake", "fake-initial"],
+)
+def test_only_the_plain_command_adopts(earlier: str, arguments: tuple[str, ...]) -> None:
+    before = state(connections[earlier])
+    for plan in (True, False):
+        with pytest.raises(CommandError, match="Nothing was changed"):
+            call_command("migrate", *arguments, database=earlier, plan=plan, verbosity=0)
+        assert state(connections[earlier]) == before
+
+
+def test_a_missing_migration_of_another_package_is_refused(earlier: str) -> None:
+    db = connections[earlier]
+    MigrationRecorder(db).migration_qs.filter(app="auth", name="0001_initial").delete()
+    before = state(db)
+    for plan in (True, False):
+        with pytest.raises(InconsistentMigrationHistory, match=r"dependency auth\.0001_initial"):
+            call_command("migrate", database=earlier, plan=plan, interactive=False, verbosity=0)
         assert state(db) == before
 
 

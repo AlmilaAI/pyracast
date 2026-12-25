@@ -203,6 +203,11 @@ class Command(DjangoMigrateCommand):
                     raise CommandError(
                         "This database holds the replaced migrations; migrate adopts the new ones."
                     )
+                if options["app_label"] or options["fake"] or options["fake_initial"]:
+                    raise CommandError(
+                        "This database holds the replaced migrations. Nothing was changed; run "
+                        "migrate without an app and without --fake to adopt the new ones."
+                    )
                 adopt_new_history(connection, write=not options["plan"])
                 if options["plan"]:
                     self.stdout.write("Planned: replace the migration history by the new one.")
