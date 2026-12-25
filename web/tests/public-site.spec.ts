@@ -4,6 +4,7 @@ import { test, expect } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
 import { legalCopy } from "../src/features/public-site/legal-copy";
+import exampleMail from "../src/features/public-site/example-mail.json";
 import { publicMetadata } from "../src/lib/public-metadata";
 import enCore from "../messages/en/core.json";
 import trCore from "../messages/tr/core.json";
@@ -207,9 +208,9 @@ test("public home pages remain usable with enlarged text and keyboard navigation
                 () => document.documentElement.scrollWidth <= window.innerWidth,
             ),
         ).toBe(true);
-        const signupLinks = page.locator('a[href*="signup=1"]');
-        await expect(signupLinks.first()).toBeVisible();
-        for (const link of await signupLinks.all()) {
+        const askLinks = page.locator('main a[href*="?subject="]');
+        await expect(askLinks).toHaveCount(2);
+        for (const link of await askLinks.all()) {
             await expect(link).toBeVisible();
             const box = await link.boundingBox();
             expect(box!.width).toBeLessThanOrEqual(640);
@@ -217,6 +218,86 @@ test("public home pages remain usable with enlarged text and keyboard navigation
         }
     }
 });
+
+for (const [path, language, plant] of [
+    ["/", "en", "Example Solar Plant"],
+    ["/tr/", "tr", "Örnek GES"],
+] as const) {
+    test(`public ${path} shows the morning email as a phone shows it`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(path);
+        const { subject, attachment, html } = exampleMail[language];
+        const shown = page.locator("figure");
+        await expect(shown.getByText(subject)).toBeInViewport();
+        await expect(shown.getByText(attachment)).toBeVisible();
+        await expect(shown.getByText(plant, { exact: true })).toBeVisible();
+        const message = shown.locator("table").first();
+        const writing = (table: Element) => {
+            const from = table.getBoundingClientRect();
+            return [...table.querySelectorAll("p, span, a, th, td")]
+                .filter((element) =>
+                    [...element.childNodes].some(
+                        (node) =>
+                            node.nodeType === Node.TEXT_NODE &&
+                            node.textContent!.trim(),
+                    ),
+                )
+                .map((element) => {
+                    const box = element.getBoundingClientRect();
+                    const { color, fontSize } = getComputedStyle(element);
+                    return {
+                        text: element.textContent,
+                        left: Math.round(box.left - from.left),
+                        top: Math.round(box.top - from.top),
+                        width: Math.round(box.width),
+                        color,
+                        fontSize,
+                    };
+                });
+        };
+        const onThePage = await message.evaluate(writing);
+        expect(onThePage.length).toBeGreaterThan(20);
+        const { width } = (await message.boundingBox())!;
+        await page.setContent(
+            `<!doctype html><body style="margin:0"><div style="width:${width}px">${html}</div>`,
+        );
+        expect(
+            await page.locator("table").first().evaluate(writing),
+            "the page's own styles leave the email alone",
+        ).toEqual(onThePage);
+    });
+
+    test(`public ${path} has one next step, an email about the reader's plant`, async ({
+        page,
+    }) => {
+        await page.goto(path);
+        const steps = page.locator('main a[href*="?subject="]');
+        await expect(steps).toHaveCount(2);
+        const [first, last] = await steps.evaluateAll((links) =>
+            links.map((link) => (link as HTMLAnchorElement).href),
+        );
+        expect(first).toBe(last);
+        const draft = new URL(first!);
+        expect(draft.pathname).toBe("info@pyracast.app");
+        expect(draft.searchParams.get("subject")).toMatch(/plant|santral/i);
+        expect(draft.searchParams.get("body")).toMatch(
+            /^[^\r\n]+: \r\n[^\r\n]*(licensed|lisans)[^\r\n]*: \r\n$/i,
+        );
+        const address = page
+            .locator("main")
+            .getByRole("link", { name: "info@pyracast.app", exact: true });
+        await expect(address).toHaveCount(2);
+        await expect(
+            address.first(),
+            "a reader without a mail program sees where to write",
+        ).toBeInViewport({ ratio: 1 });
+        await expect(
+            page.locator('main a[href]:not([href^="mailto:"])'),
+        ).toHaveCount(0);
+    });
+}
 
 test("search discovery contains only public canonical pages", async ({
     request,
