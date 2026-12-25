@@ -562,9 +562,9 @@ def test_part_limits_nest_from_test_to_job() -> None:
     test_limit = int(pytest_settings["timeout"])
 
     assert pytest_settings["timeout_method"] == "thread"
-    assert pytest_settings["faulthandler_timeout"] < test_limit
     (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
     assert int(session) == 1620
+    assert test_limit < pytest_settings["faulthandler_timeout"] < int(session)
     assert tests["timeout-minutes"] == 34
     assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
     assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 39
