@@ -49,9 +49,7 @@ from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import update_start
 from pyracast.update_clock import (
     bid_finish_end,
-    bid_sale_quiet_end,
     catch_up_checks,
-    in_bid_closing_quiet,
     is_bid_slot,
     is_morning,
     morning_reference,
@@ -1200,7 +1198,7 @@ def _compute_bid(
     prepared = prepare(site, claim_now, {}, target_days=(tomorrow,), meter_known_by=claim_now)
     weather_ids = tuple(cast(list[int], prepared.manifest["weather_ids"]))
     started = _compute_start(elapsed)
-    rows = issue.compute_rows(
+    (row,) = issue.compute_rows(
         site,
         cast(PlantConfiguration, lease.configuration),
         prepared,
@@ -1208,12 +1206,7 @@ def _compute_bid(
         retry_database_errors=True,
         label=max(lease.job.slot_at, claim_now),
     )
-    if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
-        raise ComputationError
-    row = next((item for item in rows if item.target_date == tomorrow), None)
-    if row is None:
-        return None, weather_ids, "run_unused"
-    if row.diagnostics.get(FAILED_VERSIONS):
+    if row.status == MethodIssueStatus.METHOD_ERROR or row.diagnostics.get(FAILED_VERSIONS):
         raise ComputationError
     ok, reason = accepts_bid_row(row, morning_row, bid_starts_at)
     return (row if ok else None), weather_ids, reason
@@ -1248,10 +1241,6 @@ def _deliver_bid(lease: Lease, elapsed: Callable[[], float]) -> None:
             if not (current := lease.current(weather_ids)):
                 return
             job, now = current
-            if in_bid_closing_quiet(now):
-                job.attempts = max(0, job.attempts - 1)
-                _wait_until(job, bid_sale_quiet_end(morning), error="")
-                return
             job.attempts = max(0, job.attempts - 1)
             if row is not None:
                 if not MethodIssue.objects.filter(

@@ -116,10 +116,6 @@ def bid_finish_end(morning: datetime) -> datetime:
     return datetime.combine(morning.astimezone(UTC).date(), BID_FINISH_END_UTC)
 
 
-def bid_sale_quiet_end(morning: datetime) -> datetime:
-    return datetime.combine(morning.astimezone(UTC).date(), BID_SALE_QUIET_END_UTC)
-
-
 def in_bid_closing_quiet(now: datetime, horizon: timedelta = timedelta()) -> bool:
     end = now + horizon
     today = now.astimezone(UTC).date()

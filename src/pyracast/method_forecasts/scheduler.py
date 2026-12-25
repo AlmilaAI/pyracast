@@ -40,7 +40,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.plants.morning_work import issuable_plant, morning_phase
+from pyracast.plants.morning_work import at_a_bid_slot, issuable_plant, morning_phase
 from pyracast.plants.present_version import at_the_morning, of_the_morning
 from pyracast.regions.customer_order import (
     plant_rank,
@@ -116,9 +116,7 @@ def _schedule_bid_round(now: datetime) -> None:
     expired = Q(slot_at__lt=morning)
     if now >= bid_finish_end(morning):
         expired |= Q(slot_at__gt=morning, slot_at__lt=morning + timedelta(days=1))
-    _supersede(
-        MethodSlotJob.objects.filter(morning_phase(), ~at_the_morning("slot_at"), expired), now
-    )
+    _supersede(MethodSlotJob.objects.filter(morning_phase(), at_a_bid_slot(), expired), now)
     if (
         now < morning + ROUND_PROTECT_AFTER
         or now >= bid_finish_end(morning)
@@ -198,7 +196,9 @@ def silent_forecasts_in_turn(
     """Forecasts nobody outside Pyracast sees: they follow all others, so while the morning goes on
     a long wait is no fault."""
     return open_method_slots(now, now).filter(
-        morning_goes_on(now), unseen_by_customers("plant__region", region_ids, customers)
+        at_the_morning("slot_at"),
+        morning_goes_on(now),
+        unseen_by_customers("plant__region", region_ids, customers),
     )
 
 

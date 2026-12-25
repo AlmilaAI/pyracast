@@ -337,14 +337,17 @@ def test_quarter_hours_offset_and_invisible_shoulder_changes(morning: Morning) -
     morning.sent()
     morning.publish(SLOT + MINUTE, hours=(0.0044, 50))
     _no_change(morning, SLOT + MINUTE)
-    morning.publish(CHANGE, hours=(0, 50))
+    # Dim shoulder hour below 2% of 100 MW AC capacity stays suppressed.
+    morning.publish(SLOT + 2 * MINUTE, hours=(0, 50))
+    _no_change(morning, SLOT + 2 * MINUTE)
+    morning.publish(CHANGE, hours=(2.1, 50))
     row = morning.update(CHANGE)
     assert process_notification(row.pk, DUE)
     p = morning.system
     set_plant_forecast_interval(
         Member(p.member), p.tenant.pk, p.region.pk, morning.facts.plant_id, 15
     )
-    morning.publish(NOON, hours=(0.01, 50), quarters=True)
+    morning.publish(NOON, hours=(0, 50), quarters=True)
     plan = morning.update(SALE + 5 * MINUTE, "plan")
     assert process_notification(plan.pk, plan.scheduled_for)
     plan.refresh_from_db()
