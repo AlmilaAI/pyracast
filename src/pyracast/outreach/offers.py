@@ -11,9 +11,11 @@ from django.utils.translation import gettext as _
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
+    COVERED_UNTIL,
     HOLDING,
     LAST_DAY,
     TRANSMITTED,
+    UNSETTLED,
     HeldBack,
     Offer,
     OfferCounter,
@@ -127,20 +129,35 @@ def regions_of(offer: Offer) -> list[int]:
     ]
 
 
-def accepted_offer_from(region: Region, day: date) -> Offer | None:
-    """The accepted offer that covers `day` or starts later: its days must be delivered."""
-    accepted = Offer.objects.filter(state=OfferState.ACCEPTED, ends_on__gte=day).select_related(
-        "mail", "plant"
+def _offers_for(region: Region, offers: QuerySet[Offer]) -> list[Offer]:
+    return [
+        offer
+        for offer in offers.select_related("mail", "plant").order_by("pk")
+        if region.pk in regions_of(offer)
+    ]
+
+
+def accepted_offers_from(region: Region, day: date) -> list[Offer]:
+    """The accepted offers that cover `day` or start later: their days must be delivered."""
+    covering = Offer.objects.alias(covered_to=COVERED_UNTIL).filter(
+        state=OfferState.ACCEPTED, covered_to__gte=day
     )
-    return next(
-        (offer for offer in accepted.order_by("pk") if region.pk in regions_of(offer)), None
+    return _offers_for(region, covering)
+
+
+def open_offers(region: Region, today: date) -> list[Offer]:
+    """Those the plant's firm may still accept."""
+    waiting = Offer.objects.alias(held_until=LAST_DAY).filter(
+        state__in=UNSETTLED, held_until__gte=today
     )
+    return _offers_for(region, waiting)
 
 
 def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Iterator[Offer]:
     """Those of the others for the same plant and an overlapping period."""
     overlapping = (
-        others.filter(starts_on__lte=offer.ends_on, ends_on__gte=offer.starts_on)
+        others.alias(covered_to=COVERED_UNTIL)
+        .filter(starts_on__lte=offer.covered_until, covered_to__gte=offer.starts_on)
         .exclude(pk=offer.pk)
         .select_related("mail")
         .defer(*MAIL_BODY)

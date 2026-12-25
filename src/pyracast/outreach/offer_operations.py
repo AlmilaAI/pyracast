@@ -15,6 +15,7 @@ from pyracast.accounts.authorization import Platform
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.outreach.forecast_delivery import turn_on_for_accepted
 from pyracast.outreach.invoices import valid_invoice
+from pyracast.outreach.last_mail_operations import follow_offer, lock_plants
 from pyracast.outreach.models import (
     HOLDING,
     TRANSMITTED,
@@ -134,6 +135,8 @@ class OfferAnswer(models.TextChoices):
     NONE = ""
     TALKING = "talking"
     ACCEPTED = "accepted"
+    # Accepted and left early; the offer stays accepted.
+    ENDED = "ended"
     DECLINED = "declined"
     NEW_TERMS = "new_terms"
     UNDELIVERED = "undelivered"
@@ -145,6 +148,7 @@ _RESULTS: dict[OfferAnswer, tuple[OfferState | None, str]] = {
     OfferAnswer.NONE: (OfferState.OPEN, ""),
     OfferAnswer.TALKING: (OfferState.TALKING, OutreachOutcome.ANSWERED),
     OfferAnswer.ACCEPTED: (OfferState.ACCEPTED, OutreachOutcome.ANSWERED),
+    OfferAnswer.ENDED: (None, OutreachOutcome.ANSWERED),
     OfferAnswer.DECLINED: (OfferState.DECLINED, OutreachOutcome.ANSWERED),
     OfferAnswer.NEW_TERMS: (OfferState.NEW_TERMS, OutreachOutcome.ANSWERED),
     OfferAnswer.UNDELIVERED: (OfferState.UNDELIVERED, OutreachOutcome.NOT_DELIVERED),
@@ -153,6 +157,8 @@ _RESULTS: dict[OfferAnswer, tuple[OfferState | None, str]] = {
 
 
 def answer_of(offer: Offer) -> OfferAnswer:
+    if offer.ended_on is not None:
+        return OfferAnswer.ENDED
     if offer.state != OfferState.OPEN:
         return OfferAnswer(offer.state)
     refuses = offer.mail.outcome == OutreachOutcome.NO_MORE_MAIL
@@ -165,6 +171,14 @@ class Acceptance:
     role: str
     on: date
     sentence: str
+
+
+@dataclass(frozen=True)
+class EarlyEnd:
+    """The last day the offer covers, and who of the firm asked for it and when."""
+
+    on: date
+    asked_by: str
 
 
 def _keep_open(offer: Offer, until: date, today: date) -> None:
@@ -209,6 +223,22 @@ def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
     offer.accepted_on, offer.acceptance = acceptance.on, acceptance.sentence
 
 
+def _end_early(offer: Offer, end: EarlyEnd) -> None:
+    if offer.state != OfferState.ACCEPTED or offer.accepted_on is None:
+        raise ConflictError(ErrorCode.CONFLICT, _("Only an accepted offer can end early."))
+    if not offer.accepted_on <= end.on <= offer.ends_on:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Choose a day between %(first)s and %(last)s.")
+            % {
+                "first": formats.date_format(offer.accepted_on, "j F Y"),
+                "last": formats.date_format(offer.ends_on, "j F Y"),
+            },
+            field="ended_on",
+        )
+    offer.ended_on, offer.end_asked_by = end.on, end.asked_by
+
+
 def refuse_old_page(mail: OutreachMail, revision: int) -> None:
     if mail.revision != revision:
         raise ConflictError(
@@ -230,12 +260,15 @@ def record_answer(
     acceptance: Acceptance | None,
     note: str,
     open_until: date | None = None,
+    end: EarlyEnd | None = None,
 ) -> None:
     """Every answer ends a reminder that has not left, and a yes turns the forecasts on again."""
     operator = _operator(access)
+    answered = Offer.objects.select_related("mail", "plant").get(mail_id=mail_id)
     if answer == OfferAnswer.ACCEPTED:
-        accepted = Offer.objects.select_related("mail", "plant").get(mail_id=mail_id)
-        turn_on_for_accepted(operator, accepted)
+        turn_on_for_accepted(operator, answered)
+    else:
+        lock_plants([answered])
     lock_day()
     # Mails before their offer, as the worker locks them.
     mails = OutreachMail.objects.select_for_update(of=("self",)).order_by("pk")
@@ -257,8 +290,8 @@ def record_answer(
                 _("An invoice stands for this offer. Cancel the invoice first.")
                 if invoice.paid_on is None
                 else _(
-                    "This plant has an accepted offer until %(day)s and its invoice is paid. Ask "
-                    "us before you change the answer."
+                    "This plant has an accepted offer until %(day)s and its invoice is paid. If "
+                    "the company leaves earlier, choose that the offer ended."
                 )
                 % {"day": formats.date_format(offer.ends_on, "j F Y")},
                 field="answer",
@@ -266,6 +299,9 @@ def record_answer(
         offer.state = state
         offer.accepted_by = offer.accepted_role = offer.acceptance = ""
         offer.accepted_on = None
+        offer.ended_on, offer.end_asked_by = None, ""
+    if end is not None and answer == OfferAnswer.ENDED:
+        _end_early(offer, end)
     if acceptance is not None and answer == OfferAnswer.ACCEPTED:
         _accept(offer, acceptance, istanbul_day(now))
     if open_until is not None and answer == OfferAnswer.TALKING:
@@ -285,15 +321,18 @@ def record_answer(
             "accepted_on",
             "acceptance",
             "confirmed_on",
+            "ended_on",
+            "end_asked_by",
         ]
     )
+    follow_offer(operator, offer)
     if answer == OfferAnswer.NO_MORE_MAIL:
         record_mail_refusal(mail, RefusalSource.TOLD, now, recorded_by=operator.pk)
-    evidence = (
-        f" {offer.accepted_by}, {offer.accepted_role}, {offer.accepted_on}: {offer.acceptance}"
-        if answer == OfferAnswer.ACCEPTED
-        else ""
-    )
+    evidence = {
+        OfferAnswer.ACCEPTED: f" {offer.accepted_by}, {offer.accepted_role}, "
+        f"{offer.accepted_on}: {offer.acceptance}",
+        OfferAnswer.ENDED: f" Last covered day {offer.ended_on}, {offer.end_asked_by}.",
+    }.get(answer, "")
     extended = f" Open until {offer.last_day}." if offer.last_day != last_day else ""
     message = f"Offer {offer.number}: {answer or 'no answer'}.{extended}{evidence}"
     _log(operator, mail, CHANGE, message)

@@ -1,6 +1,6 @@
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import date, datetime
 from html import unescape
 from io import StringIO
@@ -255,8 +255,8 @@ def test_a_press_that_gets_its_lock_after_midnight_ends_the_new_day(
 ) -> None:
     locked = forecast_delivery._locked
 
-    def waited(region_id: int) -> list[Region]:
-        regions = locked(region_id)
+    def waited(region_ids: Collection[int]) -> list[Region]:
+        regions = locked(region_ids)
         plant.at(at("00:01", TOMORROW))
         return regions
 
@@ -302,7 +302,7 @@ def test_an_accepted_offer_refuses_the_stop(plant: Morning, typed: bool) -> None
     offer = offer_of(plant, state=OfferState.ACCEPTED, typed=typed)
 
     until = date_format(offer.ends_on, "j F Y")
-    with pytest.raises(ConflictError, match=rf"until {until} \({offer.number}\)\. Ask us"):
+    with pytest.raises(ConflictError, match=rf"until {until} \({offer.number}\)\. If the company"):
         stop(plant)
 
     Offer.objects.update(starts_on=TODAY - 90 * DAY, ends_on=TODAY, valid_until=TODAY)
@@ -372,7 +372,7 @@ def test_a_yes_that_fits_two_plants_turns_none_on_and_asks_which(plant: Morning)
     def asked() -> list[int]:
         shown = client.get(page)
         assert shown.status_code == 200
-        listed = [region.pk for region in shown.context["stopped_plants"]]
+        listed = [region.pk for region in shown.context["ending_plants"]]
         links = [reverse("admin:workspace_plant", args=(pk,)) for pk in listed]
         assert all(link in shown.content.decode() for link in links)
         return listed

@@ -1,10 +1,10 @@
-from datetime import date
+from datetime import date, timedelta
 
 from django.conf import settings
 from django.contrib.postgres.constraints import ExclusionConstraint
 from django.contrib.postgres.fields import DateRangeField, RangeBoundary, RangeOperators
 from django.db import models
-from django.db.models import Case, F, Q, When
+from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Coalesce
 
 from pyracast.accounts.models import Tenant
@@ -295,15 +295,16 @@ class OfferState(models.TextChoices):
 # An offer that expired keeps its state; its date says that it binds no longer.
 UNSETTLED = (OfferState.OPEN, OfferState.TALKING)
 HOLDING = (*UNSETTLED, OfferState.ACCEPTED)
-# `Offer.last_day` for a query or a constraint.
+# `Offer.last_day` and `Offer.covered_until` for a query or a constraint.
 LAST_DAY = Coalesce("extended_until", "valid_until")
+COVERED_UNTIL = Coalesce("ended_on", "ends_on")
 
 
 class DaysInclusive(models.Func):
     function = "DATERANGE"
     output_field = DateRangeField()
 
-    def __init__(self, first: str, last: str | Case) -> None:
+    def __init__(self, first: str, last: str | Case | Coalesce) -> None:
         super().__init__(first, last, RangeBoundary(inclusive_lower=True, inclusive_upper=True))
 
 
@@ -315,10 +316,13 @@ def _one_offer(name: str, *plant: str, condition: Q) -> ExclusionConstraint:
         name=name,
         expressions=[
             *((field, RangeOperators.EQUAL) for field in plant),
-            (DaysInclusive("starts_on", "ends_on"), RangeOperators.OVERLAPS),
+            (DaysInclusive("starts_on", COVERED_UNTIL), RangeOperators.OVERLAPS),
             (DaysInclusive("issued_on", held_until), RangeOperators.OVERLAPS),
         ],
-        condition=Q(state__in=HOLDING) & condition,
+        # One that ended before its first day holds none; its range would be refused.
+        condition=Q(state__in=HOLDING)
+        & (Q(ended_on__isnull=True) | Q(ended_on__gte=F("starts_on")))
+        & condition,
     )
 
 
@@ -363,6 +367,9 @@ class Offer(models.Model):
     acceptance = models.CharField(max_length=500, blank=True, default="")
     # The day we confirmed the acceptance to the firm by hand.
     confirmed_on = models.DateField(null=True)
+    # An accepted offer the firm left early covers no later day; it stays accepted and paid.
+    ended_on = models.DateField(null=True)
+    end_asked_by = models.CharField(max_length=200, blank=True, default="", db_default="")
 
     class Meta:
         constraints = (
@@ -410,6 +417,15 @@ class Offer(models.Model):
                 | Q(state=OfferState.ACCEPTED, confirmed_on__gte=F("accepted_on")),
                 name="%(class)s_confirmed_chk",
             ),
+            models.CheckConstraint(
+                condition=Q(ended_on__isnull=True, end_asked_by="")
+                | (
+                    Q(state=OfferState.ACCEPTED)
+                    & Q(ended_on__gte=F("accepted_on"), ended_on__lte=F("ends_on"))
+                    & ~Q(end_asked_by="")
+                ),
+                name="%(class)s_ended_chk",
+            ),
             _one_offer("%(class)s_plant_excl", "plant", condition=Q(plant__isnull=False)),
             _one_offer(
                 "%(class)s_typed_plant_excl",
@@ -430,10 +446,14 @@ class Offer(models.Model):
     def last_day(self) -> date:
         return self.extended_until or self.valid_until
 
+    @property
+    def covered_until(self) -> date:
+        return self.ended_on or self.ends_on
+
     def binds(self, today: date) -> bool:
         """The firm may still accept it, or has."""
         if self.state == OfferState.ACCEPTED:
-            return self.ends_on >= today
+            return self.covered_until >= today
         return self.state in UNSETTLED and self.last_day >= today
 
 
@@ -465,6 +485,61 @@ class Invoice(models.Model):
 
     def __str__(self) -> str:
         return f"Invoice {self.number}"
+
+
+# The firm knows at least this long before its forecasts end.
+NOTICE = timedelta(days=7)
+
+
+class LastMailDayEnd(models.TextChoices):
+    MOVED = "moved"
+    ACCEPTED = "accepted"
+    WITHDRAWN = "withdrawn"
+    STOPPED = "stopped"
+    RESTORED = "restored"
+
+
+class LastMailDay(models.Model):
+    """The day the operator named for a plant's last forecast email; without a row nothing ends,
+    and no day ends anything by itself. A day that moves is a new row."""
+
+    plant = models.ForeignKey(Plant, on_delete=models.CASCADE)
+    day = models.DateField()
+    trial = models.BooleanField()
+    set_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    set_at = models.DateTimeField()
+    # The day we wrote to the firm; from then on the emails and the Forecast page say it too.
+    told_on = models.DateField(null=True)
+    told_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    closed_as = models.CharField(max_length=9, choices=LastMailDayEnd, blank=True, default="")
+    closed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            choices_check("closed_as", LastMailDayEnd, blank=True),
+            models.UniqueConstraint(
+                fields=("plant",), condition=Q(closed_as=""), name="%(class)s_one_open_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(closed_as="", closed_at__isnull=True)
+                | (~Q(closed_as="") & Q(closed_at__isnull=False)),
+                name="%(class)s_closed_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(told_on__isnull=True, told_by__isnull=True)
+                | Q(
+                    told_on__isnull=False,
+                    told_by__isnull=False,
+                    day__gte=F("told_on") + Value(NOTICE),
+                ),
+                name="%(class)s_told_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Last mail day {self.day}"
 
 
 class OfferCounter(models.Model):
