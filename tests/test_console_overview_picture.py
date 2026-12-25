@@ -321,6 +321,12 @@ def test_plants_read_together_keep_the_steps_each_has_alone(
         OfficialScheduleMapping.objects.create(plant=replaced, starts_on=TODAY)
         expected[replaced.pk] = ScheduleSteps(review=missing, basis=False, missed=0)
 
+    later = sibling_plant(system)
+    partly_confirmed = _linked_plan(system, later, "waiting", number=814)
+    stored_snapshot(partly_confirmed, TODAY - 3 * DAY, NOW)
+    _confirm_basis(system, partly_confirmed, TODAY - 2 * DAY)
+    expected[later.pk] = ScheduleSteps(review=False, basis=True, missed=0)
+
     changed = sibling_plant(system)
     before = _linked_plan(system, changed, "waiting", number=811)
     after = OfficialScheduleMapping.objects.create(plant=changed, starts_on=TODAY - 2 * DAY)

@@ -278,8 +278,15 @@ def _stored_days_before_confirmation(
 def _unconfirmed_days(
     plant_ids: Collection[int],
 ) -> QuerySet[WithAnnotations[ScheduleReceipt, StoredDayScope]]:
+    confirmed_from_start = OfficialScheduleBasis.objects.filter(
+        mapping_id=OuterRef("pk"),
+        knowledge__available_at__isnull=False,
+        starts_on__lte=OuterRef("starts_on"),
+    )
     mappings = eligible_mappings().filter(
-        plant_id__in=plant_ids, source=OfficialScheduleSource.EPIAS_PMS
+        ~Exists(confirmed_from_start),
+        plant_id__in=plant_ids,
+        source=OfficialScheduleSource.EPIAS_PMS,
     )
     return _stored_days_before_confirmation(ScheduleReceipt.objects.filter(mapping__in=mappings))
 
