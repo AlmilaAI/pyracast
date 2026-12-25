@@ -14,6 +14,7 @@ from .contract import (
     HourlyWeather,
     PanelArray,
     Site,
+    TimeArray,
 )
 from .irradiance import Components
 
@@ -29,9 +30,15 @@ class HourSky:
     shaped: Components
 
 
-def hour_sky(site: Site, weather: HourlyWeather) -> HourSky:
+def sun_path(site: Site, starts: TimeArray) -> sun.SunPath:
+    """At the sub-hour midpoints of the hours, as `hour_sky` and `hourly_chain` take it."""
+    return sun.sun_path(site, starts[:, None] + _MIDPOINT_OFFSETS)
+
+
+def hour_sky(site: Site, weather: HourlyWeather, path: sun.SunPath | None = None) -> HourSky:
     midpoints = weather.starts[:, None] + _MIDPOINT_OFFSETS
-    position = sun.solar_positions(site, midpoints, weather.temperature_c[:, None])
+    path = path or sun_path(site, weather.starts)
+    position = path.seen_through_air(weather.temperature_c[:, None])
     extra = irradiance.extra_radiation(midpoints)
     clear = irradiance.clear_sky(
         position.shape_zenith,
@@ -174,7 +181,10 @@ def _joined(spans: list[ChainMatrices]) -> ChainMatrices:
 
 
 def hourly_chain(
-    site: Site, layouts: Sequence[LayoutInService], weather: HourlyWeather
+    site: Site,
+    layouts: Sequence[LayoutInService],
+    weather: HourlyWeather,
+    path: sun.SunPath | None = None,
 ) -> ChainMatrices:
     sun.validate_hour_starts(weather.starts)
     for values in (
@@ -194,5 +204,5 @@ def hourly_chain(
         | np.isnan(weather.dhi)
         | np.isnan(weather.temperature_c)
     )
-    sky = hour_sky(site, weather)
+    sky = hour_sky(site, weather, path)
     return _joined([_layout_power(layout, sky, weather, missing) for layout in layouts])

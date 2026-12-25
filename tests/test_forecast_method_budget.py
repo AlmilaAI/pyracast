@@ -122,9 +122,9 @@ def test_monthly_layouts_compute_only_the_arrays_in_force_within_the_budget(
         mounts.append(mount)
         return mount_plane(mount, *args)
 
-    def counted_sky(site: Any, weather: Any) -> Any:
+    def counted_sky(site: Any, weather: Any, *path: Any) -> Any:
         skies.append(len(weather.starts))
-        return hour_sky(site, weather)
+        return hour_sky(site, weather, *path)
 
     def per_member(*args: Any) -> Any:
         before = (len(plane_hours), len(skies))

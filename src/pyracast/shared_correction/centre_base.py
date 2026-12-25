@@ -27,6 +27,7 @@ from .centre_light import (
     HourLight,
     HourSky,
     ensemble_shares,
+    hours_of,
     light_of_share,
     met_office_light,
 )
@@ -89,13 +90,12 @@ class _Recent:
         temperature, wind = self._air
         dark = np.zeros(len(temperature))
         weather = HourlyWeather(self.world.starts, dark, dark, dark, temperature, wind)
-        return chain.hour_sky(self.record.site, weather)
+        return chain.hour_sky(self.record.site, weather, self.record.sun_path.over(self._hours))
 
     def placed(self, days: TimeArray, values: FloatArray) -> FloatArray:
         """Values of whole UTC days at the hours of `world`, NaN on the other days."""
         starts = self.world.starts
-        hours = (days[:, None] + np.arange(DAY_HOURS) * np.timedelta64(1, "h")).ravel()
-        at = ((hours - starts[0]) / np.timedelta64(1, "h")).astype(np.intp)
+        at = ((hours_of(days) - starts[0]) / np.timedelta64(1, "h")).astype(np.intp)
         inside = (at >= 0) & (at < len(starts))
         out = np.full((len(starts), *values.shape[1:]), np.nan)
         out[at[inside]] = values[inside]
@@ -175,6 +175,17 @@ class CentreBase:
         return _Recent(self._record, max((first - world.days[0]).days, 0))
 
     @cached_property
+    def _sky(self) -> tuple[TimeArray, HourSky]:
+        """Of every day that either source holds."""
+        days = _utc_days({**self._centre.ensemble, **self._centre.met_office})
+        return days, HourSky.over(self._record.site, days, self._record.sun_path_at(hours_of(days)))
+
+    def _sky_on(self, days: TimeArray) -> HourSky:
+        every_day, sky = self._sky
+        hours = np.isin(every_day, days).repeat(DAY_HOURS)
+        return HourSky(sky.clear[hours], sky.above_air[hours], sky.sine[hours])
+
+    @cached_property
     def _ensemble(self) -> _Ensemble | None:
         """The mean of the members' power, each at the level of ECMWF's single run and cut at the
         cap as the plant would be, and back at level one."""
@@ -182,7 +193,7 @@ class CentreBase:
         if not held or level is None:
             return None
         recent, days = self._recent, _utc_days(held)
-        sky = HourSky.over(self._record.site, days)
+        sky = self._sky_on(days)
         shares = ensemble_shares([held[day] for day in sorted(held)], sky)
         in_service = _carried_back(level)[-len(recent.world.days) :][recent.world.day_index, None]
         cap = recent.world.cap_mw[:, None]
@@ -204,7 +215,7 @@ class CentreBase:
         if not held:
             return None
         recent, days = self._recent, _utc_days(held)
-        sky = HourSky.over(self._record.site, days)
+        sky = self._sky_on(days)
         light = met_office_light(self._record.site, days, [held[day] for day in sorted(held)], sky)
         power = recent.power(days, light, sky)
         return ChainMatrices(recent.on_record(power.power_mw), recent.on_record(power.clear_mw))
