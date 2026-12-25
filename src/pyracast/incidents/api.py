@@ -78,7 +78,7 @@ def outage_receipts(
     current = PlantIncident.objects.get(pk=row.pk)
     return {
         **change_receipts(plant, impacts),
-        "tomorrow_forecast": tomorrow_forecast(plant, current, timezone.now()),
+        "tomorrow_forecast": tomorrow_forecast(plant, current, impacts, timezone.now()),
     }
 
 

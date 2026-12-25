@@ -176,6 +176,24 @@ def test_the_receipt_says_what_a_stop_going_on_makes_of_tomorrow(
     assert enter(morning, at("11:00"), outage)["tomorrow_forecast"] == expected
 
 
+def test_a_stop_after_this_mornings_forecast_until_tonight_updates_no_day(morning: Morning) -> None:
+    begin(morning)
+
+    receipt = enter(morning, at("11:00"), stop(at("10:00"), at("00:00", TOMORROW)))
+
+    assert receipt["tomorrow_forecast"] == "unaffected"
+    assert receipt["forecast_update"] is None
+
+
+def test_a_stop_the_forecast_had_learnt_from_names_the_update_alone(morning: Morning) -> None:
+    begin(morning)
+
+    receipt = enter(morning, at("11:00"), stop(at("10:00", YESTERDAY), at("00:00", TOMORROW)))
+
+    assert receipt["tomorrow_forecast"] is None
+    assert receipt["forecast_update"]["last_date"] >= TOMORROW.isoformat()
+
+
 def test_a_receipt_names_no_figure_of_a_day_without_a_forecast(morning: Morning) -> None:
     m = morning
     m.configure(at("08:00"))
