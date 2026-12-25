@@ -21,10 +21,13 @@ from pyracast.forecast_method.contract import (
     PanelArray,
     Site,
 )
+from pyracast.forecast_method.levels import fit_levels
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v4
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.correction_file import SharedCorrection
 from pyracast.shared_correction.hourly_inputs import weather_inputs
+from pyracast.shared_correction.level_fits import LevelFits
+from pyracast.shared_correction.repaired_base import _span
 from pyracast.shared_correction.version import (
     NewBaseDiagnostics,
     _own_misses,
@@ -558,3 +561,15 @@ def test_own_misses_cover_fourteen_and_sixty_days_up_to_two_days_before() -> Non
     assert noon_miss(61, 0.1 * AC_MW) == pytest.approx((0, within_60))
     assert noon_miss(62, 0.1 * AC_MW) == (0, 0)
     assert noon_miss(2, 2 * AC_MW) == pytest.approx((10.5 * within_14, 10.5 * within_60))
+
+
+def test_one_fit_gives_every_span_of_the_record_its_own_levels() -> None:
+    record = BaseRecord(invented_plant(TARGETS[:1], 60))
+    last = len(record.world.days) - 1
+    for member, matrices in record.chains.items():
+        fits = LevelFits.of(record.world, matrices.power_mw)
+        for first, end in ((0, last), (0, 40), (17, 50), (last - 32, last)):
+            world, chains = _span(record.world, record.chains, first, end)
+            expected = fit_levels(world, chains[member].power_mw, world.meter_mwh)
+            assert np.isfinite(expected).any()
+            np.testing.assert_array_equal(fits.levels(first, end), expected)

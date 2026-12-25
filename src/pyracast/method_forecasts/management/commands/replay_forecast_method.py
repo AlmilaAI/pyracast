@@ -66,7 +66,7 @@ class Command(BaseCommand):
             if (
                 arms.records_known_at is None
                 and arms.candidate is not None
-                and arm_a_versions(plant, first, last, now) == {arms.candidate}
+                and arm_a_versions(plant, first, last) == {arms.candidate}
             ):
                 raise _refuse(
                     "Give --candidate or --records-known-at: the replay compares two arms."

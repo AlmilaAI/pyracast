@@ -118,3 +118,32 @@ CENTRE_CASES: Mapping[str, Callable[[], CentreCase]] = {
     "short_record": _short_record,
     "old_readings": _old_readings,
 }
+
+
+def _in_march() -> CentreCase:
+    return _with_centres(BaseCase(invented_plant((date(2026, 3, 21),), 75)))
+
+
+def _beyond_every_run() -> CentreCase:
+    """The day after tomorrow: no run of a centre says anything of it, and the readings end three
+    days before."""
+    case = _in_march()
+    read = without_readings_since(case.plant.inputs, case.day - 2 * DAY)
+
+    def until_tomorrow[T](held: Mapping[date, T]) -> dict[date, T]:
+        return {day: run for day, run in held.items() if day != case.day}
+
+    centre = CentreWeather(
+        until_tomorrow(case.centre.ensemble),
+        until_tomorrow(case.centre.met_office),
+        until_tomorrow(case.centre.clouds),
+        until_tomorrow(case.centre.weathernext),
+    )
+    return CentreCase(replace(case.plant, inputs=read), centre)
+
+
+# Computed by the laboratory with the fit that ends in December 2025.
+DECEMBER_CASES: Mapping[str, Callable[[], CentreCase]] = {
+    "in_march": _in_march,
+    "beyond_every_run": _beyond_every_run,
+}

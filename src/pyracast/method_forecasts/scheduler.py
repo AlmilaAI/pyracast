@@ -32,6 +32,7 @@ from pyracast.plants.layout import (
     with_latest_capacity_id,
 )
 from pyracast.plants.models import (
+    CORRECTION,
     FAILED_VERSIONS,
     MethodIssue,
     MethodIssueOrigin,
@@ -285,8 +286,9 @@ def regions_with_failed_version(now: datetime) -> QuerySet[Plant, int]:
 
 
 def regions_with_broken_version(now: datetime) -> tuple[int, ...]:
-    """Where a version failed after it last worked anywhere, once that is so at two plants: the
-    fault is then the version's own and meets the next plant too."""
+    """Where a version failed for a day after it last worked for it anywhere, once that is so at two
+    plants: the fault is then the version's own and meets the next plant too. The base alone is no
+    proof that it works, nor is another day, which reads other runs."""
     forecasts = list(
         _newest_forecasts_ahead(now)
         .filter(
@@ -294,14 +296,28 @@ def regions_with_broken_version(now: datetime) -> tuple[int, ...]:
             plant__region__status=RegionStatus.APPROVED,
             plant__region__tenant__is_internal=False,
         )
-        .values_list("plant__region_id", "version", "issued_at", f"diagnostics__{FAILED_VERSIONS}")
+        .values_list(
+            "plant__region_id",
+            "target_date",
+            "version",
+            "issued_at",
+            f"diagnostics__{FAILED_VERSIONS}",
+            f"diagnostics__{CORRECTION}",
+        )
     )
     broken: set[int] = set()
-    for name in {name for *_, failed in forecasts for name in failed or ()}:
-        worked = [issued_at for _, version, issued_at, _ in forecasts if version == name]
+    for name, day in {
+        (name, day) for _, day, _, _, failed, _ in forecasts for name in failed or ()
+    }:
+        of_the_day = [forecast for forecast in forecasts if forecast[1] == day]
+        worked = [
+            issued_at
+            for _, _, version, issued_at, _, correction in of_the_day
+            if version == name and correction is None
+        ]
         since = {
             region_id
-            for region_id, _, issued_at, failed in forecasts
+            for region_id, _, _, issued_at, failed, _ in of_the_day
             if name in (failed or ()) and (not worked or issued_at > max(worked))
         }
         if len(since) > 1:

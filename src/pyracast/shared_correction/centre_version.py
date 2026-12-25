@@ -36,25 +36,61 @@ class Fit:
     trees_sha256: str
     net: str
     net_sha256: str
+    # Of the target days it answers for, until the next fit's.
+    first_day: date = date.min
+
+    @property
+    def digests(self) -> dict[str, str]:
+        return {"trees": self.trees_sha256, "net": self.net_sha256}
+
+
+@dataclass(frozen=True)
+class CentreVersion:
+    # From the oldest first day on. A new fit is one more line whose first day is still to come, so
+    # that no earlier day changes; the files of the others stay for good.
+    fits: tuple[Fit, ...]
     # Reads WeatherNext 3 too and, in trees of their own, what the base missed over the last days.
     reads_last_days: bool
 
+    def fit_on(self, day: date) -> Fit:
+        return next(fit for fit in reversed(self.fits) if fit.first_day <= day)
 
-# One version keeps its files for good: a new fit of the same steps is one more line.
-CENTRE_FITS: Mapping[str, Fit] = MappingProxyType(
+    def fit_with(self, digests: Mapping[str, str]) -> Fit | None:
+        """None for one that only a later release holds."""
+        return next((fit for fit in self.fits if fit.digests == digests), None)
+
+
+CENTRE_VERSIONS: Mapping[str, CentreVersion] = MappingProxyType(
     {
-        OPEN_BLEND_V6: Fit(
-            "open_blend_v6_trees.npz",
-            "5f5e08a65be54edd65a91efba2f58e0378b22d29a2881dd05872f278ca954d86",
-            "open_blend_v6_net.npz",
-            "f2593e3558495f7b24bd98a6e156c44223d4a1cbae9bcf162204ced1906571a5",
+        OPEN_BLEND_V6: CentreVersion(
+            (
+                Fit(
+                    "open_blend_v6_trees.npz",
+                    "5f5e08a65be54edd65a91efba2f58e0378b22d29a2881dd05872f278ca954d86",
+                    "open_blend_v6_net.npz",
+                    "f2593e3558495f7b24bd98a6e156c44223d4a1cbae9bcf162204ced1906571a5",
+                ),
+            ),
             reads_last_days=False,
         ),
-        OPEN_BLEND_V7: Fit(
-            "open_blend_v7_trees.npz",
-            "28a01ed93241edb726b014ad02287c5e1ae1674969534749792ec35e7590d9f7",
-            "open_blend_v7_net.npz",
-            "140a634ac9cb366a6ec04db2d10f77af166c5baba85fe6655aeb9c02f10de548",
+        OPEN_BLEND_V7: CentreVersion(
+            (
+                # Learnt from readings until 30 December 2025.
+                Fit(
+                    "open_blend_v7_trees_2025.npz",
+                    "894ae33bc89e1e250631e3f0d565dae28ace960d4142ec01ea9e3e165dc6bfd4",
+                    "open_blend_v7_net_2025.npz",
+                    "d564121a90d9c3c54a2f23eda4cb11c203244ce52e66c9c8950be4d9529d5518",
+                ),
+                # Learnt from readings until 19 December 2026.
+                Fit(
+                    "open_blend_v7_trees.npz",
+                    "28a01ed93241edb726b014ad02287c5e1ae1674969534749792ec35e7590d9f7",
+                    "open_blend_v7_net.npz",
+                    "140a634ac9cb366a6ec04db2d10f77af166c5baba85fe6655aeb9c02f10de548",
+                    first_day=date(2026, 12, 22),
+                ),
+            ),
             reads_last_days=True,
         ),
     }
@@ -69,15 +105,17 @@ class WithheldError(ValueError):
     """The version does not answer for the day; the reason goes into the log."""
 
 
+class NotLearntError(WithheldError):
+    """Nor would it if the day were computed again: the fits never saw such a plant or day."""
+
+
 @cache
-def centre_trees(version: str) -> SharedCorrection:
-    fit = CENTRE_FITS[version]
+def centre_trees(fit: Fit) -> SharedCorrection:
     return packaged_correction(fit.trees, fit.trees_sha256)
 
 
 @cache
-def centre_net(version: str) -> DayNet:
-    fit = CENTRE_FITS[version]
+def centre_net(fit: Fit) -> DayNet:
     return packaged_net(fit.net, fit.net_sha256)
 
 
@@ -105,7 +143,7 @@ def _net_only_inputs(record: BaseRecord, centre: CentreWeather, day: int) -> dic
 
 
 def _misses(
-    version: str,
+    fit: Fit,
     base: FloatArray,
     inputs: Mapping[str, FloatArray],
     hours: Hours,
@@ -114,16 +152,16 @@ def _misses(
 ) -> FloatArray:
     """What trees and net expect the base to miss, as a share of the cap, weighed by `shares`; NaN
     where the base stays. Each is held between zero and the cap by itself."""
-    trees, net = centre_trees(version), centre_net(version)
+    trees, net = centre_trees(fit), centre_net(fit)
     sun = next(rule for rule in trees.inputs if rule.name == "sun")
     asked = light & (inputs["sun"].astype(np.float32) >= sun.low) & np.isfinite(inputs["kb"])
     if not asked.any():
-        raise WithheldError("no_hour_to_answer_for")
+        raise NotLearntError("no_hour_to_answer_for")
     by_light = {name: values[light] for name, values in inputs.items()}
     # The net is asked for everything that every tree is but the last days, whose limits hold
     # whatever a plant can have.
     if outside := net.outside(by_light, asked[light]):
-        raise WithheldError(f"outside_what_was_learnt:{'+'.join(outside)}")
+        raise NotLearntError(f"outside_what_was_learnt:{'+'.join(outside)}")
     at_asked = {name: values[asked] for name, values in inputs.items()}
     known = base[asked]
 
@@ -143,14 +181,22 @@ def _misses(
 
 
 def centre_forecast(
-    version: str, record: BaseRecord, centre: CentreWeather, day: date
+    version: str,
+    record: BaseRecord,
+    centre: CentreWeather,
+    day: date,
+    *,
+    fit: Fit | None = None,
+    needs_a_run: bool = True,
 ) -> DayForecast:
     """The base of `open-blend-v5` with the weather centres' runs beside the weather models, and
-    the mean of what decision trees and a net, learnt from other solar plants, make of it."""
-    fit, world = CENTRE_FITS[version], record.world
+    the mean of what decision trees and a net, learnt from other solar plants, make of it. The day
+    chooses the fit by default."""
+    known, world = CENTRE_VERSIONS[version], record.world
+    fit = fit or known.fit_on(day)
     index = world.days.index(day)
-    centres = CentreBase(record, centre, centre_net(version).direct_share, index)
-    if not centres.rests_on_a_run:
+    centres = CentreBase(record, centre, centre_net(fit).direct_share, index)
+    if needs_a_run and not centres.rests_on_a_run:
         raise WithheldError("no_run_of_a_weather_centre")
     base = base_forecast(record, day, centres.base)
     if base.status != "issued":
@@ -167,14 +213,14 @@ def centre_forecast(
     }
     light, hours = world.daylight[target], record.utc_hours(index)
     model, shares = CENTRE_MODEL, _HALF_TREES
-    if fit.reads_last_days:
+    if known.reads_last_days:
         last_days = LastDays.before(record, index, past_mw)
         inputs |= last_days.inputs(hours, inputs["base"], inputs["clear"])
         inputs["d_weathernext"] = centres.clear_share_of_weathernext[target] - inputs["kb"]
         shares = _WITHOUT_LAST_DAYS
         if last_days.fresh:
             model, shares = LAST_DAYS_MODEL, _WITH_LAST_DAYS
-    misses = _misses(version, base_mw / cap_mw, inputs, hours, light, shares)
+    misses = _misses(fit, base_mw / cap_mw, inputs, hours, light, shares)
     named = replace(
         base, diagnostics=replace(cast(NewBaseDiagnostics, base.diagnostics), model=model)
     )

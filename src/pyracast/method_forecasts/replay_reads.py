@@ -14,7 +14,6 @@ from pyracast.plants.comparison_figure import (
     usable_hourly_figure,
 )
 from pyracast.plants.issued_forecasts import day_ahead_issues
-from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueStatus,
@@ -149,10 +148,10 @@ def _day_output(day: ComputedDay, site: WeatherSite, rows: Sequence[Row]) -> Day
     )
 
 
-def run_arm(version: str, prepared: Prepared, site: WeatherSite) -> ArmOutput:
+def run_arm(version: str, prepared: Prepared, site: WeatherSite, day: date) -> ArmOutput:
     """The morning's output contract: version, ordered target days and every issued day whole."""
     try:
-        computed = replay_forecast(version, prepared)
+        computed = replay_forecast(version, prepared, day)
         rows = capacity_rows(site.capacity)
         return ArmOutput(None, {day.day: _day_output(day, site, rows) for day in computed})
     except Exception as error:  # The morning turns any failure of a version into method_error.
@@ -260,7 +259,7 @@ def _recorded_counterfactual(
         )
     except ValueError as error:
         return _Arm(_METHOD_ERROR, type(error).__name__, capacity, known_at, known_at)
-    output = run_arm(_arm_b_version(span, row.version), prepared, changed.site)
+    output = run_arm(_arm_b_version(span, row.version), prepared, changed.site, day)
     return _from_output(output, day, capacity, known_at, known_at)
 
 
@@ -270,7 +269,7 @@ def _recorded_b(
     known_at = span.arms.records_known_at
     if known_at is not None:
         return _recorded_counterfactual(span, row, call, day, known_at)
-    output = run_arm(_arm_b_version(span, row.version), prepared, call.site)
+    output = run_arm(_arm_b_version(span, row.version), prepared, call.site, day)
     return _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
 
 
@@ -333,7 +332,7 @@ def _recorded_day(span: _Span, day: date, counted: MethodIssue) -> _ReplayedDay:
     except DamagedStoredDataError as damaged:
         return _unreadable_day(span, day, counted, row, damaged.fault)
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
-    output = run_arm(row.version, prepared, call.site)
+    output = run_arm(row.version, prepared, call.site, day)
     produced = output.days.get(day)
     output_equal = produced is not None and output_reproduced(row.steps, stored, produced)
     replayed = _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
@@ -385,7 +384,7 @@ def _stand_in_arm(
             )
             return failed, None
     selected = choose_version(prepared.inputs.plant.layouts_by_date) if version is None else version
-    output = run_arm(selected, prepared, site)
+    output = run_arm(selected, prepared, site, day)
     arm = _from_output(output, day, site.capacity, capacity_known_at, outages_known_at)
     return arm, prepared
 
@@ -401,6 +400,7 @@ def _stand_in_b(
             _arm_b_version(span, choose_version(prepared.inputs.plant.layouts_by_date)),
             prepared,
             site,
+            day,
         )
         return _from_output(output, day, site.capacity, span.now, slot)
     capacity = span.records_capacity
@@ -476,24 +476,20 @@ def _arm_a_version_set(
     recorded_count: int,
     total_days: int,
     recorded_versions: set[str],
-    capacity: PlantCapacity | None,
 ) -> set[str]:
     versions = set(recorded_versions)
     if recorded_count < total_days:
-        versions.add(
-            plant_version(capacity_rows(capacity)) if capacity is not None else choose_version(())
-        )
+        versions.add(choose_version(()))
     return versions
 
 
-def arm_a_versions(plant: Plant, first: date, last: date, now: datetime) -> set[str]:
+def arm_a_versions(plant: Plant, first: date, last: date) -> set[str]:
     days = _span_days(first, last)
     counted = day_ahead_issues(
         plant.pk, {day: day_ahead_decision_cutoff(day) for day in days}, current_basis_only=False
     )
     recorded_versions = {row.version for row in counted.values()}
-    capacity = None if len(counted) == len(days) else latest_capacity(plant.pk, as_of=now)
-    return _arm_a_version_set(len(counted), len(days), recorded_versions, capacity)
+    return _arm_a_version_set(len(counted), len(days), recorded_versions)
 
 
 def _read_span(
@@ -553,9 +549,7 @@ def replay_report(
     mismatches = tuple(day.mismatch for day in replayed if day.mismatch is not None)
     recorded = len(span.counted)
     recorded_versions = {row.version for row in span.recorded.values()}
-    arm_a_version = "/".join(
-        sorted(_arm_a_version_set(recorded, len(days), recorded_versions, span.capacity))
-    )
+    arm_a_version = "/".join(sorted(_arm_a_version_set(recorded, len(days), recorded_versions)))
     arm_b_version = arms.candidate if arms.candidate is not None else arm_a_version
     return ReplayReport(
         plant_id=plant.pk,

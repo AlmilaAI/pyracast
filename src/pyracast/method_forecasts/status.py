@@ -23,6 +23,7 @@ from .inputs import (
     Prepared,
     latest_site_facts,
     pinned_ids,
+    prepared_together,
     recorded_call,
     recorded_inputs_match,
 )
@@ -120,12 +121,10 @@ def export_inputs(
         .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
         .order_by("target_date", "version")
     )
-    groups: dict[tuple[str, ...], list[MethodIssue]] = {}
-    for row in rows:
-        groups.setdefault(tuple(row.inputs.get("target_days", ())), []).append(row)
+    groups = prepared_together(rows)
     if not groups:
         raise CommandError("No replayable inputs were recorded for this slot.", returncode=2)
-    calls = [_replay(group) for group in groups.values()]
+    calls = [_replay(group) for group in groups]
     return {"digests_equal": all(call["digests_equal"] for call in calls), "calls": calls}
 
 
@@ -139,6 +138,8 @@ def _replay(rows: Sequence[MethodIssue]) -> dict[str, object]:
     configuration = issue.configuration
     return {
         "target_days": replay.inputs.target_days,
+        # Of the days prepared, those that `pins` made.
+        "issue_days": [row.target_date for row in rows],
         "inputs": asdict(replay.inputs),
         "meter_evidence": _meter_evidence(replay, call.window.cutoff),
         "weather_availability": _weather_availability(pinned_ids(replay.manifest["weather_ids"])),

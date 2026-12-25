@@ -1203,6 +1203,10 @@ class MethodIssueQuerySet[M: MethodIssue = MethodIssue, Row = M](models.QuerySet
 
 # In the diagnostics of an issue: the versions that failed for its day before the one that made it.
 FAILED_VERSIONS = "failed_versions"
+# In the diagnostics of an issue that a version made with its base alone.
+CORRECTION = "correction"
+# In the diagnostics of a live issue: the version it stands in for, which may still answer later.
+RESERVE_FOR = "reserve_for"
 
 
 class MethodIssue(models.Model):

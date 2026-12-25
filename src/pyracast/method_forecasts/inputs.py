@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -80,6 +81,7 @@ from .assemble import (
 from .assemble import (
     history_refusal as assemble_history_refusal,
 )
+from .calculation import Calculation, recorded_calculation
 from .centre_weather import (
     RecordedRuns,
     SourceReading,
@@ -121,9 +123,15 @@ class Prepared:
     capacity_periods: tuple[CapacityPeriod, ...] = ()
     # The weather centres' runs that an issue recorded; else those that had come are read.
     centre_runs: RecordedRuns | None = None
+    recorded: Calculation | None = None
     _sources: dict[tuple[date, Source], SourceReading] = field(
         default_factory=dict, compare=False, repr=False
     )
+
+    def calculation(self, version: str) -> Calculation:
+        """As the issue recorded it; of another version, the correction of the day."""
+        recorded = self.recorded
+        return recorded if recorded and recorded.version == version else Calculation(version)
 
     def centre(self, day: date, version: str) -> CentreWeather:
         """What the version reads of the weather centres for the day."""
@@ -136,13 +144,17 @@ class Prepared:
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
             first = min((run.day for run in self.inputs.history), default=day)
-            self._sources[day, source] = read_source(
+            reading = read_source(
                 source,
                 self.inputs.plant.site,
                 first,
                 day,
                 known_at=datetime.fromisoformat(cast(str, self.manifest["as_of"])),
                 recorded=self.centre_runs,
+            )
+            # The values of the runs that two days share are a hundred megabytes.
+            self._sources[day, source] = next(
+                (held for held in self._sources.values() if held.runs == reading.runs), reading
             )
         return self._sources[day, source]
 
@@ -405,6 +417,7 @@ def prepare(
     stops_known_at: datetime | None = None,
     capacity_until: date | None = None,
     centre_runs: RecordedRuns | None = None,
+    recorded: Calculation | None = None,
 ) -> Prepared:
     """Capacity rows that begin after `capacity_until`, by default the last target day, are not
     read: they cannot change a figure and one of them may not be computable."""
@@ -547,6 +560,7 @@ def prepare(
         tuple(learnt),
         capacity_timeline(installed, partial_outages(outages), site.plant.timezone).periods,
         centre_runs,
+        recorded,
     )
 
 
@@ -567,6 +581,7 @@ class RecordedCall:
     left_out: LeftOut = field(default_factory=LeftOut)
     capacity_until: date | None = None
     centre_runs: RecordedRuns | None = None
+    calculation: Calculation | None = None
 
     @property
     def window(self) -> MeterWindow:
@@ -613,6 +628,7 @@ class RecordedCall:
             stops_known_at=stops_known_at,
             capacity_until=self.capacity_until,
             centre_runs=self.centre_runs,
+            recorded=self.calculation,
         )
 
 
@@ -706,7 +722,19 @@ def recorded_call(
         recorded_left_out(source),
         recorded_capacity_until(source) if capacity is None or stored is not None else None,
         _recorded_runs(row.version, source.get("centre_runs")),
+        recorded_calculation(row.version, source),
     )
+
+
+def prepared_together(rows: Iterable[MethodIssue]) -> list[list[MethodIssue]]:
+    """The issues of one call whose first can stand for all when their inputs are read again. Days
+    whose weather came at different checks were prepared apart, and each day has its own runs of
+    the weather centres and its own calculation."""
+    groups: dict[str, list[MethodIssue]] = {}
+    for row in rows:
+        shared = [row.inputs.get(name) for name in ("target_days", "centre_runs", "calculation")]
+        groups.setdefault(json.dumps(shared, sort_keys=True), []).append(row)
+    return list(groups.values())
 
 
 def has_complete_pre_exclusion_meter_pin(row: MethodIssue) -> bool:

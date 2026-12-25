@@ -164,9 +164,15 @@ def read_correction(content: bytes, expected_sha256: str) -> SharedCorrection:
     return correction
 
 
+def packaged_content(name: str) -> bytes:
+    try:
+        return files(__name__.rpartition(".")[0]).joinpath(name).read_bytes()
+    except OSError as error:
+        raise DamagedCorrectionFileError("unreadable") from error
+
+
 def packaged_correction(name: str, expected_sha256: str) -> SharedCorrection:
-    package = __name__.rpartition(".")[0]
-    return read_correction(files(package).joinpath(name).read_bytes(), expected_sha256)
+    return read_correction(packaged_content(name), expected_sha256)
 
 
 @cache

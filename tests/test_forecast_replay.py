@@ -1241,16 +1241,15 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
         issue.compute_rows(site, replay.configuration, prepared, lambda: 0.0)
     )
 
-    replayed = run_arm("open-blend-v5-shared", prepared, site)
-
     stored = list(
         MethodIssue.objects.filter(plant=replay.plant, status="issued").order_by("target_date")
     )
     assert [(row.target_date, row.version) for row in stored] == [
-        (target, "open-blend-v5-shared") for target in targets
+        (target, "open-blend-v7") for target in targets
     ]
-    assert replayed.error is None
     for row in stored:
+        replayed = run_arm(row.version, prepared, site, row.target_date)
+        assert replayed.error is None
         figure = issued_hourly_forecast(row, context="replay_forecast_method")
         assert figure
         assert output_reproduced(row.steps, figure, replayed.days[row.target_date])
@@ -1288,8 +1287,8 @@ def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_ho
     )
     issue_only_by(replay.monkeypatch, VERSION)
     # At 70 MW, legacy v2 and v3 remain bit-identical to each other.
-    v2_70 = run_arm("open-blend-v2", prepared, site)
-    v3_70 = run_arm("open-blend-v3", prepared, site)
+    v2_70 = run_arm("open-blend-v2", prepared, site, targets[0])
+    v3_70 = run_arm("open-blend-v3", prepared, site, targets[0])
     assert v2_70.error is None
     assert v3_70.error is None
     assert v2_70.days == v3_70.days
@@ -1331,7 +1330,7 @@ def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_ho
         (target, VERSION) for target in targets
     ]
     for version in ("open-blend-v2", "open-blend-v3", "open-blend-v4"):
-        candidate = run_arm(version, prepared_9985, site_9985)
+        candidate = run_arm(version, prepared_9985, site_9985, targets[0])
         assert candidate.error is None
         for row in stored:
             figure = issued_hourly_forecast(row, context="replay_forecast_method")
