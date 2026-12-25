@@ -15,7 +15,7 @@ from pyracast.shared_correction.version import (
 from .calculation import Calculation
 from .computed_day import ComputedDay
 from .inputs import Prepared
-from .issue import checked_output, compute, refused_by_level
+from .issue import at_the_age_of_the_readings, checked_output, compute, refused_by_level
 
 # These lower the cap in a recorded partial outage; the others take the method input alone.
 _NEW_BASE = MappingProxyType(
@@ -50,7 +50,8 @@ def _of_the_centres(version: str, prepared: Prepared, day: date) -> tuple[Comput
     if recorded is not None and recorded.version == version:
         return compute(recorded, prepared, (day,))
     try:
-        return compute(Calculation(version), prepared, (day,))
+        calculation = at_the_age_of_the_readings(Calculation(version), prepared, day)
+        return compute(calculation, prepared, (day,))
     except WithheldError:
         return compute(Calculation(version, corrected=False), prepared, (day,))
 

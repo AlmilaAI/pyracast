@@ -1,11 +1,12 @@
 """How a version makes a day, as an issue records it: an update or a replay follows the record."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, Fit, WithheldError
+from pyracast.shared_correction.old_readings import OldReadings
 
 
 @dataclass(frozen=True)
@@ -15,6 +16,13 @@ class Calculation:
     corrected: bool = True
     # The digests of the recorded fit; without them the target day chooses.
     fit: Mapping[str, str] | None = None
+    # Where the day also asked for the forecast at the level of the year.
+    old_readings: OldReadings | None = None
+
+    @property
+    def unpinned(self) -> Calculation:
+        """As a day that no issue has recorded asks for it."""
+        return replace(self, fit=None, old_readings=None)
 
     @property
     def is_known(self) -> bool:
@@ -31,7 +39,17 @@ class Calculation:
     def record(self, day: date) -> dict[str, object]:
         if not self.corrected:
             return {"corrected": False}
-        return {"corrected": True, "fit": self.fit_on(day).digests}
+        record: dict[str, object] = {"corrected": True, "fit": self.fit_on(day).digests}
+        if (old := self.old_readings) is not None:
+            record["old_readings"] = {**vars(old), "last_read": old.last_read.isoformat()}
+        return record
+
+
+def _recorded_old_readings(recorded: Mapping[str, Any] | None) -> OldReadings | None:
+    if recorded is None:
+        return None
+    last_read = date.fromisoformat(recorded["last_read"])
+    return OldReadings(last_read, recorded["days"], recorded["share"])
 
 
 def recorded_calculation(version: str, inputs: Mapping[str, Any]) -> Calculation:
@@ -41,4 +59,5 @@ def recorded_calculation(version: str, inputs: Mapping[str, Any]) -> Calculation
         return Calculation(version)
     if not recorded["corrected"]:
         return Calculation(version, corrected=False)
-    return Calculation(version, fit=recorded["fit"])
+    old = _recorded_old_readings(recorded.get("old_readings"))
+    return Calculation(version, fit=recorded["fit"], old_readings=old)

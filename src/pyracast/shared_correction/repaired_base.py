@@ -24,6 +24,7 @@ from pyracast.forecast_method.open_blend import World
 from .level_fits import LevelFits
 
 RECENT_DAYS = 30
+YEAR_DAYS = 365
 MIN_SIMILAR_HOURS = 40
 PAST_DAYS = 60
 _HOURS_A_NEIGHBOUR = 8
@@ -294,3 +295,28 @@ class RepairedBase:
             _levelled_record(world, chains, levels), last, compared_from_mw, today
         )
         return replace(recent, recent_from=world.days[0])
+
+
+class YearBase(RepairedBase):
+    """The similar-hours step on the whole record alone, for one day at the level usual in the
+    year before the last reading instead of the newest one."""
+
+    def __init__(self, base: RepairedBase, day: int, last_read: int) -> None:
+        super().__init__(base._world, base._chains, base._whole_cap_mw, base._fits)
+        self._newest = base._levels
+        self._day = day
+        self._last_read = last_read
+
+    @cached_property
+    def _levels(self) -> Mapping[Member, FloatArray]:
+        known = self._last_read + METER_LAG_DAYS + 1
+        year = slice(max(0, known - YEAR_DAYS), known)
+        levels = {}
+        for member, newest in self._newest.items():
+            levels[member] = level = newest.copy()
+            if np.isfinite(newest[self._day]):
+                level[self._day] = np.nanmedian(newest[year])
+        return levels
+
+    def _recent(self, day: int, compared_from_mw: float) -> BaseDay | None:
+        return None
