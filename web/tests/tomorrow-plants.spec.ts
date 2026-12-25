@@ -85,7 +85,7 @@ const update = (
     },
 });
 
-type Reply = Forecast | number | "offline";
+type Reply = Forecast | Promise<Forecast> | number | "offline";
 
 /** Serves the list and answers each plant from `replies`, which a scenario changes as it goes. */
 async function serve(
@@ -114,7 +114,7 @@ async function serve(
         const id = Number(/regions\/(\d+)\//.exec(url.pathname)![1]);
         reads.push(id);
         busy.most = Math.max(busy.most, ++busy.now);
-        const reply = replies.get(id) ?? 404;
+        const reply = (await replies.get(id)) ?? 404;
         if (reply === "offline") await route.abort("internetdisconnected");
         else if (typeof reply === "number")
             await route.fulfill({
@@ -310,6 +310,35 @@ test("the rate limit holds the other plants back until the list is next read", a
     await expect(line(page, "North")).toContainText("Tomorrow 3.00 MWh");
     expect(reads).toEqual([11, 12, 13, 12]);
     await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
+});
+
+test("a plant new in the list waits for the read that is under way", async ({
+    page,
+}) => {
+    const updating = forecast([1], update("updating"));
+    const replies = new Map<number, Reply>([
+        [11, updating],
+        [12, forecast([2])],
+    ]);
+    const { listed, reads, busy } = await serve(
+        page,
+        [site(11, "East")],
+        replies,
+    );
+    await page.goto("/app/w/1/");
+    await expect(line(page, "East")).toContainText("Tomorrow 1.00 MWh");
+    const { promise: slow, resolve: release } =
+        Promise.withResolvers<Forecast>();
+    replies.set(11, slow);
+    await page.clock.fastForward(BEAT_MS);
+    await expect.poll(() => reads).toEqual([11, 11]);
+    listed.sites = [site(11, "East"), site(12, "West")];
+    await page.clock.fastForward(BEAT_MS);
+    await expect(line(page, "West")).toHaveText("Loading tomorrow's forecast…");
+    release(forecast([3]));
+    await expect(line(page, "West")).toContainText("Tomorrow 2.00 MWh");
+    await expect(line(page, "East")).toContainText("Tomorrow 3.00 MWh");
+    expect(busy.most).toBe(1);
 });
 
 test("without a line the last figure stays with its age, and an answer over five minutes old is read again", async ({

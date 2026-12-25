@@ -61,6 +61,7 @@ export function useReadsInTurn<P extends PathFor<"get">>(
         );
     };
     const held =
+        results.some(({ fetchStatus }) => fetchStatus !== "idle") ||
         answeredAt.filter((at) => at >= beat).length >= MOST_IN_A_BEAT ||
         results.some(
             ({ error, errorUpdatedAt }) =>
@@ -73,12 +74,11 @@ export function useReadsInTurn<P extends PathFor<"get">>(
         .sort((a, b) => answeredAt[a]! - answeredAt[b]!);
     const next = results[turn];
     const key = next && hashKey(queries[turn]!.queryKey);
-    const waiting = next?.fetchStatus === "idle";
     const read = useEffectEvent(() => {
         void next?.refetch({ cancelRefetch: false });
     });
     useEffect(() => {
-        if (waiting) read();
-    }, [waiting, key, beat]);
+        if (key) read();
+    }, [key, beat]);
     return reads;
 }
