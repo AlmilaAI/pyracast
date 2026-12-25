@@ -30,6 +30,7 @@ from pyracast.epias import (
     EpiasPlant,
     canonical_decimal,
 )
+from pyracast.incidents.candidates import available_candidates
 from pyracast.metering import acquisition
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
@@ -102,6 +103,7 @@ from tests.support.metering import (
 )
 from tests.support.metering_settlement import month_data
 from tests.support.plant_operations import make_plant
+from tests.support.stop_questions import asked_stop
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1142,6 +1144,22 @@ def test_partial_data_and_rate_limit_retries_clear_active_request_reclaim_and_ex
     expire_meter_jobs(job.retry_until)
     final_req = MeterRequirement.objects.filter(period_id=job.requirement.period_id).latest("pk")
     assert (final_req.status, final_req.last_error) == ("failed", "retry_window_expired")
+
+
+def test_a_withdrawn_hour_holds_back_the_question_about_its_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.get(connection=link, target_date=date(2026, 10, 10))
+    assert collect(job, daily(job, "0"))
+    edition = MeterEdition.objects.get()
+    stop = edition.period_start + 14 * HOUR
+    card = asked_stop(plant, stop, stop + 3 * HOUR)
+    assert list(available_candidates(plant)) == [card]
+    withdraw(system.admin.pk, edition, NOW + HOUR, stop + 2 * HOUR)
+    assert not available_candidates(plant).exists()
+    plant.refresh_from_db()
+    assert plant.stop_judgement_due_at == NOW + HOUR
 
 
 def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_issue_replay(
