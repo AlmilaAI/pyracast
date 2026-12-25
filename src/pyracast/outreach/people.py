@@ -143,11 +143,14 @@ def own_address(address: str) -> bool:
     return bool(own_addresses([address]))
 
 
-def regions_mailing_their_firm(region_ids: Collection[int]) -> set[int]:
-    """Those whose forecast email is on and reaches somebody other than ourselves."""
+def regions_mailing_their_firm(region_ids: Collection[int] | None = None) -> set[int]:
+    """Those, of these or of all, whose forecast email is on and reaches somebody other than
+    ourselves."""
     schedules = ReminderSchedule.objects.filter(
-        active_region("region__"), region_id__in=region_ids, enabled=True
+        active_region("region__"), enabled=True
     ).select_related("region")
+    if region_ids is not None:
+        schedules = schedules.filter(region_id__in=region_ids)
     typed = explicit_recipients(schedule.pk for schedule in schedules)
     members = workspaces(schedule.region.tenant_id for schedule in schedules)
     recipients = {

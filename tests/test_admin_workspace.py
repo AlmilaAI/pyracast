@@ -8,7 +8,7 @@ from django.apps import apps
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, models, transaction
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone, translation
@@ -805,6 +805,23 @@ def plant_history(plant: Plant, system: Any) -> None:
     for index, (actor, action, details) in enumerate(rows):
         event = PlantEvent.objects.create(plant=plant, actor=actor, action=action, details=details)
         PlantEvent.objects.filter(pk=event.pk).update(created_at=later - timedelta(minutes=index))
+
+
+def test_the_console_shows_an_action_of_a_later_version_by_its_own_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system()
+    client, _operator = verified_admin()
+    earlier = models.TextChoices("AuditAction", "REGION_RESUBMITTED")
+    monkeypatch.setattr("pyracast.platform_admin.read_models.AuditAction", earlier)
+
+    for url in (
+        reverse("admin:index"),
+        reverse("admin:workspace_plant", args=(system.region.pk,)),
+    ):
+        page = client.get(url)
+        assert page.status_code == 200
+        assert "region_created" in page.content.decode()
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])

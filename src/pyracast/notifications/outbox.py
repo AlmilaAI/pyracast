@@ -48,6 +48,7 @@ from pyracast.mail.send import send
 from pyracast.notifications.event_messages import compose_event_mail
 from pyracast.notifications.mail_queue import WORKSPACE_KINDS, ScopedMail, reminders, scoped_mail
 from pyracast.notifications.transmitting import sender_at_work
+from pyracast.outreach.waiting_mail import compose_waiting_tasks, last_told
 from pyracast.plants.approval import locked_plant_id
 from pyracast.regions.models import Region
 
@@ -294,6 +295,8 @@ def _compose(mail: OutboundMail, now: datetime) -> EmailMultiAlternatives | Outb
         return compose_invitation(mail.invitation_id, mail.language, now)
     if mail.kind in EVENT_MAIL:
         return compose_event_mail(mail)
+    if mail.kind == OutboundMailKind.WAITING_TASKS:
+        return compose_waiting_tasks(mail, now)
     code = unseal_code(mail.sealed_code) if mail.sealed_code else ""
     return compose_account_mail(mail, code)
 
@@ -501,6 +504,7 @@ def purge_finished_mail(cutoff: datetime, limit: int) -> int:
         ids = list(
             OutboundMail.objects.select_for_update(skip_locked=True)
             .exclude(status__in=OPEN_MAIL)
+            .exclude(pk__in=last_told().values("pk"))
             .filter(finished_at__lt=cutoff)
             .order_by("finished_at", "pk")
             .values_list("pk", flat=True)[:limit]
