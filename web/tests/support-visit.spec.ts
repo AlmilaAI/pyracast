@@ -6,7 +6,7 @@ import trCore from "../messages/tr/core.json";
 import trForecast from "../messages/tr/forecast.json";
 import trShell from "../messages/tr/shell.json";
 import trWorkspace from "../messages/tr/workspace.json";
-import workspaceAnswers from "../../tests/support/workspace_answers.json";
+import customerAnswers from "../../tests/snapshots/customer_answers.json";
 import { cadence } from "../src/lib/api/query";
 import { hourlyComparison, publishedForecast } from "./support/forecast-series";
 import { paste } from "./support/coordinate-pastes";
@@ -306,8 +306,46 @@ const defaultAddress = "support-parity-default@example.test";
 const outageTitle = "West inverter isolation at breaker 781";
 const locationNote = "Keep the coordinates on the approved connection record";
 
+function recordedBody<Body>([status, body]: (number | Body)[]): Body {
+    if (status !== 200 || body === undefined || typeof body === "number")
+        throw new Error("The screen needs an answer that succeeded.");
+    return body;
+}
+
+const reads = customerAnswers.reads.administrator;
+const snapshot = {
+    pending: recordedBody(
+        reads["/api/tenants/1/change-requests/?scope=pending"],
+    ),
+    history: recordedBody(
+        reads["/api/tenants/1/change-requests/?scope=history"],
+    ),
+    proposal: recordedBody(reads["/api/tenants/1/change-requests/1/"]),
+    decided: recordedBody(reads["/api/tenants/1/change-requests/2/"]),
+    invitations: recordedBody(reads["/api/tenants/1/invitations/"]),
+    members: recordedBody(reads["/api/tenants/1/members/"]),
+    sites: recordedBody(reads["/api/tenants/1/sites/"]),
+    trash: recordedBody(reads["/api/tenants/1/trash/regions/"]),
+    location: recordedBody(
+        reads["/api/tenants/1/regions/1/location-change-requests/"],
+    ),
+    email: recordedBody(reads["/api/tenants/1/regions/1/reminders/"]),
+    hidden_email: recordedBody(reads["/api/tenants/1/regions/2/reminders/"]),
+    candidates: recordedBody(
+        reads["/api/tenants/1/regions/1/plants/1/outage-candidates/"],
+    ),
+    outages: recordedBody(reads["/api/tenants/1/regions/1/plants/1/outages/"]),
+    production: recordedBody(
+        reads[
+            "/api/tenants/1/regions/1/plants/1/production/?start_date=2026-11-09&end_date=2026-11-09"
+        ],
+    ),
+    source: recordedBody(
+        reads["/api/tenants/1/regions/1/plants/1/production-source/"],
+    ),
+};
+
 async function serveWorkspaceScreens(page: Page) {
-    const snapshot = workspaceAnswers.admin;
     const [first, second] = snapshot.sites.results;
     if (!first || !second) throw new Error("The workspace needs two plants.");
     const email = {
@@ -837,8 +875,7 @@ async function readMembersScreen(page: Page) {
     ]);
     await expect(page.getByText(viewerAddress, { exact: true })).toBeVisible();
     const identity = (await session.json()) as ReturnType<typeof sessionAnswer>;
-    const list =
-        (await members.json()) as typeof workspaceAnswers.admin.members;
+    const list = (await members.json()) as typeof snapshot.members;
     expect(list.members.map(({ id, role }) => ({ id, role }))).toEqual([
         { id: 1, role: "admin" },
         { id: 3, role: "viewer" },
