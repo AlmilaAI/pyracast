@@ -28,6 +28,7 @@ from pyracast.accounts.models import (
 from pyracast.accounts.operations import remove_workspace_member, set_workspace_designation
 from pyracast.accounts.processes import confirmation
 from pyracast.accounts.security import CONSOLE_PROOF, holds_passkey, latest_passkey_proof
+from pyracast.platform_admin.firm_mail import remind_of_silent_plants
 from pyracast.platform_admin.forms import (
     ConfirmationForm,
     SupportEntryForm,
@@ -185,6 +186,8 @@ def workspace_administrator(
             messages.success(request, _("%(member)s is now the workspace administrator.") % label)
         else:
             messages.info(request, _("%(member)s is already the workspace administrator.") % label)
+        if remind_of_silent_plants(request, tenant):
+            return redirect("admin:workspace_tenant", tenant_id=tenant.pk)
         return _workspace_section(tenant.pk, "members-title")
 
     return submitted(request, form, reassign) or form_page(

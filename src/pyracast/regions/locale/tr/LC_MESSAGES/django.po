@@ -58,10 +58,22 @@ msgstr[0] "%(count)s dakika"
 msgstr[1] "%(count)s dakika"
 
 #, python-format
+msgid "%(count)s other address"
+msgid_plural "%(count)s other addresses"
+msgstr[0] "%(count)s başka adres"
+msgstr[1] "%(count)s başka adres"
+
+#, python-format
 msgid "%(count)s person"
 msgid_plural "%(count)s people"
 msgstr[0] "%(count)s kişi"
 msgstr[1] "%(count)s kişi"
+
+#, python-format
+msgid "%(count)s plant of the company sends no forecast email."
+msgid_plural "%(count)s plants of the company send no forecast email."
+msgstr[0] "Firmanın %(count)s santralinden tahmin e-postası gitmiyor."
+msgstr[1] "Firmanın %(count)s santralinden tahmin e-postası gitmiyor."
 
 msgid "%(count)s record awaiting recheck"
 msgid_plural "%(count)s records awaiting recheck"
@@ -199,6 +211,10 @@ msgstr "%(next_month)s, %(date)s günü hesaplanır."
 #, python-format
 msgid "%(percent)s percent less"
 msgstr "yüzde %(percent)s daha az"
+
+#, python-format
+msgid "%(plant)s: not turned on. %(reason)s"
+msgstr "%(plant)s: açılmadı. %(reason)s"
 
 #, python-format
 msgid "%(price)s + VAT"
@@ -499,6 +515,10 @@ msgstr "Tüm işler."
 
 msgid "All workspaces"
 msgstr "Tüm çalışma alanları"
+
+#, python-format
+msgid "Already on its list: %(kept)s"
+msgstr "Zaten listede: %(kept)s"
 
 msgid "Already saved"
 msgstr "Zaten kayıtlı"
@@ -999,6 +1019,9 @@ msgstr ""
 
 msgid "Choose at least one person."
 msgstr "En az bir kişi seçin."
+
+msgid "Choose at least one plant."
+msgstr "En az bir santral seçin."
 
 msgid "Choose each member's role once."
 msgstr "Her üyenin rolünü bir kez seçin."
@@ -1984,6 +2007,9 @@ msgstr "Tahmin e-postası ayarları kaydedildi"
 msgid "Forecast email updated"
 msgstr "Tahmin e-postası güncellendi"
 
+msgid "Forecast emails"
+msgstr "Tahmin e-postaları"
+
 msgid ""
 "Forecast emails are late. Look at the notifications service on the server."
 msgstr "Tahmin e-postaları gecikti. Sunucuda notifications servisine bakın."
@@ -2192,6 +2218,9 @@ msgstr "Kaydoldum"
 msgid "I sent the confirmation"
 msgstr "Teyidi gönderdim"
 
+msgid "If someone else files the plan, add their address too."
+msgstr "Planı başkası giriyorsa onun adresini de ekleyin."
+
 msgid ""
 "If you fill it in, the first email says: “Adresinizi … üzerinden aldık.”"
 msgstr ""
@@ -2395,6 +2424,9 @@ msgstr ""
 
 msgid "It runs in the background; you can close this page."
 msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
+
+msgid "Its recipients see each other. Change it in the plant's settings."
+msgstr "Alıcıları birbirini görüyor. Santralin ayarlarından değiştirin."
 
 msgid "KGÜP %(plan)s, we %(ours)s MWh"
 msgstr "KGÜP %(plan)s, biz %(ours)s MWh"
@@ -2882,6 +2914,9 @@ msgctxt "last sign-in"
 msgid "Never"
 msgstr "Hiç oturum açmadı"
 
+msgid "Never saved"
+msgstr "Hiç kaydedilmedi"
+
 msgid "New calculation"
 msgstr "Yeni hesaplama"
 
@@ -3054,6 +3089,9 @@ msgstr "Bu filtrelerle eşleşen santral yok."
 msgid "No plants match."
 msgstr "Eşleşen santral yok."
 
+msgid "No plants yet."
+msgstr "Henüz santral yok."
+
 msgid "No plants yet. Add the first plant with its location and capacity."
 msgstr "Henüz santral yok. İlk santrali konumu ve kapasitesiyle ekleyin."
 
@@ -3158,6 +3196,9 @@ msgstr "Henüz çalışma alanı yok."
 msgid "Nobody here yet."
 msgstr "Henüz kimse yok."
 
+msgid "Nobody of the company is a member yet."
+msgstr "Firmadan henüz üye yok."
+
 msgid "Nobody so far."
 msgstr "Şimdiye kadar kimse yok."
 
@@ -3177,6 +3218,9 @@ msgstr "Yok"
 
 msgid "Not approved"
 msgstr "Onaylanmadı"
+
+msgid "Not approved yet."
+msgstr "Henüz onaylanmadı."
 
 msgid "Not calculated"
 msgstr "Hesaplanamadı"
@@ -3339,6 +3383,16 @@ msgstr "Şimdi: %(day)s · %(clock)s"
 msgid "Observation ID"
 msgstr "Gözlem numarası"
 
+#, python-format
+msgid "Off for %(silent)s of %(approved)s"
+msgstr "%(approved)s santralin %(silent)s tanesinde kapalı"
+
+msgid "Off, saved by the company"
+msgstr "Kapalı, firma kaydetti"
+
+msgid "Off, saved by us"
+msgstr "Kapalı, biz kaydettik"
+
 msgid "Offer"
 msgstr "Teklif"
 
@@ -3390,6 +3444,28 @@ msgstr "Resmî planlar (KGÜP)"
 
 msgid "Oldest due"
 msgstr "En eski bekleyen"
+
+#, python-format
+msgid "On at %(time)s, to %(count)s person"
+msgid_plural "On at %(time)s, to %(count)s people"
+msgstr[0] "Açık, saat %(time)s, %(count)s kişiye"
+msgstr[1] "Açık, saat %(time)s, %(count)s kişiye"
+
+msgid "On for every plant"
+msgstr "Her santralde açık"
+
+msgid "On, but held back: check its recipients"
+msgstr "Açık ama gönderilmiyor: alıcılarını kontrol edin"
+
+msgid "On, but nobody gets it"
+msgstr "Açık ama alıcısı yok"
+
+msgid "On, but only we get it"
+msgstr "Açık ama yalnızca bize geliyor"
+
+#, python-format
+msgid "On: %(plants)s. Next email: %(next)s. To: %(people)s."
+msgstr "Açık: %(plants)s. Sıradaki e-posta: %(next)s. Alıcılar: %(people)s."
 
 msgid "Onboarding"
 msgstr "Kurulum"
@@ -3693,6 +3769,9 @@ msgstr "Tarama bekliyor"
 msgid "People"
 msgstr "Kişiler"
 
+msgid "People to add"
+msgstr "Eklenecek kişiler"
+
 msgid "People who want no emails"
 msgstr "Yazmamızı istemeyenler"
 
@@ -3851,6 +3930,14 @@ msgstr "Santral, konum veya çalışma alanı"
 
 msgid "Plants"
 msgstr "Santraller"
+
+#, python-format
+msgid ""
+"Plants calculated first for the 09:00 email: %(now)s now, %(proposed)s with "
+"those suggested here. Forecasts are calculated one after another."
+msgstr ""
+"09:00 e-postası için önce hesaplanan santraller: şu an %(now)s, burada "
+"önerilenlerle %(proposed)s. Tahminler sırayla hesaplanır."
 
 msgid "Plants not forecast yet"
 msgstr "Henüz tahmin edilmeyen santraller"
@@ -4640,6 +4727,10 @@ msgstr ""
 "santrali yeniden incelemeye alır."
 
 msgid ""
+"Saving has ended, but its result could not be read. Check it on this page."
+msgstr "Kayıt işlemi bitti ama sonucu okunamadı. Bu sayfadan kontrol edin."
+
+msgid ""
 "Saving this layout stops forecasts for this plant until this layout is "
 "supported."
 msgstr ""
@@ -5112,6 +5203,9 @@ msgstr "Teknik bilgilerin yeni revizyonu oluşturuldu"
 msgid "Technical details saved"
 msgstr "Teknik bilgiler kaydedildi"
 
+msgid "Tell the company by phone"
+msgstr "Firmaya telefonda söyleyin"
+
 msgid "Tell the company the new day"
 msgstr "Yeni günü firmaya yazın"
 
@@ -5345,6 +5439,10 @@ msgstr "Piyasa birimi eşleşmesi incelenmeli."
 msgid "The member was not removed"
 msgstr "Üye çıkarılmadı"
 
+msgid "The members changed. Check who gets the emails and press again."
+msgstr ""
+"Üyeler değişti. E-postaların kime gideceğini kontrol edip yeniden basın."
+
 msgid "The meter is missing from the directory."
 msgstr "Sayaç dizinde yok."
 
@@ -5483,6 +5581,9 @@ msgid ""
 msgstr ""
 "Santralin tahminleri vardı; konumu veya ölçüm noktası değiştiğinden beri "
 "yok. Eksik olan listede yazar."
+
+msgid "The plant is in the trash."
+msgstr "Santral çöp kutusunda."
 
 msgid "The plant is no longer active."
 msgstr "Santral artık etkin değil."
@@ -6064,6 +6165,9 @@ msgstr "%(count)s santralin eksik günlerini yeniden dene"
 
 msgid "Trying the weather service again"
 msgstr "Hava servisi yeniden deneniyor"
+
+msgid "Turn on forecast emails"
+msgstr "Tahmin e-postalarını aç"
 
 msgid "UEVÇB EIC"
 msgstr "UEVÇB EIC kodu"
@@ -6647,6 +6751,9 @@ msgstr "yaklaşık %(duration)s; canlı işler uzatabilir."
 msgid "all attempts were used up."
 msgstr "tüm denemeler tükendi."
 
+msgid "all members"
+msgstr "tüm üyeler"
+
 msgid "and %(count)s more"
 msgid_plural "and %(count)s more"
 msgstr[0] "ve %(count)s gün daha"
@@ -6721,6 +6828,9 @@ msgstr "%(day)s gününe kadar geçerli"
 
 msgid "with the link in the email"
 msgstr "e-postadaki bağlantıyla"
+
+msgid "with the plant's first forecast"
+msgstr "santralin ilk tahminiyle"
 
 msgid "· Plant review"
 msgstr "· Santral incelemesi"
