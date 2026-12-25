@@ -23,6 +23,7 @@ A platform administrator sends one person a numbered offer for one plant from Em
 - **Answer.** The administrator records it. An acceptance needs name, role, date and the sentence as written, and a
   date within the offer's validity; a later one needs a new offer. A page opened before another answer, or before the
   person refused our mails by the link, saves none. A recorded answer can be corrected; saving a note leaves it alone.
+  An acceptance turns a plant's [forecasts](forecast-email.md#settings) on again when they were off.
 - **Reminder.** One, prepared by hand seven days after sending, in the same thread and with the same PDF. It leaves only
   from the mailbox the offer names, while the offer is valid and no answer is recorded.
 - **Restore.** A planned offer becomes "not known", since it may have left. Numbers go on from the minute of the year,
