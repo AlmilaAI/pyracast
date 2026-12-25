@@ -55,6 +55,7 @@ class ReportDay:
     update_status: str = ""
     update_as_of: datetime | None = None
     daylight: tuple[tuple[datetime, datetime], ...] = ()
+    limit_mw: float | None = None
 
     @property
     def listed_quarters(self) -> tuple[ReportInterval, ...]:
@@ -375,6 +376,12 @@ def day_from_payloads(
         )
     else:
         intervals, quarter_intervals = _intervals(normal, outage), ()
+    raw_limit = normal.get("limit_mw") if normal is not None else None
+    limit_mw = (
+        float(raw_limit)
+        if isinstance(raw_limit, (int, float)) and not isinstance(raw_limit, bool) and raw_limit > 0
+        else None
+    )
     return ReportDay(
         day=day,
         slot_at=None,
@@ -392,6 +399,7 @@ def day_from_payloads(
         in cast(list[str], (outage or {}).get("quality_flags", ())),
         resolution_minutes=day_interval,
         daylight=_daylight_windows(normal) if normal is not None else (),
+        limit_mw=limit_mw,
     )
 
 
