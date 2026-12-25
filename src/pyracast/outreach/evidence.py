@@ -184,7 +184,6 @@ class _Reading:
             later_outages=tuple(
                 day for day in days if not was_issued and self._knew_later_outage(day)
             ),
-            methods=frozenset(issues[day].version for day in days if day in issues),
         )
 
     def _hours(self, day: date, issue: MethodIssue | None) -> Iterator[Hour]:
