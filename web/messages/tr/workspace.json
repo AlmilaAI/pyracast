@@ -975,10 +975,12 @@
     },
     "EmailRefusal": {
         "question": "Tanıtım ve teklif e-postaları dursun mu?",
-        "stopped": "Bu e-postalar durdu",
+        "receivedTitle": "İsteğiniz alındı",
         "unavailable": "Bu bağlantı çalışmıyor. E-postayı yanıtlayın, size bir daha yazmayalım.",
-        "noMoreTo": "{address} adresine bir daha yazmayız.",
+        "enterOwnAddress": "Bu e-postanın geldiği kendi e-posta adresinizi yazın.",
+        "addressLabel": "E-posta adresiniz",
+        "receivedNote": "{address} bu e-postanın alıcıları arasındaysa artık tanıtım ve teklif e-postası göndermeyiz. Adresi yanlış yazdıysanız e-postayı yanıtlayabilirsiniz.",
         "forecastGoesOn": "Tahmin e-postası alıyorsanız o sürer.",
-        "confirm": "Evet, dursun"
+        "confirm": "Bu e-postaları durdur"
     }
 }

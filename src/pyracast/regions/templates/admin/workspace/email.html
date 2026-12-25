@@ -14,7 +14,7 @@
   {% if reminded %}<p class="callout"><a class="text-link" href="{% url 'admin:workspace_email_offer_answer' reminded.mail_id %}">{% blocktranslate with number=reminded.number %}Offer {{ number }}: record the answer there{% endblocktranslate %}</a></p>{% endif %}
   <section class="panel" aria-labelledby="email-title"><div class="panel-head"><h2 id="email-title">{% translate "Email" %}</h2><span class="badge badge--{{ row.state.badge }}">{{ row.state.label }}</span></div>
     <dl class="facts facts--compact">
-      <div><dt>{% translate "To" context "email recipient" %}</dt><dd><span class="cell"><span>{{ row.who }}</span>{% if row.mail.recipient_name %}<span class="row-meta">{{ row.mail.address }}</span>{% endif %}</span></dd></div>
+      {% include "admin/workspace/email_recipients_dl.html" with row=row %}
       <div><dt>{% translate "Company" %}</dt><dd>{% if row.mail.workspace_deleted %}{{ firm.name }}{% else %}<a class="text-link" href="{% url 'admin:workspace_email_firm' %}?{{ firm_query }}">{{ firm.name }}</a>{% endif %}</dd></div>
       <div><dt>{% translate "Written" context "email" %}</dt><dd>{{ row.mail.created_at|date:"j M H:i" }}</dd></div>
       {% if row.mail.finished_at %}<div><dt>{% if row.mail.status == "sent" %}{% translate "Sent" %}{% else %}{% translate "Tried" context "email" %}{% endif %}</dt><dd>{{ row.mail.finished_at|date:"j M H:i" }}</dd></div>{% endif %}
@@ -25,6 +25,7 @@
   {% if table_sendable %}<form method="post" action="{% url 'admin:workspace_email_table' row.mail.pk %}">{% csrf_token %}<button type="submit" class="btn">{% translate "Send the hourly table" %}</button></form>{% endif %}
   {% if form %}<form method="post" class="panel form">{% csrf_token %}
     {% include "admin/workspace/field.html" with field=form.outcome %}
+    {% if form.asks_who_refused %}<div class="refused-recipients">{% include "admin/workspace/field.html" with field=form.refused_recipients %}</div>{% endif %}
     {% include "admin/workspace/field.html" with field=form.note %}
     <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save" %}</button></div>
   </form>{% endif %}

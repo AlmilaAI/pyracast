@@ -44,7 +44,7 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
-from pyracast.outreach.models import TRANSMITTED, Contact, OutreachMail
+from pyracast.outreach.models import TRANSMITTED, Contact, OutreachMail, OutreachRecipient
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -241,18 +241,27 @@ def _forget_mail(account_id: int, addresses: Collection[str], changes: Counter[s
 
 
 def _forget_outreach(account_id: int, addresses: Collection[str], changes: Counter[str]) -> None:
-    """A mail that was sent stays: the record its reader may ask for."""
+    """A mail that was sent stays: the record its reader may ask for. An unsent mail naming the
+    account (alone or shared) is deleted so no personal data stays in its text or recipients."""
     named = Q(folded__in=addresses) & _unheld(account_id, "folded")
     contacts = Contact.objects.alias(folded=_folded("address")).filter(named)
+    matching = OutreachRecipient.objects.alias(folded=_folded("address")).filter(
+        named | Q(member_id=account_id)
+    )
     unsent = (
-        OutreachMail.objects.alias(folded=_folded("address"))
-        .filter(named | Q(member_id=account_id), transmit_started_at=None)
+        OutreachMail.objects.filter(
+            pk__in=matching.values("mail_id"),
+            transmit_started_at=None,
+        )
         # After a restore a mail may count as sent without its marker.
         .exclude(status__in=TRANSMITTED)
     )
-    # The contact before its mail: the order of the worker.
-    _count(changes, contacts.filter(pk__in=_locked(contacts)).delete())
-    _count(changes, unsent.filter(pk__in=_locked(unsent)).delete())
+    # Lock contacts then mails (the worker's order), then delete mails before contacts so
+    # Contact's SET_NULL on OutreachRecipient never locks rows ahead of OutreachMail.
+    locked_contacts = _locked(contacts)
+    locked_unsent = _locked(unsent)
+    _count(changes, unsent.filter(pk__in=locked_unsent).delete())
+    _count(changes, contacts.filter(pk__in=locked_contacts).delete())
 
 
 def _strings(value: object) -> Iterator[str]:

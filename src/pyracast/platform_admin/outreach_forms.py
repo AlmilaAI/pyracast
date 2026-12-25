@@ -7,7 +7,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.addresses import plain_address
-from pyracast.outreach.models import ContactReason, OutreachOutcome
+from pyracast.outreach.models import ContactReason, OutreachOutcome, OutreachRecipient
 from pyracast.outreach.operations import NewContact, Signature, When
 from pyracast.outreach.wording import one_line, refuse_figures_and_verdicts
 
@@ -24,13 +24,15 @@ class FirmForm(forms.Form):
 
 
 class ContactForm(forms.Form):
-    name = LineField(max_length=120, label=gettext_lazy("Full name"))
     address = forms.EmailField(max_length=254, label=gettext_lazy("Email address"))
+    name = LineField(max_length=120, required=False, label=gettext_lazy("Full name (optional)"))
     domain_confirmed = forms.BooleanField(
         required=False, label=gettext_lazy("This address belongs to this company")
     )
     reason = forms.ChoiceField(
+        required=False,
         choices=(
+            ("", gettext_lazy("Not stated")),
             (ContactReason.ASKED, gettext_lazy("They asked us to write")),
             (
                 ContactReason.GENERAL_ADDRESS,
@@ -46,7 +48,6 @@ class ContactForm(forms.Form):
         label=gettext_lazy("What did they ask, and when?"),
         help_text=gettext_lazy("Needed if they asked us to write."),
     )
-
     source = LineField(
         max_length=120,
         required=False,
@@ -56,7 +57,7 @@ class ContactForm(forms.Form):
         ),
     )
 
-    def __init__(self, *args: Any, firms: Sequence[str], **kwargs: Any) -> None:
+    def __init__(self, *args: Any, firms: Sequence[str] = (), **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["company"] = forms.TypedChoiceField(
             choices=[*enumerate(firms)],
@@ -85,13 +86,14 @@ class ContactForm(forms.Form):
 
     def entry(self) -> NewContact:
         data = self.cleaned_data
+        raw_reason: str = data.get("reason") or ""
         return NewContact(
-            name=data["name"],
             address=data["address"],
-            reason=ContactReason(data["reason"]),
-            request=data["request"],
-            source=data["source"],
-            domain_confirmed=data["domain_confirmed"],
+            name=data.get("name") or "",
+            reason=ContactReason(raw_reason) if raw_reason else "",
+            request=data.get("request") or "",
+            source=data.get("source") or "",
+            domain_confirmed=bool(data.get("domain_confirmed")),
         )
 
 
@@ -128,6 +130,13 @@ class SendForm(SeenForm):
     when = forms.ChoiceField(choices=[(when.value, when.name) for when in When])
 
 
+def refusal_choices(recipients: Sequence[OutreachRecipient]) -> list[tuple[str, str]]:
+    return [
+        (str(row.pk), f"{row.name} ({row.address})" if row.name else row.address)
+        for row in recipients
+    ]
+
+
 class OutcomeForm(forms.Form):
     outcome = forms.ChoiceField(
         required=False,
@@ -140,6 +149,11 @@ class OutcomeForm(forms.Form):
         widget=forms.RadioSelect,
         label=gettext_lazy("What happened?"),
     )
+    refused_recipients = forms.MultipleChoiceField(
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        label=gettext_lazy("Who does not want our emails?"),
+    )
     note = forms.CharField(
         required=False,
         max_length=2000,
@@ -147,6 +161,27 @@ class OutcomeForm(forms.Form):
         label=gettext_lazy("Note"),
         help_text=gettext_lazy("Only you see it."),
     )
+
+    def __init__(
+        self, *args: Any, recipients: Sequence[OutreachRecipient] = (), **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        choices = refusal_choices(recipients)
+        self.fields["refused_recipients"].choices = choices  # type: ignore[attr-defined]
+        self.asks_who_refused = len(choices) > 1
+
+    def clean(self) -> dict[str, Any] | None:
+        data = super().clean()
+        if (
+            self.asks_who_refused
+            and self.cleaned_data.get("outcome") == OutreachOutcome.NO_MORE_MAIL
+            and not self.cleaned_data.get("refused_recipients")
+        ):
+            self.add_error("refused_recipients", _("Choose who does not want our emails."))
+        return data
+
+    def refused_ids(self) -> list[int]:
+        return [int(value) for value in self.cleaned_data.get("refused_recipients") or ()]
 
 
 class SenderForm(forms.Form):

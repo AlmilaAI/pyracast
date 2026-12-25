@@ -10,7 +10,7 @@ from pyracast.outreach.offer_document import OfferDocument, Seller, day
 from pyracast.outreach.offer_pdf import draw
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.offers import istanbul_day, offer_to_replace
-from pyracast.outreach.people import greeting, regions_mailing_their_firm
+from pyracast.outreach.people import greeting_of_mail, regions_mailing_their_firm
 from pyracast.outreach.plans import reads_plan
 
 
@@ -61,7 +61,7 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
 def compose_offer(
     mail: OutreachMail, document: OfferDocument, sender: SenderDetails | None
 ) -> Composed:
-    facts = {"greeting": greeting(mail.recipient_name, mail.contact), "offer": document}
+    facts = {"greeting": greeting_of_mail(mail), "offer": document}
     return compose(mail, sender, template="offer", facts=facts)
 
 
@@ -69,7 +69,7 @@ def _compose_reminder(mail: OutreachMail, sender: SenderDetails | None, now: dat
     offer = mail.reminded_offer
     assert offer.mail.finished_at is not None  # noqa: S101 -- only a sent offer is reminded of.
     facts = {
-        "greeting": greeting(mail.recipient_name, mail.contact),
+        "greeting": greeting_of_mail(mail),
         "offer": replace(document_of(offer, sender, now), valid_until=offer.last_day),
         "sent_on": day(istanbul_day(offer.mail.finished_at)),
     }

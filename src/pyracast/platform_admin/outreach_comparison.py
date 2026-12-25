@@ -24,8 +24,20 @@ from pyracast.outreach.comparisons import (
 )
 from pyracast.outreach.evidence import next_to_close
 from pyracast.outreach.figures import Origin, Period, Verdict
-from pyracast.outreach.models import TRANSMITTED, Comparison, OutreachKind, OutreachMail
-from pyracast.outreach.people import chosen, firm_of, greeting_of_all
+from pyracast.outreach.models import (
+    TRANSMITTED,
+    Comparison,
+    OutreachKind,
+    OutreachMail,
+    RecipientRole,
+)
+from pyracast.outreach.people import (
+    Addressee,
+    firm_of,
+    greeting_of_addressees,
+    offered,
+    recipients_of,
+)
 from pyracast.outreach.statement import month_name, shown_errors, span_name
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.platform_admin.forms import form_data, submitted
@@ -35,7 +47,7 @@ from pyracast.platform_admin.outreach import (
     _asked,
     _asked_firms,
     _first_step,
-    _picked_people,
+    _picked_addressees,
     _platform,
     _same_choice,
     _written_to,
@@ -97,19 +109,26 @@ def period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRow
 
 @require_http_methods(["GET", "POST"])
 def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
+    try:
+        asked = _asked_firms(request)
+    except ValidationError as refusal:
+        messages.error(request, " ".join(refusal.messages))
+        return redirect("admin:workspace_email_people")
     # Also a company whose people all refused since the page opened counts as chosen.
-    if sum(bool(keys) for keys in _asked_firms(request).values()) > 1:
+    if sum(bool(roles) for roles in asked.values()) > 1:
         return new_comparisons(request, site=site)
-    everyone, left = _picked_people(request)
-    if not everyone:
-        messages.error(request, _("Choose at least one person."))
+    everyone, left = _picked_addressees(request)
+    if not everyone or not any(
+        item.role == RecipientRole.TO and not item.person.own for item in everyone
+    ):
+        messages.error(request, _("Choose at least one recipient in To."))
         return redirect(_first_step(request))
-    firm = everyone[0].firm
+    firm = everyone[0].person.firm
     plants = list(comparable_plants(firm))
-    asked = request.GET.get("plant", "")
-    wanted = asked or request.GET.get(plant_field(firm), "")
+    asked_plant = request.GET.get("plant", "")
+    wanted = asked_plant or request.GET.get(plant_field(firm), "")
     plant = next((plant for plant in plants if str(plant.pk) == wanted), None)
-    if asked and plant is None:
+    if asked_plant and plant is None:
         raise Http404
     text_page = f"{reverse('admin:workspace_email_text')}?{_same_choice(request)}"
     if not plants:
@@ -150,7 +169,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
         with translation.override("tr"):
             span = span_name(period.first, period.last)
         subject, message = comparison_text(
-            greeting_of_all(going), compared.plant.name, span, to_a_user=to_a_user
+            greeting_of_addressees(going), compared.plant.name, span, to_a_user=to_a_user
         )
         written = operations.write_drafts(
             _platform(request),
@@ -200,9 +219,11 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
 
 @require_POST
 def write_table(request: HttpRequest, mail_id: int) -> HttpResponse:
-    """The next mail to a reader who asked for the hours behind the figures."""
+    """The next mail to the same company and roles when they asked for the hourly table."""
     mail = get_object_or_404(
-        OutreachMail.objects.exclude(kind=OutreachKind.TABLE),
+        OutreachMail.objects.exclude(kind=OutreachKind.TABLE).prefetch_related(
+            "recipients__contact"
+        ),
         pk=mail_id,
         copy_of=None,
         status__in=TRANSMITTED,
@@ -211,19 +232,27 @@ def write_table(request: HttpRequest, mail_id: int) -> HttpResponse:
     # One table for each mail, however often the button is pressed.
     submission = uuid.uuid5(mail.submission, f"table of mail {mail.pk}")
     if not OutreachMail.objects.filter(submission=submission).exists():
-        key = f"contact-{mail.contact_id}" if mail.contact_id else f"member-{mail.member_id}"
-        people = [
-            person for person in chosen(firm_of(mail), {key}) if person.address == mail.address
-        ]
-        if not people:
+        firm = firm_of(mail)
+        by_address = {
+            person.address: person for person in offered(firm).everyone if not person.refused
+        }
+        addressees: list[Addressee] = []
+        for row in recipients_of(mail):
+            person = by_address.get(row.address.lower())
+            if person is None:
+                continue
+            if not comparison.public and not person.is_team_member:
+                continue
+            addressees.append(Addressee(person, RecipientRole(row.role)))
+        if not any(item.role == RecipientRole.TO and not item.person.own for item in addressees):
             messages.error(request, _("This person can get no emails from us any more."))
             return redirect("admin:workspace_email", mail_id=mail.pk)
-        subject, message = table_text(greeting_of_all(people), comparison.plant_name)
+        subject, message = table_text(greeting_of_addressees(addressees), comparison.plant_name)
         try:
             operations.write_drafts(
                 _platform(request),
                 submission,
-                people,
+                addressees,
                 subject,
                 message,
                 kind=OutreachKind.TABLE,

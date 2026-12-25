@@ -6,8 +6,8 @@
 {% block lead %}<p class="lead">{% translate "The daily forecast goes on for them." %}</p>{% endblock %}
 {% block content %}<section class="panel">
   {% if refusals %}<ul class="rows">{% for refusal, report_by in refusals %}<li class="row"><div class="row-main">
-    <a class="row-title" href="{% url 'admin:workspace_email' refusal.mail_id %}">{{ refusal.mail.address }}</a>
-    <p class="row-meta">{{ refusal.mail.firm_name }} · {{ refusal.refused_at|date:"j M Y" }} · {% if refusal.source == "link" %}{% translate "with the link in the email" %}{% else %}{% translate "told you" %}{% endif %}</p>
+    <a class="row-title" href="{% url 'admin:workspace_email' refusal.recipient.mail_id %}">{{ refusal.recipient.address }}</a>
+    <p class="row-meta">{{ refusal.recipient.mail.firm_name }} · {{ refusal.refused_at|date:"j M Y" }} · {% if refusal.source == "link" %}{% translate "with the link in the email" %}{% else %}{% translate "told you" %}{% endif %}</p>
     {% if report_by %}<p class="row-meta">{% blocktranslate with day=report_by|date:"j F Y" %}Enter it in İYS by {{ day }}.{% endblocktranslate %}</p>{% endif %}
   </div></li>{% endfor %}</ul>{% else %}<p class="empty">{% translate "Nobody so far." %}</p>{% endif %}
   {% include "admin/workspace/email_pager.html" %}

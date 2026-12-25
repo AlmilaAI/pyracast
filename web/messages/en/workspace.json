@@ -975,10 +975,12 @@
     },
     "EmailRefusal": {
         "question": "Stop promotional and offer emails?",
-        "stopped": "These emails have stopped",
+        "receivedTitle": "Request recorded",
         "unavailable": "This link does not work. Reply to the email and we stop writing to you.",
-        "noMoreTo": "We will not write to {address} again.",
+        "enterOwnAddress": "Enter the email address that received this message.",
+        "addressLabel": "Your email address",
+        "receivedNote": "If this email was sent to {address}, we will no longer write to it about offers or introductions. If you mistyped it, reply to the email.",
         "forecastGoesOn": "If you receive forecast emails, they go on.",
-        "confirm": "Yes, stop them"
+        "confirm": "Stop these emails"
     }
 }

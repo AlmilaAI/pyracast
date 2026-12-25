@@ -28,7 +28,6 @@ from tests.support.outreach import (
     NOON,
     Mailbox,
     add_contact,
-    draft,
     firm_with_team,
     own_text,
     sender,
@@ -347,9 +346,12 @@ def test_a_member_cannot_open_the_emails(console: Client) -> None:
 
 
 def test_the_overview_lists_every_draft(console: Client) -> None:
-    firm, _user = firm_with_team()
-    add_contact(_operator(), firm, "mehmet@baska.example")
-    query = f"?firm={firm.tenant_id}&to=team&to={team(firm)[0].key}&to=contact-{Contact.objects.get().pk}"  # noqa: E501 Turkish copy.
+    first, _u1 = firm_with_team("Örnek Enerji")
+    second, _u2 = firm_with_team("Bozkır Enerji")  # noqa: RUF001 -- Turkish copy.
+    query = (
+        f"?firm={first.tenant_id}&to={team(first)[0].key}"
+        f"&firm={second.tenant_id}&to={team(second)[0].key}"
+    )
     page = url("email_text") + query
     form = own_text(console, page, subject="Deneme", message="Merhaba,\n\nDeneme.")
     console.post(page, form)
@@ -366,13 +368,20 @@ def test_the_overview_lists_every_draft(console: Client) -> None:
 
 
 @override_settings(**CONNECTED)
-def test_several_people_get_a_mail_each_and_all_can_be_stopped(console: Client) -> None:
-    firm, _user = firm_with_team()
+def test_several_firms_get_a_mail_each_and_all_can_be_stopped(console: Client) -> None:
+    first, _u1 = firm_with_team("Örnek Enerji")
+    second, _u2 = firm_with_team("Bozkır Enerji")  # noqa: RUF001 -- Turkish copy.
     sender(_operator())
-    add_contact(_operator(), firm, "mehmet@baska.example")
-    submission = str(draft(_operator(), firm))
-    page = text(console.get(url("email_look", submission), headers=TURKISH))
-    assert "2 e-postayı gönder" in page  # noqa: RUF001 -- Turkish copy.
+    query = (
+        f"?firm={first.tenant_id}&to={team(first)[0].key}"
+        f"&firm={second.tenant_id}&to={team(second)[0].key}"
+    )
+    page = url("email_text") + query
+    form = own_text(console, page, subject="Deneme", message="Merhaba,\n\nDeneme.")
+    console.post(page, form)
+    submission = form["submission"]
+    page_body = text(console.get(url("email_look", submission), headers=TURKISH))
+    assert "2 e-postayı gönder" in page_body  # noqa: RUF001 -- Turkish copy.
     listed = press(console, submission, when="workday")
     assert "Stop all" in text(listed)
     assert "tomorrow 10:00" in text(listed)
@@ -410,7 +419,7 @@ def test_an_address_without_its_company_or_mail_is_not_found(console: Client) ->
     for name in ("email_look", "email_edit", "email_draft_preview"):
         assert console.get(url(name, missing)).status_code == 404
     nobody = console.get(url("email_text"), {"firm": str(firm.tenant_id)}, follow=True)
-    assert "Choose at least one person." in text(nobody)
+    assert "Choose at least one recipient in To." in text(nobody)
 
 
 @override_settings(**CONNECTED)

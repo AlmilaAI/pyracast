@@ -36,7 +36,9 @@ from pyracast.outreach.models import (
     MailRefusal,
     OutreachMail,
     OutreachOutcome,
+    OutreachRecipient,
     OutreachStatus,
+    RecipientRole,
     RefusalSource,
     SenderDetails,
 )
@@ -131,7 +133,7 @@ def test_a_mail_leaves_once_from_the_separate_mailbox(
     assert status(row) == ("sent", "")
     (message,) = mailbox.sent
     assert isinstance(message, EmailMultiAlternatives)
-    assert message.to == [row.address]
+    assert message.to == [row.recipients.get().address]
     assert message.from_email == f"Deniz Örnek <{MAILBOX}>"
     assert message.extra_headers["Message-ID"].endswith("@posta.example>")
     assert message.subject == "Örnek GES: 30 günlük deneme"
@@ -232,10 +234,10 @@ def test_a_form_opened_before_a_change_sends_nothing(operator: User) -> None:
 
 
 def test_ten_mails_leave_on_one_day(operator: User) -> None:
-    firm = Firm("Göl Örnek")
     for index in range(9):
+        firm = Firm(f"Göl Örnek {index}")
         add_contact(operator, firm, f"kisi{index}@kiyi.example")
-    plan(operator, draft(operator, firm), NOON)
+        plan(operator, draft(operator, firm), NOON)
     presses = [draft(operator, firm_with_team(f"Firma {index}")[0]) for index in range(2)]
 
     def press(submission: uuid.UUID) -> Callable[[], bool]:
@@ -258,27 +260,30 @@ def test_ten_mails_leave_on_one_day(operator: User) -> None:
 
 def _remove_member(operator: User, row: OutreachMail) -> None:
     assert row.tenant_id is not None
-    assert row.member_id is not None
+    recipient = row.recipients.get()
+    assert recipient.member_id is not None
     successor = User.objects.create_user("halef", "halef@firma.example")
-    Membership.objects.filter(user_id=row.member_id or 0).update(role=WorkspaceRole.VIEWER)
+    Membership.objects.filter(user_id=recipient.member_id).update(role=WorkspaceRole.VIEWER)
     Membership.objects.create(tenant_id=row.tenant_id, user=successor, role=WorkspaceRole.ADMIN)
-    assert remove_workspace_member(Platform(operator), row.tenant_id, row.member_id)
+    assert remove_workspace_member(Platform(operator), row.tenant_id, recipient.member_id)
 
 
 def _refuse(_operator: User, row: OutreachMail) -> None:
+    address = row.recipients.get().address
     other = OutreachMail.objects.create(
         submission=uuid.uuid4(),
         firm_name="Başka",
-        address=row.address.upper(),
-        recipient_name="",
         subject="s",
         message="m",
         author_id=row.author_id,
         created_at=NOON,
     )
+    other_recipient = OutreachRecipient.objects.create(
+        mail=other, role=RecipientRole.TO, name="", address=address.lower()
+    )
     MailRefusal.objects.create(
-        address_digest=address_digest(other.address),
-        mail=other,
+        address_digest=address_digest(address.upper()),
+        recipient=other_recipient,
         source=RefusalSource.LINK,
         refused_at=NOON,
     )
@@ -499,17 +504,28 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
     token = token_of(message)
     client = Client(headers={"accept-language": "tr"})
 
+    address = row.recipients.get().address
     preview = client.post(
         "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
     )
-    assert preview.json() == {"address": "a•••••@" + row.address.split("@")[1], "refused": False}
-    assert not refused(row.address)
+    assert preview.json() == {"valid": True}
+    assert not refused(address)
+    # A stranger address gets the same neutral confirmation without recording anything.
+    stranger = client.post(
+        "/api/email-refusals/",
+        {"token": token, "address": "stranger@other.example"},
+        content_type="application/json",
+    )
+    assert (stranger.status_code, stranger.json()) == (200, {"received": True})
+    assert not refused("stranger@other.example")
     for _press in range(2):
         answer = client.post(
-            "/api/email-refusals/", {"token": token}, content_type="application/json"
+            "/api/email-refusals/",
+            {"token": token, "address": address.upper()},
+            content_type="application/json",
         )
-        assert (answer.status_code, answer.json()["refused"]) == (200, True)
-    assert refused(row.address.upper())
+        assert (answer.status_code, answer.json()) == (200, {"received": True})
+    assert refused(address.upper())
     row.refresh_from_db()
     assert row.outcome == OutreachOutcome.NO_MORE_MAIL
     # From any firm: the refused person can no longer be chosen.
@@ -517,7 +533,9 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
     assert [person.refused for person in team(Firm(row.firm_name, row.tenant_id))] == [True]
     assert (
         client.post(
-            "/api/email-refusals/", {"token": "x" * 43}, content_type="application/json"
+            "/api/email-refusals/",
+            {"token": "x" * 43, "address": address},
+            content_type="application/json",
         ).status_code
         == 404
     )
@@ -530,10 +548,11 @@ def test_a_refusal_and_a_transmission_take_turns(operator: User, mailbox: type[M
     assert isinstance(message, EmailMultiAlternatives)
     token = token_of(message)
     assert first.tenant_id is not None
+    address = first.recipients.get().address
     second = plan(operator, draft(operator, Firm(first.firm_name, first.tenant_id)), NOON)[0]
 
     behind_open_transaction(
-        lambda: refuse_by_link(token, LEAVES),
+        lambda: refuse_by_link(token, address, LEAVES),
         lambda: queue.send_outreach_mail(second.pk, LEAVES),
         expect_waiter="blocks",
     )
@@ -646,7 +665,10 @@ def test_our_own_people_get_no_mail(operator: User, mailbox: type[Mailbox]) -> N
 def test_a_foreign_address_needs_the_tick(operator: User) -> None:
     firm, _user = firm_with_team()
     entry = operations.NewContact(
-        "Mehmet Demir", "mehmet@baska.example", ContactReason.ASKED, "Telefonda"
+        address="mehmet@baska.example",
+        name="Mehmet Demir",
+        reason=ContactReason.ASKED,
+        request="Telefonda",
     )
     with pytest.raises(DomainError, match="end differently"):
         operations.add_contact(Platform(operator), firm, entry)
@@ -674,7 +696,8 @@ def test_every_press_is_recorded(operator: User) -> None:
         "Planned",
         "Stopped.",
     ]
-    assert not any(row.address in entry.object_repr for entry in recorded)
+    address = row.recipients.get().address
+    assert not any(address in entry.object_repr for entry in recorded)
 
 
 def test_only_a_platform_operator_writes(operator: User) -> None:

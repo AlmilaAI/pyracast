@@ -3,15 +3,14 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
-import type { components } from "@/lib/schema";
 import { Brand } from "@/ui/brand";
-import { AsyncButton, useErrorMessage } from "@/ui/form";
+import { ActionForm, Field, useErrorMessage } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { Notice, ReadFailed } from "@/ui/ui";
 
-type Refusal = components["schemas"]["MailRefusalOutput"];
 type State =
-    | { status: "ready"; refusal: Refusal }
+    | { status: "ready" }
+    | { status: "received"; address: string }
     | { status: "unavailable" }
     | { status: "failed"; error: unknown };
 
@@ -37,6 +36,7 @@ function Question({ token }: { token: string }) {
     const bootstrap = useTranslations("Bootstrap");
     const errorMessage = useErrorMessage();
     const [attempt, setAttempt] = useState(0);
+    const [address, setAddress] = useState("");
     const [state, setState] = useState<State | undefined>(
         token ? undefined : { status: "unavailable" },
     );
@@ -44,8 +44,8 @@ function Question({ token }: { token: string }) {
         if (!token) return;
         let active = true;
         api.post("/api/email-refusals/preview/", { body: { token } }).then(
-            (refusal) => {
-                if (active) setState({ status: "ready", refusal });
+            () => {
+                if (active) setState({ status: "ready" });
             },
             (error: unknown) => {
                 if (!active) return;
@@ -63,13 +63,14 @@ function Question({ token }: { token: string }) {
         };
     }, [token, attempt]);
     const refuse = async () => {
-        const refusal = await api.post("/api/email-refusals/", {
-            body: { token },
+        const cleaned = address.trim();
+        await api.post("/api/email-refusals/", {
+            body: { token, address: cleaned },
         });
-        setState({ status: "ready", refusal });
+        setState({ status: "received", address: cleaned });
     };
-    const refused = state?.status === "ready" && state.refusal.refused;
-    const heading = t(refused ? "stopped" : "question");
+    const received = state?.status === "received";
+    const heading = t(received ? "receivedTitle" : "question");
     usePageTitle(heading);
     return (
         <main className="auth-page">
@@ -95,17 +96,36 @@ function Question({ token }: { token: string }) {
                 )}
                 {state?.status === "ready" && (
                     <>
-                        <p role={refused ? "status" : undefined}>
-                            {t("noMoreTo", {
-                                address: state.refusal.address,
-                            })}
+                        <p>{t("enterOwnAddress")}</p>
+                        <p>{t("forecastGoesOn")}</p>
+                        <ActionForm
+                            permitted
+                            submit={t("confirm")}
+                            success={null}
+                            onSubmit={refuse}
+                        >
+                            <Field
+                                label={t("addressLabel")}
+                                name="address"
+                                type="email"
+                                autoComplete="email"
+                                autoCapitalize="none"
+                                autoCorrect="off"
+                                value={address}
+                                onChange={(event) =>
+                                    setAddress(event.currentTarget.value)
+                                }
+                                required
+                            />
+                        </ActionForm>
+                    </>
+                )}
+                {state?.status === "received" && (
+                    <>
+                        <p role="status">
+                            {t("receivedNote", { address: state.address })}
                         </p>
                         <p>{t("forecastGoesOn")}</p>
-                        {!refused && (
-                            <AsyncButton permitted onClick={refuse}>
-                                {t("confirm")}
-                            </AsyncButton>
-                        )}
                     </>
                 )}
             </section>

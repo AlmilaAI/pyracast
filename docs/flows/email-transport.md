@@ -35,26 +35,25 @@ mail a platform administrator writes to a company, `src/pyracast/outreach`.
 
 ## Emails to companies
 
-- They leave from a mailbox of their own on the same domain, with a send-only grant of its own
-  (`PYRACAST_OUTREACH_*`, queue `outreach` on `worker`), so neither a slow server nor that mailbox's limit or
-  block reaches the daily forecast. A bad reputation of the whole domain would: write to nobody who did not ask
-  or agree. Until all four values are set only drafts exist.
-- A mail is planned only by a press on what the page showed: the form carries a digest of text, people and
-  sender, and a changed mail refuses it. It waits five minutes, at most ten leave on a day, none between
-  08:00 and 09:45.
-- A figure about a plant comes only from `outreach/figures.py`, which decides whether a closed month may be
-  compared; no typed text may hold one or say who was closer. Figures, sentences and the hourly table are frozen
-  with the draft. Output nobody else can read goes only to members of the plant's workspace, not even as a copy to
-  the operator; others get only a proven lead.
-- The worker checks again under lock before its transmit marker: a stop, a refusal, a member who left or
-  whose address is not verified, one of our own addresses or an incomplete sender returns the mail to its draft
-  with the reason. After the marker it is sent, or "not known" and never sent again; a failure that the server tells
-  late returns it to its draft unless an answer is recorded. A restore returns every planned
-  mail to its draft, except an [offer](company-offers.md).
-- An address that refused, by the link in the mail or recorded in the console, gets none of these mails from any
-  company; its daily forecast and account mail go on.
-- An outside address that fails raises no alarm. A refused credential raises `outreach_mailbox_refused` until a
-  mail leaves; a spent daily limit ends that day and the page says so.
-- No workspace screen, export or support visit shows these rows; the console pages open only with a passkey. A
-  deleted workspace loses contacts and notes. Account erasure deletes a person's contacts and
-  unsent mails and keeps what was sent.
+- They leave from a separate mailbox on the same domain with a send-only grant
+  (`PYRACAST_OUTREACH_*`, queue `outreach` on `worker`), so its limits or blocks never reach daily forecasts.
+  Until all four values are set only drafts exist.
+- Each mail goes to one company with recipients in To, Cc and Bcc (at least one To, at most fifteen total;
+  our own accounts only in Cc or Bcc, never on unpublished production). Two companies never share a mail.
+  Step 1 offers workspace members (administrators first), eligible forecast-email addresses and saved contacts,
+  starting from the last mail to that company or its administrators.
+- Planning binds the form's digest of text, recipients, roles and sender; any change refuses it. Mails wait
+  five minutes; at most ten leave per day, none between 08:00 and 09:45.
+- Plant figures come only from `outreach/figures.py`; no typed text may carry figures. Statements and hourly
+  tables freeze with the draft. Unpublished output goes only to workspace members across To, Cc and Bcc,
+  never as an operator copy.
+- Before its transmit marker, the worker rechecks under lock: a stop, refusal, departed or unverified member,
+  invalid recipient or incomplete sender returns the mail to draft naming who caused it. After the marker it is
+  sent or "not known" and never resent; late server errors return it to draft unless an answer or refusal exists.
+  A restore returns planned mails to draft, except [offers](company-offers.md).
+- A refusal—submitted on the mail's refusal page (typing one's own address, never revealing others or membership)
+  or in the console—stops outreach to that address across all companies; forecast and account mail continue.
+- Outside delivery failures raise no alarm. Refused credentials raise `outreach_mailbox_refused` until a mail
+  leaves; a spent daily limit ends that day.
+- No workspace screen, export or support visit shows outreach rows; console pages require a passkey. Deleting a
+  workspace removes contacts and notes; account erasure deletes unsent mails and contacts and keeps sent mail.

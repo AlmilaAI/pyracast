@@ -53,7 +53,9 @@ from pyracast.outreach.models import (
     OutreachFile,
     OutreachKind,
     OutreachMail,
+    OutreachRecipient,
     OutreachStatus,
+    RecipientRole,
 )
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.plants import events
@@ -165,6 +167,7 @@ PAGES = (
     ("workspace_email_preview", ("mail_id",), 200),
     ("workspace_email_look", ("submission",), 200),
     ("workspace_email_edit", ("submission",), 200),
+    ("workspace_email_draft_people", ("submission", "draft_mail_id"), 200),
     ("workspace_email_draft_preview", ("submission",), 200),
     ("workspace_email_people", (), 200),
     ("workspace_email_draft", ("differing_submission", "differing_mail_id"), 200),
@@ -242,22 +245,28 @@ def record_url(model: type[Model], view: str, *args: int | str) -> str:
     return reverse(f"admin:{model._meta.label_lower.replace('.', '_')}_{view}", args=args)
 
 
-def company_mail(system: System, **state: Any) -> OutreachMail:
+def company_mail(
+    system: System, *, address: str = "person@company.example", **state: Any
+) -> OutreachMail:
     written = {
         "submission": uuid4(),
         "tenant": system.tenant,
+        "of_workspace": True,
         "firm_name": system.tenant.name,
-        "address": "person@company.example",
         "subject": "Trial",
         "message": "Hello",
         "author": system.admin,
         "created_at": NOW,
     }
-    return OutreachMail.objects.create(**written | state)
+    mail = OutreachMail.objects.create(**written | state)
+    OutreachRecipient.objects.create(
+        mail=mail, role=RecipientRole.TO, name="Person", address=address
+    )
+    return mail
 
 
 def company_mails(system: System) -> tuple[OutreachMail, OutreachMail]:
-    sent = {"planned_at": NOW, "transmit_started_at": NOW, "finished_at": NOW}
+    sent: dict[str, Any] = {"planned_at": NOW, "transmit_started_at": NOW, "finished_at": NOW}
     return company_mail(system), company_mail(
         system, status=OutreachStatus.SENT, html="<p>Hello</p>", text="Hello", **sent
     )
@@ -267,7 +276,13 @@ def mails_that_differ(system: System) -> OutreachMail:
     """One of two drafts that leave together, each with a text of its own."""
     first = company_mail(system)
     company_mail(
-        system, submission=first.submission, address="other@company.example", message="Good day"
+        system,
+        submission=first.submission,
+        tenant=None,
+        of_workspace=False,
+        firm_name="Other Company",
+        address="other@company.example",
+        message="Good day",
     )
     return first
 
@@ -311,6 +326,7 @@ def console_pages(
         "plant_id": records.plant.pk,
         "user_id": system.member.pk,
         "submission": written.submission,
+        "draft_mail_id": written.pk,
         "mail_id": sent.pk,
         "differing_submission": differing.submission,
         "differing_mail_id": differing.pk,
@@ -456,6 +472,13 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     leaks = []
     if markers := leaked_markers(workspace_html):
         leaks.append(f"{workspace_url} {markers}")
+    draft_people_url = next(
+        page_url
+        for page_url in pages
+        if page_url.startswith(reverse("admin:workspace_emails"))
+        and "/drafts/" in page_url
+        and page_url.endswith("/people/")
+    )
     for url, status in [*pages.items(), *record_pages()]:
         response = client.get(url)
         assert response.status_code == status, url
@@ -467,7 +490,11 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
         for marker, expected in mode_markup.get(url, {}).items():
             assert (marker in html) is expected, (url, marker)
         if markers := leaked_markers(html):
-            leaks.append(f"{url} {markers}")
+            # Passkey-gated outreach recipient pickers intentionally offer forecast-email addresses.
+            if uses_passkey and url == draft_people_url:
+                markers = [m for m in markers if m != MARKER_RECIPIENT]
+            if markers:
+                leaks.append(f"{url} {markers}")
 
     for model in RECORD_MODELS:
         searchable = bool(site._registry[model].search_fields)

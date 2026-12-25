@@ -28,6 +28,7 @@ from pyracast.mail.errors import (
     SendCancelledError,
 )
 from pyracast.mail.send import send, sending_domain
+from pyracast.notifications.recipients import carries_exactly
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.outreach import departure, mailbox, offers
 from pyracast.outreach.composition import from_address, with_refusal_token
@@ -35,13 +36,21 @@ from pyracast.outreach.models import (
     TRANSMITTED,
     Contact,
     HeldBack,
+    MailRefusal,
     OutreachKind,
     OutreachMail,
+    OutreachRecipient,
     OutreachStatus,
+    RecipientRole,
     SenderDetails,
 )
-from pyracast.outreach.people import own_address
-from pyracast.outreach.refusals import issue_token, lock_address, refused
+from pyracast.outreach.people import (
+    MAX_RECIPIENTS,
+    eligible_forecast_addresses,
+    own_addresses,
+    recipients_of,
+)
+from pyracast.outreach.refusals import issue_token, lock_addresses, refused_among
 from pyracast.plants.comparison_workbook import XLSX_MIME
 
 logger = logging.getLogger(__name__)
@@ -90,9 +99,13 @@ def publish_due_outreach(
     return len(ids)
 
 
-def return_to_draft(mail: OutreachMail, reason: HeldBack) -> None:
+def return_to_draft(mail: OutreachMail, reason: HeldBack, detail: str = "") -> None:
     """Only for a mail that certainly did not leave: it goes out after a new decision alone."""
-    mail.status, mail.held_back = OutreachStatus.DRAFT, reason
+    mail.status, mail.held_back, mail.held_back_detail = (
+        OutreachStatus.DRAFT,
+        reason,
+        detail[:300],
+    )
     mail.revision += 1
     mail.sender_name = mail.text = mail.html = mail.message_id = ""
     mail.planned_at = mail.published_at = mail.transmit_started_at = mail.finished_at = None
@@ -106,7 +119,7 @@ def return_to_draft(mail: OutreachMail, reason: HeldBack) -> None:
 
 
 def _finish(mail: OutreachMail, status: OutreachStatus, now: datetime) -> None:
-    mail.status, mail.held_back, mail.finished_at = status, "", now
+    mail.status, mail.held_back, mail.held_back_detail, mail.finished_at = status, "", "", now
     if status != OutreachStatus.UNCERTAIN:
         release(mail)
     mail.save()
@@ -122,7 +135,12 @@ def _try_again(mail: OutreachMail, now: datetime, delay: timedelta) -> None:
     ):
         return_to_draft(mail, HeldBack.NOT_SENT)
         return
-    mail.status, mail.held_back, mail.planned_at = OutreachStatus.PLANNED, HeldBack.NOT_SENT, again
+    mail.status, mail.held_back, mail.held_back_detail, mail.planned_at = (
+        OutreachStatus.PLANNED,
+        HeldBack.NOT_SENT,
+        "",
+        again,
+    )
     mail.published_at = mail.transmit_started_at = None
     release(mail)
     mail.save()
@@ -136,61 +154,155 @@ def _recover(mail: OutreachMail, now: datetime) -> None:
         _try_again(mail, now, timedelta())
 
 
-def _lock_with_recipient(mail_id: int) -> OutreachMail | None:
-    """The workspace, then the contact, then the mail: the order in which either is removed."""
+def _lock_with_recipients(mail_id: int) -> OutreachMail | None:
+    """The workspace, then the contacts in id order, then the mail: the order in which each is
+    removed or erased."""
     rows = OutreachMail.objects.filter(pk=mail_id)
-    links = rows.values("tenant_id", "contact_id").first()
-    if links is None:
+    tenant_id = rows.values_list("tenant_id", flat=True).first()
+    if tenant_id is None and not rows.exists():
         return None
-    Tenant.objects.select_for_update(no_key=True).filter(pk=links["tenant_id"]).first()
-    Contact.objects.select_for_update().filter(pk=links["contact_id"]).first()
+    contact_ids = sorted(
+        set(
+            OutreachRecipient.objects.filter(mail_id=mail_id, contact_id__isnull=False).values_list(
+                "contact_id", flat=True
+            )
+        )
+    )
+    if tenant_id is not None:
+        Tenant.objects.select_for_update(no_key=True).filter(pk=tenant_id).first()
+    if contact_ids:
+        list(Contact.objects.select_for_update().filter(pk__in=contact_ids).order_by("pk"))
     return rows.select_for_update().first()
 
 
-def _still_of_the_firm(mail: OutreachMail) -> bool:
+def _contact_belongs(contact: Contact, mail: OutreachMail) -> bool:
+    if mail.of_workspace:
+        return mail.tenant_id is not None and contact.tenant_id == mail.tenant_id
+    return contact.tenant_id is None and contact.firm_name == mail.firm_name
+
+
+def _own_member_valid(row: OutreachRecipient) -> bool:
+    user = User.objects.filter(pk=row.member_id).first() if row.member_id is not None else None
+    return row.member_id is None or (
+        user is not None
+        and user.is_active
+        and is_platform_admin(user)
+        and user.email.lower() == row.address.lower()
+    )
+
+
+def invalid_recipients(mail: OutreachMail) -> list[str]:
+    """Addresses on `mail` that are no longer valid to send to, or a marker when To is missing."""
+    rows = recipients_of(mail)
     if mail.copy_of_id is not None:
+        if mail.for_the_team_only:
+            return [row.address for row in rows] or [mail.firm_name]
         author = User.objects.get(pk=mail.author_id)
-        return is_platform_admin(author) and author.email.lower() == mail.address
-    if own_address(mail.address):
-        return False
-    if mail.member_id is not None and mail.tenant_id is not None:
-        return (
-            reachable_members(mail.tenant_id)
-            .filter(user_id=mail.member_id, user__email__iexact=mail.address)
-            .exists()
+        ok = (
+            is_platform_admin(author)
+            and author.is_active
+            and len(rows) == 1
+            and rows[0].role == RecipientRole.TO
+            and rows[0].address.lower() == author.email.lower()
         )
-    return mail.contact_id is not None
+        return [] if ok else [row.address for row in rows] or [author.email.lower()]
+    if len(rows) > MAX_RECIPIENTS:
+        return [row.address for row in rows[MAX_RECIPIENTS:]]
+    ours = own_addresses([row.address for row in rows])
+    reachable = (
+        {
+            (member.user_id, member.user.email.lower())
+            for member in reachable_members(mail.tenant_id)
+        }
+        if mail.tenant_id is not None
+        else set()
+    )
+    needs_forecast = any(
+        row.member_id is None and row.contact_id is None and row.address not in ours for row in rows
+    )
+    forecast = (
+        eligible_forecast_addresses(mail.tenant_id)
+        if needs_forecast and mail.tenant_id is not None
+        else set()
+    )
+    bad: list[str] = []
+    has_to = False
+    for row in rows:
+        lower = row.address.lower()
+        if row.address in ours:
+            if row.role == RecipientRole.TO or mail.for_the_team_only or not _own_member_valid(row):
+                bad.append(row.address)
+            continue
+        if row.role == RecipientRole.TO:
+            has_to = True
+        if row.member_id is not None:
+            if mail.tenant_id is None or (row.member_id, lower) not in reachable:
+                bad.append(row.address)
+        elif row.contact_id is not None:
+            if (
+                mail.for_the_team_only
+                or row.contact is None
+                or not _contact_belongs(row.contact, mail)
+                or row.contact.address.lower() != lower
+            ):
+                bad.append(row.address)
+        elif mail.for_the_team_only or mail.tenant_id is None or lower not in forecast:
+            bad.append(row.address)
+    return bad or ([] if has_to else [rows[0].address if rows else mail.firm_name])
 
 
-def _obstacle(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -> HeldBack | None:
+def refused_recipients(mail: OutreachMail) -> list[str]:
+    if mail.copy_of_id is not None:
+        return []
+    rows = recipients_of(mail)
+    ours = own_addresses([row.address for row in rows])
+    company = [row.address for row in rows if row.address not in ours]
+    refusing = refused_among(company)
+    return [address for address in company if address in refusing]
+
+
+def _obstacle(
+    mail: OutreachMail, sender: SenderDetails | None, now: datetime
+) -> tuple[HeldBack, str] | None:
     if mail.planned_at is None or not departure.same_day(mail.planned_at, now):
-        return HeldBack.DAY_OVER
+        return HeldBack.DAY_OVER, ""
     if sender is None:
-        return HeldBack.SENDER_INCOMPLETE
+        return HeldBack.SENDER_INCOMPLETE, ""
     if not mailbox.connected():
-        return HeldBack.NOT_CONNECTED
+        return HeldBack.NOT_CONNECTED, ""
     if day_ended(sender, now):
-        return HeldBack.DAILY_LIMIT
-    if mail.copy_of_id is None and refused(mail.address):
-        return HeldBack.REFUSED
-    if not _still_of_the_firm(mail) or (mail.for_the_team_only and mail.member_id is None):
-        return HeldBack.NOT_OF_THE_FIRM
+        return HeldBack.DAILY_LIMIT, ""
+    if refusing := refused_recipients(mail):
+        return HeldBack.REFUSED, ", ".join(refusing)
+    if bad := invalid_recipients(mail):
+        return HeldBack.NOT_OF_THE_FIRM, ", ".join(bad)
     if (
         mail.copy_of_id is None
         and mail.comparison is not None
         and not mail.comparison.belongs_to(mail.tenant_id)
     ):
-        return HeldBack.PLANT_GONE
-    return offers.obstacle(mail, now)
+        return HeldBack.PLANT_GONE, ""
+    if offer_reason := offers.obstacle(mail, now):
+        return offer_reason, ""
+    return None
 
 
 def _sender() -> SenderDetails | None:
     return SenderDetails.objects.filter(pk=1).first()
 
 
+def _headers(mail: OutreachMail) -> tuple[list[str], list[str], list[str]]:
+    rows = recipients_of(mail)
+    return (
+        [row.address for row in rows if row.role == RecipientRole.TO],
+        [row.address for row in rows if row.role == RecipientRole.CC],
+        [row.address for row in rows if row.role == RecipientRole.BCC],
+    )
+
+
 def _claim(mail_id: int, now: datetime) -> tuple[OutreachMail, uuid.UUID] | None:
     with transaction.atomic():
-        mail = _lock_with_recipient(mail_id)
+        mail = _lock_with_recipients(mail_id)
         if mail is None or departure.in_the_morning(now):
             return None
         if mail.status == OutreachStatus.SENDING and expired(mail, now):
@@ -201,7 +313,7 @@ def _claim(mail_id: int, now: datetime) -> tuple[OutreachMail, uuid.UUID] | None
         if mail.planned_at > now:
             return None
         if obstacle := _obstacle(mail, _sender(), now):
-            return_to_draft(mail, obstacle)
+            return_to_draft(mail, *obstacle)
             return None
         token = take(mail, OutreachStatus.SENDING, now, LEASE_DURATION)
         mail.save()
@@ -214,10 +326,11 @@ def _authorize(
     """Runs on the open connection, just before the mail transaction. The row lock decides
     between this marker and the operator's stop."""
     with transaction.atomic():
-        mail = _lock_with_recipient(mail_id)
+        mail = _lock_with_recipients(mail_id)
         if mail is None or not carries(mail, token, OutreachStatus.SENDING):
             return False
-        lock_address(mail.address)
+        to, cc, bcc = _headers(mail)
+        lock_addresses([*to, *cc, *bcc])
         offers.offer_of(mail)
         # Read after the last lock: the day or the hours of departure may end during the wait.
         now = clock()
@@ -228,13 +341,14 @@ def _authorize(
             _try_again(mail, now, timedelta())
             return False
         if obstacle := _obstacle(mail, _sender(), now):
-            return_to_draft(mail, obstacle)
+            return_to_draft(mail, *obstacle)
             return False
         text, html = mail.text, mail.html
         if mail.copy_of_id is None:
             refusal = issue_token(mail)
             text, html = with_refusal_token(text, refusal), with_refusal_token(html, refusal)
-        message.subject, message.body, message.to = mail.subject, text, [mail.address]
+        message.subject, message.body = mail.subject, text
+        message.to, message.cc, message.bcc = to, cc, bcc
         message.from_email = from_address(mail.sender_name)
         message.attach_alternative(html, "text/html")
         for file in mail.files.order_by("pk"):
@@ -243,6 +357,9 @@ def _authorize(
         if mail.kind == OutreachKind.TABLE and mail.comparison is not None:
             table = mail.comparison
             message.attach(table.table_name, bytes(table.table), XLSX_MIME)
+        if not carries_exactly(message, (to, cc, bcc)):
+            return_to_draft(mail, HeldBack.NOT_OF_THE_FIRM, ", ".join([*to, *cc, *bcc]))
+            return False
         mail.transmit_started_at = now
         mail.save()
         return True
@@ -292,8 +409,10 @@ def _record_not_sent(mail_id: int, token: uuid.UUID, now: datetime, error: NotSe
     elif error.code in _UNUSABLE_MAILBOX:
         SenderDetails.objects.filter(pk=1).update(mailbox_refused_at=now)
         logger.error("outreach_mailbox_refused mail_id=%s error_code=%s", mail_id, error.code)
-    # A recorded answer is newer than what the server says late, so the mail stays as it is.
-    if mail is None or mail.outcome:
+    # A recorded answer or refusal proves delivery and is newer than what the server says late.
+    if mail is None or mail.outcome or MailRefusal.objects.filter(recipient__mail=mail).exists():
+        if mail is not None and mail.status == OutreachStatus.SENDING:
+            _finish(mail, OutreachStatus.UNCERTAIN, now)
         return
     if error.code == MailFailure.RATE_LIMITED:
         return_to_draft(mail, HeldBack.DAILY_LIMIT)
@@ -326,7 +445,8 @@ def send_outreach_mail(mail_id: int, now: datetime) -> None:
     if claimed is None:
         return
     mail, token = claimed
-    message = EmailMultiAlternatives(to=[mail.address])
+    to, cc, bcc = _headers(mail)
+    message = EmailMultiAlternatives(to=to, cc=cc, bcc=bcc)
     transmitting = False
 
     with sender_at_work() as at_work:

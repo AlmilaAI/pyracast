@@ -34,6 +34,7 @@ from pyracast.outreach.models import (
     OutreachFile,
     OutreachMail,
     OutreachOutcome,
+    OutreachRecipient,
     OutreachStatus,
     SenderDetails,
 )
@@ -410,11 +411,11 @@ def test_the_clock_is_read_after_the_wait_for_a_lock(
     moment = [pressed + timedelta(minutes=6)]
     monkeypatch.setattr(queue, "Clock", lambda _now: SimpleNamespace(now=lambda: moment[0]))
 
-    def wait(_address: str) -> None:
+    def wait(_addresses: object) -> None:
         if OutreachMail.objects.get().status == OutreachStatus.SENDING:
             moment[0] = local(after_the_wait)
 
-    monkeypatch.setattr(queue, "lock_address", wait)
+    monkeypatch.setattr(queue, "lock_addresses", wait)
     queue.send_outreach_mail(offer.mail_id, moment[0])
     assert mailbox.sent == []
     assert held(offer.mail) == outcome
@@ -530,7 +531,7 @@ def test_who_wants_no_more_mail_may_still_accept(operator: User, firm: Firm) -> 
     answer(operator, offer.mail, OfferAnswer.NO_MORE_MAIL)
     offer = Offer.objects.get()
     assert (offer.state, answer_of(offer)) == (OfferState.OPEN, OfferAnswer.NO_MORE_MAIL)
-    assert MailRefusal.objects.get().mail == offer.mail
+    assert MailRefusal.objects.get().recipient.mail == offer.mail
 
 
 def test_a_refusal_by_link_makes_the_open_answer_page_old(
@@ -539,8 +540,9 @@ def test_a_refusal_by_link_makes_the_open_answer_page_old(
     offer = sent_offer(operator, firm)
     message, opened = mailbox.sent[0], offer.mail.revision
     assert isinstance(message, EmailMultiAlternatives)
+    address = offer.mail.recipients.get().address
     for _press in range(2):
-        refuse_by_link(token_of(message), LEAVES)
+        refuse_by_link(token_of(message), address, LEAVES)
     with pytest.raises(ConflictError, match="Open it again"):
         offer_operations.record_answer(
             Platform(operator),
@@ -875,7 +877,7 @@ def test_an_offer_to_a_colleague_is_replaced_under_the_same_legal_name(
     to = firm if known else typed_firm(operator)
     earlier = sent_offer(operator, to, legal_name=legal_name)
     answer(operator, earlier.mail, OfferAnswer.DECLINED)
-    OutreachMail.objects.filter(pk=earlier.mail_id).update(address="can@firma.example")
+    OutreachRecipient.objects.filter(mail_id=earlier.mail_id).update(address="can@firma.example")
     assert planned_offer(operator, to, NOON).replaces == (earlier if named else None)
 
 
@@ -1083,8 +1085,9 @@ def test_after_a_restore_a_planned_offer_may_have_left(operator: User, firm: Fir
     offer.refresh_from_db()
     assert (offer.state, offer.number) == ("open", "2026-13")
     Membership.objects.update(role=WorkspaceRole.VIEWER)
-    assert offer.mail.member_id is not None
-    erase_account(offer.mail.member_id, execute=True)
+    recipient = offer.mail.recipients.get()
+    assert recipient.member_id is not None
+    erase_account(recipient.member_id, execute=True)
     assert Offer.objects.get() == offer
     assert OutreachFile.objects.exists()
 

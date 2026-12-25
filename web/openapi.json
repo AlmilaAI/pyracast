@@ -96,7 +96,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/MailRefusalInput"
+                                "$ref": "#/components/schemas/MailRefusalPreviewInput"
                             }
                         }
                     },
@@ -112,7 +112,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/MailRefusalOutput"
+                                    "$ref": "#/components/schemas/MailRefusalPreviewOutput"
                                 }
                             }
                         },
@@ -10927,21 +10927,42 @@
                     "token": {
                         "type": "string",
                         "maxLength": 128
+                    },
+                    "address": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
                     }
                 },
-                "required": ["token"]
+                "required": ["address", "token"]
             },
             "MailRefusalOutput": {
                 "type": "object",
                 "properties": {
-                    "address": {
-                        "type": "string"
-                    },
-                    "refused": {
+                    "received": {
                         "type": "boolean"
                     }
                 },
-                "required": ["address", "refused"]
+                "required": ["received"]
+            },
+            "MailRefusalPreviewInput": {
+                "type": "object",
+                "properties": {
+                    "token": {
+                        "type": "string",
+                        "maxLength": 128
+                    }
+                },
+                "required": ["token"]
+            },
+            "MailRefusalPreviewOutput": {
+                "type": "object",
+                "properties": {
+                    "valid": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["valid"]
             },
             "MarketCodeOutput": {
                 "type": "object",

@@ -28,7 +28,7 @@ from pyracast.outreach.models import (
 from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.outreach.operations import record_outcome
 from pyracast.outreach.people import Firm
-from pyracast.outreach.refusals import record_mail_refusal
+from pyracast.outreach.refusals import record_recipient_refusals
 from pyracast.plants.models import Plant
 from pyracast.platform_admin import outreach_comparison, outreach_leads
 from tests.support.api import verified_admin
@@ -235,7 +235,7 @@ def test_who_said_no_is_named_below_the_list(console: Client, judged: Judged) ->
     (to_the_sister,) = plan(operator(), draft(operator(), firm_of(sister)), NOON)
     leave(to_the_sister)
     mail = OutreachMail.objects.get(submission=draft(operator(), firm_of(refused)))
-    record_mail_refusal(mail, RefusalSource.TOLD, NOON)
+    record_recipient_refusals(list(mail.recipients.all()), RefusalSource.TOLD, NOON)
     record_outcome(Platform(operator()), to_the_sister.pk, OutreachOutcome.NO_MORE_MAIL, "")
     for plant in (declined, returned):
         offer = planned_offer(operator(), firm_of(plant), NOON)
@@ -283,8 +283,18 @@ def test_the_plant_of_a_lead_stays_chosen_until_its_comparison(
     chosen = f"?firm={firm.tenant_id}&to=contact-{contact.pk}{kept}"
     assert added["Location"] == url("email_people") + chosen
     step = text(console.get(added["Location"]))
-    assert f'action="{url("email_comparison")}"' in step
     assert f'<input type="hidden" name="plant-{firm.tenant_id}" value="{second.pk}">' in step
+    continued = console.post(
+        added["Location"],
+        {
+            "action": "continue",
+            "company": f"0:firm:{firm.tenant_id}",
+            "pick-0": [f"contact-{contact.pk}"],
+            f"role-0-contact-{contact.pk}": "to",
+            f"plant-{firm.tenant_id}": str(second.pk),
+        },
+    )
+    assert continued["Location"] == url("email_comparison") + chosen
     comparison = console.get(url("email_comparison") + chosen)
     assert comparison.context["plant"] == second
     assert comparison.context["back"] == url("email_people") + chosen

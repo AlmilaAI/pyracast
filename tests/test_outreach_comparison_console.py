@@ -24,7 +24,7 @@ from pyracast.outreach.models import (
     RefusalSource,
 )
 from pyracast.outreach.people import Firm
-from pyracast.outreach.refusals import record_mail_refusal
+from pyracast.outreach.refusals import record_recipient_refusals
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
 from tests.support.compared_month import (
@@ -118,7 +118,7 @@ def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesRead
     for _press in range(2):
         client.post(page("email_comparison", **whom), chosen)
     mail = OutreachMail.objects.get()
-    assert (mail.kind, mail.address) == (OutreachKind.COMPARISON, member.email)
+    assert (mail.kind, mail.recipients.get().address) == (OutreachKind.COMPARISON, member.email)
     assert mail.subject.endswith(": Ekim 2026 tahmin karşılaştırması")  # noqa: RUF001 -- Turkish copy.
     preview = text(client.get(page("email_draft_preview", mail.submission)))
     assert "hatamız %25 daha az" in preview  # noqa: RUF001 -- Turkish copy.
@@ -187,7 +187,7 @@ def test_the_stored_hours_of_a_plant_stand_beside_a_company_without_one(
         shown.context["form"].initial | {"closing": "table"},
     )
     mail = OutreachMail.objects.get()
-    assert (mail.address, mail.kind) == (member.email, OutreachKind.COMPARISON)
+    assert (mail.recipients.get().address, mail.kind) == (member.email, OutreachKind.COMPARISON)
     assert "No plant of this company" in text(client.get(page("email_look", mail.submission)))
 
 
@@ -198,7 +198,7 @@ def test_who_refuses_is_named_beside_a_comparison_and_its_mail(series_reads: Ser
     add_contact(operator, plant.firm, "ali@gol.example")
     contact = f"contact-{Contact.objects.get().pk}"
     earlier = OutreachMail.objects.get(submission=draft(operator, plant.firm, [contact]))
-    record_mail_refusal(earlier, RefusalSource.LINK, NOW)
+    record_recipient_refusals(list(earlier.recipients.all()), RefusalSource.LINK, NOW)
     address = f"{page('email_comparison', **whom)}&to={contact}"
     shown = client.get(address, headers=TURKISH)
     assert "Bunlara gitmeyecek" in text(shown)
@@ -229,7 +229,7 @@ def test_an_outsider_of_a_private_plant_stops_nobody_of_the_team(
         _before, left = body.split("These get no email")
         assert "Mehmet Demir" in left
         assert "This plant's production is not public." in left
-    assert OutreachMail.objects.get().address == member.email
+    assert OutreachMail.objects.get().recipients.get().address == member.email
 
     # Alone he is offered no figure, only the text without any.
     alone = client.get(page("email_comparison", **whom | {"to": contact}))
@@ -245,13 +245,13 @@ def test_a_comparison_goes_to_the_team_the_page_showed(series_reads: SeriesReads
     shown = client.get(address)
     join(plant.firm, "zeynep")
     client.post(address, answers(shown))
-    assert OutreachMail.objects.get().address == member.email
+    assert OutreachMail.objects.get().recipients.get().address == member.email
     OutreachMail.objects.all().delete()
     Membership.objects.filter(user=member).delete()
     again = client.post(address, answers(shown))
     assert "no longer belongs to the company's people" in text(again, 400)
     client.post(address, answers(again))
-    assert OutreachMail.objects.get().address == "zeynep@firma.example"
+    assert OutreachMail.objects.get().recipients.get().address == "zeynep@firma.example"
 
 
 def test_a_missing_period_is_named_in_the_operators_language(series_reads: SeriesReads) -> None:
@@ -330,7 +330,21 @@ def test_a_text_greets_one_named_person(
     add_contact(User.objects.get(email="deniz@operator.example"), plant.firm, "mehmet@gol.example")
     both = f"&to=contact-{Contact.objects.get().pk}"
     form = client.get(page("email_text", **whom) + both).context["form"]
-    assert form.initial["message"] == "Merhaba,\n\n"
+    assert form.initial["message"] == "Sayın Ayşe Gök ve Mehmet Demir,\n\n"  # noqa: RUF001 -- Turkish copy.
+    for name, address in (("Can Yılmaz", "can@gol.example"), ("Ece Kaya", "ece@gol.example")):  # noqa: RUF001 -- Turkish copy.
+        add_contact(
+            User.objects.get(email="deniz@operator.example"),
+            plant.firm,
+            address,
+            name=name,
+        )
+    contacts = list(Contact.objects.order_by("pk"))
+    three = f"&to=contact-{contacts[0].pk}&to=contact-{contacts[1].pk}"
+    form3 = client.get(page("email_text", **whom) + three).context["form"]
+    assert form3.initial["message"] == "Sayın Ayşe Gök, Can Yılmaz ve Mehmet Demir,\n\n"  # noqa: RUF001 -- Turkish copy.
+    four = f"{three}&to=contact-{contacts[2].pk}"
+    form4 = client.get(page("email_text", **whom) + four).context["form"]
+    assert form4.initial["message"] == "Merhaba,\n\n"
 
 
 def test_a_refused_month_leaves_the_text_and_takes_the_choice_back(
@@ -404,20 +418,30 @@ def test_with_several_plants_none_is_read_before_one_is_chosen(
     assert "took too long" in text(client.get(page("email_comparison", **whom, plant=second.pk)))
 
     nobody = client.get(page("email_comparison", firm=tenant.pk), follow=True)
-    assert "Choose at least one person" in text(nobody)
+    assert "Choose at least one recipient in To" in text(nobody)
 
 
-def test_an_offer_is_no_choice_for_several_people() -> None:
+def test_an_offer_allows_several_people_in_one_company_but_not_two_companies() -> None:
     client, operator = operator_console()
     firm = Firm("Göl Örnek")
     for address in ("mehmet@gol.example", "ayse@gol.example"):
         add_contact(operator, firm, address)
     both = "".join(f"&to=contact-{contact.pk}" for contact in firm.contacts())
     shown = client.get(page("email_text", name=firm.name) + both, headers=TURKISH)
-    body = text(shown)
-    assert "Tek kişiye gider; 1. adımda bir kişi seçin" in body  # noqa: RUF001 -- Turkish copy.
+    assert reverse("admin:workspace_email_offer") in text(shown)
+    assert [bool(kind.address) for kind in shown.context["kinds"]] == [True, True]
+
+    other = Firm("Tepe Örnek")
+    add_contact(operator, other, "can@tepe.example")
+    two_firms = (
+        f"?name={firm.name}&to=contact-{firm.contacts()[0].pk}"
+        f"&name={other.name}&to=contact-{other.contacts()[0].pk}"
+    )
+    multi = client.get(reverse("admin:workspace_email_text") + two_firms, headers=TURKISH)
+    body = text(multi)
+    assert "Tek firmaya gider; 1. adımda tek firma seçin" in body  # noqa: RUF001 -- Turkish copy.
     assert reverse("admin:workspace_email_offer") not in body
-    assert [bool(kind.address) for kind in shown.context["kinds"]] == [False, True]
+    assert [bool(kind.address) for kind in multi.context["kinds"]] == [False, True]
 
 
 def test_a_company_without_a_workspace_has_no_plant_to_compare() -> None:

@@ -173,7 +173,7 @@ KEPT = {
     "outreach.LastMailDay.set_by": HISTORY,
     "outreach.LastMailDay.told_by": HISTORY,
     "outreach.OutreachMail.author": HISTORY,
-    "outreach.OutreachMail.member": "a sent mail stays as the record its reader may ask for",
+    "outreach.OutreachRecipient.member": "a sent mail stays as the record its reader may ask for",
     "outreach.MailRefusal.recorded_by": HISTORY,
     "outreach.SenderDetails.updated_by": HISTORY,
     "metering.EicVerification.operator": "the worker rechecks operator authority before connecting",

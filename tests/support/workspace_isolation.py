@@ -1916,6 +1916,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ("api/invitations/accept/", "POST", "body:/token"): CAPABILITY.format("acceptance"),
     ("api/invitations/preview/", "POST", "body:/token"): CAPABILITY.format("preview"),
     ("api/email-refusals/", "POST", "body:/token"): REFUSAL_CAPABILITY,
+    (
+        "api/email-refusals/",
+        "POST",
+        "body:/address",
+    ): "matches only recipients of the token's own mail and answers alike whether it stood there",
     ("api/email-refusals/preview/", "POST", "body:/token"): REFUSAL_CAPABILITY,
     (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST", "body:/review_fingerprint"): VERSION,
     (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST", "body:/reason"): TEXT,

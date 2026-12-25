@@ -21,8 +21,15 @@ from pyracast.outreach.comparisons import (
     uses_us,
 )
 from pyracast.outreach.figures import Period
-from pyracast.outreach.models import OutreachKind
-from pyracast.outreach.people import Firm, NotWritten, Person, not_written, written_already
+from pyracast.outreach.models import OutreachKind, RecipientRole
+from pyracast.outreach.people import (
+    Addressee,
+    Firm,
+    NotWritten,
+    not_written,
+    own_addresses,
+    written_already,
+)
 from pyracast.outreach.statement import span_name
 from pyracast.plants.capacity import in_force, plant_capacity
 from pyracast.plants.models import Plant
@@ -46,25 +53,34 @@ class FirmFigures:
     """One plant of one firm: what goes to whom, and who gets nothing."""
 
     firm: Firm
-    people: tuple[Person, ...]
+    addressees: tuple[Addressee, ...]
     span: Span
     to_a_user: bool
     plants: tuple[Plant, ...] = ()
     compared: Compared | None = None
     # Why nobody of the firm gets these figures.
     obstacle: str = ""
-    # Some of the firm who get nothing; the others stand in `people`.
+    # Some of the firm who get nothing; the others stand in `addressees`.
     left: tuple[NotWritten, ...] = ()
 
     @property
     def sendable(self) -> bool:
-        return bool(self.people) and not self.obstacle
+        return (
+            not self.obstacle
+            and bool(self.addressees)
+            and any(
+                item.role == RecipientRole.TO and not item.person.own for item in self.addressees
+            )
+        )
 
     @property
     def without_a_mail(self) -> tuple[NotWritten, ...]:
         if not self.obstacle:
             return self.left
-        return (not_written(self.people, self.about(self.obstacle)),)
+        people = [item.person for item in self.addressees if not item.person.own] or [
+            item.person for item in self.addressees
+        ]
+        return (not_written(people, self.about(self.obstacle)),)
 
     def about(self, reason: str) -> str:
         if self.plant is None or self.period is None:
@@ -81,7 +97,7 @@ class FirmFigures:
 
 
 def figures_of_each(
-    chosen: Mapping[Firm, Sequence[Person]],
+    chosen: Mapping[Firm, Sequence[Addressee]],
     span: Span,
     plants: Mapping[Firm, str],
     reading_time: timedelta = READING_TIME,
@@ -94,25 +110,27 @@ def figures_of_each(
 
     each: list[FirmFigures] = []
     written: dict[str, Firm] = {}
-    for firm, people in chosen.items():
-        figures = _of_firm(firm, tuple(people), span, plants.get(firm, ""), now, in_time)
+    for firm, addressees in chosen.items():
+        figures = _of_firm(firm, tuple(addressees), span, plants.get(firm, ""), now, in_time)
         figures = _without_the_written(_without_earlier_readers(figures), written)
         if figures.sendable:
-            written |= {person.address: firm for person in figures.people}
+            written |= {
+                item.person.address: firm for item in figures.addressees if not item.person.own
+            }
         each.append(figures)
     return each
 
 
 def _of_firm(
     firm: Firm,
-    people: tuple[Person, ...],
+    addressees: tuple[Addressee, ...],
     span: Span,
     asked: str,
     now: datetime,
     in_time: Callable[[], bool],
 ) -> FirmFigures:
     plants = tuple(comparable_plants(firm))
-    nothing = FirmFigures(firm, people, span, uses_us(firm), plants)
+    nothing = FirmFigures(firm, addressees, span, uses_us(firm), plants)
     if not plants:
         return replace(nothing, obstacle=_("No plant of this company can be compared."))
     tried = [plant for plant in plants if str(plant.pk) == asked] or _largest_first(plants, now)
@@ -138,42 +156,59 @@ def _judged(figures: FirmFigures) -> FirmFigures:
     assert period is not None  # noqa: S101 -- follows from the figures.
     if not period.may_be_sent(to_a_user=figures.to_a_user):
         return replace(figures, obstacle=reason_text(period))
-    people, left = compared.readers(figures.people)
-    return replace(figures, people=tuple(people), left=tuple(left))
+    kept, left = compared.readers(figures.addressees)
+    return replace(figures, addressees=tuple(kept), left=tuple(left))
+
+
+def _drop_if_no_to(
+    figures: FirmFigures,
+    kept: list[Addressee],
+    extra_left: list[NotWritten],
+) -> FirmFigures:
+    if not any(item.role == RecipientRole.TO and not item.person.own for item in kept):
+        return replace(figures, addressees=(), left=(*figures.left, *extra_left))
+    return replace(figures, addressees=tuple(kept), left=(*figures.left, *extra_left))
 
 
 def _without_earlier_readers(figures: FirmFigures) -> FirmFigures:
     """The plant stays the same: nobody gets a smaller one only because he read the largest."""
     if not figures.sendable or figures.period is None:
         return figures
-    earlier = set(
+    raw = set(
         committed_mails(figures.plant, *figures.period.span)
         .exclude(kind=OutreachKind.TABLE)
-        .values_list("address", flat=True)
+        .values_list("recipients__address", flat=True)
     )
-    again = [person for person in figures.people if person.address in earlier]
+    earlier = {addr.lower() for addr in raw if addr} - own_addresses([addr for addr in raw if addr])
+    again = [
+        item.person
+        for item in figures.addressees
+        if not item.person.own and item.person.address in earlier
+    ]
     if not again:
         return figures
     reason = figures.about(_("This comparison was sent or planned before."))
-    return replace(
-        figures,
-        people=tuple(person for person in figures.people if person.address not in earlier),
-        left=(*figures.left, not_written(again, reason)),
-    )
+    kept = [
+        item for item in figures.addressees if item.person.own or item.person.address not in earlier
+    ]
+    return _drop_if_no_to(figures, kept, [not_written(again, reason)])
 
 
 def _without_the_written(figures: FirmFigures, written: Mapping[str, Firm]) -> FirmFigures:
     if figures.obstacle:
         return figures
-    again = [person for person in figures.people if person.address in written]
-    return replace(
-        figures,
-        people=tuple(person for person in figures.people if person.address not in written),
-        left=(
-            *figures.left,
-            *(written_already(person, written[person.address]) for person in again),
-        ),
-    )
+    again = [
+        item.person
+        for item in figures.addressees
+        if not item.person.own and item.person.address in written
+    ]
+    if not again:
+        return figures
+    kept = [
+        item for item in figures.addressees if item.person.own or item.person.address not in written
+    ]
+    left = [written_already(person, written[person.address]) for person in again]
+    return _drop_if_no_to(figures, kept, left)
 
 
 def _largest_first(plants: Sequence[Plant], now: datetime) -> list[Plant]:
@@ -187,11 +222,14 @@ def _size(plant: Plant, day: date) -> float:
 
 
 def seen_of(going: Sequence[FirmFigures]) -> str:
-    """Names exactly the people, texts and figures that go."""
+    """Names exactly the people, roles, texts and figures that go."""
     shown = [
         (
             figures.firm,
-            [(person.key, person.name, person.address) for person in figures.people],
+            [
+                (item.role.value, item.person.key, item.person.name, item.person.address)
+                for item in figures.addressees
+            ],
             figures.span.value,
             figures.to_a_user,
             figures.compared.seen([figures.period]) if figures.compared and figures.period else "",

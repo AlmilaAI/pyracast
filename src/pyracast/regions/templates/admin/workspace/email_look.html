@@ -8,25 +8,33 @@
   {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
   {% if mails|length > 1 %}<section class="panel" aria-labelledby="mails-title">
     <div class="panel-head"><h2 id="mails-title">{% blocktranslate with counter=mails|length %}{{ counter }} emails will leave{% endblocktranslate %}</h2></div>
-    <p class="row-meta">{% translate "Each person gets an email of their own and sees nobody else." %}</p>
+    <p class="row-meta">{% translate "Each company gets an email of its own." %}</p>
     <ul class="rows">{% for row in mails %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ row.mail.firm_name }}</p>
-      <p class="row-meta">{% if row.mail.recipient_name %}{{ row.mail.recipient_name }} · {% endif %}{{ row.mail.address }}</p>
+      <p class="row-meta">{% translate "To" context "email recipient" %}: {% for person in row.to %}{% if person.name %}{{ person.name }} ({{ person.address }}){% else %}{{ person.address }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+      {% if row.cc %}<p class="row-meta">{% translate "Cc" context "email recipient" %}: {% for person in row.cc %}{% if person.name %}{{ person.name }} ({{ person.address }}){% else %}{{ person.address }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+      {% if row.bcc %}<p class="row-meta">{% translate "Bcc" context "email recipient" %}: {% for person in row.bcc %}{% if person.name %}{{ person.name }} ({{ person.address }}){% else %}{{ person.address }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
       {% if row.figures %}<p class="row-meta">{{ row.figures }}</p>{% endif %}
       {% if row.address_source %}<p class="row-meta">{% blocktranslate with source=row.address_source %}The email says the address came from: {{ source }}{% endblocktranslate %}</p>{% endif %}
       {% if row.reason %}<p class="row-meta">{{ row.reason }}</p>{% endif %}
       {% if texts_differ %}<p class="row-meta">{% if row.opened %}{% translate "Looked at" %}{% else %}<strong>{% translate "Not looked at yet" %}</strong>{% endif %}</p>{% endif %}</div>
-      <div class="row-side form-actions">{% if texts_differ %}<a class="btn" href="{% url 'admin:workspace_email_draft' submission row.mail.pk %}">{% translate "Look" context "email" %}<span class="visually-hidden"> {{ row.who }}, {{ row.mail.firm_name }}</span></a>{% endif %}
-        <form method="post" action="{% url 'admin:workspace_email_one_deletion' submission row.mail.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Leave out" %}<span class="visually-hidden"> {{ row.who }}, {{ row.mail.firm_name }}</span></button></form></div>
+      <div class="row-side form-actions">{% if texts_differ %}<a class="btn" href="{% url 'admin:workspace_email_draft' submission row.mail.pk %}">{% translate "Look" context "email" %}<span class="visually-hidden"> {{ row.mail.firm_name }}</span></a>{% endif %}
+        <a class="btn btn--quiet" href="{% url 'admin:workspace_email_draft_people' submission row.mail.pk %}">{% translate "Recipients" %}<span class="visually-hidden"> {{ row.mail.firm_name }}</span></a>
+        <form method="post" action="{% url 'admin:workspace_email_one_deletion' submission row.mail.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Leave out" %}<span class="visually-hidden"> {{ row.mail.firm_name }}</span></button></form></div>
     </li>{% endfor %}</ul></section>{% endif %}
   {% if left %}<section class="panel">{% include "admin/workspace/email_left.html" %}</section>{% endif %}
   {% if not texts_differ %}<section class="panel"><dl class="facts facts--compact facts--first">
-    {% if mails|length == 1 %}<div><dt>{% translate "To" context "email recipient" %}</dt><dd>{% for row in mails %}<span class="cell"><span>{{ row.who }}, {{ row.mail.firm_name }}</span>{% if row.mail.recipient_name %}<span class="row-meta">{{ row.mail.address }}</span>{% endif %}{% if row.reason %}<span class="row-meta">{{ row.reason }}</span>{% endif %}</span>{% endfor %}</dd></div>{% endif %}
+    {% if mails|length == 1 %}{% with row=mails.0 %}
+      <div><dt>{% translate "Company" %}</dt><dd>{{ row.mail.firm_name }}</dd></div>
+      {% include "admin/workspace/email_recipients_dl.html" with row=row %}
+      {% if row.reason %}<div><dt>{% translate "Status" %}</dt><dd>{{ row.reason }}</dd></div>{% endif %}
+    {% endwith %}{% endif %}
     <div><dt>{% translate "Subject" %}</dt><dd>{{ subject }}</dd></div>
     {% if table %}<div><dt>{% translate "Hourly table" %}</dt><dd>{% if kind == "table" %}{% translate "Attached" %}{% else %}{% translate "Ready; it goes separately if they ask" %}{% endif %} <a class="text-link" href="{% url 'admin:workspace_email_comparison_table' table %}">{% translate "Download" %}</a></dd></div>{% endif %}
     {% for file in files %}<div><dt>{% translate "Attached" context "file" %}</dt><dd><a class="text-link" href="{% url 'admin:workspace_email_draft_file' submission %}" target="_blank" rel="noopener">{{ file }}</a></dd></div>{% endfor %}
   </dl></section>
   <iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_draft_preview' submission %}" title="{% translate "The email as its reader sees it" %}"></iframe>
-  {% if not reminded %}<p class="form-actions">{% if offer %}<a class="text-link" href="{% url 'admin:workspace_email_offer_edit' submission %}">{% translate "Change the offer" %}</a>{% else %}<a class="text-link" href="{% url 'admin:workspace_email_edit' submission %}">{% translate "Change the text" %}</a>{% endif %}</p>{% endif %}
+  <p class="form-actions">{% if not reminded %}{% if offer %}<a class="text-link" href="{% url 'admin:workspace_email_offer_edit' submission %}">{% translate "Change the offer" %}</a>{% else %}<a class="text-link" href="{% url 'admin:workspace_email_edit' submission %}">{% translate "Change the text" %}</a>{% endif %}{% endif %}
+    {% if mails|length == 1 %}<a class="text-link" href="{% url 'admin:workspace_email_draft_people' submission mails.0.mail.pk %}">{% translate "Change recipients" %}</a>{% endif %}</p>
   {% include "admin/workspace/email_hints.html" %}{% endif %}
   {% if not sender or not connected %}<p class="callout callout--warn">{% if not sender %}{% translate "Complete the sender's details first." %}{% else %}{% translate "The mailbox is not connected. Emails are prepared but not sent." %}{% endif %} <a class="text-link" href="{% url 'admin:workspace_email_sender' %}">{% translate "Sender" %}</a></p>
   {% else %}<form method="post" class="panel form">{% csrf_token %}

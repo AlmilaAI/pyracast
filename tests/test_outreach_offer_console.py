@@ -227,7 +227,8 @@ def test_an_acceptance_is_confirmed_by_hand(console: Client, firm: Firm) -> None
     assert "Gönderilecek teyit" in waiting
     assert "Sayın Mehmet Kaya, Kabulünüzü aldık, teşekkür ederiz." in waiting  # noqa: RUF001 -- Turkish copy.
     # It goes to who accepted and to whom we wrote.
-    assert "<span>Mehmet Kaya</span><span>Ayşe Gök</span>" in waiting
+    assert "<span>Mehmet Kaya</span>" in waiting
+    assert "<span>Ayşe Gök</span>" in waiting
     old = console.post(press, {"revision": offer.mail.revision}, follow=True, headers=TURKISH)
     assert "Bu sayfayı açtıktan sonra yanıt değişti." in text(old)  # noqa: RUF001 -- Turkish copy.
     assert "Teyidi gönderdim" in text(old)
@@ -352,10 +353,17 @@ def test_the_offer_page_names_the_person_and_the_company(console: Client, firm: 
     assert "Step 2 of 3 · Ayşe Gök · Örnek Enerji" in page
 
 
-def test_an_offer_goes_to_one_person(console: Client, firm: Firm) -> None:
-    typed_firm(operator())
-    response = console.get(url("email_offer"), {"firm": str(firm.tenant_id)}, follow=True)
-    assert "An offer goes to one person." in text(response)
+def test_an_offer_goes_to_one_company(console: Client, firm: Firm) -> None:
+    other = typed_firm(operator(), "Başka Enerji")
+    empty = console.get(url("email_offer"), {"firm": str(firm.tenant_id)}, follow=True)
+    assert "An offer goes to one company." in text(empty)
+    contact = other.contacts()[0]
+    two_firms = (
+        f"{url('email_offer')}?firm={firm.tenant_id}&to={team(firm)[0].key}"
+        f"&name={other.name}&to=contact-{contact.pk}"
+    )
+    response = console.get(two_firms, follow=True)
+    assert "An offer goes to one company." in text(response)
 
 
 def test_a_reminder_needs_a_look_at_the_inbox(
