@@ -236,15 +236,23 @@ def _forecast_plant(
     return enroll(system, plant, monkeypatch, at=NOW - 2 * DAY)
 
 
-def _forecast(facts: PlantMethodFacts, minute: int, *, failed: bool) -> None:
+def _forecast(
+    facts: PlantMethodFacts,
+    minute: int,
+    *,
+    failed: bool,
+    version: str = OLDER,
+    days_ahead: int = 1,
+    **noted: str,
+) -> None:
     issue(
         facts,
-        NOW.date() + DAY,
+        NOW.date() + days_ahead * DAY,
         NOW - HOUR,
         10,
         delay=timedelta(minutes=minute),
-        version=OLDER if failed else NEWEST,
-        diagnostics={FAILED_VERSIONS: {NEWEST: "ValueError"}} if failed else {},
+        version=version if failed else NEWEST,
+        diagnostics={**noted, **({FAILED_VERSIONS: {NEWEST: "ValueError"}} if failed else {})},
     )
 
 
@@ -282,6 +290,18 @@ def test_a_version_that_fails_at_every_silent_plant_rings_before_the_mailed_one_
 
     _forecast(third, 3, failed=False)
     assert _version_alarms() == (0, 2, 0)
+
+
+def test_its_own_base_or_another_day_does_not_clear_the_alarm_of_a_broken_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plants = [_forecast_plant(monkeypatch, f"silent-{n}") for n in range(3)]
+    for minute, facts in enumerate(plants[:2]):
+        _forecast(facts, minute, failed=True, version=NEWEST, correction="none")
+        _forecast(facts, minute, failed=False, days_ahead=2)
+    _forecast(plants[2], 3, failed=False, correction="none")
+
+    assert _version_alarms() == (0, 2, 2)
 
 
 def made_internal(plant: Plant) -> None:
