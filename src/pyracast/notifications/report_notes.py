@@ -40,7 +40,7 @@ def assumed_state_line(state: AssumedState, units: DisplayUnits, *, today: date)
             "count": state.station_count,
             "panels": in_service,
         }
-    if state.since is None:
+    if state.since is None or state.since > today:
         return _("In service: %(state)s") % {"state": in_service}
     return _("In service: %(state)s (since %(day)s)") % {
         "state": in_service,

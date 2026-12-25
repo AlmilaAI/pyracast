@@ -2757,9 +2757,10 @@ export interface components {
         /**
          * @description * `still_so` - Still so
          *     * `expected_return` - Expected return
+         *     * `ran_over` - Ran over
          * @enum {string}
          */
-        OpenLossQuestionKindEnum: "still_so" | "expected_return";
+        OpenLossQuestionKindEnum: "still_so" | "expected_return" | "ran_over";
         OutageCandidate: {
             readonly id: number;
             readonly revision: number;
@@ -4728,6 +4729,49 @@ export interface components {
             expected_revision: number;
             question: components["schemas"]["OpenLossQuestionKindEnum"];
             previous_answer_id?: number | null;
+        };
+        StillOpenOutput: {
+            readonly id: number;
+            readonly revision: number;
+            readonly kind: components["schemas"]["IncidentKindEnum"];
+            readonly title: string;
+            readonly notes: string;
+            /** Format: date-time */
+            readonly starts_at: string;
+            /** Format: date-time */
+            readonly ends_at: string | null;
+            readonly planned: boolean;
+            readonly ended_from_production: boolean;
+            /** Format: date */
+            readonly expected_return_on: string | null;
+            readonly effect: components["schemas"]["OutageEffectEnum"];
+            readonly stations_out: number[];
+            /** Format: double */
+            readonly available_dc_mw: number | null;
+            declared_configuration_id: number;
+            readonly status: components["schemas"]["IncidentStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly pending_request_id: number | null;
+            readonly pending_return_request_id: number | null;
+            readonly open_loss_question:
+                | (
+                      | components["schemas"]["OpenLossQuestionKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            readonly open_loss_next_ask_on: string | null;
+            readonly open_loss_answer_id: number | null;
+            readonly open_loss_recorded_by: string | null;
+            /** Format: date */
+            readonly open_loss_confirmed_on: string | null;
+            forecast_update?:
+                components["schemas"]["ForecastUpdateImpactOutput"] | null;
+            change_follow_up?:
+                components["schemas"]["ChangeFollowUpOutput"] | null;
         };
         /**
          * @description * `ac` - AC-coupled
@@ -8590,7 +8634,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IncidentListOutput"];
+                    "application/json": components["schemas"]["StillOpenOutput"];
                 };
             };
             /** @description The request input was refused. */

@@ -6,9 +6,11 @@ import { usePlantUnits } from "@/ui/plant-units";
 export function AssumedPlantState({
     state,
     forecastDate,
+    today = forecastDate,
 }: {
     state: NonNullable<Forecast["assumed_state"]>;
     forecastDate: string;
+    today?: string;
 }) {
     const format = useFormat();
     const t = useTranslations("Forecast");
@@ -25,13 +27,14 @@ export function AssumedPlantState({
                   working,
                   panels,
               });
-    const description = state.since
-        ? t("stateSince", {
-              state: detail,
-              day: format
-                  .shortDay(state.since, forecastDate, "short")
-                  .replaceAll(" ", "\u00a0"),
-          })
-        : detail;
+    const description =
+        state.since && state.since <= today
+            ? t("stateSince", {
+                  state: detail,
+                  day: format
+                      .shortDay(state.since, forecastDate, "short")
+                      .replaceAll(" ", "\u00a0"),
+              })
+            : detail;
     return <p className="fine">{t("inService", { state: description })}</p>;
 }

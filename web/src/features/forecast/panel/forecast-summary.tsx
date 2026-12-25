@@ -180,6 +180,7 @@ export function ForecastSummary({
                 <AssumedPlantState
                     state={forecast.assumed_state}
                     forecastDate={forecast.date}
+                    today={today}
                 />
             )}
             {forecast.freshness === "stale" && (
