@@ -173,15 +173,17 @@ test("the guide shares its own illustrated cover", async ({
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
 });
 
-test.describe("guide without scripts", () => {
-    test.use({
+test("without scripts the figures and calculators show fixed examples without editable fields", async ({
+    baseURL,
+    browser,
+}) => {
+    const context = await browser.newContext({
+        baseURL,
         javaScriptEnabled: false,
         viewport: { width: 390, height: 844 },
     });
-
-    test("the figures and calculators show fixed examples without editable fields", async ({
-        page,
-    }) => {
+    try {
+        const page = await context.newPage();
         await page.goto(guide.path);
         const example = page.locator("#hesapla");
         await expect(example).toContainText("Örnek hesap");
@@ -210,7 +212,9 @@ test.describe("guide without scripts", () => {
         await expect(
             page.locator("main :is(input, select, textarea)"),
         ).toHaveCount(0);
-    });
+    } finally {
+        await context.close();
+    }
 });
 
 test("the guide keeps the two hourly calculations independent and distinct", async ({

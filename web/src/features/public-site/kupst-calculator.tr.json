@@ -1,6 +1,6 @@
 {
     "intro": "Lisanslı, depolamalı ya da lisanssız GES için planınızı, üretiminizi ve piyasa fiyatlarını girin. Dengeleme birimi olan toplayıcı topluluklarını kapsamaz. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
-    "notAdvice": "EPİAŞ nihai uzlaştırma bildirimini izleyen ayın on beşinde, hafta sonu veya resmî tatilse sonraki iş günü duyurur. Bu hesabın dayanakları Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
+    "notAdvice": "EPİAŞ nihai uzlaştırma bildirimini izleyen ayın on beşinde, hafta sonu veya resmî tatilse sonraki iş günü duyurur. Dayanak, Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
     "exampleNotice": "Örnek hesap. Değerleri değiştirmek için JavaScript gerekir.",
     "interactiveNotice": "Değerleri değiştirebilirsiniz.",
     "compareNote": "İlk örneği kullanır. Yukarıdaki değişiklikleri taşımaz.",

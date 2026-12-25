@@ -10,13 +10,13 @@
             ],
             "after": [
                 "{rule:kupst.priceFloor} taban fiyatı atlamayın, yoksa {example:amountWithoutFloor} bulursunuz ama {example:amount} ödersiniz.",
-                "EPİAŞ'ın {obs:noonFloorPeriod} verilerinde, {obs:noonFloorHour} arasında {obs:noonFloorDays} günden {obs:noonFloorBelow} tanesinde hem nihai PTF hem SMF tabanın altında kaldı. İki fiyat da tabanı aşmazsa KÜPST taban fiyattan hesaplanır. İkisi birden sıfıra inse bile bu taban değişmez."
+                "EPİAŞ'ın {obs:noonFloorPeriod} verilerinde, {obs:noonFloorHour} arasında {obs:noonFloorDays} günden {obs:noonFloorBelow} tanesinde hem nihai PTF hem SMF tabanın altında kaldı. İki fiyat da tabanı aşmazsa, sıfıra inse bile, KÜPST taban fiyattan hesaplanır."
             ]
         },
         "rates": {
             "title": "Santral türüne göre tolerans ve katsayı",
             "after": [
-                "Tablodaki {rule:kupst.manyFaults} arıza hesabında, o ay o birim için Piyasa Yönetim Sistemine (PYS) girilen bildirimler sayılır.",
+                "Tablodaki {rule:kupst.manyFaults} arıza, o ay o birim için Piyasa Yönetim Sistemine (PYS) girilen bildirimlerdir.",
                 "Depolamalı GES oranları ({rule:kupst.tolerance.storage} tolerans, {rule:kupst.coefficient.storage} katsayı) depolama taahhüdüyle kurulan santraller içindir. Depolama şartıyla kapasite artışı yapıldıysa bu tolerans sadece yeni ünitelerde geçerlidir. Bütünleşik depolamada lisanslı GES toleransı ({rule:kupst.tolerance.licensed}) değişmez.",
                 "Lisanssız santrallerde çekiş düşülmez, sadece üretime bakılır. Dağıtımdan bağlı lisanssızlarda KÜPST tek tesis için hesaplanmaz. Görevli tedarik şirketi ya da toplayıcı, portföyündeki bu tesislerin toplam plan ve üretimi üzerinden öder. İletimden bağlı lisanssız bir GES, ürettiği elektriğin tamamını şebekeye vermeden aynı ölçüm noktasında kullanıyorsa KÜPST çıkmaz.",
                 "Toplayıcı, dengeleme birimi olmayan lisanslı santralleri tek dengeleme birimi altında topladıysa KÜPST bu topluluk için hesaplanır. Tolerans, işletmedeki elektriksel kurulu güce göre ağırlıklı ortalamayla bulunur. Katsayı {rule:kupst.coefficient.aggregatorGroup} uygulanır; arıza sayısı katsayıyı artırmaz."
@@ -28,7 +28,7 @@
                 "Hesapta o saat için geçerli son Kesinleşmiş gün öncesi üretim/tüketim programı (KGÜP) esas alınır. Tahmininiz değişirse, KGÜP kilitlenmediyse, Gün İçi Piyasası (GİP) kapandıktan sonraki {rule:plan.updateAfterIntradayGate} içinde güncelleyebilirsiniz. Talimat veya kısıt yoksa saat {example:deliveryHour} için GİP kapanışı {example:intradayClose}, son KGÜP güncellemesi {example:lastPlanUpdate} olur."
             ],
             "after": [
-                "Saate yarım saat kalana kadar Dengeleme Güç Piyasası (DGP) teklifinize talimat geldiyse KGÜP kilitlenir. Santral kısıt listesine alındıysa da kilit işler ve kayıtlı KGÜP geçerli olur. Beklenen üretim, güncel KGÜP'e yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Sekonder frekans kontrolü (SRDM) ya da sınırlı frekans hassasiyet moduna (SFHM) katılan santrallerde bu farklar da eklenir."
+                "Saate yarım saat kalana kadar Dengeleme Güç Piyasası (DGP) teklifinize talimat geldiyse KGÜP kilitlenir. Santral kısıt listesine alındıysa da kayıtlı KGÜP geçerli olur. Beklenen üretim, güncel KGÜP'e yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Sekonder frekans kontrolü (SRDM) ya da sınırlı frekans hassasiyet moduna (SFHM) katılan santrallerde bu farklar da eklenir."
             ]
         },
         "change": {
