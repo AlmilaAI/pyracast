@@ -3,10 +3,11 @@ import hashlib
 import http.client
 import os
 import re
+import signal
 import sys
-import time
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 ADDRESS = "https://github.com/AlmilaAI/pyracast/releases/download/chronos-3-small"
@@ -16,6 +17,8 @@ SETTING = re.compile(r"^ *PYRACAST_CHRONOS_WEIGHTS: /models/([0-9a-f]{64})\.st$"
 ANSWER_SECONDS = 10
 MOST_SECONDS = 120
 CHUNK_BYTES = 1024 * 1024
+# Twice today's file: a wrong upload must not fill the disk that the database shares.
+MOST_BYTES = 256 * 1024 * 1024
 
 
 class FetchError(Exception):
@@ -29,39 +32,61 @@ def holds(path: Path, digest: str) -> bool:
         return hashlib.file_digest(file, "sha256").hexdigest() == digest
 
 
+@contextmanager
+def time_limit(seconds: float) -> Iterator[None]:
+    """For the whole of it: a socket's timeout starts again with every byte that arrives."""
+
+    def give_up(*_: object) -> None:
+        raise FetchError(f"it took more than {seconds} s")
+
+    earlier = signal.signal(signal.SIGALRM, give_up)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, earlier)
+
+
 def download(address: str, target: Path) -> None:
-    deadline = time.monotonic() + MOST_SECONDS
+    written = 0
     with (
         urllib.request.urlopen(address, timeout=ANSWER_SECONDS) as answer,  # noqa: S310 -- Fixed address.
         target.open("wb") as file,
     ):
         while chunk := answer.read1(CHUNK_BYTES):
-            if time.monotonic() > deadline:
-                raise FetchError(f"it took more than {MOST_SECONDS} s")
+            written += len(chunk)
+            if written > MOST_BYTES:
+                raise FetchError(f"it is larger than {MOST_BYTES} bytes")
             file.write(chunk)
         file.flush()
         os.fsync(file.fileno())
 
 
-def keep(digest: str, address: str, folder: Path) -> str:
-    """The right file is left alone; a missing or wrong one is fetched once."""
-    file = folder / f"{digest}.st"
-    if holds(file, digest):
-        return "are there"
-    file.unlink(missing_ok=True)
-    folder.mkdir(exist_ok=True)
-    # The workers read it as their own unprivileged user, whatever the installer's umask.
-    folder.chmod(0o755)
-    part = folder / "part"
+def fetch(digest: str, address: str, file: Path) -> None:
+    part = file.with_name("part")
     try:
-        download(f"{address}/{file.name}", part)
+        with time_limit(MOST_SECONDS):
+            download(address, part)
         if not holds(part, digest):
             raise FetchError("its SHA-256 is another one")
-        part.chmod(0o644)
         part.replace(file)
     finally:
         part.unlink(missing_ok=True)
-    return "were fetched"
+
+
+def keep(digest: str, address: str, folder: Path) -> str:
+    """The right file is left alone; a missing or wrong one is fetched once."""
+    file = folder / f"{digest}.st"
+    folder.mkdir(exist_ok=True)
+    # The workers read it as their own unprivileged user, whoever put it there with whatever umask.
+    folder.chmod(0o755)
+    there = holds(file, digest)
+    if not there:
+        file.unlink(missing_ok=True)
+        fetch(digest, f"{address}/{file.name}", file)
+    file.chmod(0o644)
+    return "are there" if there else "were fetched"
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

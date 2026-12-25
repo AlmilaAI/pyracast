@@ -1,7 +1,9 @@
 import hashlib
 import stat
 import threading
+import time
 from collections.abc import Iterator
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -20,6 +22,7 @@ class Source:
 
     def __init__(self) -> None:
         self.content = CONTENT
+        self.never_ends_its_head = False
         self.asked: list[str] = []
         source = self
 
@@ -27,9 +30,19 @@ class Source:
             def do_GET(self) -> None:
                 source.asked.append(self.path)
                 self.send_response(200)
+                if source.never_ends_its_head:
+                    self._add_to_the_head_until_given_up()
+                    return
                 self.send_header("Content-Length", str(len(source.content)))
                 self.end_headers()
                 self.wfile.write(source.content)
+
+            def _add_to_the_head_until_given_up(self) -> None:
+                with suppress(ConnectionError):
+                    for number in range(90):
+                        self.send_header(f"X-{number}", "more")
+                        self.flush_headers()
+                        time.sleep(0.05)
 
             def log_message(self, *arguments: object) -> None:
                 pass
@@ -115,12 +128,43 @@ def test_a_download_that_takes_too_long_is_given_up(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(chronos_weights, "MOST_SECONDS", -1)
+    source.never_ends_its_head = True
+    monkeypatch.setattr(chronos_weights, "MOST_SECONDS", 0.2)
 
     assert chronos_weights.main([compose]) == 1
 
     assert list(folder.iterdir()) == []
-    assert "it took more than -1 s" in capsys.readouterr().err
+    assert "it took more than 0.2 s" in capsys.readouterr().err
+
+
+def test_a_file_that_is_too_large_is_given_up(
+    source: Source,
+    folder: Path,
+    compose: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(chronos_weights, "MOST_BYTES", len(CONTENT) - 1)
+
+    assert chronos_weights.main([compose]) == 1
+
+    assert list(folder.iterdir()) == []
+    assert f"it is larger than {len(CONTENT) - 1} bytes" in capsys.readouterr().err
+
+
+def test_a_right_file_put_there_by_hand_becomes_readable_for_the_workers(
+    source: Source, folder: Path, compose: str
+) -> None:
+    folder.mkdir(mode=0o700)
+    file = folder / f"{DIGEST}.st"
+    file.write_bytes(CONTENT)
+    file.chmod(0o600)
+
+    assert chronos_weights.main([compose]) == 0
+
+    assert stat.S_IMODE(file.stat().st_mode) == 0o644
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o755
+    assert source.asked == []
 
 
 def test_a_source_that_cannot_be_reached_leaves_nothing_behind(
