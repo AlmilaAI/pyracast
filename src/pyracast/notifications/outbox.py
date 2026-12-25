@@ -52,20 +52,13 @@ from pyracast.notifications.first_email import record_step_mail
 from pyracast.notifications.mail_queue import (
     WAITING_OUTBOUND,
     WORKSPACE_KINDS,
-    YIELD_FORECAST,
-    YIELD_OTHER,
     MailTier,
     ScopedMail,
-    clear_yield,
     due_outbound,
     mail_tier,
-    mark_yield,
-    other_customer_mail_due,
     preceding_work_due,
     protected_mail_due,
-    reminders,
     scoped_mail,
-    yield_taken,
 )
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.outreach.waiting_mail import compose_waiting_tasks, last_told
@@ -97,23 +90,6 @@ def requested_mail(after: int) -> Q:
     return Q(pk__gt=after, kind__in=REQUESTED_MAIL)
 
 
-def _non_urgent_customer_ids(rows: QuerySet[ScopedMail], limit: int) -> list[int]:
-    other_personal = rows.exclude(kind__in=WAITING_ACCOUNT_MAIL).exclude(kind__in=WORKSPACE_KINDS)
-    ids = list(other_personal.order_by("available_at", "pk").values_list("pk", flat=True)[:limit])
-    if len(ids) < limit:
-        notices = rows.filter(kind__in=WORKSPACE_KINDS, internal_mail=False)
-        ids.extend(
-            select_fair_ids(
-                band("mail:notices", False),
-                notices,
-                tenant_field="workspace_key",
-                plant_field="region_key",
-                limit=limit - len(ids),
-            )
-        )
-    return ids
-
-
 def _prioritized(
     rows: QuerySet[ScopedMail],
     limit: int,
@@ -122,39 +98,41 @@ def _prioritized(
     urgent_only: bool = False,
     respect_forecasts: bool = True,
 ) -> list[int]:
-    forecasts_due = respect_forecasts and preceding_work_due(MailTier.PERSONAL_MAIL, now)
-    if forecasts_due and yield_taken(YIELD_FORECAST):
-        return []
-    waiting = rows.filter(kind__in=WAITING_ACCOUNT_MAIL).order_by("available_at", "pk")
-    if urgent_only or forecasts_due:
-        return list(waiting.values_list("pk", flat=True)[:limit])
-    if respect_forecasts and yield_taken(YIELD_OTHER):
-        ids = _non_urgent_customer_ids(rows, limit)
-        if len(ids) < limit:
-            ids.extend(waiting.values_list("pk", flat=True)[: limit - len(ids)])
-    else:
-        ids = list(waiting.values_list("pk", flat=True)[:limit])
-        if len(ids) < limit:
-            ids.extend(_non_urgent_customer_ids(rows, limit - len(ids)))
-    if not ids:
-        internal_notices = rows.filter(kind__in=WORKSPACE_KINDS, internal_mail=True)
-        if internal_notices.exists() and not (
-            (respect_forecasts and preceding_work_due(MailTier.INTERNAL_NOTICE, now))
+    waiting = rows.filter(kind__in=WAITING_ACCOUNT_MAIL)
+    ids = list(waiting.order_by("available_at", "pk").values_list("pk", flat=True)[:limit])
+    if len(ids) >= limit or urgent_only:
+        return ids
+    if respect_forecasts and preceding_work_due(MailTier.PERSONAL_MAIL, now):
+        return ids
+    other_personal = rows.exclude(kind__in=WAITING_ACCOUNT_MAIL).exclude(kind__in=WORKSPACE_KINDS)
+    ids.extend(
+        other_personal.order_by("available_at", "pk").values_list("pk", flat=True)[
+            : limit - len(ids)
+        ]
+    )
+    if len(ids) < limit:
+        notices = rows.filter(kind__in=WORKSPACE_KINDS)
+        internal = not notices.filter(internal_mail=False).exists()
+        if internal and (
+            ids
+            or (respect_forecasts and preceding_work_due(MailTier.INTERNAL_NOTICE, now))
             or protected_mail_due(now)
         ):
-            ids.extend(
-                select_fair_ids(
-                    band("mail:notices", True),
-                    internal_notices,
-                    tenant_field="workspace_key",
-                    plant_field="region_key",
-                    limit=limit,
-                )
+            return ids
+        ids.extend(
+            select_fair_ids(
+                band("mail:notices", internal),
+                notices.filter(internal_mail=internal),
+                tenant_field="workspace_key",
+                plant_field="region_key",
+                limit=limit - len(ids),
             )
+        )
     return ids
 
 
-def claim_and_send_one_urgent_mail(now: datetime, eligible: Q | None = None) -> bool:
+def claim_and_send_one_urgent_mail(now: datetime, eligible: Q | None = None) -> bool | None:
+    """None if none was claimed, otherwise whether it left."""
     rows = scoped_mail().filter(_due(now), eligible or Q(kind__in=WAITING_ACCOUNT_MAIL))
     ids = _prioritized(
         rows,
@@ -163,19 +141,7 @@ def claim_and_send_one_urgent_mail(now: datetime, eligible: Q | None = None) -> 
         urgent_only=eligible is None,
         respect_forecasts=eligible is None,
     )
-    if ids:
-        # A failed or uncertain exchange also consumes this actor's whole transport budget.
-        return _attempt_send(ids[0], now, respect_forecasts=eligible is None) is not None
-    return False
-
-
-def claim_and_send_one_other_mail(now: datetime) -> bool:
-    rows = (
-        scoped_mail().filter(_due(now), internal_mail=False).exclude(kind__in=WAITING_ACCOUNT_MAIL)
-    )
-    if ids := _non_urgent_customer_ids(rows, 1):
-        return _attempt_send(ids[0], now, respect_forecasts=True) is not None
-    return False
+    return _attempt_send(ids[0], now, respect_forecasts=eligible is None) if ids else None
 
 
 def _lock_workspace(mail_id: int) -> Tenant | None:
@@ -308,36 +274,6 @@ def _recover(mail: OutboundMail, now: datetime) -> None:
         _retry_or_fail(mail, now, OutboundMailError.INTERRUPTED_CONNECTION, delay)
 
 
-def _yield_state_allows_claim(
-    mail: OutboundMail, tier: MailTier, now: datetime, *, respect_forecasts: bool
-) -> bool:
-    if tier == MailTier.WAITING_ACCOUNT:
-        if not respect_forecasts:
-            return True
-        if reminders(now, internal=False).exists():
-            if yield_taken(YIELD_FORECAST):
-                mail.published_at = None
-                mail.save(update_fields=["published_at"])
-                return False
-            mark_yield(YIELD_FORECAST, now)
-            return True
-        clear_yield(YIELD_FORECAST)
-        if other_customer_mail_due(now):
-            if yield_taken(YIELD_OTHER):
-                mail.published_at = None
-                mail.save(update_fields=["published_at"])
-                return False
-            mark_yield(YIELD_OTHER, now)
-            return True
-        clear_yield(YIELD_OTHER)
-        return True
-    if (respect_forecasts or tier == MailTier.INTERNAL_NOTICE) and preceding_work_due(tier, now):
-        return False
-    if tier in (MailTier.PERSONAL_MAIL, MailTier.CUSTOMER_NOTICE):
-        clear_yield(YIELD_OTHER)
-    return True
-
-
 def _claim(
     mail_id: int, now: datetime, *, respect_forecasts: bool = False
 ) -> tuple[OutboundMail, uuid.UUID] | None:
@@ -360,7 +296,9 @@ def _claim(
             _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.SUBJECT_UNAVAILABLE, now)
             return None
         tier = mail_tier(mail.kind, internal=bool(tenant and tenant.is_internal))
-        if not _yield_state_allows_claim(mail, tier, now, respect_forecasts=respect_forecasts):
+        if (respect_forecasts or tier == MailTier.INTERNAL_NOTICE) and preceding_work_due(
+            tier, now
+        ):
             return None
         token = take(mail, OutboundMailStatus.SENDING, now, LEASE_DURATION)
         mail.transmit_started_at = None
@@ -531,12 +469,6 @@ def _record(
 
 def send_outbound_mail(mail_id: int, now: datetime, *, respect_forecasts: bool = False) -> bool:
     return _attempt_send(mail_id, now, respect_forecasts=respect_forecasts) is True
-
-
-def attempt_send_outbound_mail(
-    mail_id: int, now: datetime, *, respect_forecasts: bool = False
-) -> bool | None:
-    return _attempt_send(mail_id, now, respect_forecasts=respect_forecasts)
 
 
 def _attempt_send(mail_id: int, now: datetime, *, respect_forecasts: bool = False) -> bool | None:

@@ -38,13 +38,7 @@ from pyracast.notifications.cancellation import CANCELLING_REASONS
 from pyracast.notifications.delivery_ends import superseded
 from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import build_message, build_unavailable_message
-from pyracast.notifications.mail_queue import (
-    YIELD_FORECAST,
-    MailTier,
-    clear_yield,
-    preceding_work_due,
-    reminders,
-)
+from pyracast.notifications.mail_queue import MailTier, preceding_work_due, reminders
 from pyracast.notifications.models import (
     ForecastUpdateMailReason,
     NotificationDelivery,
@@ -526,8 +520,6 @@ def _claim_assessed(
         internal = region.tenant.is_internal
         if internal and preceding_work_due(MailTier.INTERNAL_FORECAST, now):
             return None
-        if not internal:
-            clear_yield(YIELD_FORECAST)
         if delivery.is_update:
             if refusal := _authority_refusal(delivery, now):
                 _skip(delivery, refusal)

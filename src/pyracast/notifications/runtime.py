@@ -18,10 +18,7 @@ from pyracast.background.failures import (
     record_published,
 )
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
-from pyracast.notifications.mail_queue import YIELD_OTHER, yield_taken
 from pyracast.notifications.outbox import (
-    attempt_send_outbound_mail,
-    claim_and_send_one_other_mail,
     claim_and_send_one_urgent_mail,
     end_expired_mail,
     publish_due_mail,
@@ -39,12 +36,17 @@ logger = logging.getLogger(__name__)
 DEFERRED_MAIL_QUEUE_LIMIT = PUBLISH_BATCH
 
 
+def _after_one_waiting_code(eligible: Q | None = None) -> bool:
+    """Whether the turn goes on with its own mail, so that codes which keep coming never hold a
+    forecast back; after a failed or uncertain exchange nothing more is sent."""
+    return claim_and_send_one_urgent_mail(datetime.now(UTC), eligible) is not False
+
+
 def deliver_notification(delivery_id: int) -> None:
     hold = RestoreHold.objects.filter(lifted_at__isnull=True).first()
     eligible = requested_mail(hold.archive_last_mail_id) if hold else None
-    if claim_and_send_one_urgent_mail(datetime.now(UTC), eligible) or hold:
-        return
-    process_notification(delivery_id, datetime.now(UTC))
+    if _after_one_waiting_code(eligible) and not hold:
+        process_notification(delivery_id, datetime.now(UTC))
 
 
 def deliver_outbound_mail(mail_id: int) -> None:
@@ -55,12 +57,8 @@ def deliver_outbound_mail(mail_id: int) -> None:
         ).exists():
             send_outbound_mail(mail_id, datetime.now(UTC))
         return
-    if claim_and_send_one_urgent_mail(datetime.now(UTC)):
-        return
-    if attempt_send_outbound_mail(mail_id, datetime.now(UTC), respect_forecasts=True) is not None:
-        return
-    if yield_taken(YIELD_OTHER):
-        claim_and_send_one_other_mail(datetime.now(UTC))
+    if _after_one_waiting_code():
+        send_outbound_mail(mail_id, datetime.now(UTC), respect_forecasts=True)
 
 
 def publish_outbound_mail(actor: Actor[[int], None], eligible: Q | None = None) -> int:

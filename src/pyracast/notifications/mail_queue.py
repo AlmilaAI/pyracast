@@ -12,7 +12,6 @@ from pyracast.accounts.models import (
     WAITING_ACCOUNT_MAIL,
     OutboundMail,
     OutboundMailStatus,
-    ServiceCursor,
     Tenant,
     WorkspaceAdminChange,
 )
@@ -40,9 +39,6 @@ type ScopedMail = WithAnnotations[OutboundMail, MailScope]
 
 WORKSPACE_KINDS = (*EVENT_MAIL, Kind.WORKSPACE_INVITATION)
 WAITING_OUTBOUND = (OutboundMailStatus.PENDING, OutboundMailStatus.RETRY)
-# One waiting account-holder code may precede a due forecast or other waiting mail, never two.
-YIELD_FORECAST = "mail:yield:forecast"
-YIELD_OTHER = "mail:yield:other"
 
 
 class MailTier(IntEnum):
@@ -128,31 +124,10 @@ def protected_mail_due(now: datetime) -> bool:
     return scoped_mail().filter(due_outbound(now), internal_mail=False).exists()
 
 
-def other_customer_mail_due(now: datetime) -> bool:
-    return (
-        scoped_mail()
-        .filter(due_outbound(now), internal_mail=False)
-        .exclude(kind__in=WAITING_ACCOUNT_MAIL)
-        .exists()
-    )
-
-
-def yield_taken(scope: str) -> bool:
-    return ServiceCursor.objects.filter(scope=scope, workspace_id=0).exists()
-
-
-def mark_yield(scope: str, now: datetime) -> None:
-    ServiceCursor.objects.update_or_create(
-        scope=scope, workspace_id=0, defaults={"updated_at": now}
-    )
-
-
-def clear_yield(scope: str) -> None:
-    ServiceCursor.objects.filter(scope=scope, workspace_id=0).delete()
-
-
 def preceding_work_due(tier: MailTier, now: datetime) -> bool:
     """Whether a higher tier on the operational mailbox must leave ahead of `tier`."""
+    if tier <= MailTier.CUSTOMER_FORECAST:
+        return False
     if tier in (MailTier.PERSONAL_MAIL, MailTier.CUSTOMER_NOTICE):
         return reminders(now, internal=False).exists()
     return protected_mail_due(now) or reminders(now, internal=False).exists()

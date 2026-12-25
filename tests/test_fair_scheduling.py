@@ -220,11 +220,10 @@ def test_waiting_account_codes_precede_forecasts_and_invitations_follow_them(
     names = [Message.decode(raw).actor_name for raw in broker.queues[actor.queue_name].queue]
     assert names[50:] == [REMINDER.actor, OUTBOUND_MAIL.actor]
     runtime.deliver_notification(delivery.pk)
-    assert [message.to for message in mail.outbox] == [["login@example.com"]]
-    delivery.refresh_from_db()
-    assert (delivery.status, delivery.attempts) == ("pending", 0)
-    runtime.deliver_notification(delivery.pk)
-    assert len(mail.outbox) == 2
+    assert [message.recipients() for message in mail.outbox] == [
+        ["login@example.com"],
+        ["default@example.com"],
+    ]
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert runtime.publish_outbound_mail(mail_actor) == 1
@@ -370,7 +369,7 @@ def test_a_due_forecast_leaves_before_queued_signup_codes_and_invitations(
     assert delivery.status == "sent"
     assert [message.recipients() for message in mail.outbox] == [["default@example.com"]]
 
-    # A waiting account-holder code preempts a deferred outbound mail turn too.
+    # A waiting account-holder code goes first in a deferred outbound mail turn too.
     enqueue_mail(
         OutboundMailKind.LOGIN_CODE,
         "holder@example.com",
@@ -380,12 +379,10 @@ def test_a_due_forecast_leaves_before_queued_signup_codes_and_invitations(
         expires_at=SLOT + timedelta(minutes=5),
     )
     runtime.deliver_outbound_mail(signup_mail.pk)
-    assert mail.outbox[-1].to == ["holder@example.com"]
-    signup_mail.refresh_from_db()
-    assert signup_mail.status == "pending"
-
-    # Once no forecast or waiting account code is due, sign-up codes and invitations leave normally.
-    runtime.deliver_outbound_mail(signup_mail.pk)
+    assert [message.to for message in mail.outbox[-2:]] == [
+        ["holder@example.com"],
+        [signup_mail.recipient],
+    ]
     runtime.deliver_outbound_mail(invitation_mail.pk)
     assert len(mail.outbox) == 4
 
@@ -425,7 +422,7 @@ def test_a_due_forecast_leaves_before_queued_signup_codes_and_invitations(
         broker.close()
 
 
-def test_at_most_one_waiting_account_code_goes_before_a_due_forecast_or_other_mail(
+def test_codes_that_keep_coming_never_hold_a_forecast_or_other_mail_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
@@ -440,25 +437,6 @@ def test_at_most_one_waiting_account_code_goes_before_a_due_forecast_or_other_ma
             now=SLOT,
             expires_at=SLOT + timedelta(minutes=5),
         )
-    # Turn 1: one waiting account code may go ahead of the due forecast.
-    runtime.deliver_notification(delivery.pk)
-    assert [message.to for message in mail.outbox] == [["code-0@example.com"]]
-    delivery.refresh_from_db()
-    assert delivery.status == "pending"
-
-    # A second code cannot go ahead of the due forecast on either actor turn.
-    second_code = OutboundMail.objects.get(recipient="code-1@example.com")
-    runtime.deliver_outbound_mail(second_code.pk)
-    assert len(mail.outbox) == 1
-
-    # Turn 2: the due forecast goes next, even while more codes are waiting.
-    runtime.deliver_notification(delivery.pk)
-    delivery.refresh_from_db()
-    assert delivery.status == "sent"
-    assert len(mail.outbox) == 2
-
-    # Without a due forecast, waiting other mail is never put back twice in a row by codes.
-    mail.outbox.clear()
     enqueue_mail(
         OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
         "signup@example.com",
@@ -467,55 +445,16 @@ def test_at_most_one_waiting_account_code_goes_before_a_due_forecast_or_other_ma
         now=SLOT,
         expires_at=SLOT + timedelta(minutes=10),
     )
-    signup_mail = OutboundMail.objects.get(recipient="signup@example.com")
-    runtime.deliver_outbound_mail(signup_mail.pk)
-    assert [message.to for message in mail.outbox] == [["code-1@example.com"]]
-    signup_mail.refresh_from_db()
-    assert signup_mail.status == "pending"
 
-    # On the next turn, publish_due_mail places waiting other mail ahead of codes.
-    from pyracast.notifications.outbox import claim_and_send_one_other_mail, publish_due_mail
+    runtime.deliver_notification(delivery.pk)
+    runtime.deliver_outbound_mail(OutboundMail.objects.get(recipient="signup@example.com").pk)
 
-    third_code = OutboundMail.objects.get(recipient="code-2@example.com")
-    published: list[int] = []
-    assert publish_due_mail(published.append, SLOT, limit=1) == 1
-    assert published == [signup_mail.pk]
-    OutboundMail.objects.update(published_at=None)
-    published.clear()
-    assert publish_due_mail(published.append, SLOT, limit=5) == 2
-    assert published == [signup_mail.pk, third_code.pk]
-
-    # On the next turn, even with code-2 waiting, signup leaves before code-2.
-    runtime.deliver_outbound_mail(third_code.pk)
-    assert [message.to for message in mail.outbox] == [
+    assert [message.recipients() for message in mail.outbox] == [
+        ["code-0@example.com"],
+        ["default@example.com"],
         ["code-1@example.com"],
         ["signup@example.com"],
     ]
-    assert not claim_and_send_one_other_mail(SLOT)
-    # Next turn sends the remaining code; publish_due_mail respects limit=1 on waiting codes.
-    OutboundMail.objects.update(published_at=None)
-    published.clear()
-    assert publish_due_mail(published.append, SLOT, limit=1) == 1
-    assert published == [third_code.pk]
-    runtime.deliver_outbound_mail(third_code.pk)
-    assert [message.to for message in mail.outbox] == [
-        ["code-1@example.com"],
-        ["signup@example.com"],
-        ["code-2@example.com"],
-    ]
-    # Once customer mail is empty, internal notices are published.
-    from pyracast.accounts.models import Tenant
-
-    member = Membership.objects.get(role="admin")
-    internal_invite = invite_workspace_member(
-        Member(member.user), member.tenant_id, "internal-guest@example.com"
-    )
-    internal_mail = OutboundMail.objects.get(invitation=internal_invite)
-    Tenant.objects.filter(pk=member.tenant_id).update(is_internal=True)
-    OutboundMail.objects.filter(pk=internal_mail.pk).update(available_at=SLOT, published_at=None)
-    published.clear()
-    assert publish_due_mail(published.append, SLOT) == 1
-    assert published == [internal_mail.pk]
 
 
 def test_a_code_that_expires_during_the_restore_check_is_never_sent(
