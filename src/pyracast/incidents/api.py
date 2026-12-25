@@ -34,6 +34,7 @@ from pyracast.method_forecasts.forecast_update_impact import (
     ForecastUpdateImpact,
     created_incidents_impact,
     incident_impact_for_write,
+    incidents_impact_for_write,
 )
 from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView
@@ -135,6 +136,16 @@ class CancelInput(RevisionInput):
 
 class ResolveInput(CancelInput):
     ends_at = AwareDateTime()
+    # Left out when everything the record names is back.
+    stations_back = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=MOST_INVERTER_STATIONS),
+        min_length=1,
+        max_length=MOST_INVERTER_STATIONS,
+        required=False,
+    )
+
+    def validate_stations_back(self, value: list[int]) -> list[int]:
+        return sorted(set(value))
 
 
 class StillOpenInput(RevisionInput):
@@ -444,15 +455,27 @@ class ResolveView(ScopedView[PlantIncident]):
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
         impacts: list[ForecastUpdateImpact] = []
+        stations_back = values.pop("stations_back", None)
         with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
-            row = operations.finish_incident(
-                *scope,
-                incident_id=kwargs["incident_id"],
-                check_impact=impact_checker(
-                    incident_impact_for_write, confirm_large_update=confirm, holder=impacts
-                ),
-                **values,
-            )
+            if stations_back is not None:
+                row = operations.return_stations(
+                    *scope,
+                    incident_id=kwargs["incident_id"],
+                    stations_back=stations_back,
+                    check_impact=impact_checker(
+                        incidents_impact_for_write, confirm_large_update=confirm, holder=impacts
+                    ),
+                    **values,
+                )
+            else:
+                row = operations.finish_incident(
+                    *scope,
+                    incident_id=kwargs["incident_id"],
+                    check_impact=impact_checker(
+                        incident_impact_for_write, confirm_large_update=confirm, holder=impacts
+                    ),
+                    **values,
+                )
         return Response(IncidentOutput(row, context=change_receipts(self.plant(), impacts)).data)
 
 

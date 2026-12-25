@@ -118,6 +118,39 @@ def test_the_receipt_of_an_outage_says_what_email_follows_and_that_email_leaves(
         assert left == ["09:00"]
 
 
+@pytest.mark.parametrize("some", [{"stations_back": [3]}, {}], ids=["some", "all"])
+@pytest.mark.parametrize(("clock", "expected"), [("11:00", update_by("12:25")), ("20:00", TELL)])
+def test_a_station_back_from_tomorrow_says_what_email_follows(
+    morning: Morning, some: dict[str, list[int]], clock: str, expected: dict[str, Any]
+) -> None:
+    m = morning
+    begin(m, updates="plan")
+    failed = {
+        **stop(at("00:00"), None),
+        "kind": "inverter",
+        "effect": "stations_out",
+        "stations_out": [3, 4],
+    }
+    recorded = enter(m, at("08:10"), failed)
+    day_of(m, last=clock)
+
+    m.at(at(clock))
+    answer = signed_in(m.system.member).post(
+        f"{plant_path(m)}outages/{recorded['id']}/resolve/",
+        {"expected_revision": 1, "ends_at": at("00:00", TOMORROW).isoformat(), **some},
+        content_type="application/json",
+    )
+
+    assert answer.status_code == 200, answer.content
+    receipt = answer.json()
+    assert receipt["change_follow_up"] == expected
+    assert receipt["forecast_update"] == {
+        "changed_days": 1,
+        "first_date": TOMORROW.isoformat(),
+        "last_date": TOMORROW.isoformat(),
+    }
+
+
 def test_a_switched_off_email_leaves_the_telling_to_the_person(morning: Morning) -> None:
     begin(morning, enabled=False)
 

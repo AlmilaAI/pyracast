@@ -8,23 +8,9 @@ import {
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
 import { Notice } from "@/ui/ui";
+import { repeatsWith, type Repeats } from "./change";
 import type { OutageChange, OutageControls, Stale } from "./model";
 import { StaleChanges } from "./stale-changes";
-
-type Repeats = (change: OutageChange) => boolean;
-
-function repeatsWith(
-    repeats: Repeats,
-    changeOf: (data: FormData) => OutageChange,
-) {
-    return (data: FormData) => {
-        try {
-            return repeats(changeOf(data));
-        } catch {
-            return false;
-        }
-    };
-}
 
 // A held form is disabled, so a focus inside it, or one lost with a control it disabled, moves to the one control left.
 export function useHeldFocus(
@@ -50,7 +36,6 @@ export type OutageFormState = {
     // Why the form cannot send any more; it can still be closed.
     hold: string | null;
     largeConfirm: LargeUpdateConfirmation | null;
-    onConfirmLarge: () => void;
     onDismissConfirm: () => void;
     attempt: Repeats | null | undefined;
 };
@@ -61,7 +46,6 @@ export function OutageWorkflowForm({
     controls,
     hold,
     largeConfirm,
-    onConfirmLarge,
     onDismissConfirm,
     attempt,
     stale,
@@ -116,7 +100,11 @@ export function OutageWorkflowForm({
                     direct={direct}
                     submitLabel={submitLabel}
                     pending={!!controls.pending}
-                    onConfirm={onConfirmLarge}
+                    onConfirm={() =>
+                        container.current
+                            ?.querySelector("form")
+                            ?.requestSubmit()
+                    }
                     onEditDate={
                         dateField
                             ? () => {
@@ -135,7 +123,6 @@ export function OutageWorkflowForm({
                 pending={controls.pending}
                 success={null}
                 variant={largeConfirm ? "secondary" : "primary"}
-                submitDisabled={Boolean(largeConfirm)}
                 submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
                 onEdit={onDismissConfirm}
