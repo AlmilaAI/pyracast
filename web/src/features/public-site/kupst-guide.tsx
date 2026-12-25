@@ -24,6 +24,7 @@ const inputs: KupstInputs = {
 const text = (text: string): Block => ({ tag: "text", text });
 
 export function KupstGuide({ day }: { day: string }) {
+    const intradayGate = ruleOnOrAfter("plan.intradayGateBeforeDelivery", day);
     const planUpdate = ruleOnOrAfter("plan.updateAfterIntradayGate", day);
     const quarterHour = ruleOnOrAfter("balancing.quarterHour", day);
     const decision = (article: string): Reference => ({
@@ -88,7 +89,12 @@ export function KupstGuide({ day }: { day: string }) {
                         { tag: "chart", name: "plan.window" },
                         ...sections.plan.after.map(text),
                     ],
-                    [planUpdate, { ...planUpdate, article: "Yönetmelik 71/3" }],
+                    [
+                        ...(intradayGate.also ?? []),
+                        intradayGate,
+                        planUpdate,
+                        { ...planUpdate, article: "Yönetmelik 71/3" },
+                    ],
                 ),
                 section(
                     "ne-degisiyor",

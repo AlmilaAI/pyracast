@@ -1,43 +1,43 @@
 {
-    "intro": "Diyelim ki bir saat için {example:plan} planladınız, {example:produced} ürettiniz. PTF {example:dayAheadPrice}, SMF {example:systemMarginalPrice} ise ayda {rule:kupst.manyFaults} arızanın altındaki lisanslı GES'te {example:amount} ödersiniz.",
+    "intro": "Diyelim ki lisanslı bir güneş santralinde (GES) bir saat için {example:plan} planladınız ama {example:produced} ürettiniz. Piyasa Takas Fiyatı (PTF) {example:dayAheadPrice}, Sistem Marjinal Fiyatı (SMF) {example:systemMarginalPrice} ise ve santral o ay {rule:kupst.manyFaults} arıza kaydına ulaşmadıysa {example:amount} ödersiniz.",
     "calculator": "Kendi saatinizi hesaplayın",
     "sections": {
         "calculate": {
             "title": "KÜPST nasıl hesaplanır?",
             "before": [
-                "Açılımı kesinleşmiş günlük üretim/tüketim programından sapma tutarıdır. Her saat ayrı hesaplanır. Fazla üretim başka saatin eksiğini kapatmaz, planı aşmak da sapmadır.",
-                "Lisanslı ve depolamalı santrallerde net üretim (veriş eksi çekiş) beklenen planla karşılaştırılır. Tolerans üretim üzerinden değil, beklenen plan üzerinden hesaplanır. Fark tolerans içindeyse KÜPST çıkmaz."
+                "Her saat ayrı hesaplanır. Bir saatteki fazla üretim başka saatin eksiğini kapatmaz, planı aşmak da sapma sayılır.",
+                "Lisanslı ve depolamalı santrallerde net üretim (veriş eksi çekiş), beklenen üretimle karşılaştırılır. Tolerans gerçekleşen üretimden değil, beklenen üretimden hesaplanır. Fark tolerans içinde kalırsa KÜPST çıkmaz."
             ],
             "after": [
-                "{rule:kupst.priceFloor} taban fiyatı atlamayın. Onsuz aynı saat {example:amountWithoutFloor} çıkar ama aslında {example:amount} ödersiniz.",
-                "EPİAŞ {obs:noonFloorPeriod} verilerinde {obs:noonFloorHour} arasında {obs:noonFloorDays} gün içinde {obs:noonFloorBelow} gün hem PTF hem SMF tabanın altında kaldı. Fiyat sıfır olsa da KÜPST taban fiyattan hesaplanır."
+                "{rule:kupst.priceFloor} taban fiyatı atlamayın, yoksa {example:amountWithoutFloor} bulursunuz ama {example:amount} ödersiniz.",
+                "EPİAŞ'ın {obs:noonFloorPeriod} verilerinde, {obs:noonFloorHour} arasında baktığımız {obs:noonFloorDays} günden {obs:noonFloorBelow} tanesinde hem PTF hem SMF tabanın altında kaldı. Fiyat sıfıra inse bile KÜPST taban fiyattan hesaplanır."
             ]
         },
         "rates": {
             "title": "Santral türüne göre tolerans ve katsayı",
             "after": [
-                "Arıza sayısı, piyasa sistemine birim bazında o ay girilen kayıtlardan sayılır.",
-                "Depolamalı GES oranları ({rule:kupst.tolerance.storage}, {rule:kupst.coefficient.storage}) depolama taahhüdüyle kurulan santraller içindir. Mevcut santrale depolama şartıyla kapasite artışı yapıldıysa bu tolerans sadece yeni ünitelerde geçerlidir. Bütünleşik depolamalı GES'te lisanslı GES toleransı ({rule:kupst.tolerance.licensed}) değişmez.",
-                "Lisanssızda çekiş düşülmez, sadece üretime bakılır. Dağıtımdan bağlı lisanssızda görevli tedarik şirketi ya da toplayıcı, portföyündeki bu tesislerin toplam plan ve üretimi üzerinden öder. İletimden bağlı lisanssız GES, üretim ve tüketimi aynı ölçüm noktasında ve şebekeye hiç elektrik vermeyecek şekilde kurulduysa muaftır.",
-                "Toplayıcı, santralleri tek dengeleme birimi altında topladıysa KÜPST o birim için hesaplanır. Tolerans, işletmedeki elektriksel kurulu güce göre ağırlıklı ortalamayla bulunur."
+                "Tablodaki {rule:kupst.manyFaults} arıza hesabında, o ay o birim için Piyasa Yönetim Sistemine (PYS) girilen arıza bildirimleri sayılır.",
+                "Depolamalı GES oranları ({rule:kupst.tolerance.storage} tolerans, {rule:kupst.coefficient.storage} katsayı) depolama taahhüdüyle kurulan santraller içindir. Mevcut santrale depolama şartıyla kapasite artışı yapıldıysa bu tolerans sadece yeni ünitelerde geçerlidir. Bütünleşik depolama kurduysanız lisanslı GES toleransı ({rule:kupst.tolerance.licensed}) değişmez.",
+                "Lisanssız santrallerde çekiş düşülmez, sadece üretime bakılır. Dağıtımdan bağlı lisanssız santrallerde KÜPST tek tesis için ayrı hesaplanmaz. Görevli tedarik şirketi ya da toplayıcı, portföyündeki bu tesislerin toplam planı ve üretimi üzerinden KÜPST'yi öder. İletimden bağlı lisanssız bir GES, tüketimle aynı ölçüm noktasında ve şebekeye hiç elektrik vermeyecek şekilde kurulduysa KÜPST çıkmaz.",
+                "Toplayıcı, birden fazla santrali tek dengeleme birimi altında topladıysa KÜPST o birim için hesaplanır. Tolerans da santrallerin devredeki elektriksel kurulu gücüne göre ağırlıklı ortalamayla bulunur."
             ]
         },
         "plan": {
             "title": "Planı ne zamana kadar düzeltebilirsiniz?",
             "before": [
-                "Beklenen planın temeli ilk KGÜP değil, güncel KGÜP'tür. Tahmininiz değişirse o saatin GİP kapanışından sonraki {rule:plan.updateAfterIntradayGate} içinde KGÜP'ü güncelleyebilirsiniz."
+                "Hesapta bir gün önce verdiğiniz ilk Kesinleşmiş Günlük Üretim Programı (KGÜP) değil, gün içinde güncellediğiniz KGÜP esas alınır. Tahmininiz değişirse, o saatin Gün İçi Piyasası (GİP) kapandıktan sonraki {rule:plan.updateAfterIntradayGate} içinde KGÜP'ü güncelleyebilirsiniz. Örneğin saat {example:deliveryHour} için GİP kapanışı {example:intradayClose}, son KGÜP güncellemesi {example:lastPlanUpdate} olur."
             ],
             "after": [
-                "Saate yarım saat kalana kadar DGP teklifiniz talimatlandırıldıysa ya da santral kısıt listesine alındıysa KGÜP kilitlenir, kayıtlı KGÜP geçerli olur. Güncel KGÜP'e yük alma (YAL) eklenir, yük atma (YAT) çıkarılır. Katılan santrallerde sekonder frekans (SRDM) ve sınırlı frekans hassasiyet modu (SFHM) miktarları da beklenen plana dahil edilir."
+                "O saate yarım saat kalana kadar Dengeleme Güç Piyasası (DGP) teklifinize talimat geldiyse ya da santral kısıt listesine alındıysa KGÜP kilitlenir, o ana kadarki kayıtlı KGÜP geçerli olur. Beklenen üretimi bulmak için güncel KGÜP'e yük alma talimatı (YAL) eklenir, yük atma talimatı (YAT) çıkarılır. Santral sekonder frekans kontrolüne (SRDM) ya da sınırlı frekans hassasiyet moduna (SFHM) katılıyorsa, buradan gelen enerji farkları da hesaba katılır."
             ]
         },
         "change": {
             "title": "{from:kupst.coefficient.consumption} düzenlemesi GES'leri etkiliyor mu?",
             "after": [
-                "Yeni uygulama sadece tüketim birimlerini ilgilendiriyor. Yönetmelik madde 17/2 (a), (b), (c) ve (ç) kapsamındaki tüketim birimlerinde tolerans {rule:kupst.tolerance.consumptionOfCategories}, diğerlerinde {rule:kupst.tolerance.otherConsumption}, katsayı {rule:kupst.coefficient.consumption} olacak.",
-                "DGP uzlaştırma dönemi {from:balancing.quarterHour} tarihine kadar saatlik sürecek, {rule:balancing.quarterHour} uygulaması bundan önce başlamayacak."
+                "Yeni uygulama sadece tüketim birimlerini ilgilendiriyor. Düzenlemeye tabi tüketim gruplarında (Yönetmelik madde 17/2 (a), (b), (c) ve (ç)) tolerans {rule:kupst.tolerance.consumptionOfCategories}, diğer tüketim birimlerinde {rule:kupst.tolerance.otherConsumption}, katsayı ise {rule:kupst.coefficient.consumption} olacak.",
+                "Dengeleme Güç Piyasasında uzlaştırma süresi {from:balancing.quarterHour} gününe kadar saatlik kalacak, {rule:balancing.quarterHour} dönemi bundan önce başlamayacak."
             ],
-            "note": "GES'lerde taban fiyat, tolerans ve katsayılar değişmiyor."
+            "note": "Güneş santrallerinde taban fiyat, tolerans ve katsayılar değişmiyor."
         }
     },
     "table": {
@@ -47,9 +47,9 @@
         "manyFaults": "Lisanslı GES, ayda en az {rule:kupst.manyFaults} arıza kaydı"
     },
     "sources": "Dayanak",
-    "notAdvice": "Kesin tutar EPİAŞ nihai uzlaştırma bildiriminde belli olur. Sözleşme ya da anlaşmazlıkta Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararına bakın.",
+    "notAdvice": "Kesin tutarı ay sonunda EPİAŞ'ın nihai uzlaştırma bildiriminde görürsünüz. Bir itirazda ya da sözleşmede geçerli olan metin, Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
     "about": "Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve her sabah e-postayla gönderir.",
-    "definition": "Üretim beklenen plandan toleransın üstünde saparsa kesilen bu tutar KÜPST'dir. Enerji dengesizliğinden ayrıdır, ikisi birden çıkabilir. DSG içinde mahsuplaşmaz.",
+    "definition": "KÜPST, kesinleşmiş günlük üretim/tüketim programından sapma tutarı demektir. Gerçekleşen üretimle beklenen üretim arasındaki fark toleransı aşarsa, aşan kısım için bu tutar kesilir. Enerji dengesizliğinden ayrıdır, aynı saatte ikisi birden çıkabilir. Dengeden sorumlu grup (DSG) içinde olsanız da KÜPST grup içinde mahsuplaşmaz.",
     "compare": "Depolamalı GES ile karşılaştırın",
     "next": "Bir günün toplam KÜPST tutarını hesaplayın"
 }

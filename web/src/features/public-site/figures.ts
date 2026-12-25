@@ -54,6 +54,25 @@ function ruleNamed(name: string, day: string): MarketRule {
     return ruleOnOrAfter(name as MarketRuleId, day);
 }
 
+const exampleDeliveryMinutes = 14 * 60;
+const clock = (minutes: number) =>
+    `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+
+export function planWindow(day: string) {
+    const gate = ruleOnOrAfter("plan.intradayGateBeforeDelivery", day);
+    const update = ruleOnOrAfter("plan.updateAfterIntradayGate", day);
+    const closeMinutes = exampleDeliveryMinutes - gate.value;
+    const deadlineMinutes = closeMinutes + update.value;
+    return {
+        gateMinutes: gate.value,
+        updateMinutes: update.value,
+        lockedMinutes: Math.max(0, exampleDeliveryMinutes - deadlineMinutes),
+        closeAt: clock(closeMinutes),
+        deadlineAt: clock(deadlineMinutes),
+        deliveryAt: clock(exampleDeliveryMinutes),
+    };
+}
+
 export function example(day: string) {
     const rules: KupstRules = {
         priceFloor: ruleOnOrAfter("kupst.priceFloor", day),
@@ -83,6 +102,12 @@ function exampleFigure(name: string, day: string): string {
             return proseMoney(charge.amount);
         case "amountWithoutFloor":
             return proseMoney(withoutFloor.amount);
+        case "deliveryHour":
+            return planWindow(day).deliveryAt;
+        case "intradayClose":
+            return planWindow(day).closeAt;
+        case "lastPlanUpdate":
+            return planWindow(day).deadlineAt;
         default:
             throw new Error(`No example figure ${name}.`);
     }

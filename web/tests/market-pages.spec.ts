@@ -187,20 +187,23 @@ test.describe("guide without scripts", () => {
             name: "Kendi saatinizi hesaplayın",
         });
         await expect(example.locator("output")).toHaveText(/^45,00\sTL$/);
-        await expect(example.getByLabel("Beklenen plan (MWh)")).toHaveAttribute(
-            "readonly",
-            "",
-        );
+        await expect(
+            example.getByLabel("Beklenen üretim (MWh)"),
+        ).toHaveAttribute("readonly", "");
         await example.getByText("Hesap adımları").click();
         await expect(example.getByRole("list")).toBeVisible();
         const energy = page.getByRole("img", {
-            name: /Beklenen plan 10\sMWh.*9,2–10,8\sMWh.*1,2\sMWh/,
+            name: /Beklenen üretim 10\sMWh.*9,2–10,8\sMWh.*1,2\sMWh/,
         });
         await expect(energy).toContainText(/1,2\sMWh/);
         const floor = page.getByRole("img", {
             name: /Taban fiyatı.*36,00\sTL.*45,00\sTL.*9,00\sTL/,
         });
         await expect(floor).toContainText(/\+9,00\sTL/);
+        const window = page.getByRole("img", {
+            name: /Saat 14:00.*13:00.*13:30.*30 dakika.*KGÜP güncellenmez/,
+        });
+        await expect(window).toContainText("13:30");
     });
 });
 
@@ -263,7 +266,7 @@ test("the guide and index reflow at double text size", async ({ page }) => {
         });
         if (path === guide.path) {
             await expect(
-                page.getByText(/Beklenen plan 10\sMWh.*9,2–10,8/),
+                page.getByText(/Beklenen üretim 10\sMWh.*9,2–10,8/),
             ).toBeVisible();
             await expect(page.getByRole("table")).toBeVisible();
         }

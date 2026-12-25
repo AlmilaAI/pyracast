@@ -6,10 +6,12 @@ import {
     type example,
     money,
     percent,
+    type planWindow,
 } from "./figures";
 import styles from "./kupst-figures.module.css";
 
 type Example = ReturnType<typeof example>;
+type PlanWindow = ReturnType<typeof planWindow>;
 
 function Hatching({ id }: { id: string }) {
     return (
@@ -37,7 +39,7 @@ export function HourFigure({ charge, rules }: Example) {
     const paid = x((producedMwh + lower) / 2);
     const range = `${decimal(lower)}–${energy(upper)}`;
     const pattern = useId();
-    const summary = `Beklenen plan ${energy(planMwh)}. ${range} arasında KÜPST çıkmaz. ${energy(producedMwh)} ürettiniz. Sınırın altında kalan ${energy(beyondToleranceMwh)} için ödersiniz.`;
+    const summary = `Beklenen üretim ${energy(planMwh)}. ${range} arasında KÜPST çıkmaz. ${energy(producedMwh)} ürettiniz. Sınırın altında kalan ${energy(beyondToleranceMwh)} için ödersiniz.`;
     return (
         <figure className={styles.figure}>
             <svg width="100%" height="9.875rem" role="img" aria-label={summary}>
@@ -50,7 +52,7 @@ export function HourFigure({ charge, rules }: Example) {
                 </text>
                 <g textAnchor="middle">
                     <text x={plan} y="1.25rem">
-                        Beklenen plan
+                        Beklenen üretim
                     </text>
                     <text x={plan} y="2.6875rem" className={styles.value}>
                         {energy(planMwh)}
@@ -200,6 +202,122 @@ export function FloorFigure({ charge, withoutFloor }: Example) {
                 >
                     +{extra}
                 </text>
+            </svg>
+            <p className={styles.summary}>{summary}</p>
+        </figure>
+    );
+}
+
+export function PlanWindowFigure({
+    gateMinutes,
+    updateMinutes,
+    lockedMinutes,
+    closeAt,
+    deadlineAt,
+    deliveryAt,
+}: PlanWindow) {
+    const openShare = (96 * updateMinutes) / gateMinutes;
+    const split = 2 + openShare;
+    const pattern = useId();
+    const summary = `Saat ${deliveryAt} üretimi için Gün İçi Piyasası kapanışı ${closeAt}, son KGÜP güncellemesi ${deadlineAt} olur. Açık süre ${updateMinutes} dakikadır; ${deadlineAt} ile ${deliveryAt} arasında KGÜP güncellenmez.`;
+    return (
+        <figure className={styles.figure}>
+            <svg width="100%" height="9.625rem" role="img" aria-label={summary}>
+                <Hatching id={pattern} />
+                <text x="2%" y="1.25rem">
+                    GİP kapanır
+                </text>
+                <text x="2%" y="2.6875rem" className={styles.value}>
+                    {closeAt}
+                </text>
+                <g textAnchor="middle">
+                    <text x={`${split}%`} y="1.25rem">
+                        Son KGÜP
+                    </text>
+                    <text
+                        x={`${split}%`}
+                        y="2.6875rem"
+                        className={styles.value}
+                    >
+                        {deadlineAt}
+                    </text>
+                </g>
+                <g textAnchor="end">
+                    <text x="98%" y="1.25rem">
+                        Saat başlar
+                    </text>
+                    <text x="98%" y="2.6875rem" className={styles.value}>
+                        {deliveryAt}
+                    </text>
+                </g>
+                <rect
+                    x="2%"
+                    y="4.125rem"
+                    width={`${openShare}%`}
+                    height="1.5rem"
+                    fill="var(--band)"
+                />
+                {lockedMinutes > 0 && (
+                    <rect
+                        x={`${split}%`}
+                        y="4.125rem"
+                        width={`${96 - openShare}%`}
+                        height="1.5rem"
+                        fill={`url(#${pattern})`}
+                    />
+                )}
+                <g stroke="currentColor">
+                    <line
+                        x1="2%"
+                        x2="2%"
+                        y1="3.3125rem"
+                        y2="5.875rem"
+                        strokeWidth="2"
+                    />
+                    <line
+                        x1={`${split}%`}
+                        x2={`${split}%`}
+                        y1="3.3125rem"
+                        y2="5.875rem"
+                        strokeWidth="2"
+                    />
+                    <line
+                        x1="98%"
+                        x2="98%"
+                        y1="3.3125rem"
+                        y2="5.875rem"
+                        strokeWidth="2"
+                    />
+                </g>
+                <g textAnchor="middle">
+                    <text x={`${2 + openShare / 2}%`} y="7.4375rem">
+                        Açık
+                    </text>
+                    <text
+                        x={`${2 + openShare / 2}%`}
+                        y="8.75rem"
+                        className={styles.value}
+                    >
+                        {updateMinutes} dk
+                    </text>
+                    {lockedMinutes > 0 && (
+                        <>
+                            <text
+                                x={`${split + (96 - openShare) / 2}%`}
+                                y="7.4375rem"
+                            >
+                                Kilitli
+                            </text>
+                            <text
+                                x={`${split + (96 - openShare) / 2}%`}
+                                y="8.75rem"
+                                className={styles.value}
+                            >
+                                {lockedMinutes} dk
+                            </text>
+                        </>
+                    )}
+                </g>
             </svg>
             <p className={styles.summary}>{summary}</p>
         </figure>

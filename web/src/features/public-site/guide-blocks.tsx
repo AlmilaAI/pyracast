@@ -1,8 +1,8 @@
 import { ruleOnOrAfter, type MarketRule } from "@/lib/market-rules";
 import layout from "./guide.module.css";
-import { example, percent, withFigures } from "./figures";
+import { example, percent, planWindow, withFigures } from "./figures";
 import { plantKinds } from "./kupst";
-import { FloorFigure, HourFigure } from "./kupst-figures";
+import { FloorFigure, HourFigure, PlanWindowFigure } from "./kupst-figures";
 import { KupstBlock, type KupstInputs } from "./kupst-calculator";
 import calculator from "./kupst-calculator.tr.json";
 import copy from "./kupst-guide.tr.json";
@@ -108,16 +108,10 @@ export function GuideBlocks({ blocks, day }: { blocks: Block[]; day: string }) {
                         return <FloorFigure key={index} {...hour} />;
                     case "plan.window":
                         return (
-                            <div key={index} className={layout.window}>
-                                <span>GİP kapanışı</span>
-                                <strong>
-                                    {withFigures(
-                                        "{rule:plan.updateAfterIntradayGate}",
-                                        day,
-                                    )}
-                                </strong>
-                                <span>Son güncelleme sınırı</span>
-                            </div>
+                            <PlanWindowFigure
+                                key={index}
+                                {...planWindow(day)}
+                            />
                         );
                 }
                 break;

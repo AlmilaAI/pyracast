@@ -1,6 +1,6 @@
 {
     "intro": "Planınızı, üretiminizi ve piyasa fiyatlarını girin. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
-    "notAdvice": "Kesin tutar EPİAŞ'ın nihai uzlaştırma bildiriminde belli olur. Sözleşme hazırlarken ya da bir anlaşmazlık çıktığında doğrudan Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararına bakın.",
+    "notAdvice": "Kesin tutarı ay sonunda EPİAŞ'ın nihai uzlaştırma bildiriminde görürsünüz. Bir itirazda ya da sözleşmede geçerli olan metin, Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
     "form": "KÜPST hesaplama bilgileri",
     "kind": "Santral türü",
     "kinds": {
@@ -27,22 +27,22 @@
     "oneHour": "Tek saat",
     "wholeDay": "Tüm gün",
     "fields": {
-        "planMwh": "Beklenen plan (MWh)",
+        "planMwh": "Beklenen üretim (MWh)",
         "netMwh": "Net üretim (MWh)",
         "producedMwh": "Üretim (MWh)",
         "dayAheadPrice": "PTF (TL/MWh)",
         "systemMarginalPrice": "SMF (TL/MWh)"
     },
-    "planHint": "Beklenen plan, güncel KGÜP'e yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Santraliniz katılıyorsa sekonder frekans (SRDM) ve sınırlı frekans hassasiyet modu (SFHM) miktarlarını da ekleyin.",
+    "planHint": "Güncel KGÜP'e yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Santraliniz katılıyorsa sekonder frekans (SRDM) ve sınırlı frekans hassasiyet modu (SFHM) miktarlarını da ekleyin.",
     "paste": "Saatlik veriler",
-    "pasteHint": "Excel'den dört sütun yapıştırın: beklenen plan, üretim (lisanslı ve depolamalıda net), PTF, SMF. Her satır bir saattir.",
+    "pasteHint": "Excel'den dört sütun yapıştırın: beklenen üretim, gerçekleşen üretim (lisanslı ve depolamalıda net), PTF, SMF. Her satır bir saattir.",
     "problems": {
         "missing": "Değer girin.",
         "notANumber": "Sayı girin.",
         "dotUnclear": "Nokta binlik mi ondalık mı belli değil. Binlik ayırıcı koymadan, ondalığı virgülle yazın.",
         "negativePlan": "Net çekiş planlanan (sıfırdan küçük) saatleri bu hesaplayıcı kapsamaz.",
         "negativeProduction": "Üretim sıfırdan küçük olamaz.",
-        "fourColumns": "Her satırda dört sütun olmalı: beklenen plan, üretim (lisanslı ve depolamalıda net), PTF, SMF.",
+        "fourColumns": "Her satırda dört sütun olmalı: beklenen üretim, gerçekleşen üretim (lisanslı ve depolamalıda net), PTF, SMF.",
         "tooManyRows": "Tek bir günün saatlik verilerini yapıştırın, en fazla yirmi dört satır girilebilir."
     },
     "noRule": "Hesaplayıcı {from:kupst.tolerance.licensed} – {before:balancing.quarterHour} arasındaki günleri kapsar. Seçtiğiniz tarih bu aralığın dışında.",

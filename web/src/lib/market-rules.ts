@@ -26,6 +26,18 @@ export type MarketRule = {
 
 const gazette = "https://www.resmigazete.gov.tr/eskiler";
 const readOn = "2026-12-25";
+const epiasReadOn = "2026-12-26";
+
+const amendmentMarch2015: Source = {
+    title: "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 28.03.2015, 29309)",
+    url: `${gazette}/2015/03/20150328-7.htm`,
+    readOn: epiasReadOn,
+};
+const epiasIntradayGate: Source = {
+    title: "EPİAŞ Gün İçi Piyasası duyurusu (1 Ekim 2018)",
+    url: "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/gip/gun-ici-piyasasinda-fiziki-teslimattan-once-islem-yapilma-suresi-1-ekim-2018-pazartesi-gunu-saat-1500-itibariyle-60-dakikaya-dusurulecektir/",
+    readOn: epiasReadOn,
+};
 
 const amendment2024: Source = {
     title: "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755)",
@@ -194,6 +206,23 @@ const registered = {
             value: 0.01,
             appliesTo: "Tüketim kapsamındaki birimler",
             article: "madde 2/1 (e), geçici madde 1",
+        },
+    ],
+    "plan.intradayGateBeforeDelivery": [
+        {
+            market: "TR",
+            value: 60,
+            unit: "minutes",
+            appliesTo: "Gün içi piyasası katılımcıları",
+            validFrom: "2018-10-01",
+            source: epiasIntradayGate,
+            article: "kapı kapanış süresi",
+            also: [
+                {
+                    source: amendmentMarch2015,
+                    article: "madde 30 (Yönetmelik 66/A-1 (f))",
+                },
+            ],
         },
     ],
     "plan.updateAfterIntradayGate": [
