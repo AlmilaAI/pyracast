@@ -14,7 +14,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from pypdf import PdfReader
-from pytest_django import DjangoAssertNumQueries
+from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -235,9 +235,13 @@ def test_silence_ends_the_forecast_emails_only_where_the_firm_gets_them(
 def test_a_list_of_plants_is_asked_in_as_many_queries_as_one(
     operator: User, firm: Firm, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
-    for name in ("Second GES", "Third GES"):
-        plant_of(firm, name)
-    first, second, third = Region.objects.order_by("pk")
+    first = Region.objects.get()
+    second, third = (
+        Region.objects.create(
+            tenant_id=first.tenant_id, name=name, latitude=latitude, longitude=29, timezone="UTC"
+        )
+        for name, latitude in (("Second GES", 40), ("Third GES", 41))
+    )
     for region, address in (
         (first, "filer@plan.example"),
         (second, operator.email.upper()),
