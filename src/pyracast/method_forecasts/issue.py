@@ -28,7 +28,12 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     PlantConfiguration,
 )
-from pyracast.shared_correction.centre_version import OPEN_BLEND_V6, WithheldError, open_blend_v6
+from pyracast.shared_correction.centre_version import (
+    CENTRE_FITS,
+    OPEN_BLEND_V6,
+    WithheldError,
+    centre_forecast,
+)
 from pyracast.shared_correction.version import (
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
@@ -47,7 +52,7 @@ from .payloads import day_diagnostics, figures
 logger = logging.getLogger(__name__)
 
 
-VERSIONS = (*method.VERSIONS, OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, OPEN_BLEND_V6)
+VERSIONS = (*method.VERSIONS, OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, *CENTRE_FITS)
 choose_version = method.choose_version
 HISTORY_THRESHOLDS = HistoryThresholds(
     METER_LAG_DAYS,
@@ -59,9 +64,9 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 LONG_RECORD_DAYS = 180
 # Set to the usual version, new forecasts go back to it; stored ones keep their own.
 LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
-# For the day after the forecast's own, from the first days that allow a forecast. Set to the
-# version above, each record's own version answers again.
-TOMORROW_VERSION = OPEN_BLEND_V6
+# For the day after the forecast's own, from the first days that allow a forecast: the first that
+# answers. Without any, each record's own version answers again.
+TOMORROW_VERSIONS: tuple[str, ...] = (OPEN_BLEND_V6,)
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
@@ -113,11 +118,14 @@ def compute_version(
         output = open_blend_v5(prepared.record, days)
     elif version == OPEN_BLEND_V5_SHARED:
         output = open_blend_v5_shared(prepared.record, days)
-    elif version == OPEN_BLEND_V6:
+    elif version in CENTRE_FITS:
         output = MethodOutput(
             version,
             tuple(
-                open_blend_v6(prepared.record, prepared.centre(day).weather, day) for day in days
+                centre_forecast(
+                    version, prepared.record, prepared.centre(day, version).weather, day
+                )
+                for day in days
             ),
         )
     elif version not in VERSIONS:
@@ -258,8 +266,8 @@ def _inputs_of(inputs: MethodInput, days: tuple[date, ...]) -> MethodInput:
 
 def recorded_inputs(prepared: Prepared, day: date, version: str) -> dict[str, object]:
     recorded = {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
-    if version == OPEN_BLEND_V6:
-        recorded["centre_runs"] = prepared.centre(day).pins
+    if version in CENTRE_FITS:
+        recorded["centre_runs"] = prepared.centre(day, version).pins
     return recorded
 
 
@@ -458,23 +466,23 @@ class _Issuance:
     def tomorrow_rows(self, counted_days: Mapping[date, int]) -> list[MethodIssue]:
         """None where the version of the day's record answers."""
         tomorrow = horizons(self.site.slot, self.prepared.inputs.plant.timezone)[0]
-        if (
-            TOMORROW_VERSION == LONG_RECORD_VERSION
-            or counted_days.get(tomorrow, 0) < MIN_METER_DAYS
-        ):
+        if counted_days.get(tomorrow, 0) < MIN_METER_DAYS:
             return []
-        if TOMORROW_VERSION == OPEN_BLEND_V6 and not self.centres_read(tomorrow):
-            return []
-        return self._issued_or_none(TOMORROW_VERSION, (tomorrow,))
+        for version in TOMORROW_VERSIONS:
+            if self.centres_read(version, tomorrow) and (
+                rows := self._issued_or_none(version, (tomorrow,))
+            ):
+                return rows
+        return []
 
-    def centres_read(self, day: date) -> bool:
+    def centres_read(self, version: str, day: date) -> bool:
         try:
             with limited_savepoint(CENTRE_READ_LIMIT):
-                self.prepared.centre(day)
+                self.prepared.centre(day, version)
         except Exception as error:
             if not isinstance(error, OperationalError) and not _connection_is_sound():
                 raise
-            self.note_failure(TOMORROW_VERSION, (day,), error)
+            self.note_failure(version, (day,), error)
             return False
         return True
 

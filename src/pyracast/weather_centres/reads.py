@@ -90,11 +90,11 @@ def light_at(run: CentreRun, latitude: float, longitude: float, *, ring: int = 0
     return light
 
 
-def clouds_at(run: CentreRun, latitude: float, longitude: float) -> Values | None:
-    """Percent by layer and instant; none for a point that came after the reading."""
+def values_at_point(run: CentreRun, latitude: float, longitude: float) -> Values | None:
+    """Of a run that is kept by weather point; none for one that came after the reading."""
     try:
         place = run.layout["points"].index([latitude, longitude])
     except ValueError:
         return None
-    clouds: Values = _values(run)[place]
-    return clouds
+    values: Values = _values(run)[place]
+    return values

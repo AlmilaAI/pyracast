@@ -1220,6 +1220,7 @@ class ForecastSeries(models.TextChoices):
     OPEN_BLEND_V5 = "open-blend-v5", "Open Blend v5"
     OPEN_BLEND_V5_SHARED = "open-blend-v5-shared", "Open Blend v5 shared"
     OPEN_BLEND_V6 = "open-blend-v6", "Open Blend v6"
+    OPEN_BLEND_V7 = "open-blend-v7", "Open Blend v7"
 
 
 METHOD_SERIES = (
@@ -1229,6 +1230,7 @@ METHOD_SERIES = (
     ForecastSeries.OPEN_BLEND_V5,
     ForecastSeries.OPEN_BLEND_V5_SHARED,
     ForecastSeries.OPEN_BLEND_V6,
+    ForecastSeries.OPEN_BLEND_V7,
 )
 # These keep the whole cap in a recorded partial outage. Every other version lowers it, also one
 # that only a later release knows.
@@ -1422,10 +1424,8 @@ class MethodIssue(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
     configuration = models.ForeignKey(PlantConfiguration, null=True, on_delete=models.PROTECT)
     facts = models.ForeignKey(PlantMethodFacts, on_delete=models.PROTECT)
-    version = models.CharField(
-        max_length=30,
-        choices=[(series.value, series.label) for series in METHOD_SERIES],
-    )
+    # Without a list in the database, so that a new version needs no migration.
+    version = models.CharField(max_length=30)
     slot_at = models.DateTimeField()
     reference_at = models.DateTimeField()
     target_date = models.DateField()
@@ -1469,10 +1469,6 @@ class MethodIssue(models.Model):
                 name="methodissue_shadow_slot_day_uniq",
             ),
             choices_check("status", MethodIssueStatus),
-            models.CheckConstraint(
-                condition=Q(version__in=[series.value for series in METHOD_SERIES]),
-                name="methodissue_version_chk",
-            ),
             models.CheckConstraint(
                 condition=Q(mode__in=["paid", "free"]), name="methodissue_mode_chk"
             ),

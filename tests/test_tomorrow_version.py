@@ -1,8 +1,8 @@
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from threading import Barrier
 
 import pytest
@@ -14,11 +14,11 @@ from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.forecast_method.contract import Site
+from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import inputs, issue
-from pyracast.method_forecasts.centre_weather import read_centre
+from pyracast.method_forecasts.centre_weather import read_source
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.replay_reads import run_arm
@@ -28,7 +28,7 @@ from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
-from pyracast.shared_correction import day_net
+from pyracast.shared_correction import centre_version
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     Run,
@@ -39,7 +39,7 @@ from pyracast.weather_centres.runs import (
     morning_run,
     weathernext_runs,
 )
-from tests.support.centre_weather import keep
+from tests.support.centre_weather import cloud_of, keep, weathernext_light
 from tests.support.clouded_morning import CENTRE_DAYS, SITE, clouded_plant, updated
 from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.method_issues import enrol_capacity
@@ -58,7 +58,8 @@ from tests.support.refused_tables import locked
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NEW, SHARED, BASE, USUAL = (
+LAST_DAYS, NEW, SHARED, BASE, USUAL = (
+    "open-blend-v7",
     "open-blend-v6",
     "open-blend-v5-shared",
     "open-blend-v5",
@@ -81,10 +82,11 @@ def plant(owner: User) -> Plant:
 
 @pytest.fixture
 def damaged_net(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    day_net.day_net.cache_clear()
-    monkeypatch.setattr(day_net, "FILE_SHA256", "0" * 64)
+    fit = replace(centre_version.CENTRE_FITS[NEW], net_sha256="0" * 64)
+    centre_version.centre_net.cache_clear()
+    monkeypatch.setattr(centre_version, "CENTRE_FITS", {NEW: fit})
     yield
-    day_net.day_net.cache_clear()
+    centre_version.centre_net.cache_clear()
 
 
 def _versions(plant: Plant) -> dict[str, str]:
@@ -356,7 +358,7 @@ def test_runs_of_weathernext_change_no_forecast_and_no_record(
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     with monkeypatch.context() as before:
-        before.setattr(issue, "TOMORROW_VERSION", SHARED)
+        before.setattr(issue, "TOMORROW_VERSIONS", ())
         run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
     call = recorded_call(row)
@@ -365,7 +367,7 @@ def test_runs_of_weathernext_change_no_forecast_and_no_record(
         prepared = prepare_recorded_issue(row)
         produced = run_arm(NEW, prepared, call.site)
         assert produced.error is None
-        return produced.days[TOMORROW], prepared.centre(TOMORROW).pins
+        return produced.days[TOMORROW], prepared.centre(TOMORROW, NEW).pins
 
     without = forecast()
     keep(SITE, *weathernext_runs(TOMORROW), *weathernext_runs(TODAY))
@@ -373,23 +375,42 @@ def test_runs_of_weathernext_change_no_forecast_and_no_record(
     assert forecast() == without
 
 
+def _read(source: Source, site: Site) -> Mapping[date, FloatArray]:
+    return read_source(source, site, TOMORROW, TOMORROW, known_at=REFERENCE + HOUR).by_day
+
+
 def test_the_clouds_of_a_plant_are_read_at_its_weather_point() -> None:
     plant_site = Site(39.9334, 32.8597, 900.0)
     keep(plant_site, cloud_run(TOMORROW))
 
-    weather = read_centre(plant_site, TOMORROW, TOMORROW, known_at=REFERENCE + HOUR).weather
+    clouds = _read(Source.CLOUD_LAYERS, plant_site)
 
     # An hour takes the instant it ends at, and the run's last is 21 UTC.
-    assert weather.clouds[TOMORROW][:, :21].tolist() == [[40.0] * 21] * 3
+    assert clouds[TOMORROW][:, :21].tolist() == [[40.0] * 21] * 3
 
 
-def test_a_plant_that_came_after_the_reading_of_the_clouds_goes_without_them() -> None:
-    keep(SITE, ensemble_run(TOMORROW), cloud_run(TOMORROW))
+def test_a_plant_that_came_after_the_reading_of_the_points_goes_without_them() -> None:
+    keep(SITE, ensemble_run(TOMORROW), cloud_run(TOMORROW), weathernext_runs(TOMORROW)[0])
     newcomer = Site(37.5, 33.0, 1000.0)
 
-    weather = read_centre(newcomer, TOMORROW, TOMORROW, known_at=REFERENCE + HOUR).weather
+    held = {source: set(_read(source, newcomer)) for source in Source}
 
-    assert (set(weather.ensemble), weather.clouds) == ({TOMORROW}, {})
+    assert held == {
+        Source.ENSEMBLE: {TOMORROW},
+        Source.MET_OFFICE: set(),
+        Source.CLOUD_LAYERS: set(),
+        Source.WEATHERNEXT: set(),
+    }
+
+
+def test_the_hours_of_weathernext_are_told_by_their_end() -> None:
+    (run,) = keep(SITE, weathernext_runs(TOMORROW)[0])
+    assert run.layout["hours_end_utc"][0] == 1
+
+    light = _read(Source.WEATHERNEXT, SITE)[TOMORROW]
+
+    expected = weathernext_light(SITE, TOMORROW, cloud_of(TOMORROW))
+    assert light == pytest.approx(expected, abs=1)
 
 
 def test_an_issue_of_the_version_before_is_compared_on_what_had_come_by_then(
@@ -397,7 +418,7 @@ def test_an_issue_of_the_version_before_is_compared_on_what_had_come_by_then(
 ) -> None:
     _keep_tomorrow(evening_run)
     with monkeypatch.context() as before:
-        before.setattr(issue, "TOMORROW_VERSION", SHARED)
+        before.setattr(issue, "TOMORROW_VERSIONS", ())
         run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
     assert row.version == SHARED
@@ -407,7 +428,7 @@ def test_an_issue_of_the_version_before_is_compared_on_what_had_come_by_then(
     compared = run_arm(NEW, prepared, recorded_call(row).site)
 
     assert (compared.error, set(compared.days)) == (None, {TOMORROW})
-    target = prepared.centre(TOMORROW).pins["target"]
+    target = prepared.centre(TOMORROW, NEW).pins["target"]
     assert isinstance(target, dict)
     assert target["met_office"]["starts_at"] == "2026-12-09T18:00:00+00:00"
 
@@ -516,7 +537,7 @@ def test_a_connection_lost_while_the_runs_are_read_leaves_tomorrow_to_the_versio
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_terminate_backend(pg_backend_pid())")
 
-    monkeypatch.setattr(inputs, "read_centre", lose_the_connection)
+    monkeypatch.setattr(inputs, "read_source", lose_the_connection)
     run_morning_schedule(plant, monkeypatch)
 
     assert _versions(plant) == _all(SHARED)
@@ -566,7 +587,7 @@ def test_a_damaged_file_leaves_tomorrow_to_the_version_before(
 
 
 def test_one_constant_takes_the_version_back(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(issue, "TOMORROW_VERSION", issue.LONG_RECORD_VERSION)
+    monkeypatch.setattr(issue, "TOMORROW_VERSIONS", ())
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
 
     run_morning_schedule(plant, monkeypatch)
@@ -598,3 +619,82 @@ def test_a_past_day_is_estimated_with_the_version_before(
     assert versions(MethodIssueOrigin.SHADOW) == {NEW}
     assert versions(MethodIssueOrigin.RETROSPECTIVE) == {SHARED}
     assert local_day_bounds(TOMORROW, "Europe/Istanbul")[0] > row.issued_at
+
+
+# --- The version with the last days, as a later switch would issue it -----------------------------
+
+
+@pytest.fixture
+def last_days_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(issue, "TOMORROW_VERSIONS", (LAST_DAYS, NEW))
+
+
+def _keep_weathernext(days: int) -> None:
+    """Of so many days until tomorrow."""
+    keep(SITE, *(weathernext_runs(TOMORROW - back * DAY)[0] for back in range(days)))
+
+
+def _figures(row: MethodIssue, version: str) -> object:
+    produced = run_arm(version, prepare_recorded_issue(row), recorded_call(row).site)
+    assert produced.error is None
+    return produced.days[TOMORROW].steps
+
+
+@pytest.mark.usefixtures("last_days_first")
+def test_an_issue_with_the_last_days_is_computed_again_and_the_version_before_beside_it(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    _keep_weathernext(30)
+    run_morning_schedule(plant, monkeypatch, start=WINDOW[-1] + TICK)
+    row = _tomorrow(plant)
+    assert (row.version, row.diagnostics["method"]["model"]) == (
+        LAST_DAYS,
+        "centres_and_last_days",
+    )
+    assert set(_target(row)) == {"ensemble", "met_office", "cloud_layers", "weathernext"}
+    before = _figures(row, NEW)
+
+    CentreRun.objects.filter(source=Source.WEATHERNEXT).update(published_at=row.issued_at + HOUR)
+    prepared = prepare_recorded_issue(row)
+
+    assert recorded_inputs_match(row, prepared)
+    assert _figures(row, LAST_DAYS) == row.steps
+    assert _figures(row, NEW) == before != row.steps
+    target = prepared.centre(TOMORROW, NEW).pins["target"]
+    assert target == {name: run for name, run in _target(row).items() if name != "weathernext"}
+
+
+def test_an_issue_of_the_version_before_is_compared_with_the_runs_that_only_the_new_one_reads(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    run_morning_schedule(plant, monkeypatch, start=WINDOW[-1] + TICK)
+    row = _tomorrow(plant)
+    assert row.version == NEW
+    without = _figures(row, LAST_DAYS)
+    _keep_weathernext(30)
+    _keep_tomorrow(morning_run)
+
+    assert _figures(row, LAST_DAYS) != without
+    assert _figures(row, NEW) == row.steps
+    target = prepare_recorded_issue(row).centre(TOMORROW, LAST_DAYS).pins["target"]
+    assert isinstance(target, dict)
+    assert target["met_office"] == _target(row)["met_office"]
+    assert "weathernext" in target
+
+
+@pytest.mark.usefixtures("last_days_first")
+def test_a_damaged_run_of_weathernext_leaves_tomorrow_to_the_version_that_does_not_read_it(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    _keep_weathernext(5)
+    CentreRun.objects.filter(source=Source.WEATHERNEXT, day=TODAY).update(content=b"damaged")
+
+    with caplog.at_level(logging.ERROR):
+        run_morning_schedule(plant, monkeypatch)
+
+    assert _versions(plant) == _all(NEW)
+    assert list(_tomorrow(plant).diagnostics["failed_versions"]) == [LAST_DAYS]
+    assert f"version={LAST_DAYS} error_type=" in caplog.text

@@ -260,7 +260,7 @@ def test_a_forecast_of_the_way_back_is_the_base_and_is_computed_again_as_it_was(
 ) -> None:
     _, plant = seeded(20)
     with monkeypatch.context() as before:
-        before.setattr(issue, "TOMORROW_VERSION", issue.LONG_RECORD_VERSION)
+        before.setattr(issue, "TOMORROW_VERSIONS", ())
         run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
     assert row.version == BASE

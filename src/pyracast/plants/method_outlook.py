@@ -54,6 +54,7 @@ _COUNTED_RECORD_SERIES = (
     ForecastSeries.OPEN_BLEND_V5,
     ForecastSeries.OPEN_BLEND_V5_SHARED,
     ForecastSeries.OPEN_BLEND_V6,
+    ForecastSeries.OPEN_BLEND_V7,
 )
 
 

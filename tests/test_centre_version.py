@@ -12,7 +12,13 @@ import pytest
 
 from pyracast.forecast_method import spa
 from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS, sun_path
-from pyracast.forecast_method.contract import SUB_STEPS, FloatArray, Member, MethodInput
+from pyracast.forecast_method.contract import (
+    SUB_STEPS,
+    DayForecast,
+    FloatArray,
+    Member,
+    MethodInput,
+)
 from pyracast.shared_correction import centre_version, day_net
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_base import CentreBase
@@ -25,11 +31,13 @@ from pyracast.shared_correction.centre_light import (
     met_office_light,
 )
 from pyracast.shared_correction.centre_version import (
-    TREES_NAME,
-    TREES_SHA256,
+    CENTRE_FITS,
+    OPEN_BLEND_V6,
+    OPEN_BLEND_V7,
     WithheldError,
+    centre_forecast,
+    centre_net,
     centre_trees,
-    open_blend_v6,
 )
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.shared_correction.version import open_blend_v5, open_blend_v5_shared
@@ -68,6 +76,10 @@ def centre() -> CentreWeather:
     return invented.centre_weather(
         SITE, [TOMORROW - offset * DAY for offset in range(HISTORY - 5, -1, -1)]
     )
+
+
+def open_blend_v6(record: BaseRecord, centre: CentreWeather, day: date) -> DayForecast:
+    return centre_forecast(OPEN_BLEND_V6, record, centre, day)
 
 
 def power(record: BaseRecord, centre: CentreWeather) -> FloatArray:
@@ -233,7 +245,9 @@ def test_the_american_model_stays_on_days_without_the_other_run(
 ) -> None:
     gap = TOMORROW - 9 * DAY
     held = {day: run for day, run in centre.met_office.items() if day != gap}
-    base = CentreBase(record, replace(centre, met_office=held), day_net.day_net().direct_share).base
+    base = CentreBase(
+        record, replace(centre, met_office=held), centre_net(OPEN_BLEND_V6).direct_share
+    ).base
     days = record.world.days
 
     assert Member.GFS in base.levelled(days.index(gap))
@@ -301,7 +315,7 @@ def test_days_that_only_one_source_holds_keep_their_own_sky(
     uneven = replace(centre, ensemble={d: run for d, run in centre.ensemble.items() if d != gap})
     days = np.array(sorted(uneven.ensemble), "datetime64[s]")
 
-    shared = CentreBase(record, uneven, day_net.day_net().direct_share)._sky_on(days)
+    shared = CentreBase(record, uneven, centre_net(OPEN_BLEND_V6).direct_share)._sky_on(days)
 
     for name, values in vars(HourSky.over(SITE, days)).items():
         np.testing.assert_array_equal(getattr(shared, name), values, err_msg=name)
@@ -348,7 +362,7 @@ def test_a_block_of_the_ensemble_keeps_its_share_and_dark_ones_take_the_next() -
 
 def test_the_learnt_share_of_direct_light_grows_with_a_clear_sky() -> None:
     _, sky = sky_of(date(2026, 6, 21))
-    table = day_net.day_net().direct_share
+    table = centre_net(OPEN_BLEND_V6).direct_share
 
     clear, dull = (light_of_share(np.full(24, k), sky, table) for k in (1.0, 0.3))
 
@@ -361,7 +375,7 @@ def test_the_learnt_share_of_direct_light_grows_with_a_clear_sky() -> None:
 
 @pytest.mark.parametrize("day", ["winter", "summer"])
 def test_the_shipped_net_gives_what_the_laboratory_gives(day: str) -> None:
-    net = day_net.day_net()
+    net = centre_net(OPEN_BLEND_V6)
     with np.load(REFERENCE, allow_pickle=False) as fixture:
         rows, hours, asked, expected = (
             fixture[f"{day}_{name}"] for name in ("rows", "hours", "asked", "share")
@@ -392,7 +406,7 @@ def test_the_shipped_net_gives_what_the_laboratory_gives(day: str) -> None:
 def test_the_net_names_an_input_that_leaves_what_it_learnt(
     name: str, value: float, *, asked: bool, left: bool
 ) -> None:
-    net = day_net.day_net()
+    net = centre_net(OPEN_BLEND_V6)
     inputs = {rule.name: np.full(3, (rule.low + rule.high) / 2) for rule in net.inputs}
     inputs[name] = np.array([inputs[name][0], value, inputs[name][0]])
 
@@ -400,7 +414,9 @@ def test_the_net_names_an_input_that_leaves_what_it_learnt(
 
 
 def _changed(change: Callable[[dict[str, Any]], None]) -> bytes:
-    with np.load(io.BytesIO(SHIPPED.joinpath(day_net.FILE_NAME).read_bytes())) as stored:
+    with np.load(
+        io.BytesIO(SHIPPED.joinpath(CENTRE_FITS[OPEN_BLEND_V6].net).read_bytes())
+    ) as stored:
         arrays = {name: stored[name] for name in stored.files}
     change(arrays)
     out = io.BytesIO()
@@ -440,14 +456,34 @@ def test_a_net_that_does_not_fit_together_is_refused(
     with pytest.raises(DamagedCorrectionFileError):
         day_net.read_net(content, sha256(content).hexdigest())
     with pytest.raises(DamagedCorrectionFileError, match="fingerprint"):
-        day_net.read_net(content, day_net.FILE_SHA256)
+        day_net.read_net(content, CENTRE_FITS[OPEN_BLEND_V6].net_sha256)
 
 
-def test_trees_and_net_are_asked_the_same_of_a_plant() -> None:
-    trees, net = centre_trees(), day_net.day_net()
+@pytest.mark.parametrize(
+    ("version", "trees_alone", "models"),
+    [
+        (OPEN_BLEND_V6, 0, ["seed21", "seed22", "seed23"]),
+        (OPEN_BLEND_V7, 31, ["T21", "T22", "T23", "F21", "F22", "F23"]),
+    ],
+)
+def test_trees_and_net_are_asked_the_same_of_a_plant(
+    version: str, trees_alone: int, models: list[str]
+) -> None:
+    """But for the last days, which only trees read and whose limits hold for every plant."""
+    trees, net = centre_trees(version), centre_net(version)
     limits = {rule.name: rule for rule in net.inputs}
 
-    assert sha256(SHIPPED.joinpath(TREES_NAME).read_bytes()).hexdigest() == TREES_SHA256
-    assert len(trees.models) == 3
-    assert all(limits[rule.name] == rule for rule in trees.inputs)
-    assert centre_version.CENTRE_MODEL == "centres"
+    assert list(trees.models) == models
+    alone = [rule for rule in trees.inputs if rule.name not in limits]
+    assert len(alone) == trees_alone
+    assert all(rule.may_be_missing for rule in alone)
+    assert all(limits[rule.name] == rule for rule in trees.inputs if rule not in alone)
+
+
+def test_a_file_that_is_not_the_versions_own_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    fit = replace(CENTRE_FITS[OPEN_BLEND_V7], trees_sha256="0" * 64, net_sha256="0" * 64)
+    monkeypatch.setattr(centre_version, "CENTRE_FITS", {"another-fit": fit})
+
+    for read in (centre_trees, centre_net):
+        with pytest.raises(DamagedCorrectionFileError, match="fingerprint"):
+            read("another-fit")
