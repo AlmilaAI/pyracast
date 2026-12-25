@@ -1,0 +1,36 @@
+{% load i18n l10n %}<section class="panel" aria-labelledby="invoice-title">
+  <div class="panel-head"><h2 id="invoice-title">{% if invoice.invoice %}{% blocktranslate with number=invoice.invoice.number %}Invoice {{ number }}{% endblocktranslate %}{% else %}{% translate "Invoice" %}{% endif %}</h2>{% if invoice.invoice %}<span class="badge badge--{{ invoice.state.badge }}">{{ invoice.state.label }}</span>{% endif %}</div>
+  {% if invoice.late %}<div class="callout callout--warn"><p>{{ invoice.late.text }}</p>{% if invoice.late.also_open %}<p>{{ invoice.late.also_open }}</p>{% endif %}</div>{% endif %}
+  {% if invoice.invoice %}<dl class="facts facts--compact">
+    <div><dt>{% translate "Amount" %}</dt><dd>{% blocktranslate with amount=invoice.amount %}{{ amount }}, VAT included{% endblocktranslate %}</dd></div>
+    <div><dt>{% translate "Invoice date" %}</dt><dd>{{ invoice.invoice.issued_on|date:"j F Y" }}</dd></div>
+    <div><dt>{% translate "Due day" %}</dt><dd>{{ invoice.invoice.due_on|date:"j F Y" }}</dd></div>
+    {% if invoice.invoice.order_number %}<div><dt>{% translate "The company's order number" %}</dt><dd>{{ invoice.invoice.order_number }}</dd></div>{% endif %}
+    {% if invoice.invoice.paid_on %}<div><dt>{% translate "Paid on" %}</dt><dd>{{ invoice.invoice.paid_on|date:"j F Y" }}</dd></div>
+    {% elif invoice.invoice.promised_on %}<div><dt>{% translate "They will pay by" %}</dt><dd>{{ invoice.invoice.promised_on|date:"j F Y" }}</dd></div>{% endif %}
+  </dl>{% endif %}
+  {% if invoice.letter %}<div class="field"><label for="late-letter">{% translate "Not in the bank? Send this text to the company." %}</label><textarea class="ready-letter" id="late-letter" rows="6" readonly>{{ invoice.letter }}</textarea></div>{% endif %}
+  {% if invoice.invoice %}
+    {% if invoice.invoice.paid_on %}<details class="disclosure"{% if invoice.form.errors %} open{% endif %}><summary>{% translate "Change the payment" %}</summary>{% endif %}
+    <form method="post" class="form" action="{% url 'admin:workspace_email_invoice_payment' row.mail.pk %}">{% csrf_token %}{{ invoice.form.revision }}
+      {% include "admin/workspace/field.html" with field=invoice.form.paid_on %}
+      {% include "admin/workspace/field.html" with field=invoice.form.promised_on %}
+      {% include "admin/workspace/field.html" with field=invoice.form.note %}
+      <div class="form-actions"><button type="submit" class="btn{% if not invoice.invoice.paid_on %} btn--primary{% endif %}">{% translate "Save the payment" %}</button></div>
+    </form>
+    {% if invoice.invoice.paid_on %}</details>{% endif %}
+    <details class="disclosure"><summary>{% translate "Did the company return the invoice?" %}</summary>
+      <p>{% translate "Cancel it here and type the new one; its days start again." %}</p>
+      <form method="post" class="form-actions" action="{% url 'admin:workspace_email_invoice_cancellation' row.mail.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.mail.revision|unlocalize }}"><button type="submit" class="btn">{% translate "Cancel this invoice" %}</button></form>
+    </details>
+  {% else %}<details class="disclosure"{% if offer.offer.confirmed_on or invoice.form.errors %} open{% endif %}><summary>{% translate "Enter the invoice you wrote" %}</summary>
+    <form method="post" class="form" action="{% url 'admin:workspace_email_invoice' row.mail.pk %}">{% csrf_token %}{{ invoice.form.revision }}
+      {% include "admin/workspace/field.html" with field=invoice.form.number %}
+      {% include "admin/workspace/field.html" with field=invoice.form.issued_on %}
+      {% include "admin/workspace/field.html" with field=invoice.form.due_on %}
+      {% include "admin/workspace/field.html" with field=invoice.form.order_number %}
+      {% include "admin/workspace/field.html" with field=invoice.form.note %}
+      <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save the invoice" %}</button></div>
+    </form></details>{% endif %}
+  {% for old in invoice.cancelled %}<p class="row-meta">{% blocktranslate with number=old.number day=old.cancelled_on|date:"j F Y" %}Invoice {{ number }} was cancelled on {{ day }}{% endblocktranslate %}</p>{% endfor %}
+</section>

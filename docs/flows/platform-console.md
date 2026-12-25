@@ -30,6 +30,8 @@ review plants and workspaces, change settings and read records.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from
   the [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations lists production imports without file names or contents
   and open forecast updates of eligible workspaces.
+- Overview begins with [what waits for us](company-offers.md), then the plants whose forecast emails reach a company
+  that has accepted no offer.
 - Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their own plant's comparison, sent only after each was opened,

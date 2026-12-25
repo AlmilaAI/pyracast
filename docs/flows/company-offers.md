@@ -31,6 +31,11 @@ A platform administrator sends one person a numbered offer for one plant from Em
 - **Confirmation.** The page of an accepted offer shows the text to send by hand as an answer to the acceptance, so the
   thread holds both sides; no code sends it. A late acceptance holds only once it is confirmed in writing. The
   recorded day of the confirmation falls away when state, name, role or date of the acceptance is corrected.
+- **Invoice.** Written and paid elsewhere, typed on the page of the accepted offer. One is valid at a time and holds the
+  acceptance; a returned one is cancelled and a new one typed. Late counts from the later of due and promised day.
+  Nothing the company sees depends on it.
+- **What waits for us.** Overview and our own mail list each offer or invoice that needs a hand (`outreach/waiting.py`).
+  A line vanishes when the missing fact is typed.
 - **Replacing.** A new offer names, in PDF and mail, the newest one the company received and did not accept for the same
   plant and an overlapping period.
 - **Reminder.** One, prepared by hand seven days after sending, in the same thread and with the same PDF. It leaves only
@@ -38,6 +43,6 @@ A platform administrator sends one person a numbered offer for one plant from Em
 - **Restore.** A planned offer becomes "not known", since it may have left. Numbers go on from the minute of the year,
   above every number given since the backup. Compare the mailbox's sent folder: an offer pressed after the backup
   exists only there. A later day or an acceptance typed since the backup is lost and the offer may read "expired";
-  type the acceptance again, a late one counts.
+  type the acceptance again, a late one counts. A lost invoice or payment is asked of us again.
 - **Kept.** Offers and their PDFs are commercial letters, kept ten years. No code deletes a sent one; a removed plant or
   workspace leaves its names on it.

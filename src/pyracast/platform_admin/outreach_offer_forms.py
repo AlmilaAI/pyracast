@@ -68,9 +68,10 @@ class PlantField(PlantChoice):
         return plant.name
 
 
-def _day(label: Any, help_text: Any = "") -> forms.DateField:
+def day_field(label: Any, help_text: Any = "", *, required: bool = True) -> forms.DateField:
     return forms.DateField(
         label=label,
+        required=required,
         help_text=help_text,
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
@@ -82,9 +83,9 @@ class OfferForm(forms.Form):
     plant_name = LineField(max_length=200, label=gettext_lazy("Plant"))
     legal_name = LineField(max_length=200, label=gettext_lazy("The company's full legal name"))
     price = LiraField(label=gettext_lazy("Price of the period without VAT (TL)"))
-    starts_on = _day(gettext_lazy("Start"))
-    ends_on = _day(gettext_lazy("End"))
-    valid_until = _day(
+    starts_on = day_field(gettext_lazy("Start"))
+    ends_on = day_field(gettext_lazy("End"))
+    valid_until = day_field(
         gettext_lazy("Until when is the offer valid?"),
         gettext_lazy("You cannot withdraw the offer before this day."),
     )
@@ -197,9 +198,10 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
         widget=forms.RadioSelect,
         label=gettext_lazy("What happened?"),
     )
-    open_until = _day(
+    open_until = day_field(
         gettext_lazy("Until when do we keep the offer open?"),
         gettext_lazy("Write a later day if they need time."),
+        required=False,
     )
     accepted_by = LineField(
         required=False,
@@ -214,7 +216,7 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
     accepted_role = LineField(
         required=False, max_length=120, label=gettext_lazy("Role in the company")
     )
-    accepted_on = _day(gettext_lazy("Date of the answer"))
+    accepted_on = day_field(gettext_lazy("Date of the answer"), required=False)
     acceptance = LineField(
         required=False,
         max_length=500,
@@ -224,11 +226,6 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
     )
 
     EVIDENCE = ("accepted_by", "accepted_role", "accepted_on", "acceptance")
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        for field in ("open_until", "accepted_on"):
-            self.fields[field].required = False
 
     def clean(self) -> dict[str, Any] | None:
         data = super().clean()

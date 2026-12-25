@@ -3,7 +3,7 @@
 from django.template.loader import render_to_string
 from django.utils import timezone
 
-from pyracast.outreach.models import Offer
+from pyracast.outreach.models import Invoice, Offer
 from pyracast.outreach.offer_document import day
 from pyracast.outreach.offer_mail import document_of
 from pyracast.outreach.people import greeting
@@ -23,6 +23,16 @@ def confirmation(offer: Offer) -> str:
         greeting=greeting(offer.accepted_by, None),
         accepted=f"{offer.accepted_by}, {offer.accepted_role}, {day(offer.accepted_on)}",
         open_until=day(offer.last_day) if late else "",
+    )
+
+
+def late_invoice(invoice: Invoice) -> str:
+    return _letter(
+        "late_invoice",
+        invoice.offer,
+        greeting=greeting(invoice.offer.accepted_by, None),
+        invoice=invoice.number,
+        due=day(invoice.due_on),
     )
 
 

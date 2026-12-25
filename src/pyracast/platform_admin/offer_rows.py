@@ -7,10 +7,22 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 
-from pyracast.outreach.models import HOLDING, LAST_DAY, TRANSMITTED, UNSETTLED, Offer, OfferState
+from pyracast.outreach import offer_letters
+from pyracast.outreach.models import (
+    HOLDING,
+    LAST_DAY,
+    TRANSMITTED,
+    UNSETTLED,
+    Invoice,
+    Offer,
+    OfferState,
+)
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import reminder_due
 from pyracast.outreach.offers import istanbul_day
+from pyracast.outreach.people import firm_of
+from pyracast.outreach.waiting import WaitingLine, late_line, valid_invoices
+from pyracast.platform_admin.outreach_invoice_forms import InvoiceForm, PaymentForm
 
 
 @dataclass(frozen=True)
@@ -60,3 +72,45 @@ def binding_offers() -> list[OfferRow]:
         .order_by(LAST_DAY, "pk")
     )
     return [OfferRow(offer, now) for offer in offers if offer.binds(istanbul_day(now))]
+
+
+@dataclass(frozen=True)
+class InvoicePanel:
+    """The invoice of an accepted offer: the form for it, or what became of it."""
+
+    invoice: Invoice | None
+    late: WaitingLine | None
+    cancelled: list[Invoice]
+    form: InvoiceForm | PaymentForm
+
+    @property
+    def state(self) -> State:
+        if self.invoice is not None and self.invoice.paid_on is not None:
+            return State("approved", pgettext("invoice", "Paid"))
+        if self.late is not None:
+            return State("failed", pgettext("invoice", "Late"))
+        return State("waiting", pgettext("invoice", "Not paid yet"))
+
+    @property
+    def amount(self) -> str:
+        return lira(self.invoice.offer.total_price) if self.invoice else ""
+
+    @property
+    def letter(self) -> str:
+        return offer_letters.late_invoice(self.invoice) if self.invoice and self.late else ""
+
+
+def invoice_panel(offer: Offer, form: InvoiceForm | PaymentForm | None) -> InvoicePanel | None:
+    """`form`, when given, is one that was sent and refused."""
+    if offer.state != OfferState.ACCEPTED:
+        return None
+    of_firm = valid_invoices(firm_of(offer.mail))
+    invoice = next((invoice for invoice in of_firm if invoice.offer_id == offer.pk), None)
+    cancelled = list(offer.invoices.filter(cancelled_on__isnull=False).order_by("pk"))
+    revision = offer.mail.revision
+    if invoice is None:
+        return InvoicePanel(None, None, cancelled, form or InvoiceForm(revision=revision))
+    recorded = {field: getattr(invoice, field) for field in ("paid_on", "promised_on", "note")}
+    late = late_line(invoice, of_firm, istanbul_day(timezone.now()))
+    form = form or PaymentForm(revision=revision, **recorded)
+    return InvoicePanel(invoice, late, cancelled, form)

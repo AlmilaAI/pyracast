@@ -3,6 +3,30 @@
 {% block title %}{% translate "Overview" %}{% endblock %}
 {% block heading %}{% translate "Overview" %}{% endblock %}
 {% block content %}
+  {% if waiting %}
+    <section class="panel" aria-labelledby="waiting-title">
+      <div class="panel-head"><h2 id="waiting-title">{% translate "Waiting for you today" %}</h2></div>
+      <ul class="rows">
+        {% for row in waiting %}
+          <li class="row">
+            <div class="row-main">
+              {% if row.page %}<a class="row-title" href="{{ row.page }}">{{ row.line.text }}</a>{% else %}<p class="row-title-plain">{{ row.line.text }}</p>{% endif %}
+              <p class="row-meta">{% if row.line.offer %}{{ row.line.offer.plant_name }} · {{ row.line.offer.mail.firm_name }} · {% endif %}{% blocktranslate with day=row.line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}</p>
+              {% if row.line.also_open %}<p class="row-meta">{{ row.line.also_open }}</p>{% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  {% if without_an_offer %}
+    <section class="panel" aria-labelledby="without-offer-title">
+      <div class="panel-head"><h2 id="without-offer-title">{% translate "Plants that get our forecast without an accepted offer" %}</h2></div>
+      <ul class="plain-list">
+        {% for plant in without_an_offer %}<li><a class="text-link" href="{% url 'admin:workspace_plant' plant.region_id %}">{{ plant.name }}</a> · {{ plant.region.tenant.name }}</li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
   <div class="columns">
     <div class="stack">
       <section class="panel" aria-labelledby="health-title">

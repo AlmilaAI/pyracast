@@ -78,6 +78,7 @@ from pyracast.orchestration.waiting_steps import (
     plan_linked_plants,
     waiting_steps,
 )
+from pyracast.outreach.waiting import waiting
 from pyracast.plants.capacity import local_day
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
@@ -101,6 +102,7 @@ from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsF
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import all_records, region_records
+from pyracast.platform_admin.waiting_rows import WaitingRow
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -745,7 +747,10 @@ def overview_context() -> dict[str, Any]:
     totals["workspaces"] = Tenant.objects.filter(is_internal=True).count()
     totals.update(_market_totals(now, internal=True))
     health = delivery_health(now, broker=read_broker())
+    waits = waiting(now)
     return {
+        "waiting": [WaitingRow(line) for line in waits.lines],
+        "without_an_offer": waits.without_an_offer,
         "internal_counts": totals,
         "internal_totals": [
             (label, totals[key])
