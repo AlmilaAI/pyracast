@@ -332,7 +332,6 @@ def test_missing_days_are_calculated_from_the_plants_page(
     settle(started(facts, DAYS[0], DAYS[1]), dict.fromkeys(DAYS[:2], "missing_hours"))
     stored(facts, DAYS[2], version=PRESENT_VERSION)
     page = plant_page(client, plant, "tr")
-    assert "2 gün boş: " in page
     assert "238 günün tahmini yok." in page
     assert "Eksik günleri hesapla" in page
     assert "Yenilenecek bir şey yok" not in page

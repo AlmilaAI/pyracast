@@ -1,5 +1,5 @@
 {% load i18n %}
-<section class="panel" id="past-forecasts" aria-labelledby="renewal-title">
+<section class="panel forecast-renewal" id="past-forecasts" aria-labelledby="renewal-title">
   <div class="panel-head"><h2 id="renewal-title">{% if one_plant %}{% translate "Renew this plant's forecasts" %}{% else %}{% translate "Renew past forecasts" %}{% endif %}</h2></div>
   {% if renewal.running %}
     <p>{% blocktranslate with done=renewal.done total=renewal.total %}Renewing: {{ done }} of {{ total }} days done.{% endblocktranslate %}{% if renewal.time_left %} {% blocktranslate with duration=renewal.time_left %}About {{ duration }} left.{% endblocktranslate %}{% endif %}</p>

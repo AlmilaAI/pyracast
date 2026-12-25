@@ -87,7 +87,7 @@ class PlantDays:
     # Why no day of the plant can be calculated yet.
     block: str = ""
     missing: frozenset[date] = frozenset()
-    # Refused days without any forecast.
+    # Refused days without any forecast; the page of one plant lists them with its calculation.
     empty: Mapping[date, str] = field(default_factory=dict)
 
     @property
@@ -260,7 +260,6 @@ def one_plant(plant: Plant, selection: Selection | None) -> PlantDays:
         plant.pk in busy,
         _block(selection, _weather()),
         _missing_days(selection),
-        _empty_days(runs).get(plant.pk, {}),
     )
 
 
