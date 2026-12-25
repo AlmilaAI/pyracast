@@ -384,7 +384,7 @@ test("without a line the last figure stays with its age, and an answer over five
     await expect(line(page, "East")).toHaveText("Yarın 2,00 MWh · 09:15");
 });
 
-test("an old, a failed and an incomplete forecast say so in the words of the Forecast page", async ({
+test("an old, a failed, an incomplete and a provisional forecast say so in the words of the Forecast page", async ({
     page,
 }) => {
     const sites = [
@@ -393,6 +393,7 @@ test("an old, a failed and an incomplete forecast say so in the words of the For
         site(13, "Gap"),
         site(14, "Unknown"),
         site(15, "Stopped", { status: "suspended", attention: "suspended" }),
+        site(16, "Young"),
     ];
     const { reads } = await serve(
         page,
@@ -402,6 +403,7 @@ test("an old, a failed and an incomplete forecast say so in the words of the For
             [12, forecast([1], update("failed"))],
             [13, forecast([1, null])],
             [14, { ...waiting(), readings_unavailable: true }],
+            [16, forecast([1], { provisional_record_days: 9 })],
         ]),
     );
     await page.goto("/app/w/1/");
@@ -417,8 +419,11 @@ test("an old, a failed and an incomplete forecast say so in the words of the For
     await expect(line(page, "Gap")).toHaveText(
         "Tomorrow's forecast lacks some hours. · 09:15",
     );
+    await expect(line(page, "Young")).toHaveText(
+        "Tomorrow 1.00 MWh · provisional forecast · 09:15",
+    );
     await expect(line(page, "Stopped")).toHaveCount(0);
-    expect(reads).toEqual([11, 12, 13, 14]);
+    expect(reads).toEqual([11, 12, 13, 14, 16]);
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: FILE }).click();
     expect(await downloadedRows(await download)).toEqual([
@@ -430,6 +435,7 @@ test("an old, a failed and an incomplete forecast say so in the words of the For
             "Old (MWh)",
             "Stopped (MWh)",
             "Unknown (MWh)",
+            "Young (MWh)",
             "Total (MWh)",
         ],
         [
@@ -440,11 +446,13 @@ test("an old, a failed and an incomplete forecast say so in the words of the For
             1,
             "No forecast",
             "No forecast",
+            1,
             null,
         ],
         [
             "2026-11-11 10:00",
             "2026-11-11 11:00",
+            "No forecast",
             "No forecast",
             "No forecast",
             "No forecast",
