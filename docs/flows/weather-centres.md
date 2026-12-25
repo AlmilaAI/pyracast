@@ -2,10 +2,9 @@
 
 Five sources are read and kept, four of them from free public files. The forecast uses the German ICON run of
 00 UTC, read at the weather points of the plants. The forecast of tomorrow
-([version `open-blend-v6`](../FORECAST_METHOD.md)) also uses ten members of the ECMWF ensemble and the Met
-Office global model over one box around every plant, and the cloud layers of the ECMWF 9 km model at the
-weather points. The fifth, the mean of Google's WeatherNext 3 at the weather points, is read by
-`open-blend-v7` alone, which no morning issues yet.
+([version `open-blend-v7`](../FORECAST_METHOD.md)) also uses ten members of the ECMWF ensemble and the Met
+Office global model over one box around every plant, the cloud layers of the ECMWF 9 km model at the
+weather points, and the mean of Google's WeatherNext 3 at the weather points.
 
 - The ICON run is there about three hours after its start, often before the hosted service has it. Its light,
   temperature and wind equal the hosted answer to the last digit, in the hours with sun. A forecast
@@ -35,6 +34,8 @@ weather points. The fifth, the mean of Google's WeatherNext 3 at the weather poi
   newest run and does not name it beside the values. The service's note must name the wanted run before and
   after the answer, and the numbers must differ from the other run of that day at the points both hold; the run
   is thus inferred, not proven. A run that was replaced, or not read by the last look, is a gap at once.
+  A point without a whole day is left out and not asked again: its plants go without this source. The log's
+  `centre_run_kept` counts the points asked and kept, none for a gap.
 - Its requests are metered as morning work. A refusal, limit or price of its address stays on the receipt and
   never closes the paid road; while the account itself is refused or paused it is not asked.
 - To stop a source, stop asking for it and take it out of the light sources in

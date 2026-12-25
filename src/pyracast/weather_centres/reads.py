@@ -111,11 +111,10 @@ def same_at_every_shared_point(one: CentreRun, other: CentreRun) -> bool:
 
 def values_at_point(run: CentreRun, latitude: float, longitude: float) -> Values | None:
     """Of a run that is kept by weather point; none for one that came after the reading."""
-    try:
-        place = run.layout["points"].index([latitude, longitude])
-    except ValueError:
+    points, place = run.layout["points"], [latitude, longitude]
+    if place not in points:
         return None
-    values: Values = _values(run)[place]
+    values: Values = _values(run)[points.index(place)]
     return values
 
 

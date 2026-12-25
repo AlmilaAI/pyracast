@@ -5,6 +5,8 @@ from datetime import UTC, date, datetime
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.test import Client
 from django.utils import timezone
 
@@ -34,11 +36,12 @@ from tests.support.morning_history import (
     TOMORROW,
     run_morning_schedule,
 )
-from tests.support.notifications import LOCAL_MAIL, member_set
+from tests.support.notifications import LOCAL_MAIL, attached_workbook, member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NEW, BASE, SHARED, USUAL = (
+NEW, BEFORE, BASE, SHARED, USUAL = (
+    "open-blend-v7",
     "open-blend-v6",
     "open-blend-v5",
     "open-blend-v5-shared",
@@ -168,6 +171,17 @@ def test_the_first_email_waits_for_fourteen_counted_days(
     assert (delivery.status, delivery.last_error, delivery.method_issue_id) == (
         ("sent", "", row.pk) if sent else ("skipped", "provisional_forecast", None)
     )
+    assert len(mail.outbox) == sent
+    for message in mail.outbox:
+        assert isinstance(message, EmailMultiAlternatives)
+        cells = [
+            cell
+            for sheet in attached_workbook(message)
+            for row_of_cells in sheet.iter_rows(values_only=True)
+            for cell in row_of_cells
+        ]
+        told = f"{message.subject} {message.body} {message.alternatives} {cells}".lower()
+        assert all(word not in told for word in ("open-blend", "open blend", "weathernext"))
 
 
 def test_without_runs_of_the_centres_the_base_answers_uncorrected(
@@ -193,7 +207,7 @@ def test_a_failure_leaves_tomorrow_to_the_base_and_is_named(
     run_morning_schedule(plant, monkeypatch)
 
     assert _versions(plant) == dict.fromkeys((TODAY, TOMORROW, AFTER), BASE)
-    assert list(_tomorrow(plant).diagnostics["failed_versions"]) == [NEW]
+    assert set(_tomorrow(plant).diagnostics["failed_versions"]) == {NEW, BEFORE}
 
 
 @pytest.mark.parametrize(

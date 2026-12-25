@@ -121,7 +121,6 @@ class Month:
     began_inside: bool = False
     # Days whose recalculated forecast knew a partial outage that was recorded later.
     later_outages: tuple[date, ...] = ()
-    methods: frozenset[str] = frozenset()
 
     @property
     def usable(self) -> bool:

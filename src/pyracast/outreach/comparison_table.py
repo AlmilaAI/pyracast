@@ -16,7 +16,6 @@ from pyracast.outreach.departure import local
 from pyracast.outreach.figures import Hour, LeftOut, Origin, Period
 from pyracast.outreach.statement import coverage_text, span_name
 from pyracast.plants.comparison_workbook import HEADER_FILL, HEADER_FONT
-from pyracast.plants.models import ForecastSeries
 from pyracast.plants.report_identity import safe_text, slug_part
 
 type Cell = str | Decimal | int | datetime | None
@@ -79,10 +78,6 @@ def _wall_time(moment: datetime) -> datetime:
     return local(moment).replace(tzinfo=None)
 
 
-def _method_name(version: str) -> str:
-    return ForecastSeries(version).label if version in ForecastSeries else version
-
-
 def _summary(
     sheet: Worksheet,
     plant_name: str,
@@ -91,8 +86,6 @@ def _summary(
     *,
     public: bool,
 ) -> None:
-    months = [month for period in periods for month in period.months]
-    methods = sorted({name for month in months for name in month.methods})
     rows: list[tuple[str, Cell, str]] = [("Santral", plant_name, "")]
     for period in periods:
         span = span_name(period.first, period.last)
@@ -110,7 +103,6 @@ def _summary(
             "",
         ),
         ("KGÜP", "EPİAŞ Şeffaflık Platformu, ilk sürüm", ""),  # noqa: RUF001 -- Turkish copy.
-        ("Yöntem", ", ".join(map(_method_name, methods)), ""),
         ("Verinin okunduğu zaman", _wall_time(read_at), _MOMENT),
     ]
     sheet.column_dimensions["A"].width = 26
