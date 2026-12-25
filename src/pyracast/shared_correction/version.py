@@ -130,17 +130,20 @@ def plant_inputs(
     day: int,
     base_mw: FloatArray,
     past_mw: FloatArray | None = None,
+    clear_mw: FloatArray | None = None,
 ) -> dict[str, FloatArray]:
-    """Of the hours of the day, with its base from the record or, with `past_mw`, another one."""
+    """Of the hours of the day, with its base from the record or, with `past_mw`, another one;
+    `clear_mw` is the clear-sky power at other levels than the record's."""
     world = record.world
     target = world.day_index == day
     cap_mw = world.cap_mw[target]
+    clear_mw = record.base.clear_mw(day) if clear_mw is None else clear_mw
     recent, long = _own_misses(record, day, weather["noon"], past_mw)
     tracking = mostly_tracking(record.layout_on(day).arrays)
     return {
         **{name: values[target] for name, values in weather.items()},
         "base": base_mw / cap_mw,
-        "clear": np.minimum(record.base.clear_mw(day) / cap_mw, _MOST_CLEAR_SHARE),
+        "clear": np.minimum(clear_mw / cap_mw, _MOST_CLEAR_SHARE),
         "dcac": world.dc_mw[target] / cap_mw,
         "tracker": np.full(len(cap_mw), float(tracking)),
         "m1": recent,
