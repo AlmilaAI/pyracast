@@ -62,6 +62,7 @@ export function PlantList({
     sites: Site[];
     tomorrow: TomorrowReads;
 }) {
+    const t = useTranslations("Dashboard");
     const format = useFormat();
     const problemOf = useProblem();
     const rows = sites.map((site) => ({ site, problem: problemOf(site) }));
@@ -78,6 +79,32 @@ export function PlantList({
                     (row) => row.state === "current",
                 );
                 const read = tomorrow.get(site.id);
+                const state = read?.data?.assumed_state;
+                const marks: string[] = [];
+                if (state && !state.whole_plant && site.plant) {
+                    if (
+                        state.stations_in_service !== null &&
+                        state.station_count !== null &&
+                        state.stations_in_service < state.station_count
+                    ) {
+                        marks.push(
+                            t("stationsInService", {
+                                working: state.stations_in_service,
+                                count: state.station_count,
+                            }),
+                        );
+                    } else {
+                        marks.push(
+                            t("panelsInService", {
+                                panels: format.panelPower(
+                                    state.panels_mwp,
+                                    site.plant.display_units,
+                                ),
+                            }),
+                        );
+                    }
+                }
+                if (site.has_open_question) marks.push(t("needsReply"));
                 return (
                     <li key={site.id}>
                         <AppLink
@@ -112,6 +139,14 @@ export function PlantList({
                                             read={read}
                                             units={site.plant.display_units}
                                         />
+                                    </span>
+                                </>
+                            )}
+                            {marks.length > 0 && (
+                                <>
+                                    {" "}
+                                    <span className="plant-row-marks">
+                                        {marks.join(" · ")}
                                     </span>
                                 </>
                             )}

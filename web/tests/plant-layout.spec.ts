@@ -380,7 +380,7 @@ for (const language of ["en", "tr"] as const) {
 
             const capacity = sectionByHeading(
                 page,
-                tr ? "Kurulu güç" : "Capacity",
+                tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
             );
             const detailsPanel = sectionByHeading(
                 page,
@@ -539,7 +539,10 @@ for (const language of ["en", "tr"] as const) {
             language,
         });
         await page.goto(settingsPath);
-        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
+        const capacity = sectionByHeading(
+            page,
+            tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
+        );
         await expect(
             capacity.getByText(
                 tr
@@ -599,7 +602,7 @@ for (const language of ["en", "tr"] as const) {
 
             const capacity = sectionByHeading(
                 page,
-                tr ? "Kurulu güç" : "Capacity",
+                tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
             );
             const detailsPanel = sectionByHeading(
                 page,
@@ -751,7 +754,10 @@ for (const language of ["en", "tr"] as const) {
         });
 
         await page.goto(settingsPath);
-        const capacity = sectionByHeading(page, tr ? "Kurulu güç" : "Capacity");
+        const capacity = sectionByHeading(
+            page,
+            tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
+        );
         const detailsPanel = sectionByHeading(
             page,
             tr ? "Teknik bilgiler" : "Technical details",
@@ -854,7 +860,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
         return route.fulfill({ json: zeroPlant });
     });
     await page.goto(settingsPath);
-    const capacity = sectionByHeading(page, "Capacity");
+    const capacity = sectionByHeading(page, "Capacity (DC / AC)");
     await capacity.getByRole("button", { name: /MWp/ }).click();
     await expect(capacity.locator('input[name="export_limit_mw"]')).toHaveCount(
         0,
@@ -929,7 +935,7 @@ test("only an own-site plant's grid limit can be cleared, and never set to zero"
         return route.fulfill({ status: 400, json: {} });
     });
     await page.goto(settingsPath);
-    const capacity = sectionByHeading(page, "Capacity");
+    const capacity = sectionByHeading(page, "Capacity (DC / AC)");
     await capacity.getByRole("button", { name: /MWp/ }).click();
     const limit = capacity.getByLabel("Grid export limit (MW)");
     await limit.fill("0");
@@ -1187,7 +1193,9 @@ for (const language of ["en", "tr"] as const) {
             await page.goto(settingsPath);
             const capacity = sectionByHeading(
                 page,
-                language === "tr" ? "Kurulu güç" : "Capacity",
+                language === "tr"
+                    ? "Kurulu güç (DC / AC)"
+                    : "Capacity (DC / AC)",
             );
             const detailsPanel = sectionByHeading(
                 page,
@@ -1364,7 +1372,7 @@ test("multi-array layout keeps variable-decimal DC power across licensed and unl
             language: "en",
         });
         await page.goto(settingsPath);
-        const capacity = sectionByHeading(page, "Capacity");
+        const capacity = sectionByHeading(page, "Capacity (DC / AC)");
         for (const text of scenario.expected) {
             await expect(capacity, scenario.label).toContainText(text);
         }

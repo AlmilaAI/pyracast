@@ -7,7 +7,7 @@ type Translator = (
     values?: Record<string, string | number>,
 ) => string;
 type Options = {
-    surface: "registration" | "pending" | "settings" | "forecast";
+    surface: "registration" | "pending" | "settings" | "forecast" | "portfolio";
     canWrite: boolean;
     locale: string;
     omitDatePrefix?: boolean;
@@ -71,6 +71,7 @@ function reasonText(
 ) {
     const { surface, canWrite } = options;
     const registration = surface === "pending" || surface === "registration";
+    const direct = registration || surface === "portfolio";
     switch (reason.code) {
         case "gathering_history":
             return gatheringText(config, reason, canWrite);
@@ -82,7 +83,9 @@ function reasonText(
                         !canWrite
                             ? "forecastNotice.no_production_data_file_readonly"
                             : !reason.after_approval
-                              ? "forecastNotice.no_production_data"
+                              ? surface === "portfolio"
+                                  ? "forecastNotice.no_production_data_file_direct"
+                                  : "forecastNotice.no_production_data"
                               : surface === "registration"
                                 ? "forecastNotice.no_production_data_file_after_sending"
                                 : "forecastNotice.no_production_data_file_after_approval",
@@ -90,7 +93,7 @@ function reasonText(
                 case "production_file_or_market_code":
                 case null:
                 case "market_code":
-                    if (!canWrite || registration)
+                    if (!canWrite || direct)
                         return config(
                             `forecastNotice.no_production_data_${remedy === "market_code" ? remedy : "either"}${canWrite ? "_direct" : "_readonly"}`,
                         );
@@ -102,7 +105,7 @@ function reasonText(
                 case "market_code_connect":
                 case "market_code_correct":
                     return config(
-                        `forecastNotice.no_production_data_${remedy}${!canWrite ? "_readonly" : registration ? "_direct" : ""}`,
+                        `forecastNotice.no_production_data_${remedy}${!canWrite ? "_readonly" : direct ? "_direct" : ""}`,
                     );
                 case "market_code_held":
                     return config(

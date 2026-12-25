@@ -1,6 +1,15 @@
 import type { components } from "../src/lib/schema";
+import { publishedForecast } from "./support/forecast-series";
 import { expect, test, type Page } from "./support/test";
-import { answer, mockApi, paged, plant, region } from "./support/workspace";
+import {
+    accountWith,
+    answer,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+} from "./support/workspace";
 
 type Site = components["schemas"]["SiteOutput"];
 
@@ -137,3 +146,117 @@ test("a failed read of the plants offers its retry inside the error", async ({
             .getByRole("button", { name: "Try again", exact: true }),
     ).toBeVisible();
 });
+
+for (const locale of ["en", "tr"] as const) {
+    test(`plant list marks impaired stations and open questions only where needed (${locale})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const account = await mockApi(page);
+        account.current = accountWith({ language_preference: locale });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language: locale },
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: answer(
+                    "PaginatedSiteOutputList",
+                    paged([
+                        siteNamed(11, "Healthy Plant", {
+                            has_open_question: false,
+                        }),
+                        siteNamed(12, "Boztepe 2 GES", {
+                            has_open_question: true,
+                        }),
+                    ]),
+                ),
+            }),
+        );
+        await page.route("**/forecast/**", (route) => {
+            const impaired = route.request().url().includes("/regions/12/");
+            return route.fulfill({
+                json: answer("PlantForecastOutput", {
+                    ...publishedForecast(60),
+                    assumed_state: impaired
+                        ? {
+                              stations_in_service: 16,
+                              station_count: 20,
+                              panels_mwp: 48,
+                              since: "2026-01-01",
+                              whole_plant: false,
+                          }
+                        : {
+                              stations_in_service: 20,
+                              station_count: 20,
+                              panels_mwp: 60,
+                              since: null,
+                              whole_plant: true,
+                          },
+                }),
+            });
+        });
+        await page.goto("/app/w/1/");
+        const rows = page.locator(".plant-row");
+        await expect(rows).toHaveCount(2);
+        const healthyRow = rows.filter({ hasText: "Healthy Plant" });
+        const impairedRow = rows.filter({ hasText: "Boztepe 2 GES" });
+        await expect(healthyRow.locator(".plant-row-marks")).toHaveCount(0);
+        await expect(impairedRow.locator(".plant-row-marks")).toHaveText(
+            locale === "tr"
+                ? "16/20 istasyon devrede · yanıt bekliyor"
+                : "16/20 stations in service · needs reply",
+        );
+    });
+}
+
+for (const locale of ["en", "tr"] as const) {
+    test(`administrator plant list names missing EIC code as the reader list does (${locale})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const account = await mockApi(page);
+        account.current = accountWith({ language_preference: locale });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language: locale },
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: answer(
+                    "PaginatedSiteOutputList",
+                    paged([siteNamed(11, "No Data GES")]),
+                ),
+            }),
+        );
+        await page.route("**/forecast/**", (route) =>
+            route.fulfill({
+                json: answer("PlantForecastOutput", {
+                    ...publishedForecast(60),
+                    result: null,
+                    forecast_reasons: [
+                        {
+                            code: "no_production_data",
+                            actor: "workspace_admin",
+                            first_day: null,
+                            remedy: "market_code",
+                            after_approval: false,
+                            progress: null,
+                            missing_field: null,
+                            mount_kind: null,
+                        },
+                    ],
+                }),
+            }),
+        );
+        await page.goto("/app/w/1/");
+        const line = page.locator(".plant-row-tomorrow").first();
+        await expect(line).toContainText(
+            locale === "tr"
+                ? "Henüz üretim verisi yok. EIC kodunu ekleyin."
+                : "No production data yet. Add the EIC code.",
+        );
+    });
+}

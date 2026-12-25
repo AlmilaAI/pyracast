@@ -357,6 +357,7 @@ CUSTOMER_FIELDS = {
     "freshness",
     "further_periods",
     "has_usable_password",
+    "has_open_question",
     "hide_recipients",
     "hours",
     "id",

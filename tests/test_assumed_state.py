@@ -11,14 +11,21 @@ from pyracast.accounts.authorization import Member
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.incidents.models import PlantIncident
-from pyracast.incidents.operations import finish_incident, save_incident
+from pyracast.incidents.open_losses import OpenLossQuestionKind
+from pyracast.incidents.operations import (
+    finish_incident,
+    record_open_loss_answer,
+    save_incident,
+)
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.notifications.mail import render_message
+from pyracast.notifications.mail import build_message, render_message
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.notifications.preparation import compose
+from pyracast.notifications.preparation import compose, prepare_delivery
+from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import Plant
+from tests.support.budgets import assert_scale_invariant
 from tests.support.change_request_boundaries import approve, make_request_case
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
@@ -35,6 +42,7 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
+from tests.support.notifications import save_forecast_schedule
 from tests.support.pinned_losses import pinned
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -313,12 +321,13 @@ def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     for language, prompt in (
         (
             "en",
-            "1 inverter station out since 3 Jan 2027. Still out?",
+            "Inverter station 4 out since 3 Jan 2027, counted as out for tomorrow. Still out?",
         ),
         (
             "tr",
-            "3 Ocak 2027 tarihinden beri 1 inverter istasyonu devre d\u0131ş\u0131."
-            " Hâlâ devre d\u0131ş\u0131 m\u0131?",
+            "3 Ocak 2027 tarihinden beri 4 numaral\u0131 inverter istasyonu "
+            "devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 "
+            "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?",
         ),
     ):
         delivery.language = language
@@ -615,3 +624,283 @@ def test_current_and_historical_outages_disagree_only_after_the_return_is_known(
     assert select_incidents(plant.pk, start, start + DAY, NOW + MINUTE) == ()
     before = select_incidents(plant.pk, start, start + DAY, NOW)
     assert [row.incident_id for row in before] == [record.pk for record in records]
+
+
+def test_station_return_question_names_stations_and_tomorrow_basis_once(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    system, plant = read.system, read.plant
+    at = REFERENCE.replace(year=2027, month=1, day=5, hour=6, minute=0)
+    monkeypatch.setattr(timezone, "now", lambda: at - 2 * DAY)
+    enrol_capacity(plant, system.admin, at - 3 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),))
+    record = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="Stations 4-7",
+        notes="Private crew note",
+        starts_at=midnight(date(2027, 1, 3)),
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4, 5, 6, 7],
+        available_dc_mw=None,
+        expected_return_on=date(2027, 1, 5),
+    )
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    offset = (at.date() + DAY - NOW.date()).days
+    tomorrow_issue = pinned(read.issue(offset, issued_at=at), record)
+    save_forecast_schedule(system, ["ops@example.test"])
+    delivery = NotificationDelivery.objects.get(pk=enqueue_due(at)[-1])
+    for language, expected, forbidden in (
+        (
+            "en",
+            "Inverter stations 4, 5, 6, 7 out since 3 Jan 2027, counted as out for tomorrow; "
+            "expected return 5 Jan 2027. Back to normal?",
+            ("In service:", "Private crew note"),
+        ),
+        (
+            "tr",
+            "3 Ocak 2027 tarihinden beri 4, 5, 6, 7 numaral\u0131 inverter istasyonlar\u0131 "
+            "devre d\u0131\u015f\u0131, yar\u0131n i\u00e7in de devre d\u0131\u015f\u0131 "
+            "say\u0131l\u0131yor; beklenen d\u00f6n\u00fc\u015f 5 Ocak 2027. "
+            "Normale d\u00f6nd\u00fc m\u00fc?",
+            ("Devrede:", "Private crew note"),
+        ),
+    ):
+        delivery.language = language
+        delivery.prepared_message = None
+        delivery.save(update_fields=("language", "prepared_message"))
+        prepare_delivery(delivery, at)
+        message = build_message(delivery)
+        html = unescape(str(message.alternatives[0][0])).replace("\xa0", " ")
+        for body in (message.body, html):
+            assert body.count(expected) == 1
+            for unwanted in forbidden:
+                assert unwanted not in body
+
+    # When tomorrow's forecast has not yet counted those stations as out, the mail says so.
+    pinned(tomorrow_issue)
+    delivery.language = "en"
+    delivery.prepared_message = None
+    delivery.save(update_fields=("language", "prepared_message"))
+    prepare_delivery(delivery, at)
+    msg_in = build_message(delivery)
+    expected_in = (
+        "Inverter stations 4, 5, 6, 7 out since 3 Jan 2027, not counted as out for tomorrow; "
+        "expected return 5 Jan 2027. Back to normal?"
+    )
+    for body in (msg_in.body, unescape(str(msg_in.alternatives[0][0])).replace("\xa0", " ")):
+        assert body.count(expected_in) == 1
+
+    # Invalid stored stations_out fails decoding; legacy RAN_OVER without stations_out falls back.
+    from pyracast.incidents.models import OutageEffect
+    from pyracast.incidents.open_losses import OpenLossPrompt
+    from pyracast.notifications.presentation import open_loss_prompts
+    from pyracast.notifications.rendering import ForecastMail, format_open_loss_prompt
+    from pyracast.plants.display_units import display_units_for
+    from pyracast.plants.models import LicenceKind
+
+    with pytest.raises(ValueError, match="stations_out"):
+        open_loss_prompts(
+            [
+                {
+                    "effect": "stations_out",
+                    "since": "2027-01-03",
+                    "question": "still_so",
+                    "panels_mwp": None,
+                    "stations_out_count": 1,
+                    "stations_out": [True],
+                    "expected_return_on": None,
+                }
+            ]
+        )
+    legacy_ran_over = format_open_loss_prompt(
+        (
+            OpenLossPrompt(
+                effect=OutageEffect.STATIONS_OUT,
+                since=date(2027, 1, 3),
+                question=OpenLossQuestionKind.RAN_OVER,
+                stations_out_count=2,
+            ),
+        ),
+        display_units_for(60.0, LicenceKind.LICENSED),
+        ForecastMail(footer="", plant_url="", outages_url="https://example.test/outages/"),
+    )
+    assert legacy_ran_over["loss_lines"] == [
+        "2 inverter stations count as in service again from today. Still out?"
+    ]
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_sites_list_marks_open_questions_without_per_plant_queries(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.plants.capacity import Values
+    from pyracast.plants.operations import create_plant
+    from pyracast.plants.parameters import PlantParameters
+    from pyracast.regions.operations import submit_region
+    from tests.support.approvals import approve_region
+    from tests.support.outage_cards import outage_card
+
+    read = series_reads
+    system, plant = read.system, read.plant
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    read.client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/sites/"
+
+    # Healthy plant has no open question.
+    initial = read.client.get(url)
+    assert initial.status_code == 200
+    assert initial.json()["results"][0]["has_open_question"] is False
+
+    # Midnight-ended station job triggers RAN_OVER; superseded midnight-ended stop stays quiet.
+    enrol_capacity(plant, system.admin, NOW - 2 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),))
+    monkeypatch.setattr(timezone, "now", lambda: NOW - 2 * DAY)
+    ended_stop = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="maintenance",
+        title="Stop",
+        notes="",
+        starts_at=midnight(NOW.date() - DAY),
+        ends_at=midnight(NOW.date()),
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    later_stop = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="maintenance",
+        title="Still stopped",
+        notes="",
+        starts_at=midnight(NOW.date()),
+        ends_at=midnight(NOW.date() + DAY),
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    assert read.client.get(url).json()["results"][0]["has_open_question"] is False
+    for row in (ended_stop, later_stop):
+        finish_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            incident_id=row.pk,
+            expected_revision=row.revision,
+            cancel=True,
+        )
+    monkeypatch.setattr(timezone, "now", lambda: NOW - 2 * DAY)
+    ended_job = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="maintenance",
+        title="Stations",
+        notes="",
+        starts_at=midnight(NOW.date() - DAY),
+        ends_at=midnight(NOW.date()),
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    assert read.client.get(url).json()["results"][0]["has_open_question"] is True
+    finish_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=ended_job.pk,
+        expected_revision=ended_job.revision,
+        cancel=True,
+    )
+
+    # Open station loss triggers has_open_question until answered (resting).
+    opened = loss(system, plant, NOW.date() - DAY, station=4)
+    assert read.client.get(url).json()["results"][0]["has_open_question"] is True
+    record_open_loss_answer(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=opened.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    assert read.client.get(url).json()["results"][0]["has_open_question"] is False
+
+    # Pending outage candidate also triggers has_open_question.
+    outage_card(
+        plant,
+        (
+            midnight(NOW.date() - DAY) + timedelta(hours=10),
+            midnight(NOW.date() - DAY) + timedelta(hours=14),
+        ),
+    )
+    assert read.client.get(url).json()["results"][0]["has_open_question"] is True
+
+    # Query count stays scale-invariant across many plants with open losses.
+    added = 0
+
+    def seed(count: int) -> None:
+        nonlocal added
+        for _ in range(count):
+            added += 1
+            region = submit_region(
+                Member(system.member),
+                system.tenant.pk,
+                name=f"Scale Plant {added}",
+                latitude=39.1 + added / 100,
+                longitude=32.5,
+            )
+            extra = create_plant(
+                Member(system.member),
+                system.tenant.pk,
+                region.pk,
+                PlantParameters(name=region.name, production_start=HISTORY_FROM),
+                Values(50.0, 60.0),
+            )
+            approve_region(
+                system.admin,
+                region.pk,
+                NOW - 2 * DAY,
+                verified_market_code=None,
+            )
+            enrol_capacity(
+                extra, system.admin, NOW - 2 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),)
+            )
+            save_incident(
+                Member(system.member),
+                system.tenant.pk,
+                region.pk,
+                extra.pk,
+                kind="inverter",
+                title="Out",
+                notes="",
+                starts_at=midnight(NOW.date() - DAY),
+                ends_at=None,
+                effect="stations_out",
+                stations_out=[4],
+                available_dc_mw=None,
+            )
+
+    def read_sites() -> None:
+        response = read.client.get(url)
+        assert response.status_code == 200
+        rows = response.json()["results"]
+        assert len(rows) == 1 + added
+        assert all(row["has_open_question"] is True for row in rows)
+
+    assert_scale_invariant(seed, read_sites, small=2, large=6)

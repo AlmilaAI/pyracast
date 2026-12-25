@@ -1884,3 +1884,70 @@ test("removal names the workspace plant and code before confirmation", async ({
         await expect(opener).toBeFocused();
     }
 });
+
+test("Add EIC code link from forecast and direct mail anchor land on the EIC input field", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const t = TEXT.tr;
+    await setupAdminSettings(page, {
+        language: "tr",
+        initialState: codeState("v1"),
+    });
+    await page.route("**/api/**/forecast/**", (route) =>
+        route.fulfill({
+            json: {
+                plant_id: 21,
+                date: "2026-01-02",
+                timezone: "Europe/Istanbul",
+                freshness: "current",
+                result: null,
+                outage_scenario: null,
+                assumed_state: null,
+                provisional_record_days: null,
+                production_by_upload: false,
+                has_confirmed_file: false,
+                old_production_day: null,
+                forecasts_off_since: null,
+                last_mail: null,
+                readings_unavailable: false,
+                forecast_update: {
+                    state: "none",
+                    updated_at: null,
+                    as_issued_available: false,
+                    showing_as_issued: false,
+                },
+                forecast_reasons: [
+                    {
+                        code: "no_production_data",
+                        actor: "workspace_admin",
+                        first_day: null,
+                        remedy: "market_code",
+                        after_approval: false,
+                        progress: null,
+                        missing_field: null,
+                        mount_kind: null,
+                    },
+                ],
+            },
+        }),
+    );
+
+    // From Forecast page link:
+    await page.goto("/app/w/1/plants/11/forecast/");
+    const addLink = page.getByRole("link", {
+        name: "EIC kodunu ekle",
+        exact: true,
+    });
+    await expect(addLink).toHaveAttribute("href", `${SETTINGS_URL}#plant-code`);
+    await addLink.click();
+    const field = codeField(page, t.eicLabel);
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport();
+
+    // Direct open from email link:
+    await page.goto("about:blank");
+    await page.goto(`${SETTINGS_URL}#plant-code`);
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport();
+});

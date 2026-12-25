@@ -501,21 +501,31 @@ def build_registration(
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, ZERO_EXPORT_OWN_SITE_ONLY, field="zero_export_device"
             )
-        if answers.seller not in LICENSED_SELLERS:
-            raise DomainError(ErrorCode.INVALID_REQUEST, LICENSED_SELLER_ERROR, field="seller")
-        if answers.seller == SellerKind.OTHER and cleaned_seller_other is None:
-            raise DomainError(
-                ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other"
-            )
-        if answers.seller != SellerKind.OTHER and cleaned_seller_other is not None:
-            raise DomainError(
-                ErrorCode.INVALID_REQUEST, OTHER_SELLER_ONLY_FIELD, field="seller_other"
-            )
+        seller: str
+        if answers.seller is None:
+            if cleaned_seller_other is not None:
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST, OTHER_SELLER_ONLY_FIELD, field="seller_other"
+                )
+            seller = SellerKind.SELF
+            seller_source = ValueSource.ASSUMED
+            seller_other = None
+        else:
+            if answers.seller not in LICENSED_SELLERS:
+                raise DomainError(ErrorCode.INVALID_REQUEST, LICENSED_SELLER_ERROR, field="seller")
+            if answers.seller == SellerKind.OTHER and cleaned_seller_other is None:
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other"
+                )
+            if answers.seller != SellerKind.OTHER and cleaned_seller_other is not None:
+                raise DomainError(
+                    ErrorCode.INVALID_REQUEST, OTHER_SELLER_ONLY_FIELD, field="seller_other"
+                )
+            seller = answers.seller
+            seller_source = ValueSource.DECLARED
+            seller_other = cleaned_seller_other
         licence_kind = LicenceKind.LICENSED
         consumer_at_point: bool | None = None
-        seller = answers.seller
-        seller_source = ValueSource.DECLARED
-        seller_other = cleaned_seller_other
         grid_level: str | None = None
         grid_level_source: str | None = None
         measurement_basis = MeasurementBasis.NET_EXPORT

@@ -93,6 +93,13 @@ class AssumedState:
         )
         return Counter(self.losses) <= asked
 
+    def counts_loss(self, prompt: OpenLossPrompt) -> bool:
+        return (
+            prompt.question != OpenLossQuestionKind.RAN_OVER
+            and CountedLoss(prompt.since, prompt.stations_out_count, prompt.panels_mwp)
+            in self.losses
+        )
+
 
 def _is_revision_id(key: object) -> bool:
     return isinstance(key, int) and 0 < key < 2**63

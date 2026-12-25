@@ -599,9 +599,16 @@ function RegimeRowCard({
                 <Fact label={t("licenceLabel")}>
                     {label("LicenceKind", row.licence_kind)}
                 </Fact>
-                <Fact label={t("sellerLabel")}>
-                    {label("SellerKind", row.seller)}
-                    {row.seller_other ? ` — ${row.seller_other}` : ""}
+                <Fact label={t("sellerLabel")} className="capacity-period">
+                    <span>
+                        {label("SellerKind", row.seller)}
+                        {row.seller_other ? ` — ${row.seller_other}` : ""}
+                    </span>
+                    {row.field_sources.seller === "assumed" && (
+                        <Tag tone="neutral">
+                            {label("ValueSource", "assumed")}
+                        </Tag>
+                    )}
                 </Fact>
                 <Fact label={t("gridLevel")} className="capacity-period">
                     <span>

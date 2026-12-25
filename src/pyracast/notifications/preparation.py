@@ -55,6 +55,7 @@ from pyracast.notifications.presentation import (
     OUTAGES_UNCHECKED_SINCE,
     open_loss_prompts,
     report_summary,
+    tomorrow_assumed_state,
     tomorrow_total,
 )
 from pyracast.notifications.reminder_notice import due_line, forecast_mail
@@ -739,7 +740,11 @@ def compose(
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     tomorrow_payload = cast(dict[str, object] | None, tomorrow_row["normal"])
     tomorrow_figures = report_summary(tomorrow_payload)
-    if state and (state.stations_back or not state.whole_plant) and _has_data(tomorrow_payload):
+    if (
+        state
+        and (state.stations_back or not state.whole_plant or context["open_losses"])
+        and _has_data(tomorrow_payload)
+    ):
         context["assumed_state"] = state.as_dict()
     unfinished = tomorrow_figures.get("energy_mwh") is None or not outages_read
     if unfinished and (later := later_mail_by(delivery, now)):
@@ -847,7 +852,7 @@ def defer_for_morning_forecast(
     return True
 
 
-def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
+def _prompt_key(item: Mapping[str, Any], *, with_stations: bool = True) -> tuple[object, ...]:
     panels = item["panels_mwp"]
     return (
         item["effect"],
@@ -856,6 +861,7 @@ def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
         item["question"],
         None if panels is None else float(panels),
         item["stations_out_count"],
+        tuple(item["stations_out"]) if with_stations and "stations_out" in item else None,
         item.get("expected_return_on"),
     )
 
@@ -871,12 +877,19 @@ def _remaining_open_losses(
         for prompt in open_loss_prompts_known_at(plant_id, now, cast(str, context["timezone"]))
     ]
     available = Counter(_prompt_key(item) for item in fresh)
+    legacy = Counter(_prompt_key(item, with_stations=False) for item in fresh)
     kept: list[dict[str, Any]] = []
     for item in frozen_losses:
-        key = _prompt_key(item)
-        if available[key] > 0:
-            available[key] -= 1
-            kept.append(item)
+        if "stations_out" in item:
+            key = _prompt_key(item)
+            if available[key] > 0:
+                available[key] -= 1
+                kept.append(item)
+        else:
+            key = _prompt_key(item, with_stations=False)
+            if legacy[key] > 0:
+                legacy[key] -= 1
+                kept.append(item)
     return kept
 
 
@@ -955,8 +968,9 @@ def _prepare_loss_prompt(
 
     def format_prompt() -> Mapping[str, object]:
         prompts = open_loss_prompts(raw_losses)
+        tomorrow_state = tomorrow_assumed_state(context)
         with translation.override(delivery.language):
-            return format_open_loss_prompt(prompts, units, mail)
+            return format_open_loss_prompt(prompts, units, mail, tomorrow_state=tomorrow_state)
 
     return isolate_optional_part(delivery.pk, format_prompt, None, event=OPEN_LOSS_PROMPT_FAILED)
 

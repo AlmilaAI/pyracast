@@ -1052,7 +1052,7 @@ for (const { language, width, height } of MATRIX) {
 
         const capacityPanel = page.locator("section").filter({
             has: page.getByRole("heading", {
-                name: tr ? "Kurulu güç" : "Capacity",
+                name: tr ? "Kurulu güç (DC / AC)" : "Capacity (DC / AC)",
                 exact: true,
             }),
         });
@@ -1612,7 +1612,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
 
     await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page.getByRole("button", { name: "Add a change" }).click();
-    await page.getByLabel("Grid export limit (MW)").fill("0.55");
+    await page.getByLabel("Licensed power (AC, MWe)").fill("0.55");
     await page.getByLabel("Applies from").fill("2026-01-01");
 
     // Background poll switches plant to unlicensed (kW/kWp)
@@ -1631,10 +1631,15 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
             "This plant's display unit changed to kW. Values in this open form are still in MW.",
         ),
     ).toBeVisible();
-    await expect(page.getByLabel("Grid export limit (MW)")).toHaveValue("0.55");
+    await expect(page.getByLabel("Licensed power (AC, MWe)")).toHaveValue(
+        "0.55",
+    );
 
     const capacityPanel = page.locator("section").filter({
-        has: page.getByRole("heading", { name: "Capacity", exact: true }),
+        has: page.getByRole("heading", {
+            name: "Capacity (DC / AC)",
+            exact: true,
+        }),
     });
     await capacityPanel
         .getByRole("button", { name: "Save", exact: true })

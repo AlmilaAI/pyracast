@@ -7,7 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.db import models
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from pyracast.incidents.capacity_timeline import in_force
 from pyracast.incidents.evidence import (
@@ -25,6 +25,8 @@ from pyracast.incidents.models import (
     OPEN_LOSS_EFFECTS,
     IncidentRevision,
     OpenLossAnswer,
+    OutageCandidate,
+    OutageCandidateKind,
     OutageEffect,
     OutageReviewStatus,
     PlantIncident,
@@ -34,6 +36,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.production import plant_today
 from pyracast.plants.stop_checks import on_seen_evidence
+from pyracast.regions.models import Region
 from pyracast.stored_data import decoding
 
 type RecordedOutage = PlantIncident | IncidentEvidence
@@ -391,6 +394,116 @@ def open_loss_states_for_incidents(
     return {incident_id: state for incident_id, state in states.items() if state is not None}
 
 
+def with_open_question_flags(
+    plants: QuerySet[Plant], regions: Sequence[Region], now: datetime
+) -> QuerySet[Plant]:
+    """Annotate plants with cheap existence checks for pending candidates and open/ended losses."""
+    midnights = {
+        local_day_bounds(now.astimezone(ZoneInfo(tz)).date(), tz)[0]
+        for tz in {region.timezone for region in regions}
+    }
+    loss_period = (
+        Q(ends_at__isnull=True) | Q(ends_at__in=midnights) if midnights else Q(ends_at__isnull=True)
+    )
+    return plants.annotate(
+        _has_pending_candidate=Exists(
+            OutageCandidate.objects.filter(
+                plant_id=OuterRef("pk"),
+                retired_at__isnull=True,
+                review_status=OutageReviewStatus.PENDING,
+            ).filter(~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"))
+        ),
+        _has_open_loss_row=Exists(
+            PlantIncident.objects.filter(
+                loss_period,
+                plant_id=OuterRef("pk"),
+                cancelled_at__isnull=True,
+                starts_at__lte=now,
+                effect__in=OPEN_LOSS_EFFECTS,
+            )
+        ),
+    )
+
+
+def plants_with_open_question(plants: Sequence[Plant], now: datetime) -> frozenset[int]:
+    """Plant ids that have a pending outage candidate or an unanswered open-loss question."""
+    flagged = {plant.pk for plant in plants if getattr(plant, "_has_pending_candidate", False)}
+    to_check = {
+        plant.pk: plant
+        for plant in plants
+        if plant.pk not in flagged and getattr(plant, "_has_open_loss_row", False)
+    }
+    if not to_check:
+        return frozenset(flagged)
+    zones = {pk: ZoneInfo(plant.region.timezone) for pk, plant in to_check.items()}
+    midnights = {
+        pk: local_day_bounds(now.astimezone(zone).date(), zone.key)[0] for pk, zone in zones.items()
+    }
+    rows = list(
+        PlantIncident.objects.filter(
+            Q(ends_at__isnull=True) | Q(ends_at__in=set(midnights.values())),
+            plant_id__in=to_check,
+            cancelled_at__isnull=True,
+            starts_at__lte=now,
+            effect__in=OPEN_LOSS_EFFECTS,
+        )
+    )
+    ended_rows = [
+        row
+        for row in rows
+        if row.ends_at == midnights[row.plant_id]
+        and (row.planned if _stops_plant(row) else bool(row.stations_out))
+    ]
+    since_by_plant: dict[int, list[PlantIncident]] = {}
+    if ended_rows:
+        ended_plants = {row.plant_id for row in ended_rows}
+        plant_filter = Q()
+        for pk in ended_plants:
+            plant_filter |= Q(plant_id=pk) & (
+                Q(ends_at__isnull=True) | Q(ends_at__gt=midnights[pk])
+            )
+        for item in PlantIncident.objects.filter(
+            plant_filter,
+            cancelled_at__isnull=True,
+            starts_at__lte=now,
+        ):
+            since_by_plant.setdefault(item.plant_id, []).append(item)
+    ended_ids = {row.pk for row in ended_rows}
+
+    def is_back(row: PlantIncident) -> bool:
+        since_midnight = since_by_plant.get(row.plant_id, ())
+        if _stops_plant(row):
+            return _may_still_stand(row.starts_at, row.created_at, since_midnight)
+        return bool(_stations_back(row.stations_out, since_midnight, midnights[row.plant_id], now))
+
+    row_by_incident = {
+        row.pk: row for row in rows if is_open_loss(row) or (row.pk in ended_ids and is_back(row))
+    }
+    if not row_by_incident:
+        return frozenset(flagged)
+    by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in row_by_incident}
+    for revision in IncidentRevision.objects.filter(incident_id__in=row_by_incident).order_by(
+        "incident_id", "-revision"
+    ):
+        by_incident[revision.incident_id].append(revision)
+    suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident)
+    for incident_id, suffix_answers in answers_by_incident.items():
+        row = row_by_incident[incident_id]
+        zone = zones[row.plant_id]
+        state = _question_state(
+            suffix_by_incident[incident_id],
+            suffix_answers,
+            row.expected_return_on,
+            effect=row.effect,
+            ends_at=row.ends_at,
+            today=now.astimezone(zone).date(),
+            zone=zone,
+        )
+        if state is not None and state.kind is not None:
+            flagged.add(row.plant_id)
+    return frozenset(flagged)
+
+
 @dataclass(frozen=True)
 class OpenLossPrompt:
     effect: OutageEffect
@@ -399,6 +512,7 @@ class OpenLossPrompt:
     since_clock: str | None = None
     panels_mwp: float | None = None
     stations_out_count: int | None = None
+    stations_out: tuple[int, ...] = ()
     expected_return_on: date | None = None
 
 
@@ -564,6 +678,7 @@ def _recorded_loss_prompts(
                     ),
                     panels_mwp=panels_mwp,
                     stations_out_count=len(asked_stations) or None,
+                    stations_out=tuple(sorted(asked_stations)),
                     expected_return_on=(
                         state.expected_return_on
                         if state.kind == OpenLossQuestionKind.EXPECTED_RETURN
