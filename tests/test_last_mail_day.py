@@ -217,7 +217,7 @@ def test_the_first_emails_say_that_they_go_on(
     line = "Tahmin e-postaları 30 Kasım Pazartesi gününden sonra da gelmeye devam edecek."  # noqa: RUF001
     assert (line in first[0], line in first[1]) == (says, says)
     assert "mail-notice" not in first[1].partition(line)[0].rpartition("<p ")[2]
-    assert line not in second[0] + second[1]
+    assert ("30 Kasım" in first[0], "30 Kasım" in second[0]) == (says, False)  # noqa: RUF001
 
 
 def test_the_day_that_fell_away_last_is_the_news(plant: Morning) -> None:
