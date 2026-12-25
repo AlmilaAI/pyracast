@@ -148,7 +148,27 @@ def _with_old_names(catalog: Catalog) -> Catalog:
 
 
 def _schema_differences(connection: BaseDatabaseWrapper, expected: Catalog) -> list[str]:
-    return differences(_without_positions(read_catalog(connection)), _without_positions(expected))
+    found = _as_first_written(_without_positions(read_catalog(connection)))
+    return differences(found, _without_positions(expected))
+
+
+# Once a dump was restored, PostgreSQL writes two conditions with other brackets: a list of
+# varchar values, `x IN ('a', 'b')`, and the latitude range that opens a point check.
+RESTORED_VALUE = r"\(('(?:[^']|'')*'::character varying)\)::text"
+RESTORED_LIST = re.compile(rf"ARRAY\[{RESTORED_VALUE}(?:, {RESTORED_VALUE})*\]")
+LATITUDES = "(latitude >= ('-90'::integer)::numeric) AND (latitude <= (90)::numeric)"
+
+
+def _as_first_written(catalog: Catalog) -> Catalog:
+    def first_written(definition: str) -> str:
+        return RESTORED_LIST.sub(
+            lambda found: f"({re.sub(RESTORED_VALUE, r'\1', found[0])})::text[]", definition
+        ).replace(f"CHECK (({LATITUDES} AND", f"CHECK ((({LATITUDES}) AND")
+
+    return catalog | {
+        category: [[first_written(value) for value in row] for row in catalog[category]]
+        for category in ("constraints", "indexes")
+    }
 
 
 def _without_positions(catalog: Catalog) -> Catalog:

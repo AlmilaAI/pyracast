@@ -21,6 +21,31 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 type Ledger = list[tuple[str, str]]
 
+# Makes every condition again from PostgreSQL's own text, as restoring a dump does.
+RESTORE = """DO $$
+DECLARE
+    made record;
+BEGIN
+    FOR made IN
+        SELECT conrelid::regclass AS held_by, conname, pg_get_constraintdef(oid) AS definition
+        FROM pg_constraint
+        WHERE contype IN ('c', 'x') AND connamespace = current_schema()::regnamespace
+    LOOP
+        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', made.held_by, made.conname);
+        EXECUTE format('ALTER TABLE %s ADD CONSTRAINT %I %s',
+            made.held_by, made.conname, made.definition);
+    END LOOP;
+    FOR made IN
+        SELECT indexrelid::regclass AS name, pg_get_indexdef(indexrelid) AS definition
+        FROM pg_index JOIN pg_class ON pg_class.oid = indexrelid
+        WHERE relnamespace = current_schema()::regnamespace
+            AND NOT EXISTS (SELECT FROM pg_constraint WHERE conindid = indexrelid)
+    LOOP
+        EXECUTE format('DROP INDEX %s', made.name);
+        EXECUTE made.definition;
+    END LOOP;
+END $$"""
+
 
 def ledger(db: BaseDatabaseWrapper) -> Ledger:
     rows = MigrationRecorder(db).migration_qs.values_list("app", "name")
@@ -82,6 +107,59 @@ def test_a_database_of_the_replaced_migrations_is_adopted_once(earlier: str) -> 
     call_command("migrate", database=earlier, check_unapplied=True, verbosity=0)
     call_command("migrate", database=earlier, interactive=False, verbosity=0)
     assert state(db) == adopted
+
+
+@pytest.fixture
+def restored(earlier: str) -> str:
+    with connections[earlier].cursor() as cursor:
+        cursor.execute(RESTORE)
+    return earlier
+
+
+def test_a_database_once_restored_from_a_dump_is_adopted(restored: str) -> None:
+    rewritten = differences(read_catalog(connections[restored]), recorded())
+    for written_otherwise in (
+        "constraints accounts_membership.membership_role_chk: changed",
+        "constraints hosted_weather_weatherfeed.weatherfeed_point_chk: changed",
+        "indexes metering_meterrequirement.meterrequirement_one_open_uniq: changed",
+    ):
+        assert written_otherwise in rewritten
+
+    call_command("migrate", database=restored, plan=True, stdout=StringIO())
+    call_command("migrate", database=restored, interactive=False, verbosity=0)
+
+    call_command("migrate", database=restored, check_unapplied=True, verbosity=0)
+
+
+@pytest.mark.parametrize(
+    ("table", "check", "old", "new"),
+    [
+        ("accounts_membership", "membership_role_chk", ", ('viewer'::character varying)::text", ""),
+        ("hosted_weather_weatherfeed", "weatherfeed_point_chk", "(90)", "(91)"),
+    ],
+    ids=["value-less", "latitude-limit"],
+)
+def test_a_changed_check_of_a_restored_database_is_refused(
+    restored: str, table: str, check: str, old: str, new: str
+) -> None:
+    db = connections[restored]
+    with db.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = %s", [check]
+        )
+        definition = cursor.fetchone()[0]
+        assert old in definition
+        cursor.execute(
+            f"ALTER TABLE {table} DROP CONSTRAINT {check},"
+            f" ADD CONSTRAINT {check} {definition.replace(old, new)}"
+        )
+    before = state(db)
+
+    for options in ({"plan": True}, {"interactive": False}):
+        with pytest.raises(CommandError, match="Nothing was changed") as refusal:
+            call_command("migrate", database=restored, verbosity=0, **options)
+        assert f"Differences: constraints {table}.{check}: changed." in str(refusal.value)
+        assert state(db) == before
 
 
 @pytest.mark.parametrize(
