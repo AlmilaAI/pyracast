@@ -72,7 +72,11 @@ def test_a_station_back_on_its_first_day_is_out_today_and_counted_tomorrow(
     assert (listed["status"], listed["open_loss_question"]) == ("active", None)
     row.refresh_from_db()
     state, line = tomorrow_as_forecast(plant_day, row)
-    assert (state["stations_in_service"], state["whole_plant"], line) == (28, True, "")
+    assert (state["stations_in_service"], state["whole_plant"]) == (28, True)
+    assert line == (
+        "1 inverter istasyonu yar\u0131ndan itibaren yeniden devrede say\u0131l\u0131yor. "
+        "Kesinti uzayacaksa bitişini güncelleyin."
+    )
 
 
 @pytest.mark.parametrize("write", ["resolve", "resolve some", "edit", "create"])
