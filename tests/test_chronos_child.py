@@ -19,6 +19,7 @@ from pyracast.chronos import child
 from pyracast.chronos.child import ChronosError, Fault, ask
 from pyracast.chronos.network import median_ahead
 from pyracast.chronos.weights import Weights
+from pyracast.method_forecasts.management.commands import time_chronos
 from tests.support import chronos_model
 
 SECONDS = 60
@@ -182,18 +183,30 @@ def test_the_command_tells_the_file_the_seconds_and_the_memory(path: Path) -> No
 
     call_command("time_chronos", stdout=out)
 
-    first, *children, last = out.getvalue().splitlines()
-    assert first == f"weights sha256 {hashlib.sha256(path.read_bytes()).hexdigest()}"
+    *children, memory, digest = out.getvalue().splitlines()
+    assert digest == f"weights sha256 {hashlib.sha256(path.read_bytes()).hexdigest()}"
     assert len(children) == 5
     assert all(re.fullmatch(r"child [1-5]: \d+\.\d s", line) for line in children)
-    assert re.fullmatch(r"most memory of a child: \d+ MB", last)
+    assert re.fullmatch(r"most memory of a child: \d+ MB", memory)
 
 
-def test_the_command_says_what_is_missing(path: Path) -> None:
-    _shortened(path)
+def test_the_command_says_that_the_weights_are_missing(path: Path) -> None:
+    path.unlink()
+
     with pytest.raises(CommandError, match=r"Child 1 gave no answer: no_weights\."):
         call_command("time_chronos", stdout=StringIO())
 
-    path.unlink()
-    with pytest.raises(CommandError, match="The weights cannot be read: No such file"):
-        call_command("time_chronos", stdout=StringIO())
+
+def test_the_command_reads_the_file_itself_only_after_the_children(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def answer_and_remove(series: chronos_model.Floats, seconds: float) -> None:
+        path.unlink(missing_ok=True)
+
+    monkeypatch.setattr(time_chronos, "ask", answer_and_remove)
+    out = StringIO()
+
+    with pytest.raises(FileNotFoundError):
+        call_command("time_chronos", stdout=out)
+
+    assert out.getvalue().count("child ") == 5

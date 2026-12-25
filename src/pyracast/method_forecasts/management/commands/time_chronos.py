@@ -20,12 +20,6 @@ class Command(BaseCommand):
     help = "Tell what Chronos costs on this host, on invented numbers: seconds, memory, its file."
 
     def handle(self, *args: Any, **options: Any) -> None:
-        try:
-            with open(settings.PYRACAST_CHRONOS_WEIGHTS, "rb") as file:
-                digest = hashlib.file_digest(file, "sha256").hexdigest()
-        except OSError as error:
-            raise CommandError(f"The weights cannot be read: {error.strerror}.") from None
-        self.stdout.write(f"weights sha256 {digest}")
         for number in range(1, _CHILDREN + 1):
             series = _invented(number)
             started = time.monotonic()
@@ -36,6 +30,10 @@ class Command(BaseCommand):
             self.stdout.write(f"child {number}: {time.monotonic() - started:.1f} s")
         peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024 / 1e6
         self.stdout.write(f"most memory of a child: {peak:.0f} MB")
+        # Last: it brings the whole file into the page cache, and the first child may find it cold.
+        with open(settings.PYRACAST_CHRONOS_WEIGHTS, "rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        self.stdout.write(f"weights sha256 {digest}")
 
 
 def _invented(seed: int) -> Floats:
