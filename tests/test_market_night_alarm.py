@@ -30,9 +30,9 @@ from pyracast.metering.models import (
 )
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.orchestration import dispatcher
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import register_actors
 from tests.support.customer_ranks import mail_to
+from tests.support.delivery_health import alarm_count
 from tests.support.meter_acquisition import FixtureMeter
 from tests.support.metering import FixtureClient, connect, day_data, shorten_meter_history
 from tests.support.plant_operations import make_plant
@@ -105,10 +105,10 @@ class Night:
         OfficialAttempt.objects.create(request=request, started_at=self.clock)
 
     def overdue(self) -> int:
-        return delivery_health(self.clock).alarms.get("overdue_market_acquisitions", 0)
+        return alarm_count("overdue_market_acquisitions", self.clock)
 
     def overdue_answers(self) -> int:
-        return delivery_health(self.clock).alarms.get("overdue_metering", 0)
+        return alarm_count("overdue_metering", self.clock)
 
     def oldest_answer_waits(self) -> timedelta:
         oldest = self.answers().first()
@@ -311,6 +311,17 @@ def older_days(night: Night, monkeypatch: pytest.MonkeyPatch) -> Night:
     return night
 
 
+def _serve_older_days(night: Night, cycles: int, *, answers_held: bool = False) -> None:
+    """The reads start from the same state in every test, so a worker makes them once."""
+    night.answers_held = answers_held
+
+    def serve() -> tuple[datetime, int]:
+        night.serve(cycles)
+        return night.clock, night.answered
+
+    night.clock, night.answered = prepared(f"{cycles} older reads, {answers_held}", serve)
+
+
 def test_answers_of_older_days_are_not_overdue_while_the_night_is_read(older_days: Night) -> None:
     night = older_days
     waits: list[timedelta] = []
@@ -327,7 +338,7 @@ def test_answers_of_older_days_are_not_overdue_while_the_night_is_read(older_day
 
 def test_answers_are_overdue_once_the_market_account_stands_still(older_days: Night) -> None:
     night = older_days
-    night.serve(12)
+    _serve_older_days(night, 12)
     assert night.answered == 12
     assert night.oldest_answer_waits() > timedelta(minutes=5)
 
@@ -340,8 +351,7 @@ def test_answers_are_overdue_once_the_market_account_stands_still(older_days: Ni
 
 def test_answers_nobody_takes_after_the_last_read_are_overdue(older_days: Night) -> None:
     night = older_days
-    night.answers_held = True
-    night.serve(14)
+    _serve_older_days(night, 14, answers_held=True)
     assert night.answered == 14
     night.read_plan()
     assert night.overdue_answers() == 0
@@ -357,8 +367,7 @@ def test_answers_nobody_takes_after_the_last_read_are_overdue(older_days: Night)
 
 def test_answers_of_older_days_wait_for_the_mornings_forecasts(older_days: Night) -> None:
     night = older_days
-    night.answers_held = True
-    night.serve(14)
+    _serve_older_days(night, 14, answers_held=True)
     morning = datetime(2026, 11, 11, 5, 40, tzinfo=UTC)
     night.clock = morning + timedelta(minutes=30)
     assert night.overdue_answers() == 0
@@ -383,7 +392,7 @@ def test_an_answer_for_yesterday_does_not_wait_for_the_reads_of_older_days(
     older_days: Night,
 ) -> None:
     night = older_days
-    night.serve(12)
+    _serve_older_days(night, 12)
     assert night.overdue_answers() == 0
 
     late = night.answers()[0]

@@ -21,7 +21,7 @@ from tests.support.meter_acquisition import install_store
 from tests.support.retrospective import DAY as TARGET
 from tests.support.retrospective import NOW as AFTER_TARGET
 from tests.support.retrospective import TIMES, retrospective_plant
-from tests.support.weather_loads import WeatherScenario, shorten_history
+from tests.support.weather_loads import WeatherScenario
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -169,7 +169,6 @@ def test_a_computation_whose_worker_died_frees_the_processor_at_the_end_of_its_l
 def test_every_point_is_served_within_a_day_beside_customers_that_go_first(
     weather: WeatherScenario,
 ) -> None:
-    shorten_history(weather)
     slices = dict.fromkeys(silent_points(weather, 9), 8)
     customers = [weather.feeds(weather.plant(str(i), longitude=35 + i)).get().pk for i in range(3)]
     slices |= dict.fromkeys(customers, 8)

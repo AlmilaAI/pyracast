@@ -48,6 +48,7 @@ from pyracast.openmeteo.satellite import SatelliteRequest
 from pyracast.openmeteo.series import Model
 from pyracast.orchestration.delivery_health import delivery_health
 from tests.support.api import verified_admin
+from tests.support.delivery_health import alarm_count
 from tests.support.late_morning import SEND, reminder
 from tests.support.morning import (
     CATCH_UP,
@@ -243,7 +244,7 @@ def test_a_paused_key_and_a_refused_free_road_leave_only_the_store(morning: Morn
     morning.cycle(REFERENCE + TICK)
     assert _roads(morning) == ["free"]
     assert weather_refusal(Mode.PAID)
-    assert delivery_health(morning.now).alarms["weather_without_access"] == 1
+    assert alarm_count("weather_without_access", morning.now) == 1
 
 
 def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(

@@ -417,7 +417,6 @@ def test_history_continues_past_an_item_claimed_after_planning(weather: WeatherS
 def test_a_survivor_recovers_the_original_debit_before_replacement(
     weather: WeatherScenario, resume: str
 ) -> None:
-    shorten_history(weather)
     from uuid import uuid4
 
     from pyracast.hosted_weather.coordination import PRE_SEND_CLAIM_TTL
@@ -579,7 +578,6 @@ def test_a_morning_join_rechecks_authority_and_uses_only_its_own_budget(
 def test_slice_completion_rechecks_coverage_and_private_deadline(
     weather: WeatherScenario, change: str
 ) -> None:
-    shorten_history(weather)
     from pyracast.method_forecasts import weather_history_delivery as delivery
     from pyracast.method_forecasts.weather_feed_planning import refresh_progress
 
@@ -805,7 +803,6 @@ def test_repeated_expirations_yield_to_the_next_delivery(
 
 @pytest.mark.parametrize("barrier", ["lock", "deleted", "closed", "revision", "window", "meter"])
 def test_quiet_closure_revalidates_candidates(weather: WeatherScenario, barrier: str) -> None:
-    shorten_history(weather)
     from contextlib import nullcontext
 
     from pyracast.method_forecasts import weather_history_reconcile as planner

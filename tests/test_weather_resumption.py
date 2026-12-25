@@ -23,7 +23,6 @@ from tests.support.weather_loads import (
     new_load,
     request_key,
     seed_held,
-    shorten_history,
     weather_answer,
     weather_feed,
 )
@@ -49,7 +48,6 @@ def _plant_missing_one_run(weather: WeatherScenario) -> Plant:
 def test_a_service_down_for_a_day_is_asked_seldom_and_finishes_after_its_return(
     weather: WeatherScenario,
 ) -> None:
-    shorten_history(weather)
     load = new_load(weather, _plant_missing_one_run(weather))
     began = weather.clock.now
     weather.answer = lambda _: httpx.Response(503)
@@ -68,7 +66,6 @@ def test_a_service_down_for_a_day_is_asked_seldom_and_finishes_after_its_return(
 def test_ten_points_that_stopped_together_start_again_a_minute_apart(
     weather: WeatherScenario,
 ) -> None:
-    shorten_history(weather)
     plants = [weather.plant(f"Plant {n}", latitude=37 + n / 2) for n in range(10)]
     for plant in plants:
         weather_feed(plant, "stopped", failures=6)
@@ -117,7 +114,6 @@ def test_an_answer_without_data_ends_the_trial_of_a_stopped_point(
 def test_only_one_stopped_point_asks_a_service_that_is_still_down(
     weather: WeatherScenario,
 ) -> None:
-    shorten_history(weather)
     for n in range(10):
         weather_feed(weather.plant(f"Plant {n}", latitude=37 + n / 2), "stopped", failures=6)
     began = weather.clock.now
@@ -130,7 +126,6 @@ def test_only_one_stopped_point_asks_a_service_that_is_still_down(
 def test_a_stop_that_does_not_pass_by_itself_waits_for_a_person(
     weather: WeatherScenario, reason: str
 ) -> None:
-    shorten_history(weather)
     load = weather_feed(_plant_missing_one_run(weather), "stopped", failures=6, stop_reason=reason)
     _advance(weather, weather.clock.now + DAY)
     load.refresh_from_db()
@@ -141,7 +136,6 @@ def test_a_stop_that_does_not_pass_by_itself_waits_for_a_person(
 def test_a_refused_key_keeps_a_passing_stop_stopped(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    shorten_history(weather)
     load = weather_feed(_plant_missing_one_run(weather), "stopped", failures=6)
     monkeypatch.setattr(
         "pyracast.method_forecasts.weather_resumption.account_refusal",

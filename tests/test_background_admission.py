@@ -49,13 +49,12 @@ from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.orchestration import dispatcher
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
-from tests.support.delivery_health import health_count
+from tests.support.delivery_health import alarm_count, health_count
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.job_states import (
@@ -395,7 +394,7 @@ def test_initial_production_can_wait_without_a_delayed_collection_alarm(
     assert health_count("overdue_metering", cycle.now) == 0
 
     projection_job(linked, NOW + STEP, background=False, retry_until=NEXT_NIGHT)
-    assert delivery_health(cycle.now).alarms["overdue_metering"] == 1
+    assert alarm_count("overdue_metering", cycle.now) == 1
 
 
 def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_change(

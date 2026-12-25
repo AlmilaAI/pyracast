@@ -99,6 +99,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, USERNAME
 from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
@@ -1176,15 +1177,16 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
     now = timezone.now()
     waiting = waiting_steps(now).get(region, ())
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting
-    regions = list(listed(check(CHECK_KEY), Window(now, DISPATCH_LAG)).values_list("pk", flat=True))
-    health = delivery_health(now)
-    assert len(regions) == health.counts.get(CHECK_KEY, 0)
+    window = Window(now, DISPATCH_LAG)
+    regions = list(listed(check(CHECK_KEY), window).values_list("pk", flat=True))
+    assert len(regions) == health_count(CHECK_KEY, now)
     alarms = tuple(
         item.key
         for item in CHECKS
         if item.scope in read_models.PLANT_SCOPES
-        and item.key in health.alarms
-        and listed(item, Window(now, DISPATCH_LAG)).filter(pk=region).exists()
+        and item.alarm
+        and health_count(item.key, now)
+        and listed(item, window).filter(pk=region).exists()
     )
     proposals = PlantCodeProposal.objects.open().filter(plant=a.plant)
     attention = read_models._production_attention(proposals)
@@ -3926,7 +3928,6 @@ def test_capacity_refusal_is_private_and_a_larger_neighbor_uses_the_same_edition
     from decimal import Decimal
 
     from pyracast.metering.models import OfficialEdition
-    from pyracast.orchestration.delivery_health import delivery_health
     from tests.support.plant_operations import add_capacity_row, make_plant
 
     first, left = make_plant(monkeypatch, label="Smaller")

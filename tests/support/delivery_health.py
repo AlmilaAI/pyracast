@@ -38,6 +38,11 @@ def health_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
     return (rows.exclude(SILENT[item.scope]()) if item.customers_only else rows).count()
 
 
+def alarm_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
+    assert check(key).alarm
+    return health_count(key, now, lag)
+
+
 def weather_issue(plant: Plant, facts: PlantMethodFacts, at: datetime) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=plant,

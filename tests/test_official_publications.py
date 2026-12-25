@@ -76,7 +76,7 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.customer_ranks import only_pyracast_looks
-from tests.support.delivery_health import health_count
+from tests.support.delivery_health import alarm_count, health_count
 from tests.support.domain import NOW, System
 from tests.support.job_states import supersede_official_schedule_job
 from tests.support.metering import connect
@@ -416,7 +416,7 @@ def test_incident_durability_gap_separation_credential_recovery_and_check_again(
     _, _, provider, job = _job(monkeypatch, 1)
     provider.failure = "schema"
     assert not run_official_schedule_job(job.pk, now=NOW)
-    assert delivery_health(NOW + 2 * DAY).alarms.get("official_schedule_incidents") == 1
+    assert alarm_count("official_schedule_incidents", NOW + 2 * DAY) == 1
     assert health_count("market_response_changed", NOW + 2 * DAY) == 0
 
 
@@ -600,7 +600,7 @@ def test_stop_partitions_only_the_affected_incident_and_a_return_reopens_collect
         stop_official_resource(
             resource.pk, actor=system.member, expected_revision=resource.revision, reason="No"
         )
-    assert delivery_health(NOW).alarms["official_schedule_incidents"] == 1
+    assert alarm_count("official_schedule_incidents", NOW) == 1
     assert revoke_official_schedule(job.mapping_id, actor=system.admin)
     resource = stop()
     with pytest.raises(ConflictError):
@@ -615,7 +615,7 @@ def test_stop_partitions_only_the_affected_incident_and_a_return_reopens_collect
     resource = reopen_official_resource(
         resource.pk, actor=system.admin, expected_revision=resource.revision, reason="Resume"
     )
-    assert delivery_health(NOW + 2 * DAY).alarms["official_schedule_incidents"] == 1
+    assert alarm_count("official_schedule_incidents", NOW + 2 * DAY) == 1
     assert health_count("stopped_official_schedule_incidents", NOW + 2 * DAY) == 0
     resource = stop()
     configure_official_schedule(
@@ -628,7 +628,7 @@ def test_stop_partitions_only_the_affected_incident_and_a_return_reopens_collect
     )
     resource.refresh_from_db()
     assert (resource.state, resource.reopen_origin) == ("active", "subscriber")
-    assert delivery_health(NOW).alarms["official_schedule_incidents"] == 1
+    assert alarm_count("official_schedule_incidents", NOW) == 1
     provider.failure = ""
     at = NOW + 2 * DAY
     assert recheck_official_incident(incident.pk, actor=system.admin, now=at)
@@ -763,7 +763,7 @@ def test_an_unforeseen_error_in_the_plan_call_is_told_and_asked_no_more_often_th
     incident = OfficialIncident.objects.get()
     assert (incident.product, incident.kind) == ("plan", "collection_failed")
     assert OfficialAttempt.objects.get(request=row).status == "failed"
-    assert delivery_health(NOW).alarms["official_schedule_incidents"] == 1
+    assert alarm_count("official_schedule_incidents", NOW) == 1
     account = MarketAccount.objects.get()
     assert (account.last_call, account.last_call_status) == ("plan", "503")
 

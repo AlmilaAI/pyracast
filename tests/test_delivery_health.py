@@ -43,7 +43,6 @@ from tests.support.weather_loads import (
     missing_weather,
     request_key,
     seed_held,
-    shorten_history,
     weather_answer,
 )
 from tests.support.weather_loads import weather as weather
@@ -239,7 +238,6 @@ def test_health_command_emits_json_and_nonzero_for_degraded_work(
 def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_trial(
     weather: WeatherScenario, acquired_during_request: bool
 ) -> None:
-    shorten_history(weather)
     key = "weather_history_no_data"
     first = TODAY - timedelta(days=7)
     plant = weather.plant(first=first)

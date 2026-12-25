@@ -29,11 +29,11 @@ from pyracast.method_forecasts.weather_history_spending import allowance_used
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, Point
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from pyracast.update_clock import window_checks
+from tests.support.delivery_health import alarm_count
 from tests.support.method_issues import fake_version, pending_slot
 from tests.support.openmeteo import payload
 from tests.support.weather_accounts import confirm_point_fix, deny_access, refused, seed_calls
@@ -271,7 +271,6 @@ def _remove(plant: Plant, weather: WeatherScenario, loss: str) -> None:
 def test_history_evidence_and_feedback_survive_consumer_loss(
     weather: WeatherScenario, loss: str, status: int
 ) -> None:
-    shorten_history(weather)
     plant = _site(weather, GATE)
     key = GATE
     load = _load(weather, plant)
@@ -397,7 +396,6 @@ def test_unsent_trial_refunds_its_month_and_leaves_repair_due(
 def test_unverified_refusal_stops_at_the_same_item_until_repair(
     weather: WeatherScenario, answer: str
 ) -> None:
-    shorten_history(weather)
     plant = _site(weather, OLDER, WeatherKey(Model.GFS_GLOBAL, RUN - 3 * DAY))
     load = _load(weather, plant)
     reason = {
@@ -426,7 +424,7 @@ def test_unverified_refusal_stops_at_the_same_item_until_repair(
             "request_refused",
             0,
         )
-        assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 2
+        assert alarm_count("weather_history_stopped", weather.clock.now) == 2
         assert weather.feeds(plant).get().stop_reason == "request_refused"
         progress = weather_history_progress(plant, weather.clock.now)
         assert (progress.state, progress.stop_reason) == ("stopped", "request_refused")

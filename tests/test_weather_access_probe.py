@@ -32,9 +32,9 @@ from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter
 from pyracast.notifications.preparation import compose
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import ExchangeOutcome
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import WEATHER_ACCESS
 from tests.support.api import verified_admin
+from tests.support.delivery_health import alarm_count
 from tests.support.late_morning import reminder
 from tests.support.morning import (
     CATCH_UP,
@@ -184,7 +184,7 @@ def test_a_lasting_refusal_leaves_the_mail_on_held_weather_and_the_alarm_standin
     assert len(morning.received) == 1 + len(_probes()) == 5
     assert HostedRun.objects.count() == held
     assert _icon_run_mailed(MAIL) < GATE_ICON.isoformat()
-    assert delivery_health(FIRST_LATE_CHECK + TICK).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", FIRST_LATE_CHECK + TICK) == 1
 
 
 @pytest.mark.parametrize("opened_by", ["morning", "satellite"])

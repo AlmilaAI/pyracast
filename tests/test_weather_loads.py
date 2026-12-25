@@ -74,7 +74,7 @@ from pyracast.trash import RETENTION, purge_expired, restore_region, trash_regio
 from tests.support.admin_setup import form_fields
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
-from tests.support.delivery_health import health_count
+from tests.support.delivery_health import alarm_count, health_count
 from tests.support.job_states import complete_meter_requirements, fail_meter_requirements
 from tests.support.method_issues import enrol_capacity, fake_version, pending_slot
 from tests.support.openmeteo import body
@@ -324,7 +324,6 @@ def test_quote_admits_only_published_midnight_runs(
 def test_weather_history_needs_current_approved_tracking_and_production(
     weather: WeatherScenario, evidence: str
 ) -> None:
-    shorten_history(weather)
     plant = weather.plant(
         mounting="fixed" if evidence == "fixed" else "tracking",
         eic="40X000000000001R" if evidence == "eic-only" else "",
@@ -1177,7 +1176,7 @@ def test_weather_transient_faults_retry_exactly_once_per_delivery(
             "provider_unavailable",
             6,
         )
-        assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 1
+        assert alarm_count("weather_history_stopped", weather.clock.now) == 1
     else:
         limited = failure == "reset-at-cap"
         if limited:
@@ -1308,7 +1307,7 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
     first.refresh_from_db()
     assert first.status != "stopped"
     new_load(weather, _plant_without_weather(weather, name="Later plant", longitude=37))
-    assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", AS_OF) == 1
     assert weather.publish() == []
     assert _allowance(AS_OF) == 1
     url = reverse("admin:workspace_settings")
@@ -1438,7 +1437,6 @@ def test_forward_collection_preserves_the_morning_request_sequence(
     weather: WeatherScenario,
     opened_during_morning: bool,
 ) -> None:
-    shorten_history(weather)
     from django.core.management import call_command
 
     from tests.support.api import verified_admin
@@ -1505,7 +1503,6 @@ def test_forward_collection_preserves_the_morning_request_sequence(
 def test_history_after_the_morning_buys_only_remaining_weather_keys(
     weather: WeatherScenario, another_plant_fills_a_gap: bool
 ) -> None:
-    shorten_history(weather)
     plant = _caught_up(weather)
     after_midnight = GATE_DAY + DAY
     _prepare_next_day(weather, plant)
@@ -2285,7 +2282,7 @@ def test_weather_storage_faults_consume_the_bounded_failure_budget(
             assert load.next_attempt_at is not None
             weather.clock.now = load.next_attempt_at
     assert (load.status, load.stop_reason) == ("stopped", "processing_failed")
-    assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", weather.clock.now) == 1
     assert len(weather.requests) == attempts
     assert f"error_type={fault.__name__}" in caplog.text
     assert "weather storage invariant details" not in caplog.text

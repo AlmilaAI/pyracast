@@ -16,7 +16,6 @@ from pyracast.hosted_weather.models import WeatherHistorySettings, WeatherServic
 from pyracast.hosted_weather.plan import history_plan, run_published_at
 from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, Values, record_capacity
 from pyracast.plants.models import (
@@ -33,7 +32,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import paused_in
-from tests.support.delivery_health import health_count
+from tests.support.delivery_health import alarm_count, health_count
 from tests.support.domain import System, make_system
 from tests.support.method_issues import TRACKING_ARRAYS
 from tests.support.production_files import import_file
@@ -54,7 +53,6 @@ from tests.support.weather_loads import (
     midnight,
     request_key,
     seed_held,
-    shorten_history,
 )
 from tests.support.weather_loads import weather as weather
 
@@ -171,7 +169,6 @@ def test_discovery_skips_a_plant_purged_after_selection(weather: WeatherScenario
 def test_weather_collection_continues_across_suspension_trash_restore_and_purge(
     weather: WeatherScenario,
 ) -> None:
-    shorten_history(weather)
     plant = _metered(weather)
     _start(weather)
     decide_review(weather.admin, plant.region_id, "suspend", reason="Pause")
@@ -213,7 +210,6 @@ def _import_requests(weather: WeatherScenario, ages: tuple[int, ...]) -> list[We
 def test_production_import_does_not_change_weather_plan_or_requests(
     weather: WeatherScenario,
 ) -> None:
-    shorten_history(weather)
     empty, recent, extended = (_import_requests(weather, ages) for ages in ((), (10,), (400, 10)))
     assert empty == recent == extended
     assert len(empty) == 20
@@ -290,7 +286,7 @@ def test_delivery_health_and_console_retry_work_at_zero_plants(weather: WeatherS
     plant = _metered(weather)
     _refuse(weather)
     _purge(weather, plant)
-    assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] >= 1
+    assert alarm_count("weather_history_stopped", weather.clock.now) >= 1
     _clear_refusal(verified_admin()[0])
 
 

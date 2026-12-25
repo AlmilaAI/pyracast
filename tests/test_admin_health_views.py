@@ -36,6 +36,7 @@ from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import expired_admin, verified_admin
 from tests.support.delivery_health import (
     NOW,
+    alarm_count,
     answering_broker,
 )
 from tests.support.domain import make_system
@@ -451,7 +452,7 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
 
     deny_access(AS_OF)
     held = weather.client.get(issue, headers={"Accept-Language": "tr"})
-    assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 2
+    assert alarm_count("weather_history_stopped", AS_OF) == 2
     assert {plant.id for plant in held.context["weather_points"]} == {stopped.pk}
     assert held.content.decode().count("Hava verisi erişimi reddedildi") == 1
     assert "Olay\u0131 kapat" in held.content.decode()
@@ -784,7 +785,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
     weather.connect(other)
     weather_feed(other, "stopped", calls=1, stop_reason="request_refused")
     shows(plant)
-    assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", weather.clock.now) == 1
     assert "Manage in settings" in weather.page(other)
 
     rows = history_rows("WeatherFeed").filter(pk=load.pk)
