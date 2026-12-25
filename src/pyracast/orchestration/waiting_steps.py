@@ -86,9 +86,9 @@ def _plant_steps(plant: WithAnnotations[Plant, _Candidate], now: datetime) -> se
     return found
 
 
-def approvals_waiting() -> dict[int, dict[WaitingStep, datetime]]:
+def approvals_waiting() -> dict[int, dict[WaitingStep, datetime | None]]:
     """When each registered plant and location change that still needs our decision was sent."""
-    found: dict[int, dict[WaitingStep, datetime]] = {}
+    found: dict[int, dict[WaitingStep, datetime | None]] = {}
     plants = with_review_started_at(
         Region.objects.active().filter(
             Exists(Plant.objects.active().filter(region_id=OuterRef("pk"))),
@@ -108,7 +108,7 @@ def approvals_waiting() -> dict[int, dict[WaitingStep, datetime]]:
 def waiting_steps(
     now: datetime,
     *,
-    approvals: Mapping[int, Mapping[WaitingStep, datetime]] | None = None,
+    approvals: Mapping[int, Mapping[WaitingStep, datetime | None]] | None = None,
 ) -> dict[int, tuple[WaitingStep, ...]]:
     """The steps waiting at each region, in WaitingStep order; the health count, its plant list
     and the console's action links all read this one decision."""

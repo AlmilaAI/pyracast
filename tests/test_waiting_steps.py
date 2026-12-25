@@ -416,10 +416,13 @@ def test_approvals_are_listed_with_the_time_they_were_sent(
 
     regions = Region.objects.filter(pk=waiting.region_id)
     regions.update(status=RegionStatus.PENDING)
+    assert since() == [None]
+    AuditEvent.objects.filter(action=AuditAction.REGION_APPROVED).delete()
     assert since() == [regions.get().created_at]
 
     decide_review(system.admin, waiting.region_id, "reject", reason="Wrong panel power")
     assert waiting_count() == 0
+    AuditEvent.objects.filter(action=AuditAction.REGION_REJECTED).update(created_at=NOW - DAY)
     resubmit_region(
         Member(system.member),
         system.tenant.pk,
