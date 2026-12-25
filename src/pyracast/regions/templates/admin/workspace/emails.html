@@ -2,7 +2,7 @@
 {% load i18n l10n %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
-{% block lead %}<p class="support-workspace-entry"><a class="btn btn--primary" href="{% url 'admin:workspace_email_people' %}">{% translate "New email" %}</a></p>{% endblock %}
+{% block lead %}<p class="support-workspace-entry"><a class="btn btn--primary" href="{% url 'admin:workspace_email_people' %}">{% translate "New email" %}</a> <a class="btn" href="{% url 'admin:workspace_email_plants' %}">{% translate "Which company first?" %}</a></p>{% endblock %}
 {% block content %}
 {% if not connected or not sender %}<p class="callout callout--warn">{% if not sender %}{% translate "Complete the sender's details before the first email." %}{% else %}{% translate "The mailbox is not connected. Emails are prepared but not sent." %}{% endif %} <a class="text-link" href="{% url 'admin:workspace_email_sender' %}">{% translate "Sender" %}</a></p>{% endif %}
 <div class="columns"><div class="stack">
