@@ -42,8 +42,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("epias", "mail", "maintenance", "openmeteo", "outbound"),
     ("accounts",),
     ("regions",),
-    # The first two hold only their migrations.
-    ("connections", "forecasts", "dispatcher_state"),
+    ("dispatcher_state",),
     ("plants",),
     ("operator_commands",),
     ("hosted_weather", "incidents", "metering"),

@@ -15,9 +15,9 @@ from django.db.migrations.migration import Migration
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.migrations.state import ProjectState
 
-from pyracast.accounts.management.commands._retired_history import (
-    refuse_backward_retired_migrations,
-    refuse_unapplied_retired_history,
+from pyracast.accounts.management.commands._replaced_history import (
+    adopt_new_history,
+    holds_replaced_history,
 )
 from pyracast.db import Precondition
 
@@ -198,13 +198,16 @@ class Command(DjangoMigrateCommand):
             statement_timeout=options["statement_timeout_seconds"],
             idle_in_transaction_timeout=options["idle_in_transaction_timeout_seconds"],
         ):
+            if holds_replaced_history(connection):
+                if options["check_unapplied"]:
+                    raise CommandError(
+                        "This database holds the replaced migrations; migrate adopts the new ones."
+                    )
+                adopt_new_history(connection, write=not options["plan"])
+                if options["plan"]:
+                    self.stdout.write("Planned: replace the migration history by the new one.")
+                    return None
             refuse_replaced_history(connection)
-            refuse_unapplied_retired_history(connection)
-            refuse_backward_retired_migrations(
-                connection,
-                app_label=options["app_label"],
-                migration_name=options["migration_name"],
-            )
             with ledgered_executor():
                 result = super().handle(*args, **options)
             if options["plan"]:

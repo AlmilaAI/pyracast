@@ -62,5 +62,4 @@ pushed.
 
 Write migration tests only for a migration that transforms, refuses or locks existing
 rows, only while it is the leaf, forward-only (empty to predecessor to leaf on
-disposable PostgreSQL, no reversal tests). Once production has applied it, retire it as
-`docs/ARCHITECTURE.md` (Database) says.
+disposable PostgreSQL, no reversal tests). Once production has applied it, delete them.

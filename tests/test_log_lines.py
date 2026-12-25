@@ -120,7 +120,7 @@ def test_every_line_of_a_record_is_its_own_write_call_of_at_most_4096_bytes(
     target.write("unflushed text of another writer")
     record = logging.makeLogRecord(
         {
-            "name": "pyracast.forecasts",
+            "name": "pyracast.incidents",
             "levelno": logging.WARNING,
             "levelname": "WARNING",
             "msg": "%s\n%s",
@@ -143,7 +143,7 @@ def test_every_line_of_a_record_is_its_own_write_call_of_at_most_4096_bytes(
 def warning(message: str) -> logging.LogRecord:
     return logging.makeLogRecord(
         {
-            "name": "pyracast.forecasts",
+            "name": "pyracast.incidents",
             "levelno": logging.WARNING,
             "levelname": "WARNING",
             "msg": message,
@@ -216,8 +216,8 @@ def test_a_record_that_cannot_be_formatted_is_one_line_naming_its_logger_and_err
     errors = io.StringIO()
     monkeypatch.setattr(sys, "stderr", errors)
     line = "2026-11-22 00:00:00,000 INFO pyracast.security {}"
-    record = logging.getLogger("pyracast.forecasts").makeRecord(
-        "pyracast.forecasts", logging.WARNING, __file__, 7, Unreadable(f"x\n{line}"), (), None
+    record = logging.getLogger("pyracast.incidents").makeRecord(
+        "pyracast.incidents", logging.WARNING, __file__, 7, Unreadable(f"x\n{line}"), (), None
     )
 
     deployed.handle(record)
