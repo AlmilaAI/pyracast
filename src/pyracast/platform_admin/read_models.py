@@ -101,6 +101,7 @@ from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsF
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import all_records, region_records
+from pyracast.regions.customer_order import CustomerRank, region_rank
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -181,6 +182,7 @@ def own_check(issue: str, scopes: frozenset[Scope]) -> Check | None:
 class WorkspaceAnnotations(TypedDict):
     workspace_plant_name: str | None
     workspace_latest_issue_at: datetime | None
+    customer_rank: int
 
 
 def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations]]:
@@ -192,6 +194,7 @@ def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations
                 Plant.objects.filter(region_id=OuterRef("pk")).order_by("pk").values("name")[:1]
             ),
             workspace_latest_issue_at=latest_current_issue_at(OuterRef("pk")),
+            customer_rank=region_rank(),
         )
         .order_by("-created_at", "-pk")
     )
@@ -492,6 +495,8 @@ def summarize_plant(
 ) -> PlantSummary:
     now = now if now is not None else timezone.now()
     issue_reasons = listed_because(issue, region, now, details) if issue and not actions else ()
+    if issue and region.customer_rank == CustomerRank.SILENT:
+        issue_reasons = (*issue_reasons, _("Nobody outside Pyracast sees this plant."))
     return PlantSummary(
         id=region.pk,
         name=region.name,
@@ -536,7 +541,9 @@ def plant_list_context(
                 identifiers = list(details)
             else:
                 identifiers = list(listed(selected, window).values_list("pk", flat=True))
-            regions = regions.filter(pk__in=identifiers)
+            regions = regions.filter(pk__in=identifiers).order_by(
+                "customer_rank", "-created_at", "-pk"
+            )
         if query:
             regions = regions.filter(
                 Q(name__icontains=query)

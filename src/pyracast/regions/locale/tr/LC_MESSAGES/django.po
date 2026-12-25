@@ -637,6 +637,9 @@ msgid ""
 "one."
 msgstr "Günde en çok %(limit)s e-posta gider; o gün için %(left)s yer kaldı."
 
+msgid "At plants that nobody outside Pyracast sees: %(count)s."
+msgstr "Pyracast dışından kimsenin görmediği santrallerde: %(count)s."
+
 msgid "Attached"
 msgstr "Ekte"
 
@@ -3054,6 +3057,9 @@ msgstr "Henüz çalışma alanı yok."
 msgid "Nobody here yet."
 msgstr "Henüz kimse yok."
 
+msgid "Nobody outside Pyracast sees this plant."
+msgstr "Bu santrali Pyracast dışından kimse görmüyor."
+
 msgid "Nobody so far."
 msgstr "Şimdiye kadar kimse yok."
 
@@ -3309,6 +3315,13 @@ msgstr ""
 
 msgid "Only active members can be chosen."
 msgstr "Yalnızca etkin üyeler seçilebilir."
+
+msgid ""
+"Only at plants that nobody outside Pyracast sees, so no alarm email was "
+"sent. Look when you have time."
+msgstr ""
+"Yalnızca Pyracast dışından kimsenin görmediği santrallerde; bu yüzden uyarı "
+"e-postası gitmedi. Vaktiniz olunca bakın."
 
 msgid "Only you see it."
 msgstr "Yalnız siz görürsünüz."

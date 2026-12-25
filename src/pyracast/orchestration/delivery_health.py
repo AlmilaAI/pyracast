@@ -41,6 +41,7 @@ from pyracast.background.lease import claimable
 from pyracast.background.retry_policy import MAIL
 from pyracast.epias import TIMEZONE
 from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, RestoreHold
+from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
@@ -49,6 +50,8 @@ from pyracast.metering.market_priority import (
     daily_meter,
     due_requirements,
     meter_feed_rank,
+    meters_of,
+    plan_units_of,
     watched_price_feeds,
 )
 from pyracast.metering.meter_periods import unresolved_contradictions
@@ -71,6 +74,7 @@ from pyracast.method_forecasts.background_admission import (
     PRODUCTION_IMPORT_WAITING,
     actionable_production_import,
 )
+from pyracast.method_forecasts.feed_ranks import silent_points
 from pyracast.method_forecasts.forecast_update_reconcile import (
     failed_forecast_update_regions,
     overdue_forecast_update_region_ids,
@@ -122,7 +126,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
-from pyracast.regions.customer_order import CustomerRank
+from pyracast.regions.customer_order import CustomerRank, region_ids, silent_by
 from pyracast.regions.models import Region, RegionStatus, active_region
 from pyracast.update_clock import (
     QUIET_AFTER,
@@ -178,6 +182,9 @@ class Check:
     scope: Scope
     condition: Callable[[Window], Q]
     alarm: bool = True
+    # A plant's own trouble can last for weeks. At a plant that nobody outside Pyracast sees it is
+    # counted apart, or its standing alarm would hide the same trouble at a customer's.
+    customers_only: bool = False
 
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
@@ -201,6 +208,16 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     ),
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
     "production_imports": lambda: import_jobs.summaries().filter(active_plant("plant__")),
+}
+
+
+SILENT: Mapping[Scope, Callable[[], Q]] = {
+    "plants": lambda: silent_by("pk", region_ids),
+    "sites": lambda: silent_by("pk", region_ids),
+    "metering": lambda: silent_by("plant__region", region_ids),
+    "market_incidents": lambda: silent_by("collection", meters_of),
+    "official_schedules": lambda: silent_by("resource", plan_units_of),
+    "weather": lambda: silent_points(WeatherFeed.objects.all()),
 }
 
 
@@ -369,7 +386,12 @@ def _meter_identity_contradictions(_window: Window) -> Q:
 
 
 CHECKS: tuple[Check, ...] = (
-    Check("meter_identity_contradictions", "plants", _meter_identity_contradictions),
+    Check(
+        "meter_identity_contradictions",
+        "plants",
+        _meter_identity_contradictions,
+        customers_only=True,
+    ),
     Check(
         "invalid_reminder_recipients",
         "plants",
@@ -379,11 +401,13 @@ CHECKS: tuple[Check, ...] = (
         "tomorrow_missing",
         "plants",
         lambda window: Q(pk__in=regions_missing_tomorrow(window.now)),
+        customers_only=True,
     ),
     Check(
         "forecasts_stopped",
         "plants",
         lambda window: Q(pk__in=regions_with_stopped_forecasts(window.now)),
+        customers_only=True,
     ),
     Check(
         "regular_mail_not_planned",
@@ -394,15 +418,17 @@ CHECKS: tuple[Check, ...] = (
         "full_stops_not_checked",
         "plants",
         lambda window: Q(pk__in=regions_with_stops_unjudged(window.now)),
+        customers_only=True,
     ),
     Check(
         "meter_days_missing",
         "plants",
         lambda window: Q(pk__in=regions_with_silent_meters(window.now)),
+        customers_only=True,
     ),
     Check("overdue_method_jobs", "plants", _overdue_method_jobs),
     Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),
-    Check("failed_method_jobs", "plants", _failed_method_jobs),
+    Check("failed_method_jobs", "plants", _failed_method_jobs, customers_only=True),
     Check(
         "morning_weather_late",
         "plants",
@@ -424,11 +450,13 @@ CHECKS: tuple[Check, ...] = (
         "weather_history_stopped",
         "weather",
         lambda window: attention_conditions(window.now)["weather_history_stopped"],
+        customers_only=True,
     ),
     Check(
         "weather_history_no_data",
         "weather",
         lambda window: attention_conditions(window.now)["weather_history_no_data"],
+        customers_only=True,
     ),
     Check(
         "weather_history_load_limit",
@@ -452,11 +480,13 @@ CHECKS: tuple[Check, ...] = (
         "market_response_changed",
         "plants",
         lambda window: Q(pk__in=regions_with_changed_market_responses(window.recent)),
+        customers_only=True,
     ),
     Check(
         "open_market_incidents",
         "market_incidents",
         lambda _: Q(collection__status__in=("active", "blocked_directory")),
+        customers_only=True,
     ),
     Check(
         "paused_market_incidents",
@@ -483,6 +513,7 @@ CHECKS: tuple[Check, ...] = (
         "official_schedule_incidents",
         "official_schedules",
         lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
+        customers_only=True,
     ),
     Check(
         "stopped_official_schedule_incidents",
@@ -494,8 +525,9 @@ CHECKS: tuple[Check, ...] = (
         "official_schedule_capacity_refused",
         "plants",
         lambda _: Q(pk__in=regions_with_capacity_refused_official_schedules()),
+        customers_only=True,
     ),
-    Check(waiting.CHECK_KEY, "sites", _steps_waiting),
+    Check(waiting.CHECK_KEY, "sites", _steps_waiting, customers_only=True),
     Check(
         "overdue_notifications",
         "deliveries",
@@ -627,6 +659,7 @@ CHECKS: tuple[Check, ...] = (
         "failed_metering",
         "metering",
         lambda window: _recent(window, status=EpiasJobStatus.FAILED),
+        customers_only=True,
     ),
     Check(
         "overdue_production_imports",
@@ -674,12 +707,13 @@ CHECKS: tuple[Check, ...] = (
         "overdue_forecast_updates",
         "plants",
         lambda window: _regions(overdue_forecast_update_region_ids(window.now)),
-        alarm=True,
+        customers_only=True,
     ),
     Check(
         "failed_forecast_updates",
         "plants",
         lambda _: Q(pk__in=failed_forecast_update_regions()),
+        customers_only=True,
     ),
 )
 _BY_KEY = {item.key: item for item in CHECKS}
@@ -726,6 +760,8 @@ def _scope_counts(
         f"c_{pos}": ExpressionWrapper(condition, output_field=BooleanField())
         for pos, condition in enumerate(conditions)
     }
+    if any(item.customers_only for item in checks):
+        annotations["_silent"] = ExpressionWrapper(SILENT[scope](), output_field=BooleanField())
     if scope not in _PLATFORM_SCOPES:
         annotations["_internal"] = ExpressionWrapper(_internal(scope), output_field=BooleanField())
 
@@ -739,14 +775,15 @@ def _scope_counts(
     entries: list[sql.Composable] = []
     for pos, item in enumerate(checks):
         flag = sql.Identifier(f"c_{pos}")
-        groups = (
-            ((item.key, ""),)
-            if scope in _PLATFORM_SCOPES
-            else (
-                (item.key, " AND _internal IS NOT TRUE"),
-                (f"internal_{item.key}", " AND _internal IS TRUE"),
-            )
-        )
+        ordinary = "" if scope in _PLATFORM_SCOPES else " AND _internal IS NOT TRUE"
+        groups = [(item.key, ordinary)]
+        if item.customers_only:
+            groups = [
+                (item.key, f"{ordinary} AND _silent IS NOT TRUE"),
+                (f"silent_{item.key}", f"{ordinary} AND _silent IS TRUE"),
+            ]
+        if ordinary:
+            groups.append((f"internal_{item.key}", " AND _internal IS TRUE"))
         entries.extend(
             sql.SQL("{}, COUNT(_pk) FILTER (WHERE {} IS TRUE{})").format(
                 sql.Literal(name), flag, sql.SQL(group)
@@ -774,10 +811,21 @@ def _counts_query(window: Window) -> tuple[sql.Composable, list[Any]]:
     return sql.SQL(" UNION ALL ").join(branches), params
 
 
-def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
-    counts: dict[str, int] = weather_counts(
-        {item.key: item.condition(window) for item in CHECKS if item.scope == "weather"}, window.now
-    )
+def _weather_conditions(window: Window) -> dict[str, Q]:
+    silent = SILENT["weather"]()
+    conditions = {}
+    for item in CHECKS:
+        if item.scope != "weather":
+            continue
+        condition = item.condition(window)
+        conditions[item.key] = condition & ~silent if item.customers_only else condition
+        if item.customers_only:
+            conditions[f"silent_{item.key}"] = condition & silent
+    return conditions
+
+
+def _counts(window: Window) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    counts: dict[str, int] = weather_counts(_weather_conditions(window), window.now)
     # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
     # independent of other scopes while reading them in one statement.
     statement, params = _counts_query(window)
@@ -792,6 +840,7 @@ def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
             for item in CHECKS
             if item.scope not in _PLATFORM_SCOPES
         },
+        {item.key: counts[f"silent_{item.key}"] for item in CHECKS if item.customers_only},
     )
 
 
@@ -871,6 +920,8 @@ class HealthReport:
     # While a restore hold stands, no scheduled work runs and only requested mail goes out.
     restore_hold: RestoreHold | None = None
     internal_counts: Mapping[str, int] = field(default_factory=dict)
+    # Plants that nobody outside Pyracast sees; `counts` leaves them out.
+    silent_counts: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -929,6 +980,7 @@ class HealthReport:
             "unconsumed_queues": self.unconsumed_queues,
             "alarms": self.alarms,
             "internal": dict(self.internal_counts),
+            "silent": dict(self.silent_counts),
             **self.counts,
         }
         report["restore_hold"] = (
@@ -952,12 +1004,13 @@ def delivery_health(
     broker: BrokerState | None = None,
 ) -> HealthReport:
     window = Window(now, lag)
-    counts, internal = _counts(window)
+    counts, internal, silent = _counts(window)
     return HealthReport(
         checked_at=now,
         phases=_phases(window),
         counts=counts,
         internal_counts=internal,
+        silent_counts=silent,
         broker=broker,
         restore_hold=window.restore_hold,
     )
