@@ -559,13 +559,6 @@ msgstr ""
 "Bu santralde zaten açık bir içe aktarma var. Yeni bir dosya yüklemeden önce "
 "onu tamamlayın veya iptal edin."
 
-msgid ""
-"Another outage already covers part of this time. Change the start or the "
-"end."
-msgstr ""
-"Bu zamanın bir kısmında başka bir kesinti kayıtlı. Başlangıcı veya bitişi "
-"değiştirin."
-
 msgid "Another plant's calculation is running."
 msgstr "Başka bir santralin hesabı yapılıyor."
 
@@ -5430,6 +5423,14 @@ msgid ""
 msgstr ""
 "Kesinti kayıtları okunamadı ve o zamandan beri okunmadı. Erişimi düzeltin "
 "veya bozuk kaydı onarın; kontrol sonra kendiliğinden yapılır."
+
+#, python-format
+msgid ""
+"The outage that starts on %(start)s covers part of this time. Correct that "
+"outage, or change the start or the end."
+msgstr ""
+"%(start)s başlangıçlı kesinti bu zamanın bir kısmını kapsıyor. O kesintiyi "
+"düzeltin veya başlangıcı ya da bitişi değiştirin."
 
 msgid "The pages did not match."
 msgstr "Sayfalar eşleşmedi."

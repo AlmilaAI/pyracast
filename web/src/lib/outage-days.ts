@@ -15,13 +15,18 @@ export function dayAfter(day: string): string {
         .slice(0, 10);
 }
 
-// A partial loss reported back from tomorrow stays ongoing until midnight, with its return already recorded.
+// A partial loss reported back from tomorrow stays ongoing until midnight, with its return already recorded; a full
+// stop can be ended until its stated end.
 export function returnOpen(
     outage: Pick<Outage, "effect" | "starts_at" | "ends_at">,
 ): boolean {
     return (
         Date.parse(outage.starts_at) < Date.now() &&
-        !(isPartial(outage.effect) && outage.ends_at)
+        !(
+            outage.ends_at &&
+            (isPartial(outage.effect) ||
+                Date.parse(outage.ends_at) <= Date.now())
+        )
     );
 }
 

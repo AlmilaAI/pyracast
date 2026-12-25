@@ -10732,6 +10732,17 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "tomorrow_forecast": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/TomorrowForecastEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     }
                 },
                 "required": [
@@ -16926,6 +16937,17 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "tomorrow_forecast": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/TomorrowForecastEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     }
                 },
                 "required": [
@@ -17063,6 +17085,11 @@
                 "enum": ["start", "end"],
                 "type": "string",
                 "description": "* `start` - start\n* `end` - end"
+            },
+            "TomorrowForecastEnum": {
+                "enum": ["zero", "unaffected"],
+                "type": "string",
+                "description": "* `zero` - Zero\n* `unaffected` - Unaffected"
             },
             "TrashedRegionOutput": {
                 "type": "object",

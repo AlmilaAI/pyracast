@@ -100,7 +100,8 @@ function OutageEffect({ outage }: { outage: Outage }) {
         );
     return (
         <p>
-            {outage.planned
+            {outage.planned &&
+            Date.parse(outage.created_at) < Date.parse(outage.starts_at)
                 ? t("plannedFullOutage")
                 : label("OutageEffect", outage.effect)}
         </p>

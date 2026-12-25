@@ -7,12 +7,14 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.incidents.models import PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
 from tests.support.mail_day import at, day_of
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
+from tests.support.production_changes import edit, write
 from tests.support.updated_forecast_mail import MINUTE, Morning, mail_plant
 from tests.support.updated_forecast_mail import morning as morning
 
@@ -149,6 +151,71 @@ def test_a_station_back_from_tomorrow_says_what_email_follows(
         "first_date": TOMORROW.isoformat(),
         "last_date": TOMORROW.isoformat(),
     }
+
+
+YESTERDAY = TODAY - timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    ("outage", "expected"),
+    [
+        (stop(at("09:00"), None), "zero"),
+        (stop(at("09:00"), at("00:00", TOMORROW)), "unaffected"),
+        (stop(at("09:00"), at("14:00", TOMORROW)), None),
+        (stop(at("09:00"), at("10:00")), None),
+        (TOMORROWS_STOP, None),
+        ({**stop(at("09:00"), None), "effect": "unknown"}, None),
+    ],
+    ids=["open", "until tonight", "into tomorrow", "over", "planned", "unknown effect"],
+)
+def test_the_receipt_says_what_a_stop_going_on_makes_of_tomorrow(
+    morning: Morning, outage: dict[str, Any], expected: str | None
+) -> None:
+    begin(morning)
+
+    assert enter(morning, at("11:00"), outage)["tomorrow_forecast"] == expected
+
+
+def test_a_stop_after_this_mornings_forecast_until_tonight_updates_no_day(morning: Morning) -> None:
+    begin(morning)
+
+    receipt = enter(morning, at("11:00"), stop(at("10:00"), at("00:00", TOMORROW)))
+
+    assert receipt["tomorrow_forecast"] == "unaffected"
+    assert receipt["forecast_update"] is None
+
+
+def test_a_stop_the_forecast_had_learnt_from_names_the_update_alone(morning: Morning) -> None:
+    begin(morning)
+
+    receipt = enter(morning, at("11:00"), stop(at("10:00", YESTERDAY), at("00:00", TOMORROW)))
+
+    assert receipt["tomorrow_forecast"] is None
+    assert receipt["forecast_update"]["last_date"] >= TOMORROW.isoformat()
+
+
+def test_a_receipt_names_no_figure_of_a_day_without_a_forecast(morning: Morning) -> None:
+    m = morning
+    m.configure(at("08:00"))
+    issue(m.facts, TODAY, SLOT - 20 * MINUTE, 50, daylight_hours=(8, 17))
+
+    receipt = enter(m, at("11:00"), stop(at("09:00"), None))
+
+    assert receipt["change_follow_up"] is not None
+    assert receipt["tomorrow_forecast"] is None
+
+
+def test_a_stop_the_readings_end_at_once_leaves_tomorrow_alone(morning: Morning) -> None:
+    m = morning
+    begin(m)
+    m.at(at("10:50"))
+    produced = [edit(at(f"{hour:02}:00", YESTERDAY), 20.0) for hour in range(10, 15)]
+    write(m.system, m.facts.plant, produced)
+
+    receipt = enter(m, at("11:00"), stop(at("08:00", YESTERDAY), None))
+
+    assert PlantIncident.objects.get(pk=receipt["id"]).ends_at == at("10:00", YESTERDAY)
+    assert receipt["tomorrow_forecast"] is None
 
 
 def test_a_switched_off_email_leaves_the_telling_to_the_person(morning: Morning) -> None:
@@ -321,9 +388,8 @@ def test_stations_back_in_service_are_told_like_a_loss(morning: Morning) -> None
 def test_a_job_that_ran_over_is_told_like_a_loss(morning: Morning) -> None:
     m = morning
     begin(m)
-    yesterday = TODAY - timedelta(days=1)
     job = {
-        **stop(at("00:00", yesterday), at("00:00")),
+        **stop(at("00:00", YESTERDAY), at("00:00")),
         "effect": "stations_out",
         "stations_out": [3, 4],
     }
