@@ -71,7 +71,7 @@ then the base alone, which is `open-blend-v5`. A past day withheld has the base;
   record's hours as neighbours, 30 to 300. Under
   `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` hours the levelled blend is issued; only a day
   without two models or two levels is refused.
-- A mean level above `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` means a wrong plant record: the day is
+- A mean level above `pyracast.shared_correction.version.MAX_MEAN_LEVEL` means a wrong plant record: the day is
   not issued.
 - In an hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or

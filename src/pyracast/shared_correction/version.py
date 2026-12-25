@@ -29,6 +29,9 @@ LONG_RECORD = "long"
 _RECENT_MISS_DAYS = 14
 _MOST_METER_SHARE = 1.05
 _MOST_CLEAR_SHARE = 3.0
+# Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
+# no lower bound: standstills in a short record push a sound plant to a third.
+MAX_MEAN_LEVEL = 1.05
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,10 @@ class NewBaseDiagnostics(DayDiagnostics):
     @property
     def mean_level(self) -> float | None:
         return fmean(self.levels.values()) if self.levels else None
+
+    @property
+    def is_above_level(self) -> bool:
+        return self.mean_level is not None and self.mean_level > MAX_MEAN_LEVEL
 
 
 def _source(*, compared: bool, low_sun: bool) -> HourSource:

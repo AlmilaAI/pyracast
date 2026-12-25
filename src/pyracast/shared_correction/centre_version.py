@@ -219,7 +219,10 @@ class _AskedDay:
         own, base = (
             YearBase(held, self._index, until) for held in (self._record.base, self.centres.base)
         )
-        return self._corrected(own, base)
+        of_the_year = self._corrected(own, base)
+        if cast(NewBaseDiagnostics, of_the_year.diagnostics).is_above_level:
+            raise WithheldError("above_level")
+        return of_the_year
 
     def _corrected(self, own: RepairedBase, with_centres: RepairedBase) -> DayForecast:
         """`own` is the base of the four weather models alone."""

@@ -13,7 +13,7 @@ from pyracast.forecast_method.contract import (
     Member,
     MethodInput,
 )
-from pyracast.shared_correction import centre_version
+from pyracast.shared_correction import centre_version, version
 from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import (
@@ -187,6 +187,16 @@ def test_the_forecast_lies_between_that_of_the_newest_level_and_that_of_the_year
         atol=1e-9,
     )
     assert (_model(day), day.diagnostics) == (model, present.diagnostics)
+
+
+def test_a_level_of_the_year_that_no_forecast_may_have_leaves_the_day_as_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record, old = _record(14), _old(14)
+    present = centre_forecast(OPEN_BLEND_V7, record, _centre(), TOMORROW)
+    monkeypatch.setattr(version, "MAX_MEAN_LEVEL", 0.5)
+
+    assert centre_forecast(OPEN_BLEND_V7, record, _centre(), TOMORROW, old_readings=old) == present
 
 
 def test_a_day_that_the_level_of_the_year_cannot_answer_for_stays_as_it_is(
