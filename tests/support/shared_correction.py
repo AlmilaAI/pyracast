@@ -18,6 +18,7 @@ from pyracast.forecast_method.contract import (
     Site,
     WeatherHour,
 )
+from pyracast.forecast_method.weather_selection import daylight_starts
 from pyracast.shared_correction.base_record import InverterAcInService
 from tests.support.open_blend import tracker_layouts
 
@@ -121,6 +122,26 @@ def without_runs(inputs: MethodInput, left_out: Callable[[MemberRun], bool]) -> 
         inputs,
         runs=tuple(run for run in inputs.runs if not left_out(run)),
         history=tuple(run for run in inputs.history if not left_out(run)),
+    )
+
+
+def with_german_run_by_day(inputs: MethodInput) -> MethodInput:
+    """The German run as its own centre's files give it: without the hours of night."""
+
+    def by_day(run: MemberRun) -> MemberRun:
+        if run.member != Member.ICON_GLOBAL:
+            return run
+        lit = daylight_starts(inputs.plant.site, tuple(hour.start for hour in run.hours))
+        return replace(
+            run,
+            hours=tuple(
+                hour if hour.start in lit else WeatherHour(hour.start, None, None, None, None, None)
+                for hour in run.hours
+            ),
+        )
+
+    return replace(
+        inputs, runs=tuple(map(by_day, inputs.runs)), history=tuple(map(by_day, inputs.history))
     )
 
 

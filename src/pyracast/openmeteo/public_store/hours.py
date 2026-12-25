@@ -15,7 +15,7 @@ def _at(values: Floats, index: _Index) -> Floats:
     return result
 
 
-def _rounded(values: Floats, scale: int) -> Floats:
+def rounded(values: Floats, scale: int) -> Floats:
     """Half away from zero, at the precision that the store keeps."""
     scaled = (values * np.float32(scale)).astype(np.float64)
     whole = np.copysign(np.floor(abs(scaled) + 0.5), scaled).astype(np.float32)
@@ -38,7 +38,7 @@ def hourly_state(values: Floats, step: int, count: int, scale: int) -> Floats:
     before = _first(_at(values, index - 1), here)
     beyond = np.where(index + 2 >= len(values), after, _first(_at(values, index + 2), here))
     curve = hermite(before, here, after, beyond, fraction)
-    return _rounded(np.where((rest != 0) & np.isnan(after), np.float32(np.nan), curve), scale)
+    return rounded(np.where((rest != 0) & np.isnan(after), np.float32(np.nan), curve), scale)
 
 
 def hourly_light(
@@ -75,6 +75,6 @@ def hourly_light(
     share = np.clip(curve, np.minimum(b, c), np.maximum(b, c))
     clear = clear_sky_mean(run + ends, HOUR_SECONDS, latitude, longitude)
     # The store holds a few steps slightly below zero.
-    light = np.where(clear > 0, np.maximum(_rounded(share * clear, 1), 0), np.float32(0))
+    light = np.where(clear > 0, np.maximum(rounded(share * clear, 1), 0), np.float32(0))
     result: Floats = np.where(absent, np.float32(np.nan), light)
     return result

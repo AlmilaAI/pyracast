@@ -662,6 +662,7 @@ PROVIDER_NAMES = sorted(
             "NOAA",
             "NCEP",
             "Met Office",
+            "WeatherNext",
             "open blend",
             STOP_ENGINE,
             ANSWERED_ALGORITHM,

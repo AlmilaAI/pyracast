@@ -52,7 +52,7 @@ review plants and workspaces, change settings and read records.
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
 - Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
-  (`src/pyracast/platform_admin/firm_mail.py`).
+  (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
 - Forms carry build-time values and refuse saves on concurrent change.
 - Approval and location review show initial calls and extra earlier weather at the requested point.
   Settings shows shared stops and retries [earlier history](weather-extensions.md).

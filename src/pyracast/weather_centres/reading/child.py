@@ -7,13 +7,19 @@ from typing import Any
 
 from pyracast.openmeteo.public_store.child import answer_apart
 
-from ..runs import Road, Run
+from ..runs import Road, Run, Source
 
 MOST_SECONDS = 160.0
+# Half a gigabyte in summer over a slow line; it is read hours before the forecast needs it.
+MOST_ICON_SECONDS = 420.0
 # Loading the program comes on top of the time that it is given.
 _LOADING_SECONDS = 5
 # Isolated: neither the environment nor the working directory changes what it runs.
 PROGRAM = (sys.executable, "-I", "-m", __package__)
+
+
+def most_seconds(source: Source) -> float:
+    return MOST_ICON_SECONDS if source == Source.ICON else MOST_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +48,7 @@ def read_apart(
     wait: bool = False,
 ) -> ReadRun | LateRun:
     """The run over one road, read at low priority by a process that ends with its time."""
-    seconds = min(seconds, MOST_SECONDS)
+    seconds = min(seconds, most_seconds(run.source))
     order = {
         "job": run.job,
         "road": road.value,

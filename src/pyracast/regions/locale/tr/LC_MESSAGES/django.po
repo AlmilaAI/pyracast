@@ -2176,8 +2176,14 @@ msgstr "Geçmiş günler için üretim tahmini"
 msgid "Generation type"
 msgstr "Üretim türü"
 
+msgid "German ICON model"
+msgstr "Alman ICON modeli"
+
 msgid "Goes to one person; choose one in step 1"
 msgstr "Tek kişiye gider; 1. adımda bir kişi seçin"
+
+msgid "Google WeatherNext 3 mean"
+msgstr "Google WeatherNext 3 ortalaması"
 
 msgid ""
 "Google accepts no more emails from this mailbox today. Choose the next "
@@ -5514,6 +5520,9 @@ msgstr "Son gün ilk günden önce olamaz."
 msgid ""
 "The last production record is from %(day)s. Ask the plant for a new file."
 msgstr "Son üretim kaydı %(day)s. Santralden yeni dosya isteyin."
+
+msgid "The last weather came from the German weather service on %(when)s."
+msgstr "Son hava verisi Alman Meteoroloji Servisi'nden geldi: %(when)s."
 
 msgid "The last weather came from the free access on %(when)s."
 msgstr "Son hava verisi ücretsiz erişimden geldi: %(when)s."
