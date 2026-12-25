@@ -34,7 +34,12 @@ import {
 } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { dayAfter, plantMidnight, returnOpen } from "@/lib/outage-days";
+import {
+    dayAfter,
+    PLANNING_DAYS,
+    plantMidnight,
+    returnOpen,
+} from "@/lib/outage-days";
 import { revealElement } from "@/lib/on-demand";
 import { PlanFields, plannedValues } from "./plan-fields";
 import { isPartial, type Effect } from "@/lib/outages";
@@ -268,6 +273,8 @@ export function OutageFields({
         outage?.expected_return_on ?? "",
     );
     const partial = isPartial(effect);
+    const lastReturnDay =
+        effect === "stations_out" && outage?.ends_at ? PLANNING_DAYS + 1 : 1;
     // The fields of the other effect are mounted again from this draft, so a change of effect keeps the entered period.
     const edit = (name: OutageTimeName) => (value: string) => {
         const at = partial
@@ -337,7 +344,7 @@ export function OutageFields({
                             name="ends_at"
                             timezone={timezone}
                             filledFrom={ends}
-                            lastDay={1}
+                            lastDay={lastReturnDay}
                             onEdit={edit("ends_at")}
                         />
                     </div>

@@ -617,6 +617,36 @@ test("a job that has begun ends early by its last day", async ({ page }) => {
     });
 });
 
+test("a job is extended on its last day", async ({ page }) => {
+    await signIn(page);
+    await countStations(page);
+    const server = await serveOutageWrites(page, answers(), [
+        {
+            ...stationJob,
+            status: "active",
+            starts_at: "2026-11-08T21:00:00Z",
+            ends_at: "2026-11-10T21:00:00Z",
+        },
+    ]);
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    const back = page.locator('input[name="ends_at"]');
+    await expect(back).toHaveAttribute("max", "2026-11-25");
+    await back.fill("2026-11-13");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("First day: 9 Nov 2026 · Last day: 12 Nov 2026", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    expect(server.writes[0]!.body).toMatchObject({
+        effect: "stations_out",
+        ends_at: "2026-11-12T21:00:00.000Z",
+    });
+});
+
 for (const [language, section, question, still, tell] of [
     [
         "en",

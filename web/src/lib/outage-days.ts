@@ -5,6 +5,9 @@ import type { components } from "./schema";
 
 type Outage = components["schemas"]["IncidentOutput"];
 
+// How many days after today a plan may reach.
+export const PLANNING_DAYS = 14;
+
 export function dayAfter(day: string): string {
     const millisecondsPerDay = 86_400_000;
     return new Date(Date.parse(`${day}T00:00:00Z`) + millisecondsPerDay)

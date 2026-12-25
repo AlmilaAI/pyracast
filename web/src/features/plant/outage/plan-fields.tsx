@@ -10,7 +10,7 @@ import {
 } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim } from "@/lib/idempotency";
-import { dayAfter, plannedDays } from "@/lib/outage-days";
+import { dayAfter, PLANNING_DAYS, plannedDays } from "@/lib/outage-days";
 import { clockPeriods } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import { Field, Select, TextAreaField, formText } from "@/ui/form";
@@ -34,7 +34,6 @@ const PLANNED_REASONS = [
     "price",
     "other",
 ] as const satisfies readonly Reason[];
-const PLANNING_DAYS = 14;
 const MOST_PERIODS = 12;
 const WHOLE_HOUR = "3600";
 const HOUR_MS = 3_600_000;

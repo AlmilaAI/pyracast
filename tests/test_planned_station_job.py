@@ -188,6 +188,9 @@ def test_a_running_job_ends_early_or_later_by_its_last_day(
     monkeypatch.setattr(timezone, "now", lambda: ELEVEN + DAY)
     assert resolve(plant_day, row, TOMORROW).json()["code"] == "incident_closed"
 
+    until_today = edit(plant_day, row, ends_at=midnight(TOMORROW + DAY).isoformat())
+    assert (until_today.status_code, until_today.json()["status"]) == (200, "active")
+    row.refresh_from_db()
     longer = edit(plant_day, row, ends_at=midnight(TODAY + 6 * DAY).isoformat())
     assert (longer.status_code, longer.json()["status"]) == (200, "active")
     row.refresh_from_db()
