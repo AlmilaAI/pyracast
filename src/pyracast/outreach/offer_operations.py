@@ -251,10 +251,16 @@ def record_answer(
     last_day, confirmed = offer.last_day, _confirmed_facts(offer)
     state, mail.outcome = _RESULTS[answer]
     if state is not None:
-        if state != OfferState.ACCEPTED and valid_invoice(offer) is not None:
+        if state != OfferState.ACCEPTED and (invoice := valid_invoice(offer)) is not None:
             raise DomainError(
                 ErrorCode.INVALID_REQUEST,
-                _("An invoice stands for this offer. Cancel the invoice first."),
+                _("An invoice stands for this offer. Cancel the invoice first.")
+                if invoice.paid_on is None
+                else _(
+                    "This plant has an accepted offer until %(day)s and its invoice is paid. Ask "
+                    "us before you change the answer."
+                )
+                % {"day": formats.date_format(offer.ends_on, "j F Y")},
                 field="answer",
             )
         offer.state = state

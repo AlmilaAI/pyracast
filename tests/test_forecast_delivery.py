@@ -10,9 +10,11 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.test import Client
 from django.urls import URLPattern, reverse
+from django.utils.formats import date_format
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceRole
@@ -25,8 +27,10 @@ from pyracast.notifications.scheduler import enqueue_due, regions_missing_regula
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.outreach import forecast_delivery
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
-from pyracast.outreach.models import Offer, OfferState
+from pyracast.outreach.models import Offer, OfferState, OutreachMail
 from pyracast.outreach.offer_operations import OfferAnswer
+from pyracast.outreach.waiting import waiting_lines
+from pyracast.outreach.waiting_mail import tell_what_waits
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.urls import urlpatterns as plant_routes
 from pyracast.regions.delivery import forecasts_off_since, last_shown_day
@@ -41,6 +45,7 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
 from tests.support.offers import OFFER, answer, sent_offer
 from tests.support.outbox import deliver_mail
+from tests.support.outreach import platform_operator
 from tests.support.passkeys import PasskeyDevice
 from tests.support.step_up import with_proof
 from tests.support.updated_forecast_mail import CHANGE, DUE, MINUTE, Morning, mail_plant
@@ -296,7 +301,8 @@ def test_only_a_platform_administrator_ends_or_resumes(plant: Morning) -> None:
 def test_an_accepted_offer_refuses_the_stop(plant: Morning, typed: bool) -> None:
     offer = offer_of(plant, state=OfferState.ACCEPTED, typed=typed)
 
-    with pytest.raises(ConflictError, match=offer.number):
+    until = date_format(offer.ends_on, "j F Y")
+    with pytest.raises(ConflictError, match=rf"until {until} \({offer.number}\)\. Ask us"):
         stop(plant)
 
     Offer.objects.update(starts_on=TODAY - 90 * DAY, ends_on=TODAY, valid_until=TODAY)
@@ -323,6 +329,20 @@ def test_a_recorded_yes_brings_the_forecasts_back(
 
     answer(plant.system.admin, offer.mail, OfferAnswer.TALKING)
     assert region_of(plant).delivery_ends_at is not None
+    answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
+
+    assert region_of(plant).delivery_ends_at is None
+
+
+def test_a_yes_under_the_legal_name_of_an_earlier_offer_brings_the_forecasts_back(
+    plant: Morning,
+) -> None:
+    offer_of(plant, state=OfferState.DECLINED)
+    offer = offer_of(plant, typed=True)
+    OutreachMail.objects.filter(pk=offer.mail_id).update(firm_name="Adviser")
+    stop(plant)
+    plant.at(at("11:00", TOMORROW))
+
     answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
 
     assert region_of(plant).delivery_ends_at is None
@@ -582,6 +602,39 @@ def test_a_restore_turns_every_plant_on_and_names_it(plant: Morning) -> None:
     again = StringIO()
     call_command("hold_after_restore", archive="recovery", stdout=again)
     assert "are on again" not in again.getvalue()
+
+
+def test_overview_and_our_mail_name_the_plants_a_restore_turned_on(plant: Morning) -> None:
+    back = mail_plant(plant.patch, label="back")
+    back.configure(NOW, addresses=(READER,))
+    stop(back)
+    bring_back(back, at("15:00"))
+    Plant.objects.filter(pk=plant.facts.plant_id).update(name="Göl GES")
+    stop(plant)
+    now = at("10:00", TOMORROW)
+    plant.at(now)
+    call_command("hold_after_restore", archive="recovery", stdout=StringIO())
+    client, _operator = verified_admin()
+    operator = platform_operator()
+    EmailAddress.objects.create(user=operator, email=operator.email, primary=True, verified=True)
+
+    note = "The forecasts of 1 plant had been turned off and are on again."
+    page = reverse("admin:workspace_plant", args=(plant.system.region.pk,))
+    named = f"Göl GES · {plant.system.tenant.name}"
+    overview = client.get(reverse("admin:index")).content.decode()
+    assert note in overview
+    assert f'<li><a class="text-link" href="{page}">Göl GES</a>' in overview
+    tell_what_waits(now)
+    assert deliver_mail(now) == 1
+    (message,) = mail.outbox
+    assert isinstance(message, EmailMultiAlternatives)
+    for told in (str(message.body), str(message.alternatives[0][0])):
+        assert note in told
+        assert named in told
+
+    stop(plant, now + MINUTE)
+    assert not any(line.turned_on for line in waiting_lines(now + MINUTE))
+    assert note not in client.get(reverse("admin:index")).content.decode()
 
 
 def test_a_stop_pressed_while_a_restored_database_is_held_counts_at_once(plant: Morning) -> None:

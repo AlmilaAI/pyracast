@@ -10,9 +10,11 @@ from enum import StrEnum
 
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 
 from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach import departure
+from pyracast.outreach.forecast_delivery import turned_on_by_a_restore
 from pyracast.outreach.invoices import DECIDE, TELEPHONE, WRITE, lateness
 from pyracast.outreach.models import (
     TRANSMITTED,
@@ -56,6 +58,17 @@ class WaitingLine:
     text: str
     offer: Offer | None = None
     also_open: str = ""
+    turned_on: Sequence[Plant] = ()
+
+    @property
+    def turned_on_note(self) -> str:
+        return ngettext(
+            "The forecasts of %(count)s plant had been turned off and are on again. Turn them off "
+            "if the company still wants none:",
+            "The forecasts of %(count)s plants had been turned off and are on again. Turn them off "
+            "where the company still wants none:",
+            len(self.turned_on),
+        ) % {"count": len(self.turned_on)}
 
     @property
     def key(self) -> str:
@@ -192,7 +205,8 @@ def _restore_line(now: datetime) -> WaitingLine | None:
         "The database went back to %(time)s. Look in the inbox, the sent folder and the bank for "
         "what came since."
     ) % {"time": date_format(departure.local(dumped_at), "j F Y H:i")}
-    return WaitingLine(Task.AFTER_RESTORE, istanbul_day(hold.restored_at), text)
+    since = istanbul_day(hold.restored_at)
+    return WaitingLine(Task.AFTER_RESTORE, since, text, turned_on=turned_on_by_a_restore())
 
 
 def _holiday_line(today: date) -> WaitingLine | None:
@@ -261,6 +275,7 @@ def _without_an_offer(offers: Sequence[Offer], today: date) -> list[Plant]:
             approved_at_current_revision("region__"),
             region__in=regions_mailing_their_firm(),
             region__tenant__is_internal=False,
+            region__delivery_ends_at=None,
         )
         .select_related("region__tenant")
         .order_by("region__tenant__name", "name", "pk")
@@ -271,7 +286,7 @@ def _without_an_offer(offers: Sequence[Offer], today: date) -> list[Plant]:
 @dataclass(frozen=True)
 class Waiting:
     lines: list[WaitingLine]
-    # They get our forecast and have accepted no offer that still runs.
+    # They go on getting our forecast and have accepted no offer that still runs.
     without_an_offer: list[Plant]
 
 

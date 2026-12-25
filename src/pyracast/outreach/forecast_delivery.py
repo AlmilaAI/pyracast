@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.utils import formats, timezone, translation
 from django.utils.translation import gettext as _
 
@@ -21,6 +22,7 @@ from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach.models import Offer, OfferState
 from pyracast.outreach.offers import accepted_offer_from, istanbul_day, regions_of
 from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
+from pyracast.plants.models import Plant
 from pyracast.regions.audit import record_audit
 from pyracast.regions.delivery import next_midnight
 from pyracast.regions.models import AuditAction, AuditEvent, Region
@@ -65,7 +67,10 @@ def turn_off_tonight(access: Platform, region_id: int, asked_by: str) -> None:
     if offer := accepted_offer_from(region, first_day_off):
         raise ConflictError(
             ErrorCode.CONFLICT,
-            _("Offer %(number)s is accepted until %(day)s. Record its end first.")
+            _(
+                "This plant has an accepted offer until %(day)s (%(number)s). Ask us before you "
+                "turn its forecasts off."
+            )
             % {"number": offer.number, "day": formats.date_format(offer.ends_on, "j F Y")},
         )
     region.delivery_ends_at = ends_at
@@ -114,6 +119,20 @@ def stopped_plants_to_choose_from(offer: Offer) -> list[Region]:
         return []
     stopped = Region.objects.filter(pk__in=region_ids, delivery_ends_at__isnull=False)
     return list(stopped.select_related("tenant").order_by("pk"))
+
+
+def turned_on_by_a_restore() -> list[Plant]:
+    """Only a restore undoes a recorded stop without recording it."""
+    latest = AuditEvent.objects.filter(
+        region=OuterRef("region"),
+        action__in=(AuditAction.DELIVERY_ENDED, AuditAction.DELIVERY_RESUMED),
+    ).order_by("-pk")
+    plants = (
+        Plant.objects.active()
+        .alias(latest=Subquery(latest.values("action")[:1]))
+        .filter(region__delivery_ends_at=None, latest=AuditAction.DELIVERY_ENDED)
+    )
+    return list(plants.select_related("region__tenant").order_by("region__tenant__name", "name"))
 
 
 def _schedule_to_the_firm(region: Region) -> ReminderSchedule | None:

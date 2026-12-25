@@ -33,6 +33,7 @@ from pyracast.plants.models import (
     ProductionImportJob,
     ProductionObservation,
 )
+from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.forecast_replay import HOUR
@@ -509,6 +510,10 @@ def test_the_console_names_the_last_record_of_a_mailed_plant_and_raises_no_alarm
     assert page.context["health"].alarms == alarms
 
     ProductionObservation.objects.filter(starts_at__gte=SLOT - 3 * DAY).delete()
+    assert line in console.get(url).content.decode()
+    Region.objects.update(delivery_ends_at=SLOT)
+    assert line not in console.get(url).content.decode()
+    Region.objects.update(delivery_ends_at=None)
     ReminderSchedule.objects.update(enabled=False)
     assert line not in console.get(url).content.decode()
 
