@@ -39,7 +39,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
         "schema_objects",
         "stored_data",
     ),
-    ("epias", "mail", "maintenance", "openmeteo", "outbound"),
+    ("chronos", "epias", "mail", "maintenance", "openmeteo", "outbound"),
     ("accounts",),
     ("regions",),
     ("connections",),
