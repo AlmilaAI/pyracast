@@ -64,6 +64,9 @@ from .weather_resumption import passing_stop_exists, resume_stopped_weather
 
 logger = logging.getLogger(__name__)
 BATCH = 20
+# Progress reads a feed's whole history, and mails wait for the cycle; a delivery refreshes its own
+# feed.
+PROGRESS_BATCH = 5
 
 
 def reconcile_weather_availability(*, clock: Callable[[], datetime] | None = None) -> int:
@@ -237,8 +240,9 @@ def _progress(pk: int, now: datetime) -> None:
 
 
 class _Rotation:
-    def __init__(self, scope: str = "weather_admissions") -> None:
+    def __init__(self, scope: str = "weather_admissions", most: int = BATCH) -> None:
         self.scope = "reconcile:" + scope
+        self.most = most
         self.failures = Deferrals(BACK_OFF)
 
     @property
@@ -258,9 +262,10 @@ class _Rotation:
             .values_list("pk", flat=True)
         )
         last = self.last
-        batch = list(ids.filter(pk__gt=last)[:BATCH])
-        if last and len(batch) < BATCH:
-            batch.extend(ids.filter(pk__lte=last)[: BATCH - len(batch)])
+        size = min(self.most, BATCH)
+        batch = list(ids.filter(pk__gt=last)[:size])
+        if last and len(batch) < size:
+            batch.extend(ids.filter(pk__lte=last)[: size - len(batch)])
 
         served = _served_candidates(batch) if rows.model is Plant else None
         visited = None
@@ -295,7 +300,7 @@ class _Rotation:
 
 _rollovers = _Rotation("weather_rollovers")
 _admissions = _Rotation()
-_progress_checks = _Rotation("weather_progress")
+_progress_checks = _Rotation("weather_progress", PROGRESS_BATCH)
 EARLIER_DAYS_SEARCH = 0
 _earlier_days_searches = Deferrals(timedelta(minutes=10))
 

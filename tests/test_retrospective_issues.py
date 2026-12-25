@@ -236,7 +236,7 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             today=local_day(0),
             include_retrospective=True,
             retrospective_only=True,
-        )
+        ).by_day
         assert {day: opts[0].forecast_id for day, opts in found.items()} == expected_ids
     with django_assert_num_queries(1):
         found_wide = issue_options(
@@ -246,20 +246,17 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             today=local_day(0),
             include_retrospective=True,
             retrospective_only=True,
-        )
+        ).by_day
         assert {day: opts[0].forecast_id for day, opts in found_wide.items()} == expected_ids
     with django_assert_num_queries(1):
-        assert (
-            issue_options(
-                plant_id,
-                [local_day(0), local_day(1)],
-                known_by=NOW + timedelta(days=3),
-                today=local_day(0),
-                include_retrospective=True,
-                retrospective_only=True,
-            )
-            == {}
-        )
+        assert not issue_options(
+            plant_id,
+            [local_day(0), local_day(1)],
+            known_by=NOW + timedelta(days=3),
+            today=local_day(0),
+            include_retrospective=True,
+            retrospective_only=True,
+        ).by_day
 
 
 def test_status_lists_no_retrospective_issue_under_a_live_job(series_reads: SeriesReads) -> None:
@@ -357,6 +354,9 @@ def test_a_licensed_plant_compares_one_unmarked_estimate_before_its_first_live_d
     assert compared["forecast_error_total_mwh"] == pytest.approx(33.0)
     assert compared["forecast_error_average_mwh"] == pytest.approx(3.0)
     assert "forecast_basis" not in compared
+    # The stations a forecast counted on are named for days made in advance as well.
+    assumed_state = compared.pop("assumed_state")
+    assert assumed_state is None
     assert "simulated" not in str(compared).lower()
     assert "assumed" not in str(compared).lower()
 

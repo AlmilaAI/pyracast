@@ -1071,9 +1071,6 @@ msgstr "Kod kayıtlı haliyle onaylandı"
 msgid "Code run changed"
 msgstr "Kod dönemi değişti"
 
-msgid "Collected, not used in forecasts yet"
-msgstr "Toplanıyor, henüz tahminde kullanılmıyor"
-
 msgid "Collecting"
 msgstr "Toplanıyor"
 
@@ -2002,6 +1999,9 @@ msgstr ""
 
 msgid "Forecasts are not yet available for plants at this location."
 msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
+
+msgid "Forecasts by the earlier method"
+msgstr "Önceki yöntemle yapılan tahminler"
 
 msgid "Forecasts stopped after a change"
 msgstr "Değişiklikten sonra duran tahminler"
@@ -5374,6 +5374,15 @@ msgid "The morning update was interrupted."
 msgstr "Sabah güncellemesi kesintiye uğradı."
 
 msgid ""
+"The newest method failed, so the one before it made the forecast; the email "
+"is not affected. Look for method_version_failed in the worker's log on the "
+"server."
+msgstr ""
+"En yeni yöntem hata verdi, tahmini bir önceki yöntem yaptı; e-posta "
+"etkilenmedi. Sunucuda worker kayıtlarında method_version_failed satırına "
+"bakın."
+
+msgid ""
 "The number of inverter stations changes on %(date)s. Record the days before "
 "it and the days from it as separate outages."
 msgstr ""
@@ -6387,6 +6396,9 @@ msgstr ""
 
 msgid "Weather runs"
 msgstr "Hava modeli çıktıları"
+
+msgid "Weather sources"
+msgstr "Hava durumu kaynakları"
 
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"

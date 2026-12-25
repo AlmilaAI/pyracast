@@ -719,7 +719,7 @@ for (const language of ["en", "tr"] as const) {
             const partial = page.getByText(
                 en
                     ? "In service: 27/28 stations, 125.82 MWp (since 3 Jan)"
-                    : "Devrede: 27/28 istasyon, 125,82 MWp (3 Oca'dan beri)",
+                    : "Devrede: 27/28 istasyon, 125,82 MWp (3 Oca tarihinden beri)",
                 { exact: true },
             );
             await expect(partial).toBeVisible();
@@ -3179,6 +3179,99 @@ for (const language of ["en", "tr"] as const) {
         });
     }
 }
+
+for (const [language, role] of [
+    ["tr", "admin"],
+    ["en", "viewer"],
+] as const)
+    test(`a confirmed hour production resumed survives a lost answer and marks its refusal in ${language}`, async ({
+        page,
+    }) => {
+        const en = language === "en";
+        const text = stopTexts[language];
+        const refusal = en
+            ? "Overlaps another outage."
+            : "Başka bir kesintiyle çakışıyor.";
+        await page.setViewportSize({ width: 390, height: 844 });
+        const data = await site(page, role, language);
+        data.fullStop = true;
+        const sent: Record<string, unknown>[] = [];
+        const confirmed = ["lost", "refused"];
+        await page.route(
+            /\/plants\/21\/(outages\/51\/resolve|change-requests\/incidents)\/$/,
+            (route) => {
+                const body = route.request().postDataJSON() as Record<
+                    string,
+                    unknown
+                >;
+                sent.push(body);
+                if (!body.confirm_large_update)
+                    return route.fulfill({
+                        status: 409,
+                        json: {
+                            code: "outage_update_confirmation_required",
+                            message: "Confirmation required.",
+                            changed_days: 40,
+                            first_date: "2026-11-04",
+                            last_date: "2026-12-13",
+                        },
+                    });
+                return confirmed.shift() === "lost"
+                    ? route.abort("failed")
+                    : route.fulfill({
+                          status: 400,
+                          json: {
+                              code: "invalid_request",
+                              message: refusal,
+                              fields: { ends_at: refusal },
+                          },
+                      });
+            },
+        );
+        await page.goto(outages);
+        const stop = card(page, stopped.title);
+        await stop
+            .getByRole("button", { name: text.resumed, exact: true })
+            .click();
+        const time = stop.getByLabel(text.time, { exact: true });
+        await time.fill("2026-12-14T09:30");
+        const send = en ? "Send for approval" : text.save;
+        const question = stop
+            .locator(".notice")
+            .filter({ hasText: en ? /of 40 days/ : /40 günün tahminini/ });
+        const confirm = question.getByRole("button", {
+            name: send,
+            exact: true,
+        });
+        const alert = stop.getByRole("alert");
+        const unknown = en ? "Outcome unknown" : "Sonuç bilinmiyor";
+
+        await stop
+            .locator("form")
+            .getByRole("button", { name: send, exact: true })
+            .click();
+        await confirm.click();
+        await expect(alert).toHaveCount(1);
+        await expect(alert).toBeFocused();
+        await expect(alert).toContainText(unknown);
+        await expect(time).toHaveValue("2026-12-14T09:30");
+
+        await confirm.click();
+        await expect(alert).toContainText(refusal);
+        await expect(alert).toHaveCount(1);
+        await expect(alert).not.toContainText(unknown);
+        await expect(alert).toBeFocused();
+        await expect(question).toHaveCount(0);
+        await expect(stop.locator(".field-error")).toHaveText(refusal);
+        await alert.getByRole("button").click();
+        await expect(time).toBeFocused();
+        expect(sent.map((body) => !!body.confirm_large_update)).toEqual([
+            false,
+            true,
+            true,
+        ]);
+        expect(sent[2]).toEqual(sent[1]);
+    });
 
 test("a viewer proposes when production resumed", async ({ page }) => {
     const data = await site(page, "viewer");
