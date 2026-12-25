@@ -128,6 +128,25 @@ def test_background_and_reconcile_discovery_bound_queries_and_skip_locked_weathe
     assert seen == [p.pk for p in plants]
 
 
+def test_one_cycle_reads_the_progress_of_five_filling_feeds_and_the_next_goes_on(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(7):
+        weather.plant(str(number), longitude=30 + number)
+    weather.reconcile()
+    feeds = list(WeatherFeed.objects.order_by("pk").values_list("pk", flat=True))
+    assert len(feeds) == 7
+    seen: list[int] = []
+    monkeypatch.setattr(reconcile, "_progress", lambda pk, _now: seen.append(pk))
+
+    reconcile.reconcile_weather_feeds(weather.clock.now)
+    first = seen.copy()
+    reconcile.reconcile_weather_feeds(weather.clock.now)
+
+    assert len(first) == 5
+    assert set(seen[:7]) == set(feeds)
+
+
 def test_shared_point_subscribers_and_publication_leave_turns_unchanged(
     weather: WeatherScenario,
 ) -> None:

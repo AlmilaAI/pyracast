@@ -72,6 +72,7 @@ from pyracast.plants.models import (
     Plant,
 )
 from pyracast.regions.models import Region
+from tests.support.customer_ranks import mail_to
 from tests.support.domain import NOW
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
@@ -712,6 +713,7 @@ def test_weather_withdrawal_preview_digest_is_unchanged_by_shadow_issues(
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
+    mail_to(plant)
     recorded_access(monkeypatch, settings)
     now = MORNING_REF
     monkeypatch.setattr(timezone, "now", lambda: now)
