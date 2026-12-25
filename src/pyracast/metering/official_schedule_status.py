@@ -1,5 +1,5 @@
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal, TypedDict
 
@@ -13,11 +13,12 @@ from pyracast.metering.models import (
     OfficialScheduleBasis,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
+    OfficialScheduleMapping,
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
     ScheduleReceipt,
 )
-from pyracast.metering.official_schedule_discovery import official_schedule_discovery_status
+from pyracast.metering.official_schedule_discovery import current_discoveries
 from pyracast.metering.official_schedule_knowledge import latest_receipts
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
@@ -27,7 +28,6 @@ from pyracast.metering.official_schedule_precedence import (
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
     HISTORY_DAYS,
-    collection_days,
     eligible_collection_mappings,
     eligible_mappings,
     mapping_change_holds,
@@ -108,7 +108,7 @@ class ScheduleCoverage:
 class ScheduleCollectionFacts:
     coverage: ScheduleCoverage | None
     missed: tuple[MissedScheduleDay, ...]
-    review_needed: bool
+    held_day_missing: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,51 +118,112 @@ class ScheduleSteps:
     missed: int
 
 
-def needs_mapping_review(
-    collection: OfficialScheduleCollection, facts: ScheduleCollectionFacts
-) -> bool:
-    return collection.status in ("review", "stopped") or facts.review_needed
+def needs_mapping_review(collection: OfficialScheduleCollection, *, held_day_missing: bool) -> bool:
+    return collection.status in ("review", "stopped") or held_day_missing
 
 
-def schedule_steps(plant: Plant, now: datetime) -> ScheduleSteps:
+def schedule_steps(plant_ids: Collection[int], now: datetime) -> dict[int, ScheduleSteps]:
     today = now.astimezone(TIMEZONE).date()
-    discovery = official_schedule_discovery_status(plant.pk, now=now)
-    collection = schedule_collection(plant, today, discovery, include_refusal=False)
-    facts = schedule_collection_facts(plant, today)
-    return ScheduleSteps(
-        needs_mapping_review(collection, facts),
-        bool(unconfirmed_plan_days(plant)),
-        len(facts.missed),
+    first = _first_collection_day(today)
+    mappings = _collection_mappings(plant_ids, today)
+    collections = _collections(mappings, today, current_discoveries(plant_ids, now=now))
+    days_by_plant = {
+        plant_id: preferred_schedule_days(rows, first, today) for plant_id, rows in mappings.items()
+    }
+    used = {mapping for days in days_by_plant.values() for mapping in days.values()}
+    held_days = {
+        (mapping.pk, day)
+        for days in days_by_plant.values()
+        for day, mapping in days.items()
+        if mapping.on_hold
+    }
+    received = _received(held_days, first, today)
+    settled = _settled_days(used, first, today)
+    unconfirmed = set(
+        _unconfirmed_days(plant_ids).values_list("mapping__plant_id", flat=True).distinct()
     )
+    return {
+        plant_id: ScheduleSteps(
+            review=needs_mapping_review(
+                collections[plant_id], held_day_missing=_held_day_missing(days, received)
+            ),
+            basis=plant_id in unconfirmed,
+            missed=len(_missed_days(days, settled)),
+        )
+        for plant_id, days in days_by_plant.items()
+    }
+
+
+class _Hold(TypedDict):
+    on_hold: bool
+
+
+type _HeldMapping = WithAnnotations[OfficialScheduleMapping, _Hold]
+
+
+def _collection_mappings(plant_ids: Collection[int], today: date) -> dict[int, list[_HeldMapping]]:
+    held = mapping_change_holds().filter(connection_revision_id=OuterRef("connection_revision_id"))
+    mappings: dict[int, list[_HeldMapping]] = {plant_id: [] for plant_id in plant_ids}
+    for mapping in (
+        eligible_collection_mappings()
+        .filter(plant_id__in=plant_ids, starts_on__lte=today)
+        .annotate(on_hold=Exists(held))
+    ):
+        mappings[mapping.plant_id].append(mapping)
+    return mappings
 
 
 def schedule_collection(
-    plant: Plant,
+    plant: Plant, today: date, discovery: ScheduleDiscoveryJob | None
+) -> OfficialScheduleCollection:
+    discoveries = {plant.pk: discovery} if discovery else {}
+    mappings = _collection_mappings((plant.pk,), today)
+    collection = _collections(mappings, today, discoveries)[plant.pk]
+    return replace(collection, refusal=_refusal(plant))
+
+
+def _collections(
+    mappings_by_plant: Mapping[int, list[_HeldMapping]],
     today: date,
+    discoveries: Mapping[int, ScheduleDiscoveryJob],
+) -> dict[int, OfficialScheduleCollection]:
+    connected = set(
+        EpiasConnection.objects.filter(plant_id__in=mappings_by_plant, enabled=True).values_list(
+            "plant_id", flat=True
+        )
+    )
+    return {
+        plant_id: OfficialScheduleCollection(
+            _collection_status(
+                preferred_schedule_days(mappings, today, today).get(today),
+                discoveries.get(plant_id),
+                connected=plant_id in connected,
+                history_available=bool(mappings),
+            ),
+            history_available=bool(mappings),
+        )
+        for plant_id, mappings in mappings_by_plant.items()
+    }
+
+
+def _collection_status(
+    mapping: _HeldMapping | None,
     discovery: ScheduleDiscoveryJob | None,
     *,
-    include_refusal: bool = True,
-) -> OfficialScheduleCollection:
-    mappings = eligible_collection_mappings().filter(plant=plant, starts_on__lte=today)
-    held = mapping_change_holds().filter(connection_revision_id=OuterRef("connection_revision_id"))
-    source, on_hold = preferred_schedule_mappings(mappings, today).annotate(
-        on_hold=Exists(held)
-    ).values_list("source", "on_hold").first() or (None, False)
-    history_available = source is not None or mappings.exists()
+    connected: bool,
+    history_available: bool,
+) -> CollectionStatus:
+    source = mapping.source if mapping else None
     reason = discovery.last_error if discovery else ""
     status: CollectionStatus
     if source == OfficialScheduleSource.MANUAL:
         status = "manual"
-    elif (
-        reason
-        in (
-            OfficialScheduleDiscoveryError.UNMATCHED,
-            OfficialScheduleDiscoveryError.AMBIGUOUS,
-            OfficialScheduleDiscoveryError.MAPPING_CHANGED,
-            OfficialScheduleDiscoveryError.REVOKED,
-        )
-        or on_hold
-    ):
+    elif reason in (
+        OfficialScheduleDiscoveryError.UNMATCHED,
+        OfficialScheduleDiscoveryError.AMBIGUOUS,
+        OfficialScheduleDiscoveryError.MAPPING_CHANGED,
+        OfficialScheduleDiscoveryError.REVOKED,
+    ) or (mapping is not None and mapping.on_hold):
         status = "review"
     elif source == OfficialScheduleSource.EPIAS_PMS:
         status = "verified"
@@ -179,15 +240,13 @@ def schedule_collection(
         status = "unavailable"
     elif discovery and discovery.status == EpiasJobStatus.SUCCEEDED:
         status = "review"
-    elif EpiasConnection.objects.filter(plant=plant, enabled=True).exists():
+    elif connected:
         status = "pending"
     elif history_available:
         status = "historical"
     else:
         status = "disconnected"
-    return OfficialScheduleCollection(
-        status, history_available, _refusal(plant) if include_refusal else ""
-    )
+    return status
 
 
 def _refusal(plant: Plant) -> str:
@@ -216,11 +275,26 @@ def _stored_days_before_confirmation(
     )
 
 
+def _unconfirmed_days(
+    plant_ids: Collection[int],
+) -> QuerySet[WithAnnotations[ScheduleReceipt, StoredDayScope]]:
+    confirmed_from_start = OfficialScheduleBasis.objects.filter(
+        mapping_id=OuterRef("pk"),
+        knowledge__available_at__isnull=False,
+        starts_on__lte=OuterRef("starts_on"),
+    )
+    mappings = eligible_mappings().filter(
+        ~Exists(confirmed_from_start),
+        plant_id__in=plant_ids,
+        source=OfficialScheduleSource.EPIAS_PMS,
+    )
+    return _stored_days_before_confirmation(ScheduleReceipt.objects.filter(mapping__in=mappings))
+
+
 def unconfirmed_plan_days(plant: Plant) -> tuple[UnconfirmedPlanDays, ...]:
-    mappings = eligible_mappings().filter(plant=plant, source=OfficialScheduleSource.EPIAS_PMS)
-    days = _stored_days_before_confirmation(ScheduleReceipt.objects.filter(mapping__in=mappings))
     rows = (
-        days.values("mapping_id", "mapping__starts_on", "scope_end")
+        _unconfirmed_days((plant.pk,))
+        .values("mapping_id", "mapping__starts_on", "scope_end")
         .annotate(days=Count("target_date", distinct=True))
         .order_by("mapping__starts_on", "mapping_id")
         .values_list("mapping_id", "days", "mapping__starts_on", "scope_end")
@@ -255,35 +329,64 @@ def basis_periods(
 
 
 def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFacts:
-    floor = today - (HISTORY_DAYS - 1) * DAY
-    days = collection_days(plant.pk, floor, today)
+    first = _first_collection_day(today)
+    mappings = _collection_mappings((plant.pk,), today)[plant.pk]
+    days = preferred_schedule_days(mappings, first, today)
     expected = {(mapping.pk, day) for day, mapping in days.items()}
-    saved = _received(expected, floor, today)
-    received = {day for _, day in saved}
-    settled = set()
-    missed = []
-    for day, status, is_missed in settled_collection_jobs(days):
-        settled.add(day)
-        if is_missed:
-            missed.append(MissedScheduleDay(day, status == EpiasJobStatus.AWAITING_PUBLICATION))
-    missing = days.keys() - received
-    review_needed = (
-        mapping_change_holds()
-        .filter(connection_revision_id__in={days[day].connection_revision_id for day in missing})
-        .exists()
-    )
+    received = _received(expected, first, today)
+    settled = _settled_days(days.values(), first, today)
     coverage = (
         ScheduleCoverage(
             first=min(days),
-            expected=len(days),
+            expected=len(expected),
             received=len(received),
-            withheld=sum(outcome == "withheld" for outcome in saved.values()),
-            waiting=len(missing - settled),
+            withheld=sum(outcome == "withheld" for outcome in received.values()),
+            waiting=len(expected - received.keys() - settled.keys()),
         )
         if days
         else None
     )
-    return ScheduleCollectionFacts(coverage, tuple(missed), review_needed)
+    return ScheduleCollectionFacts(
+        coverage,
+        _missed_days(days, settled),
+        held_day_missing=_held_day_missing(days, received),
+    )
+
+
+def _first_collection_day(today: date) -> date:
+    return today - (HISTORY_DAYS - 1) * DAY
+
+
+def _settled_days(
+    mappings: Iterable[OfficialScheduleMapping], first: date, last: date
+) -> dict[tuple[int, date], MissedScheduleDay | None]:
+    return {
+        (mapping_id, day): MissedScheduleDay(day, status == EpiasJobStatus.AWAITING_PUBLICATION)
+        if is_missed
+        else None
+        for mapping_id, day, status, is_missed in settled_collection_jobs(
+            {mapping.pk for mapping in mappings}, first, last
+        )
+    }
+
+
+def _missed_days(
+    days: Mapping[date, OfficialScheduleMapping],
+    settled: Mapping[tuple[int, date], MissedScheduleDay | None],
+) -> tuple[MissedScheduleDay, ...]:
+    return tuple(
+        missed
+        for day, mapping in sorted(days.items(), key=lambda item: item[0], reverse=True)
+        if (missed := settled.get((mapping.pk, day))) is not None
+    )
+
+
+def _held_day_missing(
+    days: Mapping[date, _HeldMapping], received: Mapping[tuple[int, date], str]
+) -> bool:
+    return any(
+        mapping.on_hold and (mapping.pk, day) not in received for day, mapping in days.items()
+    )
 
 
 def schedule_progress(plant: Plant, first: date, last: date) -> OfficialScheduleProgress:

@@ -4,23 +4,25 @@ import { useCallback, useState } from "react";
 import { OutageApproval } from "./outage-approval";
 import type { ApprovalLink } from "./loss-placement";
 import { DisplayError } from "@/lib/api/errors";
-import { toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { TextAreaField, formText, type Submitted } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useOutageTitle } from "./outage-title";
-import { dayAfter, plantMidnight } from "@/lib/outage-days";
 import { isPartial } from "@/lib/outages";
 import type { Outage, OutageChange, OutageRow, Workflow } from "./model";
-import { OutageDayField } from "./outage-editor";
 import {
     OutageTimeField,
     plantInstant,
     startOfCurrentMinute,
 } from "./outage-time";
 import styles from "./outage-editor.module.css";
+import {
+    RETURN_DAY_FIELD,
+    PartialReturnFields,
+    partialReturn,
+} from "./return-fields";
 import {
     OutageWorkflowForm,
     type OutageFormState,
@@ -289,21 +291,16 @@ function ResolveOutageForm({
     ...form
 }: FormProps & { onClose: () => void }) {
     const t = useTranslations("Outages");
+    const losses = useTranslations("OpenLosses");
     const [openedAt] = useState(startOfCurrentMinute);
-    const { timezone } = form;
+    const { timezone, direct } = form;
     const partial = isPartial(outage.effect);
     const changeOf = (data: FormData): OutageChange => {
-        const ends = partial
-            ? plantMidnight(data, "ends_at", timezone, t)
-            : plantInstant(data, "ends_at", timezone, t);
-        if (!ends)
-            throw new DisplayError(
-                t(partial ? "chooseBackDay" : "chooseEndTime"),
-            );
+        if (partial) return partialReturn(data, outage, timezone, losses);
+        const ends = plantInstant(data, "ends_at", timezone, t);
+        if (!ends) throw new DisplayError(t("chooseEndTime"));
         if (Date.parse(ends) <= Date.parse(outage.starts_at))
-            throw new DisplayError(
-                t(partial ? "backAfterFirstDay" : "resolutionAfterStart"),
-            );
+            throw new DisplayError(t("resolutionAfterStart"));
         return {
             action: "resolve",
             outage,
@@ -315,22 +312,17 @@ function ResolveOutageForm({
             {...form}
             stale={stale}
             saveLabel={t("save")}
-            dateField='input[name="ends_at"]'
+            dateField={partial ? RETURN_DAY_FIELD : 'input[name="ends_at"]'}
             changeOf={changeOf}
             onSubmit={(data) => onSubmit(changeOf(data))}
             onDiscard={onClose}
             close={{ label: t("closeForm"), onClose }}
         >
             {partial ? (
-                <OutageDayField
-                    label={t("backInService")}
-                    name="ends_at"
+                <PartialReturnFields
+                    outage={outage}
+                    direct={direct}
                     timezone={timezone}
-                    filledFrom={openedAt}
-                    min={dayAfter(
-                        toPlantInput(outage.starts_at, timezone).slice(0, 10),
-                    )}
-                    required
                 />
             ) : (
                 <OutageTimeField

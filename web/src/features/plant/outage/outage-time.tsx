@@ -1,6 +1,6 @@
 "use client";
 import type { useTranslations } from "next-intl";
-import { useState, type Ref } from "react";
+import { useState } from "react";
 import { DisplayError } from "@/lib/api/errors";
 import { fromPlantInput, instant, toPlantInput } from "@/lib/format/time";
 import { Field, formText } from "@/ui/form";
@@ -21,7 +21,6 @@ function originalInstantName(name: OutageTimeName) {
 }
 
 export function OutageTimeField({
-    ref,
     label,
     name,
     timezone,
@@ -29,7 +28,6 @@ export function OutageTimeField({
     required,
     onEdit,
 }: {
-    ref?: Ref<HTMLInputElement>;
     label: string;
     name: OutageTimeName;
     timezone: string;
@@ -41,7 +39,6 @@ export function OutageTimeField({
     return (
         <>
             <Field
-                ref={ref}
                 label={label}
                 name={name}
                 type="datetime-local"
