@@ -26,13 +26,14 @@ from pyracast.method_forecasts.weather_history_progress import (
 )
 from pyracast.method_forecasts.weather_resumption import PASSING_STOPS, is_probing
 from pyracast.notifications.operations import set_recipient_limit
+from pyracast.orchestration.delivery_health import check
 from pyracast.platform_admin.forms import (
     WeatherFeedRetryForm,
     WeatherHistorySettingsForm,
     add_refusal,
     form_data,
 )
-from pyracast.platform_admin.health import presented
+from pyracast.platform_admin.health import presented_with_silent
 from pyracast.platform_admin.read_models import (
     operations_context,
     plant_list_context,
@@ -213,7 +214,8 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     context["set_aside_rows"] = set_aside_rows(context.get("set_aside_spans", []))
     if issue in attention_conditions(now):
         count = len(points) + weather_counts({}, now).get(issue, 0)
-        context["health_filter"] = presented(issue, count)
+        silent = sum(point.silent for point in points) if check(issue).customers_only else 0
+        context["health_filter"] = presented_with_silent(issue, count - silent, silent)
     if form is None:
         form = WeatherHistorySettingsForm(
             initial={
