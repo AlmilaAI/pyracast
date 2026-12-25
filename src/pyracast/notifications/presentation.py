@@ -74,6 +74,7 @@ class ForecastReport(MailIdentity):
     latest_usable_production_day: date | None = None
     old_production_day: date | None = None
     assumed_state: AssumedState | None = None
+    plant_back_at: datetime | None = None
     update_lead: str = ""
     update_details: tuple[str, ...] = ()
     only_today_changed: bool = False
@@ -95,8 +96,27 @@ class ForecastReport(MailIdentity):
 
     @property
     def state_in_service(self) -> AssumedState | None:
-        """Nothing is in service on a day a full outage leaves no hour of."""
-        return None if figure(self.days[-1]).stands_still else self.assumed_state
+        """None for the whole plant, and on a day a full outage leaves no hour of."""
+        state = self.assumed_state
+        if state is None or state.whole_plant or figure(self.days[-1]).stands_still:
+            return None
+        return state
+
+    @property
+    def stations_back(self) -> int:
+        """Stations still out today that tomorrow's forecast counts on."""
+        state = self.assumed_state
+        return state.stations_back if state is not None and self._runs_tomorrow else 0
+
+    @property
+    def plant_runs_again_at(self) -> datetime | None:
+        """When the full stop of this moment ends, if tomorrow's forecast counts on it."""
+        return self.plant_back_at if self._runs_tomorrow else None
+
+    @property
+    def _runs_tomorrow(self) -> bool:
+        shown = figure(self.days[-1])
+        return shown.gap != "missing" and not shown.stands_still
 
     @property
     def unit(self) -> str:
@@ -461,6 +481,9 @@ def present_report(
         old_production_day=decode_optional_day(context.get("old_production_day")),
         assumed_state=AssumedState.from_dict(state)
         if isinstance(state := context.get("assumed_state"), Mapping)
+        else None,
+        plant_back_at=datetime.fromisoformat(back_at)
+        if isinstance(back_at := context.get("plant_back_at"), str)
         else None,
         update_lead=cast(str, context.get("update_lead", "")),
         update_details=tuple(cast(list[str], context.get("update_details", []))),

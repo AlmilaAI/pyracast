@@ -2,6 +2,7 @@ from base64 import b64encode
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.template.loader import render_to_string
@@ -36,6 +37,7 @@ from pyracast.notifications.presentation import (
 from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
+    back_in_service_lines,
     panels_text,
     since_day_text,
     stale_notice,
@@ -234,7 +236,10 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
 def _loss_prompt(
     prompts: tuple[OpenLossPrompt, ...], units: DisplayUnits, mail: ForecastMail
 ) -> dict[str, object]:
-    lines = [_loss_line(prompt, units) for prompt in prompts]
+    return _outage_lines([_loss_line(prompt, units) for prompt in prompts], mail)
+
+
+def _outage_lines(lines: list[str], mail: ForecastMail) -> dict[str, object]:
     return {
         "loss_lines": lines,
         "text_loss_lines": [line.replace(NBSP, " ") for line in lines],
@@ -483,6 +488,9 @@ def _render_report_bodies(
         if loss_prompt is None
         else loss_prompt
     )
+    if back_in_service := back_in_service_lines(report):
+        asked = cast(list[str], resolved_loss_prompt["loss_lines"])
+        resolved_loss_prompt = _outage_lines([*back_in_service, *asked], mail)
     template_context = {
         **resolved_loss_prompt,
         **_zero_price_question(report, mail),

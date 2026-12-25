@@ -359,6 +359,9 @@ def test_a_late_outage_keeps_a_day_of_the_shared_correction_on_it_after_the_way_
         return replace(method(record, days), version=shared)
 
     monkeypatch.setattr(issue_module, "open_blend_v5_shared", corrected)
+    monkeypatch.setattr(
+        issue_module, "record_days", lambda record: dict.fromkeys(record.target_days, 400)
+    )
 
     deliver_forecast_update(state, bypass_admission=True)
     assert not MethodIssueVersion.objects.filter(plant=plant.plant).exists()

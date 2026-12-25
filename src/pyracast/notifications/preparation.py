@@ -632,7 +632,7 @@ def compose(
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     tomorrow_payload = cast(dict[str, object] | None, tomorrow_row["normal"])
     tomorrow_figures = report_summary(tomorrow_payload)
-    if state and not state.whole_plant and _has_data(tomorrow_payload):
+    if state and (state.stations_back or not state.whole_plant) and _has_data(tomorrow_payload):
         context["assumed_state"] = state.as_dict()
     unfinished = tomorrow_figures.get("energy_mwh") is None or not outages_read
     if unfinished and (later := later_mail_by(delivery, now)):

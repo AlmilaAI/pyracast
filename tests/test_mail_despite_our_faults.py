@@ -372,6 +372,9 @@ def test_plants_due_together_wait_for_the_locked_outages_once(morning: Morning) 
             assert len(left) == leaves
             first, second = waits.values()
             assert len(set(first)) == 2
+            if not leaves:
+                # Its claim found them unread, and no later part of the attempt waits in full again.
+                assert first == [first[0], SHORT]
             assert second == [SHORT]
 
     assert len(mail.outbox) == 2

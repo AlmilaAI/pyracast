@@ -20,6 +20,21 @@ msgstr[1] ""
 "Hâlâ devre dışı mı?"
 
 #, python-format
+msgid "%(count)d inverter station counts as in service again from tomorrow."
+msgid_plural ""
+"%(count)d inverter stations count as in service again from tomorrow."
+msgstr[0] ""
+"%(count)d inverter istasyonu yarından itibaren yeniden devrede sayılıyor."
+msgstr[1] ""
+"%(count)d inverter istasyonu yarından itibaren yeniden devrede sayılıyor."
+
+#, python-format
+msgid "%(count)d inverter station counts as in service again."
+msgid_plural "%(count)d inverter stations count as in service again."
+msgstr[0] "%(count)d inverter istasyonu yeniden devrede sayılıyor."
+msgstr[1] "%(count)d inverter istasyonu yeniden devrede sayılıyor."
+
+#, python-format
 msgid "%(count)d inverter station out"
 msgid_plural "%(count)d inverter stations out"
 msgstr[0] "%(count)d inverter istasyonu devre dışı"
@@ -257,6 +272,9 @@ msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
 msgid "If the forecast changes, a new email follows."
 msgstr "Tahmin değişirse yeni e-posta gelir."
 
+msgid "If the outage will last longer, update its end."
+msgstr "Kesinti uzayacaksa bitişini güncelleyin."
+
 #, python-format
 msgid "In service outside the full outage: %(state)s"
 msgstr "Tam kesinti dışında devrede: %(state)s"
@@ -427,9 +445,23 @@ msgstr ""
 "Son üretim kaydı %(day)s. Yeni dosyayı yüklerseniz tahmin yeniden güçlenir."
 
 #, python-format
+msgid "The plant counts as running again from %(time)s today."
+msgstr "Santral bugün %(time)s itibarıyla yeniden çalışıyor sayılıyor."
+
+#, python-format
+msgid "The plant counts as running again from %(time)s tomorrow."
+msgstr "Santral yarın %(time)s itibarıyla yeniden çalışıyor sayılıyor."
+
+#, python-format
+msgid "The plant counts as running again from %(time)s."
+msgstr "Santral %(time)s itibarıyla yeniden çalışıyor sayılıyor."
+
 msgid "The plant counts as running again from today. Still stopped?"
 msgstr ""
 "Santral bugünden itibaren yeniden çalışıyor sayılıyor. Hâlâ duruyor mu?"
+
+msgid "The plant counts as running again from tomorrow."
+msgstr "Santral yarından itibaren yeniden çalışıyor sayılıyor."
 
 #, python-format
 msgid ""

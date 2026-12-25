@@ -1,12 +1,13 @@
-from datetime import date
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from django.utils.translation import gettext as _
-from django.utils.translation import pgettext
+from django.utils.translation import ngettext, pgettext
 
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.notifications.formats import (
     assumed_day,
+    day_text,
     moment_text,
     panel_power_number,
     recorded_day,
@@ -49,6 +50,52 @@ def assumed_state_line(state: AssumedState, report: ForecastReport) -> str:
     if figure(tomorrow).outage == "included":
         return _("In service outside the full outage: %(state)s") % {"state": in_service}
     return _("In service: %(state)s") % {"state": in_service}
+
+
+def _runs_again_text(back_at: datetime, report: ForecastReport) -> str:
+    local = back_at.astimezone(ZoneInfo(report.timezone))
+    clock = {"time": local.strftime("%H:%M")}
+    if local.date() == report.days[0].day:
+        return _("The plant counts as running again from %(time)s today.") % clock
+    if local.hour or local.minute:
+        return _("The plant counts as running again from %(time)s tomorrow.") % clock
+    return _("The plant counts as running again from tomorrow.")
+
+
+def back_in_service_lines(report: ForecastReport) -> list[str]:
+    """Said on the day tomorrow's plan is filed, while a longer outage can still be recorded."""
+    counted = []
+    if stations := report.stations_back:
+        counted.append(
+            ngettext(
+                "%(count)d inverter station counts as in service again from tomorrow.",
+                "%(count)d inverter stations count as in service again from tomorrow.",
+                stations,
+            )
+            % {"count": stations}
+        )
+    if back_at := report.plant_runs_again_at:
+        counted.append(_runs_again_text(back_at, report))
+    return [f"{line} {_('If the outage will last longer, update its end.')}" for line in counted]
+
+
+def back_in_service_notes(report: ForecastReport) -> list[str]:
+    """For the workbook, which is passed on: with the date, and without a request."""
+    notes = []
+    if stations := report.stations_back:
+        line = ngettext(
+            "%(count)d inverter station counts as in service again.",
+            "%(count)d inverter stations count as in service again.",
+            stations,
+        ) % {"count": stations}
+        notes.append(f"{day_text(report.days[-1].day)}: {line}")
+    if back_at := report.plant_runs_again_at:
+        local = back_at.astimezone(ZoneInfo(report.timezone))
+        line = _("The plant counts as running again from %(time)s.") % {
+            "time": local.strftime("%H:%M")
+        }
+        notes.append(f"{day_text(local.date())}: {line}")
+    return notes
 
 
 def unchecked_outages_line(report: ForecastReport) -> str:

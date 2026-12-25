@@ -1,0 +1,85 @@
+"""A plant under invented clouds, whose sky stays inside what `open-blend-v6` learnt."""
+
+from datetime import timedelta
+from types import MappingProxyType
+
+import pytest
+from django.conf import LazySettings
+from django.contrib.auth.models import User
+from django.utils import timezone
+
+from pyracast.forecast_method.contract import Site
+from pyracast.method_forecasts import forecast_update_runtime as updates
+from pyracast.method_forecasts.forecast_update_scope import DueCall
+from pyracast.plants.models import MethodIssue, Plant, PlantCapacity
+from tests.support import morning_history
+from tests.support.centre_weather import cloud_of, keep_history, weather_hour
+from tests.support.morning_history import (
+    AFTER,
+    DAY,
+    HOUR,
+    REFERENCE,
+    TODAY,
+    TOMORROW,
+    make_tracker_site,
+    seed_meter_days,
+    seed_weather_history,
+    solar_transport,
+)
+
+SITE = Site(39.0, 35.0, 1000.0)
+CENTRE_DAYS = 40
+
+
+def _shine(monkeypatch: pytest.MonkeyPatch, named_after: timedelta) -> None:
+    monkeypatch.setattr(
+        morning_history,
+        "_solar_point",
+        lambda at, model: weather_hour(
+            SITE, at - named_after, morning_history.MODEL_FACTORS[model]
+        ),
+    )
+
+
+def clouded_plant(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, record_days: int
+) -> tuple[User, Plant]:
+    """With readings until yesterday and the weather centres' runs until today."""
+    solar_transport(monkeypatch, settings)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    first = TODAY - record_days * DAY
+    member, _, _, _, plant = make_tracker_site(label="tomorrow", first_day=first)
+    _shine(monkeypatch, timedelta(0))
+    seed_weather_history(39.0, 35.0, first, TODAY - DAY)
+    seed_meter_days(
+        plant, member, first, TODAY - DAY, share=lambda hour: 0.6 * cloud_of(hour.date())
+    )
+    # The provider names an hour by its end.
+    _shine(monkeypatch, HOUR)
+    keep_history(SITE, TODAY - min(record_days, CENTRE_DAYS) * DAY, TODAY)
+    return member, plant
+
+
+def updated(
+    rows: list[MethodIssue], capacity: PlantCapacity, incident_revision_ids: tuple[int, ...] = ()
+) -> dict[int, updates._Recalculated]:
+    """The issues of the days ahead, computed again with another capacity or with outages."""
+    (group,) = updates._prepared_together(rows)
+    due = DueCall(
+        call_key=(rows[0].plant_id, REFERENCE, REFERENCE),  # type: ignore[arg-type]
+        lane="",
+        priority_band=0,
+        focus_date=TOMORROW,
+        directly_covered=True,
+        automatic_candidate=True,
+        target_call_fingerprint="",
+        reason="",
+        target_days=(TOMORROW, AFTER),
+        issue_ids=tuple(row.pk for row in rows),
+        day_fingerprints=MappingProxyType({}),
+        incident_revision_ids=incident_revision_ids,
+        capacity=capacity,
+    )
+    return updates._recalculate(
+        group, due, "Europe/Istanbul", known_at=REFERENCE + HOUR, started=0.0
+    )
