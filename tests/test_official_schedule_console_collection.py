@@ -800,7 +800,7 @@ def test_withheld_days_settle_without_alarms_show_received_and_allow_recheck(
     assert (progress.archived, progress.withheld, progress.missing) == (0, 1, 0)
     assert latest_schedule_archive(plant) is None
     assert not unconfirmed_plan_days(plant)
-    steps = schedule_steps(plant, NOW)
+    steps = schedule_steps([plant.pk], NOW)[plant.pk]
     assert not (steps.basis)
     assert not (steps.review)
     assert not (steps.missed)

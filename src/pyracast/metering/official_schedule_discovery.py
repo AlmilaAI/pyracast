@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
@@ -335,10 +336,16 @@ def actionable_discovery_jobs(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
     )
 
 
-def official_schedule_discovery_status(
-    plant_id: int, *, now: datetime
-) -> ScheduleDiscoveryJob | None:
-    manual = _current_mappings(now).filter(plant_id=plant_id, connection_revision__isnull=True)
-    return ScheduleDiscoveryJob.objects.filter(
-        ~Exists(manual), connection_revision__in=_revisions().filter(connection__plant_id=plant_id)
-    ).first()
+def current_discoveries(
+    plant_ids: Collection[int], *, now: datetime
+) -> dict[int, ScheduleDiscoveryJob]:
+    """The search for each plant's market unit; none for a plant whose link was set by hand."""
+    manual = _current_mappings(now).filter(
+        plant_id=OuterRef("connection_revision__connection__plant_id"),
+        connection_revision__isnull=True,
+    )
+    jobs = ScheduleDiscoveryJob.objects.filter(
+        ~Exists(manual),
+        connection_revision__in=_revisions().filter(connection__plant_id__in=plant_ids),
+    ).select_related("connection_revision__connection")
+    return {job.connection_revision.connection.plant_id: job for job in jobs}
