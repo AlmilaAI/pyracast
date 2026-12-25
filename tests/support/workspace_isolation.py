@@ -1993,7 +1993,10 @@ PAGED = (
     PLANT + "outages/",
 )
 REPORTS = (PLANT + "performance/", PLANT + "performance/export/")
-INCIDENT_FORM = _body({pointer: _incident_value(pointer) for pointer in INCIDENT_VALUES})
+INCIDENT_FORM = _body(
+    {pointer: _incident_value(pointer) for pointer in INCIDENT_VALUES}
+    | {"/stations/inverter_station_count": AMOUNT}
+)
 
 # Inputs that name no record of any workspace, each with the reason it cannot reach another one.
 NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
