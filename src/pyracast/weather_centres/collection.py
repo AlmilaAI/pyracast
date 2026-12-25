@@ -219,7 +219,7 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter) -> None:
         row.gap,
         row.seconds,
         row.downloaded_bytes,
-        len(points),
+        0 if row.gap else len(points),
         len(row.layout.get("points", ())),
     )
 

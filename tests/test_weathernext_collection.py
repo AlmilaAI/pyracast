@@ -237,7 +237,9 @@ def test_a_damaged_run_of_the_evening_does_not_keep_that_of_dawn_out(
 
 
 def test_after_the_last_look_a_run_is_a_gap_and_nothing_is_asked(
-    service: WeatherNextService, at: Callable[[datetime], None]
+    service: WeatherNextService,
+    at: Callable[[datetime], None],
+    pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
     at(last_look(DAY) + timedelta(hours=1))
 
@@ -245,6 +247,7 @@ def test_after_the_last_look_a_run_is_a_gap_and_nothing_is_asked(
 
     assert CentreRun.objects.get().gap == "missing"
     assert service.requests == []
+    assert "points_asked=0 points_kept=0" in pyracast_logs.text
 
 
 def test_runs_are_wanted_from_their_usual_hour_and_for_no_past_day() -> None:

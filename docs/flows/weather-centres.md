@@ -35,7 +35,7 @@ weather points, and the mean of Google's WeatherNext 3 at the weather points.
   after the answer, and the numbers must differ from the other run of that day at the points both hold; the run
   is thus inferred, not proven. A run that was replaced, or not read by the last look, is a gap at once.
   A point without a whole day is left out and not asked again: its plants go without this source. The log's
-  `centre_run_kept` counts the points asked and kept.
+  `centre_run_kept` counts the points asked and kept, none for a gap.
 - Its requests are metered as morning work. A refusal, limit or price of its address stays on the receipt and
   never closes the paid road; while the account itself is refused or paused it is not asked.
 - To stop a source, stop asking for it and take it out of the light sources in
