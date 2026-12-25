@@ -822,7 +822,7 @@ def test_unlicensed_grid_level_assumed_refused_and_preserved_across_correct_and_
             "first_day": day2,
             "licence_kind": "unlicensed",
             "seller": "incumbent_supplier",
-            "feeds_consumer_at_connection_point": True,
+            "feeds_consumer_at_connection_point": False,
         },
         content_type="application/json",
     )

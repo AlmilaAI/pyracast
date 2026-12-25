@@ -230,7 +230,6 @@ CUSTOMER_FIELDS = {
     "conflict",
     "connection",
     "connection_power_mw",
-    "contract_power_kw",
     "count",
     "coupling",
     "coverage_fraction",
@@ -260,8 +259,6 @@ CUSTOMER_FIELDS = {
     "gcr",
     "grid_level",
     "grid_level_source",
-    "group_code",
-    "group_name",
     "in_licence",
     "in_market_unit",
     "inverter_capacity_source",
@@ -314,7 +311,6 @@ CUSTOMER_FIELDS = {
     "end_date",
     "ended_from_production",
     "ends_at",
-    "ends_before",
     "energy",
     "entry",
     "evaluated_at",
@@ -405,10 +401,8 @@ CUSTOMER_FIELDS = {
     "member_roles",
     "member_set",
     "members",
-    "membership_id",
     "memberships",
     "message",
-    "meter_code",
     "mfa_required",
     "mode",
     "mounting_type",
@@ -426,7 +420,6 @@ CUSTOMER_FIELDS = {
     "open_loss_recorded_by",
     "operation",
     "options",
-    "organization_id",
     "outage",
     "outage_scenario",
     "page",
@@ -505,7 +498,6 @@ CUSTOMER_FIELDS = {
     "role",
     "rows",
     "rule",
-    "same_metering_point",
     "scheduled_for",
     "scheme",
     "scheme_ends_on",
@@ -531,7 +523,6 @@ CUSTOMER_FIELDS = {
     "start",
     "start_date",
     "starts_at",
-    "starts_on",
     "state",
     "stations_back",
     "stations_out",
@@ -957,7 +948,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 25
+    assert len(routes) == 24
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
