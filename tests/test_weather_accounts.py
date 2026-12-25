@@ -31,7 +31,7 @@ from pyracast.openmeteo.satellite import SatelliteRequest
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
 from pyracast.trash import RETENTION, purge_expired, trash_region
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.morning import DAY, REFERENCE, TICK, Morning, morning_version
@@ -231,7 +231,7 @@ def test_console_settings_roles_csrf_step_up_and_en_tr_390_1280(weather: Weather
     )
     data = {"action": "save_weather_terms"}
     assert verified_admin(enforce_csrf_checks=True)[0].post(SETTINGS, data).status_code == 403
-    stale = verified_admin(confirmed=False)[0].post(SETTINGS, data)
+    stale = expired_admin()[0].post(SETTINGS, data)
     assert stale.status_code == 403
     assert "X-Console-Confirmation" in stale
 

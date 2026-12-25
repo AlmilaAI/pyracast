@@ -826,27 +826,6 @@ msgstr "%(resource)s değiştirildi"
 msgid "Changes"
 msgstr "Değişiklikler"
 
-msgid ""
-"Changes in the console need a recent confirmation with your authenticator."
-msgstr ""
-"Konsoldaki değişiklikler, doğrulama uygulamanızla yakın zamanda verilmiş bir"
-" onay gerektirir."
-
-msgid "Changes in the console need a recent confirmation with your passkey."
-msgstr ""
-"Konsoldaki değişiklikler, geçiş anahtarınızla yakın zamanda verilmiş bir "
-"onay gerektirir."
-
-msgid "Changes need a recent confirmation with your authenticator."
-msgstr ""
-"Değişiklikler, doğrulama uygulamanızla yakın zamanda verilmiş bir onay "
-"gerektirir."
-
-msgid "Changes need a recent confirmation with your passkey."
-msgstr ""
-"Değişiklikler, geçiş anahtarınızla yakın zamanda verilmiş bir onay "
-"gerektirir."
-
 msgid "Charges from grid"
 msgstr "Şebekeden şarj"
 
@@ -5086,6 +5065,13 @@ msgid ""
 msgstr ""
 "Giderken bağlantı koptu. Posta kutusunun gönderilenlerine bakın; "
 "kendiliğinden yeniden gönderilmez."
+
+msgid "The console needs a recent confirmation with your authenticator."
+msgstr ""
+"Konsol, doğrulama uygulamanızla yakın zamanda verilmiş bir onay ister."
+
+msgid "The console needs a recent confirmation with your passkey."
+msgstr "Konsol, geçiş anahtarınızla yakın zamanda verilmiş bir onay ister."
 
 msgid "The copy goes to %(address)s."
 msgstr "Kopyanın gideceği adres: %(address)s."

@@ -64,7 +64,7 @@ from pyracast.orchestration.kinds import OFFICIAL_SCHEDULE, OFFICIAL_SCHEDULE_DI
 from pyracast.plants.models import Plant
 from pyracast.platform_admin import official_schedule_catalog
 from pyracast.platform_admin import official_schedules as schedules_console
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
 from tests.support.job_states import await_official_schedule_publication
@@ -841,7 +841,7 @@ def test_console_checks_market_identity_and_operator_proof_before_queueing(
 ) -> None:
     system, plant, _provider = setup
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
-    client, unconfirmed = verified_admin(confirmed=False)
+    client, unconfirmed = expired_admin()
     assert (
         client.post(url, {"action": "backfill", "first": TODAY, "last": TODAY}).status_code == 403
     )

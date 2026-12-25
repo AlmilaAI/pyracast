@@ -44,7 +44,7 @@ export async function checkPage(page: Page, testInfo: TestInfo, name: string) {
     ).toEqual([]);
 }
 
-// Recovery codes answer both second-factor prompts: an authenticator code minted from the clock
+// Recovery codes answer the second-factor prompts: an authenticator code minted from the clock
 // can reach the server in the next 30-second step and be refused; auth-security.spec.ts and the
 // backend tests cover authenticator codes.
 export async function signInToConsole(
@@ -53,7 +53,7 @@ export async function signInToConsole(
     password: string,
     recoveryCodes: string,
 ) {
-    const [signInCode, confirmationCode] = recoveryCodes.split(",");
+    const [signInCode] = recoveryCodes.split(",");
     await page.goto("/app/");
     await page.getByLabel("Email", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
@@ -69,13 +69,9 @@ export async function signInToConsole(
         .fill(signInCode!);
     await page.getByRole("button", { name: "Verify code" }).click();
     await expect(page).toHaveURL("/admin/");
-    // Console writes need a confirmation after sign-in.
-    await page
-        .getByRole("link", { name: "Confirm with your authenticator" })
-        .click();
-    await page
-        .getByLabel("Authenticator or recovery code")
-        .fill(confirmationCode!);
+}
+
+export async function confirmWithCode(page: Page, recoveryCode: string) {
+    await page.getByLabel("Authenticator or recovery code").fill(recoveryCode);
     await page.getByRole("button", { name: "Confirm", exact: true }).click();
-    await expect(page).toHaveURL("/admin/");
 }
