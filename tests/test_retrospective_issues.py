@@ -358,7 +358,8 @@ def test_a_licensed_plant_compares_one_unmarked_estimate_before_its_first_live_d
     assert compared["forecast_error_average_mwh"] == pytest.approx(3.0)
     assert "forecast_basis" not in compared
     # The stations a forecast counted on are named for days made in advance as well.
-    assert compared.pop("assumed_state") is None
+    assumed_state = compared.pop("assumed_state")
+    assert assumed_state is None
     assert "simulated" not in str(compared).lower()
     assert "assumed" not in str(compared).lower()
 
