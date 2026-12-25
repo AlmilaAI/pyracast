@@ -34,6 +34,8 @@ review plants and workspaces, change settings and read records.
 - A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight and on at once; an
   accepted offer covering later days refuses the end. It leads to the page of its last forecast email
   (`src/pyracast/platform_admin/last_mail_day.py`); the workspace's page gives several plants a trial.
+- An approved plant of an internal workspace can be
+  [emptied](plant-trash-and-restore.md#emptying-a-test-plant).
 - Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their plant's comparison, sent only after each was opened,
@@ -52,7 +54,8 @@ review plants and workspaces, change settings and read records.
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
 - Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
   (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
-- Approval and location review show initial calls and extra earlier weather at the requested point.
+- Approval and location review show initial calls and extra earlier weather at the requested point;
+  an internal plant buys none.
   Settings shows shared stops and retries [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings
   takes verified terms, opening balances or exposure estimates and resolves incidents with dated

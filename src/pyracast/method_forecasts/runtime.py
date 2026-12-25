@@ -151,7 +151,7 @@ class Scope:
         plant = lock_plant_for_forecast(self.tenant_id, self.region_id, self.plant_id)
         if plant is None:
             return None
-        jobs = MethodSlotJob.objects.select_for_update()
+        jobs = MethodSlotJob.objects.select_for_update().filter(pk=self.job_id)
         if verify:
             lease, attempt = verify
             now = timezone.now()
@@ -186,7 +186,9 @@ class Scope:
                         reviewed_at__gt=lease.job.slot_at,
                     )
                 ),
-            ).get(pk=self.job_id)
+            ).first()
+            if verified is None:
+                return None
             if owns(verified, lease.token, SlotStatus.RUNNING, now) and (
                 verified.withdrawn or verified.current_facts_id != lease.facts.pk
             ):
@@ -196,10 +198,11 @@ class Scope:
         latest_inc = IncidentRevision.objects.filter(incident__plant_id=self.plant_id).order_by(
             "-pk"
         )
-        job = jobs.annotate(latest_incident_revision_id=Subquery(latest_inc.values("pk")[:1])).get(
-            pk=self.job_id
-        )
-        job.plant = plant
+        job = jobs.annotate(
+            latest_incident_revision_id=Subquery(latest_inc.values("pk")[:1])
+        ).first()
+        if job is not None:
+            job.plant = plant
         return job
 
 

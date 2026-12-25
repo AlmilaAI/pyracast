@@ -18,7 +18,7 @@
   </dl>
 {% endblock %}
 {% block content %}
-  {% if action_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors or delivery_form.errors %}
+  {% if action_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors or delivery_form.errors or reset_form.errors %}
     <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
       <h2 id="errors-title">{% translate "Review the changes" %}</h2>
       {% if action_form.errors %}{% include "admin/workspace/form_errors.html" with form=action_form %}{% endif %}
@@ -38,6 +38,7 @@
       {% if regime_evidence_form.errors %}{% include "admin/workspace/form_errors.html" with form=regime_evidence_form %}{% endif %}
       {% if grid_level_form.errors %}{% include "admin/workspace/form_errors.html" with form=grid_level_form %}{% endif %}
       {% if delivery_form.errors %}{% include "admin/workspace/form_errors.html" with form=delivery_form %}{% endif %}
+      {% if reset_form.errors %}{% include "admin/workspace/form_errors.html" with form=reset_form %}{% endif %}
     </section>
   {% endif %}
   {% if silent_record %}
@@ -441,4 +442,6 @@
       {% endif %}
     </section>
   {% endif %}
+
+  {% if reset %}{% include "admin/regions/region/reset.html" %}{% endif %}
 {% endblock %}
