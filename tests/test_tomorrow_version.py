@@ -21,7 +21,7 @@ from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import gate, inputs, issue
-from pyracast.method_forecasts.centre_weather import read_source
+from pyracast.method_forecasts.centre_weather import read_source, sources_of
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.replay_reads import ReplayArms, replay_report, run_arm
@@ -437,7 +437,7 @@ def test_a_plant_that_came_after_the_reading_of_the_points_goes_without_them() -
     keep(SITE, ensemble_run(TOMORROW), cloud_run(TOMORROW), weathernext_runs(TOMORROW)[0])
     newcomer = Site(37.5, 33.0, 1000.0)
 
-    held = {source: set(_read(source, newcomer)) for source in Source}
+    held = {source: set(_read(source, newcomer)) for source in sources_of(LAST_DAYS)}
 
     assert held == {
         Source.ENSEMBLE: {TOMORROW},
