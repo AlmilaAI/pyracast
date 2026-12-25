@@ -4913,6 +4913,9 @@ msgstr "Bazı eski günler için veri alınamıyor."
 msgid "Some hours could not be calculated"
 msgstr "Bazı saatler hesaplanamadı"
 
+msgid "Some plants could not be read."
+msgstr "Bazı santraller okunamadı."
+
 msgid "Some requests must wait to protect capacity for operations."
 msgstr "İşletme kapasitesini korumak için bazı istekler bekleyecek."
 

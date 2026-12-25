@@ -63,9 +63,10 @@
             progress.value += 1;
             showFilledSections();
         }
-        state.textContent = state.dataset.finished;
+        const complete = unread.children.length === 0;
+        state.textContent = complete ? state.dataset.finished : state.dataset.incomplete;
         progress.hidden = true;
-        page.querySelector("[data-no-lead]").hidden = leads.children.length > 0;
+        page.querySelector("[data-no-lead]").hidden = !complete || leads.children.length > 0;
     }
 
     void readAll();

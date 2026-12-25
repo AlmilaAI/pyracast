@@ -7,7 +7,7 @@
 {% block lead %}<p class="lead">{% translate "Our mean hourly error in daylight beside the first KGÜP." %} {% blocktranslate with date=closes_on|date:"j F" %}{{ next_month }} can be compared from {{ date }}.{% endblocktranslate %}</p>{% endblock %}
 {% block content %}<div data-plant-leads>
   {% if plants %}
-  <p class="row-meta" role="status" data-reading-state data-finished="{% translate "All plants are read." %}">{% blocktranslate count counter=plants|length %}Reading {{ counter }} plant, about a second each.{% plural %}Reading {{ counter }} plants, about a second each.{% endblocktranslate %}</p>
+  <p class="row-meta" role="status" data-reading-state data-finished="{% translate "All plants are read." %}" data-incomplete="{% translate "Some plants could not be read." %}">{% blocktranslate count counter=plants|length %}Reading {{ counter }} plant, about a second each.{% plural %}Reading {{ counter }} plants, about a second each.{% endblocktranslate %}</p>
   <progress max="{{ plants|length }}" value="0" aria-label="{% translate "Plants read" %}"></progress>
   <p class="callout callout--warn" role="alert" data-stopped hidden>{% translate "Reading stopped. Reload the page to go on." %}</p>
   <section class="panel" aria-labelledby="leads-title">
