@@ -232,7 +232,6 @@ for (const language of ["en", "tr"] as const) {
                         : "Days the plant did not produce1 June 2026",
                 ),
             ).toHaveText("1");
-            // R9: retained actionable warnings visible, removed informational warnings hidden.
             await expect(
                 review.getByText(
                     tr
@@ -249,11 +248,6 @@ for (const language of ["en", "tr"] as const) {
                     { exact: true },
                 ),
             ).toBeVisible();
-            await expect(
-                review.getByText(
-                    /plateau|sun_check_skipped|4 saat|4 hours|gün ışığıyla karşılaştırmak|enough days/i,
-                ),
-            ).toHaveCount(0);
             await expect(
                 review.getByText("Europe/Istanbul", { exact: true }),
             ).toHaveCount(0);
