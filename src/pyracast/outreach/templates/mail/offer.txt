@@ -2,7 +2,7 @@
 
 {% if message %}{{ message }}
 
-{% endif %}{{ offer.plant_name }} için {{ offer.years }} üretim tahmini hizmeti teklifimizi (No {{ offer.number }}) ekte sunuyoruz.
+{% endif %}{{ offer.plant_name }} için {{ offer.years }} üretim tahmini hizmeti teklifimizi (No {{ offer.number }}) ekte sunuyoruz{% if offer.replaces %}; {{ offer.replaces }} sayılı teklifin yerini alır{% endif %}.
 
 {{ offer.price_label }} {{ offer.net }} + KDV
 Bugünkü {{ offer.vat }} KDV ile {{ offer.total }}
