@@ -26,22 +26,8 @@ const importsPath =
 const jobPath = `${importsPath}{job_id}/` as const;
 type Job = components["schemas"]["ProductionImportOutput"];
 type Answers = components["schemas"]["ImportAnswersInput"];
-type Unit = NonNullable<Answers["unit"]>;
-type Column = {
-    column: string;
-    fits_capacity: boolean;
-    refusal_code?: "no_unit_fits" | "formula_column";
-    non_empty?: number;
-    samples?: string[];
-    inferred_unit?: Unit;
-    unit_choices: Unit[];
-    example_producing_row: Partial<{
-        raw: string;
-        start: string;
-        end: string;
-        value: string;
-    }>;
-};
+type Review = Job["review"];
+type RefusalCode = NonNullable<Review["refusal_code"]>;
 const OPEN = new Set(["uploaded", "analysing", "review", "queued", "writing"]);
 const BUSY = new Set(["uploading", "posting", "downloading"]);
 const counts = [
@@ -60,56 +46,6 @@ const findings = [
     "night_output",
     "no_production",
 ] as const;
-type Finding = { count: number; days: number; first_days: string[] };
-type Refusals = Record<string, number>;
-type Progress = {
-    days_done: number;
-    days_total: number;
-    written: number;
-    unchanged: number;
-    refused: number;
-    gap_intervals: number;
-    refused_by_reason?: Refusals;
-    sensor_readings?: number;
-};
-type Sensor = {
-    quantity: "light" | "panel_temperature";
-    first_day: string;
-    last_day: string;
-    coverage_percent: number;
-};
-type Review = {
-    writable?: number;
-    unchanged?: number;
-    displaced_typed?: number;
-    displaced_imported?: number;
-    displaced_earlier_entered?: number;
-    displaced_meter?: number;
-    standing_still?: number;
-    findings?: Partial<Record<(typeof findings)[number], Finding>>;
-    refused?: number;
-    gap_intervals?: number;
-    column_options: Column[];
-    period?: { first_day: string; last_day: string; days: number };
-    questions: string[];
-    light_options?: string[];
-    sensors?: Sensor[];
-    column?: string;
-    samples?: { raw: string; start: string; end: string; energy_mwh: number }[];
-    refused_by_reason?: Refusals;
-    warnings: (
-        | "sun_offset_warning"
-        | "timestamp_edge_sun_mismatch"
-        | "plateau"
-        | "sun_check_skipped"
-    )[];
-    offset_minutes?: number;
-    offset_periods?: { first_day: string; last_day: string }[];
-    file_basis?: Job["measurement_basis"];
-    refusal_code?: string;
-    interval_lengths?: number[];
-    mixed_days?: Finding;
-};
 type Action =
     | { kind: "idle" | "uploading" | "posting" | "downloading" }
     | { kind: "error"; text: string }
@@ -118,7 +54,7 @@ type Action =
 function useReasons() {
     const locale = useLocale();
     const reason = useCodeLabel("ProductionImport.reasons");
-    return (totals: Refusals = {}) =>
+    return (totals: Review["refused_by_reason"] = {}) =>
         Object.entries(totals)
             .map(([key, count]) => {
                 const label = reason(key, "");
@@ -133,7 +69,7 @@ function useReasons() {
 }
 
 function namedDays(
-    { first_days, days }: Finding,
+    { first_days, days }: NonNullable<Review["mixed_days"]>,
     t: ReturnType<typeof useTranslations<"ProductionImport">>,
     format: ReturnType<typeof useFormat>,
 ) {
@@ -160,6 +96,50 @@ function timeShift(
     };
 }
 
+function useRefusal() {
+    const t = useTranslations("ProductionImport");
+    const format = useFormat();
+    const label = useLabel();
+    return ({ review, measurement_basis }: Job, code: RefusalCode): string => {
+        switch (code) {
+            case "column_without_heading":
+            case "empty_file":
+            case "file_limits":
+            case "formula_column":
+            case "no_production_column":
+            case "no_times":
+            case "no_unit_fits":
+            case "no_valid_rows":
+            case "repeated_heading":
+            case "sheets_differ":
+            case "unreadable_file":
+            case "zero_power_ceiling":
+                return t(code);
+            case "unsupported_interval":
+                return review.mixed_days
+                    ? t("mixed_days", {
+                          days: namedDays(review.mixed_days, t, format),
+                      })
+                    : t(code);
+            case "sun_offset_exceeded":
+                return t(code, timeShift(review, format));
+            case "wrong_meter_basis":
+                return review.file_basis
+                    ? t(code, {
+                          fileBasis: label(
+                              "MeasurementBasis",
+                              review.file_basis,
+                          ),
+                          plantBasis: label(
+                              "MeasurementBasis",
+                              measurement_basis,
+                          ),
+                      })
+                    : t("refused");
+        }
+    };
+}
+
 function ImportStatus({
     job,
     status,
@@ -168,11 +148,9 @@ function ImportStatus({
     status: Exclude<Job["status"], "review">;
 }) {
     const t = useTranslations("ProductionImport");
-    const format = useFormat();
-    const label = useLabel();
+    const refusal = useRefusal();
     const describe = useReasons();
-    const progress = job.progress as Progress;
-    const review = job.review as Review;
+    const { progress } = job;
     const { written, unchanged, refused, gap_intervals: gaps } = progress;
     switch (status) {
         case "uploaded":
@@ -186,7 +164,7 @@ function ImportStatus({
             )
                 return t("queued");
             return t("writing", {
-                done: progress.days_done,
+                done: progress.days_done ?? 0,
                 total: progress.days_total,
             });
         case "succeeded":
@@ -209,39 +187,9 @@ function ImportStatus({
                 .filter(Boolean)
                 .join(" · ");
         case "refused": {
-            const code = review.refusal_code;
-            switch (code) {
-                case "no_times":
-                case "formula_column":
-                case "no_valid_rows":
-                case "no_unit_fits":
-                case "zero_power_ceiling":
-                case "file_limits":
-                    return t(code);
-                case "unsupported_interval":
-                    return review.mixed_days
-                        ? t("mixed_days", {
-                              days: namedDays(review.mixed_days, t, format),
-                          })
-                        : t(code);
-                case "sun_offset_exceeded":
-                    return t(code, timeShift(review, format));
-                case "wrong_meter_basis":
-                    return review.file_basis
-                        ? t(code, {
-                              fileBasis: label(
-                                  "MeasurementBasis",
-                                  review.file_basis,
-                              ),
-                              plantBasis: label(
-                                  "MeasurementBasis",
-                                  job.measurement_basis,
-                              ),
-                          })
-                        : t("refused");
-                default:
-                    return t("read_error");
-            }
+            const code = job.review.refusal_code;
+            // A stored review or a newer server can name a cause this page does not know.
+            return (code && refusal(job, code)) ?? t("read_error");
         }
         case "stopped": {
             const key =
@@ -260,7 +208,11 @@ function ImportStatus({
     }
 }
 
-function FoundSensors({ sensors }: { sensors: Sensor[] }) {
+function FoundSensors({
+    sensors,
+}: {
+    sensors: NonNullable<Review["sensors"]>;
+}) {
     const t = useTranslations("ProductionImport.sensors");
     const format = useFormat();
     const [shown, other] = sensors;
@@ -295,9 +247,14 @@ function ReviewImport({
     const format = useFormat();
     const label = useLabel();
     const describe = useReasons();
-    const review = job.review as Review;
     const locale = useLocale();
-    const { questions, column_options: columns, period } = review;
+    const { review } = job;
+    const {
+        questions = [],
+        column_options: columns = [],
+        warnings = [],
+        period,
+    } = review;
     const displacedSaved =
         (review.displaced_imported || 0) +
         (review.displaced_earlier_entered || 0) +
@@ -380,14 +337,11 @@ function ReviewImport({
                     </strong>
                 </div>
             ))}
-            {review.warnings.map((key) =>
-                key === "sun_offset_warning" ||
-                key === "timestamp_edge_sun_mismatch" ? (
-                    <p className="notice" key={key}>
-                        {t(key, timeShift(review, format))}
-                    </p>
-                ) : null,
-            )}
+            {warnings.map((key) => (
+                <p className="notice" key={key}>
+                    {t(key, timeShift(review, format))}
+                </p>
+            ))}
             <dl className="import-counts">
                 {counts.map((key) => {
                     const value =
@@ -472,7 +426,7 @@ function ReviewImport({
                 {asking && !!column?.non_empty && (
                     <p className="fine">
                         {t("rows", { count: column.non_empty })} ·{" "}
-                        {column.samples?.join(" · ")}
+                        {column.samples.join(" · ")}
                     </p>
                 )}
                 {impossible && (
@@ -757,7 +711,7 @@ export function ProductionImport({
     const path = job?.id ? { ...scope, job_id: job.id } : null;
     const running =
         job?.status === "writing" || (job?.status === "queued" && !held);
-    const progress = job?.progress as Progress | undefined;
+    const progress = job?.progress;
     const controls = job && (
         <>
             {job.has_refused_rows && path && (

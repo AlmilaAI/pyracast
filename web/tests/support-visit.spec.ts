@@ -1120,6 +1120,7 @@ for (const [language, failedTitle, error, deadline] of [
         ).toEqual([
             "GET /api/tenants/",
             "GET /api/tenants/7/sites/",
+            "GET /api/tenants/7/regions/11/plants/21/forecast/",
             "POST /api/session/support/end/",
             "POST /api/session/support/end/",
         ]);
@@ -1613,6 +1614,7 @@ test("after a failed Leave the visit shows no figure, sends no workspace request
     expect(session.requests.map(({ path }) => path)).toEqual([
         "/api/tenants/",
         portfolioPath,
+        "/api/tenants/7/regions/11/plants/21/forecast/",
         portfolioPath,
         leavePath,
         leavePath,

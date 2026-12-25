@@ -1,9 +1,8 @@
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from functools import partial
 
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
@@ -40,11 +39,11 @@ from pyracast.hosted_weather.models import (
     WeatherTerms,
     WeatherUsage,
 )
-from pyracast.openmeteo.access import Access, Road, configured_access
+from pyracast.openmeteo.access import Access, Mode, Road, configured_access
 from pyracast.openmeteo.client import ExchangeKind
 
 from .morning_weather import morning_weather
-from .slots import reopen_refused_morning
+from .operator import configured_facts_mode
 from .weather_history_operations import _locked_platform
 
 logger = logging.getLogger(__name__)
@@ -298,7 +297,6 @@ def _close(
         incident.remedy_note = remedy_note
         incident.resolved_at = now
         incident.save()
-    transaction.on_commit(partial(reopen_refused_morning, now))
 
 
 @transaction.atomic
@@ -444,9 +442,12 @@ class AccountStep(StrEnum):
     RESOLVE_INCIDENT = "resolve_incident"
 
 
-def _next_step(condition: str, incidents: Iterable[WeatherIncident]) -> AccountStep | None:
+def _next_step(condition: str, incidents: Sequence[WeatherIncident]) -> AccountStep | None:
     if condition:
         return AccountStep.FINISH_KEY_CHANGE
+    if configured_facts_mode() == Mode.FREE:
+        # Refused access is asked for again only with a key.
+        return AccountStep.RESOLVE_INCIDENT if incidents else None
     paid = [incident for incident in incidents if incident.service.mode == Road.PAID]
     refusals = [incident for incident in paid if incident.kind in ACCESS_CODES]
     # A refusal of an earlier key never closes by itself, so only a person can open the access.

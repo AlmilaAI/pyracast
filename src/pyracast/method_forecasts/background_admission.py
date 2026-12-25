@@ -10,13 +10,10 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import claimable, holding
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherService
 from pyracast.metering.collection_models import MeterRequirement, RequirementState
-from pyracast.metering.jobs import (
-    ProjectionPriority,
-    WithdrawalProjectionContext,
-    withdrawal_projection_context,
-)
+from pyracast.metering.jobs import ProjectionPriority
 from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.metering.models import EpiasCollectionJob
+from pyracast.metering.requirements import fully_withdrawn_editions
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -89,7 +86,7 @@ class CycleAdmission:
         "_live_work_open",
         "_projection_priorities",
         "_ready_forward_updates",
-        "_withdrawal_context",
+        "_withdrawn_editions",
         "now",
     )
 
@@ -98,13 +95,13 @@ class CycleAdmission:
         self._live_work_open: bool | None = None
         self._live_beside_market: bool | None = None
         self._ready_forward_updates: bool | None = None
-        self._withdrawal_context: WithdrawalProjectionContext | None = None
+        self._withdrawn_editions: set[int] | None = None
         self._projection_priorities: dict[int, ProjectionPriority] = {}
 
-    def withdrawal_context(self) -> WithdrawalProjectionContext:
-        if self._withdrawal_context is None:
-            self._withdrawal_context = withdrawal_projection_context(self.now)
-        return self._withdrawal_context
+    def withdrawn_editions(self) -> set[int]:
+        if self._withdrawn_editions is None:
+            self._withdrawn_editions = fully_withdrawn_editions(self.now)
+        return self._withdrawn_editions
 
     def projection_priorities(
         self, jobs: Sequence[EpiasCollectionJob], at: datetime
@@ -117,7 +114,7 @@ class CycleAdmission:
         if self._live_work_open is None:
             self._live_work_open = retrospective_throttle.live_work_open(
                 at,
-                withdrawal_context=self._withdrawal_context,
+                withdrawn_editions=self._withdrawn_editions,
                 classify=self.projection_priorities,
             )
         return self._live_work_open
@@ -128,7 +125,7 @@ class CycleAdmission:
         if self._live_beside_market is None:
             self._live_beside_market = retrospective_throttle.live_work_open(
                 at,
-                withdrawal_context=self._withdrawal_context,
+                withdrawn_editions=self._withdrawn_editions,
                 classify=self.projection_priorities,
                 market=False,
             )
@@ -162,7 +159,7 @@ class CycleAdmission:
         self._live_work_open = None
         self._live_beside_market = None
         self._ready_forward_updates = None
-        self._withdrawal_context = None
+        self._withdrawn_editions = None
         self._projection_priorities = {}
 
 

@@ -5,6 +5,8 @@ How screens read and write: `web/src/lib/api`, `web/src/lib/idempotency.ts`, `we
 - Screens call the API only through the typed client in `web/src/lib/api` (CSRF and session headers, one
   retry of `session_busy`); the public language link is the one other caller. Read the session again after
   sign-in, sign-out or a password change: it carries the new tokens.
+- `web/src/features/session/opening.ts` asks for the session and the language's texts before the page
+  hydrates; the first render takes them over. Its code travels with every page, so it stays small.
 - Query keys start with the session owner and workspace and carry no language, so accounts and workspaces
   never share cached data and a language change reads the active queries again. Polls run only in a visible
   tab.
@@ -14,3 +16,8 @@ How screens read and write: `web/src/lib/api`, `web/src/lib/idempotency.ts`, `we
   guard. Every date, time and number a person reads comes from `web/src/lib/format`.
 - The forecast and the outages never wait for the plant's readings: what a screen tells from them is read
   apart, within a time limit, and `readings_unavailable` in the answer means not known, never absent.
+- The plant list reads tomorrow of each plant under the key of that plant's own page, one plant after the other:
+  the server has few threads and the rate limit counts per person. The list's own poll repeats only what failed,
+  is being updated or is minutes old (`web/src/lib/api/reads-in-turn.ts`).
+- The file of all plants leaves the sum empty in an hour where one plant has no figure: a sum without it would be
+  filed as the whole.

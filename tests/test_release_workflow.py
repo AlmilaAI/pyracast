@@ -562,9 +562,9 @@ def test_part_limits_nest_from_test_to_job() -> None:
     test_limit = int(pytest_settings["timeout"])
 
     assert pytest_settings["timeout_method"] == "thread"
-    assert pytest_settings["faulthandler_timeout"] < test_limit
     (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
     assert int(session) == 1620
+    assert test_limit < pytest_settings["faulthandler_timeout"] < int(session)
     assert tests["timeout-minutes"] == 34
     assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
     assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 39
@@ -1471,6 +1471,22 @@ DEPLOYMENT_DEPENDENCIES = {
     "terraform_validate": ("terraform_init",),
     "summary": (),
 }
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "draft.yml"])
+def test_every_container_a_check_starts_has_its_image_fetched_with_retries_first(
+    name: str,
+) -> None:
+    starting = [
+        step["run"]
+        for job in workflow(name)["jobs"].values()
+        for step in job["steps"]
+        if "docker run" in step.get("run", "")
+    ]
+
+    assert starting
+    for run in starting:
+        assert 0 <= run.find("bash deploy/pull_image.sh") < run.find("docker run"), run
 
 
 def test_deployment_steps_run_after_their_own_prerequisites() -> None:

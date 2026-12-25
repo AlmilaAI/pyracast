@@ -226,28 +226,30 @@ jobs:
       - name: Validate GitHub workflows
         id: actionlint
         if: &after-checkout ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: >-
-          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh
-          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
-          -c 'actionlint -color'
+        run: |
+          image=rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          bash deploy/pull_image.sh "$image"
+          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh "$image" -c 'actionlint -color'
       - name: Check deployment shell scripts
         id: shellcheck
         if: *after-checkout
-        run: >-
-          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh
-          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
-          -c 'shellcheck deploy/*.sh .github/scripts/*.sh'
+        run: |
+          image=rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          bash deploy/pull_image.sh "$image"
+          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh "$image" -c 'shellcheck deploy/*.sh .github/scripts/*.sh'
       - name: Verify release failure recovery without cloud access
         id: release_recovery
         if: *after-checkout
         run: |
           image=$(python3 deploy/pinned_image.py Dockerfile python --stage base)
+          bash deploy/pull_image.sh "$image"
           docker run --rm --network none --cap-drop ALL --entrypoint bash -v "$PWD/deploy:/source:ro" "$image" /source/test-release.sh
       - name: Verify the boot script on a stubbed host without cloud access
         id: boot
         if: *after-checkout
         run: |
           image=$(python3 deploy/pinned_image.py Dockerfile python --stage base)
+          bash deploy/pull_image.sh "$image"
           docker run --rm --network none --entrypoint bash -v "$PWD/deploy:/source:ro" -v "$PWD/infra/terraform/templates:/templates:ro" "$image" /source/test-boot.sh
       - name: Verify the systemd units a release installs
         id: systemd
@@ -818,6 +820,7 @@ jobs:
         timeout-minutes: 3
         run: |
           image=$(python3 deploy/pinned_image.py deploy/rabbitmq/Dockerfile rabbitmq)
+          bash deploy/pull_image.sh "$image"
           RABBITMQ_DEFAULT_PASS="$(openssl rand -hex 24)"
           echo "::add-mask::${RABBITMQ_DEFAULT_PASS}"
           export RABBITMQ_DEFAULT_PASS

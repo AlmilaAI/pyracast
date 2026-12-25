@@ -6,7 +6,7 @@ import numpy.typing as npt
 
 from pyracast.forecast_method import irradiance, sun
 from pyracast.forecast_method.blend import MIN_MEMBERS
-from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS, LINKE_TURBIDITY
+from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS, LINKE_TURBIDITY, sun_path
 from pyracast.forecast_method.contract import (
     FloatArray,
     HourlyWeather,
@@ -31,10 +31,10 @@ _HOURS_FROM_NOON = 2.0
 _HOURS_WITHOUT_MISS = 5  # known misses are drawn towards zero as if this many more were exact
 
 
-def _sky(site: Site, starts: TimeArray) -> tuple[FloatArray, FloatArray]:
+def _sky(site: Site, starts: TimeArray, path: sun.SunPath) -> tuple[FloatArray, FloatArray]:
     """Hour means of the true sun elevation in degrees and of clear-sky GHI in W/m2."""
     moments = starts[:, None] + _MIDPOINT_OFFSETS
-    position = sun.solar_positions(site, moments, _CLEAR_SKY_TEMPERATURE_C)
+    position = path.seen_through_air(_CLEAR_SKY_TEMPERATURE_C)
     clear = irradiance.clear_sky(
         position.shape_zenith,
         sun.pressure_pa(site.altitude_m),
@@ -64,7 +64,10 @@ def _mean_of_known(values: FloatArray) -> FloatArray:
 
 
 def weather_inputs(
-    site: Site, starts: TimeArray, runs: Mapping[Member, HourlyWeather]
+    site: Site,
+    starts: TimeArray,
+    runs: Mapping[Member, HourlyWeather],
+    path: sun.SunPath | None = None,
 ) -> dict[str, FloatArray]:
     """`starts` has no gaps; a weather model that is not in `runs` counts as missing."""
     absent = np.full(len(starts), np.nan)
@@ -73,7 +76,7 @@ def weather_inputs(
     temperature = np.stack([absent if run is None else run.temperature_c for run in in_order])
     wind = np.stack([absent if run is None else run.wind_ms for run in in_order])
 
-    elevation, clear_sky = _sky(site, starts)
+    elevation, clear_sky = _sky(site, starts, path or sun_path(site, starts))
     clearness = ghi / np.where(clear_sky >= _MIN_CLEAR_SKY_WM2, clear_sky, np.nan)
     known = np.isfinite(clearness).sum(axis=0)
     mean = np.where(known >= MIN_MEMBERS, _mean_of_known(clearness), np.nan)

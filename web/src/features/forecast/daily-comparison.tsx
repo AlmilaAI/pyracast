@@ -12,7 +12,11 @@ import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { ComparisonDate } from "./comparison-date";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
-import type { ComparisonDayData, Performance } from "./comparison-figures";
+import {
+    planIsComparedForecast,
+    type ComparisonDayData,
+    type Performance,
+} from "./comparison-figures";
 import { MissingCell } from "./comparison-scores";
 
 const PAGE_SIZE = 30;
@@ -176,8 +180,7 @@ export function DailyComparison({
         const shown = (value: number | null) =>
             value == null ? undefined : format.summary(value, units);
         const differs =
-            day.plan_matches_forecast?.kind !== "compared" &&
-            shown(forecast) !== shown(plan);
+            !planIsComparedForecast(day) && shown(forecast) !== shown(plan);
         const cell = (value: number | null, other: number | null) => (
             <td>
                 {value == null ? (

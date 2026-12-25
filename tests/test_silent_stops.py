@@ -26,15 +26,16 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.meter_periods import job_for, snapshot_of
-from tests.support.metering import connected, disconnect
+from tests.support.metering import connect, connected, disconnect
 from tests.support.notifications import SLOT, configured
 from tests.support.provisional_measurements import hourly_readings
 from tests.support.restore_hold import hold
 from tests.support.stop_questions import DAY, HOUR, StandingPlant
+from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -238,7 +239,7 @@ def on(day: date, hour: int, minute: int = 0) -> datetime:
     return datetime.combine(day, time(hour, minute), TIMEZONE)
 
 
-def test_a_meter_without_a_complete_day_raises_an_alarm_once_three_days_are_due(
+def test_a_meter_that_gives_no_day_raises_an_alarm_once_three_days_are_due(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, plant, linked = connected(monkeypatch)
@@ -253,10 +254,34 @@ def test_a_meter_without_a_complete_day_raises_an_alarm_once_three_days_are_due(
     console, _ = verified_admin()
     listing = console.get("/admin/plants/", {"issue": "meter_days_missing"}).content.decode()
     assert plant.name in listing
+    assert "EPİAŞ has not given a day of data yet." in listing
 
     metered(linked, connected_on + 2 * DAY, at=NOW + HOUR)
     assert alarms(on(fourth + 2 * DAY, 8, 59)) == {}
     assert alarms(on(fourth + 2 * DAY, 9)) == {"meter_days_missing": 1}
+
+
+def test_a_plant_whose_last_evening_hours_never_come_raises_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    for offset in range(1, 22):
+        metered(linked, NOW.date() + offset * DAY, at=NOW, hours=19)
+
+    mornings = [on(NOW.date() + offset * DAY, 9) for offset in (4, 13, 22)]
+    assert [alarms(morning) for morning in mornings] == [{}, {}, {}]
+    assert alarms(mornings[-1] + 3 * DAY) == {"meter_days_missing": 1}
+
+
+@pytest.mark.parametrize(("hours", "raised"), [(11, {"meter_days_missing": 1}), (12, {})])
+def test_a_day_counts_as_given_from_half_of_its_hours_on(
+    monkeypatch: pytest.MonkeyPatch, hours: int, raised: dict[str, int]
+) -> None:
+    _, _, linked = connected(monkeypatch)
+    for offset in range(1, 4):
+        metered(linked, NOW.date() + offset * DAY, at=NOW, hours=hours)
+
+    assert alarms(on(NOW.date() + 4 * DAY, 9)) == raised
 
 
 @pytest.mark.parametrize("case", ["disconnected", "measured elsewhere", "not producing yet"])
@@ -274,3 +299,36 @@ def test_a_plant_that_awaits_no_meter_days_raises_nothing(
     else:
         configurations.update(production_start=later.date())
     assert alarms(later) == {}
+
+
+def test_a_stop_at_one_plant_reads_unlike_a_stop_at_all(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant, linked = connected(monkeypatch)
+    metered(linked, NOW.date() + DAY, at=NOW)
+    neighbour = connect(sibling_plant(system), system.admin)
+    metered(neighbour, NOW.date() + 4 * DAY, at=NOW)
+    suspended = connect(sibling_plant(system), system.admin)
+    metered(suspended, NOW.date() + 4 * DAY, at=NOW)
+    Region.objects.filter(plant=suspended.plant).update(status=RegionStatus.SUSPENDED)
+    console, _ = verified_admin()
+
+    def reasons(at: datetime) -> dict[int, tuple[str, ...]]:
+        monkeypatch.setattr(timezone, "now", lambda: at)
+        page = console.get("/admin/plants/", {"issue": "meter_days_missing"})
+        plants = page.context["plants"]
+        assert all(row.review_url.endswith("#production-data-title") for row in plants)
+        return {row.id: row.issue_reasons for row in plants}
+
+    alone = reasons(on(NOW.date() + 5 * DAY, 9))
+    assert alone.keys() == {plant.region_id}
+    last_day, elsewhere = alone[plant.region_id]
+    assert last_day == "Last day with data: 10 Nov 2026."
+    assert elsewhere.startswith("Data still comes for 1 other plant. Check that EPİAŞ")
+
+    together = reasons(on(NOW.date() + 8 * DAY, 9))
+    assert {row[0] for row in together.values()} == {
+        "Last day with data: 10 Nov 2026.",
+        "Last day with data: 13 Nov 2026.",
+    }
+    assert {row[1].split(".")[0] for row in together.values()} == {
+        "No other plant has data for these days either"
+    }

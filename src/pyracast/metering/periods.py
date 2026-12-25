@@ -48,6 +48,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.subscriptions import reconcile_withdrawn_edition_projections
 from pyracast.plants.models import Plant
+from pyracast.plants.stop_checks import readings_arrived
 
 logger = logging.getLogger(__name__)
 HOUR = timedelta(hours=1)
@@ -401,7 +402,8 @@ def withdraw_meter_edition(
                 .filter(pk__in=affected, current_configuration__isnull=False)
                 .order_by("pk")
             )
-            list(plants.values_list("pk", flat=True))
+            for plant_id in list(plants.values_list("pk", flat=True)):
+                readings_arrived(plant_id, starts_at, moment)
             transaction.on_commit(
                 partial(reconcile_withdrawn_edition_projections, edition.pk, moment),
                 robust=True,

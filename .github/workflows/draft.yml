@@ -142,6 +142,7 @@ jobs:
         timeout-minutes: 3
         run: |
           image=$(python3 deploy/pinned_image.py deploy/rabbitmq/Dockerfile rabbitmq)
+          bash deploy/pull_image.sh "$image"
           RABBITMQ_DEFAULT_PASS="$(openssl rand -hex 24)"
           echo "::add-mask::${RABBITMQ_DEFAULT_PASS}"
           export RABBITMQ_DEFAULT_PASS

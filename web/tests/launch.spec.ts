@@ -184,6 +184,7 @@ async function servedStatuses(page: Page, html: string) {
     );
 }
 
+const tomorrowRead = "/api/tenants/1/regions/11/plants/21/forecast/";
 const plantCard = (page: Page, name = /East array/) =>
     page.getByRole("link", { name });
 
@@ -196,7 +197,7 @@ test("a signed-in launch reaches the plants through one navigation behind the la
     const screens = await recordScreens(page);
     const events = recordRequests(page);
     const response = await page.goto("/app/");
-    await expect(plantCard(page)).toBeVisible();
+    await expect(plantCard(page)).toContainText("No forecast for tomorrow.");
     const shown = [...events];
     expect(shown.filter((event) => event.startsWith("sent "))).toEqual([
         "sent document /app/",
@@ -204,6 +205,7 @@ test("a signed-in launch reaches the plants through one navigation behind the la
         "sent GET /api/tenants/",
         "sent RSC /app/w/1/",
         "sent GET /api/tenants/1/sites/",
+        `sent GET ${tomorrowRead}`,
     ]);
     expect(shown).toEqual(
         expect.arrayContaining([
@@ -465,13 +467,14 @@ test("a start address opened with a cached workspace list chooses from the list 
     await page.clock.setFixedTime(pastFreshness);
     const events = recordRequests(page);
     await openStartAddress(page);
-    await expect(plantCard(page)).toBeVisible();
+    await expect(plantCard(page)).toContainText("No forecast for tomorrow.");
     await expect(page).toHaveURL("/app/w/1/");
     expect(events.filter((event) => event.startsWith("sent "))).toEqual([
         "sent RSC /app/",
         "sent GET /api/tenants/",
         "sent RSC /app/w/1/",
         "sent GET /api/tenants/1/sites/",
+        `sent GET ${tomorrowRead}`,
     ]);
     await expect(
         page.getByText("You do not have access to this workspace."),

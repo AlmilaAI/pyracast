@@ -1,10 +1,11 @@
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
+from time import monotonic
 from typing import Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import Exists, Max, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from pyracast.db import violated_constraint
@@ -22,23 +23,47 @@ __all__ = ["SeriesMismatch", "store_series"]
 type Clock = Callable[[], datetime]
 
 
-def _publish(run_id: int | None, clock: Clock | None, limit: int) -> int:
+# Four plants' past weather arrives side by side, one answer a second each at most
+# (WEATHER_POINTS, PACE_SECONDS): these runs reach about four minutes back.
+NEWEST_RUNS = 1000
+WHOLE_SEARCH_INTERVAL = timedelta(hours=1)
+
+
+class _WholeSearch:
+    """Starts due, so runs left behind while no process looked are found by the next one."""
+
+    def __init__(self) -> None:
+        self._due_at = float("-inf")
+
+    def is_due(self) -> bool:
+        return monotonic() >= self._due_at
+
+    def finished(self) -> None:
+        self._due_at = monotonic() + WHOLE_SEARCH_INTERVAL.total_seconds()
+
+
+_whole_search = _WholeSearch()
+
+
+def _publish(evidence: QuerySet[HostedRunEvidence], clock: Clock | None, limit: int) -> int:
     # An outer transaction could see evidence it hasn't committed yet.
     if not transaction.get_autocommit():
         return 0
-    pending = HostedRunEvidence.objects.filter(run__availability__isnull=True)
-    if run_id is not None:
-        pending = pending.filter(run_id=run_id)
+    published = HostedRunAvailability.objects.filter(run_id=OuterRef("run_id"))
     rows = list(
-        pending.order_by("run_id").values_list("run_id", "received_at", "run__fetched_at")[:limit]
+        evidence.filter(~Exists(published))
+        .order_by("run_id")
+        .values_list("run_id", "received_at")[:limit]
     )
     if not rows:
         return 0
     sampled = (clock or timezone.now)()
+    without_receipt = [pk for pk, received in rows if received is None]
+    fetched = dict(HostedRun.objects.filter(pk__in=without_receipt).values_list("pk", "fetched_at"))
     HostedRunAvailability.objects.bulk_create(
         [
-            HostedRunAvailability(run_id=pk, available_at=max(sampled, received or fetched))
-            for pk, received, fetched in rows
+            HostedRunAvailability(run_id=pk, available_at=max(sampled, received or fetched[pk]))
+            for pk, received in rows
         ],
         ignore_conflicts=True,
     )
@@ -46,11 +71,18 @@ def _publish(run_id: int | None, clock: Clock | None, limit: int) -> int:
 
 
 def publish_availability(run_id: int, *, clock: Clock | None = None) -> bool:
-    return bool(_publish(run_id, clock, 1))
+    return bool(_publish(HostedRunEvidence.objects.filter(run_id=run_id), clock, 1))
 
 
 def reconcile_pending_availability(*, clock: Clock | None = None, limit: int = 200) -> int:
-    return _publish(None, clock, limit)
+    evidence = HostedRunEvidence.objects.all()
+    if not _whole_search.is_due():
+        newest = evidence.order_by("-run_id").values("run_id")[:NEWEST_RUNS]
+        return _publish(evidence.filter(run_id__in=newest), clock, limit)
+    count = _publish(evidence, clock, limit)
+    if count < limit and transaction.get_autocommit():
+        _whole_search.finished()
+    return count
 
 
 def insert_run(run: HostedRun, evidence: HostedRunEvidence, clock: Clock | None) -> None:

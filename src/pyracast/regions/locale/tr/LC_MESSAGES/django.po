@@ -28,10 +28,10 @@ msgid "%(count)s arrays"
 msgstr "%(count)s dizi"
 
 #, python-format
-msgid "%(count)s day from file"
-msgid_plural "%(count)s days from file"
-msgstr[0] "Dosyadan %(count)s gün"
-msgstr[1] "Dosyadan %(count)s gün"
+msgid "%(count)s day from file, the last %(last)s"
+msgid_plural "%(count)s days from file, the last %(last)s"
+msgstr[0] "Dosyadan %(count)s gün, sonuncusu %(last)s"
+msgstr[1] "Dosyadan %(count)s gün, sonuncusu %(last)s"
 
 msgid "%(count)s day will be tried again."
 msgid_plural "%(count)s days will be tried again."
@@ -581,6 +581,9 @@ msgstr "Duruş yanıtı geri alındı"
 msgid "Answered"
 msgstr "Yanıt geldi"
 
+msgid "Any"
+msgstr "Hepsi"
+
 msgid "Any status"
 msgstr "Tüm durumlar"
 
@@ -662,6 +665,9 @@ msgid ""
 "At most %(limit)s emails leave on one day; %(left)s places are left on this "
 "one."
 msgstr "Günde en çok %(limit)s e-posta gider; o gün için %(left)s yer kaldı."
+
+msgid "At plants that nobody outside Pyracast sees: %(count)s."
+msgstr "Pyracast dışından kimsenin görmediği santrallerde: %(count)s."
 
 msgid "Attached"
 msgstr "Ekte"
@@ -1275,6 +1281,9 @@ msgstr "Güncel konum:"
 msgid "Currently matching active approved plants"
 msgstr "Şu an eşleşen etkin onaylı santraller"
 
+msgid "Customer can open it"
+msgstr "Müşteri açabiliyor"
+
 msgid "Customers see an incomplete or paused result until you act."
 msgstr ""
 "Siz işlem yapana kadar müşteriler eksik ya da duraklatılmış bir sonuç görür."
@@ -1285,8 +1294,25 @@ msgstr "DC"
 msgid "DC share"
 msgstr "DC payı"
 
+msgid "Daily email goes out"
+msgstr "Günlük e-posta gidiyor"
+
 msgid "Daily email not planned"
 msgstr "Günlük e-posta planlanmadı"
+
+#, python-format
+msgid ""
+"Data still comes for %(count)s other plant. Check that EPİAŞ still publishes"
+" this one and that its market code is right."
+msgid_plural ""
+"Data still comes for %(count)s other plants. Check that EPİAŞ still "
+"publishes this one and that its market code is right."
+msgstr[0] ""
+"Başka %(count)s santralin verisi geliyor. EPİAŞ'ın bu santrali hâlâ "
+"yayımladığını ve piyasa kodunun doğru olduğunu kontrol edin."
+msgstr[1] ""
+"Başka %(count)s santralin verisi geliyor. EPİAŞ'ın bu santrali hâlâ "
+"yayımladığını ve piyasa kodunun doğru olduğunu kontrol edin."
 
 msgid "Data viewed"
 msgstr "Görüntülenen veriler"
@@ -1505,11 +1531,16 @@ msgid "EPİAŞ did not publish a complete plan: %(days)s"
 msgstr "EPİAŞ eksiksiz bir plan yayımlamadı: %(days)s"
 
 msgid ""
-"EPİAŞ has given no complete day for at least three days. Look first whether "
-"EPİAŞ still publishes the plant's production, then at its market code."
+"EPİAŞ has given fewer than 12 hours for each of the last three days. Look "
+"first whether EPİAŞ still publishes the plant's production, then at its "
+"market code."
 msgstr ""
-"EPİAŞ en az üç gündür tam bir gün vermedi. Önce EPİAŞ'ın santralin üretimini"
-" hâlâ yayımlayıp yayımlamadığına, sonra piyasa koduna bakın."
+"EPİAŞ son üç günün her biri için 12 saatten az üretim verdi. Önce EPİAŞ'ın "
+"santralin üretimini hâlâ yayımlayıp yayımlamadığına, sonra piyasa koduna "
+"bakın."
+
+msgid "EPİAŞ has not given a day of data yet."
+msgstr "EPİAŞ henüz hiçbir günün verisini vermedi."
 
 msgid "EPİAŞ is currently unavailable. Try connecting again later."
 msgstr "EPİAŞ şu anda kullanılamıyor. Daha sonra yeniden bağlanmayı deneyin."
@@ -2391,6 +2422,15 @@ msgstr "Çalışma alanı yöneticisi davet et"
 msgid "It did not reach the address"
 msgstr "Adrese ulaşmadı"
 
+msgid ""
+"It failed at plant after plant, so the fault is not one plant's and the next"
+" forecasts will meet it too. The earlier method makes them until it is "
+"repaired. Look for method_version_failed in the worker's log on the server."
+msgstr ""
+"Santral santral hata verdi; sorun tek bir santralin değil, sonraki "
+"tahminleri de etkileyecek. Onarılana kadar tahminleri önceki yöntem yapar. "
+"Sunucuda worker kayıtlarında method_version_failed satırına bakın."
+
 msgid "It is leaving now and can no longer be stopped."
 msgstr "Şu an gidiyor, artık durdurulamaz."
 
@@ -2431,6 +2471,10 @@ msgstr "Son değişiklik"
 
 msgid "Last day"
 msgstr "Son gün"
+
+#, python-format
+msgid "Last day with data: %(day)s."
+msgstr "Verisi olan son gün: %(day)s."
 
 msgid "Last error"
 msgstr "Son hata"
@@ -2902,6 +2946,9 @@ msgstr "%(member)s için yeni rol: Üye"
 msgid "New workspace"
 msgstr "Yeni çalışma alanı"
 
+msgid "Newest forecast method broken"
+msgstr "En yeni tahmin yöntemi bozuk"
+
 msgid "Next"
 msgstr "Sonraki"
 
@@ -3015,6 +3062,13 @@ msgstr "Açık plan sorunu yok."
 
 msgid "No open weather grid changes."
 msgstr "Açık hava ızgarası değişikliği yok."
+
+msgid ""
+"No other plant has data for these days either. Look first at EPİAŞ and at "
+"market collection."
+msgstr ""
+"Bu günlerde başka santralin de verisi yok. Önce EPİAŞ'a ve piyasa veri "
+"toplamaya bakın."
 
 msgid "No panel capacity would stay in service on %(date)s."
 msgstr "%(date)s günü devrede panel gücü kalmaz."
@@ -3407,6 +3461,9 @@ msgstr ""
 msgid "One value far above its neighbours"
 msgstr "Komşularından çok yüksek tek değer"
 
+msgid "Only Pyracast"
+msgstr "Yalnızca Pyracast"
+
 msgid "Only Pyracast can do this."
 msgstr "Bunu yalnızca Pyracast yapabilir."
 
@@ -3417,6 +3474,13 @@ msgstr ""
 
 msgid "Only active members can be chosen."
 msgstr "Yalnızca etkin üyeler seçilebilir."
+
+msgid ""
+"Only at plants that nobody outside Pyracast sees, so no alarm email was "
+"sent. Look when you have time."
+msgstr ""
+"Yalnızca Pyracast dışından kimsenin görmediği santrallerde; bu yüzden uyarı "
+"e-postası gitmedi. Vaktiniz olunca bakın."
 
 msgid "Only you see it."
 msgstr "Yalnız siz görürsünüz."
@@ -3470,6 +3534,9 @@ msgstr "Süren hesaplamayı aç"
 
 msgid "Open weather incidents"
 msgstr "Açık hava verisi olayları"
+
+msgid "Open workspace"
+msgstr "Çalışma alanını aç"
 
 msgid "Opening balance unverified"
 msgstr "Açılış bakiyesi doğrulanmadı"
@@ -5213,6 +5280,13 @@ msgstr ""
 "Değişiklik çok uzun sürdü; hiçbir şey kaydedilmedi. Biraz sonra yeniden "
 "deneyin."
 
+msgid ""
+"The code is public and proves nothing. Once you know who asks, invite them "
+"there to keep that record."
+msgstr ""
+"Kod herkese açıktır, kimliği kanıtlamaz. Kimin istediğini öğrenince, kayıt "
+"sürsün diye kişiyi oraya davet edin."
+
 msgid "The company is not in the list"
 msgstr "Firma listede yok"
 
@@ -5343,6 +5417,11 @@ msgstr "%(email)s adresine davet gönderiliyor; durumu listede görünür."
 
 msgid "The last day must not be before the first day."
 msgstr "Son gün ilk günden önce olamaz."
+
+#, python-format
+msgid ""
+"The last production record is from %(day)s. Ask the plant for a new file."
+msgstr "Son üretim kaydı %(day)s. Santralden yeni dosya isteyin."
 
 msgid "The last weather came from the free access on %(when)s."
 msgstr "Son hava verisi ücretsiz erişimden geldi: %(when)s."
@@ -5986,6 +6065,22 @@ msgstr ""
 "Bu sayfayı açtıktan sonra santralin kurulu gücü değişti. Güncel değerleri "
 "görmek için sayfayı yenileyin."
 
+#, python-format
+msgid ""
+"This plant's code already runs in %(workspace)s, with forecasts since "
+"%(day)s. Nobody outside Pyracast sees it."
+msgstr ""
+"Bu santral kodu %(workspace)s çalışma alanında zaten çalışıyor; %(day)s "
+"gününden beri tahmini var. Orayı Pyracast dışında kimse görmüyor."
+
+#, python-format
+msgid ""
+"This plant's code already runs in %(workspace)s. Nobody outside Pyracast "
+"sees it."
+msgstr ""
+"Bu santral kodu %(workspace)s çalışma alanında zaten çalışıyor. Orayı "
+"Pyracast dışında kimse görmüyor."
+
 msgid ""
 "This plant's connection history is incomplete and may need a repair before "
 "the plant can be reconnected."
@@ -6078,6 +6173,10 @@ msgid "Try %(count)s day again"
 msgid_plural "Try %(count)s days again"
 msgstr[0] "%(count)s günü yeniden dene"
 msgstr[1] "%(count)s günü yeniden dene"
+
+#, python-format
+msgid "Try the missed days of all %(count)s plants again"
+msgstr "%(count)s santralin eksik günlerini yeniden dene"
 
 msgid "Trying the weather service again"
 msgstr "Hava servisi yeniden deneniyor"
@@ -6479,6 +6578,9 @@ msgstr "Önce hangi firma?"
 msgid "Who accepted?"
 msgstr "Kabul eden"
 
+msgid "Who sees it"
+msgstr "Kim görüyor"
+
 msgid "Whole period (%(first)s – %(last)s)"
 msgstr "Tüm dönem (%(first)s – %(last)s)"
 
@@ -6671,6 +6773,12 @@ msgid "and %(count)s more"
 msgid_plural "and %(count)s more"
 msgstr[0] "ve %(count)s gün daha"
 msgstr[1] "ve %(count)s gün daha"
+
+#, python-format
+msgid "and %(count)s more plant"
+msgid_plural "and %(count)s more plants"
+msgstr[0] "ve %(count)s santral daha"
+msgstr[1] "ve %(count)s santral daha"
 
 msgid "before %(end)s"
 msgstr "%(end)s öncesi"

@@ -24,7 +24,7 @@ export function namedWithId(name: string, id: number, fallback: string) {
 
 export type Binned = { id: number; plant_name: string };
 
-function disambiguatedLabel<T extends { id: number }>(
+export function disambiguatedLabel<T extends { id: number }>(
     rows: readonly T[],
     row: T,
     nameOf: (item: T) => string,
@@ -73,11 +73,13 @@ function slugPart(value: string, fallback: string) {
     );
 }
 
-export function exportStem({
+export function workspaceStem({
     tenantId,
     workspaceName,
-    regionId,
-    name,
-}: ReportIdentity) {
-    return `pyracast-w${tenantId}-${slugPart(workspaceName, "workspace")}-p${regionId}-${slugPart(name, "plant")}`;
+}: Pick<ReportIdentity, "tenantId" | "workspaceName">) {
+    return `pyracast-w${tenantId}-${slugPart(workspaceName, "workspace")}`;
+}
+
+export function exportStem({ regionId, name, ...workspace }: ReportIdentity) {
+    return `${workspaceStem(workspace)}-p${regionId}-${slugPart(name, "plant")}`;
 }
