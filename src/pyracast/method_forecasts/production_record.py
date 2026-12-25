@@ -9,6 +9,7 @@ from pyracast.background.failures import limited_read
 from pyracast.incidents.evidence import select_incidents
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts.readiness import confirmed_open_imports
 from pyracast.plants.measurements import latest_provider_day
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -74,7 +75,11 @@ def _read_record(plant: Plant, now: datetime) -> ProductionRecord:
     today = plant_today(plant, now)
     if connection is not None and _is_old(newest, today):
         newest = latest_provider_day(plant, newest, now) or newest
-    asked = _is_old(newest, today) and not _stands_still(plant, now)
+    asked = (
+        _is_old(newest, today)
+        and not _stands_still(plant, now)
+        and not confirmed_open_imports().filter(plant=plant).exists()
+    )
     return ProductionRecord(RecordSource.UPLOAD, newest if asked else None)
 
 

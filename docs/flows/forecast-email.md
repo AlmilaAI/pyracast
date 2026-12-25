@@ -55,7 +55,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   stay. Name unknown effects beside a full stop. Body tables stay hourly.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When production
   is behind, both emails repeat Forecast's warning; for a plant fed by files only
-  from the age in `src/pyracast/method_forecasts/production_record.py`, with a link.
+  from the age in `src/pyracast/method_forecasts/production_record.py`, with a link, unless a confirmed
+  file is being saved.
 - Open losses and outages prompt a question with an Outages link, without titles, notes or station numbers.
 - One line names what is in service while part of the plant is out and any hour of tomorrow runs; in the
   body, loss questions replace it.

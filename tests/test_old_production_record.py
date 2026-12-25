@@ -25,6 +25,7 @@ from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
     PlantConfiguration,
+    ProductionImportJob,
     ProductionObservation,
 )
 from tests.support.domain import NOW
@@ -244,6 +245,44 @@ def test_a_plant_is_not_asked_while_it_stands_still(morning: Morning) -> None:
         cancel=True,
     )
     assert old_production_day(_plant(morning), SLOT) == newest
+
+
+def test_a_plant_is_not_asked_while_its_confirmed_file_is_being_saved(morning: Morning) -> None:
+    newest = TODAY - 20 * DAY
+    morning.publish(SLOT - HOUR)
+    _upload(morning, newest)
+    plant = _plant(morning)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    file = ProductionImportJob.objects.create(
+        plant=plant,
+        configuration=configuration,
+        actor=morning.system.member,
+        measurement_basis=configuration.measurement_basis,
+        code_run=configuration.code_run,
+        capacity_revision=1,
+        file_name="meter.csv",
+        file_sha256="f" * 64,
+        file_bytes=b"x",
+        file_size=1,
+        file_format="csv",
+        status="review",
+        cutoff_at=SLOT,
+        available_at=SLOT,
+        expires_at=SLOT + DAY,
+    )
+    assert old_production_day(plant, SLOT) == newest
+    ProductionImportJob.objects.filter(pk=file.pk).update(status="queued", confirmed_at=SLOT)
+
+    morning.sent()
+
+    assert "production record" not in str(mail.outbox[-1].body)
+    assert "/production/" not in str(mail.outbox[-1].body)
+    assert _forecast(morning, TOMORROW)["old_production_day"] is None
+    ProductionImportJob.objects.filter(pk=file.pk).update(
+        status="succeeded", finished_at=SLOT, file_bytes=None
+    )
+    assert old_production_day(plant, SLOT) == newest
 
 
 def test_an_unreadable_outage_of_today_costs_the_page_only_the_line(
