@@ -26,7 +26,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.meter_periods import job_for, snapshot_of
@@ -306,6 +306,9 @@ def test_a_stop_at_one_plant_reads_unlike_a_stop_at_all(monkeypatch: pytest.Monk
     metered(linked, NOW.date() + DAY, at=NOW)
     neighbour = connect(sibling_plant(system), system.admin)
     metered(neighbour, NOW.date() + 4 * DAY, at=NOW)
+    suspended = connect(sibling_plant(system), system.admin)
+    metered(suspended, NOW.date() + 4 * DAY, at=NOW)
+    Region.objects.filter(plant=suspended.plant).update(status=RegionStatus.SUSPENDED)
     console, _ = verified_admin()
 
     def reasons(at: datetime) -> dict[int, tuple[str, ...]]:

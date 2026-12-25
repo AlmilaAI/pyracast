@@ -42,6 +42,7 @@ from pyracast.plants.measurements import effective_connection_snapshots
 from pyracast.plants.models import MeasurementBasis, Plant, PlantCapacity
 from pyracast.plants.operations import configuration_is_current
 from pyracast.provider_readings import decode_provider_hour
+from pyracast.regions.models import RegionStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +177,7 @@ def _awaited_meters(first_day: date) -> QuerySet[EpiasConnection]:
     )
     return connected_plants().filter(
         Exists(connected_before),
+        plant__region__status=RegionStatus.APPROVED,
         plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
         plant__current_configuration__production_start__lte=first_day,
     )
