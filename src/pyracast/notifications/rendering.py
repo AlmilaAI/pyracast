@@ -30,6 +30,7 @@ from pyracast.notifications.presentation import (
     ReportDay,
     figure,
     interval_value,
+    listed_intervals,
     present_report,
 )
 from pyracast.notifications.report_notes import (
@@ -270,11 +271,7 @@ def _hourly_rows(
 ) -> list[tuple[str, str]]:
     zone = ZoneInfo(timezone)
     entries: list[tuple[datetime, str]] = []
-    hours = day.intervals
-    positive = [i for i, item in enumerate(hours) if item.energy and item.energy > 0]
-    if positive:
-        hours = hours[positive[0] : positive[-1] + 1]
-    for item in hours:
+    for item in listed_intervals(day.intervals, units):
         value = interval_value(item, shown)
         entries.append(
             (

@@ -22,42 +22,42 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   (`prove_landing`).
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
   exists, CI's first Release try exits 3 without changes (a claimed restore exits 2 first). Only an operator's
-  dispatch or re-run installs over it, or a second try over what its first began. A held Release never
-  re-runs itself.
+  dispatch or re-run installs over it, or a second try over what its first began.
 - A unit ending without status, a lost stage or a lock timeout exits 75; the job retries once, which
   refuses if `/var/lib/pyracast/release-run` records a reset-helper withdrawal. Stop a release unit with
   `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its lock.
-- A release under an earlier marker first starts the PostgreSQL container, which a clean shutdown stopped.
-- A Release's `run-name` names the commit it judges; a `workflow_run` head can be newer.
-- Commits since the deployed one that each touch only unshipped paths (`ALLOWLIST` in
-  `deploy/release_scope.py`) do not release. A dispatch of Release always releases; a dispatch
-  of CI alone does not.
-- Checks that refuse a release run before maintenance. Each release has its own directory and staged
-  secrets, so a failed one never changes what the live one reads.
-- A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an
-  operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
-  keeps it serving and the marker in place: the host finishes units and service. Rerunning the live release
-  checks them and its readiness.
-- With `PYRACAST_PUBLIC_ORIGIN` set, Release then probes the public origin; a failed probe fails `deploy` after
-  the new release serves, without a marker, and records no successful deployment.
-- Under a release's marker, the recovery timer restarts `current` only while no session
-  records a database change and broker evidence shows that no other image may have opened its data: an older
-  release may not fit the schema, and RabbitMQ does not guarantee downgrades. It also finishes a promotion
-  whose session names `current` under that marker; after `reset` only pre-promotion interruptions continue.
+- An automatic release keeps the serving `postgres`, `rabbitmq` or `gateway` image while its folder under
+  `deploy/` is unchanged; a dispatch or re-run installs its own. A release is light when these containers can
+  run on (healthy, same Compose hash) and no migration, unit or runtime password changes: the site then
+  closes only for the seconds `api` and `web` are replaced. The log names the path and why it is full.
+- The gateway mounts its files from `/opt/pyracast/gateway-files/<content hash>`, never pruned: Compose
+  compares mounted paths, not contents.
+- Commits that each touch only unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) do not release; a
+  dispatch of Release always does.
+- Checks that refuse a release run before maintenance; its own directory and staged secrets keep a failed one
+  from changing what the live one reads.
+- A failure before `migrate`, or before a light release is current, restarts the previous release; a later
+  one leaves the site stopped for an operator
+  ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion keeps it
+  serving under the marker until the host finishes it. Rerunning the live release only checks it.
+- With `PYRACAST_PUBLIC_ORIGIN` set, a failed probe of the public origin fails `deploy` after the new release
+  serves, without a marker, and records no successful deployment.
+- Under a release's marker, the recovery timer restarts `current` only while no session records a database
+  change and no other broker image may have opened its data: an older release may not fit the schema, and
+  RabbitMQ does not guarantee downgrades. It also finishes a promotion whose session names `current`.
 - Operator steps: [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery).
 
 ## Migrations
 
 - `migrate` holds a session advisory lock, so a second runner fails, and refuses pooled connections,
-  which would lose that lock. Its bounded lock wait fails DDL instead of queueing it behind live traffic; no
-  one-off container holds a transaction then.
+  which would lose that lock. Its bounded lock wait fails DDL instead of queueing it behind live traffic.
 - An atomic migration commits with its ledger row, so an interruption leaves a migration boundary and the
   forward retry continues there. It must never end its own transaction (no `COMMIT` or `ROLLBACK` in
   `RunSQL`) and writes only through the migration's connection, or its ledger row is no longer part of its
   commit. A non-atomic migration must be written to repeat; a guard test names each one.
 - `migrate` refuses a ledger naming a project migration no longer on disk, any database that holds more than
-  a fresh build's seed rows while missing retired-data migrations (one partly built with targeted `migrate`
-  must be recreated), and any backward plan that would unapply a retired-data migration; recover with
+  a fresh build's seed rows while missing retired-data migrations, and any backward plan that would unapply
+  one; recover with
   [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore).
 - Only the owner role runs DDL and writes the ledger. Neither role may create at database level, so an
   extension goes into `deploy/bootstrap.sql`, which runs on every release and must stay idempotent.

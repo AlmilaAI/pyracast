@@ -35,6 +35,7 @@ IMAGES: dict[str, tuple[str, tuple[str, ...]]] = {
         "moby/buildkit",
         (".github/workflows/ci.yml", ".github/workflows/image-rescan.yml"),
     ),
+    "Docker Compose": ("docker/compose-bin", (".github/workflows/ci.yml",)),
     "Dockerfile syntax": (
         "docker/dockerfile",
         ("Dockerfile", "web/Dockerfile", "deploy/gateway/Dockerfile"),
@@ -150,6 +151,11 @@ PINS: dict[str, list[Text | ActionInput]] = {
         Text("docs/STACK.md", r"PostgreSQL (\d+\.\d+) in every cluster"),
     ],
     "RabbitMQ": [Text("deploy/rabbitmq/Dockerfile", rf"^FROM rabbitmq:{VERSION}@")],
+    "Docker Compose": [
+        Text("infra/terraform/templates/startup.sh.tftpl", rf"docker-compose-plugin={VERSION}-"),
+        Text("deploy/test-boot.sh", rf"docker-compose-plugin={VERSION}-"),
+        Text(".github/workflows/ci.yml", rf"docker/compose-bin:v{VERSION}@"),
+    ],
     "Traefik": [Text("deploy/gateway/go.mod", rf"github\.com/traefik/traefik/v3 v{VERSION}")],
     "Go": [Text("deploy/gateway/Dockerfile", rf"FROM golang:{VERSION}-")],
     "Terraform": [

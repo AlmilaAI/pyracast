@@ -16,7 +16,7 @@ from .centre_base import CentreBase
 from .centre_light import DAY_HOURS, CentreWeather
 from .correction_file import SharedCorrection, packaged_correction
 from .day_net import day_net
-from .hourly_inputs import WEATHER_MODELS, weather_inputs
+from .hourly_inputs import WEATHER_MODELS
 from .version import NewBaseDiagnostics, base_forecast, plant_inputs, with_misses
 
 type Hours = npt.NDArray[np.intp]
@@ -106,10 +106,9 @@ def open_blend_v6(record: BaseRecord, centre: CentreWeather, day: date) -> DayFo
     target = world.day_index == index
     cap_mw = world.cap_mw[target]
     base_mw = np.array([hour.power_mw for hour in base.hours], np.float64)
-    weather = weather_inputs(record.site, world.starts, record.weather)
     past_mw = centres.base.past_mw(index, index)
     inputs = {
-        **plant_inputs(record, weather, index, base_mw, past_mw),
+        **plant_inputs(record, record.weather_inputs, index, base_mw, past_mw),
         **_net_only_inputs(record, centre, index),
         "ens_spread": centres.spread[target],
     }

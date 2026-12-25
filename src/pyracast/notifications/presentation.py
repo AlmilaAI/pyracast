@@ -142,6 +142,19 @@ def interval_value(item: ReportInterval, shown: Figure) -> float | None:
     return item.energy if item.complete else None
 
 
+def listed_intervals(
+    items: tuple[ReportInterval, ...], units: DisplayUnits
+) -> tuple[ReportInterval, ...]:
+    """Without the first and last hours or quarters whose forecast reads 0. One that a stop brings
+    to zero stays, as does one without a forecast."""
+    shown = [
+        position
+        for position, item in enumerate(items)
+        if not item.complete or units.round_hourly(item.energy) != 0
+    ]
+    return items[shown[0] : shown[-1] + 1] if shown else items
+
+
 def report_summary(payload: dict[str, object] | None) -> dict[str, object]:
     if payload is None:
         return {}

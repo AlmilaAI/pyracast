@@ -25,8 +25,8 @@ services:
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_STORAGE: !reset null
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_HTTPCHALLENGE_ENTRYPOINT: !reset null
     volumes: !override
-      - ./routes.yml:/etc/traefik/dynamic/routes.yml:ro
-      - ./tls.smoke.yml:/etc/traefik/dynamic/tls.yml:ro
+      - ${GATEWAY_ROUTES:-./routes.yml}:/etc/traefik/dynamic/routes.yml:ro
+      - ${SMOKE_TLS:-./tls.smoke.yml}:/etc/traefik/dynamic/tls.yml:ro
       - ${ORIGIN_PULL_CA:-./origin-pull-off.pem}:/etc/traefik/origin-pull-ca.pem:ro
       - smoke-certificates:/certificates:ro
       - smoke-gateway:/data

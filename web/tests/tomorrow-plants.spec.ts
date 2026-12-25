@@ -1,0 +1,505 @@
+import type { Route } from "@playwright/test";
+import type { components } from "../src/lib/schema";
+import { errorBody } from "./support/errors";
+import { publishedForecast } from "./support/forecast-series";
+import { expect, test, type Page } from "./support/test";
+import { downloadedRows } from "./support/workbook";
+import {
+    answer,
+    mockApi,
+    paged,
+    plant,
+    reasonFor,
+    region,
+    sessionIdentity,
+    unlicensed800KwUnits,
+    type Mock,
+} from "./support/workspace";
+
+type Schemas = components["schemas"];
+type Forecast = Mock<Schemas["PlantForecastOutput"]>;
+type Site = Mock<Schemas["SiteOutput"]>;
+type Result = NonNullable<Forecast["result"]>;
+
+const TOMORROW = "2026-11-11";
+const BEAT_MS = 30_000;
+const FILE = "Tomorrow, all plants (Excel)";
+
+function site(id: number, name: string, change: Partial<Site> = {}): Site {
+    return {
+        ...region,
+        id,
+        plant: { ...plant, id: id + 10, name },
+        reminder: null,
+        attention: null,
+        edit_blocked_reason: null,
+        ...change,
+    };
+}
+
+function result(energies: (number | null)[]): Result {
+    const start = Date.parse(`${TOMORROW}T06:00:00Z`);
+    const at = (hour: number) =>
+        new Date(start + hour * 3_600_000).toISOString();
+    const complete = energies.every((energy) => energy !== null);
+    return {
+        complete,
+        energy_mwh: complete
+            ? energies.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+            : null,
+        resolution_minutes: 60,
+        intervals: energies.map((energy, hour) => ({
+            start: at(hour),
+            end: at(hour + 1),
+            mean_power_mw: energy,
+            energy_mwh: energy,
+        })),
+    };
+}
+
+function forecast(
+    energies: (number | null)[],
+    change: Partial<Forecast> = {},
+): Forecast {
+    return { ...publishedForecast(60), result: result(energies), ...change };
+}
+
+const waiting = (...reasons: Schemas["ForecastReasonOutput"][]): Forecast => ({
+    ...publishedForecast(60),
+    freshness: "missing",
+    issue: null,
+    selection: null,
+    result: null,
+    forecast_reasons: reasons,
+});
+
+const update = (
+    state: Schemas["ForecastUpdateOutputStateEnum"],
+    updated_at: string | null = null,
+) => ({
+    forecast_update: {
+        state,
+        updated_at,
+        as_issued_available: false,
+        showing_as_issued: false,
+    },
+});
+
+type Reply = Forecast | Promise<Forecast> | number | "offline";
+
+/** Serves the list and answers each plant from `replies`, which a scenario changes as it goes. */
+async function serve(
+    page: Page,
+    sites: Site[],
+    replies: Map<number, Reply>,
+    language: "en" | "tr" = "en",
+) {
+    const account = await mockApi(page);
+    const listed = { sites };
+    const reads: number[] = [];
+    const busy = { now: 0, most: 0 };
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language },
+        }),
+    );
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: answer("PaginatedSiteOutputList", paged(listed.sites)),
+        }),
+    );
+    await page.route("**/api/**/forecast/?**", async (route: Route) => {
+        const url = new URL(route.request().url());
+        expect(url.searchParams.get("date")).toBe(TOMORROW);
+        const id = Number(/regions\/(\d+)\//.exec(url.pathname)![1]);
+        reads.push(id);
+        busy.most = Math.max(busy.most, ++busy.now);
+        const reply = (await replies.get(id)) ?? 404;
+        if (reply === "offline") await route.abort("internetdisconnected");
+        else if (typeof reply === "number")
+            await route.fulfill({
+                status: reply,
+                json: errorBody(
+                    reply === 429 ? "throttled" : "not_found",
+                    "Not now.",
+                ),
+            });
+        else await route.fulfill({ json: reply });
+        busy.now--;
+    });
+    return { listed, reads, busy };
+}
+
+const line = (page: Page, name: string) =>
+    page
+        .locator(".plant-row", { hasText: name })
+        .locator(".plant-row-tomorrow");
+
+test("the row of one plant says tomorrow's total, the recorded stop included, and opens on the same figure", async ({
+    page,
+}) => {
+    const planned = forecast([10, 12.345, 3], {
+        outage_scenario: {
+            evaluated_at: "2026-11-10T06:10:00Z",
+            status: "planned",
+            incident_revision_ids: [1],
+            incidents: [],
+            result: result([10, 0, 3]),
+        },
+    });
+    const { reads } = await serve(
+        page,
+        [site(11, "East")],
+        new Map([[11, planned]]),
+    );
+    await page.goto("/app/w/1/");
+    await expect(line(page, "East")).toHaveText("Tomorrow 13.00 MWh · 09:15");
+    await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+    expect(reads).toEqual([11]);
+    await page.locator(".plant-row").click();
+    await expect(page.locator(".day-total strong").first()).toHaveText(
+        "13.00 MWh",
+    );
+});
+
+test("eight plants are read one after the other, and a gap keeps its column in the file while the sum stays empty", async ({
+    page,
+}) => {
+    const names = [
+        "Hisar",
+        "Göl",
+        "Çam",
+        "Ada",
+        "Bağ",
+        "Dere",
+        "Ekin",
+        "Fidan",
+    ];
+    const sites = names.map((name, index) => site(11 + index, name));
+    sites[4] = site(15, "Bağ", {
+        plant: {
+            ...plant,
+            id: 25,
+            name: "Bağ",
+            display_units: unlicensed800KwUnits,
+        },
+    });
+    const replies = new Map<number, Reply>(
+        sites.map(({ id }) => [id!, forecast([1, 2.5])]),
+    );
+    replies.set(
+        13,
+        forecast([1, 2.5], update("updating", "2026-11-10T06:20:00Z")),
+    );
+    replies.set(14, waiting(reasonFor("gathering_history")));
+    replies.set(15, forecast([0.1204, 0.25]));
+    replies.set(18, 503);
+    const { reads, busy, listed } = await serve(page, sites, replies);
+    await page.goto("/app/w/1/");
+    await expect(line(page, "Fidan")).toHaveText(
+        "Tomorrow's forecast cannot be read right now.",
+    );
+    expect(reads).toEqual([11, 12, 13, 14, 15, 16, 17, 18]);
+    expect(busy.most).toBe(1);
+    await expect(line(page, "Hisar")).toHaveText("Tomorrow 3.50 MWh · 09:15");
+    await expect(line(page, "Çam")).toHaveText(
+        "Tomorrow 3.50 MWh · 09:20 · Updating",
+    );
+    await expect(line(page, "Ada")).toHaveText(
+        "No forecast for tomorrow. Gathering history before the first forecast.",
+    );
+    await expect(line(page, "Bağ")).toHaveText("Tomorrow 370 kWh · 09:15");
+
+    const saved = async () => {
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: FILE }).click();
+        return download;
+    };
+    const first = await saved();
+    expect(first.suggestedFilename()).toBe(
+        "pyracast-w1-sunfield-energy-2026-11-11-all-plants.xlsx",
+    );
+    const gap = "No forecast";
+    const failed = "Could not be read";
+    expect(await downloadedRows(first)).toEqual([
+        [
+            "Start",
+            "End",
+            ...[
+                "Ada",
+                "Bağ",
+                "Çam",
+                "Dere",
+                "Ekin",
+                "Fidan",
+                "Göl",
+                "Hisar",
+            ].map((name) => `${name} (MWh)`),
+            "Total (MWh)",
+        ],
+        [
+            "2026-11-11 09:00",
+            "2026-11-11 10:00",
+            gap,
+            0.12,
+            1,
+            1,
+            1,
+            failed,
+            1,
+            1,
+            null,
+        ],
+        [
+            "2026-11-11 10:00",
+            "2026-11-11 11:00",
+            gap,
+            0.25,
+            2.5,
+            2.5,
+            2.5,
+            failed,
+            2.5,
+            2.5,
+            null,
+        ],
+    ]);
+
+    await page.getByRole("searchbox", { name: "Search plants" }).fill("Göl");
+    await expect(page.locator(".plant-row")).toHaveCount(1);
+    await page.getByRole("searchbox", { name: "Search plants" }).fill("");
+    expect(reads).toHaveLength(8);
+
+    replies.set(
+        13,
+        forecast([2, 2.5], update("updated", "2026-11-10T12:00:00Z")),
+    );
+    replies.set(18, forecast([1, 2.5]));
+    listed.sites = sites.filter(({ id }) => id !== 14);
+    await page.clock.fastForward(BEAT_MS);
+    await expect(line(page, "Fidan")).toHaveText("Tomorrow 3.50 MWh · 09:15");
+    await expect(line(page, "Çam")).toHaveText("Tomorrow 4.50 MWh · 15:00");
+    expect(reads.slice(8)).toEqual([13, 18]);
+    await expect(page.locator(".plant-row")).toHaveCount(7);
+    const rows = await downloadedRows(await saved());
+    expect(rows.map((row) => row.at(-1))).toEqual(["Total (MWh)", 7.12, 15.25]);
+});
+
+test("the rate limit holds the other plants back until the list is next read", async ({
+    page,
+}) => {
+    const sites = [site(11, "East"), site(12, "West"), site(13, "North")];
+    const replies = new Map<number, Reply>([
+        [11, forecast([1])],
+        [12, 429],
+        [13, forecast([3])],
+    ]);
+    const { reads } = await serve(page, sites, replies);
+    await page.goto("/app/w/1/");
+    await expect(line(page, "West")).toHaveText(
+        "Tomorrow's forecast cannot be read right now.",
+    );
+    await expect(line(page, "North")).toHaveText(
+        "Loading tomorrow's forecast…",
+    );
+    await expect(page.getByRole("button", { name: FILE })).toBeDisabled();
+    expect(reads).toEqual([11, 12]);
+    replies.set(12, forecast([2]));
+    await page.clock.fastForward(BEAT_MS);
+    await expect(line(page, "West")).toContainText("Tomorrow 2.00 MWh");
+    await expect(line(page, "North")).toContainText("Tomorrow 3.00 MWh");
+    expect(reads).toEqual([11, 12, 13, 12]);
+    await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
+});
+
+test("a plant new in the list waits for the read that is under way", async ({
+    page,
+}) => {
+    const updating = forecast([1], update("updating"));
+    const replies = new Map<number, Reply>([
+        [11, updating],
+        [12, forecast([2])],
+    ]);
+    const { listed, reads, busy } = await serve(
+        page,
+        [site(11, "East")],
+        replies,
+    );
+    await page.goto("/app/w/1/");
+    await expect(line(page, "East")).toContainText("Tomorrow 1.00 MWh");
+    const { promise: slow, resolve: release } =
+        Promise.withResolvers<Forecast>();
+    replies.set(11, slow);
+    await page.clock.fastForward(BEAT_MS);
+    await expect.poll(() => reads).toEqual([11, 11]);
+    listed.sites = [site(11, "East"), site(12, "West")];
+    await page.clock.fastForward(BEAT_MS);
+    await expect(line(page, "West")).toHaveText("Loading tomorrow's forecast…");
+    release(forecast([3]));
+    await expect(line(page, "West")).toContainText("Tomorrow 2.00 MWh");
+    await expect(line(page, "East")).toContainText("Tomorrow 3.00 MWh");
+    expect(busy.most).toBe(1);
+});
+
+test("a file saved just after midnight carries the day of its figures", async ({
+    page,
+}) => {
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map<number, Reply>([
+            [11, forecast([1])],
+            [12, forecast([2])],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
+    await page.clock.setSystemTime("2026-11-10T21:00:05Z");
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    expect((await download).suggestedFilename()).toBe(
+        `pyracast-w1-sunfield-energy-${TOMORROW}-all-plants.xlsx`,
+    );
+});
+
+test("without a line the last figure stays with its age, and an answer over five minutes old is read again", async ({
+    page,
+}) => {
+    const replies = new Map<number, Reply>([[11, forecast([1])]]);
+    const { reads } = await serve(page, [site(11, "East")], replies, "tr");
+    await page.goto("/app/w/1/");
+    await expect(line(page, "East")).toHaveText("Yarın 1,00 MWh · 09:15");
+    const list = page.waitForResponse("**/api/tenants/1/sites/");
+    await page.clock.fastForward(4 * BEAT_MS);
+    await list;
+    await expect(line(page, "East")).toHaveText("Yarın 1,00 MWh · 09:15");
+    expect(reads).toEqual([11]);
+    replies.set(11, "offline");
+    await page.clock.fastForward(8 * BEAT_MS);
+    await expect(line(page, "East")).toHaveText(
+        /^Yarın 1,00\sMWh · 09:15 Yenilenemedi\. Son yükleme: \d\d:\d\d\.$/,
+    );
+    replies.set(11, forecast([2]));
+    await page.clock.fastForward(BEAT_MS);
+    await expect(line(page, "East")).toHaveText("Yarın 2,00 MWh · 09:15");
+});
+
+test("an old, a failed and an incomplete forecast say so in the words of the Forecast page", async ({
+    page,
+}) => {
+    const sites = [
+        site(11, "Old", {}),
+        site(12, "Failed"),
+        site(13, "Gap"),
+        site(14, "Unknown"),
+        site(15, "Stopped", { status: "suspended", attention: "suspended" }),
+    ];
+    const { reads } = await serve(
+        page,
+        sites,
+        new Map<number, Reply>([
+            [11, forecast([1], { freshness: "stale" })],
+            [12, forecast([1], update("failed"))],
+            [13, forecast([1, null])],
+            [14, { ...waiting(), readings_unavailable: true }],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    await expect(line(page, "Unknown")).toHaveText(
+        "No forecast for tomorrow. Why there is no forecast yet cannot be read right now. This page refreshes itself.",
+    );
+    await expect(line(page, "Old")).toHaveText(
+        "Tomorrow 1.00 MWh · 09:15 · No newer forecast could be made; the one shown is older.",
+    );
+    await expect(line(page, "Failed")).toHaveText(
+        "Tomorrow 1.00 MWh · Could not update; showing the 09:00 forecast.",
+    );
+    await expect(line(page, "Gap")).toHaveText(
+        "Tomorrow's forecast lacks some hours. · 09:15",
+    );
+    await expect(line(page, "Stopped")).toHaveCount(0);
+    expect(reads).toEqual([11, 12, 13, 14]);
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    expect(await downloadedRows(await download)).toEqual([
+        [
+            "Start",
+            "End",
+            "Failed (MWh)",
+            "Gap (MWh)",
+            "Old (MWh)",
+            "Stopped (MWh)",
+            "Unknown (MWh)",
+            "Total (MWh)",
+        ],
+        [
+            "2026-11-11 09:00",
+            "2026-11-11 10:00",
+            1,
+            1,
+            1,
+            "No forecast",
+            "No forecast",
+            null,
+        ],
+        [
+            "2026-11-11 10:00",
+            "2026-11-11 11:00",
+            "No forecast",
+            "No forecast",
+            "No forecast",
+            "No forecast",
+            "No forecast",
+            null,
+        ],
+    ]);
+});
+
+test("a change on a plant's page has the figures of the other plants read again", async ({
+    page,
+}) => {
+    const replies = new Map<number, Reply>([
+        [11, forecast([1])],
+        [12, forecast([2])],
+    ]);
+    const { listed, reads } = await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        replies,
+    );
+    await page.route("**/api/tenants/1/regions/11/", (route) => {
+        listed.sites = listed.sites.filter(({ id }) => id !== 11);
+        replies.set(12, forecast([4]));
+        return route.fulfill({ status: 204 });
+    });
+    await page.goto("/app/w/1/");
+    await expect(line(page, "West")).toHaveText("Tomorrow 2.00 MWh · 09:15");
+    await page.locator(".plant-row", { hasText: "East" }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page
+        .getByRole("button", { name: "Delete plant", exact: true })
+        .click();
+    await page
+        .getByRole("region", { name: "Delete East?" })
+        .getByRole("button", { name: "Delete" })
+        .click();
+    await expect(line(page, "West")).toHaveText("Tomorrow 4.00 MWh · 09:15");
+    expect(reads.filter((id) => id === 12)).toHaveLength(2);
+});
+
+test("without any forecast there is no file to offer", async ({ page }) => {
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map<number, Reply>([
+            [11, waiting()],
+            [12, waiting()],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    await expect(line(page, "West")).toHaveText("No forecast for tomorrow.");
+    await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+});

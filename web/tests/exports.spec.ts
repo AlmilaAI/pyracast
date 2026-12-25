@@ -11,9 +11,12 @@ import {
     forecastExport,
     outagesExport,
     plantExport,
+    plantsForecastExport,
     productionExport,
     retrospectiveExport,
 } from "../src/lib/exports";
+import { forecastHours } from "../src/features/forecast/day-forecast";
+import type { Forecast } from "../src/lib/api";
 import type { Language } from "../src/i18n/language";
 import type { components } from "../src/lib/schema";
 import { fileTexts } from "./support/export-texts";
@@ -640,6 +643,102 @@ test("forecast file names keep the date and kind for the longest plant name and 
         "pyracast-w1-delta-p11-plant-2026-11-14-generation.xlsx",
     );
 });
+
+const HOUR = 3_600_000;
+
+function dayOf(
+    date: string,
+    [first, last]: [string, string],
+    timezone: string,
+    { minutes = 60, sun }: { minutes?: number; sun?: [string, string] } = {},
+) {
+    const starts = Date.parse(first);
+    const step = minutes * 60_000;
+    return {
+        date,
+        timezone,
+        result: {
+            complete: true,
+            energy_mwh: 0,
+            resolution_minutes: minutes,
+            daylight: sun && {
+                status: "normal",
+                windows: [{ start: sun[0], end: sun[1] }],
+            },
+            intervals: Array.from(
+                { length: (Date.parse(last) - starts) / step },
+                (_, index) => ({
+                    start: new Date(starts + index * step).toISOString(),
+                    end: new Date(starts + (index + 1) * step).toISOString(),
+                    energy_mwh: 0.0004,
+                }),
+            ),
+        },
+    } as unknown as Forecast;
+}
+
+test("the file of all plants holds the hours in which one of them has sun, by the hour for a quarter-hour plant too", () => {
+    const day: [string, string] = [
+        "2026-11-11T21:00:00Z",
+        "2026-11-12T21:00:00Z",
+    ];
+    const file = plantsForecastExport(
+        plant,
+        "2026-11-12",
+        [
+            {
+                name: "Quarter",
+                displayUnits: roof.displayUnits,
+                hours: forecastHours(
+                    dayOf("2026-11-12", day, plant.timezone, {
+                        minutes: 15,
+                        sun: ["2026-11-12T05:10:00Z", "2026-11-12T06:10:00Z"],
+                    }),
+                ),
+            },
+            {
+                name: "Hourly",
+                displayUnits: roof.displayUnits,
+                hours: forecastHours(
+                    dayOf("2026-11-12", day, plant.timezone, {
+                        sun: ["2026-11-12T06:30:00Z", "2026-11-12T07:30:00Z"],
+                    }),
+                ),
+            },
+        ],
+        "all-plants",
+    );
+    expect(file.filename).toBe("pyracast-w1-delta-2026-11-12-all-plants.xlsx");
+    expect(lines(file, "tr")).toEqual([
+        ["Başlangıç", "Bitiş", "Quarter (kWh)", "Hourly (kWh)", "Toplam (kWh)"],
+        ["2026-11-12 08:00", "2026-11-12 09:00", 2, 0, 2],
+        ["2026-11-12 09:00", "2026-11-12 10:00", 2, 0, 2],
+        ["2026-11-12 10:00", "2026-11-12 11:00", 2, 0, 2],
+    ]);
+});
+
+for (const [date, day, hours] of [
+    ["2026-03-29", ["2026-03-28T23:00:00Z", "2026-03-29T22:00:00Z"], 23],
+    ["2026-10-25", ["2026-10-24T22:00:00Z", "2026-10-25T23:00:00Z"], 25],
+] as const)
+    test(`the file of all plants has ${hours} hours on the clock change of ${date}`, () => {
+        const timezone = "Europe/Berlin";
+        const forecast = forecastHours(dayOf(date, [...day], timezone));
+        const file = plantsForecastExport(
+            { ...plant, timezone },
+            date,
+            [0, 1].map((index) => ({
+                name: `Plant ${index}`,
+                displayUnits: plant.displayUnits,
+                hours: forecast,
+            })),
+            "all-plants",
+        );
+        expect(file.rows).toHaveLength(hours);
+        expect(Date.parse(day[1]) - Date.parse(day[0])).toBe(hours * HOUR);
+        const starts = file.rows.map(([start]) => JSON.stringify(start));
+        expect(new Set(starts).size).toBe(hours);
+    });
 
 test("the technical details file names the location and technical details as the screens do", () => {
     const file = plantExport(
