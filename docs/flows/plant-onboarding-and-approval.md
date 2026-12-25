@@ -61,5 +61,5 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and private evidence pins code, name and IDs. Withdrawal ends consent; changed or lost matches
   replace offers; equivalent checks, delayed refreshes, administrator changes and learned settlement
   IDs keep it. Pending retries pause activation; manual refusal alone keeps matching offers.
-- Plant review displays Licence and sales with regulatory warnings and the workspace's market participant;
-  platform administrators record documentary regime evidence and correct unlicensed grid levels there.
+- Plant review displays Licence and sales with regulatory warnings; platform administrators record
+  documentary regime evidence and correct unlicensed grid levels there.

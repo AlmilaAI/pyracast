@@ -8,6 +8,7 @@ from rest_framework.fields import empty
 
 from pyracast.accounts.models import Language
 from pyracast.api.serializers import InputSerializer
+from pyracast.notifications.first_email import FirstEmailWait
 from pyracast.notifications.models import (
     MAX_RECIPIENT_LIMIT,
     SEND_TIMES,
@@ -36,6 +37,7 @@ from pyracast.notifications.overview import (
     ReminderSummary,
 )
 from pyracast.notifications.recipients import recipient_key
+from pyracast.plants.serializers import ForecastReasonOutput
 
 DISCLOSURE = r"^[0-9a-f]{64}$"
 SEND_CLOCKS = [f"{clock:%H:%M}" for clock in SEND_TIMES]
@@ -201,6 +203,11 @@ class ReminderAddressesOutput(serializers.Serializer[ReminderAddresses]):
     added = AddedAddressOutput(many=True)
 
 
+class FirstEmailWaitOutput(serializers.Serializer[FirstEmailWait]):
+    reasons = ForecastReasonOutput(many=True)
+    starts_on = serializers.DateField(allow_null=True)
+
+
 class ReminderOutput(serializers.Serializer[ReminderOverview]):
     enabled = serializers.BooleanField()
     state = serializers.ChoiceField(choices=ReminderState.choices)
@@ -219,6 +226,8 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     addresses = ReminderAddressesOutput(allow_null=True)
     member_set = serializers.RegexField(DISCLOSURE, allow_null=True)
     deliveries = ReminderDeliveryOutput(many=True)
+    forecasts_off_since = serializers.DateField(allow_null=True)
+    first_email = FirstEmailWaitOutput(allow_null=True)
 
 
 class ReminderPreviewOutput(ReminderOutput):

@@ -439,32 +439,24 @@ async function serveWorkspaceScreens(page: Page) {
                                         connection: { state: "none" },
                                         proposal: { state: "none" },
                                     }
-                                  : last === "market-participant"
-                                    ? {
-                                          revision: 0,
-                                          organization_id: null,
-                                          name: null,
-                                          field_sources: {},
-                                          balance_groups: [],
-                                      }
-                                    : last === "outage-candidates"
-                                      ? snapshot.candidates
-                                      : last === "location-change-requests"
-                                        ? snapshot.location
-                                        : last === "change-requests"
-                                          ? url.searchParams.get("scope") ===
-                                            "history"
-                                              ? snapshot.history
-                                              : snapshot.pending
-                                          : rows.at(-2) === "change-requests"
-                                            ? {
-                                                  ...(last ===
-                                                  String(snapshot.decided.id)
-                                                      ? snapshot.decided
-                                                      : snapshot.proposal),
-                                                  unread: true,
-                                              }
-                                            : undefined;
+                                  : last === "outage-candidates"
+                                    ? snapshot.candidates
+                                    : last === "location-change-requests"
+                                      ? snapshot.location
+                                      : last === "change-requests"
+                                        ? url.searchParams.get("scope") ===
+                                          "history"
+                                            ? snapshot.history
+                                            : snapshot.pending
+                                        : rows.at(-2) === "change-requests"
+                                          ? {
+                                                ...(last ===
+                                                String(snapshot.decided.id)
+                                                    ? snapshot.decided
+                                                    : snapshot.proposal),
+                                                unread: true,
+                                            }
+                                          : undefined;
         if (json === undefined || route.request().method() !== "GET")
             await route.fallback();
         else await route.fulfill({ json });
@@ -610,6 +602,10 @@ async function openScreen(
     await expect(
         page.locator("main").getByText(screen.ready(language)).first(),
     ).toBeVisible();
+    const { tomorrowReading } = (language === "en" ? enCore : trCore).Dashboard;
+    await expect(page.locator("main").getByText(tomorrowReading)).toHaveCount(
+        0,
+    );
 }
 
 async function administratorView(

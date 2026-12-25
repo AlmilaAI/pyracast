@@ -14,6 +14,7 @@ import {
     sessionIdentity,
     unlicensed800KwUnits,
     type Mock,
+    tenantRow,
 } from "./support/workspace";
 
 type Schemas = components["schemas"];
@@ -383,6 +384,46 @@ test("without a line the last figure stays with its age, and an answer over five
     await page.clock.fastForward(BEAT_MS);
     await expect(line(page, "East")).toHaveText("Yarın 2,00 MWh · 09:15");
 });
+
+for (const [language, role, sentence] of [
+    [
+        "en",
+        "admin",
+        "Tomorrow 1.00 MWh · provisional forecast · 09:15 · Upload a production file of at least the last three weeks.",
+    ],
+    [
+        "tr",
+        "viewer",
+        "Yarın 1,00 MWh · geçici tahmin · 09:15 · Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor.",
+    ],
+] as const)
+    test(`the plant list asks for a longer file until one is on its way (${role}, ${language})`, async ({
+        page,
+    }) => {
+        const short = {
+            provisional_record_days: 9,
+            production_by_upload: true,
+        };
+        await serve(
+            page,
+            [site(11, "Short"), site(12, "Sent")],
+            new Map<number, Reply>([
+                [11, forecast([1], short)],
+                [12, forecast([1], { ...short, has_confirmed_file: true })],
+            ]),
+            language,
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                ]),
+            }),
+        );
+        await page.goto("/app/w/1/");
+        await expect(line(page, "Short")).toHaveText(sentence);
+        await expect(line(page, "Sent")).toHaveText(/ · 09:15$/);
+    });
 
 test("an old, a failed, an incomplete and a provisional forecast say so in the words of the Forecast page", async ({
     page,

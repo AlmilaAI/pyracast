@@ -29,6 +29,12 @@ from pyracast.method_forecasts.readiness import (
     ProductionDataRemedy,
     plant_forecast_reasons,
 )
+from pyracast.notifications.first_email import (
+    administrators_to_ask,
+    first_email_wait,
+    mailing_their_firm,
+    told_schedules,
+)
 from pyracast.notifications.first_schedule import is_first_approval
 from pyracast.notifications.links import (
     outages_url,
@@ -42,6 +48,7 @@ from pyracast.notifications.links import (
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.recipients import effective_recipients, recipient_key, recipient_keys
+from pyracast.notifications.regular_plan import sending_since
 from pyracast.notifications.zero_price_question import (
     asked_plants,
     question_action,
@@ -177,6 +184,23 @@ CHECK_DETAILS: StepText = (
     _("Open technical details"),
     technical_details_url,
 )
+DETAILS_STEPS: dict[ForecastWaitCode, StepText] = {
+    ForecastWaitCode.EXPORT_LIMIT_NOT_KNOWN: (
+        _("Enter the grid export limit; the forecast is waiting for it."),
+        _("Enter the grid export limit"),
+        technical_details_url,
+    ),
+    ForecastWaitCode.MISSING_INVERTER_CAPACITY: (
+        _("Enter the inverter capacity; the forecast is waiting for it."),
+        _("Enter the inverter capacity"),
+        technical_details_url,
+    ),
+    ForecastWaitCode.PRODUCTION_ABOVE_POWER: (
+        _("The production records do not match the declared power. Check the plant's power."),
+        _("Check the plant's power"),
+        technical_details_url,
+    ),
+}
 CHOOSE_RECIPIENTS: StepText = (
     _("Choose who receives the forecast email."),
     _("Set up the forecast email"),
@@ -203,7 +227,7 @@ def _asked(reason: ForecastReason) -> StepText | None:
         return None
     if reason.code in (ForecastWaitCode.NO_PRODUCTION_DATA, ForecastWaitCode.GATHERING_HISTORY):
         return PRODUCTION_STEPS.get(reason.remedy, UPLOAD_PRODUCTION)
-    return CHECK_DETAILS
+    return DETAILS_STEPS.get(reason.code, CHECK_DETAILS)
 
 
 def _beyond_the_reader(reason: ForecastReason) -> bool:
@@ -213,6 +237,15 @@ def _beyond_the_reader(reason: ForecastReason) -> bool:
     )
 
 
+def firm_step(region: Region, reasons: tuple[ForecastReason, ...]) -> Step | None:
+    """What the workspace administrator can do for the forecast; nothing while a reason that is
+    not theirs would hold it all the same."""
+    if any(map(_beyond_the_reader, reasons)):
+        return None
+    asked = next(filter(None, map(_asked, reasons)), None)
+    return _step(region, asked) if asked else None
+
+
 def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tuple[Step, ...]:
     if any(map(_beyond_the_reader, reasons)):
         return (
@@ -220,8 +253,8 @@ def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tupl
                 region, _("No forecast can be made for this plant yet; its page says why.")
             ),
         )
-    asked = next(filter(None, map(_asked, reasons)), None)
-    return (_step(region, asked),) if asked else ()
+    step = firm_step(region, reasons)
+    return (step,) if step else ()
 
 
 WEATHER_WAITS: dict[ForecastWaitCode, StrPromise] = {
@@ -392,6 +425,43 @@ def _zero_price_hours(mail: OutboundMail) -> EventMessage | None:
     )
 
 
+def awaited_step(schedule: ReminderSchedule, now: datetime) -> Step | None:
+    """The step of the workspace administrator that the plant's first email waits for."""
+    if sending_since(schedule, now) is None:
+        return None
+    plant = Plant.objects.select_related("region").filter(region_id=schedule.region_id).first()
+    wait = first_email_wait(plant, now) if plant else None
+    return firm_step(schedule.region, wait.reasons) if wait else None
+
+
+def _first_email_step(mail: OutboundMail) -> EventMessage | None:
+    """Of the plants the mail was written for, those that still wait."""
+    tenant_id, now = int(mail.context["subject_id"]), timezone.now()
+    waiting = [
+        (plant_name(schedule.region), step)
+        for schedule in mailing_their_firm(told_schedules(mail))
+        if (step := awaited_step(schedule, now))
+    ]
+    if not waiting:
+        return None
+    steps = tuple(
+        replace(step, text=f"{name}: {step.text}") if len(waiting) > 1 else step
+        for name, step in waiting
+    )
+    title = (
+        _("%(plant)s: the forecast email needs one step from you") % {"plant": waiting[0][0]}
+        if len(waiting) == 1
+        else _("%(count)s plants: the forecast email needs one step each from you")
+        % {"count": len(waiting)}
+    )
+    return EventMessage(
+        tenant_id,
+        title,
+        _("The daily forecast email starts only once this is done."),
+        steps,
+    )
+
+
 COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.PLANT_APPROVED: _review,
     OutboundMailKind.PLANT_REJECTED: _review,
@@ -400,6 +470,7 @@ COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED: partial(_role, assigned=False),
     OutboundMailKind.PURGE_WARNING: _purge_warning,
     OutboundMailKind.ZERO_PRICE_HOURS: _zero_price_hours,
+    OutboundMailKind.FIRST_EMAIL_STEP: _first_email_step,
 }
 
 
@@ -421,6 +492,8 @@ def _receives_forecast(mail: OutboundMail) -> bool:
 def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
     if mail.kind == OutboundMailKind.ZERO_PRICE_HOURS:
         return _receives_forecast(mail)
+    if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
+        return mail.recipient in {user.email for user in administrators_to_ask(tenant_id)}
     if mail.kind in PLANT_NOTICE_MAIL:
         if mail.recipient_user_id is None:
             return False

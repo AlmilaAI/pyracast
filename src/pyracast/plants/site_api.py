@@ -162,8 +162,8 @@ class SitesView(GenericAPIView[Region]):
     @extend_schema(responses=SiteOutput(many=True))
     def get(self, request: Request, tenant_id: int) -> Response:
         page = cast(list[Region], self.paginate_queryset(self.get_queryset()))
-        reminders = reminder_summaries(tenant_id, [region.pk for region in page])
         now = timezone.now()
+        reminders = reminder_summaries(tenant_id, [region.pk for region in page], now)
         records, reasons = limited_read(
             lambda: _with_forecast_reasons(page, now),
             None,
@@ -178,7 +178,7 @@ class SitesView(GenericAPIView[Region]):
             context={
                 "reminders": reminders,
                 "forecast_reasons": reasons,
-                "include_commercial_terms": is_workspace_administrator(request._request),
+                "include_regime_warnings": is_workspace_administrator(request._request),
             },
         )
         return self.get_paginated_response(rows.data)

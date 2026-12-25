@@ -30,6 +30,7 @@
         "interval_tooltip": "{time}: {value} {unit}",
         "preparedAt": "Prepared {when}",
         "readingsUnavailable": "Production readings cannot be read right now. The forecast stands; this page refreshes itself.",
+        "offSince": "Forecasts have been off since {day}. Your past days, Comparison and files stay open. To turn them on again, write to {contact}.",
         "waitUnavailable": "Why there is no forecast yet cannot be read right now. This page refreshes itself.",
         "latestUsableProduction": "Latest usable production: {day}",
         "latestUsableProductionStale": "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",

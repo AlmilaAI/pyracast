@@ -29,6 +29,7 @@ from pyracast.incidents.open_losses import (
     OpenLossQuestionState,
     open_loss_states_for_incidents,
 )
+from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
     ForecastUpdateImpact,
@@ -126,17 +127,34 @@ class PeriodInput(InputSerializer):
     ends_at = AwareDateTime()
 
 
-class IncidentCreate(IncidentInput):
+class StatedStationsInput(InputSerializer):
+    inverter_station_count = serializers.IntegerField(min_value=1, max_value=MOST_INVERTER_STATIONS)
+    inverter_capacity_mw = FiniteFloat(min_value=0, above=0, allow_null=True, default=None)
+
+
+class IncidentWrite(IncidentInput):
+    """What an administrator writes; it may say how many stations the plant has."""
+
+    stations = StatedStationsInput(required=False)
+    confirm_large_update = serializers.BooleanField(default=False)
+
+
+def stated_stations(values: dict[str, Any]) -> StatedStations | None:
+    stated = values.pop("stations", None)
+    if stated is None:
+        return None
+    return StatedStations(stated["inverter_station_count"], stated["inverter_capacity_mw"])
+
+
+class IncidentCreate(IncidentWrite):
     further_periods = serializers.ListField(
         child=PeriodInput(), max_length=MOST_FURTHER_PERIODS, default=list
     )
     idempotency_key = serializers.UUIDField(required=False)
-    confirm_large_update = serializers.BooleanField(default=False)
 
 
-class IncidentUpdate(IncidentInput):
+class IncidentUpdate(IncidentWrite):
     expected_revision = serializers.IntegerField(min_value=1)
-    confirm_large_update = serializers.BooleanField(default=False)
 
 
 class RevisionInput(InputSerializer):
@@ -432,15 +450,17 @@ class IncidentsView(ScopedView[PlantIncident]):
             (period["starts_at"], period["ends_at"])
             for period in (first, *values.pop("further_periods"))
         ]
+        stations = stated_stations(values)
         impacts: list[ForecastUpdateImpact] = []
-        rows = operations.create_incidents(
-            *scope,
-            periods=periods,
-            check_impact=impact_checker(
-                created_incidents_impact, confirm_large_update=confirm, holder=impacts
-            ),
-            **values,
-        )
+        with with_stated_stations(*scope, stations, *periods[0]):
+            rows = operations.create_incidents(
+                *scope,
+                periods=periods,
+                check_impact=impact_checker(
+                    created_incidents_impact, confirm_large_update=confirm, holder=impacts
+                ),
+                **values,
+            )
         plant = self.plant()
         if not impacts:
             # A repeated request: its first answer may never have reached the person.
@@ -461,8 +481,12 @@ class IncidentView(ScopedView[PlantIncident]):
         data.is_valid(raise_exception=True)
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
+        stations = stated_stations(values)
         impacts: list[ForecastUpdateImpact] = []
-        with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
+        with (
+            current_on_conflict(access_of(request._request), kwargs["tenant_id"]),
+            with_stated_stations(*scope, stations, values["starts_at"], values["ends_at"]),
+        ):
             row = operations.save_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],

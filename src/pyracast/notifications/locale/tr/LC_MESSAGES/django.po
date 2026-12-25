@@ -41,6 +41,10 @@ msgstr[0] "%(count)d inverter istasyonu devre dışı"
 msgstr[1] "%(count)d inverter istasyonu devre dışı"
 
 #, python-format
+msgid "%(count)s plants: the forecast email needs one step each from you"
+msgstr "%(count)s santral: tahmin e-postası için sizden birer adım bekliyoruz"
+
+#, python-format
 msgid "%(date)s: an outage of unknown effect is not included."
 msgstr "%(date)s: etkisi bilinmeyen kesinti dahil değildir."
 
@@ -83,6 +87,10 @@ msgstr "%(plant)s: üretim tahmini"
 #, python-format
 msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s tahmini henüz yok · %(workspace)s"
+
+#, python-format
+msgid "%(plant)s: the forecast email needs one step from you"
+msgstr "%(plant)s: tahmin e-postası için sizden bir adım bekliyoruz"
 
 #, python-format
 msgctxt "forecast mail update subject"
@@ -162,6 +170,9 @@ msgstr "Son güvenli gönderim saatinden sonra değişti"
 msgid "Check EIC code"
 msgstr "EIC kodunu kontrol et"
 
+msgid "Check the plant's power"
+msgstr "Santral gücünü kontrol et"
+
 msgid "Check the technical details; the forecast is waiting for them."
 msgstr "Teknik bilgileri kontrol edin; tahmin bunları bekliyor."
 
@@ -220,6 +231,18 @@ msgstr "Tekrar gönderilmesin"
 
 msgid "Downloading weather history for the plant's location."
 msgstr "Santralin konumu için geçmiş hava verileri indiriliyor."
+
+msgid "Enter the grid export limit"
+msgstr "Şebekeye veriş sınırını gir"
+
+msgid "Enter the grid export limit; the forecast is waiting for it."
+msgstr "Şebekeye veriş sınırını girin; tahmin bunu bekliyor."
+
+msgid "Enter the inverter capacity"
+msgstr "İnverter gücünü gir"
+
+msgid "Enter the inverter capacity; the forecast is waiting for it."
+msgstr "İnverter gücünü girin; tahmin bunu bekliyor."
 
 msgctxt "workbook sheet"
 msgid "Forecast"
@@ -394,6 +417,9 @@ msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
+msgid "The daily forecast email starts only once this is done."
+msgstr "Bu yapılmadan günlük tahmin e-postası başlamaz."
+
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
 
@@ -496,6 +522,12 @@ msgid ""
 msgstr ""
 "Yarın %(hours)s saatlerinde fiyat sıfır; %(energy)s bekleniyor. Santral "
 "duracaksa planlı kesinti ekleyin; eklemezseniz tahmin değişmez."
+
+msgid ""
+"The production records do not match the declared power. Check the plant's "
+"power."
+msgstr ""
+"Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin."
 
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."

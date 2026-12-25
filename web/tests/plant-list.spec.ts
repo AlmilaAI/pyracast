@@ -61,12 +61,17 @@ test("each plant is one full-width link, and the plants that need attention come
             status: "suspended",
             attention: "suspended",
         }),
+        siteNamed(17, "Off", {
+            attention: "forecasts_off",
+            reminder: { state: "forecasts_off", last_delivery: null },
+        }),
     ]);
     const rows = page.locator(".plant-row");
     await expect(rows.locator(".plant-row-name strong")).toHaveText([
         "Mail trouble",
         "Refused",
         "Stopped",
+        "Off",
         "Healthy",
         "Provisional",
         "Waiting",
@@ -74,6 +79,7 @@ test("each plant is one full-width link, and the plants that need attention come
     await expect(rows.locator(".plant-row-problem")).toHaveText([
         PROBLEM,
         STOPPED,
+        "Forecasts off",
     ]);
     await expect(rows.nth(0)).toContainText(PROBLEM);
     await expect(rows.locator(".tag")).toHaveText([
@@ -87,11 +93,11 @@ test("each plant is one full-width link, and the plants that need attention come
     await expect(page.getByRole("main").getByRole("img")).toHaveCount(0);
     const [list, row] = await Promise.all([
         page.locator(".plant-list").boundingBox(),
-        rows.nth(3).boundingBox(),
+        rows.nth(4).boundingBox(),
     ]);
     expect(row!.width).toBeGreaterThanOrEqual(list!.width - 2);
     expect(row!.height).toBeGreaterThanOrEqual(44);
-    await rows.nth(3).click();
+    await rows.nth(4).click();
     await expect(page).toHaveURL(/\/plants\/11\//);
 });
 

@@ -58,7 +58,7 @@ export function ReminderTiming({
     const noMore = (updates: Answer["updates"]) =>
         updatesFollow(updates, form.sendTime) ? undefined : t("noUpdatesAfter");
     const nextEmail = () => {
-        if (!next || !form.enabled) return undefined;
+        if (!next || !form.enabled || answer.first_email) return undefined;
         if (form.sendTime !== answer.send_time)
             return today && ahead && over ? t("leavesOnSave") : undefined;
         return t(today ? "nextToday" : "nextTomorrow", {

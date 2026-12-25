@@ -1,14 +1,14 @@
 import { useLocale, useTranslations } from "next-intl";
 import { Fragment } from "react";
 import {
+    firmActionsFor,
     formatForecastReason,
-    productionActionsFor,
     reasonsToShow,
     sufficientFileRequest,
     takesFile,
     type ForecastReason,
-} from "@/features/plant/forecast-notice";
-import { ForecastNoticeLine } from "@/features/plant/forecast-notice-line";
+} from "./forecast-notice";
+import { ForecastNoticeLine } from "./forecast-notice-line";
 import { routes } from "@/lib/routes";
 import { AppLink } from "@/ui/app-link";
 import { useExportPlant } from "@/ui/export-plant";
@@ -26,7 +26,7 @@ export function ForecastWait({
     const { tenantId, regionId } = useExportPlant();
     const fileRequest = sufficientFileRequest(reasons, canWrite);
     const dated = reasons.some((reason) => reason.first_day);
-    const codePage = routes.plant(tenantId, regionId, "settings", {
+    const detailsPage = routes.plant(tenantId, regionId, "settings", {
         view: "configuration",
     });
     const filePage = `${routes.plant(tenantId, regionId, "production")}#production-import`;
@@ -51,11 +51,13 @@ export function ForecastWait({
                     <p className="fine">{onboarding("reviewFooter")}</p>
                 )}
             {canWrite &&
-                productionActionsFor(reason).map((action) => (
+                firmActionsFor(reason).map((action) => (
                     <p key={action}>
                         <AppLink
                             href={
-                                action === "upload_file" ? filePage : codePage
+                                action === "upload_file"
+                                    ? filePage
+                                    : detailsPage
                             }
                         >
                             {config(`forecastNotice.${action}`)}

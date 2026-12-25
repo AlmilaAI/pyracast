@@ -103,10 +103,14 @@ def without_provisional(days: Mapping[date, Chosen]) -> dict[date, Chosen]:
 def record_too_short(delivery: NotificationDelivery, plant_id: int, moment: datetime) -> bool:
     """The email starts with the plant's first settled forecast: until then it would say every
     morning that there is none."""
-    chosen = days_on_page(delivery, plant_id, moment).get(slot_days(delivery)[1])
-    if chosen is None or chosen.issue is None:
+    tomorrow = days_on_page(delivery, plant_id, moment).get(slot_days(delivery)[1])
+    return holds_first_email(tomorrow, plant_id, moment)
+
+
+def holds_first_email(tomorrow: Chosen | None, plant_id: int, moment: datetime) -> bool:
+    if tomorrow is None or tomorrow.issue is None:
         return not has_settled_forecast(plant_id, moment)
-    return _provisional(chosen)
+    return _provisional(tomorrow)
 
 
 def upcoming_slot_issues(

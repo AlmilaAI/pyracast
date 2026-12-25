@@ -42,7 +42,6 @@ NOT_POLLED = frozenset(
     {
         "api/tenants/<int:tenant_id>/change-requests/<int:request_id>/",
         "api/tenants/<int:tenant_id>/members/",
-        "api/tenants/<int:tenant_id>/market-participant/",
         "api/tenants/<int:tenant_id>/invitations/",
         "api/tenants/<int:tenant_id>/registered-plants/",
         "api/tenants/<int:tenant_id>/trash/regions/",
@@ -200,23 +199,11 @@ def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace:
     assert_scale_invariant(seed, read, small=1, large=4)
 
 
-def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budget(
+def test_sites_and_plants_with_regimes_stay_within_budget(
     workspace: Workspace,
 ) -> None:
     system = workspace.system
     day = (NOW.date() - timedelta(days=10)).isoformat()
-    bg = workspace.client.post(
-        f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/",
-        {
-            "operation": "add",
-            "expected_revision": 0,
-            "starts_on": day,
-            "group_name": "Budget DSG",
-        },
-        content_type="application/json",
-    )
-    assert bg.status_code == 200, bg.content
-
     added = 0
 
     def seed(count: int) -> None:
@@ -224,7 +211,7 @@ def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budg
         for _ in range(count):
             added += 1
             if added % 2 == 1:
-                # Declared unlicensed plant with consumption sites + aggregator warning.
+                # Declared unlicensed plant with an aggregator warning.
                 created = workspace.client.post(
                     f"/api/tenants/{system.tenant.pk}/sites/",
                     {
@@ -255,10 +242,6 @@ def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budg
                         "licence_kind": "unlicensed",
                         "seller": "aggregator",
                         "feeds_consumer_at_connection_point": True,
-                        "consumption_sites": [
-                            {"name": f"Consumer {added}A", "same_metering_point": True},
-                            {"name": f"Consumer {added}B", "same_metering_point": False},
-                        ],
                     },
                     content_type="application/json",
                 )

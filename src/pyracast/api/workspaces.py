@@ -92,7 +92,7 @@ class WorkspaceMembersView(APIView):
                     {"id": member.user_id, "email": member.user.email, "role": member.role}
                     for member in memberships
                 ],
-                "plants_at_recipient_limit": plants_at_recipient_limit(tenant_id),
+                "plants_at_recipient_limit": plants_at_recipient_limit(tenant_id, timezone.now()),
             }
         )
 

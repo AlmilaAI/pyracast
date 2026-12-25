@@ -52,10 +52,12 @@ from pyracast.method_forecasts.scheduler import (
     unreadable_weather,
 )
 from pyracast.method_forecasts.slots import issuable
+from pyracast.notifications.event_messages import Step, awaited_step
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
     PreparedMessageKind,
+    ReminderSchedule,
 )
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.recipients import OPEN_DELIVERIES, delivery_recipient_count
@@ -381,10 +383,37 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
     )
 
 
-def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+def asked_step_notes(region_ids: Collection[int], now: datetime) -> dict[int, str]:
+    """What a firm still has to do although we asked by email."""
+    asked = ReminderSchedule.objects.filter(
+        region__in=region_ids, enabled=True, step_asked_on__isnull=False
+    ).select_related("region")
     return {
-        region_id: tuple(text for reason in reasons for text in console_reason_texts(reason))
-        for region_id, reasons in not_forecast_yet_reasons_by_region(window.now).items()
+        schedule.region_id: _asked_step_note(
+            step, schedule.step_asked_on, schedule.step_asked_again_on
+        )
+        for schedule in asked
+        if schedule.step_asked_on is not None and (step := awaited_step(schedule, now))
+    }
+
+
+def _asked_step_note(step: Step, *mailed_on: date | None) -> str:
+    days = ", ".join(date_format(day, "j M Y") for day in mailed_on if day)
+    return _("Waits for the company: %(step)s. Step emails: %(days)s.") % {
+        "step": step.link_label,
+        "days": days,
+    }
+
+
+def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    waiting = not_forecast_yet_reasons_by_region(window.now)
+    asked = asked_step_notes(waiting, window.now)
+    return {
+        region_id: (
+            *(text for reason in reasons for text in console_reason_texts(reason)),
+            *([asked[region_id]] if region_id in asked else ()),
+        )
+        for region_id, reasons in waiting.items()
     }
 
 
@@ -769,7 +798,9 @@ def _market_totals(now: datetime, *, internal: bool) -> dict[str, int]:
 
 def _ended_production_files(now: datetime) -> tuple[EndedProductionFile, ...]:
     mailed = Plant.objects.active().filter(
-        region__in=mailed_regions().filter(status=RegionStatus.APPROVED, tenant__is_internal=False)
+        region__in=mailed_regions().filter(
+            status=RegionStatus.APPROVED, tenant__is_internal=False, delivery_ends_at=None
+        )
     )
     return tuple(
         EndedProductionFile(plant.name, production_review_url(plant.region_id), last_day)

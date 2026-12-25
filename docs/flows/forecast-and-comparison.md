@@ -5,13 +5,15 @@
 ## Which issue a day shows
 - Forecast and saved days give basis and `latest_usable_production_day`; Forecast shows it only past
   `METER_LAG_DAYS + 3` days. From today on, a plant fed by files (`production_by_upload`) sees only
-  `old_production_day`. Retrospective estimates flag later settings.
+  `old_production_day`.
 - Figures resting on fewer than 14 counted days of production are marked provisional on every page
   (`src/pyracast/plants/method_outlook.py`); the file request names the same length.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location).
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
   notices the counted days of the last check); missing past days stay unavailable.
+- While a plant's [delivery is off](forecast-email.md#settings), the last visible day is the first day off or
+  yesterday, whichever is later.
 - Today and later keep `live_selection` over all live options, intraday too, and show update state
   (`Updating`, `Updated`, or failure text with displayed forecast time); only scheduled retries send
   `Retry-After`.
@@ -29,8 +31,7 @@
 - Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full and
   unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue` and
   frozen scenario. Past days show an as-of toggle only if shown figures change. Forecast keeps one series for
-  unknown-effect outages (omitting incomplete totals) with an outage link, and leads full-outage pairs with the
-  stop-included figure; an unknown effect beside it is named.
+  unknown-effect outages and leads full-outage pairs with the stop-included figure.
 - Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
   start date when covered (with losses only if all open losses began that day); Forecast shows it only during a
   loss and omits the basis line.
@@ -66,5 +67,5 @@
   columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
-- Company plans stay immutable; operator/lab reads keep their 12:00 cutoff in
+- Operator/lab reads keep their 12:00 cutoff in
   `src/pyracast/method_forecasts/as_issued_reads.py`.

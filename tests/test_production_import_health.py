@@ -461,7 +461,7 @@ def test_delivery_health_sql_budget_and_no_binary_column_reads(
     assert report.internal_counts["interrupted_production_imports"] == 1
     assert report.internal_counts["failed_production_imports"] == 1
     assert report.healthy is False
-    assert len(queries) <= 12
+    assert len(queries) <= 13
     union_queries = [q["sql"] for q in queries if "UNION ALL" in q["sql"]]
     assert len(union_queries) == 1
     for query in queries:

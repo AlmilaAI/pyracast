@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
@@ -59,6 +59,14 @@ from pyracast.method_forecasts.weather_extension_preview import (
 from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
 from pyracast.notifications.first_schedule import start_forecast_email
+from pyracast.outreach.forecast_delivery import (
+    back_again_letter,
+    first_email_at,
+    last_email_letter,
+    reaches_its_firm,
+    turn_off_tonight,
+    turn_on_again,
+)
 from pyracast.plants.approval import (
     DECLARATION_CHANGED,
     REGIME_EVIDENCE_REQUIRED,
@@ -83,16 +91,11 @@ from pyracast.plants.models import (
     PlantSubmission,
     SchemeKind,
     SellerKind,
-    SubscriberGroup,
-    TariffTimeStructure,
     ValueSource,
-    VoltageLevel,
 )
-from pyracast.plants.participant import participant_snapshot
 from pyracast.plants.regime import (
     RegimeRow,
     correct_unlicensed_grid_level,
-    plant_balance_groups,
     plant_regime,
     record_regime_evidence,
     regime_warnings,
@@ -100,6 +103,7 @@ from pyracast.plants.regime import (
 )
 from pyracast.platform_admin.forms import (
     ApprovalForm,
+    DeliveryEndForm,
     EpiasConnectionForm,
     EpiasContradictionResolutionForm,
     EpiasProposeForm,
@@ -111,9 +115,11 @@ from pyracast.platform_admin.forms import (
     add_refusal,
     form_data,
 )
+from pyracast.platform_admin.outreach import departure_text
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
 from pyracast.platform_admin.production_review import production_review
 from pyracast.platform_admin.read_models import (
+    asked_step_notes,
     console_reason_texts,
     production_review_url,
     review_context,
@@ -126,7 +132,10 @@ from pyracast.platform_admin.weather_history import (
     preparation_context,
     weather_history_notices,
 )
+from pyracast.regions.delivery import delivery_is_on, forecasts_off_since
 from pyracast.regions.models import (
+    AuditAction,
+    AuditEvent,
     Region,
     RegionLocationChangeRequest,
     RegionStatus,
@@ -181,6 +190,7 @@ class PlantPage:
     facts_form: ForecastDetailsForm | None
     regime_evidence_form: RegimeEvidenceForm
     grid_level_form: UnlicensedGridLevelForm
+    delivery_form: DeliveryEndForm
 
     @property
     def forecast_details(self) -> ProposedFacts | None:
@@ -260,6 +270,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         *PRODUCTION_ACTIONS,
         "record_regime_evidence",
         "correct_unlicensed_grid_level",
+        "turn_off_tonight",
     ) and not (saves_facts and facts_form is not None)
     return PlantPage(
         region=region,
@@ -300,6 +311,9 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         grid_level_form=UnlicensedGridLevelForm(
             data if action == "correct_unlicensed_grid_level" else None,
             prefix="grid_level",
+        ),
+        delivery_form=DeliveryEndForm(
+            data if action == "turn_off_tonight" else None, prefix="delivery"
         ),
     )
 
@@ -600,6 +614,24 @@ def save_unlicensed_grid_level(request: HttpRequest, page: PlantPage) -> Notice 
     return messages.INFO, _("Nothing changed.")
 
 
+def end_delivery(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.delivery_form
+
+    def run() -> Notice:
+        turn_off_tonight(Platform(_actor(request)), page.region.pk, form.cleaned_data["asked_by"])
+        region = Region.objects.get(pk=page.region.pk)
+        if delivery_is_on(region, timezone.now()):
+            return messages.SUCCESS, _("The forecasts turn off at midnight.")
+        return messages.SUCCESS, _("The forecasts are off.")
+
+    return _applied(form, run)
+
+
+def resume_delivery(request: HttpRequest, page: PlantPage) -> Notice:
+    turn_on_again(Platform(_actor(request)), page.region.pk)
+    return messages.SUCCESS, _("The forecasts are on again.")
+
+
 ACTIONS: dict[str, Action] = {
     "approve": approve,
     "epias_propose": epias_propose,
@@ -613,27 +645,15 @@ ACTIONS: dict[str, Action] = {
     "save_forecast_details": save_forecast_details,
     "record_regime_evidence": save_regime_evidence,
     "correct_unlicensed_grid_level": save_unlicensed_grid_level,
+    "turn_off_tonight": end_delivery,
+    "turn_on_again": resume_delivery,
 }
-
-
-def _console_balance_group_period(starts_on: date, ends_before: date | None, today: date) -> str:
-    start_text = date_format(starts_on, "j F Y")
-    if ends_before is not None:
-        last_day = ends_before - timedelta(days=1)
-        if last_day == starts_on:
-            return start_text
-        return f"{start_text} \u2013 {date_format(last_day, 'j F Y')}"
-    if starts_on > today:
-        return _("Starts %(date)s") % {"date": start_text}
-    return _("From %(date)s (Ongoing)") % {"date": start_text}
 
 
 def _console_regime_row(
     row: RegimeRow,
     current: RegimeRow | None,
-    today: Any,
-    next_day: Any,
-    balance_groups: Any,
+    today: date,
     revision: int,
 ) -> dict[str, Any]:
     phase = unlicensed_purchase_phase(row, today)
@@ -657,57 +677,20 @@ def _console_regime_row(
         "licence_kind": row.licence_kind,
         "licence_kind_label": str(LicenceKind(row.licence_kind).label),
         "licence_power_mwe": row.licence_power_mwe,
-        "licence_power_mwm": row.licence_power_mwm,
         "connection_power_mw": row.connection_power_mw,
         "seller": row.seller,
         "seller_label": str(SellerKind(row.seller).label),
-        "aggregator_name": row.aggregator_name,
-        "aggregator_code": row.aggregator_code,
         "seller_other": row.seller_other,
-        "imbalance_cost_share_pct": row.imbalance_cost_share_pct,
-        "seller_fee_per_mwh": row.seller_fee_per_mwh,
-        "seller_fee_currency": row.seller_fee_currency,
         "scheme": row.scheme,
         "scheme_label": str(SchemeKind(row.scheme).label) if row.scheme else None,
-        "scheme_other": row.scheme_other,
-        "scheme_version": row.scheme_version,
-        "has_scheme_addition": row.has_scheme_addition,
-        "scheme_addition": row.scheme_addition,
         "scheme_ends_on": row.scheme_ends_on,
-        "call_letter_reference": row.call_letter_reference,
-        "call_letter_date": row.call_letter_date,
-        "connection_agreement_date": row.connection_agreement_date,
-        "acceptance_date": row.acceptance_date,
         "purchase_start": row.purchase_start,
         "purchase_phase_label": phase_label,
         "grid_level": row.grid_level,
         "grid_level_label": str(GridLevel(row.grid_level).label) if row.grid_level else None,
         "grid_level_assumed": row.field_sources.get("grid_level") == ValueSource.ASSUMED,
         "feeds_consumer_at_connection_point": row.feeds_consumer_at_connection_point,
-        "consumption_sites": [
-            {
-                "name": site.name,
-                "contract_power_kw": site.contract_power_kw,
-                "same_metering_point": site.same_metering_point,
-                "subscriber_group_label": (
-                    str(SubscriberGroup(site.subscriber_group).label)
-                    if site.subscriber_group
-                    else None
-                ),
-                "subscriber_group_other": site.subscriber_group_other,
-                "voltage_level_label": (
-                    str(VoltageLevel(site.voltage_level).label) if site.voltage_level else None
-                ),
-                "tariff_time_structure_label": (
-                    str(TariffTimeStructure(site.tariff_time_structure).label)
-                    if site.tariff_time_structure
-                    else None
-                ),
-                "meter_code": site.meter_code,
-            }
-            for site in row.consumption_sites
-        ],
-        "warnings": [str(w.label) for w in regime_warnings(row, next_day, balance_groups)],
+        "warnings": [str(w.label) for w in regime_warnings(row)],
         "grid_form": (
             UnlicensedGridLevelForm(
                 prefix="grid_level",
@@ -721,6 +704,23 @@ def _console_regime_row(
             if row.licence_kind == LicenceKind.UNLICENSED
             else None
         ),
+    }
+
+
+def _delivery(page: PlantPage, now: datetime) -> dict[str, Any]:
+    region = page.region
+    if region.delivery_ends_at is None:
+        return {"offered": reaches_its_firm(region), "letter": back_again_letter(region, now)}
+    ended = AuditEvent.objects.filter(region=region, action=AuditAction.DELIVERY_ENDED)
+    off_since = forecasts_off_since(region, now)
+    name = region.name if page.plant is None else page.plant.name
+    first_email = first_email_at(region, now)
+    return {
+        "ends": True,
+        "off_since": off_since,
+        "asked_by": ended.latest("pk").details["asked_by"],
+        "letter": "" if off_since else last_email_letter(region, name),
+        "first_email": first_email and departure_text(first_email, now),
     }
 
 
@@ -773,6 +773,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if reason.first_day is None and reason.code != ForecastWaitCode.IN_REVIEW
         for text in console_reason_texts(reason)
     )
+    notices += tuple(asked_step_notes([page.region.pk], now).values())
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
     has_declaration = any(record is not None for _plant, record in shown)
     production = production_review(primary_plant, now)
@@ -799,13 +800,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     if loaded_regime is not None:
         regime_rev, r_rows = loaded_regime
         current_regime = in_force(r_rows, today)
-        bgs = plant_balance_groups(shown[0][0]) if shown else ()
-        for index, r_row in enumerate(r_rows):
-            next_day = r_rows[index + 1].first_day if index + 1 < len(r_rows) else None
-            regime_view_rows.append(
-                _console_regime_row(r_row, current_regime, today, next_day, bgs, regime_rev)
-            )
-        regime_view_rows.reverse()
+        regime_view_rows = [
+            _console_regime_row(r_row, current_regime, today, regime_rev)
+            for r_row in reversed(r_rows)
+        ]
     regime_evidences = (
         list(
             PlantRegimeEvidence.objects.filter(plant=primary_plant)
@@ -815,18 +813,6 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if primary_plant is not None
         else []
     )
-    participant = participant_snapshot(page.region.tenant_id)
-    market_participant_groups = [
-        {
-            "group_name": group.group_name,
-            "group_code": group.group_code,
-            "period_label": _console_balance_group_period(
-                group.starts_on, group.ends_before, today
-            ),
-            "damping_pct": group.damping_pct,
-        }
-        for group in participant.balance_groups
-    ]
     approval_descriptions = " ".join(
         identifier
         for enabled, identifier in (
@@ -913,8 +899,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "regime_evidences": regime_evidences,
             "regime_evidence_form": page.regime_evidence_form,
             "grid_level_form": page.grid_level_form,
-            "market_participant": participant,
-            "market_participant_groups": market_participant_groups,
+            "delivery": _delivery(page, now)
+            if approved or page.region.delivery_ends_at is not None
+            else None,
+            "delivery_form": page.delivery_form,
         },
         status=400
         if request.method == "POST"
@@ -998,6 +986,7 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
                 else page.facts_form,
                 regime_evidence_form=submitted.regime_evidence_form,
                 grid_level_form=submitted.grid_level_form,
+                delivery_form=submitted.delivery_form,
             )
         return _render(request, site, page).render()
 

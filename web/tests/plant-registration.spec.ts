@@ -387,35 +387,20 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
                                 ? "licensed"
                                 : "unlicensed",
                         licence_power_mwe: null,
-                        licence_power_mwm: null,
                         connection_power_mw:
                             body.licence_choice === "unlicensed_own_site"
                                 ? (body.permitted_power_mw ?? null)
                                 : null,
                         seller: preview.seller,
-                        aggregator_name: null,
-                        aggregator_code: null,
                         seller_other: body.seller_other || null,
-                        imbalance_cost_share_pct: null,
-                        seller_fee_per_mwh: null,
-                        seller_fee_currency: null,
                         scheme: null,
-                        scheme_other: null,
-                        scheme_version: null,
-                        has_scheme_addition: null,
-                        scheme_addition: null,
                         scheme_ends_on: null,
-                        call_letter_reference: null,
-                        call_letter_date: null,
-                        connection_agreement_date: null,
-                        acceptance_date: null,
                         purchase_start: null,
                         grid_level: preview.grid_level,
                         feeds_consumer_at_connection_point:
                             body.licence_choice === "licensed"
                                 ? null
                                 : body.licence_choice === "unlicensed_own_site",
-                        consumption_sites: [],
                         field_sources: {
                             licence_kind: "declared",
                             seller: preview.seller_source,
