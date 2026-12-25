@@ -251,8 +251,7 @@ def regions_with_stopped_forecasts(now: datetime) -> QuerySet[Plant, int]:
     )
 
 
-def regions_with_failed_version(now: datetime) -> QuerySet[Plant, int]:
-    """Where the newest forecast of a day ahead stands in for a version that failed."""
+def _newest_forecasts_ahead(now: datetime) -> QuerySet[MethodIssue]:
     ahead = MethodIssue.objects.filter(
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
@@ -264,10 +263,40 @@ def regions_with_failed_version(now: datetime) -> QuerySet[Plant, int]:
         target_date=OuterRef("target_date"),
         slot_at__gt=OuterRef("slot_at"),
     )
-    standing = ahead.filter(
-        ~Exists(newer), plant_id=OuterRef("pk"), diagnostics__has_key=FAILED_VERSIONS
+    return ahead.filter(~Exists(newer))
+
+
+def regions_with_failed_version(now: datetime) -> QuerySet[Plant, int]:
+    """Where the newest forecast of a day ahead stands in for a version that failed."""
+    standing = _newest_forecasts_ahead(now).filter(
+        plant_id=OuterRef("pk"), diagnostics__has_key=FAILED_VERSIONS
     )
     return Plant.objects.active().filter(Exists(standing)).values_list("region_id", flat=True)
+
+
+def regions_with_broken_version(now: datetime) -> tuple[int, ...]:
+    """Where a version failed after it last worked anywhere, once that is so at two plants: the
+    fault is then the version's own and meets the next plant too."""
+    forecasts = list(
+        _newest_forecasts_ahead(now)
+        .filter(
+            active_plant("plant__"),
+            plant__region__status=RegionStatus.APPROVED,
+            plant__region__tenant__is_internal=False,
+        )
+        .values_list("plant__region_id", "version", "issued_at", f"diagnostics__{FAILED_VERSIONS}")
+    )
+    broken: set[int] = set()
+    for name in {name for *_, failed in forecasts for name in failed or ()}:
+        worked = [issued_at for _, version, issued_at, _ in forecasts if version == name]
+        since = {
+            region_id
+            for region_id, _, issued_at, failed in forecasts
+            if name in (failed or ()) and (not worked or issued_at > max(worked))
+        }
+        if len(since) > 1:
+            broken |= since
+    return tuple(sorted(broken))
 
 
 def regions_missing_shadow_issue(now: datetime) -> tuple[int, ...]:
