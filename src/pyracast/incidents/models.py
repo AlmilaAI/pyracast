@@ -311,6 +311,9 @@ class OutageCandidateEvidence(models.Model):
 class StopVerdict(models.TextChoices):
     ASKED = "asked", "Asked"
     RECORDED = "recorded", "A record or plan covers it"
+    # No longer given; decisions stored with these two stay proven stops.
+    ANSWERED = "answered", "A person refused it before"
+    OPEN_QUESTION = "open_question", "Another card asks already"
     PRICE = "price", "The market price was zero"
     SHARED_METER = "shared_meter", "A battery or another source feeds the meter"
     OLDER = "older", "Older and smaller than those asked"

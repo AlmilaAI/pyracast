@@ -1295,7 +1295,7 @@ erDiagram
 - `stopdecision_candidate_chk`: `CHECK ((("candidate_id" IS NOT NULL AND "verdict" = 'asked') OR (NOT ("verdict" = 'asked') AND "candidate_id" IS NULL)))`
 - `stopdecision_interval_chk`: `CHECK ("starts_at" < ("ends_at"))`
 - `stopdecision_plant_idx`: `INDEX ("plant_id", "ends_at")`
-- `stopdecision_verdict_chk`: `CHECK ("verdict" IN ('asked', 'recorded', 'price', 'shared_meter', 'older', 'light_missing', 'light_disputed', 'clock_doubted'))`
+- `stopdecision_verdict_chk`: `CHECK ("verdict" IN ('asked', 'recorded', 'answered', 'open_question', 'price', 'shared_meter', 'older', 'light_missing', 'light_disputed', 'clock_doubted'))`
 
 ## notifications (`pyracast.notifications`)
 

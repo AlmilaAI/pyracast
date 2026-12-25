@@ -58,48 +58,6 @@ class Migration(migrations.Migration):
                 name="outagecandidate_kind_chk",
             ),
         ),
-        migrations.RemoveConstraint(
-            model_name="stopdecision",
-            name="stopdecision_verdict_chk",
-        ),
-        migrations.AlterField(
-            model_name="stopdecision",
-            name="verdict",
-            field=models.CharField(
-                choices=[
-                    ("asked", "Asked"),
-                    ("recorded", "A record or plan covers it"),
-                    ("price", "The market price was zero"),
-                    ("shared_meter", "A battery or another source feeds the meter"),
-                    ("older", "Older and smaller than those asked"),
-                    ("light_missing", "Not proven: too few satellites"),
-                    ("light_disputed", "Not proven: the satellites disagree"),
-                    ("clock_doubted", "Not proven: the readings are shifted"),
-                ],
-                max_length=16,
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="stopdecision",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    (
-                        "verdict__in",
-                        [
-                            "asked",
-                            "recorded",
-                            "price",
-                            "shared_meter",
-                            "older",
-                            "light_missing",
-                            "light_disputed",
-                            "clock_doubted",
-                        ],
-                    )
-                ),
-                name="stopdecision_verdict_chk",
-            ),
-        ),
         migrations.DeleteModel(name="OutageDetectionScan"),
         migrations.DeleteModel(name="OutageReferenceDecision"),
     ]

@@ -8,7 +8,7 @@ from django.db import connection, models
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.state import StateApps
 
-from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
+from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, StopDecision
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.models import DispatcherStatus, RestoreHold
 from pyracast.plants.models import PlantEvent
@@ -191,22 +191,21 @@ class Earlier:
             region_id=self.system.region.pk, defaults={"effective_from": NOW}
         )
         at = NOW + slot * HOUR
-        pk: int = self.add(
-            "notifications.NotificationDelivery",
-            schedule=schedule,
-            region_revision=1,
-            scheduled_for=at,
-            available_at=at,
-            preparation_deadline=at,
-            status="failed",
-            last_error="mail_rejected",
-            prepared_message=MESSAGE,
-            prepared_at=NOW,
-            **values,
-        ).pk
+        row: Row = {
+            "schedule": schedule,
+            "region_revision": 1,
+            "scheduled_for": at,
+            "available_at": at,
+            "preparation_deadline": at,
+            "status": "failed",
+            "last_error": "mail_rejected",
+            "prepared_message": MESSAGE,
+            "prepared_at": NOW,
+        }
+        pk: int = self.add("notifications.NotificationDelivery", **row | values).pk
         return pk
 
-    def card(self, day: int, kind: str, source: str = "dwd_mtg_open_meteo") -> int:
+    def card(self, day: int, kind: str, source: str = "dwd_mtg_open_meteo", **values: Any) -> int:
         start = NOW - day * 24 * HOUR
         card = self.add(
             "incidents.OutageCandidate",
@@ -226,6 +225,7 @@ class Earlier:
             algorithm_version="v1",
             tracked_from=start,
             tracked_through=start + HOUR,
+            **values,
         )
         self.add(
             "incidents.OutageCandidateEvidence",
@@ -235,6 +235,21 @@ class Earlier:
         )
         pk: int = card.pk
         return pk
+
+    def decision(self, day: int, verdict: str, **values: Any) -> None:
+        start = NOW - day * 24 * HOUR
+        self.add(
+            "incidents.StopDecision",
+            plant_id=self.plant.pk,
+            starts_at=start,
+            ends_at=start + HOUR,
+            still_standing=False,
+            verdict=verdict,
+            evidence={"proven": [start.isoformat()]},
+            engine_version="v1",
+            decided_at=NOW,
+            **values,
+        )
 
 
 def test_the_providers_rows_go_and_every_other_stored_value_stays(
@@ -260,13 +275,31 @@ def test_the_providers_rows_go_and_every_other_stored_value_stays(
         only_binding = old.plant_event("configuration_created", {"changed_fields": ["binding"]})
         old.plant_event("calibration_requested", {"calibration_id": 1})
         cleared = {
-            old.delivery(0, snapshot=snapshot, forecast_kind="current", forecast_complete=True),
+            old.delivery(
+                0,
+                snapshot=snapshot,
+                forecast_kind="current",
+                forecast_complete=True,
+                status="sent",
+                last_error="",
+                transmit_started_at=NOW,
+                sent_at=NOW,
+            ),
             old.delivery(1, forecast_kind="saved_partial", forecast_complete=False),
         }
         old.delivery(2, forecast_kind="unavailable")
         full_stop = old.card(1, "full_stop")
         old.card(2, "short_stop")
-        old.card(3, "full_stop", "solcast_estimated_actuals")
+        rejected = {
+            "review_status": "rejected",
+            "decision_reason": "Clouds",
+            "reviewed_at": NOW,
+            "reviewed_by_id": system.member.pk,
+        }
+        old.card(3, "full_stop", "solcast_estimated_actuals", **rejected)
+        old.decision(1, "asked", candidate_id=full_stop)
+        old.decision(4, "answered", withdrawn_at=NOW)
+        old.decision(5, "open_question")
         old.add("forecasts.DispatcherStatus", phase="metering", attempted_at=NOW, published=2)
         times = {"held_since": NOW - HOUR, "restored_at": NOW, "archive_last_mail_id": 4}
         old.add("forecasts.RestoreHold", archive="standing.dump", recovery=uuid4(), **times)
@@ -301,6 +334,7 @@ def test_the_providers_rows_go_and_every_other_stored_value_stays(
                 "plants.PlantEvent",
                 "notifications.NotificationDelivery",
                 "incidents.OutageCandidate",
+                "incidents.StopDecision",
                 "forecasts.RestoreHold",
             )
         }
@@ -349,6 +383,7 @@ def test_the_providers_rows_go_and_every_other_stored_value_stays(
         "incidents.OutageCandidate", OutageCandidate, lambda row: row["id"] != full_stop
     )
     assert OutageCandidateEvidence.objects.get().candidate_id == full_stop
+    assert kept(StopDecision) == before["incidents.StopDecision"]
     assert kept(RestoreHold) == before["forecasts.RestoreHold"]
     assert DispatcherStatus.objects.values().get() == status
 
