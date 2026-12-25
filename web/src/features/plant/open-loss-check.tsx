@@ -38,8 +38,10 @@ import { useReceipt } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import {
     ForecastUpdatingReceipt,
+    forecastUpdateReceipt,
     LargeUpdateConfirmNotice,
     largeUpdateConfirmation,
+    type ForecastUpdateReceipt,
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
 import {
@@ -247,6 +249,7 @@ type AnswerReceipt = {
     outage: NamedOutage;
     answerId: number | null;
     nextAskOn: string;
+    forecastUpdate: ForecastUpdateReceipt | null;
     priorData: components["schemas"]["IncidentPage"] | undefined;
 };
 type LossNotice = {
@@ -390,7 +393,7 @@ function lossState(
 
 function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped") return "resumedQuestion";
-    if (row.ends_at) return "countedBackQuestion";
+    if (question === "ran_over") return "countedBackQuestion";
     if (question === "expected_return") return "isItBackQuestion";
     return row.effect === "stations_out"
         ? "stillOutQuestion"
@@ -399,7 +402,7 @@ function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
 
 function stillLabel(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped") return "stillStopped";
-    if (row.ends_at) return "stillOut";
+    if (question === "ran_over") return "stillOut";
     if (question === "expected_return") return "notYet";
     return row.effect === "stations_out" ? "stillOut" : "stillSo";
 }
@@ -556,7 +559,7 @@ export function OpenLossCheck({
         const retryError = failure?.rowId === row.id ? failure : undefined;
         start({ kind: "checking", ...target, retryError });
         const priorData = resource.data;
-        let saved: OutageRow;
+        let saved: components["schemas"]["StillOpenOutput"];
         try {
             saved = await api.post(
                 "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/still-open/",
@@ -633,6 +636,7 @@ export function OpenLossCheck({
                     outage: saved,
                     answerId: saved.open_loss_answer_id,
                     nextAskOn,
+                    forecastUpdate: forecastUpdateReceipt(saved, scope),
                     priorData,
                 });
             setActivity(idle);
@@ -676,7 +680,9 @@ export function OpenLossCheck({
         (id) => surface === "forecast" || !!slots?.[id],
     );
     const forecastUpdate =
-        outcome?.kind === "direct" ? (outcome.forecastUpdate ?? null) : null;
+        outcome?.kind === "direct"
+            ? outcome.forecastUpdate
+            : answerReceipt?.forecastUpdate;
     const questions =
         !propose || shown.some((row) => row.pending_return_request_id == null);
     const disabled = locked || busy;

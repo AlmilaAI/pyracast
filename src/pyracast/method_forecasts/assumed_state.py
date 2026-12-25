@@ -16,7 +16,11 @@ from pyracast.incidents.capacity_timeline import (
 )
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import OutageEffect
-from pyracast.incidents.open_losses import OpenLossPrompt, decode_optional_day
+from pyracast.incidents.open_losses import (
+    OpenLossPrompt,
+    OpenLossQuestionKind,
+    decode_optional_day,
+)
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads, recorded_capacity_until
 from pyracast.method_forecasts.production_record import READ_LIMIT
@@ -77,6 +81,7 @@ class AssumedState:
         asked = Counter(
             CountedLoss(prompt.since, prompt.stations_out_count, prompt.panels_mwp)
             for prompt in prompts
+            if prompt.question != OpenLossQuestionKind.RAN_OVER
         )
         return Counter(self.losses) <= asked
 

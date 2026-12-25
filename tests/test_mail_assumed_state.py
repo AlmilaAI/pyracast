@@ -43,6 +43,7 @@ def _state_loss(
     stations: tuple[int, ...] = (),
     panels: float | None = None,
     at: datetime = PUBLISHED - 12 * HOUR,
+    until: date | None = None,
 ) -> PlantIncident:
     morning.at(at)
     return save_incident(
@@ -51,7 +52,7 @@ def _state_loss(
         title="Private title",
         notes="Private notes",
         starts_at=local_day_bounds(since, "Europe/Istanbul")[0],
-        ends_at=None,
+        ends_at=until and local_day_bounds(until, "Europe/Istanbul")[1],
         effect="stations_out" if stations else "reduced_capacity",
         stations_out=list(stations),
         available_dc_mw=panels,
@@ -213,6 +214,21 @@ def test_the_line_stays_while_one_of_two_like_losses_is_not_asked_about(morning:
     body, _ = _bodies(mail.outbox[-1])
     assert body.count("1 inverter station out since 8 Nov 2026. Still out?") == 1
     assert "In service: 26/28 stations, 92.86 MWp (since 8 November)" in body.splitlines()
+
+
+def test_the_question_whether_a_job_ran_over_does_not_replace_the_line(morning: Morning) -> None:
+    yesterday = TODAY - DAY
+    job = _state_loss(morning, yesterday, stations=(17,), at=PUBLISHED - 2 * DAY, until=yesterday)
+    resting = _state_loss(morning, yesterday, stations=(4,))
+    _answer(morning, resting, PUBLISHED - 11 * HOUR)
+    _publish(morning, resting, job)
+
+    morning.sent()
+
+    body, _ = _bodies(mail.outbox[-1])
+    asked = "1 inverter station out since 9 Nov 2026; counted as in service from today. Still out?"
+    assert asked in body
+    assert "In service: 27/28 stations, 96.43 MWp" in body.splitlines()
 
 
 def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning) -> None:

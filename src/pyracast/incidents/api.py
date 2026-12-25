@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, cast
@@ -183,8 +183,6 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
 
     @extend_schema_field(serializers.DateField(allow_null=True))
     def get_expected_return_on(self, obj: PlantIncident) -> str | None:
-        if obj.ends_at is not None:
-            return None
         states: dict[int, OpenLossQuestionState] | None = self.context.get("open_loss_states")
         if states is not None:
             state = states.get(obj.pk)
@@ -301,6 +299,11 @@ class IncidentListOutput(IncidentOutput):
         read_only_fields = fields
 
 
+class StillOpenOutput(IncidentListOutput):
+    class Meta(IncidentListOutput.Meta):
+        fields = (*IncidentListOutput.Meta.fields, *RECEIPT_FIELDS)
+
+
 class IncidentConflict(serializers.Serializer[dict[str, Any]]):
     code = serializers.ChoiceField(choices=ErrorCode.choices)
     message = serializers.CharField()
@@ -316,14 +319,15 @@ def outage_rows(
     rows: list[PlantIncident],
     *,
     open_loss_states: dict[int, OpenLossQuestionState] | None = None,
+    receipts: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     pending = own_pending_outages(authority, plant.pk, [row.pk for row in rows])
     if open_loss_states is None:
         open_loss_states = open_loss_states_for_incidents(plant, rows, timezone.now())
     output = serializers.ListSerializer(
         rows,
-        child=IncidentListOutput(),
-        context={"pending": pending, "open_loss_states": open_loss_states},
+        child=IncidentListOutput() if receipts is None else StillOpenOutput(),
+        context={"pending": pending, "open_loss_states": open_loss_states, **(receipts or {})},
     )
     return output.data
 
@@ -506,17 +510,18 @@ class CancelView(ScopedView[PlantIncident]):
 
 
 class StillOpenView(ScopedView[PlantIncident]):
-    serializer_class = IncidentListOutput
+    serializer_class = StillOpenOutput
 
     @extend_schema(
         request=StillOpenInput,
-        responses={200: IncidentListOutput, 409: IncidentConflict},
+        responses={200: StillOpenOutput, 409: IncidentConflict},
     )
     def post(self, request: Request, **kwargs: Any) -> Response:
         plant = self.plant()
         access = access_of(request._request)
         data = StillOpenInput(data=request.data)
         data.is_valid(raise_exception=True)
+        impacts: list[ForecastUpdateImpact] = []
         with current_on_conflict(access, kwargs["tenant_id"]):
             recorded = operations.record_open_loss_answer(
                 access,
@@ -524,6 +529,9 @@ class StillOpenView(ScopedView[PlantIncident]):
                 kwargs["region_id"],
                 plant.pk,
                 incident_id=kwargs["incident_id"],
+                check_impact=lambda plant, row: impacts.append(
+                    incident_impact_for_write(plant, row, timezone.now())
+                ),
                 **data.validated_data,
             )
         authority = authorize(access, kwargs["tenant_id"])
@@ -533,5 +541,6 @@ class StillOpenView(ScopedView[PlantIncident]):
                 plant,
                 [recorded.incident],
                 open_loss_states={recorded.incident.pk: recorded.state},
+                receipts=change_receipts(plant, impacts),
             )[0]
         )

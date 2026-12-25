@@ -18,6 +18,7 @@ from pyracast.incidents.capacity_in_service import dated_facts_in_service, parti
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
+from pyracast.incidents.operations import record_open_loss_answer
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
@@ -77,7 +78,7 @@ def edit(read: SeriesReads, row: PlantIncident, **values: Any) -> Any:
 def answer_not_yet(read: SeriesReads, row: PlantIncident) -> Any:
     return read.client.post(
         read.path(f"outages/{row.pk}/still-open"),
-        {"expected_revision": row.revision, "question": "expected_return"},
+        {"expected_revision": row.revision, "question": "ran_over"},
         content_type="application/json",
     )
 
@@ -239,11 +240,13 @@ def test_a_job_that_may_have_run_over_is_asked_about_once_and_reopened(
     first_morning = ELEVEN + 3 * DAY
     for at in (ELEVEN, ELEVEN + 2 * DAY, midnight(TODAY + 4 * DAY)):
         assert asked(plant_day, monkeypatch, at) is None
-    assert asked(plant_day, monkeypatch, first_morning) == "expected_return"
+    assert asked(plant_day, monkeypatch, first_morning) == "ran_over"
     assert stations_out(plant_day, TODAY + 3 * DAY) == set()
     text = mail_text(plant_day, first_morning).replace("\n", " ")
-    assert "3 inverter istasyonu" in text
-    assert "28 Ara" in text
+    assert (
+        "26 Aral\u0131k 2026 tarihinden beri 3 inverter istasyonu devre d\u0131ş\u0131; "
+        "bugünden itibaren devrede say\u0131l\u0131yor. Hâlâ devre d\u0131ş\u0131 m\u0131?"
+    ) in text
     [listed] = plant_day.read("outages")["results"]
     assert (listed["status"], listed["expected_return_on"]) == ("resolved", None)
 
@@ -257,6 +260,20 @@ def test_a_job_that_may_have_run_over_is_asked_about_once_and_reopened(
     assert stations_out(plant_day, TODAY + 3 * DAY) == {3, 4, 9}
     assert answer_not_yet(plant_day, PlantIncident(pk=row.pk, revision=1)).status_code == 409
     assert OpenLossAnswer.objects.count() == 1
+
+
+def test_a_reopened_job_is_next_asked_about_a_week_later(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = job(plant_day, TOMORROW, TOMORROW, 3)
+    morning = ELEVEN + 2 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: morning)
+    record_open_loss_answer(
+        *scope(plant_day), incident_id=row.pk, expected_revision=1, question="ran_over"
+    )
+    assert asked(plant_day, monkeypatch, morning) is None
+    assert asked(plant_day, monkeypatch, morning + 6 * DAY) is None
+    assert asked(plant_day, monkeypatch, morning + 7 * DAY) == "still_so"
 
 
 def test_a_stop_ended_at_midnight_and_a_reported_return_are_not_asked_about(
@@ -356,4 +373,4 @@ def test_a_job_over_a_clock_change_covers_the_whole_day(
     ] == [(HISTORY_FROM, 140), (change, 135), (change + DAY, 140)]
     monkeypatch.setattr(timezone, "now", lambda: end + 9 * HOUR)
     [listed] = plant_day.read("outages")["results"]
-    assert (listed["id"], listed["open_loss_question"]) == (row.pk, "expected_return")
+    assert (listed["id"], listed["open_loss_question"]) == (row.pk, "ran_over")

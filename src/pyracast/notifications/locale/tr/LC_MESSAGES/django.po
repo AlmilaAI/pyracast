@@ -78,6 +78,12 @@ msgid "%(state)s since %(day)s. Still so?"
 msgstr "%(day)s tarihinden beri %(state)s. Hâlâ böyle mi?"
 
 #, python-format
+msgid "%(state)s since %(day)s; counted as in service from today. Still out?"
+msgstr ""
+"%(day)s tarihinden beri %(state)s; bugünden itibaren devrede sayılıyor. Hâlâ"
+" devre dışı mı?"
+
+#, python-format
 msgid ""
 "%(state)s since %(day)s; expected return %(expected_day)s. Back to normal?"
 msgstr ""

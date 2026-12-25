@@ -39,6 +39,7 @@ _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 class OpenLossQuestionKind(models.TextChoices):
     STILL_SO = "still_so", "Still so"
     EXPECTED_RETURN = "expected_return", "Expected return"
+    RAN_OVER = "ran_over", "Ran over"
 
 
 class StopQuestionKind(models.TextChoices):
@@ -207,7 +208,9 @@ def _question_state(
     if ends_at is not None:
         if not _may_run_over(suffix, ends_at, zone):
             return None
-        expected_return_on = ends_at.astimezone(zone).date()
+        return OpenLossQuestionState(
+            kind=OpenLossQuestionKind.RAN_OVER, next_ask_on=None, latest_answer_id=None
+        )
     latest = effective_latest_answer(
         suffix_answers, current_revision_id=suffix[0].pk, expected_return_on=expected_return_on
     )

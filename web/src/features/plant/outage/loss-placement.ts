@@ -37,9 +37,7 @@ type Placement = {
 export function isAskedAbout(row: OutageRow): boolean {
     return (
         isCheckedLoss(row.effect) &&
-        (row.status === "active" ||
-            (row.status === "resolved" &&
-                row.open_loss_question === "expected_return"))
+        (row.status === "active" || row.open_loss_question === "ran_over")
     );
 }
 

@@ -16,7 +16,7 @@ found is in [full-stops.md](full-stops.md).
 - A job on some stations may be stated ahead too, with its last day, within the same 14 days. A loss that began
   without an end takes none beyond tomorrow: an expected day changes no forecast. No reading tells whether some
   stations stood, so such a job is not `planned`, and on the day after its last day the mail and Outages ask
-  whether it ran over: “Still out” reopens the record, silence leaves it ended.
+  whether it ran over: “Still out” reopens the record and lowers the forecast, silence leaves it ended.
 - Daily capacity in service loses the panels behind each distinct station out, by its recorded share of the
   inverter power (equal shares when none is recorded), capped by the lowest panel total; every station out is
   refused. Capacity edits keep station records within one count and panel totals under the row's panels.
@@ -36,7 +36,7 @@ found is in [full-stops.md](full-stops.md).
   those an ended record from the same start and leaves the rest open, answered for that day. A proposed return
   covers the whole record.
 - For administrators (or editing support visits), “Still so” or “Still out”, “Still stopped” and “Not yet”
-  append an `OpenLossAnswer` (`POST .../still-open/`) without a revision or forecast change. The question
+  append an `OpenLossAnswer` (`POST .../still-open/`), on an open outage without changing the forecast. The question
   rests seven plant days (or until an earlier expected return day), returning at plant midnight; entering or
   moving that day rests it alike. The hold follows the recorded loss state (`loss_state_key`): any change of
   it ends the hold without reviving earlier answers.

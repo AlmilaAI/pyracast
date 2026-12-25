@@ -212,6 +212,11 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
             "state": state,
             "expected_day": since_day_text(prompt.expected_return_on),
         }
+    if prompt.question == OpenLossQuestionKind.RAN_OVER:
+        return _("%(state)s since %(day)s; counted as in service from today. Still out?") % {
+            "day": day,
+            "state": state,
+        }
     question = (
         _("%(state)s since %(day)s. Still out?")
         if prompt.effect == OutageEffect.STATIONS_OUT

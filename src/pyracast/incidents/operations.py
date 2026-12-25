@@ -737,7 +737,9 @@ def end_stop_from_production(plant: Plant, row: PlantIncident, resumed_at: datet
     _write(plant, ended, None)
 
 
-def _reopen(actor: User, plant: Plant, row: PlantIncident) -> PlantIncident:
+def _reopen(
+    actor: User, plant: Plant, row: PlantIncident, check_impact: ImpactCheck | None
+) -> PlantIncident:
     """The job runs past its planned end; from now on its return ends it."""
     reopened = prepare_incident(
         actor,
@@ -746,6 +748,8 @@ def _reopen(actor: User, plant: Plant, row: PlantIncident) -> PlantIncident:
         expected_revision=row.revision,
         values={**_recorded_values(row), "ends_at": None},
     )
+    if check_impact is not None:
+        check_impact(plant, reopened)
     return _write(plant, reopened, actor)
 
 
@@ -766,6 +770,7 @@ def record_open_loss_answer(
     expected_revision: int,
     question: str,
     previous_answer_id: int | None = None,
+    check_impact: ImpactCheck | None = None,
 ) -> RecordedOpenLossAnswer:
     if not isinstance(question, str) or question not in OpenLossQuestionKind.values:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="question")
@@ -784,7 +789,7 @@ def record_open_loss_answer(
         if state.kind != question_kind or state.latest_answer_id != previous_answer_id:
             raise StaleIncidentError(row)
         if row.ends_at is not None:
-            row = _reopen(actor, plant, row)
+            row = _reopen(actor, plant, row, check_impact)
             current_revision = row.revisions.get(revision=row.revision)
         today = plant_today(plant, now)
         answer = OpenLossAnswer.objects.create(

@@ -617,18 +617,20 @@ test("a job that has begun ends early by its last day", async ({ page }) => {
     });
 });
 
-for (const [language, section, question, still] of [
+for (const [language, section, question, still, tell] of [
     [
         "en",
         "Outages",
         "Counted as in service from today. Still out?",
         "Still out",
+        "Do not count on an email about this today; tell the person who files the plan.",
     ],
     [
         "tr",
         "Kesintiler",
         "Bugünden itibaren devrede sayılıyor. Hâlâ devre dışı mı?",
         "Hâlâ devre dışı",
+        "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin.",
     ],
 ] as const)
     test(`the morning after a job asks whether it ran over (${language})`, async ({
@@ -641,7 +643,7 @@ for (const [language, section, question, still] of [
             status: "resolved",
             starts_at: "2026-11-08T21:00:00Z",
             ends_at: "2026-11-09T21:00:00Z",
-            open_loss_question: "expected_return",
+            open_loss_question: "ran_over",
         } as const;
         const reopened = {
             ...ended,
@@ -663,17 +665,33 @@ for (const [language, section, question, still] of [
                     }),
                 });
             sent.push(route.request().postDataJSON());
-            return route.fulfill({ json: reopened });
+            return route.fulfill({
+                json: {
+                    ...reopened,
+                    forecast_update: {
+                        changed_days: 2,
+                        first_date: "2026-11-10",
+                        last_date: "2026-11-11",
+                    },
+                    change_follow_up: {
+                        email: "none",
+                        leaves_at: null,
+                        files_plan: true,
+                        all_day_reaches: false,
+                    },
+                },
+            });
         });
         await openPlant(page, section);
         const card = page.getByRole("article");
         await expect(card.getByText(question, { exact: true })).toBeVisible();
         await card.getByRole("button", { name: still, exact: true }).click();
         await expect(card.getByText(question, { exact: true })).toHaveCount(0);
+        await expect(page.getByText(tell, { exact: true })).toBeVisible();
         expect(sent).toEqual([
             {
                 expected_revision: 1,
-                question: "expected_return",
+                question: "ran_over",
                 previous_answer_id: null,
             },
         ]);
