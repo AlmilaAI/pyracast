@@ -122,7 +122,7 @@ def three_day_span(read: SeriesReads) -> tuple[date, date, date]:
     return local_day(-3), local_day(-2), local_day(-1)
 
 
-def test_the_counted_issue_is_the_newest_live_paid_one_of_the_day_before(
+def test_the_counted_issue_is_the_newest_live_paid_issue_made_by_the_decision_time(
     series_reads: SeriesReads,
     django_assert_num_queries: Callable[..., Any],
 ) -> None:
@@ -131,7 +131,7 @@ def test_the_counted_issue_is_the_newest_live_paid_one_of_the_day_before(
 
     read = series_reads
     target = local_day(-1)
-    read.issue(-1, issued_at=local(-3, time(8, 40)), slot_at=local(-3, time(8, 40)))
+    a = read.issue(-1, issued_at=local(-3, time(8, 40)), slot_at=local(-3, time(8, 40)))
     b = read.issue(-1, issued_at=local(-2, time(8, 55)), slot_at=local(-2, time(8, 55)))
     c = read.issue(-1, issued_at=local(-2, time(12)), slot_at=local(-2, time(12)))
     after = local(-2, time(12)) + timedelta(seconds=1)
@@ -159,6 +159,10 @@ def test_the_counted_issue_is_the_newest_live_paid_one_of_the_day_before(
         target: b.pk
     }
     b.delete()
+    assert {day: issue.pk for day, issue in day_ahead_issues(read.plant.pk, cutoffs).items()} == {
+        target: a.pk
+    }
+    a.delete()
     assert day_ahead_issues(read.plant.pk, cutoffs) == {}
     with django_assert_num_queries(0):
         assert day_ahead_issues(read.plant.pk, {}) == {}

@@ -18,8 +18,7 @@ def reserve() -> Q:
     return Q(diagnostics__has_key="reserve_for")
 
 
-def made_the_day_before(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
-    """Not two mornings before; the day itself counts too."""
+def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     local_slot = Func(
         F("plant__region__timezone"),
         F("slot_at"),
@@ -27,15 +26,10 @@ def made_the_day_before(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
         output_field=DateTimeField(),
     )
     return issues.alias(local_slot=local_slot).filter(
-        local_slot__gte=F("target_date") - timedelta(days=1)
-    )
-
-
-def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
-    return made_the_day_before(issues).filter(
         ~of_another_version(),
         ~reserve(),
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         issued_at__lt=F("cutoff_at"),
+        local_slot__gte=F("target_date") - timedelta(days=1),
     )

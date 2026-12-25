@@ -46,7 +46,6 @@ from pyracast.plants.incident_forecasts import (
 )
 from pyracast.plants.present_version import (
     holding,
-    made_the_day_before,
     of_another_version,
     reserve,
 )
@@ -793,11 +792,8 @@ def day_ahead_issues(
     made_by_cutoff = reduce(
         or_, (Q(target_date=day, issued_at__lte=cutoff) for day, cutoff in cutoffs.items())
     )
-    eligible = _eligible_issues(
-        plant_id, max(cutoffs.values()), current_basis_only=current_basis_only
-    )
     issues = (
-        made_the_day_before(eligible)
+        _eligible_issues(plant_id, max(cutoffs.values()), current_basis_only=current_basis_only)
         .filter(made_by_cutoff)
         .only(*_COMPARISON_FIGURE_FIELDS)
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
