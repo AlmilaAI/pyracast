@@ -159,15 +159,19 @@ def _renewal_line(offer: Offer, offers: Sequence[Offer], today: date) -> Waiting
     begins = offer.ends_on - RENEW_BEFORE
     if not begins <= today <= offer.ends_on or _plant_was_removed(offer):
         return None
-    # A refused offer answers the question too; one that never arrived does not.
-    offered = (*UNSETTLED, OfferState.ACCEPTED, OfferState.DECLINED)
-    if any(
-        later.ends_on > offer.ends_on and later.state in offered and concern_one_plant(offer, later)
+    following = [
+        later
         for later in offers
-    ):
+        if later.ends_on > offer.ends_on and concern_one_plant(offer, later)
+    ]
+    # A refused offer answers the question too; one that never arrived or ran out does not.
+    if any(later.state == OfferState.DECLINED or later.binds(today) for later in following):
         return None
+    ran_out = [
+        later.last_day + timedelta(days=1) for later in following if later.state in UNSETTLED
+    ]
     text = _("The paid year ends on %(day)s: write the next offer") % {"day": _day(offer.ends_on)}
-    return WaitingLine(Task.RENEW, begins, text, offer)
+    return WaitingLine(Task.RENEW, max([begins, *ran_out]), text, offer)
 
 
 def _restore_line(now: datetime) -> WaitingLine | None:

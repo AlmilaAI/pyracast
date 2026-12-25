@@ -280,6 +280,22 @@ def test_a_paid_year_asks_for_the_next_offer(operator: User, firm: Firm, at: At)
     assert renewal[0] not in texts("2028-01-01")
 
 
+def test_a_next_offer_that_ran_out_unanswered_is_asked_for_again(
+    operator: User, firm: Firm, at: At
+) -> None:
+    paid_year(operator, firm)
+    now = at("2027-11-01 11:00")
+    year = {"starts_on": date(2028, 1, 1), "ends_on": date(2028, 12, 31)}
+    following = planned_offer(operator, firm, now, valid_until=date(2027, 12, 1), **year)
+    queue.send_outreach_mail(following.mail_id, now + timedelta(minutes=5))
+    renewal = "The paid year ends on 31 December 2027: write the next offer"
+    assert renewal not in texts("2027-12-01")
+    again = {line.text: line.since for line in waiting_lines(local("2027-12-06 10:00"))}
+    assert again[renewal] == date(2027, 12, 2)
+    answer(operator, following.mail, OfferAnswer.DECLINED)
+    assert renewal not in texts("2027-12-06")
+
+
 @pytest.mark.parametrize("typed", [True, False])
 def test_a_removed_plant_keeps_its_invoice_and_needs_no_next_offer(
     operator: User, firm: Firm, typed: bool
