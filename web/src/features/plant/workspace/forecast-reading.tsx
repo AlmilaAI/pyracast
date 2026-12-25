@@ -1,7 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import type { Forecast } from "@/lib/api";
+import type { Forecast, Plant } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
 import { ForecastPanel } from "@/features/forecast/forecast-panel";
 import { LastMailNotice } from "@/features/forecast/last-mail-notice";
@@ -9,12 +9,14 @@ import { Resource } from "@/ui/resource";
 
 export function PlantForecast({
     resource,
+    regime,
     productionFromFiles = false,
     afterTotal,
     afterHours,
     onToggleAsIssued,
 }: {
     resource?: Loaded<Forecast>;
+    regime?: Plant["regime"];
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
     afterHours?: ReactNode;
@@ -31,6 +33,7 @@ export function PlantForecast({
                             <LastMailNotice lastMail={forecast.last_mail} />
                             <ForecastPanel
                                 forecast={forecast}
+                                regime={regime}
                                 retrying={Boolean(resource.retryAfter)}
                                 productionFromFiles={productionFromFiles}
                                 afterTotal={afterTotal}

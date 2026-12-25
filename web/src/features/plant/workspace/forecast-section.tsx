@@ -1,7 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useState } from "react";
-import type { Forecast, PlantScope } from "@/lib/api";
+import type { Forecast, Plant, PlantScope } from "@/lib/api";
 import { LossQuestions } from "../loss-questions";
 import { ZeroPriceLine } from "../zero-price-line";
 import type { ReturnOutcome } from "../outage/loss-placement";
@@ -32,6 +32,7 @@ export function ForecastSection({
     timezone,
     configurationId,
     forecastInterval,
+    regime,
     productionFromFiles = false,
     date,
     baseDay,
@@ -45,6 +46,7 @@ export function ForecastSection({
     timezone: string;
     configurationId: number | undefined;
     forecastInterval: number;
+    regime?: Plant["regime"];
     productionFromFiles?: boolean;
     date: string;
     baseDay: string;
@@ -238,6 +240,7 @@ export function ForecastSection({
                     ask={date >= today}
                     scope={scope}
                     timezone={timezone}
+                    regime={regime}
                     productionFromFiles={productionFromFiles}
                     onChanged={onChanged}
                     onToggleAsIssued={toggleAsIssued}
@@ -259,6 +262,7 @@ function ForecastWithLosses({
     ask,
     scope,
     timezone,
+    regime,
     productionFromFiles,
     onChanged,
     onToggleAsIssued,
@@ -267,6 +271,7 @@ function ForecastWithLosses({
     ask: boolean;
     scope: PlantScope;
     timezone: string;
+    regime?: Plant["regime"];
     productionFromFiles: boolean;
     onChanged: () => Promise<unknown>;
     onToggleAsIssued: () => void;
@@ -281,6 +286,7 @@ function ForecastWithLosses({
     return (
         <PlantForecast
             resource={resource}
+            regime={regime}
             productionFromFiles={productionFromFiles}
             onToggleAsIssued={onToggleAsIssued}
             afterTotal={

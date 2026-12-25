@@ -1,7 +1,7 @@
 "use client";
-import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
-import type { Forecast } from "@/lib/api";
+import { useLocale, useTranslations } from "next-intl";
+import { useRef, useState, type ReactNode } from "react";
+import type { Forecast, Plant } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { AppLink } from "@/ui/app-link";
 import { ExportDownload } from "@/ui/export-download";
@@ -27,6 +27,7 @@ import {
     type OutageScenario,
     type ScenarioNames,
 } from "./model";
+import { buildPlanColumn, canCopyPlanDay } from "./plan-column";
 
 export function ForecastHeading({
     date,
@@ -65,6 +66,7 @@ export function ForecastHeading({
 
 export function ForecastSummary({
     forecast,
+    regime,
     retrying = false,
     productionFromFiles = false,
     result,
@@ -74,6 +76,7 @@ export function ForecastSummary({
     onToggleAsIssued,
 }: {
     forecast: Forecast;
+    regime?: Plant["regime"];
     retrying?: boolean;
     productionFromFiles?: boolean;
     result: ForecastResult;
@@ -84,13 +87,58 @@ export function ForecastSummary({
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
+    const locale = useLocale();
     const format = useFormat();
     const plant = useExportPlant();
     const { manage } = useWorkspaceCapabilities();
+    const copyErrorRef = useRef<HTMLDivElement>(null);
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const today = plantDay(plant.timezone);
     const isPast = forecast.date < today;
+    const showCopyPlan = canCopyPlanDay({
+        timezone: forecast.timezone,
+        regime,
+        displayUnits: plant.displayUnits,
+        date: forecast.date,
+        today,
+    });
+    const plan = showCopyPlan
+        ? buildPlanColumn({
+              forecast,
+              result,
+              scenario,
+              displayUnits: plant.displayUnits,
+              locale,
+          })
+        : null;
+    const copyKey = plan
+        ? `${forecast.plant_id}|${forecast.date}|${locale}|${plan.ok ? plan.text : plan.reason}`
+        : "";
+    const [copyFeedback, setCopyFeedback] = useState<{
+        key: string;
+        kind: "copied" | "missing" | "failed";
+    } | null>(null);
+    const activeCopyFeedback =
+        copyFeedback && copyFeedback.key === copyKey ? copyFeedback.kind : null;
+
+    async function copyPlan() {
+        if (!plan) return;
+        const key = copyKey;
+        if (!plan.ok) {
+            setCopyFeedback({ key, kind: "missing" });
+            requestAnimationFrame(() => copyErrorRef.current?.focus());
+            return;
+        }
+        try {
+            if (!navigator.clipboard?.writeText) throw new Error();
+            await navigator.clipboard.writeText(plan.text);
+            setCopyFeedback({ key, kind: "copied" });
+        } catch {
+            setCopyFeedback({ key, kind: "failed" });
+            requestAnimationFrame(() => copyErrorRef.current?.focus());
+        }
+    }
     const version = displayedForecastVersion(forecast, {
         isPast,
         retrying,
@@ -124,6 +172,15 @@ export function ForecastSummary({
                 date={forecast.date}
                 actions={
                     <div className="button-group">
+                        {showCopyPlan && (
+                            <button
+                                type="button"
+                                className="button secondary"
+                                onClick={() => void copyPlan()}
+                            >
+                                {t("copyPlan")}
+                            </button>
+                        )}
                         <ExportDownload
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
@@ -140,6 +197,26 @@ export function ForecastSummary({
                     </div>
                 }
             />
+            {activeCopyFeedback === "copied" && (
+                <Notice>
+                    {t("planCopied", { day: format.day(forecast.date) })}
+                </Notice>
+            )}
+            {(activeCopyFeedback === "missing" ||
+                activeCopyFeedback === "failed") && (
+                <div
+                    ref={copyErrorRef}
+                    className="notice error"
+                    role="alert"
+                    tabIndex={-1}
+                >
+                    {t(
+                        activeCopyFeedback === "missing"
+                            ? "copyPlanMissing"
+                            : "copyPlanFailed",
+                    )}
+                </div>
+            )}
             <DayTotals totals={totals} labelled={names !== null}>
                 {version.time.kind === "as_issued" && (
                     <span className="fine">
