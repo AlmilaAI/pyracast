@@ -20,15 +20,12 @@ from pyracast.plants.compared_hours import (
     actual_interval_decimal,
     aggregate_decimal_intervals,
     as_decimal,
-    common_interval_minutes,
     curtailed_hours,
     rounded_mwh,
 )
 from pyracast.plants.comparison_figure import Figure, comparison_figure
-from pyracast.plants.day_overlays import Overlays, overlays_by_day
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import DisplayUnits, plant_display_units_and_configuration
-from pyracast.plants.false_zeros import without_false_zeros
 from pyracast.plants.forecast_selection import (
     ForecastOption,
     IntervalKey,
@@ -36,13 +33,17 @@ from pyracast.plants.forecast_selection import (
     update_time,
     update_times,
 )
-from pyracast.plants.forecasting import require_resolution
 from pyracast.plants.history import PendingCallsReader
-from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
+from pyracast.plants.intervals import (
+    DEFAULT_FORECAST_INTERVAL_MINUTES,
+    overlaps_any,
+    plant_forecast_interval,
+)
 from pyracast.plants.issue_choice import (
+    PastDay,
     PlanDays,
     day_selection_resolution,
-    pick_past_day,
+    past_days,
     scored_day_actuals,
 )
 from pyracast.plants.issued_forecasts import (
@@ -58,7 +59,6 @@ from pyracast.plants.plan_comparison import (
     PlanComparisonState,
     PlanForecastMatch,
     error_share,
-    load_official_plan_hours,
     lower_error_hour,
     lower_error_summary,
     match_plan_to_forecast,
@@ -287,7 +287,6 @@ def plant_production_comparison(
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
-    resolution_minutes: int | None = None,
 ) -> ComparisonResult:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -308,7 +307,6 @@ def plant_production_comparison(
             start_date=start_date,
             end_date=end_date,
             forecast_time=forecast_time,
-            resolution_minutes=resolution_minutes,
             tenant_id=region.tenant_id,
             workspace_name=region.tenant.name,
             region_id=region.pk,
@@ -325,21 +323,16 @@ def production_comparison(
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
-    resolution_minutes: int | None = None,
     tenant_id: int | None = None,
     workspace_name: str = "",
     region_id: int | None = None,
 ) -> ComparisonResult:
-    if resolution_minutes is not None:
-        require_resolution(resolution_minutes)
-    requested = plant_forecast_interval(plant, resolution_minutes)
+    interval = plant_forecast_interval(plant)
     now = timezone.now()
     today = plant_today(plant, now)
     units, configuration = plant_display_units_and_configuration(
         plant, today=today, configuration=configuration
     )
-    summary_quantum = units.summary_quantum_mwh
-    hourly_quantum = units.hourly_quantum_mwh
     first, last = _validated_range(start_date, end_date, today)
     yesterday = today - timedelta(days=1)
     read_last = yesterday if last >= today - timedelta(days=DEFAULT_WINDOW_DAYS) else last
@@ -352,29 +345,10 @@ def production_comparison(
             configuration=configuration,
         )
     waiting = _waiting_days(production.days, yesterday)
-    production = replace(production, days=tuple(row for row in production.days if row.date <= last))
-    production_by_day = {row.date: row for row in production.days}
+    production_by_day = {row.date: row for row in production.days if row.date <= last}
     all_dates = tuple(production_by_day)
-    zone_name = plant.region.timezone
-    zone = ZoneInfo(zone_name)
-    is_late_request = forecast_time is not None and forecast_time >= PLAN_GATE_DEADLINE
-
+    zone = ZoneInfo(plant.region.timezone)
     plans = PlanDays(plant, now, official_plan_read)
-    linked_days = {day for day in all_dates if plans.linked(day)}
-    plan_days = {day for day in all_dates if plans.filed(day)}
-    plan_hours_by_day: dict[date, dict[IntervalKey, Decimal]] = (
-        load_official_plan_hours(
-            plant,
-            min(linked_days),
-            max(linked_days),
-            now,
-            official_read=official_plan_read,
-            zone_name=production.timezone,
-            configuration=configuration,
-        )
-        if linked_days and not is_late_request
-        else {}
-    )
 
     with stored_data("plant", plant.pk, first, "comparison"):
         lazy_pending = (
@@ -388,160 +362,81 @@ def production_comparison(
             known_by=now,
             today=today,
             include_retrospective=True,
-            include_quarter_intervals=requested == 15,
+            include_quarter_intervals=interval == 15,
             whole_versions=True,
             plan_deadline=plans.deadline,
             extra_pending_calls=lazy_pending,
         )
-        overlays: dict[date, Overlays] = {}
-        if production.days and found.has_incidents:
-            overlays = overlays_by_day(plant, all_dates, now, production_by_day)
-        scored_days = without_false_zeros(plant, production_by_day, found.false_zeros, overlays)
-        production = replace(production, days=tuple(scored_days.values()))
-
-    selected_options: dict[date, ForecastOption] = {}
-    selected_resolutions: dict[date, int] = {}
-    pools_by_day: dict[date, tuple[ForecastOption, ...]] = {}
-    for prod_day in production.days:
-        day = prod_day.date
-        all_opts = found.by_day.get(day, ())
-        plan_day = day in plan_days
-        linked_day = day in linked_days
-        pool = (
-            found.day_ahead(day)
-            if forecast_time is None
-            else tuple(
-                opt
-                for opt in (all_opts if is_late_request else found.day_ahead(day))
-                if update_time(opt, zone) == forecast_time
-            )
+        past = past_days(
+            plant,
+            all_dates,
+            found,
+            plans,
+            production=production_by_day,
+            with_plan_hours=not _is_late(forecast_time),
         )
-        pools_by_day[day] = pool
-        if forecast_time is None:
-            pick = pick_past_day(
-                pool,
-                prod_day,
-                zone_name=zone_name,
-                excluded_spans=tuple((row.starts_at, row.ends_at) for row in overlays.get(day, ())),
-                plan_day=plan_day,
-                compatible_plan_intervals=plan_hours_by_day.get(day) if linked_day else None,
-            )
-            selected_resolutions[day] = pick.resolution_minutes
-            picked_id = pick.selection.forecast_id
-        else:
-            selected_resolutions[day] = day_selection_resolution(prod_day, pool, plan_day=plan_day)
-            picked_id = timed_selection(pool, forecast_time, zone).forecast_id
-        if picked_id is not None:
-            selected_options[day] = next(opt for opt in pool if opt.forecast_id == picked_id)
+    if forecast_time is not None:
+        past = {day: _judged_at(row, forecast_time, zone) for day, row in past.items()}
 
+    picks = {day: picked for day, row in past.items() if (picked := row.picked) is not None}
     issues = comparison_issues_by_id(
         plant.pk,
-        {opt.forecast_id for opt in selected_options.values()},
-        with_overlay_fields=bool(overlays),
+        {picked.forecast_id for picked in picks.values()},
+        with_overlay_fields=any(row.overlays for row in past.values()),
     )
     figures: dict[date, Figure] = {
         day: comparison_figure(
-            issues[opt.forecast_id],
+            issues[picked.forecast_id],
             context="performance",
-            resolution_minutes=DEFAULT_FORECAST_INTERVAL_MINUTES if day in plan_days else requested,
-            version=found.versions.get(opt.version_id) if opt.version_id is not None else None,
+            resolution_minutes=DEFAULT_FORECAST_INTERVAL_MINUTES
+            if past[day].plan_day
+            else interval,
+            version=found.versions.get(picked.version_id)
+            if picked.version_id is not None
+            else None,
             plant=plant,
             now=now,
-            overlays=overlays.get(day, ()),
+            overlays=past[day].overlays,
         )
-        for day, opt in selected_options.items()
+        for day, picked in picks.items()
     }
 
-    native_days = {
-        prod_day.date: _build_compared_day(
+    def compared(day: date, resolution_minutes: int) -> ComparedDay:
+        return _build_compared_day(
             plant.pk,
-            prod_day,
-            figure=figures.get(prod_day.date),
-            picked_option=selected_options.get(prod_day.date),
-            all_opts=found.by_day.get(prod_day.date, ()),
-            pool=pools_by_day[prod_day.date],
+            past[day],
+            figures.get(day),
+            resolution_minutes=resolution_minutes,
             plan_day_forecasts=(
-                *found.before_deadline.get(prod_day.date, ()),
-                *found.replaced.get(prod_day.date, ()),
+                *found.before_deadline.get(day, ()),
+                *found.replaced.get(day, ()),
             ),
-            day_overlays=overlays.get(prod_day.date, ()),
-            plan_day=prod_day.date in plan_days,
-            linked_day=prod_day.date in linked_days,
-            compatible_plan_hours=plan_hours_by_day.get(prod_day.date),
-            comparison_interval_minutes=selected_resolutions[prod_day.date],
-            is_late_request=is_late_request,
             forecast_time=forecast_time,
-            waiting=waiting,
-            zone_name=zone_name,
+            waiting=day in waiting,
             zone=zone,
-            summary_quantum=summary_quantum,
-            hourly_quantum=hourly_quantum,
+            units=units,
         )
-        for prod_day in production.days
-    }
 
-    final_prod_days: tuple[NativeProductionDay, ...]
-    final_days: tuple[ComparedDay, ...]
+    native_days = {day: compared(day, row.resolution_minutes) for day, row in past.items()}
     if start_date is None:
-        selected_prod = next(
-            (
-                day
-                for day in reversed(production.days)
-                if native_days[day.date].compared_intervals > 0
-            ),
-            production.days[-1],
+        first = last = next(
+            (day for day in reversed(all_dates) if native_days[day].compared_intervals > 0),
+            all_dates[-1],
         )
-        first = last = selected_prod.date
-        final_prod_days = (selected_prod,)
-        comparison_interval_minutes = selected_resolutions[selected_prod.date]
-        final_days = (native_days[selected_prod.date],)
+        comparison_interval_minutes = past[first].resolution_minutes
     else:
-        final_prod_days = production.days
-        all_quarter = (
-            requested == 15
-            and bool(final_prod_days)
-            and not any(row.date in plan_days for row in final_prod_days)
-            and all(
-                _day_is_quarter(row, figures.get(row.date), native_days[row.date])
-                for row in final_prod_days
-            )
+        comparison_interval_minutes = (
+            15
+            if all(_is_by_quarter(row, figures.get(row.date)) for row in native_days.values())
+            else DEFAULT_FORECAST_INTERVAL_MINUTES
         )
-        comparison_interval_minutes = 15 if all_quarter else DEFAULT_FORECAST_INTERVAL_MINUTES
-        built: list[ComparedDay] = []
-        for row in final_prod_days:
-            if (
-                comparison_interval_minutes == DEFAULT_FORECAST_INTERVAL_MINUTES
-                and selected_resolutions[row.date] == 15
-            ):
-                built.append(
-                    _build_compared_day(
-                        plant.pk,
-                        row,
-                        figure=figures.get(row.date),
-                        picked_option=selected_options.get(row.date),
-                        all_opts=found.by_day.get(row.date, ()),
-                        pool=pools_by_day[row.date],
-                        plan_day_forecasts=(
-                            *found.before_deadline.get(row.date, ()),
-                            *found.replaced.get(row.date, ()),
-                        ),
-                        day_overlays=overlays.get(row.date, ()),
-                        plan_day=row.date in plan_days,
-                        linked_day=row.date in linked_days,
-                        compatible_plan_hours=plan_hours_by_day.get(row.date),
-                        comparison_interval_minutes=DEFAULT_FORECAST_INTERVAL_MINUTES,
-                        is_late_request=is_late_request,
-                        forecast_time=forecast_time,
-                        waiting=waiting,
-                        zone_name=zone_name,
-                        zone=zone,
-                        summary_quantum=summary_quantum,
-                        hourly_quantum=hourly_quantum,
-                    )
-                )
-            else:
-                built.append(native_days[row.date])
-        final_days = tuple(built)
+    shown = {day: row for day, row in past.items() if first <= day <= last}
+    final_days = tuple(
+        native_days[day]
+        if row.resolution_minutes == comparison_interval_minutes
+        else compared(day, comparison_interval_minutes)
+        for day, row in shown.items()
+    )
 
     final_days = _with_forecast_notes(
         plant,
@@ -556,8 +451,8 @@ def production_comparison(
     times = update_times(
         (
             opt
-            for row in final_prod_days
-            for opt in (*found.by_day.get(row.date, ()), *found.before_deadline.get(row.date, ()))
+            for day, row in shown.items()
+            for opt in (*row.options, *found.before_deadline.get(day, ()))
         ),
         zone,
     )
@@ -567,7 +462,7 @@ def production_comparison(
     has_link = any(day.plan_state != "none" for day in final_days)
     if not has_link:
         range_plan_state: PlanComparisonState = "none"
-    elif is_late_request:
+    elif _is_late(forecast_time):
         range_plan_state = "late"
     elif any(day.plan_state == "paired" for day in final_days):
         range_plan_state = "paired"
@@ -628,7 +523,7 @@ def production_comparison(
                 forecast_average,
                 plan_total,
                 plan_average,
-                quantum=summary_quantum,
+                quantum=units.summary_quantum_mwh,
             )
         )
     else:
@@ -768,10 +663,21 @@ def _waiting_days(days: tuple[NativeProductionDay, ...], yesterday: date) -> set
     }
 
 
-def _overlaps_any(
-    start: datetime, end: datetime, spans: Sequence[tuple[datetime, datetime | None]]
-) -> bool:
-    return any(s_start < end and (s_end is None or s_end > start) for s_start, s_end in spans)
+def _is_late(forecast_time: time | None) -> bool:
+    return forecast_time is not None and forecast_time >= PLAN_GATE_DEADLINE
+
+
+def _judged_at(day: PastDay, forecast_time: time, zone: ZoneInfo) -> PastDay:
+    """The day judged by the forecast of the chosen hour, on a plan day also one that came too late
+    for the plan."""
+    offered = day.options if _is_late(forecast_time) else day.pool
+    pool = tuple(option for option in offered if update_time(option, zone) == forecast_time)
+    return replace(
+        day,
+        pool=pool,
+        selection=timed_selection(pool, forecast_time, zone),
+        resolution_minutes=day_selection_resolution(day.production, pool, plan_day=day.plan_day),
+    )
 
 
 def _parse_figure_intervals(
@@ -818,15 +724,10 @@ def _parse_figure_intervals(
         return {}
 
 
-def _day_is_quarter(
-    production: NativeProductionDay,
-    figure: Figure | None,
-    day: ComparedDay,
-) -> bool:
+def _is_by_quarter(day: ComparedDay, figure: Figure | None) -> bool:
     return (
         figure is not None
         and figure.resolution_minutes == 15
-        and common_interval_minutes(production.slots) == 15
         and bool(day.hours)
         and all(hour.end - hour.start == timedelta(minutes=15) for hour in day.hours)
     )
@@ -834,35 +735,22 @@ def _day_is_quarter(
 
 def _build_compared_day(
     plant_id: int,
-    production: NativeProductionDay,
-    *,
+    day: PastDay,
     figure: Figure | None,
-    picked_option: ForecastOption | None,
-    all_opts: tuple[ForecastOption, ...],
-    pool: tuple[ForecastOption, ...],
+    *,
+    resolution_minutes: int,
     plan_day_forecasts: tuple[ForecastOption, ...],
-    day_overlays: Overlays,
-    plan_day: bool,
-    linked_day: bool,
-    compatible_plan_hours: Mapping[IntervalKey, Decimal] | None,
-    comparison_interval_minutes: int,
-    is_late_request: bool,
     forecast_time: time | None,
-    waiting: set[date],
-    zone_name: str,
+    waiting: bool,
     zone: ZoneInfo,
-    summary_quantum: Decimal,
-    hourly_quantum: Decimal,
+    units: DisplayUnits,
 ) -> ComparedDay:
+    production = day.production
     forecast_map = _parse_figure_intervals(
-        plant_id, production.date, figure, target_minutes=comparison_interval_minutes
+        plant_id, production.date, figure, target_minutes=resolution_minutes
     )
     windows = tuple(
         (w_s.astimezone(UTC), w_e.astimezone(UTC)) for w_s, w_e in production.daylight_windows
-    )
-    norm_spans = tuple(
-        (row.starts_at.astimezone(UTC), row.ends_at.astimezone(UTC) if row.ends_at else None)
-        for row in day_overlays
     )
     norm_slots = tuple(
         replace(
@@ -872,8 +760,8 @@ def _build_compared_day(
         )
         for slot in production.slots
     )
-    day_start, day_end = local_day_bounds(production.date, zone_name)
-    step = timedelta(minutes=comparison_interval_minutes)
+    day_start, day_end = local_day_bounds(production.date, zone.key)
+    step = timedelta(minutes=resolution_minutes)
     daylight_keys: list[IntervalKey] = []
     curtailed_spans = curtailed_hours(norm_slots, day_start)
     actual_map: dict[IntervalKey, _Actual] = {}
@@ -888,23 +776,15 @@ def _build_compared_day(
             actual_map[key] = _Actual(
                 actual,
                 provisional,
-                outage=_overlaps_any(cursor, next_step, norm_spans),
-                curtailed=_overlaps_any(cursor, next_step, curtailed_spans),
+                outage=any(stop.overlaps(cursor, next_step) for stop in day.overlays),
+                curtailed=overlaps_any(curtailed_spans, cursor, next_step),
             )
         cursor = next_step
 
-    plan_map: Mapping[IntervalKey, Decimal] = (
-        compatible_plan_hours
-        if linked_day
-        and not is_late_request
-        and comparison_interval_minutes == DEFAULT_FORECAST_INTERVAL_MINUTES
-        and compatible_plan_hours
-        else {}
-    )
-
-    if not linked_day:
+    plan_map = day.plan_hours
+    if not day.linked:
         plan_state: PlanComparisonState = "none"
-    elif is_late_request:
+    elif _is_late(forecast_time):
         plan_state = "late"
     elif any(
         actual_map[k].comparable and forecast_map.get(k) is not None and k in plan_map
@@ -917,9 +797,9 @@ def _build_compared_day(
     scored_keys = set(
         scored_day_actuals(
             production,
-            norm_spans,
-            zone_name=zone_name,
-            resolution_minutes=comparison_interval_minutes,
+            [(stop.starts_at, stop.ends_at) for stop in day.overlays],
+            zone_name=zone.key,
+            resolution_minutes=resolution_minutes,
             compatible_plan_intervals=plan_map.keys() if plan_state == "paired" else None,
         )
     )
@@ -959,10 +839,10 @@ def _build_compared_day(
             fc_err = pl_err = None
             if scored and actual is not None and forecast_val is not None:
                 forecast_misses.append(abs(forecast_val - actual))
-                fc_err = shown_difference(forecast_val, actual, quantum=hourly_quantum)
+                fc_err = shown_difference(forecast_val, actual, quantum=units.hourly_quantum_mwh)
                 if plan_state == "paired" and planned_val is not None:
                     plan_misses.append(abs(planned_val - actual))
-                    pl_err = shown_difference(planned_val, actual, quantum=hourly_quantum)
+                    pl_err = shown_difference(planned_val, actual, quantum=units.hourly_quantum_mwh)
             hours.append(
                 ComparedInterval(
                     start=key[0],
@@ -1006,7 +886,7 @@ def _build_compared_day(
                 None
                 if same_as_compared
                 else lower_error_summary(
-                    fc_total, fc_avg, pl_total, pl_avg, quantum=summary_quantum
+                    fc_total, fc_avg, pl_total, pl_avg, quantum=units.summary_quantum_mwh
                 )
             )
         else:
@@ -1018,23 +898,12 @@ def _build_compared_day(
         fc_total = fc_avg = fc_share = pl_total = pl_avg = None
         day_lower = None
         reason = _uncompared_reason(
-            production.date,
-            daylight_keys=daylight_keys,
-            actual_map=actual_map,
-            day_overlays=day_overlays,
-            waiting=waiting,
-            plan_day=plan_day,
-            is_late_request=is_late_request,
-            forecast_time=forecast_time,
-            all_opts=all_opts,
-            pool=pool,
-            picked_option=picked_option,
-            zone=zone,
+            day, actual_map, forecast_time=forecast_time, waiting=waiting, zone=zone
         )
         if (
             reason == DayReason.INVALID_FORECAST_DATA
-            and picked_option is None
-            and any(opt.intervals is None for opt in pool)
+            and day.picked is None
+            and any(opt.intervals is None for opt in day.pool)
         ):
             log_fault(
                 "plant",
@@ -1083,48 +952,35 @@ def _production_sources(
 
 
 def _uncompared_reason(
-    day: date,
-    *,
-    daylight_keys: Sequence[IntervalKey],
+    day: PastDay,
     actual_map: Mapping[IntervalKey, _Actual],
-    day_overlays: Overlays,
-    waiting: set[date],
-    plan_day: bool,
-    is_late_request: bool,
+    *,
     forecast_time: time | None,
-    all_opts: tuple[ForecastOption, ...],
-    pool: tuple[ForecastOption, ...],
-    picked_option: ForecastOption | None,
+    waiting: bool,
     zone: ZoneInfo,
 ) -> DayReason:
-    usable_actual_keys = [k for k in daylight_keys if actual_map[k].energy_mwh is not None]
-    if not usable_actual_keys:
-        if day in waiting:
-            return DayReason.PRODUCTION_NOT_IN_YET
-        return DayReason.INCOMPLETE_OR_INVALID_DAY
-    if not any(actual_map[k].comparable for k in usable_actual_keys):
-        unknown_spans = tuple(
-            (row.starts_at.astimezone(UTC), row.ends_at.astimezone(UTC) if row.ends_at else None)
-            for row in day_overlays
-            if row.effect_unknown
-        )
-        if any(_overlaps_any(k[0], k[1], unknown_spans) for k in usable_actual_keys):
+    measured = {key: actual for key, actual in actual_map.items() if actual.energy_mwh is not None}
+    if not measured:
+        return DayReason.PRODUCTION_NOT_IN_YET if waiting else DayReason.INCOMPLETE_OR_INVALID_DAY
+    if not any(actual.comparable for actual in measured.values()):
+        if any(
+            stop.effect_unknown and stop.overlaps(*key) for stop in day.overlays for key in measured
+        ):
             return DayReason.OUTAGE_IMPACT_UNKNOWN
-        if all(actual_map[k].outage for k in usable_actual_keys):
+        if all(actual.outage for actual in measured.values()):
             return DayReason.FULL_OUTAGE
         return DayReason.CURTAILED
     if forecast_time is not None:
-        if picked_option is None:
-            if (
-                plan_day
-                and not is_late_request
-                and timed_selection(all_opts, forecast_time, zone).forecast_id is not None
-            ):
-                return DayReason.NO_FORECAST_BEFORE_1530
-            return DayReason.NO_FORECAST_AT_TIME
-        return DayReason.INVALID_FORECAST_DATA
-    if not any(opt.day_ahead for opt in all_opts):
+        if day.picked is not None:
+            return DayReason.INVALID_FORECAST_DATA
+        came_too_late = (
+            day.plan_day
+            and not _is_late(forecast_time)
+            and timed_selection(day.options, forecast_time, zone).forecast_id is not None
+        )
+        return DayReason.NO_FORECAST_BEFORE_1530 if came_too_late else DayReason.NO_FORECAST_AT_TIME
+    if not any(option.day_ahead for option in day.options):
         return DayReason.FORECAST_NOT_AVAILABLE
-    if plan_day and not pool:
+    if day.plan_day and not day.pool:
         return DayReason.NO_FORECAST_BEFORE_1530
     return DayReason.INVALID_FORECAST_DATA

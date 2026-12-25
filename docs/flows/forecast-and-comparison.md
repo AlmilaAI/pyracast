@@ -16,7 +16,7 @@
   (`Updating`, `Updated`, or failure text with displayed forecast time); only scheduled retries send
   `Retry-After`.
 - Past days (`D < plant today`) in Comparison, Forecast online, saved days and `best_selection` share one
-  selection (`src/pyracast/plants/forecast_selection.py`, `src/pyracast/plants/issue_choice.py`): only
+  selection (`past_days` in `src/pyracast/plants/issue_choice.py`): only
   day-before forecasts (slot date `>= D − 1` in plant time, before first daylight) covering every scored interval
   at the day's resolution compete, ranked by smallest absolute energy error sum (1 Wh precision; newest wins
   ties; no older-forecast fallback; manual reads keep all options).
