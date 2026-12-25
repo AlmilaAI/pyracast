@@ -29,15 +29,6 @@ export function SiteShell({
                     <a className={styles.brand} href={home}>
                         <Brand surface="light" />
                     </a>
-                    <nav
-                        className={styles.desktopNav}
-                        aria-label={
-                            language === "en" ? "Main navigation" : "Ana menü"
-                        }
-                    >
-                        <a href={`${home}#product`}>{copy.nav}</a>
-                        <a href={`${home}#getting-started`}>{copy.startNav}</a>
-                    </nav>
                     <div className={styles.headerActions}>
                         <LanguageLink
                             className={styles.language}

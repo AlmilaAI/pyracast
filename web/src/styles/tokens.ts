@@ -36,13 +36,6 @@ export const imageShades = { "--amber-296": "#fec369" } as const;
 
 export const appWindowColour = brand.forest;
 
-export const illustrationColours = {
-    grid: "#dedfd3",
-    axis: "#c4ccbd",
-    production: brandProperties["--amber-608"],
-    halo: "#fbfbf5",
-};
-
 export const socialImageColours = {
     background: brand.forest,
     text: brand.cream,

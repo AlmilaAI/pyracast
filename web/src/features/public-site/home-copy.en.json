@@ -1,40 +1,33 @@
 {
-    "nav": "Product",
-    "startNav": "Getting started",
     "login": "Sign in",
-    "signup": "Create account",
     "skip": "Skip to content",
     "privacy": "Privacy",
     "terms": "Terms",
     "contact": "Contact",
-    "footer": "A clearer view of solar production.",
-    "eyebrow": "Solar generation forecasts",
-    "title": "Plan tomorrow’s solar production.",
-    "intro": "Bring generation forecasts, actual production and outages of your plants together. Give your team the information to plan the day ahead.",
-    "secondary": "Explore the product",
-    "chartTitle": "Hourly production",
-    "chartAxis": "Power",
-    "chartDescription": "A schematic daily power profile, with a forecast curve and actual production through the morning.",
-    "forecast": "Forecast",
-    "actual": "Actual production",
-    "chartNote": "Illustrative daily profile of forecast and actual production.",
-    "productTitle": "Forecasts, production and operations in one place.",
-    "features": [
+    "footer": "Hourly production forecasts for solar plants.",
+    "title": "Tomorrow's hourly production forecast, in your inbox at 09:00 every morning.",
+    "intro": "For your solar plant, with an Excel file. You have it before your day-ahead offer and your daily plan are due.",
+    "mailNote": "Example email of an invented plant. Yours has the same form.",
+    "answersTitle": "Before you decide",
+    "answers": [
         {
-            "title": "Generation forecast for tomorrow",
-            "text": "Hour by hour: before the daily plan for licensed plants, for planning tomorrow at unlicensed ones."
+            "title": "How close is the forecast?",
+            "text": "We quote no general figure; every plant is different. We show you the past months of your own plant, hour by hour: our forecast, your production and, if you file one, your first daily plan side by side, bad days included. These forecasts are calculated afterwards, with the weather forecast published the day before."
         },
         {
-            "title": "Compare with actual production",
-            "text": "Compare every hour's forecast with actual production."
+            "title": "What do you do to start?",
+            "text": "For a licensed plant, nothing: we read your production and your daily plan from public records. For an unlicensed plant, an Excel or CSV file with your hourly production and a few facts about the plant are enough."
         },
         {
-            "title": "In your inbox every day",
-            "text": "The forecast arrives every day at the time you choose with an Excel file, and again if it changes."
+            "title": "What if something fails or stops?",
+            "text": "You enter the station that is out or the planned stop, and the forecast goes down with it. If tomorrow's forecast changes noticeably, a new email follows. If the plant stood still in daylight and nobody recorded it, we ask you."
         }
     ],
-    "startTitle": "Start with your plant.",
-    "startText": "Add your plant. The last 14 days of hourly production are enough for a forecast.",
+    "askTitle": "See it on your own plant first.",
+    "askText": "Write us the name of your plant and we will show you its past months:",
+    "ask": "Write us your plant's name",
+    "askSubject": "The past months of my plant",
+    "askBody": "Name of the plant: \nLicensed or unlicensed: \n",
     "updated": "Last updated",
     "contents": "On this page",
     "back": "Back to home"
