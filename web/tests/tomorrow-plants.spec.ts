@@ -476,7 +476,7 @@ test("an old, a failed, an incomplete and a provisional forecast say so in the w
             "Old (MWh)",
             "Stopped (MWh)",
             "Unknown (MWh)",
-            "Young (MWh)",
+            "Young · provisional forecast (MWh)",
             "Total (MWh)",
         ],
         [

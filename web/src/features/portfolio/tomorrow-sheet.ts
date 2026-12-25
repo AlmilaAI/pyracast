@@ -21,7 +21,12 @@ export function tomorrowSheet(
     tenant: Pick<Tenant, "id" | "name">,
     plants: readonly [RunningSite, ...RunningSite[]],
     tomorrow: TomorrowReads,
-    { date, locale, file }: { date: string; locale: string; file: string },
+    {
+        date,
+        locale,
+        file,
+        provisional,
+    }: { date: string; locale: string; file: string; provisional: string },
 ) {
     const [{ timezone }] = plants;
     const byName = new Intl.Collator(locale, { numeric: true });
@@ -30,11 +35,22 @@ export function tomorrowSheet(
         date,
         plants
             .map((site) => ({
+                site,
                 name: disambiguatedLabel(plants, site, siteName, ""),
-                displayUnits: site.plant.display_units,
-                hours: hoursOf(tomorrow.get(site.id)),
             }))
-            .sort((a, b) => byName.compare(a.name, b.name)),
+            .sort((a, b) => byName.compare(a.name, b.name))
+            .map(({ site, name }) => {
+                const read = tomorrow.get(site.id);
+                const hours = hoursOf(read);
+                const marked =
+                    typeof hours !== "string" &&
+                    read?.data?.provisional_record_days != null;
+                return {
+                    name: marked ? `${name} · ${provisional}` : name,
+                    displayUnits: site.plant.display_units,
+                    hours,
+                };
+            }),
         file,
     );
 }
