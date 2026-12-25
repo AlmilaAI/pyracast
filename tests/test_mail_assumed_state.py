@@ -34,6 +34,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAY = timedelta(days=1)
 PUBLISHED = SLOT - HOUR
 LABEL = {"en": "In service: ", "tr": "Devrede: "}
+BESIDE_A_STOP = {
+    "en": "In service outside the full outage: 26/28 stations, 92.86 MWp (since 8 November)",
+    "tr": "Tam kesinti d\u0131ş\u0131nda devrede: 26/28 istasyon, 92,86 MWp "
+    "(8 Kas\u0131m tarihinden beri)",
+}
 
 
 def _state_loss(
@@ -243,8 +248,9 @@ def test_no_line_says_what_is_in_service_on_a_day_no_hour_runs(
     total = "0.00 MWh" if stands_still else "50.00 MWh"
     body, html = _bodies(message)
     assert f" {total if language == 'en' else total.replace('.', ',')}" in body
-    for said in (body, html, "\n".join(_cells(message))):
-        assert (LABEL[language] in said) is not stands_still
+    for said in (body, html.replace("\xa0", " "), "\n".join(_cells(message))):
+        assert (BESIDE_A_STOP[language] in said) is not stands_still
+        assert LABEL[language] not in said
     asked = {"en": "recorded as stopped since 9 Nov 2026", "tr": "göre santral"}[language]
     assert (asked in body) is (until is None)
 
@@ -260,8 +266,7 @@ def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning
     (message,) = mail.outbox
     lines = _bodies(message)[0].splitlines()
     note = lines.index("Includes the recorded full outage. Without it: 100.00 MWh.")
-    assert lines[note + 1] == "In service: 26/28 stations, 92.86 MWp (since 8 November)"
-    assert _workbook_line(message)
+    assert lines[note + 1] == BESIDE_A_STOP["en"]
 
 
 @pytest.mark.parametrize("answered", [False, True])

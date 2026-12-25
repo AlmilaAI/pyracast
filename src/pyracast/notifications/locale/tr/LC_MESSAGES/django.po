@@ -70,6 +70,10 @@ msgid "%(plant)s: updated forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s için güncellenmiş tahmin · %(workspace)s"
 
 #, python-format
+msgid "%(state)s (since %(day)s)"
+msgstr "%(state)s (%(day)s tarihinden beri)"
+
+#, python-format
 msgid "%(state)s since %(day)s. Still out?"
 msgstr "%(day)s tarihinden beri %(state)s. Hâlâ devre dışı mı?"
 
@@ -234,13 +238,16 @@ msgstr "Hazır olursa en geç %(time)s'te yeniden e-posta göndeririz."
 msgid "If it is completed, a new email follows by %(time)s."
 msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
 
+msgid "If the forecast changes, a new email follows."
+msgstr "Tahmin değişirse yeni e-posta gelir."
+
+#, python-format
+msgid "In service outside the full outage: %(state)s"
+msgstr "Tam kesinti dışında devrede: %(state)s"
+
 #, python-format
 msgid "In service: %(state)s"
 msgstr "Devrede: %(state)s"
-
-#, python-format
-msgid "In service: %(state)s (since %(day)s)"
-msgstr "Devrede: %(state)s (%(day)s tarihinden beri)"
 
 #, python-format
 msgid "In the previous email: %(energy)s"

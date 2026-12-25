@@ -634,7 +634,8 @@ def compose(
     tomorrow_figures = report_summary(tomorrow_payload)
     if state and not state.whole_plant and _has_data(tomorrow_payload):
         context["assumed_state"] = state.as_dict()
-    if tomorrow_figures.get("energy_mwh") is None and (later := later_mail_by(delivery, now)):
+    unfinished = tomorrow_figures.get("energy_mwh") is None or not outages_read
+    if unfinished and (later := later_mail_by(delivery, now)):
         context["later_mail_by"] = later.isoformat()
     return PreparedForecast(
         issue=issue,

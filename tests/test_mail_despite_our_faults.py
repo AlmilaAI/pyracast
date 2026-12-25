@@ -54,6 +54,10 @@ UNCHECKED = {
     "en": "Outages entered or changed after 08:40 could not be checked.",
     "tr": "08:40 sonras\u0131nda girilen veya değiştirilen kesintiler kontrol edilemedi.",
 }
+FOLLOWS = {
+    "en": "If the forecast changes, a new email follows.",
+    "tr": "Tahmin değişirse yeni e-posta gelir.",
+}
 
 
 class WorkerDiedError(BaseException):
@@ -108,9 +112,9 @@ def _dispatch(
     return left
 
 
-def _publish(m: Morning, power: float = 50) -> MethodIssue:
+def _publish(m: Morning, power: float = 50, *, partial: bool = False) -> MethodIssue:
     """Issued with the outages recorded by then, as the morning job stores them."""
-    row = m.publish(ISSUED, power)
+    row = m.publish(ISSUED, power, partial=partial)
     plant = Plant.objects.get(pk=m.facts.plant_id)
     bounds = local_day_bounds(TOMORROW, "Europe/Istanbul")
     known = overlay_records(plant.pk, *bounds, row.reference_at)
@@ -247,7 +251,8 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     assert isinstance(message, EmailMultiAlternatives)
     body = str(message.body)
     assert body.count(UNCHECKED[language]) == 1
-    assert UNCHECKED[language] in str(message.alternatives[0][0])
+    for said in (body, str(message.alternatives[0][0])):
+        assert f"{UNCHECKED[language]} {FOLLOWS[language]}" in said
     assert UNCHECKED[language] in [cell.value for cell in attached_sheet(message)["A"]]
     assert ("100.00 MWh" if language == "en" else "100,00 MWh") in body
     row = Delivery.objects.get()
@@ -266,13 +271,35 @@ def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_r
     with revoked(OUTAGES):
         assert _dispatch(m, SLOT, at("10:30"), 3 * MINUTE) == ["09:06"]
     assert "100.00 MWh" in str(mail.outbox[0].body)
+    assert FOLLOWS["en"] in str(mail.outbox[0].body)
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
 
     assert left <= "10:45"
     body = str(mail.outbox[1].body)
+    assert FOLLOWS["en"] not in body
     assert "replaces the 09:06 email." in body
     assert " 0.00 MWh" in body
     assert UNCHECKED["en"] not in body
+
+
+@pytest.mark.parametrize(
+    ("due", "partial", "said"),
+    [
+        pytest.param("16:00", False, "", id="after-the-last-update"),
+        pytest.param("09:00", True, "If it is completed, a new email follows by", id="incomplete"),
+    ],
+)
+def test_the_unchecked_email_promises_another_only_where_one_can_follow_and_only_once(
+    morning: Morning, due: str, partial: bool, said: str
+) -> None:
+    _publish(morning, partial=partial)
+    with revoked(OUTAGES):
+        assert len(_dispatch(morning, at(due), at(due) + 30 * MINUTE, 3 * MINUTE)) == 1
+
+    body = str(mail.outbox[0].body)
+    assert UNCHECKED["en"] in body
+    assert FOLLOWS["en"] not in body
+    assert said in body
 
 
 def test_the_unchecked_email_leaves_out_today_and_dates_its_line_by_tomorrows_forecast(
