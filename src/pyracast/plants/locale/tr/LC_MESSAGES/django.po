@@ -448,9 +448,6 @@ msgstr "Açık raf"
 msgid "From %(date)s (Ongoing)"
 msgstr "%(date)s tarihinden itibaren (Devam ediyor)"
 
-msgid "Full outages, curtailed hours and hours with a missing value"
-msgstr "Tam kesinti, kısılan saatler ve verisi eksik saatler"
-
 msgid "Grid level"
 msgstr "Şebeke seviyesi"
 
@@ -689,11 +686,17 @@ msgstr "Platform"
 msgid "Power in licence or connection agreement (MW, optional)"
 msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
 
+msgid "Prepared on"
+msgstr "Hazırlandığı gün"
+
 msgid "Production"
 msgstr "Üretim"
 
 msgid "Production changed"
 msgstr "Üretim değişti"
+
+msgid "Production in compared hours (%(unit)s)"
+msgstr "Karşılaştırılan saatlerde üretim (%(unit)s)"
 
 msgid "Production missing"
 msgstr "Üretim eksik"
@@ -719,6 +722,9 @@ msgstr "Alım başlangıcı"
 msgid "Pyracast (%(unit)s)"
 msgstr "Pyracast (%(unit)s)"
 
+msgid "Pyracast and first KGÜP"
+msgstr "Pyracast ve ilk KGÜP"
+
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"
 
@@ -737,6 +743,9 @@ msgstr "Mesken"
 
 msgid "Roof"
 msgstr "Çatı"
+
+msgid "Same"
+msgstr "Aynı"
 
 msgid "Same metering point"
 msgstr "Aynı ölçüm noktası"
@@ -981,3 +990,15 @@ msgstr "Evet, şebekeye hiç verilmiyor"
 
 msgid "comparison"
 msgstr "karsilastirma"
+
+msgid "curtailment %(count)d"
+msgstr "kısıtlama %(count)d"
+
+msgid "missing data %(count)d"
+msgstr "veri eksik %(count)d"
+
+msgid "outage %(count)d"
+msgstr "kesinti %(count)d"
+
+msgid "the same as the Pyracast forecast on %(copied)d of %(days)d days"
+msgstr "%(days)d günün %(copied)d gününde Pyracast tahminiyle aynı"

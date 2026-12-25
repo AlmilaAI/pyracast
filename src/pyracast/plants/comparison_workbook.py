@@ -6,6 +6,7 @@ from math import isfinite
 from typing import cast
 from zoneinfo import ZoneInfo
 
+from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 from openpyxl import Workbook
@@ -17,7 +18,12 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import DisplayUnits
-from pyracast.plants.performance import ComparedDay, ComparedInterval, ComparisonResult
+from pyracast.plants.performance import (
+    ComparedDay,
+    ComparedInterval,
+    ComparisonResult,
+    LeftOutCause,
+)
 from pyracast.plants.report_identity import (
     ReportIdentity,
     export_stem,
@@ -89,6 +95,15 @@ def _interval_status(interval: ComparedInterval) -> str | None:
     return _("Curtailed") if interval.curtailed else None
 
 
+def _intervals_text(count: int, *, is_quarter: bool) -> str:
+    text = (
+        ngettext("%(count)d quarter hour", "%(count)d quarter hours", count)
+        if is_quarter
+        else ngettext("%(count)d hour", "%(count)d hours", count)
+    )
+    return text % {"count": count}
+
+
 def _coverage_label(data: ComparisonResult, *, is_quarter: bool) -> str:
     if data.requested_days > 1 and data.compared_days < data.requested_days:
         days_text = _("%(days)d of %(requested)d days") % {
@@ -109,14 +124,8 @@ def _coverage_label(data: ComparisonResult, *, is_quarter: bool) -> str:
             "count": data.compared_intervals,
             "daylight": data.daylight_intervals,
         }
-    elif is_quarter:
-        intervals_text = ngettext(
-            "%(count)d quarter hour", "%(count)d quarter hours", data.compared_intervals
-        ) % {"count": data.compared_intervals}
     else:
-        intervals_text = ngettext("%(count)d hour", "%(count)d hours", data.compared_intervals) % {
-            "count": data.compared_intervals
-        }
+        intervals_text = _intervals_text(data.compared_intervals, is_quarter=is_quarter)
     label = f"{days_text} \u00b7 {intervals_text}"
     if data.all_provisional:
         return f"{label} \u00b7 {_('Provisional')}"
@@ -141,6 +150,10 @@ def _error_average_label(name: str, units: DisplayUnits, *, is_quarter: bool) ->
     return text % {"name": name, "unit": units.energy}
 
 
+def _compared_production_label(units: DisplayUnits) -> str:
+    return _("Production in compared hours (%(unit)s)") % {"unit": units.energy}
+
+
 def _finite_scaled(units: DisplayUnits, value: Decimal | None) -> Decimal | None:
     scaled = units.scale_decimal_mwh(value)
     if scaled is None or not scaled.is_finite() or not isfinite(float(scaled)):
@@ -154,6 +167,8 @@ def _summary_rows(
     identity = _identity(data)
     period = f"{data.start_date}\u2013{data.end_date}"
     summary_format = units.excel_summary_format
+    every_plan_copied = 0 < data.copied_plan_days == data.compared_days
+    forecast_name = _("Pyracast and first KGÜP") if every_plan_copied else "Pyracast"
     rows: list[tuple[str, Decimal | str | None, str]] = [
         (_("Workspace"), identity.workspace_label, ""),
         (_("Plant"), identity.plant_label, ""),
@@ -162,17 +177,17 @@ def _summary_rows(
         *([(_("Forecast time"), data.forecast_time, "")] if data.forecast_time else []),
         (_("Coverage"), _coverage_label(data, is_quarter=is_quarter), ""),
         (
-            _error_total_label("Pyracast", units, is_quarter=is_quarter),
+            _error_total_label(forecast_name, units, is_quarter=is_quarter),
             _finite_scaled(units, data.forecast_error_total_mwh),
             summary_format,
         ),
         (
-            _error_average_label("Pyracast", units, is_quarter=is_quarter),
+            _error_average_label(forecast_name, units, is_quarter=is_quarter),
             _finite_scaled(units, data.forecast_error_average_mwh),
             summary_format,
         ),
     ]
-    if data.plan_state != "none":
+    if data.plan_state != "none" and not every_plan_copied:
         if data.plan_state == "late":
             plan_total: Decimal | str | None = _("After 15:30")
             plan_average: Decimal | str | None = _("After 15:30")
@@ -199,6 +214,13 @@ def _summary_rows(
                 ),
             )
         )
+    rows.append(
+        (
+            _compared_production_label(units),
+            _finite_scaled(units, data.compared_production_mwh),
+            summary_format,
+        )
+    )
     rows.extend((label, text, "") for label, text in _what_is_counted(data, is_quarter=is_quarter))
     return tuple(rows)
 
@@ -221,12 +243,35 @@ def _what_is_counted(data: ComparisonResult, *, is_quarter: bool) -> Iterator[tu
         named = (label for source, label in labels.items() if source in sources)
         yield _("Production"), "; ".join(named)
     if data.plan_state != "none":
-        yield "KGÜP", _("The first version filed for the day")
+        yield "KGÜP", _plan_text(data)
     if data.compared_intervals < data.daylight_intervals:
-        yield (
-            _("Not counted"),
-            _("Full outages, curtailed hours and hours with a missing value"),
-        )
+        yield _("Not counted"), _left_out_text(data, is_quarter=is_quarter)
+    prepared_on = data.evaluated_at.astimezone(ZoneInfo(data.timezone))
+    yield _("Prepared on"), date_format(prepared_on, "j F Y")
+
+
+def _plan_text(data: ComparisonResult) -> str:
+    first_version = _("The first version filed for the day")
+    if not 0 < data.copied_plan_days < data.compared_days:
+        return first_version
+    copied = _("the same as the Pyracast forecast on %(copied)d of %(days)d days") % {
+        "copied": data.copied_plan_days,
+        "days": data.compared_days,
+    }
+    return f"{first_version}; {copied}"
+
+
+def _left_out_text(data: ComparisonResult, *, is_quarter: bool) -> str:
+    left_out = data.left_out_intervals()
+    labels: dict[LeftOutCause, str] = {
+        "outage": _("outage %(count)d"),
+        "curtailed": _("curtailment %(count)d"),
+        "missing": _("missing data %(count)d"),
+    }
+    causes = ", ".join(
+        label % {"count": left_out[cause]} for cause, label in labels.items() if left_out[cause]
+    )
+    return f"{_intervals_text(left_out.total(), is_quarter=is_quarter)} ({causes})"
 
 
 def _write_summary(
@@ -238,6 +283,8 @@ def _write_summary(
     for row_index, (label, value, number_format) in enumerate(rows, 1):
         label_cell = sheet.cell(row_index, 1, label)
         label_cell.font = _LABEL_FONT
+        label_cell.alignment = _WRAP
+        height = 18 * (1 + len(label) // 36)
         if isinstance(value, str):
             sheet.merge_cells(
                 start_row=row_index,
@@ -248,10 +295,11 @@ def _write_summary(
             value_cell = sheet.cell(row_index, 2, safe_text(value))
             value_cell.data_type = "s"
             value_cell.alignment = _WRAP
-            sheet.row_dimensions[row_index].height = 18 * (1 + len(value) // 80)
+            height = max(height, 18 * (1 + len(value) // 80))
         elif value is not None:
             value_cell = sheet.cell(row_index, 2, value)
             value_cell.number_format = number_format
+        sheet.row_dimensions[row_index].height = height
     return len(rows) + 2
 
 
@@ -274,6 +322,7 @@ def _day_columns(
         (_("Forecast time"), 26, ""),
         *(((_("Updated"), 26, ""),) if show_updates else ()),
         (count_title, 22, "0"),
+        (_compared_production_label(units), 24, summary_format),
         (_error_total_label("Pyracast", units, is_quarter=is_quarter), 24, summary_format),
         *plan_column,
         (_("Provisional"), 14, ""),
@@ -300,10 +349,11 @@ def _day_rows(
             _forecast_time(day, zone),
             *update_cell,
             day.compared_intervals,
+            _finite_scaled(units, day.compared_production_mwh),
             _finite_scaled(units, day.forecast_error_total_mwh),
             *plan_cell,
             _("Yes") if day.provisional_production != "none" else None,
-            _reason_label(day.reason),
+            _("Same") if day.plan_is_compared_forecast else _reason_label(day.reason),
         )
 
 
