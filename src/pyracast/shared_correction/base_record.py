@@ -6,6 +6,7 @@ from itertools import pairwise
 from math import isfinite
 
 import numpy as np
+import numpy.typing as npt
 
 from pyracast.forecast_method import chain, sun
 from pyracast.forecast_method.contract import (
@@ -150,6 +151,13 @@ class BaseRecord:
     @cached_property
     def base(self) -> RepairedBase:
         return RepairedBase(self.world, self.chains, whole_cap_mw=self._whole_world.cap_mw)
+
+    def utc_hours(self, day: int) -> npt.NDArray[np.intp]:
+        starts = self.world.starts[self.world.day_index == day]
+        hours: npt.NDArray[np.intp] = (starts.astype("datetime64[h]").astype(np.int64) % 24).astype(
+            np.intp
+        )
+        return hours
 
     def layout_on(self, day: int) -> DatedLayout:
         first_days = [layout.first_day for layout in self.layouts]

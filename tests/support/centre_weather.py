@@ -57,6 +57,11 @@ def met_office_light(site: Site, day: date, share: float) -> MetOfficeLight:
     return MetOfficeLight(total, 0.6 * total, at_the_stamp=False)
 
 
+def weathernext_light(site: Site, day: date, share: float) -> FloatArray:
+    light: FloatArray = _clear_day(site, day) * share
+    return light
+
+
 def centre_weather(site: Site, days: Iterable[date], share: Share = cloud_of) -> CentreWeather:
     held = tuple(days)
     return CentreWeather(
@@ -103,8 +108,12 @@ def stored_run(site: Site, run: Run, share: float) -> CentreRun:
         }
         return _row(run, np.full((1, 3, len(instants)), 40.0), layout, 1)
     if run.source == Source.WEATHERNEXT:
-        layout = {"points": [[site.latitude, site.longitude]], "hours_end_utc": list(range(1, 25))}
-        return _row(run, _clear_day(site, run.day)[None] * share, layout, 1)
+        point = rounded_point(site.latitude, site.longitude)
+        layout = {
+            "points": [[point.latitude, point.longitude]],
+            "hours_end_utc": list(range(1, 25)),
+        }
+        return _row(run, weathernext_light(site, run.day, share)[None], layout, 1)
     if run.source == Source.ENSEMBLE:
         values, layout = _over_the_box(ensemble_light(site, run.day, share))
         return _row(run, values, layout, 16)
