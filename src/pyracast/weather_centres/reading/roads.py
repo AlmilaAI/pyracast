@@ -94,7 +94,7 @@ def read_run(
                     content = read_met_office(objects, run, MET_OFFICE_FOLDERS[road], by)
                 case Source.ICON:
                     with store_client(ADDRESSES[Source.CLOUD_LAYERS, Road.AWS]) as store:
-                        places = StoreObjects(store, limits(seconds))
+                        places = StoreObjects(store, _limits_for(run, seconds))
                         content = read_icon(objects, places, run, points)
                 case _:
                     content = read_cloud_layers(objects, run, points)

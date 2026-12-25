@@ -53,7 +53,6 @@ from pyracast.notifications.rendering import ForecastMail, render_forecast_bodie
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.update_delivery import window_for
 from pyracast.orchestration import restore_hold
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.display_units import display_units_for
 from pyracast.plants.models import (
@@ -69,6 +68,7 @@ from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.method_email import (
@@ -600,12 +600,12 @@ def test_dispatcher_downtime_does_not_make_a_reverted_change_overdue(
 ) -> None:
     _, facts = site
     row = _pending(facts)
-    assert delivery_health(DUE + HOUR).counts["overdue_notifications"] == 1
+    assert health_count("overdue_notifications", DUE + HOUR) == 1
     issue(facts, TOMORROW, DUE + HOUR, 50)
     enqueue_due(DUE + HOUR)
     row.refresh_from_db()
     assert row.update_decision_reason == "no_longer_material"
-    assert delivery_health(row.available_at + HOUR).counts["overdue_notifications"] == 0
+    assert health_count("overdue_notifications", row.available_at + HOUR) == 0
 
 
 def test_no_repeat_after_a_notice_for_a_different_day(
@@ -779,12 +779,9 @@ def test_location_edit_and_reapproval_before_regular_send_skip_old_update_prompt
         "schedule_or_authority_changed",
         "",
     )
-    assert delivery_health(DUE + 10 * MINUTE).counts["overdue_notifications"] == 0
+    assert health_count("overdue_notifications", DUE + 10 * MINUTE) == 0
     assert (
-        delivery_health(gate_cutoff(MarketGate.SALE, TOMORROW) + MINUTE).counts[
-            "missed_notifications"
-        ]
-        == 0
+        health_count("missed_notifications", gate_cutoff(MarketGate.SALE, TOMORROW) + MINUTE) == 0
     )
 
 

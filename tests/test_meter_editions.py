@@ -66,7 +66,6 @@ from pyracast.metering.status import (
     connection_reading_days,
     production_source,
 )
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.capacity import Row, Values, assumed_array_for_mounting, record_capacity
 from pyracast.plants.measurements import meter_hours_by_source, select_plant_meter
@@ -76,6 +75,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere, short_lock_timeout
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import fail_meter_requirements
@@ -259,9 +259,9 @@ def test_implausible_energy_retains_platform_edition_and_fails_private_job_with_
     assert account.lease_token is None
     assert not EpiasSnapshot.objects.exists()
     assert (
-        delivery_health(NEXT_NIGHT + timedelta(seconds=5), timedelta(minutes=5)).counts[
-            "market_response_changed"
-        ]
+        health_count(
+            "market_response_changed", NEXT_NIGHT + timedelta(seconds=5), timedelta(minutes=5)
+        )
         == 1
     )
     assert (retained("3.4567"), account.last_call, account.last_call_status) == (True, "", "")
@@ -1076,7 +1076,7 @@ def test_receipt_recovery_survives_an_interrupted_private_commit(
     assert req.attempts == (0 if outcome in ("throttled", "credentials") else 1)
     if outcome == "refused":
         assert (job.status, job.last_error) == ("failed", "epias_response_changed")
-        assert delivery_health(at, timedelta(minutes=5)).counts["market_response_changed"] == 1
+        assert health_count("market_response_changed", at, timedelta(minutes=5)) == 1
     elif outcome == "superseded":
         assert job.status == "superseded"
     elif outcome in ("success", "rollback"):

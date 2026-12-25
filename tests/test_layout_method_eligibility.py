@@ -9,10 +9,10 @@ from pyracast.method_forecasts.retrospective import computable_period
 from pyracast.method_forecasts.runtime import refusal
 from pyracast.method_forecasts.weather_history_eligibility import history_site
 from pyracast.method_forecasts.weather_history_reconcile import _served_candidates
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import current_capacity
 from pyracast.plants.models import MethodIssueStatus
 from tests.support.api import verified_admin
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW
 from tests.support.method_issues import enroll, neutral_plant
 
@@ -281,6 +281,6 @@ def test_storage_and_other_generation_refused_by_name(
         assert served_fn(plant, system.region) is False
         assert history_site(plant, CHECK_AT) is None
         assert plant.pk not in _served_candidates([plant.pk])
-        assert delivery_health(NOW).counts["plants_not_forecast_yet"] == 1
+        assert health_count("plants_not_forecast_yet", NOW) == 1
         listing = admin_client.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
         assert expected_reason in listing

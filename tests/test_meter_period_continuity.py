@@ -68,6 +68,7 @@ from tests.support.metering import (
     day_data,
     repair_jobs,
     run_admitted_epias_job,
+    shorten_meter_history,
     unconnected,
 )
 from tests.support.plant_capacity import MORNING, CapacitySite
@@ -1353,6 +1354,7 @@ def weather_site(plant: Any, today: date) -> HistorySite:
 def test_weather_history_counts_the_complete_days_of_the_meter_period(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    shorten_meter_history(monkeypatch, days=43)
     system, plant = unconnected(monkeypatch)
     admin = system.admin
     linked = attach(monkeypatch, plant, admin, NOW - 3 * HOUR, Meter(settlement=17))
