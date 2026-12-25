@@ -1,0 +1,372 @@
+.closing a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--article-link);
+    text-decoration: underline !important;
+    text-underline-offset: 3px;
+}
+.sources {
+    font-size: 0.8rem;
+}
+.sources .source,
+.steps .source {
+    display: inline-block;
+    padding: var(--space-1) var(--space-2) var(--space-1) 0;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--article-link);
+    text-decoration: underline !important;
+    text-underline-offset: 3px;
+}
+.rates {
+    min-width: 0;
+    font-size: 0.9rem;
+}
+.rates :is(th, td) {
+    padding: var(--space-2-6) var(--space-2) var(--space-2-6) 0;
+    white-space: normal;
+    background: none;
+}
+.rates :is(th, td):not(:first-child) {
+    text-align: right;
+    white-space: normal;
+}
+.steps {
+    margin: var(--space-4) 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--ink);
+}
+.steps li {
+    display: grid;
+    gap: var(--space-0-5);
+    margin: 0;
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--rule);
+    overflow-wrap: anywhere;
+}
+.stepName {
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+.calculator {
+    max-width: 38rem;
+    container-type: inline-size;
+}
+.exampleBanner {
+    margin-bottom: var(--space-4) !important;
+    font-size: 0.9rem;
+    color: var(--ink);
+}
+.status {
+    display: grid;
+}
+.status > span {
+    grid-area: 1 / 1;
+}
+.hiddenSlot {
+    visibility: hidden;
+    user-select: none;
+}
+.faultSlot {
+    display: grid;
+    align-items: center;
+    min-height: 44px;
+}
+.faultSlot > * {
+    grid-area: 1 / 1;
+}
+.hiddenFault {
+    visibility: hidden;
+    user-select: none;
+    padding-left: var(--space-6-5);
+    font-size: 0.9rem;
+}
+.faultCheck {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+    min-height: 44px;
+    font-size: 0.9rem;
+}
+.faultText {
+    font-size: 0.9rem;
+}
+.staticField {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-5);
+    min-width: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+.staticField dd {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    width: 100%;
+    min-height: 46px;
+    padding: var(--space-2-75) var(--space-3-25);
+    border: 1px solid var(--green-225);
+    border-radius: 10px;
+    background: var(--white);
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+}
+.embedded .staticField {
+    gap: var(--space-1);
+    margin: 0;
+    font-size: 0.85rem;
+}
+.embedded .staticField dd {
+    border-radius: 6px;
+    font-weight: 550;
+}
+.field {
+    font-size: 0.9rem;
+}
+.field :is(input, select, textarea) {
+    font-size: 1rem;
+}
+.field textarea {
+    font-variant-numeric: tabular-nums;
+}
+.pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: 0 var(--space-4);
+}
+.hint {
+    font-size: 0.8rem;
+}
+.span {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-6);
+    margin-bottom: var(--space-4);
+}
+.span legend {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+.span label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 44px;
+}
+.span input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--teal-753);
+}
+.total {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-6) !important;
+    padding: var(--space-4);
+    border-radius: 4px;
+    background: var(--olive-100);
+}
+.total output {
+    font-size: 1.6rem;
+    font-weight: 600;
+    color: var(--ink);
+}
+.hour {
+    margin: 0;
+    border-top: 0;
+    border-bottom: 1px solid var(--rule);
+}
+.hour > .hourName {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 44px;
+    cursor: pointer;
+}
+.hourName > span::before {
+    content: "▸ ";
+}
+.hour[open] > .hourName > span::before {
+    content: "▾ ";
+}
+.closing {
+    max-width: 38rem;
+    margin-top: var(--space-10);
+}
+.embedded {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-3);
+    padding: var(--space-5);
+    background: var(--olive-94);
+    border-radius: 16px;
+    container-type: inline-size;
+}
+.embedded.embedded h2 {
+    font-size: 1.45rem;
+    letter-spacing: -0.035em;
+}
+.embedded p,
+.embedded > label {
+    font-size: 0.9rem;
+}
+.embedded > label {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+    min-height: 44px;
+}
+.embedded input[type="checkbox"] {
+    accent-color: var(--ink);
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    flex-shrink: 0;
+}
+.embedded .field {
+    gap: var(--space-1);
+    margin: 0;
+    font-size: 0.85rem;
+}
+.embedded .field input {
+    border-radius: 6px;
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
+}
+.embedded .pair {
+    margin: 0;
+    gap: var(--space-3);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.embedded .total {
+    margin: var(--space-1) 0 0 !important;
+    background: var(--forest);
+    color: var(--cream);
+    padding: var(--space-2) var(--space-4);
+    border-radius: 8px;
+}
+.embedded output {
+    color: var(--amber);
+    font-variant-numeric: tabular-nums;
+}
+.embedded details {
+    margin: 0;
+    border: 0;
+}
+.embedded summary {
+    padding: var(--space-2) 0;
+    font-size: 0.95rem;
+    color: var(--ink);
+}
+.embedded .steps .source {
+    color: var(--muted);
+}
+@media (prefers-color-scheme: dark) {
+    .embedded {
+        background: var(--forest-822);
+    }
+    .embedded .field input,
+    .embedded .staticField dd,
+    .calculator .field :is(input, select, textarea),
+    .calculator .staticField dd {
+        background: var(--forest);
+        border-color: var(--green-267);
+        color: var(--ink);
+    }
+    .embedded .field span,
+    .calculator .field span {
+        color: var(--amber);
+    }
+    .calculator .total {
+        background: var(--forest-822);
+    }
+    .calculator .total output {
+        color: var(--amber);
+    }
+    .calculator .span input,
+    .calculator input[type="checkbox"] {
+        accent-color: var(--amber);
+    }
+}
+.sources .source {
+    color: var(--muted);
+}
+.sources {
+    border: 0;
+    margin-top: var(--space-3);
+}
+.sources summary {
+    font-weight: 500;
+    font-size: 0.875rem;
+}
+.sources summary::marker {
+    color: var(--muted);
+}
+.rates {
+    table-layout: fixed;
+}
+.rates th:first-child {
+    width: 54%;
+}
+.rates thead th {
+    font-size: 0.85rem;
+}
+@container (width < 17rem) {
+    .pair,
+    .embedded .pair {
+        grid-template-columns: 1fr;
+    }
+}
+.rates td span {
+    display: none;
+}
+@container (width < 20rem) {
+    .rates thead {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+    }
+    .rates tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .rates tbody th:first-child {
+        grid-column: 1 / -1;
+        width: auto;
+        border-bottom: 0;
+        padding-bottom: 0;
+        font-weight: 600;
+    }
+    .rates tbody td:not(:first-child) {
+        text-align: left;
+    }
+    .rates td span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.8rem;
+    }
+}
+@container (width < 13rem) {
+    .total,
+    .embedded .total {
+        padding: var(--space-2);
+    }
+    .total output,
+    .embedded output {
+        font-size: 1.2rem;
+    }
+}
