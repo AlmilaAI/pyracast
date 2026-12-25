@@ -28,7 +28,7 @@ from pyracast.openmeteo.series import HourWindow
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, purge_expired, trash_region
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.budgets import assert_scale_invariant
 from tests.support.concurrency import behind_held_statement, paused_in
 from tests.support.delivery_health import answering_broker
@@ -233,10 +233,12 @@ def test_only_confirmed_platform_operators_outside_visits_can_review() -> None:
         assert client.get(INDEX).status_code in (302, 403)
         assert client.get(url).status_code in (302, 403)
         assert client.post(url, form).status_code in (302, 403)
-    for option in ({"confirmed": False}, {"enforce_csrf_checks": True}):
-        client, _ = verified_admin(**option)
-        assert client.get(url).status_code == 200
-        assert client.post(url, form).status_code == 403
+    client, _ = expired_admin()
+    assert client.get(url).status_code == 403
+    assert client.post(url, form).status_code == 403
+    client, _ = verified_admin(enforce_csrf_checks=True)
+    assert client.get(url).status_code == 200
+    assert client.post(url, form).status_code == 403
     client, _ = operator_in_visit(system.tenant)
     assert client.post(url, form).status_code == 403
     for flag in ("is_staff", "is_superuser"):

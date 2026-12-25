@@ -92,6 +92,7 @@ def controller_config(root: Path, manager: pytest.PytestPluginManager) -> Mock:
         spec=pytest.Config,
         pluginmanager=manager,
         rootpath=root,
+        args=[],
         getini=Mock(side_effect={"testpaths": [], "python_files": ["test_*.py"]}.__getitem__),
         hook=Mock(),
     )
@@ -110,7 +111,7 @@ def write_table(root: Path, table: Mapping[str, float]) -> Path:
     return durations
 
 
-@pytest.mark.parametrize("value", ["0/2", "3/2", "1/1", "one/two", "1/2/3"])
+@pytest.mark.parametrize("value", ["0/2", "3/2", "0/0", "one/two", "1/2/3"])
 def test_invalid_shard_configuration_is_rejected(value: str) -> None:
     with pytest.raises(ValueError, match=r"shard|literal|unpack"):
         parse_shard(value)

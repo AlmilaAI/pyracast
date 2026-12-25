@@ -1,6 +1,5 @@
 import hashlib
 import json
-import time
 from datetime import timedelta
 
 import pytest
@@ -26,8 +25,8 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.api import verified_admin
-from tests.support.auth_lifecycle import totp_code
 from tests.support.domain import make_system, plant_today
+from tests.support.passkeys import PasskeyDevice
 from tests.support.step_up import with_proof
 from tests.support.support_visits import open_path, operator_session, visits
 
@@ -89,57 +88,31 @@ def test_the_entry_requires_a_short_reason(reason: str) -> None:
     assert not visits().objects.exists()
 
 
-def test_the_workspace_form_verifies_the_code_and_preserves_the_reason_on_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_sign_in_with_the_authenticator_app_opens_a_visit_without_another_code() -> None:
     tenant = make_system().tenant
-    client, operator = verified_admin(confirmed=False)
-    Authenticator.objects.filter(user=operator).delete()
-    secret = generate_totp_secret()
-    factor = TOTP.activate(operator, secret).instance
-    with_proof(
-        client, operator, "mfa", age=60, reauthenticated=False, type=factor.type, id=factor.pk
-    )
-    now = time.time()
-    monkeypatch.setattr("allauth.mfa.totp.internal.auth.time.time", lambda: now)
-    valid = totp_code(secret, now)
-    invalid = "000001" if valid == "000000" else "000000"
+    client, _ = verified_admin(confirmed=False, proof_age=90 * 60)
     entry = open_path(tenant)
 
-    assert b'name="code"' in client.get(entry.removesuffix("open/")).content
-    blank = client.post(entry, {"reason": " ", "code": valid})
-    assert blank.status_code == 400
-    assert b'name="code"' in blank.content
-    assert not visits().objects.exists()
+    assert b'name="code"' not in client.get(entry.removesuffix("open/")).content
+    opened = client.post(entry, {"reason": "Ticket 12"})
 
-    missing = client.post(entry, {"reason": "Ticket 12"})
-    assert missing.status_code == 400
-    assert b'value="Ticket 12"' in missing.content
-    assert not visits().objects.exists()
-
-    with CaptureQueriesContext(connection) as captured:
-        wrong = client.post(entry, {"reason": "Ticket 12", "code": invalid})
-    assert wrong.status_code == 400
-    destination = entry.removesuffix("open/").replace("/", "%2F")
-    assert f'?next={destination}" data-console-confirm'.encode() in wrong.content
-    sql = [query["sql"] for query in captured.captured_queries]
-    locked = next(
-        index
-        for index, query in enumerate(sql)
-        if "FOR NO KEY UPDATE" in query and 'FROM "auth_user"' in query
-    )
-    committed = sql.index("COMMIT", locked)
-    rendered = next(
-        index for index, query in enumerate(sql) if 'FROM "accounts_membership"' in query
-    )
-    assert committed < rendered
-    assert b'value="Ticket 12"' in wrong.content
-    assert "admin/workspace/confirm.html" not in {template.name for template in wrong.templates}
-    assert not visits().objects.exists()
-
-    right = client.post(entry, {"reason": "Ticket 12", "code": valid})
-    assert (right.status_code, right["Location"]) == (303, f"/app/w/{tenant.pk}/")
+    assert (opened.status_code, opened["Location"]) == (303, f"/app/w/{tenant.pk}/")
     assert visits().objects.get().reason == "Ticket 12"
+
+
+def test_a_passkey_holder_opens_a_visit_only_with_the_passkey() -> None:
+    tenant = make_system().tenant
+    client, operator = verified_admin()
+    PasskeyDevice().seed(operator, "Phone")
+    code = Authenticator.objects.get(user=operator, type=Authenticator.Type.TOTP)
+    with_proof(client, operator, "mfa", age=0, reauthenticated=True, type=code.type, id=code.pk)
+
+    refused = client.post(open_path(tenant), {"reason": "Ticket 12"})
+
+    assert refused.status_code == 400
+    assert b"Confirm with your passkey, then start the visit again." in refused.content
+    assert b'value="Ticket 12"' in refused.content
+    assert not visits().objects.exists()
 
 
 @pytest.mark.parametrize("flag", ["is_staff", "is_superuser"])

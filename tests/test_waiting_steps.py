@@ -67,8 +67,8 @@ from tests.support.weather_loads import weather_feed
 pytestmark = pytest.mark.django_db(transaction=True)
 KEY = "steps_waiting_for_platform_admin"
 DAY = timedelta(days=1)
-# Measured once on PostgreSQL: the fixed statements one plan-linked plant adds to the report.
-PLAN_STEP_STATEMENTS = 7
+# Measured once on PostgreSQL: the statements all plan-linked plants together add to the report.
+PLAN_STEP_STATEMENTS = 5
 
 type Scenario = Callable[[System, Plant], Callable[[], None]]
 
@@ -449,7 +449,7 @@ def report_statements() -> int:
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_each_plan_linked_plant_adds_a_fixed_number_of_statements(
+def test_only_the_first_plan_linked_plant_adds_statements(
     plant: tuple[System, Plant],
 ) -> None:
     system, first = plant
@@ -464,7 +464,7 @@ def test_each_plan_linked_plant_adds_a_fixed_number_of_statements(
     stored_snapshot(mapping, TODAY, NOW)
     two = report_statements()
 
-    assert two - one == one - none <= PLAN_STEP_STATEMENTS
+    assert two == one <= none + PLAN_STEP_STATEMENTS
     assert waiting_count() == 2
 
 

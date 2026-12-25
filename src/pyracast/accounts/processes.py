@@ -326,13 +326,20 @@ def record_authority(request: HttpRequest, user: AbstractBaseUser) -> None:
     request.session[AUTHORITY] = [user.pk, state]
 
 
+def holds_authority(request: HttpRequest) -> bool:
+    # False once a credential of the account changed outside this session.
+    user_id = request.user.pk
+    recorded: object = request.session.get(AUTHORITY)
+    return recorded == [user_id, account_state(user_id)]
+
+
 def end_stale_reauthentication(request: HttpRequest) -> None:
-    # Read unlocked as a request starts, so pages and the console's guard see a reauthentication
-    # only while the session's record equals the account's state; the record stays.
+    # Read unlocked as a request starts, so pages see a reauthentication only while the session's
+    # record equals the account's state; the record stays.
     user = request.user
     if not user.is_authenticated or not live_confirmations(request, user):
         return
-    if request.session.get(AUTHORITY) != [user.pk, account_state(user.pk)]:
+    if not holds_authority(request):
         end_confirmations(request, user)
 
 
