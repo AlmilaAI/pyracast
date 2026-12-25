@@ -11,7 +11,6 @@ import {
     displayedForecastVersion,
     scenarioIntervals,
     shownDay,
-    singleSeriesScenarioRows,
 } from "./panel/model";
 
 export type DayTotal =
@@ -41,29 +40,37 @@ export const comingVersion = (forecast: Forecast, retrying: boolean) =>
 export function forecastHours(forecast: Forecast): HourEnergy[] {
     const { result, outage_scenario: scenario } = forecast;
     if (!result) return [];
-    const issued = result.intervals ?? [];
-    const rows = scenario
-        ? singleSeriesScenarioRows(
-              scenarioIntervals(issued, scenario.result.intervals ?? []),
-          )
-        : issued;
+    const rows = scenarioIntervals(
+        result.intervals ?? [],
+        scenario ? (scenario.result.intervals ?? []) : null,
+    );
+    type Row = (typeof rows)[number];
     const sunlit = new Set(daylightIntervals(rows, result.daylight));
-    const startOf = (row: (typeof rows)[number]) => Date.parse(row.start);
+    const startOf = (row: Row) => Date.parse(row.start);
     const [dayStartMs, dayEndMs] = localDayBoundsMs(
         forecast.date,
         forecast.timezone,
     );
     return groupByElapsedHour(rows, { dayStartMs, dayEndMs, startOf }).map(
-        (hour) => ({
-            start: new Date(hour.startMs).toISOString(),
-            end: new Date(hour.endMs).toISOString(),
-            energy_mwh: sumCompleteHour(hour.rows, hour.startMs, hour.endMs, {
-                startOf,
-                endOf: (row) => Date.parse(row.end),
-                valueOf: (row) => row.energy_mwh ?? null,
-                sum: (values) => values.reduce((all, value) => all + value, 0),
-            }).total,
-            sunlit: hour.rows.some((row) => sunlit.has(row)),
-        }),
+        (hour) => {
+            const total = (valueOf: (row: Row) => number | null | undefined) =>
+                sumCompleteHour(hour.rows, hour.startMs, hour.endMs, {
+                    startOf,
+                    endOf: (row) => Date.parse(row.end),
+                    valueOf: (row) => valueOf(row) ?? null,
+                    sum: (values) =>
+                        values.reduce((all, value) => all + value, 0),
+                }).total;
+            const withoutOutage = total((row) => row.energy_mwh);
+            return {
+                start: new Date(hour.startMs).toISOString(),
+                end: new Date(hour.endMs).toISOString(),
+                energy_mwh: scenario
+                    ? total((row) => row.affected_energy_mwh)
+                    : withoutOutage,
+                without_outage_mwh: withoutOutage,
+                sunlit: hour.rows.some((row) => sunlit.has(row)),
+            };
+        },
     );
 }
