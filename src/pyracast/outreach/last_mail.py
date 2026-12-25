@@ -62,21 +62,21 @@ def close_after_restore(now: datetime) -> None:
 
 
 def _goes_on(newest_first: list[LastMailDay], region: Region, today: date) -> LastMailLine | None:
-    """A told day that is over counts while that is news: its email said that it was the last."""
-    for row in newest_first:
-        if row.told_on is None or row.closed_at is None:
-            continue
-        is_news = today <= local_day(row.closed_at, region.timezone) + NEWS
-        if is_news or row.day >= today:
-            return LastMailLine(LastMailState.GOES_ON, row.day, row.closed_at, is_news)
-    return None
+    """Only the day told last counts. It counts while that is news even if it is over: its email
+    said that it was the last. After a restore nobody knows what the firm read since."""
+    told = next((row for row in newest_first if row.told_on is not None), None)
+    if told is None or told.closed_at is None or told.closed_as == LastMailDayEnd.RESTORED:
+        return None
+    is_news = today <= local_day(told.closed_at, region.timezone) + NEWS
+    if not is_news and told.day < today:
+        return None
+    return LastMailLine(LastMailState.GOES_ON, told.day, told.closed_at, is_news)
 
 
 def last_mail_line(region_id: int, today: date) -> LastMailLine | None:
     """What the email and the Forecast page of `today`, a day of the plant, say; in one query."""
     rows = list(
         LastMailDay.objects.filter(plant__region_id=region_id)
-        .exclude(closed_as=LastMailDayEnd.RESTORED)
         .select_related("plant__region")
         .order_by("-pk")
     )
@@ -86,7 +86,10 @@ def last_mail_line(region_id: int, today: date) -> LastMailLine | None:
     ahead = [row for row in rows if row.day >= today]
     last = last_delivered_day(region)
     if last is not None:
-        as_told = any(row.told_on is not None and row.day == last for row in ahead)
+        as_told = any(
+            row.told_on is not None and row.day == last and row.closed_as != LastMailDayEnd.RESTORED
+            for row in ahead
+        )
         return LastMailLine(LastMailState.ENDS, last) if as_told else None
     standing = next((row for row in ahead if row.closed_as == ""), None)
     if standing and standing.told_on is not None:

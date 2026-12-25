@@ -27,7 +27,7 @@ from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSchedule
 from pyracast.outreach.departure import last_day_from, may_be_last
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
-from pyracast.outreach.last_mail import close, last_mail_line
+from pyracast.outreach.last_mail import close, close_after_restore, last_mail_line
 from pyracast.outreach.last_mail_letters import end_letter
 from pyracast.outreach.last_mail_operations import (
     LONGEST,
@@ -218,6 +218,16 @@ def test_the_first_emails_say_that_they_go_on(
     assert (line in first[0], line in first[1]) == (says, says)
     assert "mail-notice" not in first[1].partition(line)[0].rpartition("<p ")[2]
     assert ("30 Kasım" in first[0], "30 Kasım" in second[0]) == (says, False)  # noqa: RUF001
+
+
+@pytest.mark.parametrize("newest_end", ["withdrawn", "open"])
+def test_an_earlier_told_day_never_comes_back(plant: Morning, newest_end: str) -> None:
+    fell_away(plant, TODAY + 40 * DAY, SLOT - 9 * DAY)
+    newest = named(plant, TODAY)
+    if newest_end == "withdrawn":
+        close(newest, LastMailDayEnd.WITHDRAWN, SLOT - 7 * DAY)
+
+    assert last_mail_line(plant.system.region.pk, TODAY + DAY) is None
 
 
 def test_the_day_that_fell_away_last_is_the_news(plant: Morning) -> None:
@@ -737,6 +747,15 @@ def test_the_forecast_page_reads_the_day_and_stands_without_it(plant: Morning, f
 
 def after_restore(now: datetime) -> list[WaitingLine]:
     return [line for line in waiting_lines(now) if line.task == Task.AFTER_RESTORE]
+
+
+def test_a_restore_does_not_bring_an_earlier_told_day_back(plant: Morning) -> None:
+    close(named(plant, TODAY + 10 * DAY), LastMailDayEnd.MOVED, SLOT - DAY)
+    named(plant, TODAY + 20 * DAY)
+
+    close_after_restore(SLOT)
+
+    assert last_mail_line(plant.system.region.pk, TODAY) is None
 
 
 def test_a_restore_closes_every_day_and_names_the_plants_for_a_week(plant: Morning) -> None:
