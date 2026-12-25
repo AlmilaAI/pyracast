@@ -771,8 +771,10 @@ def test_the_confirmation_says_what_is_stored(operator: User, firm: Firm) -> Non
         "",
         "Teklif ve hizmet koşulları ektedir. Bir yanlışlık varsa lütfen sekiz gün içinde yazın.",  # noqa: RUF001 -- Turkish copy.
         "",
-        "Fatura için şunları yazar mısınız: unvan ve adres, vergi dairesi ve numarası, faturada "  # noqa: RUF001 -- Turkish copy.
-        "yazacak sipariş numarası (varsa), ödeme gününüz.",  # noqa: RUF001 -- Turkish copy.
+        (
+            "Fatura için şunları yazar mısınız: unvan ve adres, vergi dairesi ve numarası, "  # noqa: RUF001 -- Turkish copy.
+            "faturada yazacak sipariş numarası (varsa), ödeme gününüz."  # noqa: RUF001 -- Turkish copy.
+        ),
     ]
 
 
@@ -964,6 +966,23 @@ def test_a_late_failure_leaves_an_answered_offer_alone(
     assert (offer.state, offer.number) == (result, "2026-13")
     # What the failure says about the mailbox holds all the same.
     assert SenderDetails.objects.get().mailbox_refused_at is not None
+
+
+def test_a_late_failure_takes_a_promised_day_back_with_the_offer(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    offer = planned_offer(operator, firm, NOON)
+
+    def promise_first() -> None:
+        queue.send_outreach_mail(offer.mail_id, LEAVES + queue.LEASE_DURATION + MINUTE)
+        answer(operator, offer.mail, OfferAnswer.TALKING, open_until=date(2027, 2, 28))
+        answer(operator, offer.mail, OfferAnswer.NONE)
+        raise NotSentError(code=MailFailure.CREDENTIALS_REJECTED)
+
+    mailbox.on_send = promise_first
+    queue.send_outreach_mail(offer.mail_id, LEAVES)
+    offer.refresh_from_db()
+    assert (offer.state, offer.extended_until) == (OfferState.DRAFT, None)
 
 
 def test_after_a_restore_a_planned_offer_may_have_left(operator: User, firm: Firm) -> None:

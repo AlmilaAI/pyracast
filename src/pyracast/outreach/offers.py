@@ -155,7 +155,8 @@ def withdraw_unsent(mail: OutreachMail) -> None:
     if offer is None or mail.kind != OutreachKind.OFFER:
         return
     offer.year, offer.counter = take_number()
-    offer.issued_on, offer.replaces, offer.state = None, None, OfferState.DRAFT
+    offer.issued_on, offer.extended_until, offer.replaces = None, None, None
+    offer.state = OfferState.DRAFT
     offer.seller_name = offer.seller_phone = ""
     offer.seller_registration = offer.seller_mailbox = ""
     offer.save()
