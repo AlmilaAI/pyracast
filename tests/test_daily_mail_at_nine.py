@@ -19,6 +19,7 @@ from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.forecasts.models import CollectionJob
+from pyracast.incidents.operations import finish_incident
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue, runtime
 from pyracast.method_forecasts.forecast_update_scope import eligible_live_issues
@@ -36,13 +37,15 @@ from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import regular_deadline, regular_slot
 from pyracast.orchestration.delivery_health import Window, check, listed
+from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
 from tests.support.api import verified_admin
 from tests.support.deferrals import reset_deferrals
 from tests.support.late_morning import plant_at_the_same_point
-from tests.support.method_issues import VERSION, issue_only_by
+from tests.support.method_issues import VERSION, enrol_capacity, issue_only_by
 from tests.support.morning import (
+    AFTER,
     DAY,
     GATE_ICON,
     ICON,
@@ -615,6 +618,10 @@ def _page(morning: Morning) -> dict[str, Any]:
     return page
 
 
+def _shown_mwh(morning: Morning) -> float:
+    return float(_page(morning)["result"]["energy_mwh"])
+
+
 def _energy(row: MethodIssue | MethodIssueVersion) -> float:
     assert row.payloads is not None
     return float(row.payloads["60"]["energy_mwh"])
@@ -642,7 +649,7 @@ def test_the_release_before_shows_and_mails_the_stored_forecast_and_lowers_it_fo
     assert mailed.method_issue == newest
     assert _shown_everywhere(morning.plant, morning.now) == {newest.pk}
     assert not MethodIssueVersion.objects.exists()
-    before = _page(morning)
+    assert _shown_mwh(morning) == pytest.approx(_energy(newest))
 
     morning.now = at("10:31")
     morning.outage(at("00:00"), None, panels_mw=30.0)
@@ -653,7 +660,51 @@ def test_the_release_before_shows_and_mails_the_stored_forecast_and_lowers_it_fo
     assert f"version={LATER} reason=unknown_version:{LATER}" in caplog.text
     assert 0 < _energy(updated) < _energy(newest)
     assert _mails()[-1].method_issue_version == updated
-    assert _page(morning) != before
+    assert _shown_mwh(morning) == pytest.approx(_energy(updated))
+
+
+@pytest.mark.usefixtures("later_schema")
+def test_only_a_change_of_the_day_itself_takes_the_figures_of_a_later_release_away(
+    morning: Morning,
+) -> None:
+    held_before(morning)
+    _by_panels(morning)
+    with _later_release(morning):
+        assert dispatch(morning, "08:40", "08:55") == []
+    newest = morning.rows().get(target_date=TOMORROW, slot_at=REFERENCE)
+    assert dispatch(morning, "08:56", "09:05") == ["09:00"]
+
+    morning.now = at("10:31")
+    held = capacity_rows(newest.capacity)
+    fewer = replace(held[-1], entry=len(held) + 1, first_day=AFTER, dc_capacity_mw=30.0)
+    enrol_capacity(morning.plant, morning.system.admin, morning.now, (*held, fewer))
+    Plant.objects.filter(pk=morning.plant.pk).update(forecast_updates_dirty_since=morning.now)
+    assert dispatch(morning, "10:32", "10:45") == []
+    morning.now = at("10:46")
+    morning.outage(at("00:00", TODAY - DAY), at("00:00"))
+    assert dispatch(morning, "10:47", "11:15") == []
+    kept = [(row.payloads, row.steps) for row in newest.versions.all()]
+    assert kept == [(newest.payloads, newest.steps)] * 2
+    day_after = MethodIssueVersion.objects.filter(issue__target_date=AFTER).latest("pk")
+    assert day_after.payloads["60"]["model_version"] == VERSION
+
+    morning.now = at("11:16")
+    wrong = morning.outage(at("00:00"), None, panels_mw=20.0)
+    assert len(dispatch(morning, "11:17", "11:45")) == 1
+    assert _shown_mwh(morning) < _energy(newest)
+
+    morning.now = at("11:46")
+    finish_incident(
+        WorkspaceMember(morning.system.member),
+        morning.system.tenant.pk,
+        morning.system.region.pk,
+        morning.plant.pk,
+        incident_id=wrong.pk,
+        expected_revision=wrong.revision,
+        cancel=True,
+    )
+    assert len(dispatch(morning, "11:47", "12:15")) == 1
+    assert _shown_mwh(morning) == pytest.approx(_energy(newest))
 
 
 def _shown_everywhere(plant: Plant, now: datetime) -> set[int]:

@@ -677,6 +677,19 @@ def _direct_day_changed(
     ) != value_on_day(after_facts, day)
 
 
+def power_in_service(
+    capacity: PlantCapacity,
+    incidents: Sequence[IncidentEvidence],
+    day: date,
+    zone: str,
+    measurement_basis: str,
+) -> tuple[object, ...]:
+    """What the plant can produce with on the day: its layout, its power and its inverters."""
+    rows = capacity_rows(capacity)
+    facts = call_facts(rows, incidents, zone, measurement_basis, day, day, inverter_ac=True)
+    return value_on_day(effective_layouts_series(rows), day), value_on_day(facts, day)
+
+
 def _snapshot_forecast_fields(snapshot: object) -> tuple[object, ...] | None:
     if not isinstance(snapshot, dict):
         return None

@@ -20,6 +20,7 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import holding, owns, release, take
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
+from pyracast.incidents.evidence import pinned_incidents
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import begun_by, capacity_rows, history_start
 from pyracast.plants.layout import layout_refusal
@@ -52,10 +53,12 @@ from .forecast_update_scope import (
     UnassessableCallError,
     assess_single_call,
     eligible_call_issues,
+    power_in_service,
     target_due_since,
 )
 from .inputs import (
     Prepared,
+    pinned_ids,
     prepare_counterfactual_call,
     recorded_centre_runs_match,
     recorded_weather_inputs_match,
@@ -611,6 +614,38 @@ def _weather_inputs_match(row: MethodIssue, prepared: Prepared) -> bool:
     )
 
 
+def _still_valid(
+    row: MethodIssue, due: DueCall, zone: str
+) -> MethodIssue | MethodIssueVersion | None:
+    """The stored figures of a day that only a later release can compute, while the plant has the
+    power they were made for: another version's figures would differ without any cause."""
+    if row.version in issue.VERSIONS:
+        return None
+    basis = cast(PlantConfiguration, row.configuration).measurement_basis
+
+    def power(capacity: PlantCapacity, incident_revision_ids: object) -> tuple[object, ...]:
+        incidents = pinned_incidents(row.plant_id, pinned_ids(incident_revision_ids))
+        return power_in_service(capacity, incidents, row.target_date, zone, basis)
+
+    now = power(due.capacity, list(due.incident_revision_ids))
+    updated = row.versions.order_by("-version_number").first()
+    if updated is not None and power(updated.capacity, updated.incident_revision_ids) == now:
+        return updated
+    if power(row.capacity, row.inputs["incident_revision_ids"]) == now:
+        return row
+    return None
+
+
+def _kept(
+    stored: MethodIssue | MethodIssueVersion, row: MethodIssue, prepared: Prepared
+) -> _Recalculated:
+    return _Recalculated(
+        {**stored.inputs, **issue.recorded_inputs(prepared, row.target_date, row.version)},
+        stored.diagnostics,
+        {"payloads": stored.payloads, "steps": stored.steps, "stages": stored.stages},
+    )
+
+
 def _recalculate(
     group: list[MethodIssue], due: DueCall, zone: str, *, known_at: datetime, started: float
 ) -> dict[int, _Recalculated]:
@@ -638,10 +673,16 @@ def _recalculate(
                 ForecastUpdateRefusalReason.INPUTS_MISMATCHED, "meter_withdrawals_changed"
             )
 
-    computed = _computed_days(group, prepared)
+    valid = {row.pk: _still_valid(row, due, zone) for row in group}
+    changed = [row for row in group if valid[row.pk] is None]
+    recalculated = {
+        row.pk: _kept(stored, row, prepared)
+        for row in group
+        if (stored := valid[row.pk]) is not None
+    }
+    computed = _computed_days(changed, prepared)
     rows = capacity_rows(due.capacity)
-    recalculated = {}
-    for row in group:
+    for row in changed:
         version, day = computed[row.pk]
         values = issue.recorded_day_payloads(
             call.site,

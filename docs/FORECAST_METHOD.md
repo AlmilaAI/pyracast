@@ -67,8 +67,9 @@ tomorrow and `open-blend-v5-shared` today and the day after. Where one fails or 
 answers: v6, v5-shared, `open-blend-v4`.
 - `TOMORROW_VERSION` and `LONG_RECORD_VERSION` in `pyracast.method_forecasts.issue`, set to an earlier version,
   return every plant to it; stored days keep theirs. A release with
-  `pyracast.method_forecasts.issue.UnknownVersionError` shows, mails and updates later releases' days; an
-  earlier one mails older figures, so there turn back only by `TOMORROW_VERSION`.
+  `pyracast.method_forecasts.issue.UnknownVersionError` shows and mails later releases' days and computes one
+  again only when its own capacity in service changes; an earlier one mails older figures, so there turn back
+  only by `TOMORROW_VERSION`.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models.
