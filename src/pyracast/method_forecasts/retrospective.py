@@ -749,10 +749,6 @@ def _clocks(request_ids: list[int], zone: ZoneInfo) -> dict[int, tuple[str, ...]
     return {request_id: tuple(values) for request_id, values in clocks.items()}
 
 
-def has_requests(plant: Plant) -> bool:
-    return RetrospectiveRequest.objects.filter(plant=plant).exists()
-
-
 def retrospective_page(
     region_id: int, now: datetime, *, shown: int | None = None
 ) -> RetrospectivePage | None:

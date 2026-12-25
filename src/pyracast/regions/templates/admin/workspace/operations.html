@@ -3,6 +3,7 @@
 {% block title %}{% translate "Operations" %}{% endblock %}
 {% block heading %}{% translate "Operations" %}{% endblock %}
 {% block content %}
+  {% if renewal %}{% include "admin/workspace/forecast_renewal.html" %}{% endif %}
   <section class="panel" aria-labelledby="checks-title">
     <div class="panel-head">
       <h2 id="checks-title">{% translate "Health checks" %}</h2>
