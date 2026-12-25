@@ -12,8 +12,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Turning email on sends no past email; off cancels open ones.
 - The operator turns a plant's delivery off at its next midnight
   (`src/pyracast/regions/delivery.py`); every sending rule asks at its own moment. Turned on again, by hand or by
-  an accepted [offer](company-offers.md), that day's email leaves at its time or at once; the days between are
-  neither due nor missing.
+  an accepted [offer](company-offers.md), coming days show at once and the first email leaves at the next send
+  time; none between is missing.
 - `pyracast preview_forecast_email` mails the administrator a preview.
 - Approval, recipients and the [console](platform-console.md) limit are checked again before sending; a
   list over the limit skips. Internal recipients are active platform administrators with a unique verified primary address.

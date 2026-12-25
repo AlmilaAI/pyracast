@@ -59,6 +59,12 @@ def time_is_over(schedule: ReminderSchedule, now: datetime) -> bool:
     )
 
 
+def first_slot(schedule: ReminderSchedule, since: datetime) -> datetime:
+    """The send time that comes first when the emails start at `since`."""
+    slot = _local_slot(schedule, since, schedule.send_time)
+    return slot if since <= slot else _local_slot(schedule, since + DAY, schedule.send_time)
+
+
 def next_slot(schedule: ReminderSchedule, now: datetime) -> datetime:
     timezone = schedule.region.timezone
     day = now.astimezone(ZoneInfo(timezone)).date()

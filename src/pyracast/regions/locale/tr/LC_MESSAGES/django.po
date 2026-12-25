@@ -1924,6 +1924,10 @@ msgstr "İlk gün"
 msgid "First effective date"
 msgstr "İlk geçerlilik tarihi"
 
+#, python-format
+msgid "First email: %(when)s"
+msgstr "İlk e-posta: %(when)s"
+
 msgid "First hour"
 msgstr "İlk saat"
 
@@ -2040,6 +2044,22 @@ msgstr ""
 
 msgid "Forecasts are not yet available for plants at this location."
 msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
+
+#, python-format
+msgid ""
+"Forecasts are on again. Tomorrow's hours are on the Forecast page; the email"
+" comes from today at %(time)s."
+msgstr ""
+"Tahminler yeniden açık. Yarının saatleri Tahmin sayfasında; e-posta bugün "
+"saat %(time)s itibarıyla gelir."
+
+#, python-format
+msgid ""
+"Forecasts are on again. Tomorrow's hours are on the Forecast page; the email"
+" comes from tomorrow at %(time)s."
+msgstr ""
+"Tahminler yeniden açık. Yarının saatleri Tahmin sayfasında; e-posta yarın "
+"saat %(time)s itibarıyla gelir."
 
 msgid "Forecasts by the earlier method"
 msgstr "Önceki yöntemle yapılan tahminler"
@@ -5354,6 +5374,9 @@ msgstr ""
 "Önümüzdeki bir günün tahmininde bir kesinti veya kurulu güç değişikliği "
 "eksik. Güncelleme her saat yeniden denenir; çalışanın günlüklerine bakın."
 
+msgid "The forecasts are off."
+msgstr "Tahminler kapandı."
+
 msgid "The forecasts are on again."
 msgstr "Tahminler yeniden açıldı."
 
@@ -5962,6 +5985,13 @@ msgid ""
 "This occurrence was already reviewed or its evidence no longer matches the "
 "page."
 msgstr "Bu kayıt zaten incelenmiş veya kanıtları sayfayla eşleşmiyor."
+
+msgid ""
+"This offer fits more than one plant, so no forecasts were turned on. Which "
+"one is it for? Turn it on there."
+msgstr ""
+"Bu teklif birden fazla santrale uyuyor, bu yüzden hiçbirinin tahminleri "
+"açılmadı. Teklif hangisi için? Tahminleri orada açın."
 
 msgid "This offer was sent; it can no longer be changed."
 msgstr "Bu teklif gönderildi; artık değiştirilemez."

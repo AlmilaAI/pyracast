@@ -29,7 +29,8 @@ A platform administrator sends one person a numbered offer for one plant from Em
   One after the last day counts too; only after the end of the period, or where another offer holds the plant, is a
   new offer needed. A page opened before another answer, or before the
   person refused our mails by the link, saves none. A recorded answer can be corrected; saving a note leaves it alone.
-  An acceptance turns a plant's [forecasts](forecast-email.md#settings) on again when they were off.
+  An acceptance turns the plant's [forecasts](forecast-email.md#settings) on again when they were off; where a typed
+  name fits several plants it turns on none, and the offer's page asks which.
 - **Confirmation.** The page of an accepted offer shows the text to send by hand as an answer to the acceptance, so the
   thread holds both sides; no code sends it. A late acceptance holds only once it is confirmed in writing. The
   recorded day of the confirmation falls away when state, name, role or date of the acceptance is corrected.

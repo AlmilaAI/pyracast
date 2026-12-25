@@ -51,9 +51,9 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   and settles the archive's claimed mail, so none holds off a `notifications` restart. No phase runs; only
   sign-in codes, reset codes and invitations asked for meanwhile go out.
 - It turns on and prints every plant whose [forecasts were off](forecast-email.md#settings); turn off again
-  whoever still wants none.
+  whoever wants none; until the lift that counts at once.
 - The restored database forgets changes since the dump to members, recipients and invitations, and sign-in
-  works during the hold: at once revoke restored invitations that should be closed, remove who should not be
-  a member or recipient, and invite who should have an open invitation and has none.
+  works during the hold: at once revoke invitations that should be closed, remove who should not be
+  a member or recipient, and invite who lacks an invitation.
   `lift_restore_hold --dry-run` lists what the lift ends. The lift records open archive mail and every slot
   at or before its cutoff as possibly sent; trashed plants due within a week are kept a week and warned again.

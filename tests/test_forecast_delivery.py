@@ -2,6 +2,7 @@ import json
 import re
 from collections.abc import Iterator
 from datetime import date, datetime
+from html import unescape
 from io import StringIO
 from typing import Any
 
@@ -13,8 +14,8 @@ from django.core.management import call_command
 from django.test import Client
 from django.urls import URLPattern, reverse
 
-from pyracast.accounts.authorization import Platform
-from pyracast.accounts.models import Membership, OutboundMail, WorkspaceRole
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError, ForbiddenError
 from pyracast.notifications import jobs, preparation
 from pyracast.notifications.jobs import process_notification
@@ -26,10 +27,11 @@ from pyracast.outreach import forecast_delivery
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
 from pyracast.outreach.models import Offer, OfferState
 from pyracast.outreach.offer_operations import OfferAnswer
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.urls import urlpatterns as plant_routes
 from pyracast.regions.delivery import forecasts_off_since, last_shown_day
 from pyracast.regions.models import AuditAction, AuditEvent, Region
+from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
@@ -37,9 +39,11 @@ from tests.support.mail_day import DAY, ISTANBUL, Step, at, day_of, look
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
-from tests.support.offers import answer, sent_offer
+from tests.support.offers import OFFER, answer, sent_offer
 from tests.support.outbox import deliver_mail
-from tests.support.updated_forecast_mail import CHANGE, DUE, MINUTE, Morning
+from tests.support.passkeys import PasskeyDevice
+from tests.support.step_up import with_proof
+from tests.support.updated_forecast_mail import CHANGE, DUE, MINUTE, Morning, mail_plant
 from tests.support.updated_forecast_mail import morning as morning
 from tests.support.zero_price import HOUR, LUNCH_PAID, publish_forecast, publish_prices
 
@@ -90,9 +94,9 @@ def test_the_last_email_is_that_of_the_day_of_the_press(plant: Morning) -> None:
 
 
 @pytest.mark.parametrize(
-    ("pressed", "leaves"), [("08:55", ["09:00"]), ("09:00", ["09:00"]), ("11:00", ["11:00"])]
+    ("pressed", "leaves"), [("08:55", ["09:00"]), ("09:00", ["09:00"]), ("11:00", [])]
 )
-def test_back_in_one_press_the_email_of_that_day_leaves_once(
+def test_back_in_one_press_the_first_email_leaves_at_the_next_send_time(
     plant: Morning, pressed: str, leaves: list[str]
 ) -> None:
     stop(plant)
@@ -101,10 +105,11 @@ def test_back_in_one_press_the_email_of_that_day_leaves_once(
     left = day_of(plant, "08:30", day=TOMORROW, steps=steps)
 
     assert left == leaves
-    assert [row.scheduled_for.astimezone(ISTANBUL).date() for row in Delivery.objects.all()] == [
-        TOMORROW
-    ]
-    assert ReminderSchedule.objects.get().effective_from == at("00:00", TOMORROW)
+    assert Delivery.objects.count() == len(leaves)
+    assert ReminderSchedule.objects.get().effective_from == at(pressed, TOMORROW)
+
+    enqueue_due(at("09:00", AFTER))
+    assert Delivery.objects.filter(scheduled_for=at("09:00", AFTER)).count() == 1
 
 
 def test_back_after_a_month_no_day_without_delivery_is_missing(plant: Morning) -> None:
@@ -114,10 +119,9 @@ def test_back_after_a_month_no_day_without_delivery_is_missing(plant: Morning) -
 
     bring_back(plant, at("11:00", day))
 
-    assert regions_missing_regular_mail(at("11:00", day)) == []
-    enqueue_due(at("11:01", day))
-    newest = Delivery.objects.order_by("-pk")[0]
-    assert (Delivery.objects.count(), newest.scheduled_for) == (2, at("11:00", day))
+    assert regions_missing_regular_mail(at("11:01", day)) == []
+    assert enqueue_due(at("11:01", day)) == []
+    assert len(enqueue_due(at("09:00", day + DAY))) == 1
 
 
 def test_a_press_taken_back_the_same_day_changes_nothing(plant: Morning) -> None:
@@ -133,16 +137,22 @@ def test_a_press_taken_back_the_same_day_changes_nothing(plant: Morning) -> None
     assert AuditEvent.objects.filter(action=AuditAction.DELIVERY_RESUMED).count() == 1
 
 
-def test_a_plant_that_sends_no_email_comes_back_without_one(plant: Morning) -> None:
+def test_a_plant_that_sends_no_email_promises_none(plant: Morning) -> None:
     Membership.objects.create(
         tenant=plant.system.tenant, user=firm_person(), role=WorkspaceRole.VIEWER
     )
     plant.configure(at("10:00"), addresses=(READER,), enabled=False)
+    client, _operator = verified_admin()
+    page = reverse("admin:workspace_plant", args=(plant.system.region.pk,))
     stop(plant)
+    tonight = client.get(page).content.decode()
+    assert "Turns off at midnight" in tonight
 
-    bring_back(plant, at("11:00", TOMORROW))
+    bring_back(plant, at("15:00"))
 
-    assert not Delivery.objects.filter(scheduled_for__gte=at("00:00", TOMORROW)).exists()
+    for shown in (tonight, client.get(page).content.decode()):
+        assert "First email" not in shown
+        assert "Answer to send" not in shown
 
 
 def firm_person() -> User:
@@ -240,10 +250,10 @@ def test_a_press_that_gets_its_lock_after_midnight_ends_the_new_day(
 ) -> None:
     locked = forecast_delivery._locked
 
-    def waited(region_ids: list[int]) -> tuple[list[Region], int]:
-        answer = locked(region_ids)
+    def waited(region_id: int) -> list[Region]:
+        regions = locked(region_id)
         plant.at(at("00:01", TOMORROW))
-        return answer
+        return regions
 
     monkeypatch.setattr(forecast_delivery, "_locked", waited)
     stop(plant, at("23:59"))
@@ -294,19 +304,68 @@ def test_an_accepted_offer_refuses_the_stop(plant: Morning, typed: bool) -> None
     assert region_of(plant).delivery_ends_at == at("00:00", TOMORROW)
 
 
-@pytest.mark.parametrize("typed", [False, True])
-def test_a_recorded_yes_brings_the_forecasts_back(plant: Morning, typed: bool) -> None:
+@pytest.mark.parametrize(
+    ("typed", "trashed"),
+    [
+        pytest.param(False, False, id="registered"),
+        pytest.param(True, False, id="typed"),
+        pytest.param(False, True, id="in-the-recycle-bin"),
+    ],
+)
+def test_a_recorded_yes_brings_the_forecasts_back(
+    plant: Morning, typed: bool, trashed: bool
+) -> None:
     offer = offer_of(plant, typed=typed)
     stop(plant)
     plant.at(at("11:00", TOMORROW))
+    if trashed:
+        trash_region(Member(plant.system.member), plant.system.tenant.pk, plant.system.region.pk)
 
     answer(plant.system.admin, offer.mail, OfferAnswer.TALKING)
     assert region_of(plant).delivery_ends_at is not None
     answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
 
     assert region_of(plant).delivery_ends_at is None
-    (delivery,) = Delivery.objects.all()
-    assert delivery.scheduled_for == at("11:00", TOMORROW)
+
+
+def test_a_yes_that_fits_two_plants_turns_none_on_and_asks_which(plant: Morning) -> None:
+    other = mail_plant(plant.patch, label="other")
+    Tenant.objects.filter(pk=other.system.tenant.pk).update(name=OFFER.legal_name)
+    offer = offer_of(plant, typed=True)
+    stop(plant)
+    Region.objects.update(delivery_ends_at=at("00:00", TOMORROW))
+    plant.at(at("11:00", TOMORROW))
+    client, operator = verified_admin()
+    passkey = PasskeyDevice().seed(operator, "Phone")
+    with_proof(
+        client,
+        operator,
+        "mfa",
+        age=0,
+        reauthenticated=True,
+        type=passkey.type,
+        id=passkey.pk,
+    )
+    page = reverse("admin:workspace_email_offer_answer", args=(offer.mail_id,))
+    stopped = [m.system.region.pk for m in (plant, other)]
+
+    def asked() -> list[int]:
+        shown = client.get(page)
+        assert shown.status_code == 200
+        listed = [region.pk for region in shown.context["stopped_plants"]]
+        links = [reverse("admin:workspace_plant", args=(pk,)) for pk in listed]
+        assert all(link in shown.content.decode() for link in links)
+        return listed
+
+    assert asked() == []
+    answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
+
+    assert not Region.objects.filter(delivery_ends_at=None).exists()
+    assert asked() == stopped
+    bring_back(plant, at("11:05", TOMORROW))
+    assert asked() == [other.system.region.pk]
+    Plant.objects.filter(pk=plant.facts.plant_id).update(name="Göl GES")
+    assert asked() == []
 
 
 def test_the_yes_of_another_plant_or_of_a_period_that_is_over_brings_nothing_back(
@@ -346,6 +405,18 @@ def test_a_stop_and_a_yes_in_two_tabs_leave_the_forecasts_on(plant: Morning, fir
     offer.refresh_from_db()
     assert offer.state == OfferState.ACCEPTED
     assert region_of(plant).delivery_ends_at is None
+
+
+def test_a_new_offer_to_the_workspace_does_not_wait_for_a_press(plant: Morning) -> None:
+    plant.at(at("14:00"))
+
+    behind_open_transaction(
+        lambda: turn_off_tonight(Platform(plant.system.admin), plant.system.region.pk, ASKED),
+        lambda: sent_offer(plant.facts.plant, plant.system.member, SLOT),
+        expect_waiter="returns",
+    )
+
+    assert region_of(plant).delivery_ends_at is not None
 
 
 def test_days_open_as_they_end(plant: Morning) -> None:
@@ -506,11 +577,25 @@ def test_a_restore_turns_every_plant_on_and_names_it(plant: Morning) -> None:
     region = region_of(plant)
     assert region.delivery_ends_at is None
     assert f"{region.pk} {region.tenant.name}: {region.name}" in printed.getvalue()
-    # The day without delivery is not missing afterwards.
-    assert ReminderSchedule.objects.get().effective_from == at("00:00", TOMORROW)
+    # The time without delivery is not missing afterwards.
+    assert ReminderSchedule.objects.get().effective_from == at("10:00", TOMORROW)
     again = StringIO()
     call_command("hold_after_restore", archive="recovery", stdout=again)
     assert "are on again" not in again.getvalue()
+
+
+def test_a_stop_pressed_while_a_restored_database_is_held_counts_at_once(plant: Morning) -> None:
+    plant.at(at("08:00"))
+    call_command("hold_after_restore", archive="recovery", stdout=StringIO())
+    client, _operator = verified_admin()
+
+    pressed = {"action": "turn_off_tonight", "delivery-asked_by": ASKED}
+    page = reverse("admin:workspace_plant", args=(plant.system.region.pk,))
+    answered = client.post(page, {**pressed, "delivery-inbox_checked": "on"}, follow=True)
+
+    assert region_of(plant).delivery_ends_at == at("08:00")
+    assert "The forecasts are off." in answered.content.decode()
+    assert look(plant, SLOT) == []
 
 
 def test_the_console_ends_and_resumes_a_plant(plant: Morning) -> None:
@@ -524,8 +609,9 @@ def test_the_console_ends_and_resumes_a_plant(plant: Morning) -> None:
     assert refused.status_code == 400
     assert region_of(plant).delivery_ends_at is None
 
-    client.post(page, {**pressed, "delivery-inbox_checked": "on"})
-    tonight = client.get(page).content.decode()
+    asked = client.post(page, {**pressed, "delivery-inbox_checked": "on"}, follow=True)
+    tonight = asked.content.decode()
+    assert "The forecasts turn off at midnight." in tonight
     assert "Turns off at midnight" in tonight
     assert ASKED in tonight
     assert "The last forecast email for Site comes on" in tonight
@@ -533,9 +619,20 @@ def test_the_console_ends_and_resumes_a_plant(plant: Morning) -> None:
     plant.at(at("10:00", TOMORROW))
     off = client.get(page).content.decode()
     assert f"Off since {TOMORROW:%-d %B %Y}" in off
-    assert "The last forecast email" not in off
+    assert "Answer to send" not in off
+    assert "First email: tomorrow 09:00" in off
     client.post(page, {"action": "turn_on_again"})
     assert region_of(plant).delivery_ends_at is None
+
+    def ready_text(moment: datetime) -> str:
+        plant.at(moment)
+        found = re.search(r'"ready-letter"[^>]*>([^<]*)', client.get(page).content.decode())
+        return unescape(found[1]) if found else ""
+
+    back = "Forecasts are on again. Tomorrow's hours are on the Forecast page; the email comes from"
+    assert ready_text(at("10:01", TOMORROW)) == f"{back} tomorrow at 09:00."
+    assert ready_text(at("08:00", AFTER)) == f"{back} today at 09:00."
+    assert ready_text(at("09:00", AFTER)) == ""
 
     only_ourselves(plant, at("11:00", TOMORROW))
     assert "Turn off tonight" not in client.get(page).content.decode()

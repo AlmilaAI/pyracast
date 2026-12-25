@@ -60,6 +60,8 @@ from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
 from pyracast.notifications.first_schedule import start_forecast_email
 from pyracast.outreach.forecast_delivery import (
+    back_again_letter,
+    first_email_at,
     last_email_letter,
     reaches_its_firm,
     turn_off_tonight,
@@ -118,6 +120,7 @@ from pyracast.platform_admin.forms import (
     add_refusal,
     form_data,
 )
+from pyracast.platform_admin.outreach import departure_text
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
 from pyracast.platform_admin.production_review import production_review
 from pyracast.platform_admin.read_models import (
@@ -132,7 +135,7 @@ from pyracast.platform_admin.weather_history import (
     preparation_context,
     weather_history_notices,
 )
-from pyracast.regions.delivery import forecasts_off_since
+from pyracast.regions.delivery import delivery_is_on, forecasts_off_since
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -619,7 +622,10 @@ def end_delivery(request: HttpRequest, page: PlantPage) -> Notice | None:
 
     def run() -> Notice:
         turn_off_tonight(Platform(_actor(request)), page.region.pk, form.cleaned_data["asked_by"])
-        return messages.SUCCESS, _("The forecasts turn off at midnight.")
+        region = Region.objects.get(pk=page.region.pk)
+        if delivery_is_on(region, timezone.now()):
+            return messages.SUCCESS, _("The forecasts turn off at midnight.")
+        return messages.SUCCESS, _("The forecasts are off.")
 
     return _applied(form, run)
 
@@ -758,15 +764,17 @@ def _console_regime_row(
 def _delivery(page: PlantPage, now: datetime) -> dict[str, Any]:
     region = page.region
     if region.delivery_ends_at is None:
-        return {"offered": reaches_its_firm(region)}
+        return {"offered": reaches_its_firm(region), "letter": back_again_letter(region, now)}
     ended = AuditEvent.objects.filter(region=region, action=AuditAction.DELIVERY_ENDED)
     off_since = forecasts_off_since(region, now)
     name = region.name if page.plant is None else page.plant.name
+    first_email = first_email_at(region, now)
     return {
         "ends": True,
         "off_since": off_since,
         "asked_by": ended.latest("pk").details["asked_by"],
         "letter": "" if off_since else last_email_letter(region, name),
+        "first_email": first_email and departure_text(first_email, now),
     }
 
 
