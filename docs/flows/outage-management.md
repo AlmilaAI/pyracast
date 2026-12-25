@@ -48,8 +48,8 @@ found is in [full-stops.md](full-stops.md).
 - Outage and capacity changes mark affected approved plants for [replay](forecast-issuance.md). Admin writes
   and approvals return `forecast_update`; `change_follow_up` says which email tells of changed daylight hours
   still to come today or tomorrow ([forecast-email.md](forecast-email.md#updated-forecasts)). Writes or
-  proposals affecting over 31 eligible live forecast days require atomic confirmation (`409
-  outage_update_confirmation_required`, retried with `confirm_large_update=true` on the same idempotency key);
-  pending proposals show `forecast_update_impact`.
+  proposals affecting over 31 eligible live forecast days require atomic confirmation
+  (`409 outage_update_confirmation_required`, retried with `confirm_large_update=true` on the same idempotency
+  key); pending proposals show `forecast_update_impact`.
 - An administrator answers the question about a [full stop](full-stops.md) with a new outage, one already
   recorded or `The plant was running`, which alone can be taken back; a member answers by proposing the outage.
