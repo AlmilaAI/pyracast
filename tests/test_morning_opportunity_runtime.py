@@ -279,10 +279,10 @@ def test_a_late_refusal_cannot_change_an_earlier_check(morning: Morning, status:
     assert row.blocked_until is None
     assert len(morning.received) == 1
     schedule_morning_opportunities(morning.now)
+    following = MorningOpportunity.objects.get(check_at=WINDOW[1])
     if status == 403:
-        assert MorningOpportunity.objects.count() == 1
+        assert following.outcomes == {"access": "provider_access_denied"}
     else:
-        following = MorningOpportunity.objects.get(check_at=WINDOW[1])
         assert following.blocked_until == morning.now + 5 * MINUTE
 
 
