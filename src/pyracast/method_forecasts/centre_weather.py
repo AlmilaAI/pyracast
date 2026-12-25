@@ -118,7 +118,7 @@ def _at_the_plant(run: CentreRun, site: Site) -> FloatArray | MetOfficeLight | N
             return _met_office_light(run, site)
         case Source.CLOUD_LAYERS:  # An hour takes the instant it ends at.
             return _at_the_point(run, site, "instants_utc")
-        case Source.WEATHERNEXT:
+        case _:
             return _at_the_point(run, site, "hours_end_utc")
 
 
