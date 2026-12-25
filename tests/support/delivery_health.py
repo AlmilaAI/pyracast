@@ -3,6 +3,15 @@ from types import SimpleNamespace
 
 import pytest
 
+from pyracast.method_forecasts.weather_history_progress import weather_counts
+from pyracast.orchestration.delivery_health import (
+    DISPATCH_LAG,
+    SILENT,
+    Window,
+    _weather_conditions,
+    check,
+    listed,
+)
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.method_issues import capacity_of
@@ -15,6 +24,20 @@ def dispatched(at: datetime = NOW) -> None:
         DispatcherStatus.objects.update_or_create(
             phase=phase, defaults={"attempted_at": at, "succeeded_at": at, "last_error": ""}
         )
+
+
+def health_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
+    """One count of the health report, read alone: the whole report counts everything else too."""
+    item, window = check(key), Window(now, lag)
+    if item.scope == "weather":
+        return weather_counts({key: _weather_conditions(window)[key]}, now)[key]
+    rows = listed(item, window)
+    return (rows.exclude(SILENT[item.scope]()) if item.customers_only else rows).count()
+
+
+def alarm_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
+    assert check(key).alarm
+    return health_count(key, now, lag)
 
 
 def weather_issue(plant: Plant, facts: PlantMethodFacts, at: datetime) -> MethodIssue:

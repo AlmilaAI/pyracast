@@ -16,10 +16,10 @@ from pyracast.method_forecasts.forecast_update_runtime import (
     MAX_ATTEMPTS,
     deliver_forecast_update,
 )
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import ForecastUpdateLane, ForecastUpdateState, MethodIssueVersion
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
+from tests.support.delivery_health import health_count
 from tests.support.forecast_replay import (
     FIRST,
     MISSED,
@@ -55,8 +55,10 @@ class FailingPlant:
             deliver_forecast_update(row.pk, bypass_admission=True)
 
     def alarms(self, now: datetime) -> tuple[int, int]:
-        counts = delivery_health(now).counts
-        return counts["failed_forecast_updates"], counts["overdue_forecast_updates"]
+        return (
+            health_count("failed_forecast_updates", now),
+            health_count("overdue_forecast_updates", now),
+        )
 
     def outage(self, panels_mw: float, at: datetime) -> None:
         start, _ = local_day_bounds(LIVE_SLOT.date(), self.replay.system.region.timezone)

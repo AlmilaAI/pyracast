@@ -62,7 +62,7 @@ from tests.support.morning import morning as morning
 from tests.support.notifications import delivery_at
 from tests.support.retrospective import NOW, SLOT, held_issue, held_run
 from tests.support.weather_acquisitions import NAMED, POINT, START, purchase, series
-from tests.support.weather_loads import WeatherScenario, weather_feed
+from tests.support.weather_loads import WeatherScenario, shorten_history, weather_feed
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -1565,6 +1565,7 @@ def test_response_armed_before_withdrawal_preserves_the_bounded_repair(
 def test_withdrawing_extension_runs_updates_days_wakes_spend_and_handles_repeat_and_recheck(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     from datetime import UTC, date
 
     from django.db import transaction

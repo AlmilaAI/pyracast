@@ -53,6 +53,7 @@ from pyracast.openmeteo.fetch import fetch_newest
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.orchestration.delivery_health import delivery_health
 from tests.support.concurrency import behind_held_statement
+from tests.support.delivery_health import alarm_count
 from tests.support.morning import REFERENCE, TICK, WINDOW, Morning, morning_version
 from tests.support.morning import morning as morning
 from tests.support.openmeteo import FORECAST_END, FORECAST_START, recorder
@@ -495,7 +496,7 @@ def test_pause_before_first_use_requires_a_different_credential_for_attestation(
     change_weather_credential(actor, "resume", "")
     assert not weather_credential_condition(account())
     settings.PYRACAST_OPENMETEO_API_KEY = "unannounced-credential"
-    assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", AS_OF) == 1
     assert b"does not match attested generation #1" in weather.client.get(SETTINGS).content
     change_weather_credential(actor, "pause", "")
     with pytest.raises(ValidationError):
