@@ -96,6 +96,7 @@ from tests.support.updated_forecast_mail import (
     mail_plant,
     mail_schedule,
     on_record_days,
+    worked_into,
 )
 from tests.support.updated_forecast_mail import morning as morning
 
@@ -128,7 +129,7 @@ def test_only_visible_changes_outside_the_hourly_band_or_at_the_daily_threshold_
 ) -> None:
     morning.publish(SLOT - HOUR, hours=(10, 90))
     first = morning.sent()
-    for index, hours in enumerate(((9.7001, 87.3009), (10.8, 90), (10, 90))):
+    for index, hours in enumerate(((9.7001, 87.3009), (12, 90), (8, 90), (10, 90))):
         at = SLOT + (index + 1) * MINUTE
         morning.publish(at, hours=hours)
         _no_change(morning, at)
@@ -136,9 +137,30 @@ def test_only_visible_changes_outside_the_hourly_band_or_at_the_daily_threshold_
     sale = morning.update(CHANGE)
     assert sale.predecessor_id == first.pk
     assert process_notification(sale.pk, DUE)
-    morning.publish(NOON, hours=(10.476097, 87.3))
+    morning.publish(NOON, hours=(11.640097, 87.3))
     plan = morning.update(SALE + 5 * MINUTE, "plan")
     assert process_notification(plan.pk, plan.scheduled_for)
+
+
+@pytest.mark.parametrize(
+    ("effect", "since", "until"),
+    [
+        ("reduced_capacity", TODAY, None),
+        ("plant_stopped", TOMORROW, local_day_bounds(TOMORROW, "Europe/Istanbul")[0] + 3 * HOUR),
+    ],
+)
+def test_an_hour_of_tomorrow_counts_from_a_lower_limit_once_an_outage_record_changed(
+    morning: Morning, effect: str, since: date, until: datetime | None
+) -> None:
+    m = morning
+    m.publish(SLOT - HOUR, hours=(10, 90))
+    m.sent()
+    m.publish(CHANGE, hours=(9, 90))
+    _no_change(m, CHANGE)
+    recorded = CHANGE + MINUTE
+    outage = m.outage(recorded, effect=effect, since=since, until=until)
+    worked_into(m.publish(recorded, hours=(9, 90)), outage)
+    assert m.update(recorded).source_changed_at == recorded
 
 
 def test_the_hidden_midday_forecast_never_sends_an_update(
@@ -250,7 +272,7 @@ def test_a_forecast_that_turns_provisional_before_sending_is_not_mailed(
 
 
 def test_quarter_hours_offset_and_invisible_shoulder_changes(morning: Morning) -> None:
-    morning.publish(SLOT - HOUR, hours=(0.004, 50))
+    morning.publish(SLOT - HOUR, hours=(0.0036, 50))
     morning.sent()
     morning.publish(SLOT + MINUTE, hours=(0.0044, 50))
     _no_change(morning, SLOT + MINUTE)
@@ -272,7 +294,7 @@ def test_offsetting_hours_and_unchanged_unknown_outage(morning: Morning) -> None
     stop = morning.outage(SLOT - MINUTE, effect="unknown")
     morning.publish(SLOT - HOUR)
     morning.sent()
-    morning.publish(CHANGE, hours=(55, 45))
+    morning.publish(CHANGE, hours=(61, 39))
     _no_change(morning, CHANGE)
     morning.cancel(stop, CHANGE + MINUTE)
     update = morning.update(CHANGE + MINUTE)

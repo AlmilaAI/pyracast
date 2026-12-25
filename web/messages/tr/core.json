@@ -317,7 +317,8 @@
             "production_start": "Üretime başlama tarihi",
             "eic": "EIC kodu",
             "workspace": "Çalışma alanı",
-            "all_plants_mwh": "Toplam ({unit})"
+            "all_plants_mwh": "Toplam ({unit})",
+            "all_plants_provisional_mwh": "Toplam · geçici tahmin ({unit})"
         },
         "words": {
             "mixed": "Farklı durumlar",

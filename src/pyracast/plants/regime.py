@@ -193,12 +193,14 @@ class RegimeConflictError(ConflictError):
         self.current = plant
 
 
-def paid_market_price(row: RegimeRow, day: date) -> bool:
-    """Whether a licensed plant earns the market price; an unknown or other scheme counts as so."""
-    fixed_price = row.scheme in FIXED_PRICE_SCHEMES and (
-        row.scheme_ends_on is None or day <= row.scheme_ends_on
-    )
-    return row.licence_kind == LicenceKind.LICENSED and not fixed_price
+def paid_market_price(rows: Sequence[RegimeRow], day: date) -> bool | None:
+    """Whether the plant earns the market price; None if it is licensed but its pay is not known."""
+    row = in_force(rows, day)
+    if row is None or row.licence_kind != LicenceKind.LICENSED:
+        return False
+    if row.scheme in FIXED_PRICE_SCHEMES:
+        return row.scheme_ends_on is not None and day > row.scheme_ends_on
+    return True if row.scheme == SchemeKind.MARKET else None
 
 
 def ten_years_after(purchase_start: date) -> date:

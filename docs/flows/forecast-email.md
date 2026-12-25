@@ -35,8 +35,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 
 ## Updated forecasts
 - Tomorrow's forecast is compared with the last email that left or may have left. A change counts from 3%
-  of the day or over 8% of a daylight hour; an hour under only an unknown effect counts in the
-  total alone. A complete forecast replaces an incomplete one or a notice, never the reverse.
+  of the day or over 20% of a daylight hour, over 8% once that day's outage records changed; an hour
+  under only an unknown effect counts in the total alone. A complete forecast replaces an incomplete one or a notice, never the reverse.
 - All day adds today's hours from 90 minutes ahead, by the same limits against the whole day's total and
   the last email that carried today.
 - Three windows take updates, in Turkish market time (`src/pyracast/plants/plan_source.py`); last starts

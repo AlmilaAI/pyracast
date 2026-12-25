@@ -23,6 +23,7 @@ from pyracast.plants.models import (
     LicenceKind,
     MethodIssue,
     MethodIssueVersion,
+    Plant,
     PlantMethodFacts,
     SellerKind,
 )
@@ -305,6 +306,13 @@ def lowered_version(
         steps=row.steps,
         stages=row.stages,
     )
+
+
+def worked_into(row: MethodIssue, outage: PlantIncident) -> MethodIssue:
+    """The forecast as calculated with the outage's latest record, with nothing left to do."""
+    pinned = [outage.revisions.latest("revision").pk]
+    Plant.objects.filter(pk=row.plant_id).update(forecast_updates_dirty_since=None)
+    return stored_again(row, inputs={**row.inputs, "incident_revision_ids": pinned})
 
 
 def on_record_days(row: MethodIssue, days: int) -> MethodIssue:

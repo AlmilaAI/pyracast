@@ -678,8 +678,8 @@ for (const language of ["en", "tr"] as const) {
         ).toHaveCount(0);
         await expect(page.locator(".comparison-plan-match")).toHaveText(
             tr
-                ? "KGÜP, Pyracast tahminiyle aynı."
-                : "The plan is the same as the Pyracast forecast.",
+                ? "KGÜP, karşılaştırılan 4 saatin tümünde Pyracast tahminiyle aynı."
+                : "The plan is the same as the Pyracast forecast in all 4 compared hours.",
         );
         await expect(page.locator(".comparison-hours strong")).toHaveCount(0);
 
@@ -691,8 +691,8 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(page.locator(".comparison-plan-match")).toHaveText(
             tr
-                ? "KGÜP, 09:50 tahminimizle aynı."
-                : "The plan is the same as our 09:50 forecast.",
+                ? "KGÜP, karşılaştırılan 4 saatin tümünde 09:50 tahminimizle aynı."
+                : "The plan is the same as our 09:50 forecast in all 4 compared hours.",
         );
         await expect(
             page
