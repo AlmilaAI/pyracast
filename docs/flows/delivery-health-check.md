@@ -48,6 +48,9 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   `failed_forecast_updates` alarms from the spent attempts, so a new try never clears it: only success, a
   changed target, a refusal, the day's end or the plant's removal does. `overdue_forecast_updates` leaves
   these rows out.
+- `forecast_version_failed` alarms while a plant's newest forecast of a day ahead names a version that failed
+  before its own (`pyracast.plants.models.FAILED_VERSIONS`); a newer forecast without one or the day's end
+  clears it. A withheld day, such as one whose source came late, raises nothing.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
   Only a recorded resolution clears it.
 - A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its

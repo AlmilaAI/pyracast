@@ -1412,6 +1412,10 @@ class MethodIssueQuerySet[M: MethodIssue = MethodIssue, Row = M](models.QuerySet
         return self.filter(origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.RETROSPECTIVE))
 
 
+# In the diagnostics of an issue: the versions that failed for its day before the one that made it.
+FAILED_VERSIONS = "failed_versions"
+
+
 class MethodIssue(models.Model):
     capacity = models.ForeignKey(PlantCapacity, on_delete=models.PROTECT)
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
