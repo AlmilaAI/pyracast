@@ -335,9 +335,11 @@ def test_an_offer_ends_early_and_stays_accepted_and_paid(
     pay(operator, offer, TODAY)
     assert "Cancel the invoice first" not in shown(console.get(page))
     last = date(2027, 3, 31)
+    assert "record its end on the offer's page first" in tell_refusal(plant.region, NOON)
 
     end_early(operator, offer, last)
 
+    assert tell_refusal(plant.region, NOON) == ""
     assert (offer.state, offer.ended_on, offer.end_asked_by) == ("accepted", last, ASKED)
     assert (offer.accepted_by, offer.confirmed_on) == ("Ayşe Gök", TODAY)
     assert answer_of(offer) == OfferAnswer.ENDED

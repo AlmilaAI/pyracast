@@ -496,6 +496,7 @@ def test_a_trial_is_told_moved_and_taken_away(plant: Morning) -> None:
     day = date(2026, 12, 14)
     row = give_trial(operator(plant), region, day)
     assert (row.day, row.trial, row.told_on) == (day, True, None)
+    assert str(row) == "Last mail day 2026-12-14"
 
     told = tell(operator(plant), region, day, day)
     assert (told.pk, told.told_on, told.told_by) == (row.pk, TODAY, plant.system.admin)
