@@ -348,7 +348,6 @@ def test_a_late_outage_keeps_a_day_of_the_shared_correction_on_it_after_the_way_
     plant, state = mixed_call
     shared = "open-blend-v5-shared"
     rewrite(plant.issue_on(FIRST), version=shared, diagnostics={"method": {"record_days": 400}})
-    assert issue_module.LONG_RECORD_VERSION == VERSION
     told: list[Sequence[InverterAcInService]] = []
     method = short_record_method([], 400)
 

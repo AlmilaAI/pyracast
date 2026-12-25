@@ -12,6 +12,7 @@ from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.centre_base import CentreBase
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import (
+    CENTRE_VERSIONS,
     OPEN_BLEND_V6,
     OPEN_BLEND_V7,
     WithheldError,
@@ -21,7 +22,7 @@ from pyracast.shared_correction.centre_version import (
 from pyracast.shared_correction.last_days import DAYS, LastDays
 from pyracast.shared_correction.version import NewBaseDiagnostics, base_forecast, plant_inputs
 from tests.support.centre_weather import centre_weather, cloud_of, weathernext_light
-from tests.support.last_days import CENTRE_CASES, TOMORROW, CentreCase
+from tests.support.last_days import CENTRE_CASES, DECEMBER_CASES, TOMORROW, CentreCase
 from tests.support.shared_correction import (
     AC_MW,
     DAY,
@@ -36,13 +37,15 @@ from tests.support.shared_correction import (
 )
 
 REFERENCE = LABORATORY.with_name("last_days.npz")
+DECEMBER_REFERENCE = LABORATORY.with_name("december_fit.npz")
+DECEMBER_FIT, SERVED_FIT = CENTRE_VERSIONS[OPEN_BLEND_V7].fits
 WITH_LAST_DAYS, WITHOUT_LAST_DAYS = "centres_and_last_days", "centres"
 WEATHERNEXT = "google_weathernext3"
 
 
 @cache
 def case_of(name: str) -> tuple[CentreCase, BaseRecord]:
-    case = CENTRE_CASES[name]()
+    case = {**CENTRE_CASES, **DECEMBER_CASES}[name]()
     return case, BaseRecord(case.plant.inputs, case.plant.inverter_ac)
 
 
@@ -58,7 +61,7 @@ def model(day: DayForecast) -> str | None:
 
 def told_of_the_last_days(case: CentreCase, record: BaseRecord) -> dict[str, FloatArray]:
     index = record.world.days.index(case.day)
-    base = CentreBase(record, case.centre, centre_net(OPEN_BLEND_V7).direct_share, index).base
+    base = CentreBase(record, case.centre, centre_net(SERVED_FIT).direct_share, index).base
     past_mw = base.past_mw(index, index)
     base_mw = powers(base_forecast(record, case.day, base))
     own = plant_inputs(record, record.weather_inputs, index, base_mw, past_mw)
@@ -73,7 +76,7 @@ def test_the_version_gives_what_the_laboratory_gives(name: str) -> None:
         expected_mw = laboratory[f"{name}_mw"]
         names, last_days = laboratory["last_days_names"], laboratory[f"{name}_last_days"]
 
-    day = centre_forecast(OPEN_BLEND_V7, record, case.centre, case.day)
+    day = centre_forecast(OPEN_BLEND_V7, record, case.centre, case.day, fit=SERVED_FIT)
 
     np.testing.assert_allclose(powers(day), expected_mw, rtol=0, atol=1e-4 * AC_MW)
     assert model(day) == (WITHOUT_LAST_DAYS if name == "old_readings" else WITH_LAST_DAYS)
@@ -84,6 +87,34 @@ def test_the_version_gives_what_the_laboratory_gives(name: str) -> None:
         np.testing.assert_allclose(
             told[own][light], expected, rtol=1e-4, atol=1e-4, err_msg=str(own)
         )
+
+
+@pytest.mark.parametrize("name", DECEMBER_CASES)
+def test_a_day_of_march_gives_what_the_laboratory_gives_with_the_fit_of_december(name: str) -> None:
+    """Also the day after tomorrow, which no run of a weather centre reaches."""
+    case, record = case_of(name)
+    with np.load(DECEMBER_REFERENCE, allow_pickle=False) as laboratory:
+        expected_mw = laboratory[f"{name}_mw"]
+
+    day = centre_forecast(OPEN_BLEND_V7, record, case.centre, case.day, needs_a_run=False)
+
+    np.testing.assert_allclose(powers(day), expected_mw, rtol=0, atol=1e-4 * AC_MW)
+    assert model(day) == WITH_LAST_DAYS
+    served = centre_forecast(
+        OPEN_BLEND_V7, record, case.centre, case.day, fit=SERVED_FIT, needs_a_run=False
+    )
+    assert np.abs(powers(served) - expected_mw).max() > 1e-3 * AC_MW
+
+
+def test_a_day_that_no_run_reaches_rests_on_the_weather_models_alone() -> None:
+    case, record = case_of("beyond_every_run")
+    index = record.world.days.index(case.day)
+
+    base = CentreBase(record, case.centre, centre_net(DECEMBER_FIT).direct_share, index).base
+
+    assert base_forecast(record, case.day, base) == base_forecast(record, case.day)
+    with pytest.raises(WithheldError, match="no_run_of_a_weather_centre"):
+        centre_forecast(OPEN_BLEND_V7, record, case.centre, case.day)
 
 
 def _read_until(inputs: MethodInput, last: date) -> MethodInput:

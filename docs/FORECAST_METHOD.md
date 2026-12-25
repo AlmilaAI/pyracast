@@ -12,10 +12,8 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   morning never imports it.
 - It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
   horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`).
-  `pyracast.forecast_method.method.choose_version` selects `open-blend-v4` for any
-  computable layout; [the record](#by-the-record) decides which is issued.
-  `open-blend-v2` (single default tracker `pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) and
-  `open-blend-v3` stay registered to replay recorded issues under the legacy 2.0 MW boundary
+  `open-blend-v4` stays registered to replay recorded issues, as do `open-blend-v3` and `open-blend-v2` (single
+  default tracker `pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) under the legacy 2.0 MW boundary
   (`pyracast.forecast_method.analog.LEGACY_MIN_REFERENCE_MW`). A version built outside the package is
   listed in `pyracast.method_forecasts.replay_versions` for the replay. Declarations the method cannot model
   are refused before compute by one named status ([forecast-issuance.md](flows/forecast-issuance.md)).
@@ -57,15 +55,17 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 - An issued day records its hourly output after each step with its daylight mask
   (`pyracast.forecast_method.contract.DayStages`), or is issued without them.
 
-## By the record
-`src/pyracast/shared_correction/` holds five versions: `open-blend-v7` for tomorrow, from the seventh counted
-day on; for today and the day after `open-blend-v5`, or `open-blend-v5-shared` from
-`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days on. Where one fails or withholds a day the next
-answers: v7, v6, that of the record, `open-blend-v4`.
-- Turn back by taking a version out of `TOMORROW_VERSIONS` in `pyracast.method_forecasts.issue`, or setting
-  `LONG_RECORD_VERSION` to an earlier one; stored days keep theirs. A release that does not hold `open-blend-v6`
-  under 14 counted days as provisional would mail it. A later release's version is shown and mailed, recomputed
-  only when the day's power changes.
+## Versions
+`src/pyracast/shared_correction/` holds five versions. From the seventh counted day on `open-blend-v7` makes every
+day, live and past. Where it fails or withholds a live day the next in
+`pyracast.method_forecasts.issue.SERVED` answers: `open-blend-v6`, then the base alone, which is
+`open-blend-v5`. A past day withheld has the base; after a fault it is tried again.
+- The day after tomorrow, which no run of a weather centre reaches, is corrected from the weather models and
+  the last days alone. Any other day needs the ensemble or the Met Office run.
+- An issue records the fits or the base that made it; updates and replays follow. Its diagnostics say why it
+  has the base (`correction_withheld`) and mark a live day that the first version may still answer (`reserve_for`).
+- Turn back by taking a line out of `SERVED`; stored days keep theirs. A later release's version or fit is
+  shown and mailed, recomputed only when the day's power changes.
 - `open-blend-v5` is the mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models.
@@ -78,20 +78,18 @@ answers: v7, v6, that of the record, `open-blend-v4`.
 - In an hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
   with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.
-- `open-blend-v5-shared` adds the miss that decision trees learnt from other solar plants, held between zero and
-  the cap in service. The trees read the weather models' cloudiness and disagreement, the sun, the forecast
-  itself and how far `open-blend-v5` missed this plant's meter over the last 14 and 60 days. An hour with the
-  sun under 5 degrees or an input outside what they were fitted to, such as a DC-to-cap ratio outside 1.13 to
-  1.80, keeps `open-blend-v5`.
+- `open-blend-v5-shared`, kept for stored days, adds a miss learnt from other solar plants.
+- A correction stays between zero and the cap in service. An hour with the sun under 5 degrees keeps the base.
+  Inputs outside what was learnt, such as a DC-to-cap ratio not in 1.13 to 1.80, withhold it.
 - `open-blend-v6` adds the ECMWF ensemble's mean power and the Met Office run to the models of `open-blend-v5`;
   the latter replaces the American model where held. It issues the mean of what trees and a net make of
   that base; the net sees the whole day and the clouds.
 - `open-blend-v7` adds WeatherNext 3 to that base. Half comes from trees that also read what that base missed
   here by hour over the last 28 days, a quarter each from trees that do not and from the net. Without a
   known miss in the 16 days before, the last two answer alone, half each.
-- Neither waits for a [run](flows/weather-centres.md). One missing source changes the mix; without ensemble and
-  Met Office, or with an input outside what was learnt, they withhold the day.
-- A version keeps its files for good, each named with its SHA-256 in the code. A new fit is a new version.
+- Neither waits for a [run](flows/weather-centres.md).
+- A version holds fits by the first day they answer for (`src/pyracast/shared_correction/centre_version.py`), so
+  that none makes a day whose production it saw. A new fit adds a line; files stay for good.
 
 ## Weather-to-power chain
 - GHI, DNI and DHI are means over the hour in W/m²; temperature and wind are instants at the hour's end, held

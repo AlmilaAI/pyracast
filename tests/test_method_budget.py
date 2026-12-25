@@ -1,8 +1,8 @@
 import tracemalloc
-from collections.abc import Callable, Sequence
-from datetime import UTC, date, datetime, time, timedelta
+from collections.abc import Callable
+from datetime import UTC, datetime, time, timedelta
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from django.conf import LazySettings
@@ -24,7 +24,7 @@ from tests.support.method_issues import (
 )
 
 if TYPE_CHECKING:
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import DayForecast, MethodInput
     from pyracast.shared_correction.base_record import BaseRecord
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -39,7 +39,9 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, ProductionObservation
-    from pyracast.shared_correction.version import open_blend_v5_shared
+    from pyracast.shared_correction.centre_version import centre_forecast
+    from tests.support.centre_weather import keep_history
+    from tests.support.clouded_morning import SITE
 
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
@@ -47,11 +49,11 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     weather_transport(monkeypatch)
     captured: list[MethodInput] = []
 
-    def capture(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
+    def capture(version: str, record: BaseRecord, *asked: Any, **options: Any) -> DayForecast:
         captured.append(record.inputs)
-        return open_blend_v5_shared(record, days)
+        return centre_forecast(version, record, *asked, **options)
 
-    monkeypatch.setattr(issue, "open_blend_v5_shared", capture)
+    monkeypatch.setattr(issue, "centre_forecast", capture)
     history_days = 395
     slot_day = HISTORY_FROM + timedelta(days=history_days)
     slot = datetime.combine(slot_day, SLOT.timetz())
@@ -113,6 +115,7 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
                 )
         seed_hosted_runs(runs, batch_size=150)
 
+    keep_history(SITE, HISTORY_FROM, slot_day)
     monkeypatch.setattr(timezone, "now", lambda: slot)
     job = pending_slot(plant, slot)
     tracemalloc.start()
@@ -133,10 +136,10 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
         slot_day + timedelta(days=offset) for offset in range(3)
     ]
     for row in saved:
-        assert (row.status, row.version) == ("issued", issue.LONG_RECORD_VERSION)
+        assert (row.status, row.version) == ("issued", issue.SERVED[0].version)
         assert row.payloads
-    assert [inputs.target_days for inputs in captured] == [
+    assert {inputs.target_days for inputs in captured} == {
         (slot_day + timedelta(days=1), slot_day + timedelta(days=2)),
         (slot_day,),
-    ]
+    }
     assert all(inputs.meter == meter for inputs in captured)

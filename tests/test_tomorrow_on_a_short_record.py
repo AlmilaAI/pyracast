@@ -27,7 +27,7 @@ from tests.support.centre_weather import keep
 from tests.support.clouded_morning import SITE, clouded_plant, updated
 from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.invariants import stored_again
-from tests.support.method_issues import enrol_capacity
+from tests.support.method_issues import enrol_capacity, issue_only_by
 from tests.support.morning_history import (
     AFTER,
     HOUR,
@@ -40,13 +40,7 @@ from tests.support.notifications import LOCAL_MAIL, attached_workbook, member_se
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NEW, BEFORE, BASE, SHARED, USUAL = (
-    "open-blend-v7",
-    "open-blend-v6",
-    "open-blend-v5",
-    "open-blend-v5-shared",
-    "open-blend-v4",
-)
+NEW, BEFORE, BASE = "open-blend-v7", "open-blend-v6", "open-blend-v5"
 SEND = datetime(2026, 12, 10, 6, 0, tzinfo=UTC)
 type Seed = Callable[[int], tuple[User, Plant]]
 
@@ -67,6 +61,13 @@ def _versions(plant: Plant) -> dict[date, str]:
     return {row.target_date: row.version for row in MethodIssue.objects.filter(plant=plant)}
 
 
+def _corrected(plant: Plant) -> dict[date, bool]:
+    return {
+        row.target_date: row.inputs["calculation"]["corrected"]
+        for row in MethodIssue.objects.filter(plant=plant)
+    }
+
+
 def _tomorrow(plant: Plant) -> MethodIssue:
     return MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
 
@@ -85,28 +86,20 @@ def _provisional_days(member: User, plant: Plant, day: date = TOMORROW) -> int |
 
 
 @pytest.mark.parametrize(
-    ("record_days", "today", "after", "provisional"),
-    [
-        (7, BASE, BASE, 7),
-        (13, BASE, BASE, 13),
-        (14, BASE, BASE, None),
-        (179, BASE, BASE, None),
-        (180, BASE, SHARED, None),
-    ],
+    ("record_days", "provisional"), [(7, 7), (13, 13), (14, None), (180, None)]
 )
-def test_tomorrow_takes_the_newest_version_from_the_first_forecast_on(
+def test_the_days_ahead_take_the_newest_version_from_the_first_forecast_on(
     seeded: Seed,
     monkeypatch: pytest.MonkeyPatch,
     record_days: int,
-    today: str,
-    after: str,
     provisional: int | None,
 ) -> None:
     member, plant = seeded(record_days)
 
     run_morning_schedule(plant, monkeypatch)
 
-    assert _versions(plant) == {TODAY: today, TOMORROW: NEW, AFTER: after}
+    assert _versions(plant) == dict.fromkeys((TODAY, TOMORROW, AFTER), NEW)
+    assert _corrected(plant) == {TODAY: record_days > 7, TOMORROW: True, AFTER: True}
     row = _tomorrow(plant)
     assert (row.status, row.diagnostics["method"]["record_days"]) == ("issued", record_days)
     assert _provisional_days(member, plant) == provisional
@@ -118,7 +111,7 @@ def test_a_long_record_is_provisional_where_the_models_in_hand_know_few_of_its_d
     member, plant = seeded(180)
     run_morning_schedule(plant, monkeypatch)
     row = MethodIssue.objects.get(plant=plant, target_date=AFTER)
-    assert row.version == SHARED
+    assert row.version == NEW
     assert forward_identity(plant.pk, AFTER, SEND) is not None
 
     method = row.diagnostics["method"] | {"record_days": 13}
@@ -134,7 +127,8 @@ def test_six_counted_days_bring_no_forecast(seeded: Seed, monkeypatch: pytest.Mo
     run_morning_schedule(plant, monkeypatch)
 
     rows = MethodIssue.objects.filter(plant=plant)
-    assert {(row.version, row.status) for row in rows} == {(BASE, "short_meter_history")}
+    assert {(row.version, row.status) for row in rows} == {(NEW, "short_meter_history")}
+    assert not any("reserve_for" in row.diagnostics for row in rows)
 
 
 @pytest.mark.parametrize(("record_days", "sent"), [(13, False), (14, True)])
@@ -192,7 +186,8 @@ def test_without_runs_of_the_centres_the_base_answers_uncorrected(
 
     run_morning_schedule(plant, monkeypatch)
 
-    assert _versions(plant) == dict.fromkeys((TODAY, TOMORROW, AFTER), BASE)
+    assert _versions(plant) == dict.fromkeys((TODAY, TOMORROW, AFTER), NEW)
+    assert _corrected(plant) == {TODAY: True, TOMORROW: False, AFTER: True}
     row = _tomorrow(plant)
     assert (row.status, row.diagnostics["method"]["model"]) == ("issued", None)
     assert "failed_versions" not in row.diagnostics
@@ -206,15 +201,16 @@ def test_a_failure_leaves_tomorrow_to_the_base_and_is_named(
 
     run_morning_schedule(plant, monkeypatch)
 
-    assert _versions(plant) == dict.fromkeys((TODAY, TOMORROW, AFTER), BASE)
+    assert _versions(plant) == dict.fromkeys((TODAY, TOMORROW, AFTER), NEW)
+    assert _corrected(plant) == dict.fromkeys((TODAY, TOMORROW, AFTER), False)
     assert set(_tomorrow(plant).diagnostics["failed_versions"]) == {NEW, BEFORE}
 
 
 @pytest.mark.parametrize(
-    ("panels_mw", "version"), [(95.0, NEW), (80.0, BASE)], ids=["learnt", "outside the learnt"]
+    ("panels_mw", "learnt"), [(95.0, True), (80.0, False)], ids=["learnt", "outside the learnt"]
 )
-def test_an_outage_lowers_tomorrow_and_never_takes_the_correction_of_long_records(
-    seeded: Seed, monkeypatch: pytest.MonkeyPatch, panels_mw: float, version: str
+def test_an_outage_lowers_tomorrow_also_outside_what_was_learnt(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch, panels_mw: float, *, learnt: bool
 ) -> None:
     member, plant = seeded(20)
     run_morning_schedule(plant, monkeypatch)
@@ -232,7 +228,10 @@ def test_an_outage_lowers_tomorrow_and_never_takes_the_correction_of_long_record
         again.diagnostics["method"],
     )
     assert isinstance(payloads, dict)
-    assert payloads["60"]["model_version"] == version
+    assert payloads["60"]["model_version"] == NEW
+    calculation = again.inputs["calculation"]
+    assert isinstance(calculation, dict)
+    assert calculation["corrected"] is learnt
     assert isinstance(method, dict)
     assert method["record_days"] == 20
     assert isinstance(steps, list)
@@ -265,7 +264,8 @@ def test_an_outage_lowers_tomorrow_also_without_the_recorded_runs_of_the_centres
 
     payloads, steps = again.values["payloads"], again.values["steps"]
     assert isinstance(payloads, dict)
-    assert payloads["60"]["model_version"] == BASE
+    assert payloads["60"]["model_version"] == NEW
+    assert again.inputs["calculation"] == {"corrected": False}
     assert "centre_runs" not in again.inputs
     assert isinstance(steps, list)
     assert row.steps is not None
@@ -273,26 +273,26 @@ def test_an_outage_lowers_tomorrow_also_without_the_recorded_runs_of_the_centres
     assert 0 < sum(step["power_mw"] for step in steps) < issued_mw
 
 
-def test_a_forecast_of_the_way_back_is_the_base_and_is_computed_again_as_it_was(
+def test_a_stored_forecast_of_an_earlier_version_is_computed_again_as_it_was(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, plant = seeded(20)
     with monkeypatch.context() as before:
-        before.setattr(issue, "TOMORROW_VERSIONS", ())
+        issue_only_by(before, BASE)
         run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
     assert row.version == BASE
 
     prepared, site = prepare_recorded_issue(row), recorded_call(row).site
     assert recorded_inputs_match(row, prepared)
-    again, compared = (run_arm(version, prepared, site) for version in (BASE, NEW))
+    again, compared = (run_arm(version, prepared, site, TOMORROW) for version in (BASE, NEW))
 
     assert (again.error, again.days[TOMORROW].steps) == (None, row.steps)
     assert (compared.error, set(compared.days)) == (None, {TOMORROW})
     assert compared.days[TOMORROW].steps != row.steps
 
 
-def test_a_past_day_on_a_short_record_keeps_the_usual_version(
+def test_a_past_day_on_a_short_record_has_the_version_of_tomorrow(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, plant = seeded(60)
@@ -310,4 +310,5 @@ def test_a_past_day_on_a_short_record_keeps_the_usual_version(
         origin=MethodIssueOrigin.RETROSPECTIVE,
     )
 
-    assert {day.version for day in past} == {USUAL}
+    assert {day.version for day in past} == {NEW}
+    assert {day.steps == row.steps for day in past if day.target_date == TOMORROW} == {True}

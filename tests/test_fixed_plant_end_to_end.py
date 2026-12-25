@@ -292,10 +292,10 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     slot_a1 = day_a1.replace(second=0)
     rows_a1 = list(MethodIssue.objects.filter(plant=plant, slot_at=slot_a1).order_by("target_date"))
     assert len(rows_a1) == 3
-    assert all(row.version == "open-blend-v5" for row in rows_a1)
+    assert all(row.version == "open-blend-v7" for row in rows_a1)
     assert all(row.status == MethodIssueStatus.SHORT_METER_HISTORY for row in rows_a1)
 
-    # (a2) Seven matched days before the 2-day lag: the version for short records issues.
+    # (a2) Seven matched days before the 2-day lag: the first forecast is issued.
     recent_cutoff = datetime(2026, 11, 20, 0, 0, tzinfo=UTC)
     pending_a2 = [
         item
@@ -311,11 +311,11 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     slot_a2 = day_a2.replace(second=0)
     rows_a2 = list(MethodIssue.objects.filter(plant=plant, slot_at=slot_a2).order_by("target_date"))
     assert len(rows_a2) == 3
-    assert all(row.version == "open-blend-v5" for row in rows_a2)
+    assert all(row.version == "open-blend-v7" for row in rows_a2)
     assert {row.status for row in rows_a2} == {"issued"}
     assert all(7 <= row.diagnostics["method"]["record_days"] < 180 for row in rows_a2)
 
-    # (b) The whole year of weather is held -> the usual version.
+    # (b) The whole year of weather is held -> as on a short record.
     weather.clock.now = day_b - timedelta(hours=1)
     remaining = list(feed_plan(load, weather.clock.now).deliverable(load, weather.clock.now))
     assert len(remaining) > 5
@@ -338,7 +338,7 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         date(2026, 12, 12),
     ]
     for row in rows_b:
-        assert row.version == "open-blend-v5-shared"
+        assert row.version == "open-blend-v7"
         assert row.status == MethodIssueStatus.ISSUED
         assert row.payloads is not None
         assert set(row.payloads) == {"15", "60"}
@@ -352,7 +352,7 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
 
     issued = issued_days(plant.pk, date(2026, 12, 10), date(2026, 12, 12), known_by=day_b)
     assert set(issued) == {date(2026, 12, 10), date(2026, 12, 11), date(2026, 12, 12)}
-    assert all(entry.issue.version == "open-blend-v5-shared" for entry in issued.values())
+    assert all(entry.issue.version == "open-blend-v7" for entry in issued.values())
     chosen = chosen_days(
         plant,
         date(2026, 12, 10),
@@ -361,6 +361,6 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     )
     assert set(chosen) == {date(2026, 12, 10), date(2026, 12, 11), date(2026, 12, 12)}
     assert all(
-        entry.issue is not None and entry.issue.version == "open-blend-v5-shared"
+        entry.issue is not None and entry.issue.version == "open-blend-v7"
         for entry in chosen.values()
     )

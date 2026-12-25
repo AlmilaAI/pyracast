@@ -149,10 +149,10 @@ def _day_output(day: ComputedDay, site: WeatherSite, rows: Sequence[Row]) -> Day
     )
 
 
-def run_arm(version: str, prepared: Prepared, site: WeatherSite) -> ArmOutput:
+def run_arm(version: str, prepared: Prepared, site: WeatherSite, day: date) -> ArmOutput:
     """The morning's output contract: version, ordered target days and every issued day whole."""
     try:
-        computed = replay_forecast(version, prepared)
+        computed = replay_forecast(version, prepared, day)
         rows = capacity_rows(site.capacity)
         return ArmOutput(None, {day.day: _day_output(day, site, rows) for day in computed})
     except Exception as error:  # The morning turns any failure of a version into method_error.
@@ -260,7 +260,7 @@ def _recorded_counterfactual(
         )
     except ValueError as error:
         return _Arm(_METHOD_ERROR, type(error).__name__, capacity, known_at, known_at)
-    output = run_arm(_arm_b_version(span, row.version), prepared, changed.site)
+    output = run_arm(_arm_b_version(span, row.version), prepared, changed.site, day)
     return _from_output(output, day, capacity, known_at, known_at)
 
 
@@ -270,7 +270,7 @@ def _recorded_b(
     known_at = span.arms.records_known_at
     if known_at is not None:
         return _recorded_counterfactual(span, row, call, day, known_at)
-    output = run_arm(_arm_b_version(span, row.version), prepared, call.site)
+    output = run_arm(_arm_b_version(span, row.version), prepared, call.site, day)
     return _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
 
 
@@ -333,7 +333,7 @@ def _recorded_day(span: _Span, day: date, counted: MethodIssue) -> _ReplayedDay:
     except DamagedStoredDataError as damaged:
         return _unreadable_day(span, day, counted, row, damaged.fault)
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
-    output = run_arm(row.version, prepared, call.site)
+    output = run_arm(row.version, prepared, call.site, day)
     produced = output.days.get(day)
     output_equal = produced is not None and output_reproduced(row.steps, stored, produced)
     replayed = _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
@@ -385,7 +385,7 @@ def _stand_in_arm(
             )
             return failed, None
     selected = choose_version(prepared.inputs.plant.layouts_by_date) if version is None else version
-    output = run_arm(selected, prepared, site)
+    output = run_arm(selected, prepared, site, day)
     arm = _from_output(output, day, site.capacity, capacity_known_at, outages_known_at)
     return arm, prepared
 
@@ -401,6 +401,7 @@ def _stand_in_b(
             _arm_b_version(span, choose_version(prepared.inputs.plant.layouts_by_date)),
             prepared,
             site,
+            day,
         )
         return _from_output(output, day, site.capacity, span.now, slot)
     capacity = span.records_capacity

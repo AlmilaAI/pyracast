@@ -37,7 +37,8 @@ A plant can have one open request.
   protect their own slots. Live `MethodIssue` rows never mutate; later record edits update live days via
   append-only `MethodIssueVersion` rows ([forecast-issuance.md](forecast-issuance.md)).
 - Each calculation takes the present meter point for the whole past. It uses records stored by the
-  request time and weather published by the original slot on the previous day. It never calls a provider.
+  request time and weather published by the original slot on the previous day, and only
+  [the version of tomorrow](../FORECAST_METHOD.md#versions). It never calls a provider.
   Units share the [background slot](background-processing.md) and yield to live work without spending an
   attempt.
 - The old estimate remains visible until its replacement commits in one transaction. A change during

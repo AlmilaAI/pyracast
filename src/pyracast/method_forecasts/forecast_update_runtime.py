@@ -44,6 +44,7 @@ from pyracast.stored_data import DamagedStoredDataError
 
 from . import issue
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background
+from .calculation import Calculation
 from .computed_day import ComputedDay
 from .forecast_update_observation import observe
 from .forecast_update_scope import (
@@ -60,6 +61,7 @@ from .inputs import (
     Prepared,
     pinned_ids,
     prepare_counterfactual_call,
+    prepared_together,
     recorded_centre_runs_match,
     recorded_weather_inputs_match,
 )
@@ -531,33 +533,41 @@ def _days_by_version(
     return {version: tuple(sorted(days[version])) for version in sorted(days)}
 
 
-type _Answers = dict[date, tuple[str, ComputedDay]]
+@dataclass(frozen=True, slots=True)
+class _Answer:
+    calculation: Calculation
+    day: ComputedDay
+    withheld: str | None  # why the issue's own calculation did not answer
 
 
-def _answers(version: str, days: tuple[date, ...], prepared: Prepared) -> _Answers:
-    return {day.day: (version, day) for day in issue.compute_version(version, prepared, days)}
-
-
-def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> _Answers:
+def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> dict[date, _Answer]:
     """Where the changed record leaves what the version learnt, its runs of the weather centres
-    can no longer be read, or only a later release knows the version, the one of the day's record
-    answers: a stale day would hide the outage."""
+    can no longer be read, or only a later release knows it, those served after it answer: a stale
+    day would hide the outage."""
     asked = tuple(day for day in days if day in prepared.inputs.target_days)
-    try:
-        return _answers(version, asked, prepared)
-    except (WithheldError, issue.UnknownVersionError, DamagedStoredDataError) as reason:
-        logger.warning("forecast_update_withheld version=%s reason=%s", version, reason)
-    by_record = issue.versions_by_record(prepared)
-    answers: _Answers = {}
-    for day in asked:
-        answers |= _answers(by_record[day], (day,), prepared)
-    return answers
+    own = prepared.calculation(version)
+    *corrections, last = (own, *issue.served_after(own))
+    withheld: str | None = None
+
+    def answers(calculation: Calculation) -> dict[date, _Answer]:
+        computed = issue.compute(calculation, prepared, asked)
+        return {day.day: _Answer(calculation, day, withheld) for day in computed}
+
+    for calculation in corrections:
+        try:
+            return answers(calculation)
+        except (WithheldError, issue.UnknownVersionError, DamagedStoredDataError) as reason:
+            logger.warning(
+                "forecast_update_withheld version=%s reason=%s", calculation.version, reason
+            )
+            withheld = withheld or str(reason)
+    return answers(last)
 
 
 def _computed_days(
     call_issues: list[MethodIssue], prepared: Prepared
-) -> dict[int, tuple[str, DayForecast]]:
-    """The day of each issue, by the version it was issued with where that answers."""
+) -> dict[int, tuple[_Answer, DayForecast]]:
+    """The day of each issue, as it was issued where that still answers."""
     versions = {
         row.pk: issue.version_on_record(row.version, row.target_date, prepared)
         for row in call_issues
@@ -571,7 +581,7 @@ def _computed_days(
         answer = by_version[versions[row.pk]].get(row.target_date)
         if answer is None:
             raise _PermanentRefusalError(ForecastUpdateRefusalReason.METHOD_ERROR, "missing_day")
-        version, day = answer
+        day = answer.day
         if day.status != "issued":
             raise _PermanentRefusalError(
                 ForecastUpdateRefusalReason.INSUFFICIENT_HISTORY
@@ -579,18 +589,8 @@ def _computed_days(
                 else ForecastUpdateRefusalReason.METHOD_ERROR,
                 day.status,
             )
-        computed[row.pk] = version, day
+        computed[row.pk] = answer, day
     return computed
-
-
-def _prepared_together(call_issues: list[MethodIssue]) -> list[list[MethodIssue]]:
-    """The issues of a call by the target days they recorded: days whose weather came at different
-    checks were prepared apart and hold different inputs. The first issue of a group stands for
-    it, so one that recorded runs of the weather centres leads."""
-    groups: dict[tuple[str, ...], list[MethodIssue]] = {}
-    for row in sorted(call_issues, key=lambda row: "centre_runs" not in row.inputs):
-        groups.setdefault(tuple(row.inputs.get("target_days", ())), []).append(row)
-    return list(groups.values())
 
 
 def _require_same_history(rep: MethodIssue, capacity: PlantCapacity) -> None:
@@ -616,9 +616,15 @@ class _Recalculated:
     values: dict[str, object]
 
 
+def _uncorrected(row: MethodIssue, answer: _Answer) -> dict[str, object]:
+    if answer.calculation.corrected:
+        return {}
+    return issue.uncorrected(answer.withheld or row.diagnostics["correction_withheld"])
+
+
 def _centre_runs_match(row: MethodIssue, prepared: Prepared) -> bool:
-    """How a version unknown here records the runs is unknown too. The version that answers for
-    it, or where the runs cannot be read, reads none."""
+    """How a version unknown here records the runs is unknown too: the one that answers for it
+    reads those that had come by then. Where they cannot be read the base answers without."""
     if row.version not in issue.VERSIONS:
         return True
     try:
@@ -632,7 +638,7 @@ def _still_valid(
 ) -> MethodIssue | MethodIssueVersion | None:
     """The stored figures that only a later release can compute, while the plant has the power they
     were made for: another version's figures would differ without any cause."""
-    if row.version in issue.VERSIONS:
+    if issue.can_compute(row.version, row.inputs):
         return None
     basis = cast(PlantConfiguration, row.configuration).measurement_basis
 
@@ -644,7 +650,7 @@ def _still_valid(
     updated = row.versions.order_by("-version_number").first()
     if (
         updated is not None
-        and updated.payloads["60"]["model_version"] not in issue.VERSIONS
+        and not issue.can_compute(updated.payloads["60"]["model_version"], updated.inputs)
         and power(updated.capacity, updated.incident_revision_ids) == now
     ):
         return updated
@@ -657,7 +663,7 @@ def _kept(
     stored: MethodIssue | MethodIssueVersion, row: MethodIssue, prepared: Prepared
 ) -> _Recalculated:
     return _Recalculated(
-        {**stored.inputs, **issue.recorded_inputs(prepared, row.target_date, row.version)},
+        {**stored.inputs, **issue.recorded_inputs(prepared, row.target_date)},
         stored.diagnostics,
         {"payloads": stored.payloads, "steps": stored.steps, "stages": stored.stages},
     )
@@ -700,22 +706,23 @@ def _recalculate(
     computed = _computed_days(changed, prepared)
     rows = capacity_rows(due.capacity)
     for row in changed:
-        version, day = computed[row.pk]
+        answer, day = computed[row.pk]
         values = issue.recorded_day_payloads(
             call.site,
             cast(PlantConfiguration, row.configuration),
             prepared,
             rows,
             day,
-            version,
+            answer.calculation.version,
             row.issued_at,
             row.slot_at,
         )
         recalculated[row.pk] = _Recalculated(
-            issue.recorded_inputs(prepared, row.target_date, version),
+            issue.recorded_inputs(prepared, row.target_date, answer.calculation),
             {
                 **issue.recorded_diagnostics(call.site, prepared, row.target_date),
                 **day_diagnostics(day),
+                **_uncorrected(row, answer),
                 "compute_seconds": time.monotonic() - started,
             },
             values,
@@ -764,7 +771,7 @@ def deliver_forecast_update(
         current_cap = due.capacity
 
         try:
-            groups = _prepared_together(call_issues)
+            groups = prepared_together(call_issues)
             for group in groups:
                 _require_same_history(group[0], current_cap)
             _require_computable(plant, due)

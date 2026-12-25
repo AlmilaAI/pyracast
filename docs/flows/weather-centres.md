@@ -1,8 +1,8 @@
 # Runs of the weather centres
 
 Five sources are read and kept, four of them from free public files. The forecast uses the German ICON run of
-00 UTC, read at the weather points of the plants. The forecast of tomorrow
-([version `open-blend-v7`](../FORECAST_METHOD.md)) also uses ten members of the ECMWF ensemble and the Met
+00 UTC, read at the weather points of the plants. [Version `open-blend-v7`](../FORECAST_METHOD.md#versions)
+also uses ten members of the ECMWF ensemble and the Met
 Office global model over one box around every plant, the cloud layers of the ECMWF 9 km model at the
 weather points, and the mean of Google's WeatherNext 3 at the weather points.
 
@@ -26,9 +26,9 @@ weather points, and the mean of Google's WeatherNext 3 at the weather points.
   the light at the stamp. The files do not say so; the stored layout does (`light_is`).
 - A forecast reads the newest run in hand for each day and waits for none
   (`src/pyracast/method_forecasts/centre_weather.py`). Its issue records the runs' ids, one digest over them, and
-  the start, road and digest of tomorrow's; a replay or an update reads those again. The replay of an issue
-  without them reads what had come to the sources when it was made. A reading that takes too long leaves
-  tomorrow to the version before. A damaged row fails only the versions that read its source, and one version's
+  the start, road and digest of the target day's; a replay or an update reads those again. The replay of an issue
+  without them reads what had come to the sources when it was made. A reading that takes too long
+  leaves a live day to the base. A damaged row fails only the versions that read its source, and one version's
   replay on another's issue reads the sources that this one lacks as they stood then.
 - WeatherNext comes over the paid weather service (`src/pyracast/openmeteo/ensemble_mean.py`), which holds only its
   newest run and does not name it beside the values. The service's note must name the wanted run before and
