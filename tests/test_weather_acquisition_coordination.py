@@ -50,6 +50,7 @@ from tests.support.weather_loads import (
     midnight,
     request_key,
     seed_held,
+    shorten_history,
     weather_answer,
     weather_feed,
 )
@@ -88,6 +89,7 @@ def _site(
     weather: WeatherScenario, *missing: WeatherKey, first: date = FIRST, at: datetime = AS_OF
 ) -> Plant:
     weather.clock.now = min(at, SLOT) - DAY
+    shorten_history(weather, first)
     plant = _plant(weather, first)
     opened = weather.feeds(plant).get()
     seed_held(
@@ -99,7 +101,7 @@ def _site(
             opened_at=at,
             forward_cursor=at,
             next_work_at=at,
-            entry_first_day=TODAY - 365 * DAY,
+            entry_first_day=first,
             entry_until_day=TODAY,
         )
     weather.clock.now = at

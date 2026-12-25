@@ -40,7 +40,7 @@ from tests.support.delivery_health import (
 )
 from tests.support.domain import make_system
 from tests.support.job_states import fail_meter_requirements
-from tests.support.metering import connected
+from tests.support.metering import connected, shorten_meter_history
 from tests.support.method_issues import neutral_plant
 from tests.support.notifications import store
 from tests.support.official_schedule import stored_snapshot, verified_schedule
@@ -544,6 +544,7 @@ def test_plant_preparation_distinguishes_weather_history_states(
     page = weather.page(plant)
     assert 'id="weather-history"' in page
     if state != "not-needed":
+        shorten_meter_history(weather.monkeypatch)
         link = weather.connect(plant, measured=state != "waiting")
         if state == "waiting":
             fail_meter_requirements(

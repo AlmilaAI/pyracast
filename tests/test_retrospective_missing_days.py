@@ -43,7 +43,12 @@ from pyracast.trash import trash_region
 from tests.support.incidents import incident
 from tests.support.job_states import fail_meter_requirements, seed_completed_meter_history
 from tests.support.meter_periods import Meter
-from tests.support.metering import PROVIDER_PLANT, connect, run_admitted_epias_job
+from tests.support.metering import (
+    PROVIDER_PLANT,
+    connect,
+    run_admitted_epias_job,
+    shorten_meter_history,
+)
 from tests.support.method_issues import (
     capacity_of,
     count_stations,
@@ -212,6 +217,7 @@ def test_a_market_plant_waits_for_its_readings_and_counts_them(site: Morning) ->
 def test_a_market_reading_that_never_comes_stops_holding_the_days_back(site: Morning) -> None:
     weather_arrives(site)
     production_arrives(site)
+    shorten_meter_history(site.monkeypatch)
     connect(site.plant, site.system.admin, Meter())
     plans_nothing(site)
     fail_meter_requirements(
@@ -228,6 +234,7 @@ def test_a_market_reading_that_never_comes_stops_holding_the_days_back(site: Mor
 def test_a_file_reading_counts_while_the_market_still_owes_the_same_day(site: Morning) -> None:
     weather_arrives(site)
     production_arrives(site, first=LAST - 60 * STEP)
+    shorten_meter_history(site.monkeypatch)
     connect(site.plant, site.system.admin, Meter())
     fail_meter_requirements(
         MeterRequirement.objects.filter(
