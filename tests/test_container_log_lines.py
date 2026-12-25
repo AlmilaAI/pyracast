@@ -45,7 +45,7 @@ WRITERS = {
     "application line": DJANGO
     + r"""
 import logging
-logging.getLogger("pyracast.incidents").warning("provider answered %s", "late\n" + FORGED)
+logging.getLogger("pyracast.forecasts").warning("provider answered %s", "late\n" + FORGED)
 """,
     "exception message": DJANGO
     + r"""
@@ -106,7 +106,7 @@ LONG_LINE = (
     + r"""
 import logging
 for pad in range(16 * 1024 - 120, 16 * 1024):
-    logging.getLogger("pyracast.incidents").warning("%s%s", "x" * pad, FORGED)
+    logging.getLogger("pyracast.forecasts").warning("%s%s", "x" * pad, FORGED)
 """
 )
 # Mostly characters of two to four bytes; the security line at every offset around 4096 bytes of a
@@ -118,7 +118,7 @@ import logging
 filler = ("ğ€😀a" * 1500).encode()
 for end in range(4000, 4100):
     text = filler[:end].decode(errors="ignore")
-    logging.getLogger("pyracast.incidents").warning("%s%s\n%s%s", text, FORGED, text, FORGED)
+    logging.getLogger("pyracast.forecasts").warning("%s%s\n%s%s", text, FORGED, text, FORGED)
 """
 )
 LONG_RECORDS_EACH = 100
