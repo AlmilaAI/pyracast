@@ -521,7 +521,7 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
 def test_each_part_count_is_written_once_in_its_matrix() -> None:
     text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     jobs = ci_jobs()
-    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 14
+    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 32
     for suite in ("python", "web"):
         part = jobs[f"{suite}_part"]
         parts = part["strategy"]["matrix"]["part"]
@@ -643,7 +643,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
     assert "--combine-shards" in commands(jobs["python_coverage"])
     assert "npm run test:coverage-combine" in commands(jobs["web_coverage"])
     assert set(jobs["sonar"]["needs"]) == {PROOF_JOB, "python_coverage", "web_coverage"}
-    for name in ("audit", "web_coverage", "same_tree"):
+    for name in ("audit", "same_tree"):
         assert jobs[name]["runs-on"] == "ubuntu-slim"
     assert {
         name: jobs[name]["timeout-minutes"]
@@ -1373,7 +1373,7 @@ IMAGE_CHECKS = {
             "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
             f'"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE" {part}'
         )
-        for part in ("service", "recovery")
+        for part in ("service", "maintenance", "recovery")
     },
     "broker-rollback": 'bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"',
 }
@@ -2364,7 +2364,6 @@ SLIM_JOBS = {
         "ci_result",
         "same_tree",
         "audit",
-        "web_coverage",
         *STOP_JOBS,
     },
     "draft.yml": {"changed_tests"},
@@ -2374,12 +2373,6 @@ SLIM_JOBS = {
 SLIM_TOOL_JOBS = {
     f"{SCHEDULED_AUDIT} audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
     "ci.yml audit": ["actions/checkout", "astral-sh/setup-uv", "actions/setup-node"],
-    "ci.yml web_coverage": [
-        "actions/checkout",
-        "actions/setup-node",
-        "actions/download-artifact",
-        "actions/upload-artifact",
-    ],
 }
 SLIM_PYTHON = (3, 12)
 SLIM_JOB_MINUTES = 15

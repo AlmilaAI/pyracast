@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-[[ $# == 6 && $6 =~ ^(service|recovery)$ ]] || {
-  echo 'Usage: smoke.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE service|recovery' >&2
+[[ $# == 6 && $6 =~ ^(service|maintenance|recovery)$ ]] || {
+  echo 'Usage: smoke.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE service|maintenance|recovery' >&2
   exit 2
 }
 export BACKEND_IMAGE=$1 WEB_IMAGE=$2 GATEWAY_IMAGE=$3 POSTGRES_IMAGE=$4 RABBITMQ_IMAGE=$5
@@ -573,7 +573,7 @@ for service in dispatcher worker background notifications; do
 done
 fi
 
-if [[ $part == recovery ]]; then
+if [[ $part != service ]]; then
 # The smoke substitutes bucket upload, runtime secrets, systemctl, public readiness and Windows locking.
 "${compose[@]}" exec -T api python - <<'PY'
 import django
@@ -624,6 +624,9 @@ reset_tool=(uv run --no-project --python 3.15.2 python "$temporary/reset_tool.py
 application_running() {
   "${compose[@]}" ps --services --status running api web dispatcher worker background notifications
 }
+fi
+
+if [[ $part == maintenance ]]; then
 "${reset_tool[@]}" prepare
 [[ -f "$temporary/release-blocked" ]]
 [[ -z $(application_running) ]]
@@ -638,6 +641,10 @@ grep -qF '<title>Pyracast maintenance</title>' "$temporary/notice.html"
 "${reset_tool[@]}" abort
 [[ ! -e "$temporary/release-blocked" ]]
 ready
+"${reset_tool[@]}" prepare
+fi
+
+if [[ $part == recovery ]]; then
 "${reset_tool[@]}" prepare | tee "$temporary/prepare.log"
 object=$(sed -n 's|^  Object:  gs://smoke-backups/||p' "$temporary/prepare.log")
 [[ $object == postgres/*-prereset-*.dump ]]
@@ -785,6 +792,8 @@ fi
 case $part in
   service)
     echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, a restored backup, graceful idle shutdown with a clean exit, and Authenticated Origin Pulls with an accepted and a rejected authority passed.' ;;
+  maintenance)
+    echo 'Database roles, a queued job taken by the worker, the maintenance notice, and a reset given up and prepared again passed.' ;;
   recovery)
-    echo 'Database roles, a queued job taken by the worker, the maintenance notice, and database reset, first migration and restore passed.' ;;
+    echo 'Database roles, a queued job taken by the worker, and database reset, first migration and restore passed.' ;;
 esac
