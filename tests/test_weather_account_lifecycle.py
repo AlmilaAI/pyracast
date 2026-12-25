@@ -732,3 +732,4 @@ def test_missing_request_shape_and_excess_cost_are_rejected_at_the_meter(
     assert response.reported_cost_invalid
     assert WeatherReceipt.objects.get().reported_cost_status == "invalid_header"
     assert WeatherUsage.objects.get().billed_weight == 1
+# Run once beside this change.

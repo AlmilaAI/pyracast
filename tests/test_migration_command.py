@@ -323,3 +323,4 @@ def test_migrate_command_accepts_leaf_and_delegates_invalid_targets_to_django() 
         call_command("migrate", "plants", "9999", plan=True, verbosity=0)
     with pytest.raises(CommandError):
         call_command("migrate", "plants", "00", plan=True, verbosity=0)
+# Run once beside this change.

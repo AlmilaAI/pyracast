@@ -221,3 +221,4 @@ def test_the_hourly_reopening_leaves_a_row_that_a_worker_holds_to_the_next_cycle
     assert reconcile_forecast_updates(due + MINUTE)
     assert set(rows.values_list("status", "attempts")) == {("retry", MAX_ATTEMPTS)}
     assert failing.alarms(due + MINUTE) == (1, 0)
+# Run once beside this change.

@@ -558,3 +558,4 @@ def test_own_misses_cover_fourteen_and_sixty_days_up_to_two_days_before() -> Non
     assert noon_miss(61, 0.1 * AC_MW) == pytest.approx((0, within_60))
     assert noon_miss(62, 0.1 * AC_MW) == (0, 0)
     assert noon_miss(2, 2 * AC_MW) == pytest.approx((10.5 * within_14, 10.5 * within_60))
+# Run once beside this change.

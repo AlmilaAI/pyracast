@@ -753,3 +753,4 @@ def test_the_console_ends_and_resumes_a_plant(plant: Morning) -> None:
 
     only_ourselves(plant, at("11:00", TOMORROW))
     assert "Turn off tonight" not in client.get(page).content.decode()
+# Run once beside this change.

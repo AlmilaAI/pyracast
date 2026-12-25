@@ -429,3 +429,4 @@ def test_attestation_must_name_this_product_date_and_every_page(
         )
     with pytest.raises(EpiasError, match="invalid_epias_schedule_mapping"):
         validated_plan_publication(replace(read, dated_units=()), None)
+# Run once beside this change.

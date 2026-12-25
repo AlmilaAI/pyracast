@@ -1256,3 +1256,4 @@ def test_retargeting_to_older_revision_uses_activation_time_in_reconcile_and_wor
     assert state_b.due_since == t3
     assert health_count("overdue_forecast_updates", t3 + timedelta(minutes=2)) == 0
     assert health_count("overdue_forecast_updates", t3 + timedelta(minutes=31)) == 1
+# Run once beside this change.

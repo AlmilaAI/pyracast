@@ -447,3 +447,4 @@ def test_console_offers_no_bulk_or_raw_write_actions() -> None:
     assert client.get("/admin/autocomplete/").status_code == 404
     assert client.get("/admin/password_change/done/").status_code == 404
     assert django_admin.site._registry == {}
+# Run once beside this change.

@@ -2005,3 +2005,4 @@ def test_erasure_removes_plant_notices_by_person_and_preserves_reused_address_no
         OutboundMail.objects.filter(kind="plant_rejected").values_list("pk", flat=True)
     ) == [notices[1 - index]]
     assert "notifications.OutboundMail.recipient_user" in relations_to_accounts()
+# Run once beside this change.

@@ -224,3 +224,4 @@ def test_altitude_discovery_filters_unavailable_and_unsuitable_runs_before_locki
     _no_arrays(usable, reads=2)
     assert selected.source_run_id == valid.pk
     assert weather.requests == []
+# Run once beside this change.

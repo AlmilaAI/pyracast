@@ -1102,3 +1102,4 @@ def test_sweep_ignores_a_claim_already_refunded_by_a_buyer(weather: WeatherScena
     claim.refresh_from_db()
     assert claim.charge_refunded_at == LATER
     assert history_calls() == 0
+# Run once beside this change.

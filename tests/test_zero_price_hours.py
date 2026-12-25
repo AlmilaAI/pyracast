@@ -857,3 +857,4 @@ def test_the_dispatcher_asks_after_the_forecast_emails(plant: Morning) -> None:
     finally:
         broker.close()
     assert OutboundMail.objects.get().kind == "zero_price_hours"
+# Run once beside this change.

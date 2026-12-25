@@ -382,3 +382,4 @@ def test_an_outbound_mail_interrupted_after_its_marker_is_uncertain_and_keeps_it
 
 def test_the_background_commands_keep_their_names() -> None:
     assert {"worker", "dispatch", "check_delivery_health"} <= set(get_commands())
+# Run once beside this change.

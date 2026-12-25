@@ -255,3 +255,4 @@ def test_a_refill_that_fails_rests_until_the_next_cycle(
     assert pyracast_logs.text.count("background_refill_failed resource=weather") == 1
     assert weather.messages() == []
     assert published(weather) == waiting
+# Run once beside this change.

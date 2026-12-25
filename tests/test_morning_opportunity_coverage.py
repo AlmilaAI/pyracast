@@ -511,3 +511,4 @@ def test_morning_opportunity_joins_an_active_withdrawal_repair_claim(morning: Mo
     assert old not in row.weather_ids
     assert morning.received == []
     assert not WeatherReceipt.objects.filter(usage_class=Usage.MORNING).exists()
+# Run once beside this change.

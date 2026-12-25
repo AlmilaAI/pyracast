@@ -195,3 +195,4 @@ def test_two_processes_publish_a_run_once(uptime: Uptime, monkeypatch: pytest.Mo
         counts = [pool.submit(process) for _ in range(2)]
         assert [count.result() for count in counts] == [1, 1]
     assert HostedRunAvailability.objects.get().run_id == run
+# Run once beside this change.

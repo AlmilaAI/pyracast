@@ -186,3 +186,4 @@ def test_reset_deferrals_clears_module_back_off_in_place_across_schedulers(
     deliveries = notifications_scheduler.enqueue_due(SLOT)
     assert len(deliveries) == 1
     assert NotificationDelivery.objects.get(pk=deliveries[0]).schedule_id == schedule.pk
+# Run once beside this change.

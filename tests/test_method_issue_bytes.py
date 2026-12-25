@@ -267,3 +267,4 @@ def test_each_prepared_day_names_its_issue_and_no_value_the_mail_leaves_out(
     for day in report["days"]:
         assert day["issue_id"]
         assert {"assumed_state", "forecast_basis"}.isdisjoint(day)
+# Run once beside this change.

@@ -480,3 +480,4 @@ def test_browser_seeded_forecast_reads_without_faults_or_malformed_evidence(
     messages = [record.getMessage() for record in caplog.records]
     assert not any("forecast_read_fault" in msg for msg in messages), messages
     assert not any("forecast_update_malformed_evidence" in msg for msg in messages), messages
+# Run once beside this change.

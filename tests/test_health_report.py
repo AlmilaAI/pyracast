@@ -436,3 +436,4 @@ def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenant
         report()
     # BEGIN, SET LOCAL statement_timeout, fourteen reads and COMMIT.
     assert len(statements) <= 17
+# Run once beside this change.

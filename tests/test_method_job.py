@@ -844,3 +844,4 @@ def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
     assert list(
         MethodIssue.objects.order_by("target_date").values_list("cutoff_at", flat=True)
     ) == [first - timedelta(days=1), first, first + timedelta(days=1)]
+# Run once beside this change.

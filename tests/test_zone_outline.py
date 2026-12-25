@@ -66,3 +66,4 @@ def test_a_location_change_stores_the_zone_of_the_requested_point() -> None:
     assert response.status_code == 201, response.content
     assert response.json()["timezone"] == "Europe/Istanbul"
     assert RegionLocationChangeRequest.objects.get().timezone == "Europe/Istanbul"
+# Run once beside this change.

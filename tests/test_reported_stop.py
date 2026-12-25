@@ -323,3 +323,4 @@ def test_the_morning_mail_counts_tomorrow_whole_until_someone_says_it_still_stan
     assert "0.00 MWh" in second
     assert "Includes the recorded full outage. Without it: 100.00 MWh." in second
     assert STILL_STOPPED not in second
+# Run once beside this change.

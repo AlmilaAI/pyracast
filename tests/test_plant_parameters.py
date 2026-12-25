@@ -1442,3 +1442,4 @@ def test_a_form_that_waits_for_supports_correction_is_refused() -> None:
     assert (refused.status_code, capacity_of(plant).rows.get().inverter_capacity_mw) == (409, 140)
     plant.refresh_from_db()
     assert plant.parameters_revision == seen + 1
+# Run once beside this change.

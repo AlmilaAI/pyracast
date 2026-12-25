@@ -284,3 +284,4 @@ def test_timely_elapsed_full_stop_matches_late_full_stop_with_daylight_overlay_a
         pass
     else:
         assert version_model.objects.count() == 0
+# Run once beside this change.

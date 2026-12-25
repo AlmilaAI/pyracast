@@ -227,3 +227,4 @@ def test_editing_one_quarter_updates_all_hourly_consumers_and_invalid_or_gap_dro
         for hour in (h10, h11, h12)
     }
     assert compared == {h10: Decimal("1.25"), h11: None, h12: None}
+# Run once beside this change.

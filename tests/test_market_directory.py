@@ -2337,3 +2337,4 @@ def test_an_incomplete_foreign_row_leaves_other_codes_connectable(
     market.cycle()
     assert workspace_code_state(second.plant).proposal.state == "found"
     assert EpiasConnection.objects.filter(plant=proposal.plant).exists()
+# Run once beside this change.

@@ -371,3 +371,4 @@ def test_supported_languages_have_one_value_set() -> None:
     field = UserLanguagePreference._meta.get_field("language")
     assert list(field.choices or ()) == list(settings.LANGUAGES)
     assert get_args(Language) == tuple(code for code, _ in settings.LANGUAGES)
+# Run once beside this change.

@@ -186,3 +186,4 @@ def test_history_without_a_method_issue_has_no_source_age() -> None:
     payload = reminder_schedule_payload(schedule, SLOT + timedelta(days=7))["deliveries"]
     assert isinstance(payload, list)
     assert payload[0]["source_age_seconds"] is None
+# Run once beside this change.

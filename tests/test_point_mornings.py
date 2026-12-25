@@ -384,3 +384,4 @@ def test_empty_point_closes_forward_work_even_during_a_history_hold(
         ("morning", CATCH_UP[0])
     ]
     assert point.forward_cursor == REFERENCE.replace(minute=30)
+# Run once beside this change.

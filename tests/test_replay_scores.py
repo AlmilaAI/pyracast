@@ -238,3 +238,4 @@ def test_the_text_prints_each_group_with_its_plan_subset_and_marks_unpaired_days
     assert max(map(len, block)) <= 80
     screened = lines[lines.index("Settlement meter, daylight hours without outages") :]
     assert "Stand-in: no paired day" in screened
+# Run once beside this change.

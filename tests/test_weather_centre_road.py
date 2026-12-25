@@ -237,3 +237,4 @@ def test_run_answers_without_the_clouds_and_the_hours_of_night() -> None:
     assert len(answer["hourly"]["time"]) == len(light) == 73
     with pytest.raises(OpenMeteoError, match=NOT_READY):
         reads.icon_answer(Model.GFS_GLOBAL, Point(39, 35), GATE_ICON, 73)
+# Run once beside this change.

@@ -728,3 +728,4 @@ def test_chain_matches_pvlib_golden_for_fixed_and_multi_array_layouts() -> None:
     assert seen == {
         (day_name, layout_name) for day_name in days_by_name for layout_name in expected_layouts
     }
+# Run once beside this change.

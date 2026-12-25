@@ -341,3 +341,4 @@ def test_lost_coverage_edition_id_decision_matrix() -> None:
     # Superset of prior partial hours is allowed; dropping one hour from second half quarantines.
     assert lost_coverage_edition_id(24, all_hours[:13], [(1, first_half, ())]) is None
     assert lost_coverage_edition_id(24, second_half[:-1], [(1, second_half, ())]) == 1
+# Run once beside this change.

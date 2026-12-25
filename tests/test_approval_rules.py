@@ -881,3 +881,4 @@ def test_a_changed_connected_meter_refuses_reapproval_and_refreshes_the_evidence
         region=system.region, action=AuditAction.REGION_APPROVED
     ).latest("pk")
     assert event.details["market_code"]["settlement_id"] == 89
+# Run once beside this change.

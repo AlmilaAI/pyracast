@@ -849,3 +849,4 @@ def test_the_records_list_shows_the_changed_fields_of_a_configuration_event() ->
     from pyracast.plants.models import PlantEventAction
 
     assert "changed_fields" in CONSOLE_PLANT_EVENT_DETAILS[PlantEventAction.CONFIGURATION_CREATED]
+# Run once beside this change.

@@ -173,3 +173,4 @@ def test_a_gap_outside_a_runs_coverage_is_settled_without_a_refetch(morning: Mor
     assert morning.rows().filter(target_date=AFTER, slot_at=REFERENCE, status="issued").exists()
     assert morning.job().status == "succeeded"
     assert HostedRun.objects.filter(model=member.value, run_time=run).count() == 1
+# Run once beside this change.

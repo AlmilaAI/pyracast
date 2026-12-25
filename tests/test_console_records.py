@@ -722,3 +722,4 @@ def test_successful_checks_and_previews_do_not_record_a_change(
     observation.refresh_from_db()
     assert observation.is_current
     assert not observation.is_reverted
+# Run once beside this change.

@@ -319,3 +319,4 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
             "target_date", flat=True
         )
     ) == [start]
+# Run once beside this change.

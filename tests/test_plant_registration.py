@@ -1218,3 +1218,4 @@ def test_registration_refuses_an_inverter_power_of_zero() -> None:
     )
     assert refused.status_code == 400
     assert "inverter_capacity_mw" in refused.json()["fields"]
+# Run once beside this change.

@@ -939,3 +939,4 @@ def test_a_fresh_bootstrap_interrupted_after_every_seed_resumes_cleanly() -> Non
             assert serialized(catalog).encode("utf-8") == SNAPSHOT.read_bytes()
     finally:
         drop_database(db_name)
+# Run once beside this change.

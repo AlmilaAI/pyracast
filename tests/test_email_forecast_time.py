@@ -83,3 +83,4 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
         and cell.value in (datetime.combine(TODAY, time.min), datetime.combine(TOMORROW, time.min))
     ]
     assert dates == [datetime.combine(TOMORROW, time.min), datetime.combine(TODAY, time.min)]
+# Run once beside this change.

@@ -102,3 +102,4 @@ def test_method_issue_version_table_trigger_and_append_only_immutability(
             stages=shadow.stages,
         )
     assert isinstance(shadow_raised.value.__cause__, CheckViolation)
+# Run once beside this change.

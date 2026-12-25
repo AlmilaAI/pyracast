@@ -36,3 +36,4 @@ def test_forecast_reads_cost_the_same_at_ten_times_the_history(series_reads: Ser
         queries, size = large[offset]
         assert queries == small[offset][0]
         assert small[offset][1] < size <= PAYLOAD_CEILING_BYTES
+# Run once beside this change.

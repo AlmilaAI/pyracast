@@ -357,3 +357,4 @@ def test_invalid_header_is_permanently_not_sent(smtp: SMTP) -> None:
 
     assert smtp.envelope == []
     assert smtp.content == []
+# Run once beside this change.

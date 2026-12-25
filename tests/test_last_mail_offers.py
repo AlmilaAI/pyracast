@@ -524,3 +524,4 @@ def test_overview_and_our_own_mail_lead_to_the_plant(
     text = str(mail.outbox[-1].body)
     assert "Today is the last forecast email: stop, or give more time" in text
     assert "Örnek GES" in text
+# Run once beside this change.

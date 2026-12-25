@@ -3046,3 +3046,4 @@ def test_replacement_render_failure_keeps_original_frozen_issue_and_prepared_at(
     assert delivery.method_issue_id == issue_a.pk
     assert delivery.prepared_at == original_prepared_at
     assert delivery.today_issue_id is None
+# Run once beside this change.

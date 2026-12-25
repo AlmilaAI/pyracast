@@ -127,3 +127,4 @@ def test_only_old_terminal_views_can_be_pruned_in_bounded_batches(state: str) ->
     reconcile(now)
     assert not rows.filter(reference_at=now - 9 * DAY).exists()
     assert set(rows.values_list("reference_at", flat=True)) == {now, now - 6 * DAY}
+# Run once beside this change.

@@ -130,3 +130,4 @@ def test_whole_day_losses_keep_their_recorded_figures(case: Case) -> None:
 
     assert [(fact.first_day, fact.dc_mw) for fact in facts] == case.dc_mw
     assert facts_digest(facts) == case.digest
+# Run once beside this change.

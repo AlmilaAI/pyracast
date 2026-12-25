@@ -465,3 +465,4 @@ def test_the_text_report_shows_missing_series_and_inapplicable_values_apart() ->
     )
 
     assert report_text(report) == EXPECTED_TEXT
+# Run once beside this change.

@@ -465,3 +465,4 @@ def test_a_passing_fault_of_the_calculation_is_tried_again(
 
     assert ForecastUpdateState.objects.get(pk=state).status == ForecastUpdateStatus.RETRY
     assert not MethodIssueRefusal.objects.filter(plant=plant.plant).exists()
+# Run once beside this change.

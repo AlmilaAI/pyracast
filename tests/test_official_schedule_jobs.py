@@ -1436,3 +1436,4 @@ def test_a_direct_delivery_with_a_later_daily_deadline_yields_to_the_closing_pla
     assert not run_official_schedule_job(later.pk, now=NOW)
     assert provider.requests == []
     assert reserve_official_schedule_jobs(NOW) == [closing.pk]
+# Run once beside this change.

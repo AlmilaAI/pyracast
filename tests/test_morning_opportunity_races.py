@@ -202,3 +202,4 @@ def test_a_purge_during_collection_and_the_last_purge_preserve_point_work(mornin
     deliver_morning_opportunity(MorningOpportunity.objects.get(reference_at=REFERENCE + DAY).pk)
     assert len(morning.received) == 8
     assert MorningOpportunity.objects.filter(status="sealed", all_gates_settled=True).count() == 2
+# Run once beside this change.

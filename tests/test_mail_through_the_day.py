@@ -536,3 +536,4 @@ def test_yesterdays_email_is_no_basis_for_today(morning: Morning) -> None:
     issue(m.facts, TODAY, SLOT - DAY, 10)
 
     assert day_of(m) == ["09:00"]
+# Run once beside this change.

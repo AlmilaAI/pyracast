@@ -808,3 +808,4 @@ def test_config_edit_and_reconnect_on_warm_feed_with_partial_periods_transmit_ze
     for job in jobs.filter(connection_revision=reconnected.revision, status="pending"):
         run_admitted_epias_job(job.pk, fetch=partial, now=at)
     assert calls == []
+# Run once beside this change.

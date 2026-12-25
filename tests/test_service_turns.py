@@ -697,3 +697,4 @@ def test_ordinary_alarm_drilldown_excludes_an_internal_overdue_job(
     assert list(listed(check("overdue_method_jobs"), window).values_list("pk", flat=True)) == [
         ordinary.region_id
     ]
+# Run once beside this change.

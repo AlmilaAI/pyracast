@@ -469,3 +469,4 @@ def test_uncertain_reminder_delivery_logs_the_delivery_id(
     assert (delivery.status, delivery.last_error) == ("uncertain", "mail_outcome_uncertain")
     assert f"notification_delivery_uncertain delivery_id={delivery.pk}" in caplog.messages
     assert "private relay detail" not in caplog.text
+# Run once beside this change.

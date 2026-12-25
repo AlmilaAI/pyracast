@@ -246,3 +246,4 @@ def test_a_service_that_answers_nothing_readable_stops_the_feed(weather: Weather
     page = settings_page(weather)
     assert "The response could not be read · Stopped: The response could not be read" in page
     assert "Next attempt" not in page
+# Run once beside this change.

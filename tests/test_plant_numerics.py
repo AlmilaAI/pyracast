@@ -204,3 +204,4 @@ def test_dst_quarter_forecast_emits_92_and_100_utc_intervals(
     )
     assert result["energy_mwh"] == quarters * 3.0
     assert "uniform_mean_proration" not in cast(list[str], result["quality_flags"])
+# Run once beside this change.

@@ -286,3 +286,4 @@ def test_sites_and_plants_with_regimes_stay_within_budget(
     with query_budget(POLLED[f"{REGION}plants/"][1]):
         plants_response = workspace.client.get(plants_url)
     assert plants_response.status_code == 200, plants_response.content
+# Run once beside this change.

@@ -625,3 +625,4 @@ def test_a_skipped_mail_stays_skipped_when_email_is_turned_off_meanwhile(
 
     assert enqueue_due(at("09:55")) == [Delivery.objects.get().pk]
     assert rows() == [("", "skipped", "provisional_forecast")]
+# Run once beside this change.

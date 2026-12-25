@@ -355,3 +355,4 @@ def test_a_failed_stop_dispatch_is_the_outage_phases_error(monkeypatch: pytest.M
 
     judge.assert_called_once_with(actors["judge_stops"], now=NOW)
     assert (result.published, result.error) == (0, "ValueError")
+# Run once beside this change.

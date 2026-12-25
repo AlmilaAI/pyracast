@@ -551,3 +551,4 @@ def test_a_standing_restore_hold_fails_the_health_command_until_a_person_lifts_i
     assert (lifted["restore_hold"], lifted["alarms"]) == (None, {})
     assert lifted["missed_notifications"] == 0
     assert NotificationDelivery.objects.get().last_error == "restored"
+# Run once beside this change.

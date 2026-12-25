@@ -133,3 +133,4 @@ def test_late_morning_email_waits_for_its_running_forecast_and_uses_the_outcome(
         assert delivery.forecast_kind == "saved_complete"
         assert delivery.method_issue.slot_at == MORNING - timedelta(days=1)
         assert SAVED_FORECAST_LINE in message.body
+# Run once beside this change.

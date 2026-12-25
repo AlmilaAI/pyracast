@@ -758,3 +758,4 @@ def test_an_email_whose_first_scheduling_failed_leaves_by_ten_past_nine(
         _dispatch(m, SLOT, SLOT)
     (left,) = _dispatch(m, SLOT + MINUTE, SLOT + timedelta(minutes=30))
     assert left < "09:10"
+# Run once beside this change.

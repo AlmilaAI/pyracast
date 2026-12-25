@@ -439,3 +439,4 @@ def test_settings_says_when_access_opened_again_by_itself(morning: Morning) -> N
     text = client.get(page).content.decode()
     assert "A refused weather request was accepted again on 3 Dec 2026, 10:40" in text
     assert "refused and accepted again" not in text
+# Run once beside this change.

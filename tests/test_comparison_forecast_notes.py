@@ -331,3 +331,4 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
         updated = "Updated"
     assert {key: said.get(key) for key in expected} == expected
     assert only_day[header.index(updated)] == _clock(-2, 14, 12).replace(tzinfo=None)
+# Run once beside this change.

@@ -626,3 +626,4 @@ def test_quarter_payload_handles_polar_night_incomplete_flags_and_rejects_bad_ho
             limit_mw=10.0,
             factor=1.0,
         )
+# Run once beside this change.

@@ -1137,3 +1137,4 @@ def test_a_typed_case_spelling_of_a_members_address_is_one_recipient_counted_onc
         .order_by("pk")
         .values_list("address", "role")
     ) == [(UPPER, CC), (ADMIN, TO)]
+# Run once beside this change.

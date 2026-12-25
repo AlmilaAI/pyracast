@@ -388,3 +388,4 @@ def test_a_delivery_failure_lasts_longer_than_the_symptoms_of_a_heal_or_a_broker
 
     assert lasting > heal + after_heal
     assert lasting > broker_outage
+# Run once beside this change.

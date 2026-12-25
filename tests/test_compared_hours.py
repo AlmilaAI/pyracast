@@ -136,3 +136,4 @@ def test_decimal_interval_edge_cases() -> None:
         (_at(10.75), _at(11)): Decimal("1.0"),
     }
     assert aggregate_decimal_intervals(with_none, 15, 60) == {(_at(10), _at(11)): None}
+# Run once beside this change.

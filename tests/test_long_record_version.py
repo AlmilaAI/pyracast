@@ -223,3 +223,4 @@ def test_one_fit_gives_every_span_of_the_record_its_own_levels(
             expected = fit_levels(world, chains[member].power_mw, world.meter_mwh)
             assert np.isfinite(expected).any()
             np.testing.assert_array_equal(fits.levels(first, end), expected)
+# Run once beside this change.

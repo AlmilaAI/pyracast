@@ -855,3 +855,4 @@ def test_expired_budget_rolls_back_the_page_and_releases_its_statement_limits(
         assert cursor.fetchone() == original
     rp.plant.refresh_from_db()
     assert rp.plant.forecast_updates_dirty_since is None
+# Run once beside this change.

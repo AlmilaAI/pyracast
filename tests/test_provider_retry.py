@@ -176,3 +176,4 @@ def test_retry_delay_rejects_invalid_jitter(invalid: object) -> None:
         checked_jitter_seconds(cast(Any, invalid))
     with pytest.raises(ValueError, match="jitter_seconds"):
         retry_delay(1, jitter_seconds=cast(Any, invalid))
+# Run once beside this change.

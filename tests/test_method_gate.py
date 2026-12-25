@@ -184,3 +184,4 @@ def test_old_evening_reference_cannot_use_icon_evening_run_for_local_tomorrow() 
     assert target_candidates(Member.ICON_GLOBAL, legacy_reference, local_tomorrow).ordered == (
         datetime(2026, 12, 3, tzinfo=UTC),
     )
+# Run once beside this change.

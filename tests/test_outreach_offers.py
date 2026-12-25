@@ -1148,3 +1148,4 @@ def test_a_copy_of_the_old_price_gives_way_to_the_new_one(
         queue.send_outreach_mail(copy.pk, NOON)
     (message,) = mailbox.sent
     assert "90.000 TL + KDV" in str(message.body)
+# Run once beside this change.

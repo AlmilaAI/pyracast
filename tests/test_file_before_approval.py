@@ -524,3 +524,4 @@ def test_values_are_never_written_without_approved_details(applicant: Applicant)
         )
     with pytest.raises(ValueError, match="approved technical details"):
         commit_chunk(applicant.job(), Chunk([], 0, {}), Changes())
+# Run once beside this change.

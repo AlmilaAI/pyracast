@@ -847,3 +847,4 @@ def test_the_look_back_follows_ten_stops_and_ends_at_the_first_quiet_day(
     midnight = site.at(MONDAY + 10 * DAY, 0)
     assert judged_from(site.plant.pk, midnight) == site.at(MONDAY, 12)
     assert judged_from(site.plant.pk, midnight + 5 * DAY) == midnight + 4 * DAY
+# Run once beside this change.

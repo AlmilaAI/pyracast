@@ -128,3 +128,4 @@ def test_the_email_keeps_a_tomorrow_issued_in_the_morning_window(
     if failure == "calculation":
         assert sheet["C8"].value == 110
     assert sheet["C7"].value == pytest.approx(tomorrow.payloads["60"]["daylight"]["energy_mwh"])
+# Run once beside this change.

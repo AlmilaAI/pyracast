@@ -290,3 +290,4 @@ def test_replacement_withdraws_a_previously_revoked_row_only_from_an_affected_sc
     save_forecast_schedule(independent, [OLD, OUTSIDE], include=False)
     transmit_forecast(unrelated, ([], [], [OLD, OUTSIDE]))
     transmit_forecast(frozen, ([], [], [OUTSIDE]))
+# Run once beside this change.

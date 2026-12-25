@@ -270,3 +270,4 @@ def test_a_satellite_quota_refusal_counts_as_operations_and_raises_the_alarm(
         "Operations (mornings and scans): 1"
         in verified_admin()[0].get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
     )
+# Run once beside this change.

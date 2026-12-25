@@ -77,3 +77,4 @@ def test_night_missing_and_nonpositive_model_hours_do_not_fit() -> None:
 
     day = FIRST_DAY + timedelta(days=8)
     assert np.isnan(fit_levels(world, power, world.meter_mwh)[world.days.index(day)])
+# Run once beside this change.

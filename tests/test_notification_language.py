@@ -156,3 +156,4 @@ def test_an_old_forecast_shows_its_localized_time_under_the_unavailable_sentence
     )
     sheet_values = [cell.value for cell in attached_sheet(message)["A"]]
     assert expected in sheet_values
+# Run once beside this change.

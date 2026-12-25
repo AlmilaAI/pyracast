@@ -1203,3 +1203,4 @@ def test_save_capacity_resyncs_stations_when_arrays_are_supplied_and_check_rows_
         check_rows((mismatched,), TODAY, EARLIEST)
     assert refused.value.field == "stations"
     assert refused.value.message == "Station numbers must match the inverter station count."
+# Run once beside this change.

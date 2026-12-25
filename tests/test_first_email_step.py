@@ -624,3 +624,4 @@ def test_a_second_request_needs_an_earlier_first(company: Company) -> None:
     schedule.step_asked_again_on = TODAY
     with pytest.raises(IntegrityError), transaction.atomic():
         schedule.save(update_fields=["step_asked_again_on"])
+# Run once beside this change.

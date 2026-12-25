@@ -2542,3 +2542,4 @@ def test_console_add_plant_device_refusal_direction_prompt_and_seller_other_limi
         "This question applies only when the plant's own site uses the energy first."
         in licensed_refused
     )
+# Run once beside this change.

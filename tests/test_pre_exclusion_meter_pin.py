@@ -445,3 +445,4 @@ def test_worker_restores_only_original_unpublished_hours(
     assert MethodIssueVersion.objects.filter(issue=row).count() == 1
     first = {"shorten": 12, "empty": 24}.get(change, 0)
     assert history_hours(rp.issued_calls[-1], day) == {start + h * HOUR for h in range(first, 24)}
+# Run once beside this change.

@@ -194,3 +194,4 @@ def test_method_scheduling_and_claim_stay_within_their_queries(
     counts = (len(idle) - points[0], len(due) - points[1], len(claim))
     limits = {1: (5, 10, 13), 3: (11, 26, 13)}[count]
     assert all(actual <= limit for actual, limit in zip(counts, limits, strict=True)), counts
+# Run once beside this change.

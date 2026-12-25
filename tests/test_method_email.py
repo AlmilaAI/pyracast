@@ -1835,3 +1835,4 @@ def test_delivery_loaded_before_rename_keeps_agreeing_footer_across_preparation_
         refreshed["html"].rsplit('<p class="mail-muted mail-rule"', 1)[1]
         == (frozen["html"].rsplit('<p class="mail-muted mail-rule"', 1)[1])
     )
+# Run once beside this change.

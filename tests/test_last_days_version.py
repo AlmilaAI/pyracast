@@ -287,3 +287,4 @@ def test_the_version_before_keeps_its_figures_beside_the_new_one() -> None:
     beside = centre_forecast(OPEN_BLEND_V6, record, without, TOMORROW)
     alone = centre_forecast(OPEN_BLEND_V6, BaseRecord(case.plant.inputs), without, TOMORROW)
     assert beside == alone
+# Run once beside this change.

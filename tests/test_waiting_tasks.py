@@ -503,3 +503,4 @@ def test_two_open_pages_write_one_invoice(operator: User, firm: Firm) -> None:
     with pytest.raises(ConflictError):
         invoice_operations.write_invoice(Platform(operator), offer.mail_id, opened, facts)
     assert Invoice.objects.get().number == "PYR-1"
+# Run once beside this change.

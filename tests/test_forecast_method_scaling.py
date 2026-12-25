@@ -577,3 +577,4 @@ def test_open_blend_v4_reproduces_v2_and_v3_bit_for_bit_at_first_plant_cap_step(
 
     assert v4.days[0].status == "issued"
     assert repr(v4.days) == repr(v2.days) == repr(v3.days)
+# Run once beside this change.

@@ -321,3 +321,4 @@ def test_method_issue_rows_are_immutable_and_enforce_reference_check(
             inputs={"digest": "stored"},
         )
     assert violated_constraint(bad_reference.value) == "methodissue_reference_chk"
+# Run once beside this change.

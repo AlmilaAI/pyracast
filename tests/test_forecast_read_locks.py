@@ -181,3 +181,4 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
         assert "previous_configuration" in after_result["quality_flags"]
     else:
         assert after["result"] == during["result"]
+# Run once beside this change.

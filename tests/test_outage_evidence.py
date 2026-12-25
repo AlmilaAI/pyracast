@@ -166,3 +166,4 @@ def test_outage_write_behind_a_held_lock_answers_busy_and_records_nothing(
     assert response.json()["code"] == "busy"
     assert response.headers["Retry-After"]
     assert not PlantIncident.objects.exists()
+# Run once beside this change.

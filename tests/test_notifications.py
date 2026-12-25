@@ -1431,3 +1431,4 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
     assert delivery_overdue.prepared_message["report_context"]["resolution_minutes"] == 15
     assert "attached Excel" not in mail.outbox[0].body
     assert any(cell.value == "15-minute values" for cell in attached_sheet(mail.outbox[0])["A"])
+# Run once beside this change.

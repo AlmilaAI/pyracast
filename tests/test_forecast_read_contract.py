@@ -172,3 +172,4 @@ def test_comparison_schema_exposes_interval_scores_and_plan_states() -> None:
     assert "ComparisonCloserEnum" not in schemas
     assert "ComparisonVerdictOutput" not in schemas
     assert "PlanComparisonOutput" not in schemas
+# Run once beside this change.

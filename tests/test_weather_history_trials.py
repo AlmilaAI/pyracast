@@ -1586,3 +1586,4 @@ def test_a_feed_resumes_by_itself_once_the_provider_answers_again(
     load.refresh_from_db()
     assert (load.status, load.stop_reason) == ("active", ""), failed
     assert load.entry_complete_at is not None
+# Run once beside this change.

@@ -258,3 +258,4 @@ def test_invalid_recipient_filter_requires_current_approval_and_an_enabled_sched
 
     Region.objects.filter(pk=another_plant.pk).update(revision=F("revision") + 1)
     assert not listed_for("invalid_reminder_recipients").exists()
+# Run once beside this change.

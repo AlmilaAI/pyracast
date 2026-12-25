@@ -79,3 +79,4 @@ def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Mo
     assert [forecast_payloads(row) for row in rows] == [forecast_payloads(row) for row in old]
     assert forecast_payloads(rows[0]) == forecast_payloads(single[0])
     assert saved.target_runs[TOMORROW.isoformat()] == alone.target_runs[TOMORROW.isoformat()]
+# Run once beside this change.

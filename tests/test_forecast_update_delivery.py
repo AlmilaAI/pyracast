@@ -1450,3 +1450,4 @@ def test_non_contention_database_error_in_update_sweep_re_raises_and_backs_off(
     monkeypatch.setattr(timezone, "now", lambda: at_1224 + timedelta(seconds=30))
     assert enqueue_due(at_1224 + timedelta(seconds=30)) == [pk]
     assert not Delivery.objects.filter(gate="sale").exists()
+# Run once beside this change.

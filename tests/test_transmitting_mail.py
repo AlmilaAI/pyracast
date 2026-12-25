@@ -823,3 +823,4 @@ def test_purge_settles_an_interrupted_forecast_after_its_sender_session_closes(
     monkeypatch.undo()
     assert trash.purge_expired(due)["regions"] == 1
     assert not NotificationDelivery.objects.filter(pk=delivery.pk).exists()
+# Run once beside this change.

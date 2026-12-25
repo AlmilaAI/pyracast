@@ -1171,3 +1171,4 @@ def test_incomplete_hour_between_positive_hours_shows_dash_in_text_and_html(
     assert "0,75" not in message["body"]
     assert "0.75" not in message["html"]
     assert "0,75" not in message["html"]
+# Run once beside this change.

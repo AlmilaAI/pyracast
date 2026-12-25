@@ -330,3 +330,4 @@ def test_finished_mail_leaves_oldest_first_in_bounded_runs() -> None:
     assert purge_finished_mail(cutoff, 1) == 0
     assert set(remaining.all()) == kept
     assert not OutboundMail.objects.filter(pk=older).exists()
+# Run once beside this change.

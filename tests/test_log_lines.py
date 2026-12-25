@@ -324,3 +324,4 @@ def test_a_recursion_error_while_formatting_reaches_the_caller() -> None:
 
     with pytest.raises(RecursionError):
         deployed.handle(record)
+# Run once beside this change.

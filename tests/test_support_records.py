@@ -291,3 +291,4 @@ def test_the_first_read_of_each_resource_and_site_is_recorded_once(
         if '"support_read"' in record.message
     ]
     assert [(line["view"], line["site_id"]) for line in lines] == expected
+# Run once beside this change.

@@ -621,3 +621,4 @@ def test_today_call_clamped_replay_matches_timely_today_issue_with_pre_cutoff_me
         assert _canonical_intervals(_forecast_json(late, today, res)) == _canonical_intervals(
             _forecast_json(timely, today, res)
         )
+# Run once beside this change.

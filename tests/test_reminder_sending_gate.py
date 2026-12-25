@@ -174,3 +174,4 @@ def test_invalid_recipient_health_follows_current_plant_approval(approved: bool)
     assert (ids, report.counts["invalid_reminder_recipients"]) == (
         ({system.region.pk}, 1) if approved else (set(), 0)
     )
+# Run once beside this change.

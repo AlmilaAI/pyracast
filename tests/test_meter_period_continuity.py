@@ -1936,3 +1936,4 @@ def test_a_morning_only_reread_keeps_the_afternoon_already_measured(
     rows, _ = select_plant_meter(plant, *local_day_bounds(HELD_DAY, "Europe/Istanbul"), NOW)
     assert [hour for hour, row in enumerate(rows) if row.energy_mwh == 0] == [11, 15]
     assert len(rows) == 24
+# Run once beside this change.

@@ -977,3 +977,4 @@ def test_compose_invitation_locks_only_invitation_row() -> None:
                 (tenant.pk,),
             )
             assert cur.fetchone() == (tenant.pk,)
+# Run once beside this change.

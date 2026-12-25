@@ -151,3 +151,4 @@ def test_concurrent_requests_share_one_budget(monkeypatch: pytest.MonkeyPatch) -
         finally:
             release_write.set()
         assert sorted((first.result(timeout=10), second.result(timeout=10))) == [False, True]
+# Run once beside this change.

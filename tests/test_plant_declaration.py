@@ -468,3 +468,4 @@ def test_an_open_technical_details_form_keeps_the_inverter_power_support_correct
 
     (row,) = capacity_of(plant).rows.all()
     assert (renamed.status_code, row.inverter_capacity_mw) == (409, 120)
+# Run once beside this change.

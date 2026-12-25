@@ -162,3 +162,4 @@ def test_email_after_an_approved_move_uses_only_the_new_locations_forecasts(
     assert "62.0" not in early.prepared_message["html"]
     assert compose(later, at("09:00"), plant=plant).issue == current
     assert compose(later, at("09:00"), plant=plant).kind == "current"
+# Run once beside this change.

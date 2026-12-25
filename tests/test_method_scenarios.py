@@ -717,3 +717,4 @@ def test_scenario_day_level_figures_match_across_resolutions_after_jsonb_round_t
         live_60["outage_scenario"]["result"],
         live_15["outage_scenario"]["result"],
     )
+# Run once beside this change.

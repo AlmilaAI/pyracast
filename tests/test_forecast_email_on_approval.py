@@ -318,3 +318,4 @@ def test_a_later_approval_mail_tells_the_state_of_the_forecast_email(
     assert "switched on" not in message.body
     assert ("Choose who receives the forecast email." in message.body) is creator_left
     assert ("There is nothing for you to do." in message.body) is not creator_left
+# Run once beside this change.

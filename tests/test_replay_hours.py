@@ -202,3 +202,4 @@ def test_a_day_that_may_not_be_compared_is_named_and_adds_no_hour() -> None:
     assert hourly.days[1].variants is None
     assert hourly.summary["recorded"].unpaired_days == (mismatched.day,)
     assert hourly.summary["recorded"].variants[WHOLE] == HourlyComparison(0, 1, None, None, None)
+# Run once beside this change.

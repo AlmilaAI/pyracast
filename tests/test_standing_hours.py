@@ -686,3 +686,4 @@ def test_an_issue_is_replayed_with_the_false_zeros_it_left_out(issuing: ReplayPl
     assert history_hours(replayed.inputs, STOOD) == {
         local_hour(STOOD, hour) for hour in range(9, 12)
     }
+# Run once beside this change.

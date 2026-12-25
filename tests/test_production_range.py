@@ -1106,3 +1106,4 @@ def test_settlement_keeps_the_complete_part_of_the_first_market_day(
     assert [r.starts_at for r in rows] == [start + timedelta(hours=h) for h in range(3, 24)]
     assert ids == [original_id]
     assert select_plant_meter(link.plant, start, end, cutoff) == (rows, 0)
+# Run once beside this change.

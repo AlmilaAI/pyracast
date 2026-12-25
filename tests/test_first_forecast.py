@@ -633,3 +633,4 @@ def test_the_first_email_goes_when_tomorrow_is_no_longer_provisional(
     first, second = delivery.prepared_message["report_context"]["days"]
     assert (first["issue_id"], second["issue_id"]) == (shown_today, tomorrow.pk)
     assert "open-blend" not in str(mail.outbox[0].message())
+# Run once beside this change.

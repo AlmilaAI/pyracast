@@ -563,3 +563,4 @@ def test_intraday_accuracy_scores_only_pairs_at_current_measurement_basis(
         stdout=text_out,
     )
     assert "other basis: 1" in text_out.getvalue()
+# Run once beside this change.

@@ -1536,3 +1536,4 @@ def test_recovered_meter_publication_is_immediately_ready_for_same_cycle_project
     assert job.pk in pending_epias_ids(at)
     assert run_epias_job(job.pk, now=at)
     assert EpiasSnapshot.objects.get(job=job).complete
+# Run once beside this change.

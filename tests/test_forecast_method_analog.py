@@ -221,3 +221,4 @@ def test_analog_day_boundary_is_inclusive_at_single_ulp() -> None:
     assert result.usable[0] is np.bool_(False)
     assert result.usable[1] is np.bool_(True)
     assert result.usable[2] is np.bool_(True)
+# Run once beside this change.

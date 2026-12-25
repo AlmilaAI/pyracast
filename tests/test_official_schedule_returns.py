@@ -904,3 +904,4 @@ def test_restored_rows_drain_due_returns_without_reopening_final_days(
         job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
         assert (job.pk, job.status, job.automatic_returns) == (identifier, EpiasJobStatus.FAILED, 3)
         assert provider.requests.count(day) == requests
+# Run once beside this change.

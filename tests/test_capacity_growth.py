@@ -245,3 +245,4 @@ def test_a_raised_permitted_power_lifts_the_forecast_past_the_assumed_inverter_p
     assert row.status == "issued"
     assert row.payloads is not None
     assert row.payloads["60"]["limit_mw"] == 15.0
+# Run once beside this change.

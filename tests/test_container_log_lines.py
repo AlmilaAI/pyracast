@@ -306,3 +306,4 @@ def test_the_watchdog_reads_the_health_report_from_the_check_stdout(broker: str)
     assert result.stdout.count("\n") == 1
     unreadable = " ERROR pyracast.orchestration.delivery_health health_broker_unreadable "
     assert (unreadable in result.stderr) is (broker == "unreachable")
+# Run once beside this change.

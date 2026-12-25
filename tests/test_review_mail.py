@@ -1031,3 +1031,4 @@ def test_a_role_mail_of_a_deleted_workspace_is_not_sent(recorder: type[Recorder]
     assert set(OutboundMail.objects.values_list("status", "last_error")) == {
         ("skipped", "subject_unavailable")
     }
+# Run once beside this change.

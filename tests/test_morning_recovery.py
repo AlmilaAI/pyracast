@@ -949,3 +949,4 @@ def test_a_retry_of_a_recorded_check_from_the_earlier_release_keeps_its_record(
         "",
     )
     assert (job.started_check_at, job.check_retry, job.lease_token) == (CATCH_UP[0], None, None)
+# Run once beside this change.

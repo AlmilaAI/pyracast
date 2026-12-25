@@ -292,3 +292,4 @@ def test_outage_operations_key_each_invalid_value_by_field() -> None:
     with pytest.raises(DomainError) as unfinished:
         finish_incident(*scope, incident_id=incident.pk, expected_revision=1)
     assert (unfinished.value.code, unfinished.value.field) == ("invalid_request", "ends_at")
+# Run once beside this change.

@@ -1071,3 +1071,4 @@ def test_still_open_response_and_list_rows_stay_on_their_own_revision(
     assert rev1_states[incident.pk].kind is None
     assert rev1_states[incident.pk].next_ask_on == date(2026, 12, 21)
     assert rev1_states[incident.pk].latest_answer_id == stored_answer.pk
+# Run once beside this change.

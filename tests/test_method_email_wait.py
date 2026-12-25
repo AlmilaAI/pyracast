@@ -223,3 +223,4 @@ def test_email_uses_the_saved_issue_when_the_morning_update_is_unavailable(
     assert selected.forecast_kind == "saved_complete"
     assert selected.prepared_message is not None
     assert "The forecast could not be updated." in selected.prepared_message["body"]
+# Run once beside this change.

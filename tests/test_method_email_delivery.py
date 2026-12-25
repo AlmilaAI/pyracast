@@ -156,3 +156,4 @@ def test_retry_that_sends_an_unavailable_notice_keeps_the_issue_and_omits_its_ti
     assert row["id"] == delivery.pk
     assert row["forecast_status"] == "unavailable"
     assert (row["collected_at"], row["source_age_seconds"]) == (None, None)
+# Run once beside this change.

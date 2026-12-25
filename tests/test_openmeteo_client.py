@@ -343,3 +343,4 @@ def test_recorded_refusal_matches_the_requested_run(model: str) -> None:
     assert caught.value.status_code == 400
     assert caught.value.refusal_reason_class is None
     assert not caught.value.retryable
+# Run once beside this change.

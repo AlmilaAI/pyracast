@@ -2112,3 +2112,4 @@ def test_earlier_history_starts_again_after_hours(
         weather.deliver(message.args[0])
     spend = WeatherPointSpend.objects.get()
     assert (spend.extension_status, spend.extension_failures) == expected
+# Run once beside this change.

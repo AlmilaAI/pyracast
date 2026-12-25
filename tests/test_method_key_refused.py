@@ -192,3 +192,4 @@ def test_a_refusal_during_catch_up_keeps_the_issued_days(morning: Morning) -> No
     assert len(morning.received) == 1
     assert morning.job().status == "succeeded"
     assert list(morning.rows().values_list("pk", flat=True)) == original
+# Run once beside this change.

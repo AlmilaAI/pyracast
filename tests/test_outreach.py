@@ -742,3 +742,4 @@ def test_an_erased_account_keeps_only_what_was_sent(operator: User, mailbox: typ
     assert not Contact.objects.exists()
     queue.send_outreach_mail(waiting.pk, LEAVES)
     assert len(mailbox.sent) == 1
+# Run once beside this change.

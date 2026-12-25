@@ -809,3 +809,4 @@ def test_console_distinguishes_held_weather_from_recorded_details(
     html = client.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()
     assert waiting not in html
     assert pending not in html
+# Run once beside this change.

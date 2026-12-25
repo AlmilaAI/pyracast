@@ -57,3 +57,4 @@ def test_dispatch_reconnects_after_its_postgresql_session_is_terminated(
     assert failed.succeeded_at is None
     assert DispatcherStatus.objects.get(phase="metering").succeeded_at is not None
     broker.close.assert_called_once()
+# Run once beside this change.

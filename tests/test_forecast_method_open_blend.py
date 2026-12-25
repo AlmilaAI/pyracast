@@ -284,3 +284,4 @@ def test_synthetic_fixtures_match_their_manifest_and_size_limit() -> None:
         assert len(contents) == metadata["bytes"]
         total += len(contents)
     assert total <= 1_500_000
+# Run once beside this change.

@@ -212,3 +212,4 @@ def test_plants_over_the_limit_are_read_in_a_fixed_number_of_queries() -> None:
     assert one_workspace == (4, [4])
     assert three_workspaces == (4, [4, 4, 4])
     assert [len(effective_recipients(schedule)) for schedule in schedules] == [4, 4, 4]
+# Run once beside this change.

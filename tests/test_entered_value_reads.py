@@ -1239,3 +1239,4 @@ def test_morning_preflight_keeps_yesterdays_complete_meter_day(
         config.measurement_basis,
     )
     assert meter_day_complete(site)
+# Run once beside this change.

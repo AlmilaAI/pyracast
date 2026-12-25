@@ -92,3 +92,4 @@ def test_the_console_leads_from_a_silent_source_to_the_last_run_of_each(
 
     assert (checks[KEY].count, checks[KEY].category) == (1, "action")
     assert f'id="{anchor}"' in console.get(page).content.decode()
+# Run once beside this change.

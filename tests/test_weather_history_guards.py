@@ -501,3 +501,4 @@ def test_rehearsal_reports_seeded_defaults_and_blocks_on_open_unknown_denial_inc
     assert incident["kind"] == "unknown_denial"
     assert incident["id"] == opened.pk
     assert weather.requests == []
+# Run once beside this change.

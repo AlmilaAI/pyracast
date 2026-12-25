@@ -159,3 +159,4 @@ def test_a_bin_row_carries_the_plant_name_and_location_of_the_deleted_plant(
     assert rows[system.region.pk]["plant_name"] == plant.name
     assert rows[location.pk]["plant_name"] == location.name
     assert (rows[system.region.pk]["latitude"], rows[system.region.pk]["longitude"]) == (40, 29)
+# Run once beside this change.

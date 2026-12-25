@@ -80,3 +80,4 @@ def test_damaged_issue_refuses_only_its_day_and_logs_the_record(
 
 def faults(caplog: pytest.LogCaptureFixture) -> int:
     return sum("forecast_read_fault" in record.getMessage() for record in caplog.records)
+# Run once beside this change.

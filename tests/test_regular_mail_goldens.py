@@ -247,3 +247,4 @@ def test_equal_figure_committed_version_matches_unversioned_base_golden_byte_for
     assert delivery.tomorrow_served_minutes == 60
     assert delivery.today_update_status == ""
     assert delivery.tomorrow_update_status == ""
+# Run once beside this change.

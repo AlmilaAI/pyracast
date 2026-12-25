@@ -515,3 +515,4 @@ def test_concurrent_regime_edit_behind_region_lock_refuses_approval() -> None:
     assert isinstance(result, ConflictError)
     assert result.message == DECLARATION_CHANGED
     assert Region.objects.get(pk=system.region.pk).status == S.PENDING
+# Run once beside this change.

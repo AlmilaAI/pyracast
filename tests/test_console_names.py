@@ -756,3 +756,4 @@ def test_the_console_catalogue_translates_the_hidden_range_count(count: int) -> 
     singular = "Show %(count)s more date range"
     with translation.override("tr"):
         assert ngettext(singular, "Show %(count)s more date ranges", count) == CATALOGUE[singular]
+# Run once beside this change.

@@ -1629,3 +1629,4 @@ def test_a_correction_needs_no_reason_but_its_refusal_does(
         assert response.status_code == 400
         assert "reason" in response.json()["fields"]
     assert ChangeRequest.objects.filter(status="pending").count() == 2
+# Run once beside this change.

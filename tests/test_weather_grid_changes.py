@@ -546,3 +546,4 @@ def test_grid_details_only_project_confirmed_domain_timestamps() -> None:
         WeatherGridDisposition.objects.create(
             change=change, actor=actor, reviewed_at=LATER, reason="invalid"
         )
+# Run once beside this change.

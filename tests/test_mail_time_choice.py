@@ -497,3 +497,4 @@ def test_a_plant_abroad_keeps_its_local_time_when_the_clocks_change(
     assert due_slots(schedule, noon + 2 * timedelta(hours=1))[-1] == datetime.combine(
         day, time(14), berlin
     )
+# Run once beside this change.

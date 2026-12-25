@@ -461,3 +461,4 @@ def test_the_live_actor_leaves_an_update_that_has_become_a_past_day(
 
     state.refresh_from_db()
     assert (state.status, state.attempts) == (ForecastUpdateStatus.PENDING, 0)
+# Run once beside this change.

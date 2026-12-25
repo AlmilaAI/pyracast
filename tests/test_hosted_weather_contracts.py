@@ -227,3 +227,4 @@ def test_a_valid_young_version_can_recover_after_invalid_metadata() -> None:
     assert [version.id for version in held.versions] == [row.pk]
     assert not held.ready
     assert held.buyable(NOW + HOUR)
+# Run once beside this change.

@@ -215,3 +215,4 @@ def test_nothing_is_asked_without_a_plant_that_the_satellites_see(
     assert _turn(site, site.at(FIRST + DAY, 13)) == 0
     deliver_access_probe(WeatherIncident.objects.get().service_id)
     assert (requests, _open()) == ([], ["endpoint_refused"])
+# Run once beside this change.

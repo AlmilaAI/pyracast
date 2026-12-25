@@ -70,3 +70,4 @@ def test_history_uses_the_update_time_and_the_stored_forecast_outcome(
         assert datetime.fromisoformat(before["collected_at"]) == slot
         assert before["source_age_seconds"] == (SLOT - slot).total_seconds()
     assert after == before
+# Run once beside this change.

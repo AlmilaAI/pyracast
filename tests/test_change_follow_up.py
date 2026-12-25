@@ -438,3 +438,4 @@ def test_the_approval_of_a_colleagues_outage_says_what_follows(morning: Morning)
 
     assert approved.status_code == 200, approved.content
     assert approved.json()["change_follow_up"] == TELL_OR_FOLLOW_THE_DAY
+# Run once beside this change.

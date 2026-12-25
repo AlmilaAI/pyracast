@@ -1017,3 +1017,4 @@ def test_quarter_workbook_and_days_handle_europe_berlin_dst_transitions(
     formats = {sheet.cell(r, 1).number_format for r in quarter_rows}
     for offset in expected_offsets:
         assert f'hh:mm"\n{offset}"' in formats
+# Run once beside this change.

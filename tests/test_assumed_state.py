@@ -615,3 +615,4 @@ def test_current_and_historical_outages_disagree_only_after_the_return_is_known(
     assert select_incidents(plant.pk, start, start + DAY, NOW + MINUTE) == ()
     before = select_incidents(plant.pk, start, start + DAY, NOW)
     assert [row.incident_id for row in before] == [record.pk for record in records]
+# Run once beside this change.

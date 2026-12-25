@@ -90,3 +90,4 @@ def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) ->
     configuration.measurement_basis = "ac_generation"
     assert power_limit(configuration, capacity) == 110
     assert power_limit(configuration, Row(1, DAY, 100.0, 120.0, inverter_capacity_mw=None)) is None
+# Run once beside this change.

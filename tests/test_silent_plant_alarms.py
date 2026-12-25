@@ -318,3 +318,4 @@ def test_a_version_that_never_worked_rings_for_all_plants(
         _forecast(_forecast_plant(monkeypatch, label, seen=seen), minute, failed=True)
 
     assert _version_alarms() == (1, 1, 2)
+# Run once beside this change.

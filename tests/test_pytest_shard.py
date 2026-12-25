@@ -1912,3 +1912,4 @@ def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
     margin = f"{CLOSER_NODES[0]} took 250 s, more than two thirds of the 360-s test limit."
     assert (margin in summary) is bounded_slow_test
     assert ("-s test limit." in summary) is bounded_slow_test
+# Run once beside this change.

@@ -607,3 +607,4 @@ def test_current_meter_request_links_to_its_own_plant(monkeypatch: pytest.Monkey
     )
     assert "Market request waiting for a worker" in panel
     assert f"{plant_url(linked.plant.region)}#production-data-title" in panel
+# Run once beside this change.

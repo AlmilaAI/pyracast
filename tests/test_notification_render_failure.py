@@ -793,3 +793,4 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     assert f"notification_open_loss_refresh_failed delivery_id={retry_delivery.pk}" in caplog.text
     assert "notification_open_loss_prompt_failed" not in caplog.text
     assert "notification_preparation_failed" not in caplog.text
+# Run once beside this change.

@@ -168,3 +168,4 @@ def test_an_outage_reaches_the_forecast_beside_market_work_and_lower_ranked_fore
     forecast.update(available_at=now)
     only_pyracast_looks(neighbour)
     assert updated_days() == {0, 1, 2}
+# Run once beside this change.

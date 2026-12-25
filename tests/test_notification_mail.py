@@ -194,3 +194,4 @@ def test_configured_mailer_lookups_create_independent_backends_without_connectin
     assert len({thread for thread, _, _ in results}) == 2
     assert len({id(backend) for _, first, second in results for backend in (first, second)}) == 4
     assert all(backend.connection is None for _, *backends in results for backend in backends)
+# Run once beside this change.

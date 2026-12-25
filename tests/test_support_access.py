@@ -661,3 +661,4 @@ def test_a_visit_sends_and_changes_nothing_for_the_customer(
         client.get(path, headers=headers)
     assert end(client, headers).status_code == 204
     assert customer_state() == before
+# Run once beside this change.

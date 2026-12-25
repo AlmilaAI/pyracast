@@ -565,3 +565,4 @@ def test_report_context_60m_preserves_twilight_mid_hour_incident_daylight_window
     assert tomorrow["outage"]["daylight"]["energy_mwh"] == pytest.approx(
         expected_daylight_mwh, rel=0, abs=1e-12
     )
+# Run once beside this change.

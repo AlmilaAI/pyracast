@@ -768,3 +768,4 @@ def test_a_damaged_run_of_weathernext_leaves_tomorrow_to_the_version_that_does_n
     assert _versions(plant) == _all(NEW)
     assert list(_tomorrow(plant).diagnostics["failed_versions"]) == [LAST_DAYS]
     assert f"version={LAST_DAYS} error_type=" in caplog.text
+# Run once beside this change.
