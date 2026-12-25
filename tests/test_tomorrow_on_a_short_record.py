@@ -63,7 +63,7 @@ def _versions(plant: Plant) -> dict[date, str]:
 
 def _corrected(plant: Plant) -> dict[date, bool]:
     return {
-        row.target_date: row.inputs["calculation"]["corrected"]
+        row.target_date: row.inputs.get("calculation", {}).get("corrected", False)
         for row in MethodIssue.objects.filter(plant=plant)
     }
 

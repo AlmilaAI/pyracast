@@ -983,7 +983,7 @@ def test_an_issue_of_the_version_before_is_compared_with_the_runs_that_only_the_
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     with monkeypatch.context() as before:
-        issue_only_by(before, BEFORE)
+        _served(before, BEFORE)
         run_morning_schedule(plant, monkeypatch, start=WINDOW[-1] + TICK)
     row = _tomorrow(plant)
     assert row.version == BEFORE
