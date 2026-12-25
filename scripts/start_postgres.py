@@ -14,7 +14,8 @@ from uuid import uuid4
 
 from deploy.pinned_image import UnpinnedImageError, pinned_image
 
-PRODUCTION_DOCKERFILE = Path(__file__).resolve().parents[1] / "deploy" / "postgres" / "Dockerfile"
+DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
+PRODUCTION_DOCKERFILE = DEPLOY / "postgres" / "Dockerfile"
 CONTAINER = "pyracast-postgres"
 EPHEMERAL_CONTAINER = "pyracast-postgres-ephemeral"
 VOLUME = "pyracast-postgres-data"
@@ -127,6 +128,10 @@ def production_image() -> str:
         raise RuntimeError(f"{PRODUCTION_DOCKERFILE} names no pinned PostgreSQL image.") from error
 
 
+def pull(image: str) -> None:
+    run("bash", str(DEPLOY / "pull_image.sh"), image)
+
+
 def provision_docker(
     docker: str, port: str, options: tuple[str, ...], *, volume: str | None
 ) -> str:
@@ -166,6 +171,7 @@ def provision_docker(
         status = "started"
     else:
         storage = ("--volume", f"{volume}:/var/lib/postgresql") if volume else ()
+        pull(image)
         run(
             docker,
             "run",

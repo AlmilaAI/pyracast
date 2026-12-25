@@ -1473,6 +1473,22 @@ DEPLOYMENT_DEPENDENCIES = {
 }
 
 
+@pytest.mark.parametrize("name", ["ci.yml", "draft.yml"])
+def test_every_container_a_check_starts_has_its_image_fetched_with_retries_first(
+    name: str,
+) -> None:
+    starting = [
+        step["run"]
+        for job in workflow(name)["jobs"].values()
+        for step in job["steps"]
+        if "docker run" in step.get("run", "")
+    ]
+
+    assert starting
+    for run in starting:
+        assert 0 <= run.find("bash deploy/pull_image.sh") < run.find("docker run"), run
+
+
 def test_deployment_steps_run_after_their_own_prerequisites() -> None:
     deployment = ci_jobs()["deployment"]
     assert_step_dependencies(deployment, DEPLOYMENT_DEPENDENCIES)
