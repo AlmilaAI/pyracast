@@ -73,8 +73,9 @@ then the base alone, which is `open-blend-v5`. A past day withheld has the base;
   the record's hours as neighbours, 30 to 300. Under
   `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` hours the levelled blend is issued; only a day
   without two models or two levels is refused.
-- A mean level above `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` means a wrong power, direction, unit or
-  meter point: the day is not issued.
+- A mean level above `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` stops the day, against a grossly wrong
+  power, direction, unit or meter point. Sound plants reach 1.13 in autumn and winter; the level makes up
+  for a panel power slightly too low.
 - In an hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
   with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.
@@ -95,14 +96,13 @@ then the base alone, which is `open-blend-v5`. A past day withheld has the base;
   for that hour. Missing wind uses 1 m/s; any other missing input blanks the hour.
 - The sun's position is taken at six ten-minute midpoints per hour. The hourly GHI and DNI are shaped within
   the hour by the clear-sky profile, beam light is cut below the true horizon and diffuse light closes the sum.
-- Each array's plane, cell temperature and DC power are computed on its own with its own module and thermal
-  values, and only on the hours its layout is in force. The arrays' power is summed per ten-minute sub-step
-  before the levels and the cap.
+- Each array's plane, cell temperature and DC power use its own module and thermal values, only in the
+  hours its layout is in force. The power is summed per ten-minute sub-step before the levels and the cap.
 - A fixed plane keeps its orientation at night; a tracker lies flat. A tracker backtracks only when declared
   to; self-shading between fixed ground rows is not modelled. Rotation and transposition use the apparent
   zenith.
 - The cell is heated by the array's effective irradiance, after the optical losses. A negative wind speed is
-  refused on the days whose layout has an array whose heat loss depends on wind.
+  refused where an array's heat loss depends on wind.
 - Power is floored at zero.
 - At issuance, `src/pyracast/forecast_method/quarters.py` disaggregates each issued hour into four
   `"15"` quarters by uncapped five-minute clear-sky power share inside that hour, capping each quarter

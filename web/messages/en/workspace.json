@@ -219,8 +219,8 @@
             "longer_file": "Upload a production file of at least the last three weeks.",
             "longer_file_readonly": "The workspace administrator needs to upload a production file of at least the last three weeks.",
             "open_details": "Open technical details",
-            "production_above_power": "The production records do not match the declared power. Check the plant's power.",
-            "production_above_power_readonly": "The production records do not match the declared power. The workspace administrator needs to check the plant's power."
+            "production_above_power": "Production is higher than the plant's details allow. Check the panel power (DC), panel direction, meter point and the unit of the production values.",
+            "production_above_power_readonly": "Production is higher than the plant's details allow. The workspace administrator needs to check the panel power (DC), panel direction, meter point and the unit of the production values."
         },
         "exportLimitSetByPyracast": "Set by Pyracast. If it should change, write to Pyracast: {contact}",
         "exportLimitUnknownHint": "Not known — leave empty or enter a value above 0.",

@@ -77,9 +77,9 @@ SERVED: tuple[Calculation, ...] = (
 )
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
-# Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
-# no lower bound: standstills in a short record push a sound plant to a third.
-MAX_MEAN_LEVEL = 1.05
+# Above it a power, direction, unit or meter point is wrong. Sound plants reach 1.13 in autumn and
+# winter. There is no lower bound: standstills in a short record push one to a third.
+MAX_MEAN_LEVEL = 1.20
 
 
 class UnknownVersionError(ValueError):

@@ -4345,11 +4345,13 @@ msgstr "Üretim içe aktarmaları"
 
 #, python-format
 msgid ""
-"Production is above what the declared power gives: level %(level)s. Check "
-"the power, direction, unit and meter point."
+"Production is higher than the plant's details allow: level %(level)s. Check "
+"the panel power (DC), panel direction, meter point and the unit of the "
+"production values."
 msgstr ""
-"Üretim, girilen gücün vereceğinden yüksek: seviye %(level)s. Gücü, yönü, "
-"birimi ve sayaç noktasını kontrol edin."
+"Üretim, santral bilgilerine göre fazla yüksek: seviye %(level)s. Panel "
+"gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini "
+"kontrol edin."
 
 msgid "Production jobs running"
 msgstr "Çalışan üretim işleri"
