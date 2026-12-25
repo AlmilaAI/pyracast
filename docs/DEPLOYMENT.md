@@ -195,7 +195,9 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
 1. Pick an archive taken since the release in `/opt/pyracast/current` began serving: `restore` refuses one that
    release cannot serve before it changes the database. It reads a live object by name: copy a `daily/`
    object, or an older generation that `gcloud storage ls --all-versions gs://BUCKET/OBJECT` lists, to a new
-   `postgres/` name ending in `.dump`.
+   `postgres/` name ending in `.dump`. Bring an older archive forward first: restore it with its owners into a
+   throwaway PostgreSQL of the deployed image, run the current release's `migrate` there and upload a
+   custom-format dump of the result under such a name.
 2. While the site serves, run `prepare` (below). In the maintenance of a failed release, skip it and run
    `restore` only as "A release that fails during maintenance" says. If the site is down outside a
    maintenance, create an empty `/var/lib/pyracast/release-blocked` and stop the application containers
