@@ -31,6 +31,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import configuration_is_current
 from pyracast.plants.parameters import declaration
 from pyracast.plants.production_import_reader import MAX_PRODUCTION_IMPORT_BYTES
+from pyracast.plants.production_import_review import Progress
 from pyracast.plants.stop_checks import readings_arrived
 from pyracast.regions.models import Region, RegionStatus
 
@@ -45,10 +46,15 @@ def summaries() -> QuerySet[ProductionImportJob]:
     return ProductionImportJob.objects.defer("file_bytes", "refused_csv_gz")
 
 
-def nothing_to_write() -> dict[str, Any]:
-    return dict.fromkeys(
-        ("days_total", "days_done", "written", "unchanged", "refused", "gap_intervals"), 0
-    )
+def nothing_to_write() -> Progress:
+    return {
+        "days_total": 0,
+        "days_done": 0,
+        "written": 0,
+        "unchanged": 0,
+        "refused": 0,
+        "gap_intervals": 0,
+    }
 
 
 def _lock_plant(tenant_id: int, region_id: int, plant_id: int) -> Plant:
