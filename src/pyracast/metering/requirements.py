@@ -120,17 +120,18 @@ def fully_withdrawn_editions(now: datetime, edition_ids: Collection[int] | None 
     return _fully_withdrawn(withdrawals, now)
 
 
-def fully_withdrawn_editions_for_feed(feed: MeterCollection, now: datetime) -> set[int]:
-    return _fully_withdrawn(
-        MeterWithdrawal.objects.filter(
-            edition__provider=feed.provider,
-            edition__product=feed.source_kind,
-            edition__market_zone=feed.timezone_name,
-            edition__provider_identifier=feed.provider_plant_id,
-            edition__normalization_contract=feed.contract_version,
-        ),
-        now,
+def _feed_withdrawals(feed: MeterCollection) -> QuerySet[MeterWithdrawal]:
+    return MeterWithdrawal.objects.filter(
+        edition__provider=feed.provider,
+        edition__product=feed.source_kind,
+        edition__market_zone=feed.timezone_name,
+        edition__provider_identifier=feed.provider_plant_id,
+        edition__normalization_contract=feed.contract_version,
     )
+
+
+def fully_withdrawn_editions_for_feed(feed: MeterCollection, now: datetime) -> set[int]:
+    return _fully_withdrawn(_feed_withdrawals(feed), now)
 
 
 def record_fault(
@@ -388,26 +389,19 @@ def reopen_collection(feed: MeterCollection, now: datetime) -> None:
     seed_collection(feed, now, reopen=True)
 
 
-def _mark_withdrawn_periods(periods: list[MeterPeriod], now: datetime) -> None:
-    receipt_ids = [p.latest_receipt_id for p in periods if p.latest_receipt_id is not None]
-    if not receipt_ids:
-        return
-    edition_by_receipt = dict(
-        MeterReceipt.objects.filter(pk__in=receipt_ids, edition_id__isnull=False).values_list(
-            "pk", "edition_id"
-        )
-    )
-    withdrawn_at = dict(
-        MeterWithdrawal.objects.filter(
-            edition_id__in=edition_by_receipt.values(), effective_at__lte=now
-        )
-        .values("edition_id")
+def _mark_withdrawn_periods(
+    feed: MeterCollection, periods: list[MeterPeriod], now: datetime
+) -> None:
+    # An older answer counts too: a plant that skipped an equal newer day still reads from it.
+    withdrawn_at = {
+        (start, end): latest
+        for start, end, latest in _feed_withdrawals(feed)
+        .filter(effective_at__lte=now)
+        .values_list("edition__wire_start_day", "edition__wire_end_day")
         .annotate(latest=Max("effective_at"))
-        .values_list("edition_id", "latest")
-    )
+    }
     for period in periods:
-        edition_id = edition_by_receipt.get(period.latest_receipt_id or 0)
-        effective = withdrawn_at.get(edition_id) if edition_id else None
+        effective = withdrawn_at.get((period.period_start, period.period_end))
         if (
             effective is not None
             and period.coverage_state == Coverage.COMPLETE
@@ -433,7 +427,7 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
     start, end = window
     today = now.astimezone(TIMEZONE).date()
     periods = _periods(feed, today)
-    _mark_withdrawn_periods(periods, now)
+    _mark_withdrawn_periods(feed, periods, now)
     settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
     rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
     jobs = MeterRequirement.objects.filter(period__in=periods)
