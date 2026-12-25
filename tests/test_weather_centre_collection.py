@@ -586,10 +586,10 @@ def test_forecast_reads_the_light_and_clouds_of_a_place(
     assert reads.light_at(met_office, 38.374, 43.2182, ring=2)[:, 0].tolist() == pytest.approx(
         [62.125, 31.4325], abs=1e-4
     )
-    held = reads.clouds_at(clouds, 37.19, 36.68)
+    held = reads.values_at_point(clouds, 37.19, 36.68)
     assert held is not None
     assert held[2, 6:10].tolist() == [3, 20, 20, 2]
-    assert reads.clouds_at(clouds, 39.0, 35.0) is None
+    assert reads.values_at_point(clouds, 39.0, 35.0) is None
     for latitude in (content.SOUTH, content.NORTH):
         for longitude in (content.WEST, content.EAST):
             assert np.isfinite(reads.light_at(met_office, latitude, longitude, ring=2)).all()

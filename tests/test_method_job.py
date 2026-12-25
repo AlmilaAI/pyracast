@@ -537,10 +537,9 @@ def test_local_issues_name_their_provider_mode_and_keep_the_key_private(
         ("status", "issued", "methodissue_payload_chk"),
         ("status", "unknown", "methodissue_status_chk"),
         ("mode", "test", "methodissue_mode_chk"),
-        ("version", "other", "methodissue_version_chk"),
     ],
 )
-def test_issue_rows_refuse_invalid_status_mode_version_or_missing_payloads(
+def test_issue_rows_refuse_invalid_status_mode_or_missing_payloads(
     monkeypatch: pytest.MonkeyPatch, field: str, value: str, constraint: str
 ) -> None:
     from django.db import IntegrityError, transaction

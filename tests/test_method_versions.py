@@ -371,6 +371,9 @@ def test_method_version_series_and_slot_uniqueness_constraints(
         ("open-blend-v5", 3),
         ("open-blend-v5-shared", 4),
         ("open-blend-v6", 5),
+        ("open-blend-v7", 6),
+        # Of a later release: the database holds no list of versions.
+        ("open-blend-v99", 7),
     ):
         MethodIssue.objects.create(
             plant=plant,
@@ -392,29 +395,6 @@ def test_method_version_series_and_slot_uniqueness_constraints(
             inputs={},
             diagnostics={},
         )
-
-    with pytest.raises(IntegrityError) as bad_version, transaction.atomic():
-        MethodIssue.objects.create(
-            plant=plant,
-            configuration=configuration,
-            facts=facts,
-            capacity=capacity,
-            version="open-blend-v9",
-            origin=MethodIssueOrigin.LIVE,
-            target_date=target + timedelta(days=5),
-            slot_at=SLOT,
-            reference_at=SLOT,
-            cutoff_at=SLOT + timedelta(days=1),
-            issued_at=SLOT,
-            mode="paid",
-            status=MethodIssueStatus.ISSUED,
-            payloads={"60": {}},
-            outage_scenarios={"60": None},
-            steps=[{}],
-            inputs={},
-            diagnostics={},
-        )
-    assert violated_constraint(bad_version.value) == "methodissue_version_chk"
 
     with pytest.raises(IntegrityError) as duplicate_slot, transaction.atomic():
         MethodIssue.objects.create(
@@ -449,6 +429,7 @@ def test_method_version_series_and_slot_uniqueness_constraints(
         ("open-blend-v5", True),
         ("open-blend-v5-shared", True),
         ("open-blend-v6", True),
+        ("open-blend-v7", True),
         ("open-blend-v99", True),
     ],
 )

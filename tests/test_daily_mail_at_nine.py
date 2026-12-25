@@ -10,7 +10,7 @@ import httpx
 import pytest
 from django.core import mail
 from django.core.mail import EmailMessage
-from django.db import DatabaseError, connection
+from django.db import DatabaseError
 from django.test import Client
 
 from pyracast import provider_retry
@@ -569,21 +569,6 @@ LATER = "open-blend-v99"
 SHARE = {VERSION: 0.5, LATER: 0.6}
 
 
-@pytest.fixture
-def later_schema(morning: Morning) -> Iterator[None]:
-    """The later release's migration has let its version in."""
-    constraint = next(
-        rule for rule in MethodIssue._meta.constraints if rule.name == "methodissue_version_chk"
-    )
-    with connection.schema_editor() as editor:
-        editor.remove_constraint(MethodIssue, constraint)
-    yield
-    with connection.cursor() as cursor:
-        cursor.execute("TRUNCATE plants_methodissue CASCADE")
-    with connection.schema_editor() as editor:
-        editor.add_constraint(MethodIssue, constraint)
-
-
 def _by_panels(morning: Morning) -> None:
     fake = issue.forecast
 
@@ -636,7 +621,6 @@ def _mails() -> list[NotificationDelivery]:
     return list(NotificationDelivery.objects.filter(status="sent").order_by("sent_at"))
 
 
-@pytest.mark.usefixtures("later_schema")
 def test_the_release_before_shows_and_mails_the_stored_forecast_and_lowers_it_for_an_outage(
     morning: Morning, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -668,7 +652,6 @@ def test_the_release_before_shows_and_mails_the_stored_forecast_and_lowers_it_fo
     assert _shown_mwh(morning) == pytest.approx(_energy(updated))
 
 
-@pytest.mark.usefixtures("later_schema")
 def test_figures_that_replaced_a_later_release_follow_the_record(morning: Morning) -> None:
     held_before(morning)
     _by_panels(morning)
@@ -691,7 +674,6 @@ def test_figures_that_replaced_a_later_release_follow_the_record(morning: Mornin
     assert _energy(followed) < _energy(lowered)
 
 
-@pytest.mark.usefixtures("later_schema")
 def test_only_a_change_of_the_day_itself_takes_the_figures_of_a_later_release_away(
     morning: Morning,
 ) -> None:
@@ -735,7 +717,6 @@ def test_only_a_change_of_the_day_itself_takes_the_figures_of_a_later_release_aw
     assert _shown_mwh(morning) == pytest.approx(_energy(newest))
 
 
-@pytest.mark.usefixtures("later_schema")
 @pytest.mark.parametrize(
     ("record", "left"),
     [({"record_days": 13}, []), ({"record_days": 14}, ["09:00"]), ({}, ["09:00"])],

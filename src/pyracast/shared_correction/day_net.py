@@ -5,7 +5,6 @@ import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import cache
 from hashlib import sha256
 from importlib.resources import files
 from typing import Any
@@ -17,8 +16,6 @@ from pyracast.forecast_method.contract import BoolArray, FloatArray
 
 from .correction_file import CorrectionInput, DamagedCorrectionFileError, _require
 
-FILE_NAME = "open_blend_v6_net.npz"
-FILE_SHA256 = "f2593e3558495f7b24bd98a6e156c44223d4a1cbae9bcf162204ced1906571a5"
 FORMAT = "pyracast-day-net/1"
 DAY_HOURS = 24
 _NEAR_HOURS = (2, 1, 0, -1, -2)
@@ -141,7 +138,6 @@ def read_net(content: bytes, expected_sha256: str) -> DayNet:
     return net
 
 
-@cache
-def day_net() -> DayNet:
+def packaged_net(name: str, expected_sha256: str) -> DayNet:
     package = __name__.rpartition(".")[0]
-    return read_net(files(package).joinpath(FILE_NAME).read_bytes(), FILE_SHA256)
+    return read_net(files(package).joinpath(name).read_bytes(), expected_sha256)

@@ -505,6 +505,7 @@ def test_the_replay_refuses_a_version_listed_twice(monkeypatch: pytest.MonkeyPat
         "open-blend-v5",
         "open-blend-v5-shared",
         "open-blend-v6",
+        "open-blend-v7",
     }
 
     twice = MappingProxyType({"open-blend-v5": open_blend_v5})
