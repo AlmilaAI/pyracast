@@ -215,4 +215,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("forecasts", "0015_remove_collection_phase"),
     ("outreach", "0004_several_firms"),
     ("outreach", "0005_offer_confirmations"),
+    ("outreach", "0006_invoices"),
+    ("notifications", "0033_waiting_tasks_mail"),
 )

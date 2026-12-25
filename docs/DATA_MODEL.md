@@ -1930,10 +1930,10 @@ erDiagram
 
 #### `notifications_outboundmail`
 
-- `outboundmail_context_chk`: `CHECK ((jsonb_typeof("context") = 'object' AND NOT (jsonb_path_exists("context", 'strict $.keyvalue() ? (@.value.type() != "string" || !(@.key like_regex "^(from_email|to_email|deleted_email|provider|timestamp|ip|user_agent|subject_id)$"))'::jsonpath, '{}', true))))`
+- `outboundmail_context_chk`: `CHECK ((jsonb_typeof("context") = 'object' AND NOT (jsonb_path_exists("context", 'strict $.keyvalue() ? (@.value.type() != "string" || !(@.key like_regex "^(from_email|to_email|deleted_email|provider|timestamp|ip|user_agent|subject_id|told)$"))'::jsonpath, '{}', true))))`
 - `outboundmail_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'retry', 'sending')`
 - `outboundmail_invitation_chk`: `CHECK ((("invitation_id" IS NOT NULL AND "kind" = 'workspace_invitation') OR (NOT ("kind" = 'workspace_invitation') AND "invitation_id" IS NULL)))`
-- `outboundmail_kind_chk`: `CHECK ("kind" IN ('workspace_invitation', 'account/email/email_confirmation_signup', 'account/email/email_confirmation', 'account/email/password_reset_code', 'account/email/login_code', 'account/email/password_changed', 'account/email/password_set', 'account/email/password_reset', 'account/email/email_changed', 'account/email/email_confirm', 'account/email/email_deleted', 'mfa/email/totp_activated', 'mfa/email/totp_deactivated', 'mfa/email/webauthn_added', 'mfa/email/webauthn_removed', 'account/email/second_factor_reset', 'mfa/email/recovery_codes_generated', 'socialaccount/email/account_connected', 'socialaccount/email/account_disconnected', 'account/email/unknown_account', 'account/email/account_already_exists', 'account/email/login_locked', 'plant_approved', 'plant_rejected', 'plant_suspended', 'workspace_admin_assigned', 'workspace_admin_released', 'plant_purge_warning', 'zero_price_hours'))`
+- `outboundmail_kind_chk`: `CHECK ("kind" IN ('workspace_invitation', 'account/email/email_confirmation_signup', 'account/email/email_confirmation', 'account/email/password_reset_code', 'account/email/login_code', 'account/email/password_changed', 'account/email/password_set', 'account/email/password_reset', 'account/email/email_changed', 'account/email/email_confirm', 'account/email/email_deleted', 'mfa/email/totp_activated', 'mfa/email/totp_deactivated', 'mfa/email/webauthn_added', 'mfa/email/webauthn_removed', 'account/email/second_factor_reset', 'mfa/email/recovery_codes_generated', 'socialaccount/email/account_connected', 'socialaccount/email/account_disconnected', 'account/email/unknown_account', 'account/email/account_already_exists', 'account/email/login_locked', 'plant_approved', 'plant_rejected', 'plant_suspended', 'workspace_admin_assigned', 'workspace_admin_released', 'plant_purge_warning', 'zero_price_hours', 'waiting_tasks'))`
 - `outboundmail_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
 - `outboundmail_last_error_chk`: `CHECK ("last_error" IN ('', 'expired', 'budget_exhausted', 'invitation_unavailable', 'no_account', 'subject_unavailable', 'recipient_unavailable', 'interrupted_send', 'interrupted_connection', 'mail_not_sent', 'mail_configuration_invalid', 'mail_credentials_rejected', 'mail_authorization_revoked', 'mail_rate_limited', 'mail_rejected', 'mail_sender_forbidden', 'mail_preparation_failed', 'mail_outcome_uncertain', 'restored'))`
 - `outboundmail_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('sending', 'uncertain')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('sending')))))`
@@ -1997,6 +1997,18 @@ erDiagram
         integer created_by_id FK "references auth_user.id"
         bigint tenant_id FK "nullable; references accounts_tenant.id"
         varchar_120 source
+    }
+    outreach_invoice {
+        bigint id PK
+        varchar_30 number
+        date issued_on
+        date due_on
+        varchar_60 order_number
+        text note
+        date promised_on "nullable"
+        date paid_on "nullable"
+        date cancelled_on "nullable"
+        bigint offer_id FK "references outreach_offer.id"
     }
     outreach_mailrefusal {
         bigint id PK
@@ -2100,6 +2112,7 @@ erDiagram
     plants_plant |o--o{ outreach_comparison : "plant_id"
     auth_user ||--o{ outreach_contact : "created_by_id"
     accounts_tenant |o--o{ outreach_contact : "tenant_id"
+    outreach_offer ||--o{ outreach_invoice : "offer_id"
     auth_user |o--o{ outreach_mailrefusal : "recorded_by_id"
     outreach_outreachmail ||--o{ outreach_mailrefusal : "mail_id"
     outreach_outreachmail ||--o| outreach_offer : "mail_id"
@@ -2129,6 +2142,11 @@ erDiagram
 - `contact_reason_chk`: `CHECK ("reason" IN ('asked', 'general_address'))`
 - `contact_request_chk`: `CHECK ((NOT ("reason" = 'asked') OR NOT ("request" = '')))`
 - `contact_tenant_address_uniq`: `UNIQUE INDEX ("tenant_id", "address") WHERE "tenant_id" IS NOT NULL`
+
+#### `outreach_invoice`
+
+- `invoice_one_valid_uniq`: `UNIQUE INDEX ("offer_id") WHERE "cancelled_on" IS NULL`
+- `invoice_typed_chk`: `CHECK ((NOT ("number" = '') AND "due_on" >= ("issued_on")))`
 
 #### `outreach_mailrefusal`
 

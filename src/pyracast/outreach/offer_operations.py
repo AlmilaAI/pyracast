@@ -13,6 +13,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.outreach.invoices import valid_invoice
 from pyracast.outreach.models import (
     HOLDING,
     TRANSMITTED,
@@ -205,7 +206,7 @@ def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
     offer.accepted_on, offer.acceptance = acceptance.on, acceptance.sentence
 
 
-def _refuse_old_page(mail: OutreachMail, revision: int) -> None:
+def refuse_old_page(mail: OutreachMail, revision: int) -> None:
     if mail.revision != revision:
         raise ConflictError(
             ErrorCode.CONFLICT,
@@ -238,12 +239,18 @@ def record_answer(
     }
     mail = pair.pop(mail_id)
     offer = Offer.objects.select_for_update().get(mail_id=mail_id, mail__status__in=TRANSMITTED)
-    _refuse_old_page(mail, revision)
+    refuse_old_page(mail, revision)
     mail.revision += 1
     now = timezone.now()
     last_day, confirmed = offer.last_day, _confirmed_facts(offer)
     state, mail.outcome = _RESULTS[answer]
     if state is not None:
+        if state != OfferState.ACCEPTED and valid_invoice(offer) is not None:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("An invoice stands for this offer. Cancel the invoice first."),
+                field="answer",
+            )
         offer.state = state
         offer.accepted_by = offer.accepted_role = offer.acceptance = ""
         offer.accepted_on = None
@@ -289,7 +296,7 @@ def record_confirmation(access: Platform, mail_id: int, revision: int) -> None:
     operator = _operator(access)
     mail = OutreachMail.objects.select_for_update().get(pk=mail_id)
     offer = Offer.objects.select_for_update().get(mail=mail)
-    _refuse_old_page(mail, revision)
+    refuse_old_page(mail, revision)
     if offer.confirmed_on is not None:
         return
     offer.confirmed_on = istanbul_day(timezone.now())
