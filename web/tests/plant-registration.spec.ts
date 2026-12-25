@@ -329,7 +329,12 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
                     ...preview.forecast_reasons.map((reason) =>
                         reason.remedy === "production_file"
                             ? { ...reason, after_approval: false }
-                            : reason,
+                            : reason.code === "missing_inverter_capacity"
+                              ? {
+                                    ...reason,
+                                    missing_field: "inverter_capacity" as const,
+                                }
+                              : reason,
                     ),
                     reasonFor("in_review", null, { actor: "platform_admin" }),
                 ],

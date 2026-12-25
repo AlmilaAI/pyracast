@@ -1203,47 +1203,27 @@ export function ReviewSummary({
     const assumedRows = (
         data: PreviewOutput,
         keys: readonly RegistrationSummaryRowKey[],
-    ): Array<{
-        term: string;
-        value: string;
-        onChange?: () => void;
-        changeLabel?: string;
-    }> => {
-        const entries: Partial<
-            Record<
-                RegistrationSummaryRowKey,
-                {
-                    value: string;
-                    onChange?: () => void;
-                    changeLabel?: string;
-                }
-            >
-        > = {
-            measurement_point: {
-                value: config(
-                    data.measurement_basis === "ac_generation"
-                        ? "acGeneration"
-                        : "netExport",
-                ),
-            },
+    ): Array<{ term: string; value: string }> => {
+        const values: Partial<Record<RegistrationSummaryRowKey, string>> = {
+            measurement_point: config(
+                data.measurement_basis === "ac_generation"
+                    ? "acGeneration"
+                    : "netExport",
+            ),
         };
         if (data.seller_source === "assumed")
-            entries.seller = { value: label("SellerKind", data.seller) };
+            values.seller = label("SellerKind", data.seller);
         if (data.grid_level)
-            entries.grid_level = {
-                value: label("GridLevel", data.grid_level),
-            };
+            values.grid_level = label("GridLevel", data.grid_level);
         return keys.flatMap((key) => {
-            const entry = entries[key];
-            return entry ? [{ term: rowLabels[key], ...entry }] : [];
+            const value = values[key];
+            return value ? [{ term: rowLabels[key], value }] : [];
         });
     };
 
     const renderAssumedRow = ({
         term,
         value,
-        onChange,
-        changeLabel,
     }: ReturnType<typeof assumedRows>[number]) => (
         <div key={term} className="review-row">
             <dt>{term}</dt>
@@ -1251,20 +1231,7 @@ export function ReviewSummary({
                 className={isRefreshing ? "review-updating" : undefined}
                 aria-busy={isRefreshing || undefined}
             >
-                {onChange ? (
-                    <span className="review-value-row">
-                        <span>{value}</span>
-                        <button
-                            type="button"
-                            className="text-button"
-                            onClick={onChange}
-                        >
-                            {changeLabel}
-                        </button>
-                    </span>
-                ) : (
-                    value
-                )}
+                {value}
             </dd>
         </div>
     );
