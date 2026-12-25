@@ -44,6 +44,14 @@ def check_deferred_constraints(schema_editor: BaseDatabaseSchemaEditor) -> None:
     schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
 
 
+class Precondition(migrations.RunPython):
+    """Raises when the stored rows forbid the migration it opens. `migrate --plan` asks it too, so
+    a release is refused while the site still serves."""
+
+    def __init__(self, check: Callable[[Any, BaseDatabaseSchemaEditor], None]) -> None:
+        super().__init__(check, migrations.RunPython.noop)
+
+
 class RenameInPlace(Operation):
     """Rename a model constraint or index with ALTER ... RENAME: nothing is dropped, rebuilt or
     validated again. `item` is the object as the model now declares it; it differs from the

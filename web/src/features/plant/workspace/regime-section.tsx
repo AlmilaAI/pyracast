@@ -35,13 +35,6 @@ import { RadioGroup } from "@/ui/radio-group";
 import { Notice, Tag } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
-import { onDemandSection } from "../on-demand-section";
-
-const { Section: MarketParticipantSection } = onDemandSection(() =>
-    import("./market-participant-section").then(
-        (module) => module.MarketParticipantSection,
-    ),
-);
 
 type Schemas = components["schemas"];
 type RegimeRow = Schemas["RegimeRowOutput"];
@@ -351,134 +344,122 @@ export function RegimeSection({
         }
     }
 
-    const hasLicensedRow = rows.some((row) => row.licence_kind === "licensed");
-
     return (
-        <>
-            <section className="panel" ref={panel}>
-                <h2 className="sr-only">{t("title")}</h2>
-                {editable && !activeEdit && rows.length > 0 && (
-                    <div className="section-heading">
+        <section className="panel" ref={panel}>
+            <h2 className="sr-only">{t("title")}</h2>
+            {editable && !activeEdit && rows.length > 0 && (
+                <div className="section-heading">
+                    <button
+                        type="button"
+                        className="button secondary"
+                        data-regime-focus="add"
+                        onClick={() => {
+                            setReceipt(undefined);
+                            setDeleteError(null);
+                            setEditing({
+                                target: newRow(plant, timezone),
+                                row: null,
+                            });
+                        }}
+                    >
+                        {t("addChange")}
+                    </button>
+                </div>
+            )}
+            {blocked && <Notice>{label("PlantEditBlock", blocked)}</Notice>}
+            <div className="capacity-receipt" role="status">
+                {receipt === "saved"
+                    ? common("saved")
+                    : receipt
+                      ? t(receipt)
+                      : ""}
+            </div>
+            {deleteError !== null && <WriteFailure error={deleteError} />}
+            {activeEdit ? (
+                <RegimeEditor
+                    initial={activeEdit.target}
+                    initialRow={activeEdit.row}
+                    initialRevision={plant.regime?.revision ?? null}
+                    rows={rows}
+                    plantId={plant.id}
+                    scope={scope}
+                    onCancel={() =>
+                        closeEditor(
+                            activeEdit.target.mode === "correct" &&
+                                activeEdit.target.entry !== undefined
+                                ? `edit-${activeEdit.target.entry}`
+                                : "add",
+                        )
+                    }
+                    onSaved={(saved) => {
+                        onSaved(saved);
+                        const warned =
+                            saved.regime?.rows.some(
+                                (r) => r.warnings.length > 0,
+                            ) ?? false;
+                        setReceipt(warned ? "savedWithWarnings" : "saved");
+                        closeEditor("add");
+                        void onChanged();
+                    }}
+                    onConflict={(current) => {
+                        onSaved(current);
+                        void onChanged();
+                    }}
+                />
+            ) : plant.regime === null ? (
+                <div>
+                    <p>{t("notDeclared")}</p>
+                    {editable && (
                         <button
                             type="button"
-                            className="button secondary"
+                            className="button"
                             data-regime-focus="add"
                             onClick={() => {
                                 setReceipt(undefined);
-                                setDeleteError(null);
                                 setEditing({
                                     target: newRow(plant, timezone),
                                     row: null,
                                 });
                             }}
                         >
-                            {t("addChange")}
+                            {t("addFirst")}
                         </button>
-                    </div>
-                )}
-                {blocked && <Notice>{label("PlantEditBlock", blocked)}</Notice>}
-                <div className="capacity-receipt" role="status">
-                    {receipt === "saved"
-                        ? common("saved")
-                        : receipt
-                          ? t(receipt)
-                          : ""}
+                    )}
                 </div>
-                {deleteError !== null && <WriteFailure error={deleteError} />}
-                {activeEdit ? (
-                    <RegimeEditor
-                        initial={activeEdit.target}
-                        initialRow={activeEdit.row}
-                        initialRevision={plant.regime?.revision ?? null}
-                        rows={rows}
-                        plantId={plant.id}
-                        scope={scope}
-                        onCancel={() =>
-                            closeEditor(
-                                activeEdit.target.mode === "correct" &&
-                                    activeEdit.target.entry !== undefined
-                                    ? `edit-${activeEdit.target.entry}`
-                                    : "add",
-                            )
-                        }
-                        onSaved={(saved) => {
-                            onSaved(saved);
-                            const warned =
-                                saved.regime?.rows.some(
-                                    (r) => r.warnings.length > 0,
-                                ) ?? false;
-                            setReceipt(warned ? "savedWithWarnings" : "saved");
-                            closeEditor("add");
-                            void onChanged();
-                        }}
-                        onConflict={(current) => {
-                            onSaved(current);
-                            void onChanged();
-                        }}
-                    />
-                ) : plant.regime === null ? (
-                    <div>
-                        <p>{t("notDeclared")}</p>
-                        {editable && (
-                            <button
-                                type="button"
-                                className="button"
-                                data-regime-focus="add"
-                                onClick={() => {
-                                    setReceipt(undefined);
-                                    setEditing({
-                                        target: newRow(plant, timezone),
-                                        row: null,
-                                    });
-                                }}
-                            >
-                                {t("addFirst")}
-                            </button>
-                        )}
-                    </div>
-                ) : (
-                    <div className="capacity-rows">
-                        {rows.map((row) => (
-                            <RegimeRowCard
-                                key={row.entry}
-                                row={row}
-                                today={today}
-                                editable={editable}
-                                canDelete={canDeleteRegimeRow(rows, row, today)}
-                                confirmingDelete={
-                                    activeDelete?.entry === row.entry
-                                }
-                                deleteBusy={deleteSub !== null}
-                                onEdit={() => {
-                                    setReceipt(undefined);
-                                    setDeleteError(null);
-                                    setEditing({
-                                        target: correctedRow(row),
-                                        row,
-                                    });
-                                }}
-                                onAskDelete={() => {
-                                    if (!plant.regime) return;
-                                    setDeleteError(null);
-                                    setDeleting({
-                                        entry: row.entry,
-                                        revision: plant.regime.revision,
-                                    });
-                                }}
-                                onCancelDelete={() => setDeleting(null)}
-                                onConfirmDelete={() => void confirmDelete()}
-                            />
-                        ))}
-                    </div>
-                )}
-            </section>
-            {hasLicensedRow && (
-                <MarketParticipantSection
-                    tenantId={scope.tenant_id}
-                    today={today}
-                />
+            ) : (
+                <div className="capacity-rows">
+                    {rows.map((row) => (
+                        <RegimeRowCard
+                            key={row.entry}
+                            row={row}
+                            today={today}
+                            editable={editable}
+                            canDelete={canDeleteRegimeRow(rows, row, today)}
+                            confirmingDelete={activeDelete?.entry === row.entry}
+                            deleteBusy={deleteSub !== null}
+                            onEdit={() => {
+                                setReceipt(undefined);
+                                setDeleteError(null);
+                                setEditing({
+                                    target: correctedRow(row),
+                                    row,
+                                });
+                            }}
+                            onAskDelete={() => {
+                                if (!plant.regime) return;
+                                setDeleteError(null);
+                                setDeleting({
+                                    entry: row.entry,
+                                    revision: plant.regime.revision,
+                                });
+                            }}
+                            onCancelDelete={() => setDeleting(null)}
+                            onConfirmDelete={() => void confirmDelete()}
+                        />
+                    ))}
+                </div>
             )}
-        </>
+        </section>
     );
 }
 

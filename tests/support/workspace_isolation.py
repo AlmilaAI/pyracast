@@ -159,8 +159,6 @@ from pyracast.orchestration.kinds import METER_ACQUISITION, METERING, METHOD_ISS
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
-    BalanceGroupMembership,
-    MarketParticipant,
     MethodIssue,
     Plant,
     PlantConfiguration,
@@ -208,8 +206,6 @@ A_ONLY_ROW = Row(3, date(2026, 12, 31), 76, 100)
 # A site of A's at a point where B has none.
 A_ONLY_POINT = (38.9, 31.9)
 METERED_DAY = -2
-# The row scan treats every integer in a *_id column as a record reference.
-ORGANIZATION_ID_BASE = 9_000_000_000_000
 
 
 @dataclass(frozen=True)
@@ -228,8 +224,6 @@ class WorkspaceObjects:
     import_job: ProductionImportJob
     hourly_meter_mwh: float
     code_proposal: PlantCodeProposal
-    participant: MarketParticipant
-    balance_group: BalanceGroupMembership
 
     @property
     def tenant_id(self) -> int:
@@ -464,11 +458,9 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         first_day=date(2026, 12, 1),
         licence_kind="licensed",
         seller="aggregator",
-        aggregator_name=labelled("Future Aggregator", canary),
         field_sources={
             "licence_kind": "declared",
             "seller": "declared",
-            "aggregator_name": "declared",
         },
     )
     if canary:
@@ -479,10 +471,10 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
             actor=screens.admin,
             origin="workspace",
         )
-        for entry, day, seller in (
-            (1, date(2025, 1, 1), "self"),
-            (2, date(2026, 12, 1), "aggregator"),
-            (3, date(2026, 12, 31), "other"),
+        for entry, day, seller, seller_other in (
+            (1, date(2025, 1, 1), "self", None),
+            (2, date(2026, 12, 1), "aggregator", None),
+            (3, date(2026, 12, 31), "other", labelled("Sister company", canary)),
         ):
             PlantRegimeRow.objects.create(
                 regime=extra_regime,
@@ -491,31 +483,13 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
                 first_day=day,
                 licence_kind="licensed",
                 seller=seller,
-                field_sources={"licence_kind": "declared", "seller": "declared"},
+                seller_other=seller_other,
+                field_sources={
+                    "licence_kind": "declared",
+                    "seller": "declared",
+                    **({"seller_other": "declared"} if seller_other else {}),
+                },
             )
-    participant = MarketParticipant.objects.create(
-        tenant=screens.tenant,
-        organization_id=ORGANIZATION_ID_BASE + (1 if canary else 2),
-        name=labelled("Workspace Energy Co", canary),
-        revision=2 if canary else 1,
-        field_sources={"organization_id": "declared", "name": "declared"},
-        updated_by=screens.admin,
-    )
-    balance_group = BalanceGroupMembership.objects.create(
-        participant=participant,
-        tenant=screens.tenant,
-        starts_on=date(2026, 1, 1),
-        ends_before=date(2026, 6, 1),
-        group_name=labelled("Workspace Balance Group", canary),
-        group_code="BG-A" if canary else "BG-B",
-        field_sources={
-            "starts_on": "declared",
-            "ends_before": "declared",
-            "group_name": "declared",
-            "group_code": "declared",
-        },
-        recorded_by=screens.admin,
-    )
     partial_incident, open_loss_answer = _open_partial_loss(monkeypatch, screens, canary)
     return WorkspaceObjects(
         screens,
@@ -532,8 +506,6 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         import_job,
         hourly_meter_mwh,
         code_proposal,
-        participant,
-        balance_group,
     )
 
 
@@ -1362,67 +1334,6 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         TENANT_SLOTS,
         listing(lambda objects: {objects.screens.admin.pk, objects.screens.viewer.pk}, "members"),
     ),
-    (TENANT + "market-participant/", "GET"): read(
-        TENANT_SLOTS,
-        Outcome(
-            200,
-            shows=lambda body: body["organization_id"],
-            of=lambda objects: str(objects.participant.organization_id),
-        ),
-    ),
-    (TENANT + "market-participant/", "PUT"): write(
-        TENANT_SLOTS,
-        body(
-            lambda pair, _values: {
-                "expected_revision": MarketParticipant.objects.get(
-                    tenant_id=pair.b.tenant_id
-                ).revision,
-                "organization_id": str(ORGANIZATION_ID_BASE + 3),
-                "name": "Updated Workspace Energy Co",
-            }
-        ),
-    ),
-    (TENANT + "market-participant/balance-groups/", "POST"): IsolationCase(
-        (
-            form(
-                {
-                    **TENANT_SLOTS,
-                    "body:/membership_id": lambda objects: objects.balance_group.pk,
-                },
-                body(
-                    lambda pair, values: {
-                        "operation": "correct",
-                        "expected_revision": MarketParticipant.objects.get(
-                            tenant_id=pair.b.tenant_id
-                        ).revision,
-                        "membership_id": values["body:/membership_id"],
-                        "starts_on": "2026-01-01",
-                        "ends_before": "2026-07-01",
-                        "group_name": "Updated Group",
-                    }
-                ),
-                unknown=INVALID,
-                name="correct",
-            ),
-            form(
-                {
-                    **TENANT_SLOTS,
-                    "body:/membership_id": lambda objects: objects.balance_group.pk,
-                },
-                body(
-                    lambda pair, values: {
-                        "operation": "revoke",
-                        "expected_revision": MarketParticipant.objects.get(
-                            tenant_id=pair.b.tenant_id
-                        ).revision,
-                        "membership_id": values["body:/membership_id"],
-                    }
-                ),
-                unknown=INVALID,
-                name="revoke",
-            ),
-        )
-    ),
     (TENANT + "members/<int:user_id>/", "DELETE"): write(
         {**TENANT_SLOTS, "path:user_id": lambda objects: objects.screens.viewer.pk},
         no_input,
@@ -2125,48 +2036,14 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         ),
     ),
     **_noted(
-        TENANT + "market-participant/",
-        "PUT",
-        _body({"/expected_revision": VERSION, "/organization_id": MARKET_CODE, "/name": TEXT}),
-    ),
-    **_noted(
-        TENANT + "market-participant/balance-groups/",
-        "POST",
-        _body(
-            {
-                "/expected_revision": VERSION,
-                "/starts_on": TIME,
-                "/ends_before": TIME,
-                "/group_name": TEXT,
-                "/group_code": MARKET_CODE,
-                "/damping_pct": AMOUNT,
-            }
-        ),
-    ),
-    **_noted(
         PLANT + "regime/",
         "POST",
         _body(
             {
                 "/first_day": TIME,
-                "/aggregator_name": TEXT,
-                "/aggregator_code": MARKET_CODE,
                 "/seller_other": TEXT,
-                "/imbalance_cost_share_pct": AMOUNT,
-                "/seller_fee_per_mwh": AMOUNT,
-                "/seller_fee_currency": AMOUNT,
-                "/scheme_other": TEXT,
-                "/scheme_version": TEXT,
-                "/scheme_addition": TEXT,
                 "/scheme_ends_on": TIME,
-                "/call_letter_reference": TEXT,
-                "/call_letter_date": TIME,
-                "/connection_agreement_date": TIME,
-                "/acceptance_date": TIME,
                 "/purchase_start": TIME,
-                "/consumption_sites/*/name": TEXT,
-                "/consumption_sites/*/subscriber_group_other": TEXT,
-                "/consumption_sites/*/meter_code": MARKET_CODE,
             }
         ),
     ),

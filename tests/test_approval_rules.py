@@ -619,7 +619,6 @@ def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves
             "first_day": day,
             "licence_kind": "licensed",
             "seller": "aggregator",
-            "aggregator_name": "Sun Agg",
         },
         content_type="application/json",
     )

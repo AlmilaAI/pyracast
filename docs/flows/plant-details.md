@@ -38,28 +38,23 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   or clears station count. Repeating the list records nothing.
 
 ## Licence and sales
-- Licence status, powers, seller, commercial terms, scheme, milestone dates, grid level, consumer presence and
-  consumption sites form an immutable dated `PlantRegime` revision with provenance (`declared`, `derived`,
-  `assumed`).
+- Licence status, two powers, seller, scheme with its end, purchase start, grid level and consumer presence
+  form an immutable dated `PlantRegime` revision with provenance (`declared`, `derived`, `assumed`).
 - Workspace admins edit and all roles read Settings **Licence and sales** (sub-tabs: **Forecast email**,
   **Technical details** with location, **Licence and sales**). Settings shows product-read fields
   (`first_day`, `licence_kind`, `seller`/`seller_other`, `grid_level`, unlicensed
   `feeds_consumer_at_connection_point`, read-only 10-year phase), and the add form starts from the row in
-  force on `first_day` so untouched fields never send `null`; models, API and console keep all fields,
-  redacting commercial terms and warnings for viewers.
+  force on `first_day` so untouched fields never send `null`; viewers get no licence warnings.
 - Omitted API fields inherit from the corrected revision (or row in force on `first_day` for adds, 409 if that
-  row changed); explicit `null` clears, and a sent `consumption_sites` list replaces the stored list whole.
-  A change also clears omitted fields that no longer apply (`src/pyracast/plants/regime.py`); a declared grid
-  level stays.
+  row changed); explicit `null` clears. `FIELD_SCOPES` in `src/pyracast/plants/regime.py` says when a field
+  applies: outside it a sent value is refused and an omitted one cleared. A declared grid level stays.
 - Unlicensed grid level defaults to `distribution` (`assumed`); only platform staff change it. The 10-year phase
   derives from `purchase_start` for `unlicensed_purchase`; warnings compute on read.
-- Each workspace holds one `MarketParticipant` and non-overlapping `BalanceGroupMembership` periods, edited by
-  admins on **Licence and sales** of a licensed plant.
 
 ## Display units
 - `src/pyracast/plants/display_units.py` derives units from today's licence row (`unlicensed` →
-  `kWh`/`kW`/`kWp`/`kW AC`; else `MWh`/`MW`/`MWp`/`MW AC`) and steps from `dc_capacity_mw`. Statutory
-  fields (`MWe`, `MWm`, `contract_power_kw`, `/MWh` fees) keep fixed units.
+  `kWh`/`kW`/`kWp`/`kW AC`; else `MWh`/`MW`/`MWp`/`MW AC`) and steps from `dc_capacity_mw`. The
+  licence's `MWe` keeps its unit.
 - API figures stay in MW/MWh and carry `display_units`. Open editors bind unit and decimals and guard
   ambiguous thousands separators.
 - Interval displays, mails and Excel exports use fixed `hourly_decimals`; totals use fixed `summary_decimals`
