@@ -534,7 +534,7 @@ def test_only_private_preparation_waits_for_the_first_current_meter_day(
     ).exists()
     assert "Waiting for production data" not in weather.page(plant)
     load = new_load(weather, plant)
-    assert (load.entry_first_day, load.opened_at, charged(load)) == (ANNUAL_FLOOR, AS_OF, 0)
+    assert (load.entry_first_day, load.opened_at, charged(load)) == (ENTRY_START, AS_OF, 0)
     assert load == original
     assert _allowance(next_night) == 0
     assert weather.requests == []

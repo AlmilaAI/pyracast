@@ -1,5 +1,6 @@
 import pickle
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import cast
 
@@ -23,6 +24,22 @@ _preparations: dict[str, Preparation] = {}
 
 def _copy(table: str, direction: str) -> sql.Composed:
     return sql.SQL("COPY {} {} (FORMAT binary)").format(sql.Identifier(table), sql.SQL(direction))
+
+
+@contextmanager
+def _as_owner() -> Iterator[None]:
+    """A test may have given up the rights that filling every table takes."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_user, session_user")
+        role, owner = cursor.fetchone()
+        if role == owner:
+            yield
+            return
+        cursor.execute("RESET ROLE")
+        try:
+            yield
+        finally:
+            cursor.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
 
 
 def stored_rows() -> dict[str, bytes]:
@@ -52,7 +69,8 @@ def prepared[T](name: str, build: Callable[[], T]) -> T:
     all that the test needs beside the rows as values that can be pickled.
     """
     if name in _preparations:
-        put_back(_preparations[name].rows)
+        with _as_owner():
+            put_back(_preparations[name].rows)
     else:
         result = pickle.dumps(build())
         _preparations[name] = Preparation(stored_rows(), result)

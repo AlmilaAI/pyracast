@@ -37,6 +37,7 @@ from tests.support.method_email import TODAY, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, enroll
 from tests.support.notifications import SLOT, confirmed_save
+from tests.support.prepared_rows import prepared
 
 YESTERDAY = TODAY - timedelta(days=1)
 MINUTE = timedelta(minutes=1)
@@ -257,7 +258,14 @@ def mail_plant(monkeypatch: pytest.MonkeyPatch, *, small: bool = False, label: s
 
 @pytest.fixture
 def morning(monkeypatch: pytest.MonkeyPatch) -> Morning:
-    return mail_plant(monkeypatch)
+    def build() -> tuple[System, PlantMethodFacts, ReminderSchedule]:
+        scenario = mail_plant(monkeypatch)
+        return scenario.system, scenario.facts, scenario.schedule
+
+    stored = prepared("a plant with a mail schedule", build)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
+    return Morning(*stored, monkeypatch)
 
 
 def lowered_version(

@@ -329,7 +329,7 @@ def test_a_damaged_outage_record_does_not_hide_the_stored_forecast(morning: Morn
     intact = record.get().snapshot
     record.update(snapshot={})
 
-    assert _dispatch(m, SLOT, at("10:00")) == ["09:06"]
+    assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
 
     assert _unchecked_mails(at("10:00")) == 1
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
@@ -348,7 +348,7 @@ def test_no_email_guesses_while_the_forecast_itself_cannot_be_read(morning: Morn
         assert _dispatch(m, SLOT, SLOT) == []
     assert _failed_mails(SLOT) == 1
     with revoked("plants_methodissue"):
-        assert _dispatch(m, SLOT + MINUTE, at("10:34")) == []
+        assert _dispatch(m, SLOT + MINUTE, at("10:34"), 3 * MINUTE) == []
     assert _failed_mails(at("10:34")) == 1
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
 
@@ -392,7 +392,7 @@ def test_a_failed_readiness_read_does_not_hold_the_email_past_its_fixed_wait(
     m = morning
     _publish(m)
     with revoked("method_forecasts_methodslotjob"):
-        assert _dispatch(m, SLOT, at("10:00")) == ["09:06"]
+        assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
     assert "100.00 MWh" in str(mail.outbox[0].body)
     assert UNCHECKED["en"] not in str(mail.outbox[0].body)
 
@@ -403,7 +403,7 @@ def test_an_update_waits_for_the_outages_and_never_guesses(
 ) -> None:
     m = morning
     _publish(m)
-    assert _dispatch(m, SLOT, at("09:59")) == ["09:00"]
+    assert _dispatch(m, SLOT, at("09:59"), 5 * MINUTE) == ["09:00"]
     m.publish(at("10:00"), 40)
     assert _dispatch(m, at("10:00"), at("10:10")) == []
 
@@ -437,7 +437,7 @@ def test_an_update_refused_its_outages_just_before_sending_leaves_after_the_repa
 
     with m.patch.context() as patch:
         patch.setattr(jobs, "precompute_production", refused_before_sending)
-        assert _dispatch(m, at("10:00"), at("10:30")) == []
+        assert _dispatch(m, at("10:00"), at("10:30"), 5 * MINUTE) == []
     refusal.__exit__(None, None, None)
 
     (left,) = _dispatch(m, at("10:31"), at("11:00"))
@@ -503,7 +503,7 @@ def test_figures_follow_the_notice_of_an_email_that_could_not_be_composed(
 
     with m.patch.context() as fault:
         fault.setattr(preparation, "render_message", broken)
-        assert _dispatch(m, SLOT, at("10:34")) == ["09:00"]
+        assert _dispatch(m, SLOT, at("10:34"), 5 * MINUTE) == ["09:00"]
     assert "we will email you again by 15:25." in str(mail.outbox[0].body)
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
     assert left <= "10:46"
@@ -519,7 +519,7 @@ def test_no_notice_ends_the_day_once_no_update_can_follow(morning: Morning) -> N
 
     with m.patch.context() as fault:
         fault.setattr(preparation, "render_message", broken)
-        assert _dispatch(m, at("16:00"), at("17:00")) == []
+        assert _dispatch(m, at("16:00"), at("17:00"), 5 * MINUTE) == []
     (left,) = _dispatch(m, at("17:01"), at("17:20"))
     assert left <= "17:12"
     assert "100.00 MWh" in str(mail.outbox[0].body)

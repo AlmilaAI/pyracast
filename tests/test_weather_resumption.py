@@ -180,7 +180,7 @@ def test_a_span_the_working_service_keeps_failing_on_does_not_block_the_others(
     weather.clock.advance(MINUTE)
     elsewhere = weather.plant("Elsewhere", latitude=36.5, approved=False)
     seed_held(elsewhere, {sibling}, fetched_at=weather.clock.now)
-    _advance(weather, weather.clock.now + 8 * HOUR)
+    _advance(weather, weather.clock.now + 8 * HOUR, step=30)
     assert sibling in [request_key(request) for _, request in weather.requests]
     load.refresh_from_db()
     assert load.status == "active"

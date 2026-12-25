@@ -57,6 +57,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.notifications import LOCAL_MAIL, member_set
+from tests.support.prepared_rows import prepared
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -237,10 +238,11 @@ class Morning:
 
 @pytest.fixture
 def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
-    return build_morning(monkeypatch, settings)
+    stored = prepared("a mailed plant", lambda: _mailed_plant(monkeypatch))
+    return _scenario(monkeypatch, settings, *stored)
 
 
-def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+def _mailed_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)
     system.member.email = "forecast@example.com"
@@ -258,6 +260,20 @@ def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Mo
         recipients=["forecast@example.com"],
         now=REFERENCE - 4 * DAY,
     )
+    return system, plant, facts
+
+
+def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+    return _scenario(monkeypatch, settings, *_mailed_plant(monkeypatch))
+
+
+def _scenario(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    system: System,
+    plant: Plant,
+    facts: PlantMethodFacts,
+) -> Morning:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
     scenario = Morning(system, plant, facts, monkeypatch)

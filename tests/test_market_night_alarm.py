@@ -36,6 +36,7 @@ from tests.support.customer_ranks import mail_to
 from tests.support.meter_acquisition import FixtureMeter
 from tests.support.metering import FixtureClient, connect, day_data, shorten_meter_history
 from tests.support.plant_operations import make_plant
+from tests.support.prepared_rows import prepared
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -122,10 +123,7 @@ class Night:
         return MeterRequirement.objects.filter(status="pending", background=False).count()
 
 
-@pytest.fixture
-def night(monkeypatch: pytest.MonkeyPatch) -> Night:
-    """Eight plants whose reads of this night take the market account longer than the lag."""
-    shorten_meter_history(monkeypatch)
+def _connect_plants(monkeypatch: pytest.MonkeyPatch) -> None:
     identities = tuple(_market_plant(index) for index in range(1, PLANTS + 1))
 
     class Directory(FixtureClient):
@@ -141,6 +139,13 @@ def night(monkeypatch: pytest.MonkeyPatch) -> Night:
     )
     MeterPeriod.objects.filter(period_start__lt=date(2026, 11, 4)).update(coverage_state="complete")
     ScheduleDiscoveryJob.objects.update(status="failed", last_error="unmatched")
+
+
+@pytest.fixture
+def night(monkeypatch: pytest.MonkeyPatch) -> Night:
+    """Eight plants whose reads of this night take the market account longer than the lag."""
+    shorten_meter_history(monkeypatch)
+    prepared("eight plants of one market account", lambda: _connect_plants(monkeypatch))
     served = Night()
     monkeypatch.setattr(timezone, "now", lambda: served.clock)
     monkeypatch.setattr(
