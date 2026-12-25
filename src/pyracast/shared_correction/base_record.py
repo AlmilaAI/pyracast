@@ -18,7 +18,6 @@ from pyracast.forecast_method.contract import (
     MethodInput,
     TimeArray,
 )
-from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.method import _member_weather, _utc, _validated_inputs
 from pyracast.forecast_method.open_blend import (
     World,
@@ -30,8 +29,6 @@ from pyracast.forecast_method.open_blend import (
 )
 
 from .repaired_base import RepairedBase
-
-PAST_DAYS = 60
 
 
 @dataclass(frozen=True)
@@ -72,7 +69,7 @@ class BaseRecord:
         self.inputs = inputs
         self.target_days = inputs.target_days
         self.site = inputs.plant.site
-        self._layouts = inputs.plant.layouts_by_date
+        self.layouts = inputs.plant.layouts_by_date
         self.inverter_ac = inverter_ac
 
     @cached_property
@@ -116,7 +113,7 @@ class BaseRecord:
 
     @cached_property
     def chains(self) -> dict[Member, ChainMatrices]:
-        layouts = layouts_in_service(self.world, self._layouts)
+        layouts = layouts_in_service(self.world, self.layouts)
         return {
             member: chain.hourly_chain(self.site, layouts, weather)
             for member, weather in self.weather.items()
@@ -127,18 +124,10 @@ class BaseRecord:
         return RepairedBase(self.world, self.chains, whole_cap_mw=self._whole_world.cap_mw)
 
     def layout_on(self, day: int) -> DatedLayout:
-        first_days = [layout.first_day for layout in self._layouts]
-        return self._layouts[in_force_on(first_days, self.world.days[day])]
+        first_days = [layout.first_day for layout in self.layouts]
+        return self.layouts[in_force_on(first_days, self.world.days[day])]
 
     @cached_property
     def past_mw(self) -> FloatArray:
-        """MW per hour of the world; NaN on a day without a whole forecast and on days no target
-        needs."""
-        power = np.full(len(self.world.starts), np.nan)
-        first_target = self.world.days.index(self.target_days[0])
-        last = len(self.world.days) - METER_LAG_DAYS
-        for day in range(max(0, first_target - METER_LAG_DAYS - PAST_DAYS + 1), last):
-            base = self.base.on(day)
-            if base is not None and np.isfinite(base.power_mw).all():
-                power[self.world.day_index == day] = base.power_mw
-        return power
+        days = self.world.days
+        return self.base.past_mw(days.index(self.target_days[0]), len(days) - 1)

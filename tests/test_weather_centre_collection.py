@@ -525,12 +525,21 @@ def test_newest_run_of_each_day_is_read_and_gaps_are_left_out() -> None:
         keep(run)
     keep(morning_run(before), gap="late")
 
-    held = reads.runs_by_day(Source.MET_OFFICE, before, DAY)
+    came = CentreRun.objects.get(starts_at=morning_run(DAY).starts_at).published_at
+    assert came is not None
 
-    assert {day: run.starts_at for day, run in held.items()} == {
+    def starts(known_at: datetime) -> dict[date, datetime]:
+        held = reads.runs_by_day(Source.MET_OFFICE, before, DAY, known_at)
+        return {day: run.starts_at for day, run in held.items()}
+
+    CentreRun.objects.filter(starts_at=evening_run(DAY).starts_at).update(
+        published_at=came - timedelta(hours=6)
+    )
+    assert starts(came) == {
         before: evening_run(before).starts_at,
         DAY: morning_run(DAY).starts_at,
     }
+    assert starts(came - timedelta(seconds=1))[DAY] == evening_run(DAY).starts_at
 
 
 @pytest.mark.parametrize(

@@ -94,8 +94,8 @@ def _at_level(level: float) -> Callable[..., MethodOutput]:
         known = cast(NewBaseDiagnostics, day.diagnostics)
         return replace(day, diagnostics=replace(known, levels=dict.fromkeys(known.levels, level)))
 
-    def forecast(record: BaseRecord) -> MethodOutput:
-        output = open_blend_v5_shared(record)
+    def forecast(record: BaseRecord, days: tuple[date, ...] | None = None) -> MethodOutput:
+        output = open_blend_v5_shared(record, days)
         return replace(output, days=tuple(map(levelled, output.days)))
 
     return forecast
