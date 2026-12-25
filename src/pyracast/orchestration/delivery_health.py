@@ -135,6 +135,7 @@ from pyracast.update_clock import (
     QUIET_BEFORE,
     in_update_window,
 )
+from pyracast.weather_centres.reads import newest_light_runs, silent_condition
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ PRODUCTION_IMPORT_WAIT = QUIET_BEFORE + QUIET_AFTER + LEASE
 type Scope = Literal[
     "grid",
     "weather",
+    "weather_centres",
     "plants",
     "sites",
     "deliveries",
@@ -193,6 +195,7 @@ class Check:
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "grid": grid_change_queryset,
     "weather": current_point_feeds,
+    "weather_centres": newest_light_runs,
     "plants": lambda: Region.objects.active().filter(status=RegionStatus.APPROVED),
     # Steps also wait at plants not approved yet; the other plant checks read approved ones.
     "sites": Region.objects.active,
@@ -477,6 +480,11 @@ CHECKS: tuple[Check, ...] = (
         "weather",
         lambda window: attention_conditions(window.now)["weather_history_load_limit"],
         alarm=False,
+    ),
+    Check(
+        "weather_centre_silent",
+        "weather_centres",
+        lambda window: silent_condition(window.now),
     ),
     Check(
         "plants_not_forecast_yet",
@@ -764,6 +772,7 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
     (
         "outreach",
         "weather",
+        "weather_centres",
         "grid",
         "official_schedules",
         "market_incidents",

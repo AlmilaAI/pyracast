@@ -25,12 +25,13 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - Weather points without a plant alarm too. Each stopped point, open paid incident and paused or
   mismatched credential adds one to `weather_history_stopped`, as do three refusals closed
   within a day by themselves. `weather_without_access`: the free road is refused too.
-  Repeated empty replies raise `weather_history_no_data`.
+  Repeated empty replies raise `weather_history_no_data`; a [source](weather-centres.md) without a run for three
+  days `weather_centre_silent`.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). A delivery skipped after a
   restore raises no alarm; one interrupted by it counts in `failed_notifications`.
 - The printed report goes to Cloud Logging: counts and names, never tenant data.
-- Overdue checks compare due times with lag; designed waits move their due time without exemption. A forecast
+- Overdue checks compare due times with lag. A forecast
   that nobody outside Pyracast sees waits behind all others: `overdue_method_jobs` counts it once no morning
   weather look or forecast runs or ended within five minutes. `failed_method_jobs` excludes
   `pyracast.plants.layout.LAYOUT_REFUSALS`. In `overdue_forecast_updates` no retry, suspension, restoration or
@@ -55,7 +56,7 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 
 ## Shared meter collection
 - An unresolved market incident stays visible until a valid answer for its scope; stopped feeds have
-  their own informational count. Valid publication gaps alone raise only `meter_days_missing`.
+  their own count. Valid publication gaps alone raise only `meter_days_missing`.
 - Delayed and interrupted checks count public work once per requirement. A night's read is overdue only when
   the market account started no request within the lag or the reads of plants somebody sees no longer fit
   before the night ends, behind all reads of yesterday; the others go on the next night.

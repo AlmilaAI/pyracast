@@ -58,6 +58,7 @@ COUNTERS = [
     ("overdue_production_imports", "action", "production_imports"),
     ("interrupted_production_imports", "action", "production_imports"),
     ("failed_production_imports", "review", "production_imports"),
+    ("weather_centre_silent", "action", "weather_sources"),
     ("overdue_forecast_updates", "action", "plants"),
     ("failed_forecast_updates", "action", "plants"),
     ("delayed_shadow_updates", "delay", "plants"),
@@ -96,6 +97,8 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
         assert check.action_url == reverse("admin:workspace_market_collection")
     elif target == "grid":
         assert check.action_url == reverse("admin:workspace_weather_grid")
+    elif target == "weather_sources":
+        assert check.action_url == f"{reverse('admin:workspace_settings')}#weather-history"
     elif target == "mail":
         assert check.action_url == reverse("admin:notifications_outboundmail_changelist")
     elif target == "uncertain_mail":

@@ -2,14 +2,19 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 
 from .models import CentreRun
-from .runs import Source
+from .runs import Source, last_day_looked_for
 from .values import Values, unpacked
+
+# The forecast can do without any one of them, so nothing else says that one fell silent. A source
+# that is no longer asked for has to leave the list.
+_LIGHT = (Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT)
+_SILENT_AFTER = timedelta(days=3)
 
 
 def runs_by_day(
@@ -21,6 +26,18 @@ def runs_by_day(
         source=source, day__range=(first, last), gap="", published_at__lte=known_at
     )
     return {run.day: run for run in held.defer("content").order_by("starts_at")}
+
+
+def newest_light_runs() -> QuerySet[CentreRun]:
+    """The last run kept of each source of light; none of a source that never brought one."""
+    kept = CentreRun.objects.filter(gap="")
+    later = kept.filter(source=OuterRef("source"), starts_at__gt=OuterRef("starts_at"))
+    return kept.filter(~Exists(later), source__in=_LIGHT)
+
+
+def silent_condition(now: datetime) -> Q:
+    """Of a source's last run: none is kept for the last three days."""
+    return Q(day__lte=last_day_looked_for(now) - _SILENT_AFTER)
 
 
 @dataclass(frozen=True)
