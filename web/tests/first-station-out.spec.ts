@@ -455,6 +455,9 @@ test("a stop a colleague recorded meanwhile is named after the refusal", async (
     await reportOutage(page, "Full outage");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-10T09:00");
     await page.getByRole("radio", { name: /^Yes/ }).check();
+    await page
+        .getByLabel("Type", { exact: true })
+        .selectOption({ label: "Grid" });
     const record = page.getByRole("button", { name: "Open the record" });
     await expect(record).toHaveCount(0);
     await page.getByRole("button", { name: "Save", exact: true }).click();
