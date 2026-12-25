@@ -38,6 +38,7 @@ from pyracast.plants.models import (
 from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.platform_admin.forecast_renewal import all_plants
 from tests.support.api import verified_admin
+from tests.support.concurrency import committed_elsewhere
 from tests.support.incidents import incident
 from tests.support.method_issues import (
     VERSION,
@@ -354,6 +355,21 @@ def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Mo
     assert forecasts(ready, QUALIFYING[1]) == [(VERSION, "live")]
     assert forecasts(ready, QUALIFYING[2]) == [(OLDER, "live")]
     plans_nothing(ready)
+
+
+@pytest.mark.parametrize("shown_before", [True, False])
+def test_a_forecast_that_comes_during_a_calculation_stands_alone(
+    ready: Morning, shown_before: bool
+) -> None:
+    origin = MethodIssueOrigin.LIVE if shown_before else MethodIssueOrigin.SHADOW
+    live(ready, LAST, later=HOUR, origin=origin)
+
+    def another_comes() -> None:
+        committed_elsewhere(lambda: live(ready, LAST, version=VERSION))
+
+    fake_version(ready.monkeypatch, before_return=another_comes)
+    assert finish(press(ready, LAST)) == [("already_there", "")]
+    assert forecasts(ready, LAST) == [(VERSION, "live")]
 
 
 def test_the_day_of_a_reserve_is_put_right_alone_and_follows_a_late_outage(ready: Morning) -> None:

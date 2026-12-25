@@ -294,6 +294,18 @@ def _clear_day(unit: RetrospectiveUnit, forget_mails: ForgetMails) -> None:
     discard(plant, rows_in_the_way(plant, Slot(unit.target_date, unit.slot_at)), forget_mails)
 
 
+def _stop(
+    unit: RetrospectiveUnit,
+    now: datetime,
+    assessment: SlotAssessment | None,
+    stop: tuple[UnitOutcome, str],
+    forget_mails: ForgetMails,
+) -> None:
+    if assessment is not None and assessment.stands and assessment.has_other_rows:
+        _discard_others(unit, forget_mails)
+    _done(unit, now, *stop)
+
+
 def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, forget_mails: ForgetMails) -> bool:
     assessment: SlotAssessment | None
     if unit.replaces_issue_id is None:
@@ -304,9 +316,7 @@ def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, forget_mails: For
         stop = replacement_stop(unit, assessment)
     if stop is None:
         return False
-    if assessment is not None and assessment.stands and assessment.has_other_rows:
-        _discard_others(unit, forget_mails)
-    _done(unit, now, *stop)
+    _stop(unit, now, assessment, stop, forget_mails)
     return True
 
 
@@ -425,7 +435,7 @@ def _finish_replacement(
         return
     stop = replacement_stop(unit, assessment)
     if stop is not None:
-        _done(unit, now, *stop)
+        _stop(unit, now, assessment, stop, forget_mails)
         return
     new = result.rows[0]
     if (
@@ -479,8 +489,8 @@ def _finish(
             return
         creating = unit.replaces_issue_id is None
         exhausted = RETROSPECTIVE_UNIT.exhausted(unit.attempts)
-        if creating and _present(unit).state != SlotState.ABSENT:
-            _done(unit, now, UnitOutcome.ALREADY_THERE)
+        if creating and (present := _present(unit)).state != SlotState.ABSENT:
+            _stop(unit, now, present, (UnitOutcome.ALREADY_THERE, ""), scope.forget_mails)
         elif creating and unit.request.plant.region.revision != lease.region_revision:
             # A location change voids the result without spending the attempt.
             unit.attempts -= 1
