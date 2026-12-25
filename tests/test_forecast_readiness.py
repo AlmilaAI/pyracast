@@ -36,7 +36,7 @@ from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.platform_admin.read_models import console_reason_texts
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.delivery_health import answering_broker
+from tests.support.delivery_health import answering_broker, health_count
 from tests.support.domain import NOW
 from tests.support.method_issues import (
     HISTORY_FROM,
@@ -175,7 +175,7 @@ def test_registration_and_approved_forecast_share_dated_layout_facts(
     approved = _forecast(client, plant)
     assert approved == _parameters(client, plant)["forecast_reasons"]
     assert [r for r in approved if r["first_day"]] == layout
-    assert delivery_health(NOW).counts["plants_not_forecast_yet"] == 1
+    assert health_count("plants_not_forecast_yet", NOW) == 1
     for lang, prefix in (
         ("en", "From 1 October 2025:"),
         ("tr", "1 Ekim 2025 tarihinden itibaren:"),

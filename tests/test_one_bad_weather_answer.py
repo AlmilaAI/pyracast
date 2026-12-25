@@ -13,8 +13,8 @@ from pyracast.openmeteo.series import Model
 from tests.support.weather_accounts import seed_calls
 from tests.support.weather_loads import (
     DAY,
+    ENTRY_START,
     HOUR,
-    JUNE,
     WeatherKey,
     WeatherScenario,
     midnight,
@@ -39,8 +39,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_one_bad_answer_does_not_end_the_history(
     weather: WeatherScenario, bad: Callable[[], httpx.Response]
 ) -> None:
-    faulty = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
-    sibling = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+    faulty = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + DAY))
+    sibling = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
     load = new_load(weather, missing_keys(weather, {faulty, sibling}))
     sent: list[WeatherKey] = []
 
@@ -77,8 +77,8 @@ def _short_column(request: httpx.Request, column: str) -> httpx.Response:
 def test_a_span_that_stays_unreadable_is_set_aside_while_the_history_goes_on(
     weather: WeatherScenario, bad: Callable[[httpx.Request], httpx.Response]
 ) -> None:
-    faulty = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
-    sibling = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+    faulty = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + DAY))
+    sibling = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))
     load = new_load(weather, missing_keys(weather, {faulty, sibling}))
     began = weather.clock.now
     weather.answer = lambda request: (
@@ -136,7 +136,7 @@ class SetAside:
 def set_aside(weather: WeatherScenario) -> SetAside:
     """A span asked for once, unreadable, and due again an hour later."""
     weather.clock.now = datetime(2026, 12, 31, 10, tzinfo=UTC)
-    key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + DAY))
     feed = new_load(weather, missing_keys(weather, {key}))
     weather.answer = lambda _: httpx.Response(200, json={"hourly": ["odd"]})
     span = SetAside(weather, feed, key)
@@ -233,7 +233,7 @@ def test_a_span_that_the_point_no_longer_needs_leaves_the_list(
 
 
 def test_a_service_that_answers_nothing_readable_stops_the_feed(weather: WeatherScenario) -> None:
-    keys = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + n * DAY)) for n in range(12)}
+    keys = {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + n * DAY)) for n in range(12)}
     load = new_load(weather, missing_keys(weather, keys))
     weather.answer = lambda _: httpx.Response(200, text="<html>Maintenance</html>")
     for _ in range(6):

@@ -45,10 +45,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
-    BalanceGroupMembership,
-    MarketParticipant,
     Plant,
-    PlantConsumptionSite,
     PlantRegime,
     PlantRegimeEvidence,
     PlantRegimeRow,
@@ -426,12 +423,9 @@ def customer_state() -> dict[str, list[dict[str, Any]]]:
         DeliveryRecipient,
         ReminderSchedule,
         Plant,
-        PlantConsumptionSite,
         PlantRegime,
         PlantRegimeEvidence,
         PlantRegimeRow,
-        MarketParticipant,
-        BalanceGroupMembership,
         ProductionObservation,
         Region,
         RegionLocationChangeRequest,
@@ -502,8 +496,6 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (TENANT + "invitations/<int:invitation_id>/", "DELETE"): (400, "invitation_unavailable"),
     (TENANT + "invitations/<int:invitation_id>/resend/", "POST"): (400, "invitation_unavailable"),
     (TENANT + "members/<int:user_id>/", "DELETE"): (204, None),
-    (TENANT + "market-participant/", "PUT"): INVALID,
-    (TENANT + "market-participant/balance-groups/", "POST"): INVALID,
     (TENANT + "sites/", "POST"): INVALID,
     (TENANT + "sites/location-check/", "POST"): INVALID,
     (TENANT + "sites/preview/", "POST"): INVALID,

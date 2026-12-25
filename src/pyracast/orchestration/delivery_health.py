@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from functools import cached_property, reduce
+from functools import cached_property, partial, reduce
 from operator import or_
 from typing import Any, Literal
 
@@ -47,7 +47,6 @@ from pyracast.metering.market_prices import missing_price_condition
 from pyracast.metering.market_priority import (
     daily_meter,
     due_requirements,
-    meter_feed_rank,
     meters_of,
     plan_units_of,
     watched_price_feeds,
@@ -128,13 +127,19 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
-from pyracast.regions.customer_order import CustomerRank, region_ids, silent_by
+from pyracast.regions.customer_order import (
+    customer_regions,
+    region_ids,
+    silent_by,
+    unseen_by_customers,
+)
 from pyracast.regions.models import Region, RegionStatus, active_region
 from pyracast.update_clock import (
     QUIET_AFTER,
     QUIET_BEFORE,
     in_update_window,
 )
+from pyracast.weather_centres.reads import newest_light_runs, silent_condition
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +151,7 @@ PRODUCTION_IMPORT_WAIT = QUIET_BEFORE + QUIET_AFTER + LEASE
 type Scope = Literal[
     "grid",
     "weather",
+    "weather_centres",
     "plants",
     "sites",
     "deliveries",
@@ -178,6 +184,18 @@ class Window:
     def restore_hold(self) -> RestoreHold | None:
         return standing_hold()
 
+    # Several checks ask the next two questions. Read once and bound as ids, the joins behind them
+    # are not planned again for each check.
+    @cached_property
+    def customers(self) -> QuerySet[Region]:
+        return Region.objects.filter(_regions(customer_regions().values_list("pk", flat=True)))
+
+    @cached_property
+    def plants_in_turn(self) -> Mapping[int, int]:
+        """The plant of each of the `silent_forecasts_in_turn`."""
+        jobs = silent_forecasts_in_turn(self.now, self.customers)
+        return dict(jobs.values_list("pk", "plant_id"))
+
 
 @dataclass(frozen=True)
 class Check:
@@ -193,6 +211,7 @@ class Check:
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "grid": grid_change_queryset,
     "weather": current_point_feeds,
+    "weather_centres": newest_light_runs,
     "plants": lambda: Region.objects.active().filter(status=RegionStatus.APPROVED),
     # Steps also wait at plants not approved yet; the other plant checks read approved ones.
     "sites": Region.objects.active,
@@ -214,12 +233,12 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
 }
 
 
-SILENT: Mapping[Scope, Callable[[], Q]] = {
-    "plants": lambda: silent_by("pk", region_ids),
-    "sites": lambda: silent_by("pk", region_ids),
-    "metering": lambda: silent_by("plant__region", region_ids),
-    "market_incidents": lambda: silent_by("collection", meters_of),
-    "official_schedules": lambda: silent_by("resource", plan_units_of),
+SILENT: Mapping[Scope, Callable[[QuerySet[Region]], Q]] = {
+    "plants": partial(silent_by, "pk", region_ids),
+    "sites": partial(silent_by, "pk", region_ids),
+    "metering": partial(silent_by, "plant__region", region_ids),
+    "market_incidents": partial(silent_by, "collection", meters_of),
+    "official_schedules": partial(silent_by, "resource", plan_units_of),
     "weather": silent_points,
 }
 
@@ -282,7 +301,7 @@ def _overdue_method_jobs(window: Window) -> Q:
     return _method_job_regions(
         due_slot_jobs(window.now)
         .filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
-        .exclude(pk__in=silent_forecasts_in_turn(window.now).values("pk"))
+        .exclude(pk__in=window.plants_in_turn)
     )
 
 
@@ -306,7 +325,7 @@ def _overdue_market_acquisitions(window: Window) -> Q:
     return Q(background=False, status="pending", available_at__lt=window.cutoff) & (
         Q(retry_until__isnull=True)
         | _no_market_request_since(window.cutoff)
-        | Q(pk__in=_night_reads_past_their_end(window.now))
+        | Q(pk__in=_night_reads_past_their_end(window))
     )
 
 
@@ -319,10 +338,11 @@ def _no_market_request_since(moment: datetime) -> Q:
     return Q(LessThan(newest, moment)) | Q(IsNull(newest, True))
 
 
-def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int]:
+def _night_reads_past_their_end(window: Window) -> QuerySet[MeterRequirement, int]:
     # Reads of plants nobody looks at yet may wait for the next night, but their reads of yesterday
     # go before everybody's older days (market_priority.py).
-    silent = Q(rank=CustomerRank.SILENT)
+    now = window.now
+    silent = unseen_by_customers("period__collection", meters_of, window.customers)
     turn = SqlWindow(
         Count("pk"),
         order_by=(
@@ -341,7 +361,6 @@ def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int
             retry_until__isnull=False,
             period__collection__status="active",
         )
-        .alias(rank=meter_feed_rank("period__collection"))
         .filter(~silent | daily_meter() & Q(available_at__lte=now))
         .annotate(
             served_by=Case(
@@ -403,7 +422,11 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "tomorrow_missing",
         "plants",
-        lambda window: Q(pk__in=regions_missing_tomorrow(window.now)),
+        lambda window: Q(
+            pk__in=regions_missing_tomorrow(
+                window.now, plants_in_turn=set(window.plants_in_turn.values())
+            )
+        ),
         customers_only=True,
     ),
     Check(
@@ -477,6 +500,11 @@ CHECKS: tuple[Check, ...] = (
         "weather",
         lambda window: attention_conditions(window.now)["weather_history_load_limit"],
         alarm=False,
+    ),
+    Check(
+        "weather_centre_silent",
+        "weather_centres",
+        lambda window: silent_condition(window.now),
     ),
     Check(
         "plants_not_forecast_yet",
@@ -742,7 +770,9 @@ def listed_customers_first(item: Check, window: Window, *newest: str) -> QuerySe
     rows = listed(item, window)
     if not item.customers_only:
         return rows.order_by(*newest)
-    return rows.order_by(Case(When(SILENT[item.scope](), then=1), default=0), *newest)
+    return rows.order_by(
+        Case(When(SILENT[item.scope](window.customers), then=1), default=0), *newest
+    )
 
 
 def _internal(scope: Scope) -> Q:
@@ -761,6 +791,7 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
     (
         "outreach",
         "weather",
+        "weather_centres",
         "grid",
         "official_schedules",
         "market_incidents",
@@ -779,7 +810,9 @@ def _scope_counts(
         for pos, condition in enumerate(conditions)
     }
     if any(item.customers_only for item in checks):
-        annotations["_silent"] = ExpressionWrapper(SILENT[scope](), output_field=BooleanField())
+        annotations["_silent"] = ExpressionWrapper(
+            SILENT[scope](window.customers), output_field=BooleanField()
+        )
     if scope not in _PLATFORM_SCOPES:
         annotations["_internal"] = ExpressionWrapper(_internal(scope), output_field=BooleanField())
 
@@ -831,7 +864,7 @@ def _counts_query(window: Window) -> tuple[sql.Composable, list[Any]]:
 
 
 def _weather_conditions(window: Window) -> dict[str, Q]:
-    silent = SILENT["weather"]()
+    silent = SILENT["weather"](window.customers)
     conditions = {}
     for item in CHECKS:
         if item.scope != "weather":

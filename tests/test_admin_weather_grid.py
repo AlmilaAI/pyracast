@@ -25,13 +25,12 @@ from pyracast.method_forecasts.grid_cells import (
     list_grid_changes,
 )
 from pyracast.openmeteo.series import HourWindow
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import expired_admin, verified_admin
 from tests.support.budgets import assert_scale_invariant
 from tests.support.concurrency import behind_held_statement, paused_in
-from tests.support.delivery_health import answering_broker
+from tests.support.delivery_health import answering_broker, health_count
 from tests.support.domain import make_system
 from tests.support.method_issues import neutral_plant
 from tests.support.support_visits import operator_in_visit
@@ -69,7 +68,7 @@ def test_console_counts_zero_and_multiple_plants_stopped_feed_unpublished_and_bo
     change = grid_change()
     detail = f"{INDEX}{change.pk}/"
     assert grid_review_summary() == GridChangeSummary(1, 1, 0, 0)
-    assert delivery_health(AT).counts["weather_grid_cell_changed"] == 1
+    assert health_count("weather_grid_cell_changed", AT) == 1
     assert client.get(detail).context["detail"].matching_plant_count == 0
     for url in ("/admin/", "/admin/operations/"):
         assert f'href="{INDEX}"' in client.get(url).content.decode()
@@ -88,7 +87,7 @@ def test_console_counts_zero_and_multiple_plants_stopped_feed_unpublished_and_bo
         trash_region(Member(system.member), system.tenant.pk, pk)
     assert purge_expired(timezone.now() + RETENTION + DAY) == {"regions": 2, "plants": 2}
     assert grid_review_summary() == GridChangeSummary(1, 1, 1, 1)
-    assert delivery_health(LATER).counts["weather_grid_cell_changed"] == 1
+    assert health_count("weather_grid_cell_changed", LATER) == 1
     assert client.get(detail).context["detail"].matching_plant_count == 0
     assert b"history_checked" not in client.get(detail).content
     assert client.get(INDEX, {"status": "reviewed"}).context["page"].items[0].id == change.pk

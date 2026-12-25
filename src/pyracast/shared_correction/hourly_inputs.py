@@ -55,7 +55,7 @@ def _hours_from_solar_noon(starts: TimeArray, longitude: float) -> FloatArray:
     return from_noon
 
 
-def _mean_of_known(values: FloatArray) -> FloatArray:
+def mean_of_known(values: FloatArray) -> FloatArray:
     known = np.isfinite(values).sum(axis=0)
     mean: FloatArray = np.divide(
         np.nansum(values, axis=0), known, out=np.full(values.shape[1], np.nan), where=known > 0
@@ -79,7 +79,7 @@ def weather_inputs(
     elevation, clear_sky = _sky(site, starts, path or sun_path(site, starts))
     clearness = ghi / np.where(clear_sky >= _MIN_CLEAR_SKY_WM2, clear_sky, np.nan)
     known = np.isfinite(clearness).sum(axis=0)
-    mean = np.where(known >= MIN_MEMBERS, _mean_of_known(clearness), np.nan)
+    mean = np.where(known >= MIN_MEMBERS, mean_of_known(clearness), np.nan)
     squares = np.nansum((clearness - mean) ** 2, axis=0)
     spread = np.where(known >= MIN_MEMBERS, np.sqrt(squares / np.maximum(known - 1, 1)), np.nan)
     before, after = absent.copy(), absent.copy()
@@ -93,8 +93,8 @@ def weather_inputs(
         "noon": _hours_from_solar_noon(starts, site.longitude),
         "before": before,
         "after": after,
-        "temp": _mean_of_known(temperature),
-        "wind": _mean_of_known(wind),
+        "temp": mean_of_known(temperature),
+        "wind": mean_of_known(wind),
     }
 
 

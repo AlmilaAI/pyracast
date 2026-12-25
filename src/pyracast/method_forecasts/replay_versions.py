@@ -3,7 +3,7 @@ from types import MappingProxyType
 
 from pyracast.forecast_method import candidates
 from pyracast.forecast_method.contract import DayForecast
-from pyracast.shared_correction.centre_version import OPEN_BLEND_V6, WithheldError
+from pyracast.shared_correction.centre_version import CENTRE_FITS, WithheldError
 from pyracast.shared_correction.version import (
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
@@ -25,7 +25,7 @@ _NEW_BASE = MappingProxyType(
 
 def replayable_versions() -> frozenset[str]:
     others = candidates.replayable_versions().keys()
-    own = {*_NEW_BASE, OPEN_BLEND_V6}
+    own = {*_NEW_BASE, *CENTRE_FITS}
     if twice := sorted(others & own):
         raise ValueError(f"A version is listed twice: {', '.join(twice)}")
     return frozenset(others | own)
@@ -33,7 +33,7 @@ def replayable_versions() -> frozenset[str]:
 
 def replay_forecast(version: str, prepared: Prepared) -> tuple[ComputedDay, ...]:
     inputs = prepared.inputs
-    if version == OPEN_BLEND_V6:
+    if version in CENTRE_FITS:
         return compute_version(version, prepared, (_tomorrow(prepared),))
     if version in _NEW_BASE:
         output = _NEW_BASE[version](prepared.record)
@@ -43,7 +43,7 @@ def replay_forecast(version: str, prepared: Prepared) -> tuple[ComputedDay, ...]
 
 
 def _tomorrow(prepared: Prepared) -> date:
-    """The only day the version is issued for."""
+    """The only day that the versions with the weather centres' runs are issued for."""
     inputs = prepared.inputs
     tomorrow = horizons(inputs.slot_at, inputs.plant.timezone)[0]
     if tomorrow not in inputs.target_days:

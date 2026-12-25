@@ -20,6 +20,7 @@
     <details class="disclosure"><summary>{% translate "The email" %}</summary><iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_preview' row.mail.pk %}" title="{% translate "The email as its reader sees it" %}"></iframe></details>
   </section>
   {% if offer.reminder_due %}<form method="post" class="callout" action="{% url 'admin:workspace_email_reminder' row.mail.pk %}">{% csrf_token %}<p>{% translate "No answer is recorded for seven days." %}</p><button type="submit" class="btn">{% translate "Prepare the reminder" %}</button></form>{% endif %}
+  {% if stopped_plants %}<div class="callout callout--warn"><p>{% translate "This offer fits more than one plant, so no forecasts were turned on. Which one is it for? Turn it on there." %}</p><ul>{% for region in stopped_plants %}<li><a class="text-link" href="{% url 'admin:workspace_plant' region.pk %}">{{ region.name }} · {{ region.tenant.name }}</a></li>{% endfor %}</ul></div>{% endif %}
   {% if letter %}<section class="panel" aria-labelledby="letter-title">
     {% if offer.offer.confirmed_on %}<details class="disclosure"><summary id="letter-title">{% blocktranslate with day=offer.offer.confirmed_on|date:"j F Y" %}Confirmed on {{ day }}{% endblocktranslate %}</summary>
     {% else %}<div class="panel-head"><h2 id="letter-title">{% if offer.offer.accepted_on %}{% translate "Confirmation to send" %}{% else %}{% translate "Tell the company the new day" %}{% endif %}</h2></div>

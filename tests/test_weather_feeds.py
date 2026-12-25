@@ -14,7 +14,7 @@ from django.db import connections, transaction
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
-from pyracast.background.deadlines import LEASE
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, LEASE
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.models import (
@@ -49,7 +49,6 @@ from pyracast.method_forecasts.weather_history_reservations import (
 from pyracast.method_forecasts.weather_history_spending import allowance_used
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.series import Model
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import decide_review, declarations
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, ProductionObservation
@@ -59,6 +58,7 @@ from pyracast.plants.production_changes import ObservationInput
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, paused_in
+from tests.support.delivery_health import health_count
 from tests.support.domain import make_system
 from tests.support.production_files import import_file
 from tests.support.weather_accounts import confirm_point_fix, history_calls, seed_calls
@@ -68,6 +68,7 @@ from tests.support.weather_loads import (
     AS_OF,
     DAY,
     DECLARED_START,
+    ENTRY_START,
     HOUR,
     SECOND,
     TODAY,
@@ -78,6 +79,7 @@ from tests.support.weather_loads import (
     midnight,
     request_key,
     seed_held,
+    shorten_history,
     verified_absence,
     weather_answer,
     weather_feed,
@@ -87,7 +89,7 @@ from tests.support.weather_loads import weather as weather
 pytestmark = pytest.mark.django_db(transaction=True)
 TOMORROW = TODAY + DAY
 FORWARD_AT = midnight(TOMORROW) + timedelta(hours=9, minutes=25)
-MISSING = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - 40 * DAY))
+MISSING = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - 36 * DAY))
 FUTURE = WeatherKey(Model.ICON_GLOBAL, midnight(TOMORROW))
 
 
@@ -178,6 +180,7 @@ def test_concurrent_approvals_share_one_rounded_point_and_one_entry(
 def test_meter_evidence_does_not_select_the_feed_inventory(
     weather: WeatherScenario, case: str
 ) -> None:
+    shorten_history(weather)
     system = make_system(approved=True, label="history")
     plant = create_plant(
         Member(system.member),
@@ -217,7 +220,7 @@ def test_meter_evidence_does_not_select_the_feed_inventory(
             assert not HostedRun.objects.filter(first_hour__lte=starts[0]).exists()
     weather.reconcile()
     assert delivery_items(feed, AS_OF) == before
-    assert len(before) == 1984
+    assert len(before) == 268
     weather.deliver(feed.pk)
     assert [request_key(request) for _, request in weather.requests] == [
         WeatherKey(item.model, item.window.start, item.kind) for item in before[:20]
@@ -245,9 +248,11 @@ def test_an_unpublished_run_keeps_entry_open_without_scheduling_a_duplicate(
 ) -> None:
     from pyracast.hosted_weather.store import store_series
 
+    first = NAMED.window.start.date()
+    shorten_history(weather, first)
     plant = weather.plant()
     feed = weather.feeds(plant).get()
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {WeatherKey(NAMED.model, NAMED.window.start)})
+    seed_held(plant, complete_horizon(first) - {WeatherKey(NAMED.model, NAMED.window.start)})
     with transaction.atomic():
         assert store_series(NAMED, series(NAMED, AS_OF), POINT) == "stored"
         refresh_progress(feed, AS_OF)
@@ -308,15 +313,16 @@ def test_raising_entry_limits_preserves_a_stop_and_an_exhausted_point(
 def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant()
     feed = weather.feeds(plant).get()
-    repairs = [WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - offset * DAY)) for offset in (55, 56)]
+    repairs = [WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - offset * DAY)) for offset in (41, 42)]
     for key in repairs:
         _due(key)
     remaining = {
         WeatherKey(Model.GFS_GLOBAL, MISSING.first_hour - offset * DAY) for offset in (1, 2)
     }
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR) - {MISSING, *remaining, *repairs})
+    seed_held(plant, complete_horizon(ENTRY_START) - {MISSING, *remaining, *repairs})
     weather.limits(1, 10)
     WeatherPointRepairAllowance.objects.create(
         latitude=39, longitude=35, mode="paid", month=TODAY.replace(day=1), calls=9
@@ -335,7 +341,7 @@ def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     feed = weather.feeds(plant).get()
     assert feed.entry_complete_at
     assert not feed.entry_limit_reached
-    assert delivery_health(AS_OF).counts["weather_history_load_limit"] == 1
+    assert health_count("weather_history_load_limit", AS_OF) == 1
     set_weather_history_limits(Platform(weather.admin), 1, 11, 20, expected=(1, 10, 10))
     feed = weather.feeds(plant).get()
     assert feed.repair_limit_month is None
@@ -344,7 +350,7 @@ def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     assert [request_key(r) for _, r in weather.requests] == [MISSING, *repairs]
     assert charged(feed) == 1
     assert WeatherPointRepairAllowance.objects.get().calls == 11
-    assert delivery_health(weather.clock.now).counts["weather_history_load_limit"] == 0
+    assert health_count("weather_history_load_limit", weather.clock.now) == 0
     assert weather.publish() == []
 
 
@@ -519,15 +525,15 @@ def test_no_feed_is_needed_to_count_a_standing_account_refusal(weather: WeatherS
         clock=lambda: AS_OF,
     )
     assert not WeatherFeed.objects.exists()
-    assert delivery_health(AS_OF).counts["weather_history_stopped"] == 1
+    assert health_count("weather_history_stopped", AS_OF) == 1
     feed = weather_feed(weather.plant(), "stopped")
-    assert delivery_health(AS_OF).counts["weather_history_stopped"] == 2
+    assert health_count("weather_history_stopped", AS_OF) == 2
     assert not retry_weather_feed(
         Platform(weather.admin), feed.pk, expected_generation=feed.stop_generation, now=AS_OF
     )
     feed.refresh_from_db()
     assert feed.status == "stopped"
-    assert delivery_health(AS_OF).counts["weather_history_stopped"] == 2
+    assert health_count("weather_history_stopped", AS_OF) == 2
 
 
 def test_reservation_consumes_a_refusal_before_debiting_again(weather: WeatherScenario) -> None:
@@ -607,8 +613,9 @@ def test_approval_quotes_all_six_morning_runs_but_leaves_them_to_live_checks(
     from pyracast.method_forecasts.weather_history_progress import initial_requests
 
     weather.clock.now = AS_OF.replace(hour=8)
+    shorten_history(weather)
     plant = weather.plant(approved=False)
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR, TODAY - DAY), fetched_at=weather.clock.now)
+    seed_held(plant, complete_horizon(ENTRY_START, TODAY - DAY), fetched_at=weather.clock.now)
     quote = initial_requests(declarations(plant.region_id), weather.clock.now)
     assert quote is not None
     assert quote.calls == 6
@@ -630,9 +637,10 @@ def test_approval_quotes_all_six_morning_runs_but_leaves_them_to_live_checks(
 def test_forward_waits_without_dispatch_until_the_next_eligible_opportunity(
     weather: WeatherScenario, partial: bool
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant()
     feed = weather.feeds(plant).get()
-    seed_held(plant, complete_horizon(ANNUAL_FLOOR, TOMORROW) - {FUTURE})
+    seed_held(plant, complete_horizon(ENTRY_START, TOMORROW) - {FUTURE})
     weather.clock.now = FORWARD_AT - SECOND
     weather.reconcile()
     assert not has_background_candidates()
@@ -669,6 +677,118 @@ def test_forward_waits_without_dispatch_until_the_next_eligible_opportunity(
     assert not has_background_candidates()
 
 
+CYCLE = timedelta(seconds=DISPATCH_POLL_SECONDS)
+
+
+@pytest.fixture
+def reckoned(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The feeds whose progress is reckoned, in turn."""
+    feeds: list[int] = []
+    reckon = planner._progress
+
+    def spy(pk: int, now: datetime) -> None:
+        feeds.append(pk)
+        reckon(pk, now)
+
+    monkeypatch.setattr(planner, "_progress", spy)
+    return feeds
+
+
+def _idle(weather: WeatherScenario, reckoned: list[int]) -> bool:
+    """Whether ten cycles find no feed to reckon, once a change has been taken in."""
+    for _ in range(2):
+        weather.clock.advance(CYCLE)
+        weather.reconcile()
+    reckoned.clear()
+    for _ in range(10):
+        weather.clock.advance(CYCLE)
+        weather.reconcile()
+    return not reckoned
+
+
+def _waiting_for_a_late_run(weather: WeatherScenario) -> tuple[Plant, WeatherFeed]:
+    plant = weather.plant()
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR, TOMORROW) - {FUTURE})
+    weather.clock.now = FORWARD_AT - SECOND
+    weather.reconcile()
+    weather.answer = verified_absence
+    weather.clock.now = FORWARD_AT
+    feed = weather.feeds(plant).get()
+    weather.slice(feed.pk)
+    return plant, feed
+
+
+def test_a_feed_whose_run_is_late_is_left_alone_until_something_happens(
+    weather: WeatherScenario, reckoned: list[int]
+) -> None:
+    plant, feed = _waiting_for_a_late_run(weather)
+    assert _idle(weather, reckoned)
+    assert weather.publish() == []
+
+    seed_held(plant, {FUTURE}, fetched_at=weather.clock.now)
+    weather.clock.advance(CYCLE)
+    weather.reconcile()
+
+    assert reckoned == [feed.pk]
+    feed.refresh_from_db()
+    assert feed.forward_cursor >= midnight(TOMORROW) + 5 * HOUR
+    assert _idle(weather, reckoned)
+
+
+def test_a_feed_left_alone_is_offered_the_second_its_time_comes(
+    weather: WeatherScenario, reckoned: list[int]
+) -> None:
+    _, feed = _waiting_for_a_late_run(weather)
+    assert _idle(weather, reckoned)
+    due = midnight(TOMORROW) + 29 * HOUR
+
+    weather.clock.now = due - SECOND
+    weather.reconcile()
+    assert weather.publish() == []
+    weather.clock.now = due
+    weather.reconcile()
+    weather.answer = weather_answer
+    weather.slice(feed.pk)
+
+    assert [request_key(request) for _, request in weather.requests] == [FUTURE, FUTURE]
+
+
+def test_a_new_feed_and_a_retried_one_are_taken_in_the_next_cycle(
+    weather: WeatherScenario, reckoned: list[int]
+) -> None:
+    stopped = weather_feed(weather.plant(), "stopped")
+    assert _idle(weather, reckoned)
+
+    assert retry_weather_feed(
+        Platform(weather.admin),
+        stopped.pk,
+        expected_generation=stopped.stop_generation,
+        now=weather.clock.now,
+    )
+    new = weather.feeds(weather.plant("Second", longitude=37)).get()
+    weather.reconcile()
+
+    assert sorted(reckoned) == [stopped.pk, new.pk]
+
+
+def test_a_lower_call_limit_and_an_old_run_published_late_reach_a_feed_left_alone(
+    weather: WeatherScenario, reckoned: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped = weather_feed(weather.plant(), "stopped", calls=100)
+    assert _idle(weather, reckoned)
+
+    weather.limits(50, 10000)
+    weather.reconcile()
+    stopped.refresh_from_db()
+    assert stopped.entry_limit_reached
+    assert _idle(weather, reckoned)
+
+    monkeypatch.setattr(planner, "reconcile_pending_availability", lambda **_: 1)
+    planner.reconcile_weather_availability()
+    weather.reconcile()
+    assert reckoned == [stopped.pk]
+
+
 def test_retry_before_rollover_clears_the_visible_stop_and_survives_rollover(
     weather: WeatherScenario,
 ) -> None:
@@ -677,7 +797,7 @@ def test_retry_before_rollover_clears_the_visible_stop_and_survives_rollover(
     plant = weather.plant()
     feed = weather_feed(plant, "stopped", calls=6)
     WeatherFeed.objects.filter(pk=feed.pk).update(contract_sha256="c" * 64)
-    assert delivery_health(AS_OF).counts["weather_history_stopped"] == 1
+    assert health_count("weather_history_stopped", AS_OF) == 1
     assert weather_history_progress(plant, AS_OF).state == "stopped"
     assert retry_weather_feed(
         Platform(weather.admin), feed.pk, expected_generation=feed.stop_generation, now=AS_OF
@@ -687,7 +807,7 @@ def test_retry_before_rollover_clears_the_visible_stop_and_survives_rollover(
     assert successor.pk != feed.pk
     assert successor.status == "active"
     assert charged(successor) == 6
-    assert delivery_health(AS_OF).counts["weather_history_stopped"] == 0
+    assert health_count("weather_history_stopped", AS_OF) == 0
 
 
 def test_estimate_checks_the_time_zone_of_the_configuration_approval_will_keep(
@@ -729,9 +849,9 @@ def test_a_stale_retry_and_an_old_contract_cannot_clear_or_revive_a_stop(
         second = ensure_weather_feed(39, 35, feed.timezone, AS_OF + HOUR)
     assert (second.status, second.stop_generation, second.no_data_count) == ("stopped", 2, 0)
     assert not retry_weather_feed(access, feed.pk, expected_generation=2, now=AS_OF + HOUR)
-    assert delivery_health(AS_OF).counts["weather_history_stopped"] == 2
+    assert health_count("weather_history_stopped", AS_OF) == 2
     confirm_point_fix(weather.admin)
-    assert delivery_health(AS_OF).counts["weather_history_stopped"] == 1
+    assert health_count("weather_history_stopped", AS_OF) == 1
     assert retry_weather_feed(access, second.pk, expected_generation=2, now=AS_OF + HOUR)
     WeatherFeed.objects.filter(pk=second.pk).update(contract_sha256="c" * 64)
     weather.clock.now = AS_OF + DAY
@@ -744,7 +864,7 @@ def test_a_stale_retry_and_an_old_contract_cannot_clear_or_revive_a_stop(
         weather.clock.now,
         ANNUAL_FLOOR + DAY,
     )
-    assert delivery_health(weather.clock.now).counts["weather_history_stopped"] == 0
+    assert health_count("weather_history_stopped", weather.clock.now) == 0
     assert WeatherPointSpend.objects.get().entry_calls == 2
 
 
@@ -753,9 +873,10 @@ def test_identical_transport_after_the_last_plant_leaves_or_more_arrive(
     weather: WeatherScenario, plants: int
 ) -> None:
     weather.clock.now = AS_OF.replace(hour=8)
+    shorten_history(weather)
     first = weather.plant()
     feed = weather.feeds(first).get()
-    seed_held(first, complete_horizon(ANNUAL_FLOOR) - {MISSING}, fetched_at=weather.clock.now)
+    seed_held(first, complete_horizon(ENTRY_START) - {MISSING}, fetched_at=weather.clock.now)
     weather.reconcile()
     weather.slice(feed.pk)
     if plants == 0:
@@ -790,8 +911,8 @@ def test_identical_transport_after_the_last_plant_leaves_or_more_arrive(
         Model.ECMWF_IFS025,
     )
     pending = sorted(
-        complete_horizon(ANNUAL_FLOOR, weather.clock.now.date() - DAY)
-        - complete_horizon(ANNUAL_FLOOR),
+        complete_horizon(ENTRY_START, weather.clock.now.date() - DAY)
+        - complete_horizon(ENTRY_START),
         key=lambda key: (key.first_hour, publication_order.index(key.model)),
         reverse=True,
     )

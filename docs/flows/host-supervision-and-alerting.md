@@ -21,8 +21,7 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   mail actor may be busy, is reported `not_restarted` with reason `mail_transmitting` and left to a person. A
   consumer still partly alive can begin a mail after the guard's read; that mail is cut unless it ends within
   the 60 s stop grace and is never sent twice; unless its row was erased, it is stored as not known whether
-  sent and alarmed unless its region is in the recycle bin. A sender whose database session is lost is no
-  longer seen.
+  sent and alarmed unless its region is in the recycle bin.
 - The watchdog never ends a maintenance and reports any marker older than 30 minutes. Of the timers only
   `deploy/release_recovery.py` ends one, that of an interrupted release with no recorded database or broker
   change or one promoted before it was interrupted, never an operator's
@@ -51,9 +50,10 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   replacement. The hold ends every session and support visit, records open archive reminders as possibly sent
   and settles the archive's claimed mail, so none holds off a `notifications` restart. No phase runs; only
   sign-in codes, reset codes and invitations asked for meanwhile go out.
+- It turns on every plant whose [forecasts were off](forecast-email.md#settings), prints them, and Overview
+  names them for a week; turn off again whoever wants none. Until the lift that counts at once.
 - The restored database forgets changes since the dump to members, recipients and invitations, and sign-in
-  works during the hold: at once revoke restored invitations that should be closed, remove who should not be
-  a member or recipient, and invite who should have an open invitation and has none.
+  works during the hold: at once revoke invitations that should be closed, remove who should not be
+  a member or recipient, and invite who lacks an invitation.
   `lift_restore_hold --dry-run` lists what the lift ends. The lift records open archive mail and every slot
   at or before its cutoff as possibly sent; trashed plants due within a week are kept a week and warned again.
-- After the lift the phases rebuild erased forecasts and market data.

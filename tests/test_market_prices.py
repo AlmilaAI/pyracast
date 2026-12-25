@@ -26,8 +26,8 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     PriceSeries,
 )
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import PlantConfiguration
+from tests.support.delivery_health import health_count
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_prices import price_row, price_rows
 from tests.support.meter_acquisition import install_store
@@ -99,7 +99,7 @@ def values(day: date, known_at: datetime | None = None) -> list[Decimal]:
 
 
 def missing_prices(moment: datetime) -> int:
-    return delivery_health(moment, timedelta(minutes=5)).counts["missing_market_prices"]
+    return health_count("missing_market_prices", moment, timedelta(minutes=5))
 
 
 @pytest.mark.django_db(transaction=True)

@@ -1,5 +1,6 @@
-from collections.abc import Collection, Sequence
-from dataclasses import replace
+from collections.abc import Collection, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from math import isfinite
@@ -23,6 +24,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
     Add,
+    CapacityConflictError,
     CapacityStation,
     Correct,
     DeclareLayout,
@@ -83,6 +85,10 @@ INVERTER_CAPACITY_REQUIRED = _(
 OTHER_INVERTER_CAPACITY_UNKNOWN = _(
     "The panel power or export limit from %(date)s is below this inverter capacity. "
     "Write to us so that we can record the inverter capacity of that time."
+)
+IMPLAUSIBLE_INVERTER_TOTAL = _(
+    "Enter the total of all inverters. It cannot be below the export limit or above the panel "
+    "capacity. Leave it blank if you do not know it."
 )
 
 
@@ -243,6 +249,18 @@ def _prepare_workspace_operation(
     )
 
 
+def _locked_for_edit(
+    access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id: int
+) -> tuple[User, Plant]:
+    actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+    region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
+    plant = lock_plant_for_parameter_edit(plant_id, region)
+    plant.region = region
+    if block := plant_edit_block(region):
+        raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
+    return actor, plant
+
+
 def save_capacity(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -253,12 +271,8 @@ def save_capacity(
 ) -> Plant:
     origin = capacity_origin(access)
     with transaction.atomic():
-        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
-        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
-        plant = lock_plant_for_parameter_edit(plant_id, region)
-        plant.region = region
-        if block := plant_edit_block(region):
-            raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
+        actor, plant = _locked_for_edit(access, tenant_id, region_id, plant_id)
+        region = plant.region
         record = declaration(plant)
         if record is None:
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
@@ -292,6 +306,116 @@ def save_capacity(
                 actor, plant, latest.revision + 1, operation, before, after, now, origin=origin
             )
         return plant
+
+
+@dataclass(frozen=True, slots=True)
+class StatedStations:
+    count: int
+    inverter_capacity_mw: float | None = None
+
+
+@contextmanager
+def with_stated_stations(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    stated: StatedStations | None,
+    starts_at: datetime,
+    ends_at: datetime | None,
+) -> Iterator[None]:
+    """The number of stations is kept only together with the outage that names some of them."""
+    with transaction.atomic():
+        if stated is not None:
+            _record_stations(
+                access, tenant_id, region_id, plant_id, stated, starts_at=starts_at, ends_at=ends_at
+            )
+        yield
+
+
+def _record_stations(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    stated: StatedStations,
+    *,
+    starts_at: datetime,
+    ends_at: datetime | None,
+) -> None:
+    """The stations stood there before one of them failed: the number belongs to the whole of
+    each capacity period the outage touches, and an answer already recorded stands."""
+    actor, plant = _locked_for_edit(access, tenant_id, region_id, plant_id)
+    zone = plant.region.timezone
+    first = local_day(starts_at, zone)
+    until = None if ends_at is None else local_day(ends_at, zone)
+    latest = cast(PlantCapacity, _load_capacity(plant))
+    before = capacity_rows(latest)
+    if (asked := in_force(before, first)) is None:
+        return
+    if _contradicts(asked, stated):
+        raise CapacityConflictError(plant)
+    if stated.inverter_capacity_mw is not None and not _within_limits(
+        asked, stated.inverter_capacity_mw
+    ):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, IMPLAUSIBLE_INVERTER_TOTAL, field="inverter_capacity_mw"
+        )
+    after = _without_repeats(
+        [
+            _with_stations(row, stated)
+            if row == asked or (first < row.first_day and (until is None or row.first_day < until))
+            else row
+            for row in before
+        ]
+    )
+    if tuple(after) == before:
+        return
+    now = timezone.now()
+    _advance_changed_form(plant, before, after, now)
+    record_capacity_change(
+        actor,
+        plant,
+        latest.revision + 1,
+        Correct(asked),
+        before,
+        after,
+        now,
+        origin=capacity_origin(access),
+    )
+
+
+def _contradicts(row: Row, stated: StatedStations) -> bool:
+    return row.inverter_station_count not in (None, stated.count) or (
+        stated.inverter_capacity_mw is not None
+        and row.inverter_capacity_mw not in (None, stated.inverter_capacity_mw)
+    )
+
+
+def _within_limits(row: Row, inverter_capacity_mw: float) -> bool:
+    return (row.export_limit_mw or 0) <= inverter_capacity_mw <= row.dc_capacity_mw
+
+
+def _with_stations(row: Row, stated: StatedStations) -> Row:
+    if row.inverter_station_count is not None:
+        return row
+    power, total = row.inverter_capacity_mw, stated.inverter_capacity_mw
+    if power is None and total is not None and _within_limits(row, total):
+        power = total
+    return replace(
+        row,
+        inverter_station_count=stated.count,
+        inverter_capacity_mw=power,
+        stations=sync_stations(row.stations, stated.count, power),
+    )
+
+
+def _without_repeats(rows: Sequence[Row]) -> list[Row]:
+    kept: list[Row] = []
+    for row in rows:
+        if not kept or kept[-1].values != row.values:
+            kept.append(row)
+    return kept
 
 
 def _advance_changed_form(
@@ -397,12 +521,8 @@ def revise_plant_declaration(
 ) -> PlantRevision:
     """Updates plant parameters and simple assumed mount/AC layout in one locked transaction."""
     with transaction.atomic():
-        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
-        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
-        plant = lock_plant_for_parameter_edit(plant_id, region)
-        plant.region = region
-        if block := plant_edit_block(region):
-            raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
+        actor, plant = _locked_for_edit(access, tenant_id, region_id, plant_id)
+        region = plant.region
         before_revision = plant.parameters_revision
         latest = cast(PlantCapacity, _load_capacity(plant))
         before_rows = capacity_rows(latest)
@@ -472,11 +592,7 @@ def revise_plant_declaration(
             updated_rows, today, parameters.measurement_basis, restated=restated
         )
 
-        collapsed_rows: list[Row] = []
-        for row in updated_rows:
-            if not collapsed_rows or collapsed_rows[-1].values != row.values:
-                collapsed_rows.append(row)
-        updated_rows = collapsed_rows
+        updated_rows = _without_repeats(updated_rows)
 
         lacked_inverter_capacity = record is not None and _lacks_inverter_capacity(
             record.measurement_basis, before_rows, today

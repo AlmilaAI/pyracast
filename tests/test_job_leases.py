@@ -25,9 +25,9 @@ from pyracast.notifications import outbox
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
+from tests.support.delivery_health import alarm_count
 from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import lease_violations
 from tests.support.meter_acquisition import install_store, ready_projection
@@ -155,7 +155,7 @@ def test_a_reading_that_cannot_be_written_ends_and_comes_in_once_repaired(
 
     assert len(written) == 5
     assert (job.get().status, job.get().last_error) == ("failed", "attempts_exhausted")
-    assert delivery_health(ended_at).alarms["failed_metering"] == 1
+    assert alarm_count("failed_metering", ended_at) == 1
     assert not live_work_open(ended_at, market=False)
     assert lease_violations()["metering_epiascollectionjob"] == 0
 
@@ -166,7 +166,7 @@ def test_a_reading_that_cannot_be_written_ends_and_comes_in_once_repaired(
     assert stored.pk in pending_epias_ids(next_day)
     ended_at = run_until_ended(next_day)
     assert len(written) == 5
-    assert delivery_health(ended_at).alarms["failed_metering"] == 1
+    assert alarm_count("failed_metering", ended_at) == 1
     expire_meter_jobs(ended_at)
     assert job.get().status == "failed"
 

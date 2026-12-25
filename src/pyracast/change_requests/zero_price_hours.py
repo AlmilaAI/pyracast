@@ -20,6 +20,7 @@ from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, plan_submission_deadline
 from pyracast.plants.regime import paid_market_price, plant_regime
 from pyracast.plants.standing import produced
+from pyracast.regions.delivery import delivery_is_on
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 # Below this the live licensed plant never stopped for the price in 13 months.
@@ -87,7 +88,9 @@ def zero_price_hours(
     plant: Plant, now: datetime, *, by_mail: bool = False
 ) -> ZeroPriceHours | None:
     """What a plant paid the market price is asked about: nothing once a price stop is planned or
-    proposed. An email asks nothing by a provisional forecast."""
+    proposed, nor while its forecasts are off. An email asks nothing by a provisional forecast."""
+    if not delivery_is_on(plant.region, now):
+        return None
     zero_priced = tomorrows_zero_prices(now)
     if len(zero_priced) < HOURS_WORTH_ASKING or plant.region.timezone != MARKET_ZONE.key:
         return None

@@ -2,12 +2,14 @@ from collections.abc import Callable
 from enum import IntEnum
 from typing import Any
 
-from django.db.models import Case, F, Q, QuerySet, SmallIntegerField, Value, When
+from django.db.models import BooleanField, Case, F, Q, QuerySet, SmallIntegerField, Value, When
 from django.db.models.lookups import Exact
+from django.utils import timezone
 
 from pyracast.accounts.models import Membership
 from pyracast.errors import CONTACT_EMAIL
 
+from .delivery import delivery_on_at
 from .models import Region
 
 
@@ -33,6 +35,7 @@ def mailed_regions() -> QuerySet[Region]:
                 f"{member}user__emailaddress__email__iexact": F(f"{member}user__email"),
             }
         ),
+        delivery_on_at(timezone.now()),
         reminderschedule__enabled=True,
     )
 
@@ -43,6 +46,13 @@ def visible_regions() -> QuerySet[Region]:
         user__email__iexact=CONTACT_EMAIL
     )
     return Region.objects.active().filter(tenant__in=customers.values("tenant"))
+
+
+def customer_regions() -> QuerySet[Region]:
+    """Locations that somebody outside Pyracast sees or gets mail about."""
+    return Region.objects.active().filter(
+        Q(pk__in=mailed_regions().values("pk")) | Q(pk__in=visible_regions().values("pk"))
+    )
 
 
 def region_ids(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
@@ -62,11 +72,32 @@ def rank_by(field: str, held_by: Callable[[QuerySet[Region]], QuerySet[Any, Any]
     )
 
 
-def silent_by(field: str, held_by: Callable[[QuerySet[Region]], QuerySet[Any, Any]]) -> Q:
+def unseen_by_customers(
+    field: str,
+    held_by: Callable[[QuerySet[Region]], QuerySet[Any, Any]],
+    customers: QuerySet[Region] | None = None,
+) -> Q:
+    """The same as the rank `SILENT`. `customers` are the `customer_regions`, where the caller has
+    already read them."""
+    seen = held_by(customer_regions() if customers is None else customers)
+    # A CASE, since NOT IN gives no answer where the holder is unknown.
+    is_seen = Case(
+        When(**{f"{field}__in": seen}, then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+    return Q(Exact(is_seen, False))
+
+
+def silent_by(
+    field: str,
+    held_by: Callable[[QuerySet[Region]], QuerySet[Any, Any]],
+    customers: QuerySet[Region] | None = None,
+) -> Q:
     """Held only by plants that nobody outside Pyracast sees. Work without a plant, such as the
     market's catalogue, is everybody's."""
-    return Q(**{f"{field}__in": held_by(Region.objects.active())}) & Q(
-        Exact(rank_by(field, held_by), CustomerRank.SILENT.value)
+    return Q(**{f"{field}__in": held_by(Region.objects.active())}) & unseen_by_customers(
+        field, held_by, customers
     )
 
 

@@ -237,6 +237,17 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
+    "weather_centre_silent": Presentation(
+        gettext_lazy("Weather source silent"),
+        gettext_lazy(
+            "One of the additional weather sources has brought nothing for three days. Forecasts "
+            "go on without it, a little less exact. Settings names the last run of each; look for "
+            "centre_run_not_read in the worker's log on the server."
+        ),
+        gettext_lazy("Review weather sources"),
+        "action",
+        recent=False,
+    ),
     "weather_grid_cell_changed": Presentation(
         gettext_lazy("Weather grid cell or height changed"),
         gettext_lazy(
@@ -490,6 +501,8 @@ def action_url(key: str) -> str:
         return reverse("admin:workspace_weather_grid")
     if scope == "weather":
         return f"{reverse('admin:workspace_settings')}?issue={key}#weather-history"
+    if scope == "weather_centres":
+        return f"{reverse('admin:workspace_settings')}#weather-history"
     if scope in ("plants", "sites"):
         return f"{reverse('admin:workspace_plants')}?issue={key}"
     if key == "uncertain_outbound_mail":

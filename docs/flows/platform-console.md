@@ -34,6 +34,8 @@ review plants and workspaces, change settings and read records.
 - Overview names a mailed plant's old production file, without alarm.
 - Overview begins with [what waits for us](company-offers.md) and the plants we send a forecast without
   an accepted offer.
+- A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight and on at once; an
+  accepted offer covering later days refuses the end. A plant that reaches only ourselves offers no button.
 - Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their plant's comparison, sent only after each was opened,

@@ -25,6 +25,7 @@ from pyracast.openmeteo.satellite import LIGHT_MODELS
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import WEATHER_ACCESS
 from tests.support.api import verified_admin
+from tests.support.delivery_health import alarm_count
 from tests.support.satellite import (
     HOUR,
     answer_satellite_requests,
@@ -148,7 +149,7 @@ def test_a_refusal_that_keeps_coming_back_raises_the_alarm_for_a_day(
         refuse_satellite_request(timezone.now())
         assert _turn(site, timezone.now()) == 1
         assert _open() == []
-        alarms.append(delivery_health(timezone.now()).alarms.get("weather_history_stopped", 0))
+        alarms.append(alarm_count("weather_history_stopped", timezone.now()))
     assert alarms == [0, 0, 1]
     client, _ = verified_admin()
     page = client.get(reverse("admin:workspace_settings")).content.decode()

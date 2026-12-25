@@ -133,7 +133,7 @@ class PlantsView(ScopedView[Plant]):
                 many=True,
                 context={
                     "forecast_reasons": reasons,
-                    "include_commercial_terms": is_workspace_administrator(request._request),
+                    "include_regime_warnings": is_workspace_administrator(request._request),
                 },
             ).data
         )

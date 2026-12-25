@@ -30,6 +30,7 @@
         "interval_tooltip": "{time}: {value} {unit}",
         "preparedAt": "Hazırlandı {when}",
         "readingsUnavailable": "Üretim ölçümleri şu an okunamıyor. Tahmin geçerli; bu sayfa kendini yeniler.",
+        "offSince": "Tahminler {day} gününden beri kapalı. Geçmiş günleriniz, Karşılaştırma ve dosyalarınız açık. Yeniden açmak için {contact} adresine yazın.",
         "waitUnavailable": "Tahminin neden hazır olmadığı şu an okunamıyor. Bu sayfa kendini yeniler.",
         "latestUsableProduction": "Son kullanılabilir üretim: {day}",
         "latestUsableProductionStale": "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",

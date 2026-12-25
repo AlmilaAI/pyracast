@@ -36,6 +36,7 @@ from pyracast.notifications.zero_price_question import (
 )
 from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE
+from pyracast.regions.delivery import delivery_on_at
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ def ask_about_zero_prices(now: datetime) -> None:
         ReminderSchedule.objects.filter(
             active_region("region__"),
             approved_at_current_revision("region__"),
+            delivery_on_at(now, "region__"),
             enabled=True,
             region__timezone=MARKET_ZONE.key,
         )

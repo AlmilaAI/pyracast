@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -9,11 +9,18 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.outreach import offer_operations
-from pyracast.outreach.models import Offer, OutreachMail
+from pyracast.outreach.models import (
+    Offer,
+    OfferState,
+    OutreachKind,
+    OutreachMail,
+    OutreachStatus,
+)
 from pyracast.outreach.offer_document import OfferDocument, Seller
 from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, OfferTerms
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.people import Firm, outsiders, team
+from pyracast.outreach.wording import name_key
 from pyracast.plants.models import (
     LicenceKind,
     Plant,
@@ -130,3 +137,60 @@ def answer(
     offer_operations.record_answer(
         Platform(operator), mail.pk, revision, result, acceptance, note, open_until
     )
+
+
+def sent_offer(
+    plant: Plant,
+    author: User,
+    left_at: datetime,
+    *,
+    state: OfferState = OfferState.OPEN,
+    typed: bool = False,
+) -> Offer:
+    """An offer the plant's firm has; a typed one was written before the firm registered."""
+    tenant, day = plant.region.tenant, left_at.date()
+    mail = OutreachMail.objects.create(
+        kind=OutreachKind.OFFER,
+        submission=uuid4(),
+        tenant=None if typed else tenant,
+        of_workspace=not typed,
+        firm_name=tenant.name.upper(),
+        recipient_name="Ayşe Gök",
+        address="plan@santral.example",
+        subject="Teklif",
+        text="Teklif",
+        html="<p>Teklif</p>",
+        status=OutreachStatus.SENT,
+        planned_at=left_at,
+        transmit_started_at=left_at,
+        finished_at=left_at,
+        author=author,
+        created_at=left_at,
+    )
+    offer = Offer(
+        year=2026,
+        counter=Offer.objects.count() + 1,
+        mail=mail,
+        plant=None if typed else plant,
+        typed_firm_key=name_key(tenant.name) if typed else "",
+        plant_name=plant.name,
+        plant_key=name_key(plant.name),
+        legal_name=OFFER.legal_name,
+        net_price=OFFER.net_price,
+        vat_rate=OFFER.vat_rate,
+        total_price=OFFER.total_price,
+        starts_on=day + timedelta(days=30),
+        ends_on=day + timedelta(days=394),
+        valid_until=day + timedelta(days=20),
+        terms_version=TERMS_VERSION,
+        issued_on=day,
+        seller_name=OFFER.seller.name,
+        seller_phone=OFFER.seller.phone,
+        seller_mailbox=OFFER.seller.mailbox,
+        state=state,
+    )
+    if state == OfferState.ACCEPTED:
+        offer.accepted_by, offer.accepted_role = "Ayşe Gök", "Genel Müdür"
+        offer.accepted_on, offer.acceptance = day, SENTENCE
+    offer.save()
+    return offer

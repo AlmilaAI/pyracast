@@ -34,6 +34,7 @@ from pyracast.notifications.report_data import report_plant
 from pyracast.notifications.send_window import update_windows
 from pyracast.notifications.update_schedule import enqueue_updates
 from pyracast.orchestration.models import RestoreHold
+from pyracast.regions.delivery import delivery_on_at
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,7 @@ def enqueue_due(now: datetime) -> list[int]:
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     cutoff = restored_cutoff()
-    schedules = list(_running_schedules().exclude(pk__in=_deferrals.active(now)))
+    schedules = list(_running_schedules(now).exclude(pk__in=_deferrals.active(now)))
     batches = isolate(
         schedules,
         partial(_enqueue_schedule, now=now, cutoff=cutoff),
@@ -62,11 +63,12 @@ def enqueue_due(now: datetime) -> list[int]:
     ]
 
 
-def _running_schedules() -> QuerySet[ReminderSchedule]:
+def _running_schedules(now: datetime) -> QuerySet[ReminderSchedule]:
     return (
         ReminderSchedule.objects.filter(
             active_region("region__"),
             approved_at_current_revision("region__"),
+            delivery_on_at(now, "region__"),
             enabled=True,
         )
         .select_related("region")
@@ -100,7 +102,9 @@ def regions_missing_regular_mail(now: datetime) -> list[int]:
     recent = NotificationDelivery.objects.filter(
         schedule_id=OuterRef("pk"), gate="", scheduled_for__gte=now - timedelta(days=2)
     )
-    schedules = _running_schedules().annotate(planned=ArraySubquery(recent.values("scheduled_for")))
+    schedules = _running_schedules(now).annotate(
+        planned=ArraySubquery(recent.values("scheduled_for"))
+    )
     return [
         schedule.region_id
         for schedule in schedules
@@ -199,7 +203,7 @@ def _reopen(delivery: NotificationDelivery, now: datetime) -> int | None:
         ):
             return None
         current.region = region
-        opens = sending_since(current)
+        opens = sending_since(current, now)
         if opens is None or delivery.scheduled_for < opens:
             return None
         reopened = NotificationDelivery.objects.filter(

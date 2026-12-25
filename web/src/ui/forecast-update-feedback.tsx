@@ -205,7 +205,9 @@ export function ForecastUpdatingReceipt({
                         : t(
                               followUp.email === "regular"
                                   ? "inTodaysEmail"
-                                  : "updateIfLarge",
+                                  : tomorrow === "unaffected"
+                                    ? "updateOfTodayIfLarge"
+                                    : "updateIfLarge",
                               { time: followUp.leaves_at ?? "" },
                           )}
                     {followUp.all_day_reaches && (
