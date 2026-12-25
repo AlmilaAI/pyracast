@@ -10,11 +10,14 @@ from typing import Any
 import numpy as np
 import pytest
 
-from pyracast.forecast_method.contract import FloatArray, Member, MethodInput
+from pyracast.forecast_method import spa
+from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS
+from pyracast.forecast_method.contract import SUB_STEPS, FloatArray, Member, MethodInput
 from pyracast.shared_correction import centre_version, day_net
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_base import CentreBase
 from pyracast.shared_correction.centre_light import (
+    DAY_HOURS,
     CentreWeather,
     HourSky,
     MetOfficeLight,
@@ -236,6 +239,61 @@ def test_the_american_model_stays_on_days_without_the_other_run(
 
     assert Member.GFS in base.levelled(days.index(gap))
     assert Member.GFS not in base.levelled(days.index(gap + DAY))
+
+
+def test_one_forecast_computes_the_suns_path_over_the_record_once(
+    inputs: MethodInput, centre: CentreWeather, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = BaseRecord(inputs)
+    asked: list[FloatArray] = []
+    geometric_position = spa.geometric_position
+
+    def counted(moments: FloatArray, *site: float) -> tuple[FloatArray, FloatArray]:
+        asked.append(moments)
+        return geometric_position(moments, *site)
+
+    monkeypatch.setattr(spa, "geometric_position", counted)
+
+    open_blend_v6(record, centre, TOMORROW)
+    open_blend_v5_shared(record)
+
+    of_the_record = (record.world.starts[:, None] + _MIDPOINT_OFFSETS).astype(np.float64)
+    of_the_centres = (len(centre.ensemble) * DAY_HOURS, SUB_STEPS)
+    sub_hours = [moments for moments in asked if moments.shape[1:] == (SUB_STEPS,)]
+    assert [moments.shape for moments in sub_hours] == [of_the_record.shape, of_the_centres]
+    np.testing.assert_array_equal(sub_hours[0], of_the_record)
+    with pytest.raises(ValueError, match="read-only"):
+        record.sun_path.elevation[0] = 0
+
+
+def test_plants_computed_side_by_side_get_what_each_gets_alone(
+    inputs: MethodInput, centre: CentreWeather
+) -> None:
+    by_the_sea = replace(inputs, plant=replace(inputs.plant, site=replace(SITE, altitude_m=0)))
+
+    def versions(record: BaseRecord) -> tuple[object, ...]:
+        return open_blend_v6(record, centre, TOMORROW), open_blend_v5_shared(record)
+
+    alone = [versions(BaseRecord(plant)) for plant in (inputs, by_the_sea)]
+    beside = [BaseRecord(plant) for plant in (inputs, by_the_sea)]
+    paths = [record.sun_path for record in beside]
+
+    assert not np.array_equal(paths[0].elevation, paths[1].elevation)
+    assert [versions(record) for record in beside] == alone
+    assert alone[0] != alone[1]
+
+
+def test_days_that_only_one_source_holds_keep_their_own_sky(
+    record: BaseRecord, centre: CentreWeather
+) -> None:
+    gap = TOMORROW - 9 * DAY
+    uneven = replace(centre, ensemble={d: run for d, run in centre.ensemble.items() if d != gap})
+    days = np.array(sorted(uneven.ensemble), "datetime64[s]")
+
+    shared = CentreBase(record, uneven, day_net.day_net().direct_share)._sky_on(days)
+
+    for name, values in vars(HourSky.over(SITE, days)).items():
+        np.testing.assert_array_equal(getattr(shared, name), values, err_msg=name)
 
 
 # --- light ----------------------------------------------------------------------------------------

@@ -28,6 +28,7 @@ from pyracast.forecast_method.open_blend import (
     world_hours,
 )
 
+from .hourly_inputs import weather_inputs
 from .repaired_base import RepairedBase
 
 
@@ -112,10 +113,19 @@ class BaseRecord:
         }
 
     @cached_property
+    def sun_path(self) -> sun.SunPath:
+        """One for all weather models and versions: it is the dearest part of a forecast."""
+        return chain.sun_path(self.site, self.world.starts)
+
+    @cached_property
+    def weather_inputs(self) -> dict[str, FloatArray]:
+        return weather_inputs(self.site, self.world.starts, self.weather, self.sun_path)
+
+    @cached_property
     def chains(self) -> dict[Member, ChainMatrices]:
         layouts = layouts_in_service(self.world, self.layouts)
         return {
-            member: chain.hourly_chain(self.site, layouts, weather)
+            member: chain.hourly_chain(self.site, layouts, weather, self.sun_path)
             for member, weather in self.weather.items()
         }
 
