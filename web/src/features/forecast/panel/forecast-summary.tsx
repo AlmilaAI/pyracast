@@ -1,8 +1,22 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useState, type ReactNode } from "react";
+import {
+    useEffect,
+    useState,
+    useSyncExternalStore,
+    type ReactNode,
+} from "react";
 import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
+import {
+    clearUpdateWait,
+    getUpdateWaitRevision,
+    markUpdateWaitOverdue,
+    readUpdateWait,
+    subscribeUpdateWait,
+    syncUpdateWait,
+    unlockUpdateWait,
+} from "@/lib/forecast-update-wait";
 import { AppLink } from "@/ui/app-link";
 import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
@@ -66,6 +80,7 @@ export function ForecastHeading({
 export function ForecastSummary({
     forecast,
     retrying = false,
+    refreshing = false,
     productionFromFiles = false,
     result,
     scenario,
@@ -75,6 +90,7 @@ export function ForecastSummary({
 }: {
     forecast: Forecast;
     retrying?: boolean;
+    refreshing?: boolean;
     productionFromFiles?: boolean;
     result: ForecastResult;
     scenario: OutageScenario | null;
@@ -105,7 +121,53 @@ export function ForecastSummary({
     } | null>(null);
     const feedback = copyFeedback?.key === copyKey ? copyFeedback : null;
 
+    const version = displayedForecastVersion(forecast, {
+        isPast,
+        retrying,
+        canToggleAsIssued: Boolean(onToggleAsIssued),
+    });
+    const waitingForUpdate =
+        version.updating && !forecast.forecast_update?.showing_as_issued;
+    const waitEpisode = `${forecast.issue?.slot_at ?? ""}|${forecast.forecast_update?.updated_at ?? ""}`;
+    useSyncExternalStore(subscribeUpdateWait, getUpdateWaitRevision, () => 0);
+    const waitStatus = waitingForUpdate
+        ? readUpdateWait(forecast.plant_id, forecast.date, waitEpisode)
+        : { overdue: false, unlocked: false };
+    useEffect(() => {
+        if (!waitingForUpdate) {
+            clearUpdateWait(forecast.plant_id, forecast.date);
+            return;
+        }
+        const remaining = syncUpdateWait(
+            forecast.plant_id,
+            forecast.date,
+            waitEpisode,
+        );
+        if (remaining === null) return;
+        const timer = window.setTimeout(
+            () =>
+                markUpdateWaitOverdue(
+                    forecast.plant_id,
+                    forecast.date,
+                    waitEpisode,
+                ),
+            remaining,
+        );
+        return () => window.clearTimeout(timer);
+    }, [waitingForUpdate, forecast.plant_id, forecast.date, waitEpisode]);
+    const exportsWaiting =
+        Boolean(refreshing && !waitingForUpdate) ||
+        (waitingForUpdate && !waitStatus.unlocked);
+    const formatWhen = (at: string) =>
+        format.updateTime(at, plant.timezone, today);
+    const previousAt =
+        version.time.kind !== "none"
+            ? version.time.at
+            : (forecast.issue?.issued_at ?? shownForecastTime(forecast));
+    const previousWhen = previousAt ? formatWhen(previousAt) : null;
+
     async function copyPlan() {
+        if (exportsWaiting) return;
         const mark = (kind: "copied" | "missing" | "failed") =>
             setCopyFeedback((p) => ({
                 key: copyKey,
@@ -120,13 +182,6 @@ export function ForecastSummary({
             mark("failed");
         }
     }
-    const version = displayedForecastVersion(forecast, {
-        isPast,
-        retrying,
-        canToggleAsIssued: Boolean(onToggleAsIssued),
-    });
-    const formatWhen = (at: string) =>
-        format.updateTime(at, plant.timezone, today);
     const totals = (
         names
             ? [
@@ -157,12 +212,14 @@ export function ForecastSummary({
                             <button
                                 type="button"
                                 className="button secondary"
+                                disabled={exportsWaiting}
                                 onClick={() => void copyPlan()}
                             >
                                 {t("copyPlan")}
                             </button>
                         )}
                         <ExportDownload
+                            disabled={exportsWaiting}
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
                                     scenario: scenario?.status ?? null,
@@ -214,6 +271,49 @@ export function ForecastSummary({
                 )}
                 {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
             </DayTotals>
+            {waitingForUpdate &&
+                (waitStatus.unlocked ? (
+                    <Notice warning>
+                        {previousWhen
+                            ? t("usingPreviousForecastAt", {
+                                  when: previousWhen,
+                              })
+                            : t("usingPreviousForecast")}
+                    </Notice>
+                ) : waitStatus.overdue ? (
+                    <Notice warning>
+                        <p>
+                            {previousWhen
+                                ? t("updateTakingLongAt", {
+                                      when: previousWhen,
+                                  })
+                                : t("updateTakingLong")}
+                        </p>
+                        <div className="button-group">
+                            <button
+                                type="button"
+                                className="button secondary"
+                                onClick={() =>
+                                    unlockUpdateWait(
+                                        forecast.plant_id,
+                                        forecast.date,
+                                        waitEpisode,
+                                    )
+                                }
+                            >
+                                {t("usePreviousForecast")}
+                            </button>
+                        </div>
+                    </Notice>
+                ) : (
+                    <Notice>
+                        {t(
+                            showCopyPlan
+                                ? "exportsWaitForUpdate"
+                                : "downloadWaitsForUpdate",
+                        )}
+                    </Notice>
+                ))}
             {version.asIssuedToggle && onToggleAsIssued && (
                 <p className="fine">
                     <button

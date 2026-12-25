@@ -228,6 +228,50 @@ def test_a_corrected_outage_takes_the_answer(site: CapacitySite) -> None:
     assert recorded(site) == [(STEP, 28, 112)]
 
 
+def test_total_inverter_power_is_saved_when_station_count_is_already_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = make_capacity_site(
+        monkeypatch, [period(STEP, 100, 130.48, 28), period(TODAY, 110, 140, 30)]
+    )
+    assert recorded(site) == [(STEP, 28, None), (TODAY, 30, None)]
+    blank = report(
+        site,
+        TODAY - 2 * DAY,
+        3,
+        ends_at=midnight(TODAY - DAY).isoformat(),
+        stations={"inverter_station_count": 28, "inverter_capacity_mw": None},
+    )
+    assert blank.status_code == 201, blank.content
+    assert recorded(site) == [(STEP, 28, None), (TODAY, 30, None)]
+    crossed = report(
+        site,
+        TODAY - DAY,
+        4,
+        stations={"inverter_station_count": 28, "inverter_capacity_mw": 112},
+    )
+    assert crossed.status_code == 400
+    assert recorded(site) == [(STEP, 28, None), (TODAY, 30, None)]
+    saved = report(
+        site,
+        TODAY - DAY,
+        4,
+        ends_at=midnight(TODAY).isoformat(),
+        stations={"inverter_station_count": 28, "inverter_capacity_mw": 112},
+    )
+    assert saved.status_code == 201, saved.content
+    assert recorded(site) == [(STEP, 28, 112), (TODAY, 30, None)]
+    conflict = report(
+        site,
+        TODAY - DAY,
+        5,
+        ends_at=midnight(TODAY).isoformat(),
+        stations={"inverter_station_count": 28, "inverter_capacity_mw": 110},
+    )
+    assert (conflict.status_code, conflict.json()["code"]) == (409, "capacity_entry_changed")
+    assert recorded(site) == [(STEP, 28, 112), (TODAY, 30, None)]
+
+
 def test_a_found_stop_of_one_station_takes_the_answer(site: CapacitySite) -> None:
     found = outage_card(site.plant, (MORNING - DAY, MORNING - DAY + timedelta(hours=3)))
     StopDecision.objects.create(

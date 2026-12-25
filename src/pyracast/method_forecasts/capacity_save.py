@@ -397,11 +397,15 @@ def _within_limits(row: Row, inverter_capacity_mw: float) -> bool:
 
 
 def _with_stations(row: Row, stated: StatedStations) -> Row:
-    if row.inverter_station_count is not None:
+    count = row.inverter_station_count
+    if count is not None and count != stated.count:
         return row
     power, total = row.inverter_capacity_mw, stated.inverter_capacity_mw
-    if power is None and total is not None and _within_limits(row, total):
+    all_station_ac = len(row.stations) == stated.count and _station_total(row) is not None
+    if power is None and total is not None and not all_station_ac and _within_limits(row, total):
         power = total
+    if count is not None and power == row.inverter_capacity_mw:
+        return row
     return replace(
         row,
         inverter_station_count=stated.count,

@@ -1,7 +1,7 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
-import type { PlantScope } from "@/lib/api";
+import type { Plant, PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import {
@@ -112,6 +112,7 @@ export function CandidateReview({
     timezone,
     outages,
     ceilings,
+    regime,
     permitted,
     onClose,
     onCurrent,
@@ -125,6 +126,7 @@ export function CandidateReview({
     timezone: string;
     outages?: readonly OutageRow[];
     ceilings?: Ceilings;
+    regime?: Plant["regime"];
     permitted: boolean;
     onClose: () => void;
     onCurrent: (candidate: Candidate) => void;
@@ -364,6 +366,7 @@ export function CandidateReview({
                                 timezone={timezone}
                                 outages={outages ?? []}
                                 ceilings={ceilings}
+                                regime={regime}
                                 inputUnits={inputUnits}
                                 dotIssue={dotIssue}
                                 onPanelsChange={() => {

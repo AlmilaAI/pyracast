@@ -567,3 +567,111 @@ test("a stop a colleague recorded meanwhile is named after the refusal", async (
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(record).toBeVisible();
 });
+
+test("total inverter power is asked once when station count is already set, with a blank path on, and expected return states its forecast rule", async ({
+    page,
+}) => {
+    await signIn(page, { language: "tr" });
+    const countedWithoutAc: CapacityRow = {
+        inverter_station_count: 20,
+        inverter_capacity_mw: null,
+        dc_capacity_mw: 60,
+        export_limit_mw: 50,
+    };
+    const served = await servePlant(page, [countedWithoutAc]);
+    const server = await serveOutageWrites(page, answers());
+    await openPlant(page, "Kesintiler");
+    await reportOutage(page, "İnverter istasyonları devre dışı");
+
+    const power = page.getByLabel(
+        "İnverterlerin toplam gücü (MW AC), bilmiyorsanız boş bırakın",
+    );
+    await expect(power).toBeVisible();
+    await expect(
+        page.getByText(
+            "Kayıtlı değil; olmadan öğle saatlerindeki tahmin düşmez. Tek hat şemasında yazar.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(page.getByLabel("Kaç inverter istasyonu var?")).toHaveCount(0);
+
+    // Expected return day clearly states it does not change the forecast.
+    await page.getByText("Beklenen dönüş günü ekle", { exact: true }).click();
+    await expect(
+        page.getByText(
+            "Tahmini değiştirmez; o gün yeniden devrede olup olmadığını sorarız.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    // Leaving inverter power blank submits cleanly without modifying capacity.
+    await station(page, "İstasyon 2").check();
+    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    await expect.poll(() => server.writes.length).toBe(1);
+    expect(server.writes[0]!.body).not.toHaveProperty("stations");
+
+    // Entering inverter power saves it alongside the outage, after which it is not asked again.
+    await reportOutage(page, "İnverter istasyonları devre dışı");
+    await power.fill("52");
+    await station(page, "İstasyon 3").check();
+    served.change([{ ...countedWithoutAc, inverter_capacity_mw: 52 }]);
+    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    await expect.poll(() => server.writes.length).toBe(2);
+    expect(server.writes[1]!.body).toMatchObject({
+        stations: {
+            inverter_station_count: 20,
+            inverter_capacity_mw: 52,
+        },
+    });
+
+    await reportOutage(page, "İnverter istasyonları devre dışı");
+    await expect(power).toHaveCount(0);
+    expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test("panel power left shows in-service power now and persistence note while other losses are open", async ({
+    page,
+}) => {
+    await signIn(page, { language: "tr" });
+    await servePlant(page, [
+        {
+            inverter_station_count: 20,
+            inverter_capacity_mw: 50,
+            dc_capacity_mw: 60,
+            export_limit_mw: 50,
+        },
+    ]);
+    await serveOutageWrites(page, answers(), [
+        {
+            ...activeOutage,
+            id: 61,
+            title: "İstasyon arızası",
+            effect: "stations_out",
+            stations_out: [4, 5, 6, 7],
+            starts_at: "2026-11-08T21:00:00Z",
+        },
+    ]);
+    await openPlant(page, "Kesintiler");
+    await reportOutage(page, "Panellerin bir kısmı devre dışı");
+
+    await expect(
+        page.getByText("Kurulu: 60 MWp · Şu an devrede: 48\u00a0MWp", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "Tüm arızalardan sonra kalan toplamı girin. Bu sınır, diğer kesintiler bitse bile bu kayıt sonlanana kadar geçerli kalır.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    // Entering an end date (closed outage) returns to the plain installed ceiling.
+    await page
+        .getByLabel("Devreye girdiği gün (isteğe bağlı)")
+        .fill("2026-11-11");
+    await expect(
+        page.getByText("Kurulu: 60 MWp", { exact: true }),
+    ).toBeVisible();
+    expect(await accessibilityViolations(page)).toEqual([]);
+});

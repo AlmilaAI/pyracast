@@ -1,6 +1,6 @@
 "use client";
 import type { Forecast, PlantScope } from "@/lib/api";
-import { useApiQuery, type Loaded } from "@/lib/api/query";
+import { useApiQuery, type Loaded, type PollCadence } from "@/lib/api/query";
 
 export const FORECAST =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/";
@@ -16,7 +16,7 @@ export type ForecastRequest = {
     issueKey?: string;
 };
 
-export type ForecastQuery = ForecastRequest & { poll: number | false };
+export type ForecastQuery = ForecastRequest & { poll: PollCadence<Forecast> };
 
 export function forecastRequest({
     scope,

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
+import { UPDATE_WAIT_UNLOCK_MS } from "@/lib/forecast-update-wait";
 import type { components } from "@/lib/schema";
 import { expect, test } from "./support/test";
 import {
@@ -1395,5 +1396,144 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(
             singleDayReceipt.getByRole("link", { name: "View forecast" }),
         ).toHaveAttribute("href", `${plantPath}/forecast/?date=2026-10-20`);
+    });
+
+    test("copy and Excel wait while the forecast is updating, return automatically when ready, and unlock knowingly after a hang", async ({
+        page,
+    }) => {
+        await page.addInitScript(() => {
+            const log: string[] = [];
+            (window as Window & { __copied?: string[] }).__copied = log;
+            Object.defineProperty(navigator, "clipboard", {
+                configurable: true,
+                value: {
+                    writeText: (text: string) => {
+                        log.push(text);
+                        return Promise.resolve();
+                    },
+                },
+            });
+        });
+        await setupPlantApp(page, { role: "admin", language: "tr" });
+        const start = Date.parse("2026-11-12T00:00:00+03:00");
+        const HOUR = 3_600_000;
+        const fullDay = (
+            energy: number,
+            state: "updating" | "updated",
+            updatedAt: string | null,
+        ) =>
+            answer("PlantForecastOutput", {
+                date: "2026-11-12",
+                timezone: region.timezone,
+                freshness: "fresh",
+                issue: {
+                    slot_at: "2026-11-11T05:40:00Z",
+                    issued_at: "2026-11-11T05:45:00Z",
+                },
+                forecast_reasons: [],
+                forecast_update: {
+                    state,
+                    updated_at: updatedAt,
+                    as_issued_available: state === "updated",
+                    showing_as_issued: false,
+                },
+                result: {
+                    start: new Date(start).toISOString(),
+                    end: new Date(start + 24 * HOUR).toISOString(),
+                    complete: true,
+                    energy_mwh: energy,
+                    resolution_minutes: 60,
+                    daylight: {
+                        status: "normal",
+                        complete: true,
+                        windows: [
+                            {
+                                start: new Date(start + 7 * HOUR).toISOString(),
+                                end: new Date(start + 17 * HOUR).toISOString(),
+                            },
+                        ],
+                    },
+                    intervals: Array.from({ length: 24 }, (_, hour) => ({
+                        start: new Date(start + hour * HOUR).toISOString(),
+                        end: new Date(start + (hour + 1) * HOUR).toISOString(),
+                        mean_power_mw: hour === 12 ? energy : 0,
+                        energy_mwh: hour === 12 ? energy : 0,
+                    })),
+                },
+                retrospective: null,
+            });
+        let phase: "updating" | "updated" = "updating";
+        await page.route("**/api/**/plants/*/forecast/**", (route) =>
+            route.fulfill({
+                json:
+                    phase === "updating"
+                        ? fullDay(50, "updating", null)
+                        : fullDay(40, "updated", "2026-11-11T12:01:10Z"),
+            }),
+        );
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
+        const copyBtn = page.getByRole("button", {
+            name: "24 saati kopyala (MWh)",
+            exact: true,
+        });
+        const excelBtn = page.getByRole("button", {
+            name: "Excel indir",
+            exact: true,
+        });
+        await expect(copyBtn).toBeDisabled();
+        await expect(excelBtn).toBeDisabled();
+        await expect(
+            page.getByText(
+                "Yeni tahmin hesaplanıyor; hazır olunca kopyalama ve Excel açılır.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+
+        // If the renewal hangs past 60s, the engineer can explicitly unlock the previous figure.
+        await page.clock.fastForward(UPDATE_WAIT_UNLOCK_MS);
+        const unlockBtn = page.getByRole("button", {
+            name: "Önceki tahmini yine de kullan",
+            exact: true,
+        });
+        await expect(unlockBtn).toBeVisible();
+        await unlockBtn.click();
+        await expect(copyBtn).toBeEnabled();
+        await expect(excelBtn).toBeEnabled();
+        await expect(
+            page.getByText(
+                "Önceki tahmin (08:45) kullanılıyor; güncelleme hâlâ sürüyor.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await copyBtn.click();
+        expect(
+            await page.evaluate(
+                () =>
+                    (
+                        window as Window & { __copied?: string[] }
+                    ).__copied?.[0]?.split("\n")[12],
+            ),
+        ).toBe("50,000");
+
+        // Once the new figure arrives via automatic 10s poll, the warning clears and the new figure copies.
+        phase = "updated";
+        await page.clock.fastForward(10_000);
+        await expect(page.getByText("Güncellendi 15:01")).toBeVisible();
+        await expect(page.getByText(/Önceki tahmin.*kullanılıyor/)).toHaveCount(
+            0,
+        );
+        await expect(copyBtn).toBeEnabled();
+        await expect(excelBtn).toBeEnabled();
+        await copyBtn.click();
+        expect(
+            await page.evaluate(
+                () =>
+                    (
+                        window as Window & { __copied?: string[] }
+                    ).__copied?.[1]?.split("\n")[12],
+            ),
+        ).toBe("40,000");
     });
 });

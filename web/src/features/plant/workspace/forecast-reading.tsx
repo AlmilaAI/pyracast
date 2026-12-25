@@ -32,6 +32,7 @@ export function PlantForecast({
                             <ForecastPanel
                                 forecast={forecast}
                                 retrying={Boolean(resource.retryAfter)}
+                                refreshing={resource.refreshing}
                                 productionFromFiles={productionFromFiles}
                                 afterTotal={afterTotal}
                                 afterHours={afterHours}

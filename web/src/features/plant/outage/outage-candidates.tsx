@@ -1,7 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { PlantScope } from "@/lib/api";
+import type { Plant, PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { cadence, useApiList } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
@@ -207,6 +207,7 @@ export function OutageCandidates({
     locked,
     outages,
     ceilings,
+    regime,
     reviewId,
     onReview,
     onReport,
@@ -220,6 +221,7 @@ export function OutageCandidates({
     locked: boolean;
     outages?: readonly OutageRow[];
     ceilings?: Ceilings;
+    regime?: Plant["regime"];
     reviewId: number | null;
     onReview: (id: number | null) => void;
     // Opens the outage form with a full stop, for a member who may propose one.
@@ -434,6 +436,7 @@ export function OutageCandidates({
                                             timezone={timezone}
                                             outages={outages}
                                             ceilings={ceilings}
+                                            regime={regime}
                                             permitted={
                                                 direct && !resource.denied
                                             }

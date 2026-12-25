@@ -292,6 +292,7 @@ export function PlantWorkspace({
                             <Outages
                                 configuration={configuration}
                                 capacity={currentPlant.capacity}
+                                regime={currentPlant.regime}
                                 scope={scope}
                                 timezone={timezone}
                                 onChanged={changed}

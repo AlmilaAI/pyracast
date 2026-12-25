@@ -15,7 +15,8 @@
 - While a plant's [delivery is off](forecast-email.md#settings), the last visible day is the first day off or
   yesterday, whichever is later.
 - Today and later keep `live_selection` over all live options, intraday too, and show update state
-  (`Updating`, `Updated`, or failure text with displayed forecast time); only scheduled retries send
+  (`Updating`, `Updated`, or failure text with displayed forecast time); while updating, copy and Excel wait until
+  the new figure arrives (with an explicit override after 60 s), and only scheduled retries send
   `Retry-After`.
 - Past days (`D < plant today`) in Comparison, Forecast online, saved days and `best_selection` share one
   selection (`past_days` in `src/pyracast/plants/issue_choice.py`): only

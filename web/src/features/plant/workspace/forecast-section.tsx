@@ -23,6 +23,8 @@ import { StopNotice } from "../stop-notice";
 
 type ChosenUpdate = { date: string; id: number; at: string };
 
+const UPDATING_POLL_MS = 10_000;
+
 function optionTime(option: components["schemas"]["ForecastOptionOutput"]) {
     return option.slot_at ?? option.fetched_at;
 }
@@ -66,7 +68,13 @@ export function ForecastSection({
         scope,
         date,
         forecastInterval,
-        poll: date >= plantDay(timezone, -1) ? cadence.live : false,
+        poll:
+            date >= plantDay(timezone, -1)
+                ? (data) =>
+                      data?.forecast_update?.state === "updating"
+                          ? UPDATING_POLL_MS
+                          : cadence.live
+                : false,
     };
     const forecastId = typeof chosen === "number" ? chosen : undefined;
     const best = chosen === "best";
