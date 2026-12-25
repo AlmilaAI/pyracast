@@ -529,23 +529,26 @@ def _days_by_version(call_issues: list[MethodIssue]) -> dict[str, tuple[date, ..
     return {version: tuple(sorted(days[version])) for version in sorted(days)}
 
 
-@dataclass(frozen=True, slots=True)
-class _ByVersion:
-    version: str
-    days: dict[date, ComputedDay]
+type _Answers = dict[date, tuple[str, ComputedDay]]
 
 
-def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> _ByVersion:
+def _answers(version: str, days: tuple[date, ...], prepared: Prepared) -> _Answers:
+    return {day.day: (version, day) for day in issue.compute_version(version, prepared, days)}
+
+
+def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> _Answers:
     """Where the changed record leaves what the version learnt, or only a later release knows the
-    version, the one of a long record answers: a stale day would hide the outage."""
+    version, the one of the day's record answers: a stale day would hide the outage."""
     asked = tuple(day for day in days if day in prepared.inputs.target_days)
     try:
-        computed = issue.compute_version(version, prepared, asked)
+        return _answers(version, asked, prepared)
     except (WithheldError, issue.UnknownVersionError) as reason:
         logger.warning("forecast_update_withheld version=%s reason=%s", version, reason)
-        version = issue.LONG_RECORD_VERSION
-        computed = issue.compute_version(version, prepared, asked)
-    return _ByVersion(version, {day.day: day for day in computed})
+    by_record = issue.versions_by_record(prepared)
+    answers: _Answers = {}
+    for day in asked:
+        answers |= _answers(by_record[day], (day,), prepared)
+    return answers
 
 
 def _computed_days(
@@ -558,10 +561,10 @@ def _computed_days(
     }
     computed = {}
     for row in call_issues:
-        answer = by_version[row.version]
-        day = answer.days.get(row.target_date)
-        if day is None:
+        answer = by_version[row.version].get(row.target_date)
+        if answer is None:
             raise _PermanentRefusalError(ForecastUpdateRefusalReason.METHOD_ERROR, "missing_day")
+        version, day = answer
         if day.status != "issued":
             raise _PermanentRefusalError(
                 ForecastUpdateRefusalReason.INSUFFICIENT_HISTORY
@@ -569,7 +572,7 @@ def _computed_days(
                 else ForecastUpdateRefusalReason.METHOD_ERROR,
                 day.status,
             )
-        computed[row.pk] = answer.version, day
+        computed[row.pk] = version, day
     return computed
 
 

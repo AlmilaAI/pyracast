@@ -61,10 +61,10 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   (`pyracast.forecast_method.contract.DayStages`), or is issued without them.
 
 ## By the record
-`src/pyracast/shared_correction/` holds three versions. `open-blend-v5` issues the days with fewer than
-`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them. With more, `open-blend-v6` issues
-tomorrow and `open-blend-v5-shared` today and the day after. Where one fails or withholds a day the next
-answers: v6, v5-shared, `open-blend-v4`.
+`src/pyracast/shared_correction/` holds three versions: `open-blend-v6` for tomorrow, from the seventh counted
+day on; for today and the day after `open-blend-v5`, or `open-blend-v5-shared` from
+`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days on. Where one fails or withholds a day the next
+answers: v6, that of the record, `open-blend-v4`.
 - `TOMORROW_VERSION` and `LONG_RECORD_VERSION` in `pyracast.method_forecasts.issue`, set to an earlier version,
   return every plant to it; stored days keep theirs. A release with
   `pyracast.method_forecasts.issue.UnknownVersionError` shows and mails later releases' days, recomputing one

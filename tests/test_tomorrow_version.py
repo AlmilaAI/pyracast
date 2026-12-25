@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from threading import Barrier
-from types import MappingProxyType
 
 import pytest
 from django.conf import LazySettings
@@ -16,10 +15,8 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.forecast_method.contract import Site
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts import forecast_update_runtime as updates
 from pyracast.method_forecasts import inputs, issue
 from pyracast.method_forecasts.centre_weather import read_centre
-from pyracast.method_forecasts.forecast_update_scope import DueCall
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.replay_reads import run_arm
@@ -28,7 +25,7 @@ from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, check, 
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import capacity_rows
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantCapacity
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
 from pyracast.shared_correction import day_net
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
@@ -39,8 +36,8 @@ from pyracast.weather_centres.runs import (
     evening_run,
     morning_run,
 )
-from tests.support import morning_history
-from tests.support.centre_weather import cloud_of, keep, keep_history, weather_hour
+from tests.support.centre_weather import keep
+from tests.support.clouded_morning import CENTRE_DAYS, SITE, clouded_plant, updated
 from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.method_issues import enrol_capacity
 from tests.support.morning_history import (
@@ -52,49 +49,21 @@ from tests.support.morning_history import (
     TODAY,
     TOMORROW,
     WINDOW,
-    make_tracker_site,
     run_morning_schedule,
-    seed_meter_days,
-    seed_weather_history,
-    solar_transport,
 )
 from tests.support.refused_tables import locked
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 NEW, SHARED, USUAL = "open-blend-v6", "open-blend-v5-shared", "open-blend-v4"
-SITE = Site(39.0, 35.0, 1000.0)
 RECORD_DAYS = 181
-CENTRE_DAYS = 40
 MINUTE = timedelta(minutes=1)
-
-
-def _shine(monkeypatch: pytest.MonkeyPatch, named_after: timedelta) -> None:
-    monkeypatch.setattr(
-        morning_history,
-        "_solar_point",
-        lambda at, model: weather_hour(
-            SITE, at - named_after, morning_history.MODEL_FACTORS[model]
-        ),
-    )
 
 
 @pytest.fixture
 def owner(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> User:
     """Of one plant with a long record, whose centres' runs are held until today."""
-    solar_transport(monkeypatch, settings)
-    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
-    first = TODAY - RECORD_DAYS * DAY
-    member, _, _, _, plant = make_tracker_site(label="tomorrow", first_day=first)
-    _shine(monkeypatch, timedelta(0))
-    seed_weather_history(39.0, 35.0, first, TODAY - DAY)
-    seed_meter_days(
-        plant, member, first, TODAY - DAY, share=lambda hour: 0.6 * cloud_of(hour.date())
-    )
-    # The provider names an hour by its end.
-    _shine(monkeypatch, HOUR)
-    keep_history(SITE, TODAY - CENTRE_DAYS * DAY, TODAY)
-    return member
+    return clouded_plant(monkeypatch, settings, RECORD_DAYS)[0]
 
 
 @pytest.fixture
@@ -207,28 +176,6 @@ def test_an_issue_is_computed_again_from_the_runs_it_recorded(
     assert not recorded_inputs_match(row, prepared)
 
 
-def _updated(rows: list[MethodIssue], capacity: PlantCapacity) -> dict[int, updates._Recalculated]:
-    (group,) = updates._prepared_together(rows)
-    due = DueCall(
-        call_key=(rows[0].plant_id, REFERENCE, REFERENCE),  # type: ignore[arg-type]
-        lane="",
-        priority_band=0,
-        focus_date=TOMORROW,
-        directly_covered=True,
-        automatic_candidate=True,
-        target_call_fingerprint="",
-        reason="",
-        target_days=(TOMORROW, AFTER),
-        issue_ids=tuple(row.pk for row in rows),
-        day_fingerprints=MappingProxyType({}),
-        incident_revision_ids=(),
-        capacity=capacity,
-    )
-    return updates._recalculate(
-        group, due, "Europe/Istanbul", known_at=REFERENCE + HOUR, started=0.0
-    )
-
-
 def _days_ahead() -> list[MethodIssue]:
     rows = list(MethodIssue.objects.filter(target_date__gt=TODAY).order_by("-target_date"))
     assert [row.version for row in rows] == [SHARED, NEW]
@@ -242,7 +189,7 @@ def test_an_update_computes_each_day_with_its_own_version(
     run_morning_schedule(plant, monkeypatch)
     rows = _days_ahead()
 
-    again = _updated(rows, rows[0].capacity)
+    again = updated(rows, rows[0].capacity)
 
     for row in rows:
         assert again[row.pk].values["steps"] == row.steps
@@ -260,7 +207,7 @@ def test_fewer_panels_than_the_version_learnt_update_tomorrow_with_the_one_befor
     (held,) = capacity_rows(rows[0].capacity)
     fewer = enrol_capacity(plant, owner, REFERENCE + HOUR, (replace(held, dc_capacity_mw=80.0),))
 
-    again = _updated(rows, fewer)
+    again = updated(rows, fewer)
 
     assert "reason=outside_what_was_learnt:dcac" in caplog.text
     for row in rows:
@@ -284,7 +231,7 @@ def test_fewer_panels_update_a_day_of_a_later_release_with_the_version_of_a_long
     (held,) = capacity_rows(row.capacity)
     fewer = enrol_capacity(plant, owner, REFERENCE + HOUR, (replace(held, dc_capacity_mw=80.0),))
 
-    again = _updated([row], fewer)[row.pk]
+    again = updated([row], fewer)[row.pk]
 
     assert "version=open-blend-v99 reason=unknown_version:open-blend-v99" in caplog.text
     payloads, steps = again.values["payloads"], again.values["steps"]

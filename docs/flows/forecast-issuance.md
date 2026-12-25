@@ -19,10 +19,10 @@ per plant for today and the following two days.
   correct both.
 - Fewer than seven counted days add no requests, write refusals at window end and keep catch-ups.
   Reads show a refusal's counts only when it matches current configuration, capacity and facts.
-- `src/pyracast/method_forecasts/issue.py` picks each target day's version
+- `src/pyracast/method_forecasts/issue.py` picks each day's version
   [by its record](../FORECAST_METHOD.md#by-the-record). The next version stands in where one fails
-  (`method_version_failed`) or withholds a long record's day (`method_version_withheld`), `open-blend-v4`
-  last and for a short record's past days. A short record's level above the declared power is stored as `facts_incomplete`.
+  (`method_version_failed`) or withholds a day (`method_version_withheld`), `open-blend-v4`
+  last and for a short record's past days. Its level above the declared power is stored as `facts_incomplete`.
   One customer-visible and one shadow row per plant, slot and day (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py`
@@ -50,7 +50,7 @@ per plant for today and the following two days.
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
 - Buyers share leases and rate limits; [account refusals](hosted-weather.md#point-feeds) stop history
   work, not morning fallbacks.
-- Live issues (`origin='live'`) stay immutable for mail and as-issued evaluation readers; later outage or
+- Live issues (`origin='live'`) stay immutable for mail and as-issued readers; later outage or
   capacity changes append `MethodIssueVersion` rows (or `MethodIssueRefusal` rows on permanent refusal) from
   each live call's recorded weather and pre-exclusion meter inputs without provider calls, bounding
   same-day replay meters before local midnight. [Past-day estimates](retrospective-values.md)
