@@ -515,7 +515,9 @@ def test_only_whole_scored_hours_can_establish_a_change() -> None:
         TOMORROW, None, None, outage_status=None, report_interval=15, timezone="Europe/Istanbul"
     )
     units = display_units_for(100, "licensed")
-    assert not update_assessment.material_energy_change(day, day, units, (), ())
+    assert not update_assessment.material_energy_change(
+        day, day, units, (), (), outages_changed=True
+    )
     incomplete = ReportInterval(SLOT, SLOT + HOUR, None, None, False, False)
     incomplete_day = replace(day, intervals=(incomplete,))
     assert hourly_decimal_values(incomplete_day, figure(incomplete_day)) == {}
