@@ -27,7 +27,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
-from pyracast.hosted_weather.roads import denied_everywhere, weather_refusal
+from pyracast.hosted_weather.roads import weather_refusal
 from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.fetching import LAST_REQUEST_START
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
@@ -147,7 +147,7 @@ def test_a_paid_service_that_does_not_serve_leaves_the_morning_whole(
     assert _roads(morning) == ["paid", *["free"] * MEMBERS]
     assert all("apikey" not in r.url.params for r in morning.received if not _paid(r))
     job = morning.job()
-    assert (job.status, job.key_refused, job.requests_blocked_until) == ("succeeded", False, None)
+    assert (job.status, job.requests_blocked_until) == ("succeeded", None)
     rows = list(morning.rows())
     assert [row.status for row in rows] == ["issued"] * 3
     assert all("access" not in row.inputs["provider_outcomes"] for row in rows)
@@ -242,7 +242,6 @@ def test_a_paused_key_and_a_refused_free_road_leave_only_the_store(morning: Morn
     morning.transport(lambda _: key_refusal(403))
     morning.cycle(REFERENCE + TICK)
     assert _roads(morning) == ["free"]
-    assert not denied_everywhere(Mode.PAID)
     assert weather_refusal(Mode.PAID)
     assert delivery_health(morning.now).alarms["weather_without_access"] == 1
 

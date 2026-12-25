@@ -69,13 +69,18 @@ def _made_at(option: ForecastOption, zone: ZoneInfo) -> time | None:
     return option.committed_at.astimezone(zone).time().replace(second=0, microsecond=0, fold=0)
 
 
+def shows_a_copy(positive_plan_hours: int) -> bool:
+    """Fewer hours cannot tell a copied plan from one that happens to agree."""
+    return positive_plan_hours >= MIN_POSITIVE_PLAN_HOURS
+
+
 def match_plan_to_forecast(
     compared_plan: IntervalEnergies,
     compared_forecast: Mapping[IntervalKey, Decimal | None],
     newest_first: Sequence[ForecastOption],
     zone: ZoneInfo,
 ) -> PlanForecastMatch | None:
-    if sum(planned > 0 for planned in compared_plan.values()) < MIN_POSITIVE_PLAN_HOURS:
+    if not shows_a_copy(sum(planned > 0 for planned in compared_plan.values())):
         return None
     quantum = Decimal(1).scaleb(-max(_decimal_places(value) for value in compared_plan.values()))
     if _plan_equals_forecast(compared_plan, compared_forecast, quantum=quantum):

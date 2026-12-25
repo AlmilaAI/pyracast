@@ -1,10 +1,8 @@
-from django.db.models import Exists, Q
-
 from pyracast.openmeteo.access import ROADS, Mode, Road
 from pyracast.openmeteo.client import HOSTS, Endpoint
 from pyracast.openmeteo.series import Model
 
-from .capacity import account_refusal, open_denials, provider_denial, refused_satellites
+from .capacity import account_refusal, refused_satellites
 from .models import WeatherService
 from .plan import HistoryItem
 
@@ -39,27 +37,12 @@ def open_road(mode: Mode, endpoint: Endpoint) -> Road:
     return next_open_road(mode, first, endpoint) or first
 
 
-def _refusal(mode: Mode, endpoint: Endpoint) -> str:
+def weather_refusal(mode: Mode) -> str:
+    """Why no road brings the history; empty while one is open."""
     reasons = []
     for road in ROADS[mode]:
-        reason = _closed(road, endpoint)
+        reason = _closed(road, HISTORY_ENDPOINT)
         if not reason:
             return ""
         reasons.append(reason)
     return reasons[0]
-
-
-def weather_refusal(mode: Mode) -> str:
-    """Why no road brings the history; empty while one is open."""
-    return _refusal(mode, HISTORY_ENDPOINT)
-
-
-def denied_everywhere(mode: Mode) -> str:
-    """What a service answered when it refused us and no other road is open."""
-    if not open_denials(*ROADS[mode]).exists() or not _refusal(mode, Endpoint.SINGLE_RUNS):
-        return ""
-    return next(filter(None, map(provider_denial, ROADS[mode])), "")
-
-
-def no_road_open(mode: Mode) -> Q:
-    return Q(*(Exists(open_denials(road)) for road in ROADS[mode]))

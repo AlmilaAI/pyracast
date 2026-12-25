@@ -662,7 +662,7 @@ def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
         computable_period(plant, at)
         in_update_window(at)
         night_jobs(meter, NEXT_NIGHT)
-        _current(job)
+        _current(job, REFERENCE)
 
     assert not [
         query["sql"] for query in statements if "forecasts_collectionschedule" in query["sql"]

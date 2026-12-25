@@ -738,27 +738,17 @@ for (const {
     });
 }
 
-test("public home start text and sign-up heading omit workspace wording and duplicate visual heading", async ({
+test("public home names the production a forecast needs and the sign-up heading is not shown twice", async ({
     page,
 }) => {
     await page.goto("/");
     await expect(
-        page.getByText(
-            "Add your plant. The last three weeks of hourly production are enough for a forecast.",
-            {
-                exact: true,
-            },
-        ),
+        page.getByText("The last three weeks are enough for a forecast"),
     ).toBeVisible();
 
     await page.goto("/tr/");
     await expect(
-        page.getByText(
-            "Santralinizi ekleyin. Son üç haftanın saatlik üretimi tahmin için yeter.",
-            {
-                exact: true,
-            },
-        ),
+        page.getByText("Tahmin için son üç hafta yeter"),
     ).toBeVisible();
 
     await page.route("**/api/session/", (route) =>

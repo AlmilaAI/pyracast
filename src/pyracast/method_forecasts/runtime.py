@@ -22,7 +22,6 @@ from pyracast.forecast_method.contract import Member, PlantFacts
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, MorningOpportunity
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
-from pyracast.hosted_weather.roads import denied_everywhere
 from pyracast.hosted_weather.selection import summaries, summary
 from pyracast.incidents.models import (
     IncidentRevision,
@@ -30,7 +29,7 @@ from pyracast.incidents.models import (
     OutageCandidateKind,
     OutageReviewStatus,
 )
-from pyracast.openmeteo.access import Mode, configured_access
+from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import begun_by, capacity_rows, latest_capacity
 from pyracast.plants.layout import layout_refusal
@@ -72,7 +71,6 @@ from .checking import (
 )
 from .fetching import (
     COMPUTE_START_LIMIT,
-    KEY_REFUSED,
     LAST_REQUEST_START,
     LeaseLostError,
     RunCheck,
@@ -95,7 +93,7 @@ from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
 from .retrospective_throttle import live_work_open
-from .slots import WAITING, due_slot_jobs, issuable, refusal_cleared
+from .slots import WAITING, due_slot_jobs, issuable
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +309,6 @@ def _wait_until(job: MethodSlotJob, at: datetime, *, error: str) -> None:
             "lease_expires_at",
             "attempts",
             "check_retry",
-            "key_refused",
         )
     )
 
@@ -328,14 +325,6 @@ def _schedule_check(job: MethodSlotJob, at: datetime, phase: SlotPhase) -> None:
     _wait_until(job, at, error="")
 
 
-def _conclude(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "") -> None:
-    if job.key_refused and refusal_cleared(job.slot_at, now):
-        job.key_refused = False
-        _schedule_check(job, catch_up_checks(job.slot_at)[0], SlotPhase.CATCH_UP)
-    else:
-        _end(job, status, now, error)
-
-
 @dataclass(frozen=True)
 class DeferredCheck:
     at: datetime
@@ -349,11 +338,12 @@ def _peek_check(job: MethodSlotJob, now: datetime) -> datetime | DeferredCheck:
     phase = SlotPhase(job.phase)
     due = due_check(job.slot_at, phase, now)
     fresh = job.status != SlotStatus.RUNNING
-    if due is not None:
-        if fresh and not job.key_refused and (started is None or due > started):
-            return due
-        if job.key_refused or (fresh and job.last_error and due == started):
-            return due
+    if (
+        due is not None
+        and fresh
+        and (started is None or due > started or (job.last_error and due == started))
+    ):
+        return due
     catch_up = catch_up_checks(job.slot_at)
     checks = window_checks(job.slot_at) if phase == SlotPhase.WINDOW else catch_up
     if (future := next_check(checks, now)) is not None:
@@ -379,11 +369,11 @@ def _exhaust(
     _record_missing(job, site, configuration, status, outcomes, job.slot_at, unwritten)
     following = (
         next_catch_up(job.slot_at, now, job.started_check_at)
-        if job.phase == SlotPhase.WINDOW and not job.key_refused
+        if job.phase == SlotPhase.WINDOW
         else None
     )
     if following is None:
-        _conclude(job, SlotStatus.FAILED, now, error)
+        _end(job, SlotStatus.FAILED, now, error)
     else:
         _schedule_check(job, following, SlotPhase.CATCH_UP)
 
@@ -394,18 +384,6 @@ def _configuration(job: MethodSlotJob) -> PlantConfiguration | None:
         .order_by("-revision")
         .first()
     )
-
-
-def _access_outcomes(job: MethodSlotJob) -> dict[str, str]:
-    if not job.key_refused:
-        return {}
-    if job.check_retry and (saved := job.check_retry["outcomes"].get("access")):
-        return {"access": saved}
-    try:
-        mode = configured_access().mode
-    except OpenMeteoError:
-        mode = Mode.PAID
-    return {"access": denied_everywhere(mode) or KEY_REFUSED}
 
 
 def _await_weather(job: MethodSlotJob, now: datetime) -> None:
@@ -517,7 +495,7 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
             site = _site(job, facts, capacity, Mode.PAID, configuration)
             days = checked_days(site, configuration, late_claim_at(job.slot_at, now))
             unwritten = Progress(_held_issues(job)).unwritten(days)
-            _exhaust(job, site, configuration, unwritten, _access_outcomes(job), now)
+            _exhaust(job, site, configuration, unwritten, {}, now)
             return None
         check = _peek_check(job, now)
         if isinstance(check, DeferredCheck):
@@ -529,7 +507,6 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
             if view is not None:
                 if not _matches(view, region, check_at, prepared.mode):
                     return Repeek()
-                job.key_refused |= view.key_refused
                 if view.blocked_until:
                     job.requests_blocked_until = max(
                         job.requests_blocked_until or view.blocked_until, view.blocked_until
@@ -552,7 +529,6 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
                 "lease_token",
                 "lease_expires_at",
                 "started_check_at",
-                "key_refused",
                 "requests_blocked_until",
             )
         )
@@ -749,14 +725,14 @@ def _finish(
         job.check_retry = None
         gaps = (
             _previous_permanent_gaps(job, lease.check_at)
-            if not check.refused and (check.catch_up or check.ends_window)
+            if check.catch_up or check.ends_window
             else set()
         )
         if following := check.following(now, gaps):
             phase, at = following
             _schedule_check(job, at, phase)
         else:
-            _conclude(job, SlotStatus.SUCCEEDED, now)
+            _end(job, SlotStatus.SUCCEEDED, now)
 
 
 def _record_missing(
@@ -805,7 +781,7 @@ def _fail(
                 job, site, lease.configuration, status, outcomes, writable.label, missing
             )
             job.attempts -= 1
-            _conclude(job, SlotStatus.FAILED, now, error)
+            _end(job, SlotStatus.FAILED, now, error)
         elif METHOD_ISSUE.exhausted(job.attempts):
             unwritten = progress.unwritten(writable.days)
             _exhaust(
@@ -829,7 +805,6 @@ def _record_refused_days(
     lease: Lease,
     site: WeatherSite,
     refused: dict[date, MethodIssueStatus],
-    outcomes: dict[str, str],
     label: datetime,
     unwritten: tuple[date, ...],
 ) -> None:
@@ -839,9 +814,7 @@ def _record_refused_days(
         if current := lease.current():
             job, _ = current
             for day in unwritten:
-                _record_missing(
-                    job, site, lease.configuration, refused[day], outcomes, label, (day,)
-                )
+                _record_missing(job, site, lease.configuration, refused[day], {}, label, (day,))
 
 
 def _site(
@@ -935,13 +908,12 @@ def _deliver_check(
         if replay is None
         else replay.label(job.slot_at)
     )
-    errors = _access_outcomes(job)
     refused = _refused_days(lease, days)
     if refused and len(refused) == len(days):
         reason = refused[days[0]]
-        _fail(lease, site, Writable(days, label), reason, errors, error=reason)
+        _fail(lease, site, Writable(days, label), reason, {}, error=reason)
         return
-    _record_refused_days(lease, site, refused, errors, label, progress.unwritten(refused))
+    _record_refused_days(lease, site, refused, label, progress.unwritten(refused))
     days = tuple(day for day in days if day not in refused)
     if prepared.fault:
         fault = prepared.fault
@@ -953,7 +925,7 @@ def _deliver_check(
             MethodIssueStatus.ATTEMPTS_EXHAUSTED
             if access_error
             else MethodIssueStatus.METHOD_ERROR,
-            (errors or {"access": fault.code}) if isinstance(fault, OpenMeteoError) else errors,
+            {"access": fault.code} if isinstance(fault, OpenMeteoError) else {},
             error=fault.code if isinstance(fault, OpenMeteoError) else "method_error",
             retry=True,
         )
@@ -988,7 +960,6 @@ def _deliver_check(
                     (),
                     errors,
                     catch_up=catch_up,
-                    refused=job.key_refused,
                     days=days,
                 )
                 commit_label = attempt.label(job.slot_at)
@@ -1015,7 +986,6 @@ def _deliver_check(
             attempt.runs,
             attempt.outcomes,
             catch_up=catch_up,
-            refused=job.key_refused,
             days=days,
         )
         _check(lease, check, attempt, check.ready(needed), elapsed)

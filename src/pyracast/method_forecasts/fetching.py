@@ -60,7 +60,6 @@ from .gate import DAY, gate_run, previous_run, target_candidates
 COMPUTE_RESERVE = timedelta(seconds=120)
 COMPUTE_START_LIMIT = (TIME_LIMIT - COMPUTE_RESERVE).total_seconds()
 LAST_REQUEST_START = COMPUTE_START_LIMIT - PROVIDER_REQUEST.total_seconds()
-KEY_REFUSED = "provider_access_denied"
 REQUEST_PREVIOUS = True
 
 
@@ -245,13 +244,11 @@ class Fetches:
     clock: Callable[[], datetime]
     wait: Callable[[float], None]
     authorized: Callable[[], bool] | None = None
-    key_refused: bool = False
     blocked_until: datetime | None = None
     yielded: set[HistoryItem] = field(default_factory=set)
     outcomes: dict[str, str] = field(default_factory=dict)
     roads: list[Road] = field(init=False)
     road: Access = field(init=False)
-    may_answer_later: bool = False
 
     def __post_init__(self) -> None:
         self.roads = [*ROADS[self.access.mode]]
@@ -443,7 +440,7 @@ class Fetches:
         denial = {
             AttemptOutcome.AUTHENTICATION_FAILED: "provider_authentication_failed",
             AttemptOutcome.QUOTA_EXCEEDED: "provider_quota_exceeded",
-            AttemptOutcome.UNKNOWN_DENIAL: KEY_REFUSED,
+            AttemptOutcome.UNKNOWN_DENIAL: "provider_access_denied",
         }.get(AttemptOutcome(result.outcome))
         if denial:
             self.outcomes["access"] = denial
@@ -521,7 +518,6 @@ class Fetches:
             requested |= result.requested
             if not result.another_road:
                 return replace(result, requested=requested)
-            self.may_answer_later |= result.fault != RunOutcome.KEY_REFUSED
             if not result.lacks_run:
                 # The rest of this check goes without this road; the next one starts anew.
                 self.roads.remove(road)
@@ -530,7 +526,8 @@ class Fetches:
         result = self._purchase_by_road(last, item, days, join=join or requested)
         if result is None:
             return None
-        if result.another_road and not result.lacks_run and self.may_answer_later:
+        several = len(ROADS[self.access.mode]) > 1
+        if several and result.another_road and not result.lacks_run:
             self.outcomes.pop("access", None)
             result = replace(result, fault=missed, until=None)
         return replace(result, requested=requested or result.requested)
@@ -576,9 +573,7 @@ class Fetches:
         if not missing or held.awaiting_publication or held.slot_blocked:
             return initial
         result: Observation | None
-        if self.key_refused:
-            result = Observation(RunOutcome.KEY_REFUSED)
-        elif self.blocked_until and self.blocked_until > self.clock():
+        if self.blocked_until and self.blocked_until > self.clock():
             result = Observation(RunOutcome.BLOCKED)
         elif self._can_purchase(held):
             result = self._purchase(item, days, join=join)
@@ -588,9 +583,6 @@ class Fetches:
                 raise LeaseLostError
             if result.yielded:
                 self.yielded.add(item)
-            if result.fault == RunOutcome.KEY_REFUSED:
-                self.key_refused = True
-                self.outcomes.setdefault("access", KEY_REFUSED)
             if result.until is not None:
                 self.blocked_until = max(self.blocked_until or result.until, result.until)
             if result.fault is None:

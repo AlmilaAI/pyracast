@@ -61,6 +61,7 @@ TOOLING = frozenset(
         "test_same_tree",
         "test_edge_gate",
         "test_er_diagram",
+        "test_example_mail",
         "test_forecast_method_reference_script",
         "test_gmail_authorization",
         "test_hooks",
