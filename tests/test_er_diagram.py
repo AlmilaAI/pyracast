@@ -135,9 +135,28 @@ def test_dropped_foreign_keys_and_triggers_leave_the_document_under_their_latest
     }
 
 
-def test_dropping_what_no_migration_created_is_refused() -> None:
-    with pytest.raises(ValueError, match="never created"):
-        generate_er_diagram.migration_rules("DROP TRIGGER child_guard ON child")
+def test_a_trigger_created_again_after_its_drop_is_listed_as_last_written() -> None:
+    script = (
+        "CREATE TRIGGER child_guard BEFORE UPDATE ON child FOR EACH ROW EXECUTE FUNCTION guard();"
+        "DROP TRIGGER child_guard ON child;"
+        "CREATE TRIGGER child_guard BEFORE DELETE ON child FOR EACH ROW EXECUTE FUNCTION guard()"
+    )
+    assert generate_er_diagram.migration_rules(script) == {
+        "child": [("child_guard", "TRIGGER BEFORE DELETE FOR EACH ROW EXECUTE FUNCTION guard()")]
+    }
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        "",
+        "CREATE TRIGGER child_guard BEFORE UPDATE ON child FOR EACH ROW EXECUTE FUNCTION guard();"
+        "DROP TRIGGER child_guard ON child;",
+    ],
+)
+def test_dropping_what_does_not_exist_is_refused(earlier: str) -> None:
+    with pytest.raises(ValueError, match="does not exist"):
+        generate_er_diagram.migration_rules(f"{earlier}DROP TRIGGER child_guard ON child")
 
 
 def test_check_mode_detects_missing_and_drifted_documents(

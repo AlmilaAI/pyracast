@@ -181,33 +181,37 @@ def migration_script(migrations: dict[tuple[str, str], Migration]) -> str:
 
 def migration_rules(script: str) -> Rules:
     validated = set(_MIGRATION_VALIDATION.findall(script))
-    found = [
-        (table_name, name, sql + (pending if name not in validated else ""))
-        for table_name, name, sql, pending in _MIGRATION_FOREIGN_KEY.findall(script)
-    ]
-    found += [
-        (table_name, name, f"{kind.upper()} {timing} {action}")
-        for kind, name, timing, table_name, action in _MIGRATION_TRIGGER.findall(script)
-    ]
-    dropped = {
-        (drop["owner"] or drop["table"], drop["constraint"] or drop["trigger"])
+    found = []
+    for match in _MIGRATION_FOREIGN_KEY.finditer(script):
+        table_name, name, sql, pending = match.groups(default="")
+        found.append(
+            (match.start(), table_name, name, sql + (pending if name not in validated else ""))
+        )
+    for match in _MIGRATION_TRIGGER.finditer(script):
+        kind, name, timing, table_name, action = match.groups()
+        found.append((match.start(), table_name, name, f"{kind.upper()} {timing} {action}"))
+    changes: list[tuple[int, str, str, str | None]] = [
+        (drop.start(), drop["owner"] or drop["table"], drop["constraint"] or drop["trigger"], None)
         for drop in _MIGRATION_DROP.finditer(script)
-    }
+    ]
     # Unread DDL would leave the document silently incomplete.
-    if len(found) + len(dropped) != len(_MIGRATION_DDL.findall(script)):
+    if len(found) + len(changes) != len(_MIGRATION_DDL.findall(script)):
         raise ValueError("A RunSQL migration changes the schema in a way this script cannot read.")
     renamed = {(table_name, old): new for table_name, old, new in _MIGRATION_RENAME.findall(script)}
-    found = [
-        (table_name, renamed.pop((table_name, name), name), sql) for table_name, name, sql in found
+    changes += [
+        (position, table_name, renamed.pop((table_name, name), name), sql)
+        for position, table_name, name, sql in found
     ]
     if renamed:
         raise ValueError(f"A RunSQL migration renames constraints it never created: {renamed}.")
-    if unknown := dropped - {(table_name, name) for table_name, name, _sql in found}:
-        raise ValueError(f"A RunSQL migration drops what it never created: {sorted(unknown)}.")
+    live: dict[tuple[str, str], str] = {}
+    for _position, table_name, name, rule in sorted(changes):
+        if rule is not None:
+            live[table_name, name] = rule
+        elif live.pop((table_name, name), None) is None:
+            raise ValueError(f"A RunSQL migration drops {name}, which does not exist there.")
     grouped: Rules = {}
-    for table_name, name, sql in found:
-        if (table_name, name) in dropped:
-            continue
+    for (table_name, name), sql in live.items():
         grouped.setdefault(table_name, []).append((name, sql))
     return grouped
 
