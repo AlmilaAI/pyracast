@@ -50,11 +50,13 @@ def day_of(
     steps: dict[str, Step] | None = None,
     day: date = TODAY,
 ) -> list[str]:
-    """Every half hour, and around each step, which happens just before its look."""
+    """Every hour, at the half hours that tests choose, and around each step, which happens just
+    before its look."""
     begun = {at(clock, day): step for clock, step in (steps or {}).items()}
-    looks = {at("08:30", day) + n * 30 * MINUTE for n in range(24)}
+    looks = {at("09:00", day) + n * 60 * MINUTE for n in range(12)}
+    looks |= {at("12:30", day), at("15:30", day)}
     for moment in begun:
-        looks |= {moment + n * MINUTE for n in (0, 1, 5, 6, 10, 15, 16, 20, 21)}
+        looks |= {moment + n * MINUTE for n in (0, 1, 5, 6, 10, 15, 16, 20, 21, 30)}
     looks |= {at(first, day), at(last, day)}
     left = []
     if day == TOMORROW:

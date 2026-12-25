@@ -44,7 +44,9 @@ from tests.support.plan_link import (
     market_time,
 )
 from tests.support.plan_link import UNIT as ORIGINAL
-from tests.support.plan_link import plan_link_world as plan_link_world
+from tests.support.plan_link import confirmed_world as confirmed_world
+from tests.support.plan_link import connected_world as connected_world
+from tests.support.plan_link import discovered_world as discovered_world
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -53,12 +55,10 @@ HOUR = timedelta(hours=1)
 
 
 def test_original_cutoff_preserves_plan_across_link_basis_code_and_catalogue_changes(
-    plan_link_world: PlanLinkWorld,
+    discovered_world: PlanLinkWorld,
 ) -> None:
-    world = plan_link_world
+    world = discovered_world
     plant = world.plant
-    world.connect()
-    world.discover()
     automatic = OfficialScheduleMapping.objects.get(plant=plant)
     world.collect(FIRST_DAY)
     cutoff = world.clock.now
@@ -145,7 +145,7 @@ def test_original_cutoff_preserves_plan_across_link_basis_code_and_catalogue_cha
 
 
 def test_delayed_commit_rollback_and_interrupted_availability_preserve_cutoff_monotonicity(
-    plan_link_world: PlanLinkWorld, monkeypatch: pytest.MonkeyPatch
+    connected_world: PlanLinkWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pyracast.metering import official_schedule_knowledge as knowledge
     from pyracast.metering.jobs import run_epias_job
@@ -153,8 +153,8 @@ def test_delayed_commit_rollback_and_interrupted_availability_preserve_cutoff_mo
     from pyracast.metering.market_priority import METER
     from pyracast.metering.models import EpiasCollectionJob, ScheduleKnowledge, ScheduleState
 
-    world = plan_link_world
-    conn = world.connect()
+    world = connected_world
+    conn = world.connection()
     plant = world.plant
     history = ScheduleKnowledge.objects.filter(plant=plant)
     assert history.earliest("sequence").comparison_eic == ""
@@ -309,7 +309,7 @@ def test_withheld_day_recheck_upgrade_and_newer_withheld_override(
 
 
 def test_published_evidence_is_immutable_and_hidden_while_availability_is_pending(
-    plan_link_world: PlanLinkWorld,
+    confirmed_world: PlanLinkWorld,
 ) -> None:
     from django.db import IntegrityError
 
@@ -320,8 +320,8 @@ def test_published_evidence_is_immutable_and_hidden_while_availability_is_pendin
         record_knowledge,
     )
 
-    world = plan_link_world
-    link = world.confirmed_link()
+    world = confirmed_world
+    link = world.only_link()
     receipt = link.receipts.get()
     bounds = kgup_day_bounds(FIRST_DAY)
     original = official_schedule_hours(world.plant, *bounds)

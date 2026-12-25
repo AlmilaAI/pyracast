@@ -234,9 +234,9 @@
     "ProductionImport": {
         "file": "reddedilen-satirlar",
         "choose": "Üretim dosyası yükle",
-        "hint": "Tarih, saat ve üretim içeren CSV veya Excel (.xlsx), en fazla 7 MB.",
+        "hint": "Tarih, saat ve üretim içeren CSV, .txt veya Excel (.xlsx), en fazla 7 MB.",
         "old": "Eski .xls dosyaları desteklenmiyor. Dosyayı .xlsx veya CSV olarak kaydedip tekrar deneyin.",
-        "unsupported": "Bir CSV veya Excel (.xlsx) dosyası seçin.",
+        "unsupported": "Bir CSV, .txt veya Excel (.xlsx) dosyası seçin.",
         "large": "Bu dosya 7 MB'tan büyük. Daha küçük dosyalara bölüp tekrar deneyin.",
         "busy": "Bu santralde zaten açık bir yükleme var. Yeni bir dosya yüklemeden önce onu tamamlayın veya iptal edin.",
         "stale": "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin.",

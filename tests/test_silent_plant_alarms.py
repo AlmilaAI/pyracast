@@ -22,6 +22,7 @@ from pyracast.platform_admin.read_models import operations_context
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
 from tests.support.customer_ranks import mail_to, only_pyracast_looks
+from tests.support.delivery_health import alarm_count
 from tests.support.domain import NOW, System
 from tests.support.meter_periods import job_for
 from tests.support.metering import connect
@@ -221,7 +222,7 @@ def test_a_weather_point_without_a_plant_still_raises_the_alarm(
     assert "weather_history_stopped" not in delivery_health(NOW).alarms
 
     Region.objects.filter(pk=plant.region_id).update(deleted_at=NOW)
-    assert delivery_health(NOW).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", NOW) == 1
 
 
 OLDER, NEWEST = "open-blend-v5-shared", "open-blend-v6"

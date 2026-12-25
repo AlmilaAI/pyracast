@@ -33,6 +33,7 @@ from pyracast.plants.models import Plant
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import expired_admin, verified_admin
 from tests.support.concurrency import behind_open_transaction
+from tests.support.delivery_health import alarm_count
 from tests.support.domain import NOW
 from tests.support.morning import DAY, REFERENCE, TICK, WINDOW, Morning, morning_version
 from tests.support.morning import morning as morning
@@ -86,7 +87,7 @@ def test_fractional_missing_invalid_and_high_reported_weights_and_live_terms_edi
     weather.reconcile()
     weather.slice(WeatherFeed.objects.get().pk)
     assert len(weather.requests) == 1
-    assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", AS_OF) == 1
 
 
 def test_offset_reset_utc_rollover_unverified_rolling_lower_guard_and_last_unit_race(
@@ -263,7 +264,7 @@ def test_a_satellite_quota_refusal_counts_as_operations_and_raises_the_alarm(
     with pytest.raises(OpenMeteoError, match="provider_quota_exceeded"):
         fetch_outage_light(request, configured_access(), now=timezone.now, usage=Usage.SATELLITE)
     assert sends == ["/v1/archive"]
-    assert delivery_health(timezone.now()).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", timezone.now()) == 1
     assert f"plant={plant.pk}" not in caplog.text
     assert (
         "Operations (mornings and scans): 1"

@@ -25,6 +25,8 @@ const texts = {
         unaffected: "This outage does not affect tomorrow's forecast.",
         zero: "Tomorrow's forecast is 0 MWh because of this outage.",
         told: "If the forecast changes enough, a new email leaves by 15:25.",
+        toldOfToday:
+            "If today's remaining hours change enough, a new email leaves by 15:25.",
         show: "View forecast",
         asked: "The plant counts as running again from today. Still stopped?",
         still: "Still stopped",
@@ -41,6 +43,8 @@ const texts = {
         unaffected: "Yarının tahmini bu kesintiden etkilenmez.",
         zero: "Yarının tahmini bu kesinti yüzünden 0 MWh.",
         told: "Tahmin yeterince değişirse en geç 15:25'te yeni e-posta gider.",
+        toldOfToday:
+            "Bugünün kalan saatleri yeterince değişirse en geç 15:25'te yeni e-posta gider.",
         show: "Tahmini göster",
         asked: "Santral bugünden itibaren yeniden çalışıyor sayılıyor. Hâlâ duruyor mu?",
         still: "Hâlâ duruyor",
@@ -134,7 +138,7 @@ for (const language of languages)
             const receipt = page.locator("[data-screen-status] .notice");
             await expect(receipt.locator("p")).toHaveText([
                 `${runs ? text.unaffected : text.zero} ${text.show}`,
-                text.told,
+                runs ? text.toldOfToday : text.told,
             ]);
             await expect(
                 receipt.getByRole("link", { name: text.show }),

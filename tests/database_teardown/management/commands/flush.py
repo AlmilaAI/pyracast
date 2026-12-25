@@ -75,12 +75,13 @@ def tables_with_storage(connection: BaseDatabaseWrapper) -> list[str]:
         return [table for (table,) in cursor.fetchall()]
 
 
+def filled_tables(connection: BaseDatabaseWrapper) -> list[str]:
+    emptied = emptied_tables(connection.alias)
+    return [table for table in tables_with_storage(connection) if table in emptied]
+
+
 def empty_all_but_reference_tables(connection: BaseDatabaseWrapper) -> None:
-    tables = [
-        sql.Identifier(table)
-        for table in tables_with_storage(connection)
-        if table in emptied_tables(connection.alias)
-    ]
+    tables = [sql.Identifier(table) for table in filled_tables(connection)]
     if not tables:
         return
     listed = sql.SQL(", ").join(tables)

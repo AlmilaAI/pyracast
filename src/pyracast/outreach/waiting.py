@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
+from django.db.models import Exists, OuterRef
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
@@ -279,25 +280,25 @@ def _stopped_plants() -> list[Plant]:
     )
 
 
-def _last_days_gone(restored_at: datetime) -> list[Plant]:
-    """Those the restore closed and nobody has named anew or answered since."""
-    days = LastMailDay.objects
-    closed = days.filter(closed_as=LastMailDayEnd.RESTORED, closed_at__gte=restored_at)
+def _last_days_gone(after: datetime) -> list[Plant]:
+    """Those a restore after this moment closed and nobody has named anew since."""
+    named_anew = LastMailDay.objects.filter(
+        plant=OuterRef("plant"), set_at__gt=OuterRef("closed_at")
+    )
+    closed = LastMailDay.objects.filter(
+        ~Exists(named_anew), closed_as=LastMailDayEnd.RESTORED, closed_at__gt=after
+    )
     return list(
         Plant.objects.active()
         .filter(pk__in=closed.values("plant"))
-        .exclude(pk__in=days.filter(set_at__gt=restored_at).values("plant"))
         .select_related("region__tenant")
         .order_by("region__tenant__name", "name")
     )
 
 
 def _restore_line(now: datetime) -> WaitingLine | None:
-    hold = (
-        RestoreHold.objects.filter(restored_at__gt=now - AFTER_RESTORE)
-        .order_by("-restored_at")
-        .first()
-    )
+    told_after = now - AFTER_RESTORE
+    hold = RestoreHold.objects.filter(restored_at__gt=told_after).order_by("-restored_at").first()
     if hold is None:
         return None
     named = _DUMPED_AT.search(hold.archive)
@@ -315,8 +316,8 @@ def _restore_line(now: datetime) -> WaitingLine | None:
         Task.AFTER_RESTORE,
         since,
         text,
-        turned_on=turned_on_by_a_restore(),
-        last_days_gone=_last_days_gone(hold.restored_at),
+        turned_on=turned_on_by_a_restore(told_after),
+        last_days_gone=_last_days_gone(told_after),
     )
 
 

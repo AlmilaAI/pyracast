@@ -38,7 +38,7 @@
 
 ## File imports
 
-- Workspace admins upload one CSV or `.xlsx` per plant; support only reviews it during a visit
+- Workspace admins upload one CSV, `.txt` or `.xlsx` per plant; support only reviews it during a visit
   unless editing is granted.
 - A plant in its first review is read by its declared details (`configuration` stays empty) and
   saves nothing. Approval has the confirmed file read again under the approved details and saved,
