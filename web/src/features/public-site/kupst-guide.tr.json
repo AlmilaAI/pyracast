@@ -32,6 +32,7 @@
             "before": [],
             "after": [
                 "Arıza adedi, birim için o fatura döneminde girilen arıza kayıtlarıdır.",
+                "Depolamalı güneş, 6446 sayılı Kanun madde 7/10 veya madde 7/11 ile kurulan santraldir; madde 7/11 ile kurulanlarda bu tolerans yalnız o üniteler içindir. Bütünleşik depolama ünitesi olan güneş santralinde ise güneşin toleransı geçerlidir.",
                 "Lisanssız santralde çekiş düşülmez, yalnız üretim sayılır. Dağıtımdan bağlı lisanssızda hesap tek santral için değil, tedarik şirketinin veya toplayıcının bu türdeki bütün santralleri için birlikte yapılır.",
                 "Karar, Lisanssız Elektrik Üretim Yönetmeliği madde 5/1 (ç), (d) ve (e) kapsamındaki iletimden bağlı santrallere uygulanmaz.",
                 "Toplayıcının dengeleme birimi olarak kurduğu toplulukta hesap topluluk için yapılır; tolerans, kaynakların kurulu gücüyle ağırlıklandırılır. Tablo bu durumu kapsamaz."
