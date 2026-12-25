@@ -205,7 +205,9 @@ class UnitScope:
         plant = lock_plant_for_forecast(self.tenant_id, self.region_id, self.plant_id)
         if plant is None or plant.region.status != RegionStatus.APPROVED:
             return None
-        unit = RetrospectiveUnit.objects.select_for_update().get(pk=self.unit_id)
+        unit = RetrospectiveUnit.objects.select_for_update().filter(pk=self.unit_id).first()
+        if unit is None:
+            return None
         request = RetrospectiveRequest.objects.select_for_update().get(pk=self.request_id)
         if request.status != RequestStatus.OPEN:
             return None
