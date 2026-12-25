@@ -484,7 +484,7 @@ def official_schedules(
             retry_response = _retry_missed(request, plant, now, history_url)
             if retry_response is not None:
                 return retry_response
-    facts = None if advanced else schedule_collection_facts((plant.pk,), today)[plant.pk]
+    facts = None if advanced else schedule_collection_facts(plant, today)
     discovery = current_discoveries((plant.pk,), now=now).get(plant.pk)
     collection = schedule_collection(plant, today, discovery)
     context = {
@@ -550,7 +550,7 @@ def official_schedules(
         stored_basis_form.auto_id = f"id_stored_{mapping_id}_%s"
     pending = unconfirmed_plan_days(plant)
     basis_items = _stored_basis_items(pending, stored_basis_form)
-    review_mapping = needs_mapping_review(collection, facts)
+    review_mapping = needs_mapping_review(collection, held_day_missing=facts.held_day_missing)
     source_needs_attention = review_mapping or collection.status == "disconnected"
     return TemplateResponse(
         request,

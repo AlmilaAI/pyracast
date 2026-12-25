@@ -1,3 +1,4 @@
+from datetime import date
 from re import escape, search
 
 import pytest
@@ -99,6 +100,18 @@ def _linked_plan(
     return mapping
 
 
+def _confirm_basis(system: System, mapping: OfficialScheduleMapping, starts_on: date) -> None:
+    record_basis(
+        OfficialScheduleBasis.objects.create(
+            mapping=mapping,
+            starts_on=starts_on,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+            confirmed_by=system.admin,
+            confirmed_at=NOW,
+        )
+    )
+
+
 def _failed_discovery(
     mapping: OfficialScheduleMapping, error: OfficialScheduleDiscoveryError
 ) -> None:
@@ -176,14 +189,7 @@ def test_the_overview_omits_the_plant_schedule_panel_when_no_step_waits(
     if case == "confirmed":
         mapping = automatic_mapping(system, plant, TODAY, NOW, unit=UNIT)
         stored_snapshot(mapping, TODAY, NOW)
-        basis = OfficialScheduleBasis.objects.create(
-            mapping=mapping,
-            starts_on=TODAY,
-            measurement_basis=MeasurementBasis.NET_EXPORT,
-            confirmed_by=system.admin,
-            confirmed_at=NOW,
-        )
-        record_basis(basis)
+        _confirm_basis(system, mapping, TODAY)
     page = verified_admin()[0].get(reverse("admin:index")).content.decode()
     assert "Plant schedule (KGÜP)" not in page
 
@@ -305,6 +311,15 @@ def test_plants_read_together_keep_the_steps_each_has_alone(
     _failed_discovery(unmatched, OfficialScheduleDiscoveryError.UNMATCHED)
     OfficialScheduleMapping.objects.create(plant=by_hand, starts_on=TODAY - 4 * DAY)
     expected[by_hand.pk] = ScheduleSteps(review=False, basis=False, missed=0)
+
+    for number, missing in ((812, False), (813, True)):
+        replaced = sibling_plant(system)
+        held = _linked_plan(system, replaced, "held", number=number)
+        for offset in range(4 if missing else 5):
+            stored_snapshot(held, TODAY - offset * DAY, NOW)
+        _confirm_basis(system, held, held.starts_on)
+        OfficialScheduleMapping.objects.create(plant=replaced, starts_on=TODAY)
+        expected[replaced.pk] = ScheduleSteps(review=missing, basis=False, missed=0)
 
     changed = sibling_plant(system)
     before = _linked_plan(system, changed, "waiting", number=811)

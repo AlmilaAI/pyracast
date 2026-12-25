@@ -791,7 +791,7 @@ def test_withheld_days_settle_without_alarms_show_received_and_allow_recheck(
     )
     job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=TODAY, available_at=NOW)
     assert run_official_schedule_job(job.pk, now=NOW)
-    coverage = schedule_collection_facts([plant.pk], TODAY)[plant.pk].coverage
+    coverage = schedule_collection_facts(plant, TODAY).coverage
     assert coverage is not None
     assert coverage.received == coverage.expected == 1
     assert coverage.withheld == 1

@@ -68,7 +68,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 KEY = "steps_waiting_for_platform_admin"
 DAY = timedelta(days=1)
 # Measured once on PostgreSQL: the statements all plan-linked plants together add to the report.
-PLAN_STEP_STATEMENTS = 7
+PLAN_STEP_STATEMENTS = 5
 
 type Scenario = Callable[[System, Plant], Callable[[], None]]
 
