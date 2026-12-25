@@ -3,6 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 
+from django.db import close_old_connections
 from django.db.models import Q
 from dramatiq import Actor
 
@@ -10,13 +11,17 @@ from pyracast.accounts.models import WAITING_ACCOUNT_MAIL, OutboundMail
 from pyracast.background.deadlines import PUBLISH_BATCH, QUEUE_DEPTH_LIMIT
 from pyracast.background.failures import (
     ItemsFailedError,
+    log_failure,
     publish_after,
     published_count,
     queued_messages,
     record_published,
 )
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
+from pyracast.notifications.mail_queue import YIELD_OTHER, yield_taken
 from pyracast.notifications.outbox import (
+    attempt_send_outbound_mail,
+    claim_and_send_one_other_mail,
     claim_and_send_one_urgent_mail,
     end_expired_mail,
     publish_due_mail,
@@ -35,26 +40,27 @@ DEFERRED_MAIL_QUEUE_LIMIT = PUBLISH_BATCH
 
 
 def deliver_notification(delivery_id: int) -> None:
-    now = datetime.now(UTC)
     hold = RestoreHold.objects.filter(lifted_at__isnull=True).first()
     eligible = requested_mail(hold.archive_last_mail_id) if hold else None
-    if claim_and_send_one_urgent_mail(now, eligible) or hold:
+    if claim_and_send_one_urgent_mail(datetime.now(UTC), eligible) or hold:
         return
     process_notification(delivery_id, datetime.now(UTC))
 
 
 def deliver_outbound_mail(mail_id: int) -> None:
-    now = datetime.now(UTC)
     hold = RestoreHold.objects.filter(lifted_at__isnull=True).first()
     if hold is not None:
         if OutboundMail.objects.filter(
             requested_mail(hold.archive_last_mail_id), pk=mail_id
         ).exists():
-            send_outbound_mail(mail_id, now)
+            send_outbound_mail(mail_id, datetime.now(UTC))
         return
-    if claim_and_send_one_urgent_mail(now):
+    if claim_and_send_one_urgent_mail(datetime.now(UTC)):
         return
-    send_outbound_mail(mail_id, now, respect_forecasts=True)
+    if attempt_send_outbound_mail(mail_id, datetime.now(UTC), respect_forecasts=True) is not None:
+        return
+    if yield_taken(YIELD_OTHER):
+        claim_and_send_one_other_mail(datetime.now(UTC))
 
 
 def publish_outbound_mail(actor: Actor[[int], None], eligible: Q | None = None) -> int:
@@ -113,9 +119,15 @@ def dispatch_notifications(
         except ItemsFailedError as error:
             failed += error.count
             published.append(published_count(error))
+            close_old_connections()
         except Exception as error:
             published.append(published_count(error))
-            fatal = fatal or error
+            if fatal is None:
+                fatal = error
+                close_old_connections()
+            else:
+                log_failure(logger, "notification_step_failed", fatal)
+                log_failure(logger, "notification_step_failed", error)
     total = sum(count or 0 for count in published)
     if fatal is not None:
         record_published(fatal, None if None in published else total)

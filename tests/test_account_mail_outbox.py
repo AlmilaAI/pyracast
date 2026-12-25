@@ -760,3 +760,65 @@ def test_signup_and_resend_answer_alike_when_the_signup_code_budget_is_spent(
     fresh_resend, known_resend = resend_answers(fresh_client, known_client)
     assert fresh_resend == known_resend
     assert fresh_resend[0] == 200
+
+
+def test_one_network_address_shares_a_daily_limit_for_registration_and_resending_alike(
+    transport: type[Transport], clock: Clock
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+
+    taken = registered("taken@example.com")
+    client = visitor(0)
+    # Mix registrations and resends from one IP across hours until the daily IP limit (30) is spent.
+    queued = 0
+    for hour, resends_each in ((0, (3, 3, 3, 3, 3)), (1, (3, 3, 1))):
+        if hour:
+            clock.advance(3601)
+        for index, resends in enumerate(resends_each):
+            first = visitor(0)
+            assert (
+                signup(
+                    first,
+                    {
+                        "company_name": f"Co {hour}-{index}",
+                        "email": f"u-{hour}-{index}@example.com",
+                    },
+                ).status_code
+                == 401
+            )
+            queued += 1
+            for _ in range(resends):
+                clock.advance(61)
+                assert submit(first, RESEND, {}).status_code == 200
+                queued += 1
+    assert queued == 30
+    assert OutboundMail.objects.count() == 30
+
+    # In the next hour (hourly signup limit clear), both unknown and known addresses answer alike
+    # and queue no further mail while the daily per-IP budget is spent.
+    clock.advance(3601)
+    fresh_client, known_client = visitor(0), visitor(0)
+    fresh_answer = signup(
+        fresh_client, {"company_name": "Fresh Co", "email": "fresh-over@example.com"}
+    )
+    known_answer = signup(known_client, {"company_name": "Known Co", "email": taken.email})
+    assert (fresh_answer.status_code, fresh_answer.json()) == (
+        known_answer.status_code,
+        known_answer.json(),
+    )
+    assert OutboundMail.objects.count() == 30
+
+    # A second network address can still register normally.
+    other = visitor(1)
+    assert (
+        signup(other, {"company_name": "Other Co", "email": "other@example.com"}).status_code == 401
+    )
+    assert OutboundMail.objects.filter(recipient="other@example.com").exists()
+
+    # After 24 hours, the first network address can register again.
+    clock.advance(24 * 3600)
+    assert (
+        signup(client, {"company_name": "Next Day", "email": "nextday@example.com"}).status_code
+        == 401
+    )
+    assert OutboundMail.objects.filter(recipient="nextday@example.com").exists()
