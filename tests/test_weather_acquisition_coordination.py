@@ -317,13 +317,16 @@ def test_history_evidence_and_feedback_survive_consumer_loss(
 def test_morning_feedback_survives_the_first_plant(weather: WeatherScenario) -> None:
     a = _site(weather, GATE, at=SLOT - DAY)
     b = _plant(weather)
-    weather.clock.now = SLOT
+    weather.clock.now = window_checks(SLOT)[-1]
     with _blocked(weather, lambda: _morning(weather, a), lambda _: httpx.Response(403)):
         _remove(a, weather, "purge")
-    job = _morning(weather, b)
+    _morning(weather, b)
     assert _sent(weather) == [GATE]
-    runs = MethodCheck.objects.get(job=job).runs
-    assert "key_refused" in {run["outcome"] for run in runs}
+    rows = list(MethodIssue.objects.filter(plant=b))
+    assert rows
+    assert all(
+        row.inputs["provider_outcomes"]["access"] == "provider_access_denied" for row in rows
+    )
 
 
 def test_morning_delay_survives_lease_loss(weather: WeatherScenario) -> None:
