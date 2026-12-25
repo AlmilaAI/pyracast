@@ -385,6 +385,10 @@ async function create(page: Page, impact = "Full outage") {
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     await page.getByLabel("Effect").selectOption({ label: impact });
+    if (impact === "Full outage")
+        await page
+            .getByRole("radio", { name: "Yes, the end is not known" })
+            .check();
     await page.getByLabel("Type", { exact: true }).selectOption("inverter");
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
@@ -469,6 +473,9 @@ test("a report asks for its effect first and is named by its type without a titl
     expect(state.incident()).toBeNull();
 
     await effect.selectOption("plant_stopped");
+    await page
+        .getByRole("radio", { name: "Yes, the end is not known" })
+        .check();
     await form.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
     await form.getByLabel("Type", { exact: true }).selectOption("grid");
     await expect(form.getByLabel(/^Expected return/)).toHaveCount(0);
@@ -677,6 +684,9 @@ test("a creation saved again after its answer was lost keeps its key, also acros
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     await page.getByLabel("Effect").selectOption({ label: "Full outage" });
+    await page
+        .getByRole("radio", { name: "Yes, the end is not known" })
+        .check();
     await page.getByLabel("Type", { exact: true }).selectOption("inverter");
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
@@ -1329,6 +1339,9 @@ test.describe("in a browser zone west of the plant", () => {
             .getByRole("button", { name: "Report outage", exact: true })
             .click();
         await page.getByLabel("Effect").selectOption("plant_stopped");
+        await page
+            .getByRole("radio", { name: "Yes, the end is not known" })
+            .check();
         await page.getByLabel("Type", { exact: true }).selectOption("inverter");
         await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
             "2026-11-11T15:00",
@@ -3083,6 +3096,9 @@ test("outage card toggles cancel disclosure closed and validates resolution end 
         .click();
     const createForm = page.getByRole("region", { name: "Report outage" });
     await createForm.getByLabel("Effect").selectOption("plant_stopped");
+    await page
+        .getByRole("radio", { name: "Yes, the end is not known" })
+        .check();
     await createForm
         .getByLabel("Type", { exact: true })
         .selectOption("inverter");

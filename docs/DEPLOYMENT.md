@@ -3,8 +3,9 @@
 One Compute Engine VM runs every service under Docker Compose behind Cloudflare; PostgreSQL, RabbitMQ and the
 gateway's certificates live on a persistent data disk. Hourly and pre-release dumps go to a private bucket
 that deletes each generation seven days after creation, as the public legal text promises; there is no
-point-in-time recovery and no failover. A release keeps the site in maintenance while it migrates and may run
-at any time. On the VM, `compose` stands for `docker compose --env-file deploy/release.env -f deploy/compose.yaml`,
+point-in-time recovery and no failover. A release may run at any time; it closes the site while it migrates,
+and only for seconds when nothing migrates and no support container changes. On the VM, `compose` stands for
+`docker compose --env-file deploy/release.env -f deploy/compose.yaml`,
 typed in full as root in `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
 `bash deploy/one-off.sh pyracast replay_forecast_method` runs a one-off the watchdog ignores and releases
 wait for).
@@ -108,8 +109,9 @@ and release the file as a runtime change.
   stop of `pyracast.service` share `/var/lib/pyracast/release.lock`.
 - The application containers are `dispatcher`, `worker`, `background`, `notifications`, `api` and `web`;
   stop them by hand in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
-- To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images; if its Release
-  reports "Superseded" or "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
+- To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images. If a landing
+  replaces that run while it waits, follow the newer commit's run. If the Release reports "Superseded" or
+  "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
   follow "A release that fails during maintenance"; dispatch only as its branch says.
 - Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a

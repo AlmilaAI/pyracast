@@ -4,7 +4,7 @@
 
 - `scripts/check.py` runs Python, API schema and web static checks before pytest. Only local runs skip web
   checks when `web/node_modules` is missing.
-- Each hosted Python part imports only the modules it runs, shared out by measured times. When `Python coverage`
+- Each hosted Python part imports only the modules it runs. When `Python coverage`
   reports uneven parts or missing modules, run `uv run --locked python -m scripts.refresh_test_durations`.
 - Ordinary tests have a 360 s limit (`pyproject.toml`); the `migration` marker on `test_*_migration.py` and
   `test_*_migrations.py` (`tests/conftest.py`) gives 900 s unless overridden.
@@ -33,9 +33,8 @@
 
 ## Landing a pull request
 
-- Before a push run only the static gate and single tests by name. Each push to a draft pull request runs
-  the static gate and the changed test modules and browser specs (`.github/workflows/draft.yml`).
-  `CI result` fails until the pull request is ready and runs in full.
+- Each push to a draft pull request runs the static gate and the changed test modules and browser specs
+  (`.github/workflows/draft.yml`). `CI result` fails until the pull request is ready and runs in full.
 - The `main` ruleset on GitHub, which has no bypass, requires a pull request, `CI result` from GitHub
   Actions, linear history and a merge queue. It takes only a squash merge with the pull request title as
   subject and no body. Auto-merge and strict checks stay off: the queue tests the exact commit that lands.
@@ -49,13 +48,14 @@
   later run of that pull request on the same tree only checks the tree and runs Sonar. A queue group on it
   only builds and checks the release images, tests the shipped web and runs Sonar. A push of `main` reuses
   the queue run ([release-pipeline.md](release-pipeline.md)). What the queue and `main` run in full: a
-  pipeline change and landings until its `main` run passes, a manual dispatch, a tree no run tested (`main`
+  pipeline change, queue groups until its `main` run passes, a manual dispatch, a tree no run tested (`main`
   moved, or a group of several pull requests) and any doubtful proof.
 - A failed or cancelled queue run drops that entry and rebuilds those behind it. Re-enqueue only after its
   PR run passes and Sonar re-scans its head (the queue scan replaced the PR's).
-- A landing neither stops nor awaits an earlier entry's push run or Release, and a grouped commit deploys with
-  the group's head ([release-pipeline.md](release-pipeline.md)). Enqueue a PR needing an earlier one deployed
-  only after that release ends.
+- CI runs `main` once at a time: a landing waits for the run in progress and replaces the waiting one. A
+  replaced or grouped commit deploys with the newer one. Rerun only the run of the newest commit: an older
+  one would replace it while it waits. Enqueue a PR needing an earlier one deployed only after that release
+  ends.
 - After a failed release, stop enqueueing; entries already queued still land, and while production is blocked
   their automatic releases install nothing. Land only what its recovery in
   [DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance) calls for: a release that starts

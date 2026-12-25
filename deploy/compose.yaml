@@ -79,13 +79,14 @@ services:
       TRAEFIK_PING_ENTRYPOINT: health
       TRAEFIK_PROVIDERS_FILE_DIRECTORY: /etc/traefik/dynamic
       TRAEFIK_PROVIDERS_FILE_WATCH: "false"
+      TRAEFIK_SERVERSTRANSPORT_FORWARDINGTIMEOUTS_DIALTIMEOUT: 500ms
       TRAEFIK_SERVERSTRANSPORT_FORWARDINGTIMEOUTS_RESPONSEHEADERTIMEOUT: 90s
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_EMAIL: ${ACME_EMAIL:?Set a certificate contact email}
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_STORAGE: /data/acme.json
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_HTTPCHALLENGE_ENTRYPOINT: web
       ORIGIN_PULL: ${ORIGIN_PULL:-off}
     volumes:
-      - ./routes.yml:/etc/traefik/dynamic/routes.yml:ro
+      - ${GATEWAY_ROUTES:-./routes.yml}:/etc/traefik/dynamic/routes.yml:ro
       - ${ORIGIN_PULL_CA:-./origin-pull-off.pem}:/etc/traefik/origin-pull-ca.pem:ro
       - ${DATA_ROOT:-/var/lib/pyracast}/gateway:/data
     tmpfs: ["/tmp:uid=10001,gid=10001,mode=0700,size=32m"]

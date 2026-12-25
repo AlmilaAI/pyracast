@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import subprocess
+from collections.abc import Sequence
 
 IMAGE_PACKAGES = {
     "BACKEND_IMAGE": "backend",
@@ -110,26 +111,19 @@ def pin_images(images: dict[str, str], project: str) -> None:
             raise ValueError(f"Production retention tag does not match {package}.")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("release", choices=("current", "published"))
-    arguments = parser.parse_args()
+def main(arguments: Sequence[str] | None = None) -> None:
+    argparse.ArgumentParser(
+        description="Tag the images that production runs and print their digests."
+    ).parse_args(arguments)
     project = os.environ["GCP_PROJECT_ID"]
-    repository = os.environ["GCP_ARTIFACT_REPOSITORY"]
-    if arguments.release == "current":
-        images = current_images(
-            project,
-            os.environ["GCP_ZONE"],
-            os.environ["GCP_INSTANCE"],
-            repository,
-        )
-    else:
-        images = validate_images(
-            json.dumps({key: os.environ[key] for key in IMAGE_PACKAGES}),
-            repository,
-        )
+    images = current_images(
+        project,
+        os.environ["GCP_ZONE"],
+        os.environ["GCP_INSTANCE"],
+        os.environ["GCP_ARTIFACT_REPOSITORY"],
+    )
     pin_images(images, project)
-    print(f"Verified {len(images)} production image retention tags.")
+    print("\n\n".join(images.values()))
 
 
 if __name__ == "__main__":

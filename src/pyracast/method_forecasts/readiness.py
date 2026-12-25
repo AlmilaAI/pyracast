@@ -34,7 +34,6 @@ from pyracast.plants.layout import (
     with_latest_capacity_id,
 )
 from pyracast.plants.models import (
-    METHOD_SERIES,
     OPEN_IMPORT_STATUSES,
     LicenceKind,
     MeasurementBasis,
@@ -455,7 +454,6 @@ def _live_paid(now: datetime) -> QuerySet[MethodIssue]:
     return MethodIssue.objects.filter(
         origin=MethodIssueOrigin.LIVE,
         mode="paid",
-        version__in=METHOD_SERIES,
         issued_at__lte=now,
     )
 

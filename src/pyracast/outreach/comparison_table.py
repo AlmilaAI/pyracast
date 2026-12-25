@@ -79,6 +79,10 @@ def _wall_time(moment: datetime) -> datetime:
     return local(moment).replace(tzinfo=None)
 
 
+def _method_name(version: str) -> str:
+    return ForecastSeries(version).label if version in ForecastSeries else version
+
+
 def _summary(
     sheet: Worksheet,
     plant_name: str,
@@ -106,7 +110,7 @@ def _summary(
             "",
         ),
         ("KGÜP", "EPİAŞ Şeffaflık Platformu, ilk sürüm", ""),  # noqa: RUF001 -- Turkish copy.
-        ("Yöntem", ", ".join(ForecastSeries(name).label for name in methods), ""),
+        ("Yöntem", ", ".join(map(_method_name, methods)), ""),
         ("Verinin okunduğu zaman", _wall_time(read_at), _MOMENT),
     ]
     sheet.column_dimensions["A"].width = 26

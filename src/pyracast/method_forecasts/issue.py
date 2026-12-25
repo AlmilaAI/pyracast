@@ -22,7 +22,7 @@ from pyracast.plants.capacity import Row, capacity_rows, covering
 from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
     FAILED_VERSIONS,
-    INVERTER_AC_SERIES,
+    WHOLE_CAP_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -68,6 +68,13 @@ CENTRE_READ_LIMIT = timedelta(seconds=5)
 MAX_MEAN_LEVEL = 1.05
 
 
+class UnknownVersionError(ValueError):
+    """Only a later release has the version."""
+
+    def __init__(self, version: str) -> None:
+        super().__init__(f"unknown_version:{version}")
+
+
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:
     return method.forecast(version, inputs)
 
@@ -103,6 +110,8 @@ def compute_version(
                 open_blend_v6(prepared.record, prepared.centre(day).weather, day) for day in days
             ),
         )
+    elif version not in VERSIONS:
+        raise UnknownVersionError(version)
     else:
         output = forecast(version, _inputs_of(prepared.inputs, days))
     return refused_by_level(checked_output(output, version, days))
@@ -292,7 +301,7 @@ def recorded_day_payloads(
         site.slot,
         issued_at,
         label=label,
-        inverter_ac=prepared.inverter_ac if version in INVERTER_AC_SERIES else (),
+        inverter_ac=() if version in WHOLE_CAP_SERIES else prepared.inverter_ac,
     )
 
 

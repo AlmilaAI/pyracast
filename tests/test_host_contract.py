@@ -384,7 +384,6 @@ def test_the_compose_file_reads_exactly_the_release_environment_the_contract_nam
 
     assert set(variables) == {
         *host_contract.RELEASE_KEYS,
-        host_contract.ORIGIN_PULL_CA_KEY,
         *host_contract.COMPOSE_DEFAULTS,
     }
     assert {name for name, required in variables.items() if required} <= set(
@@ -403,7 +402,7 @@ def test_the_release_environment_renders_every_release_key_the_contract_names(
 
     values = release_environment.render(config, "/run/pyracast/releases/r", images, tmp_path)
 
-    assert list(values) == [*host_contract.RELEASE_KEYS, host_contract.ORIGIN_PULL_CA_KEY]
+    assert tuple(values) == host_contract.RELEASE_KEYS
 
 
 def test_the_runtime_secret_carries_only_settings_the_application_reads() -> None:

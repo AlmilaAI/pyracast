@@ -265,7 +265,6 @@ def test_hosted_inputs_do_not_enter_customer_paths() -> None:
                 assert source.split(".")[0] in {
                     "openmeteo",
                     "hosted_weather",
-                    "openmeteo_fetch",
                     "weather_centres",
                     "method_forecasts",
                 }

@@ -49,7 +49,6 @@ from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
 from pyracast.update_clock import MORNING_UTC
 
 from .models import (
-    METHOD_SERIES,
     ForecastUpdateCallScope,
     ForecastUpdateState,
     ForecastUpdateStatus,
@@ -186,7 +185,6 @@ def latest_current_issue_at(region_id: OuterRef) -> Subquery:
         .filter(
             issue_at_current_location(),
             plant__region_id=region_id,
-            version__in=METHOD_SERIES,
             origin=MethodIssueOrigin.LIVE,
             status=MethodIssueStatus.ISSUED,
             mode="paid",
@@ -209,7 +207,6 @@ def _forward_eligible_issues(
         .select_related("configuration")
         .filter(
             issue_at_current_location(),
-            version__in=METHOD_SERIES,
             target_date__range=(first, last),
         )
     )
@@ -486,7 +483,6 @@ def issue_options(
         candidates = _eligible_issues(plant_id, known_by).filter(
             (Q(target_date__gte=today) & issue_at_current_location())
             | _issued_before_past_daylight(today),
-            version__in=METHOD_SERIES,
         )
         if include_retrospective:
             candidates |= _retrospective_issues(
@@ -794,7 +790,7 @@ def day_ahead_issues(
     )
     issues = (
         _eligible_issues(plant_id, max(cutoffs.values()), current_basis_only=current_basis_only)
-        .filter(made_by_cutoff, version__in=METHOD_SERIES)
+        .filter(made_by_cutoff)
         .only(*_COMPARISON_FIGURE_FIELDS)
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
         .distinct("target_date")
@@ -855,7 +851,6 @@ def _paid_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
         plant_id=plant_id,
         status=MethodIssueStatus.ISSUED,
         mode="paid",
-        version__in=METHOD_SERIES,
         issued_at__lte=known_by,
     )
 
