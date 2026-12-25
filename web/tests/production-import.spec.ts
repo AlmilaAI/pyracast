@@ -143,8 +143,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     tr
-                        ? "Tarih, saat ve üretim içeren CSV veya Excel (.xlsx), en fazla 7 MB."
-                        : "CSV or Excel (.xlsx) with date, time and production, up to 7 MB.",
+                        ? "Tarih, saat ve üretim içeren CSV, .txt veya Excel (.xlsx), en fazla 7 MB."
+                        : "CSV, .txt or Excel (.xlsx) with date, time and production, up to 7 MB.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -152,7 +152,7 @@ for (const language of ["en", "tr"] as const) {
             await choose.click();
             expect((await picker).isMultiple()).toBe(false);
             const input = page.locator("input[type=file]");
-            await expect(input).toHaveAttribute("accept", /\.xlsx/);
+            await expect(input).toHaveAttribute("accept", ".csv,.txt,.xlsx");
             await input.setInputFiles({
                 name: "meter.xlsx",
                 mimeType:
@@ -1105,20 +1105,20 @@ test("upload validation, conflict reporting and terminal import statuses render 
     await expect(panel.locator(".notice.error")).toContainText(".xlsx");
 
     await fileInput.setInputFiles({
-        name: "notes.txt",
-        mimeType: "text/plain",
+        name: "notes.pdf",
+        mimeType: "application/pdf",
         buffer: Buffer.from("x"),
     });
     await expect(panel.locator(".notice.error")).toContainText("CSV");
 
-    const uploadCsv = () =>
+    const uploadText = () =>
         fileInput.setInputFiles({
-            name: "meter.csv",
-            mimeType: "text/csv",
-            buffer: Buffer.from("Start,End,MWh\n"),
+            name: "meter.txt",
+            mimeType: "text/plain",
+            buffer: Buffer.from("Start\tEnd\tMWh\n"),
         });
 
-    await uploadCsv();
+    await uploadText();
     await expect(panel.locator(".notice.error")).toContainText("already");
 
     const expectedTexts = [
@@ -1138,7 +1138,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
     ];
     const statusLine = panel.locator("#import-status");
     for (const expected of expectedTexts) {
-        await uploadCsv();
+        await uploadText();
         await expect(statusLine).toContainText(expected);
     }
 });

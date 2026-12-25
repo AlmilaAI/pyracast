@@ -2,6 +2,7 @@ import csv
 import json
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
+from decimal import Decimal
 from io import BytesIO, StringIO
 from multiprocessing import get_context
 from pathlib import Path
@@ -275,7 +276,7 @@ def test_conflicts_and_formulas_are_downloadable_but_never_written(
 def test_imports_are_scoped_to_the_admins_plant(monkeypatch: pytest.MonkeyPatch) -> None:
     screen = Screen(monkeypatch)
     other = Screen(monkeypatch, "other")
-    for name in ("meter.xls", "meter.txt"):
+    for name in ("meter.xls", "meter.pdf"):
         screen.upload(b"invalid", name, 400)
     job = screen.upload(history([(STAMP, 20)]))
     for path in ("", "refused.xlsx", "confirm/", "answers/", "cancel/"):
@@ -404,6 +405,16 @@ def test_equal_energy_can_correct_a_status_without_a_status_column(
     assert ProductionObservation.objects.filter(is_current=True, quality="valid").count() == 4
 
 
+def test_the_unicode_text_of_excel_is_uploaded_and_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    screen = Screen(monkeypatch)
+    rows = "Başlang\u0131ç\tBitiş\tÜretim (MWh)\r\n01.11.2026 12:00\t01.11.2026 13:00\t2,5\r\n"
+    body = screen.upload(rows.encode("utf-16"), "Üretim.TXT")
+    assert body["file_name"] == "Üretim.TXT"
+    screen.deliver()
+    assert screen.finish().progress["written"] == 1
+    assert ProductionObservation.objects.get().energy_mwh == Decimal("2.5")
+
+
 @pytest.mark.parametrize(
     ("name", "saved"),
     [("m" * 300 + ".csv", "m" * 251 + ".csv"), ("me\0ter.csv", "meter.csv")],
@@ -438,8 +449,6 @@ def test_import_after_a_code_switch_replaces_an_earlier_entry_on_top_of_it(
 def test_import_review_blocks_partial_edits_over_hidden_protected_hours_and_heals_when_complete(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from decimal import Decimal
-
     from tests.support.meter_periods import record_settlement_identity
     from tests.support.metering import connect
     from tests.support.settlement_snapshots import settlement
@@ -502,8 +511,6 @@ def test_import_review_blocks_partial_edits_over_hidden_protected_hours_and_heal
 def test_import_worker_stops_cleanly_on_commit_validation_errors(
     monkeypatch: pytest.MonkeyPatch, error_kind: str
 ) -> None:
-    from decimal import Decimal
-
     from django.core.exceptions import ValidationError
 
     from pyracast.errors import DomainError, ErrorCode
@@ -598,8 +605,6 @@ def test_import_worker_stops_cleanly_on_commit_validation_errors(
 def test_on_grid_import_replaces_legacy_shifted_hourly_observation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from decimal import Decimal
-
     screen = Screen(monkeypatch, label="shifted-replace")
     cfg = screen.plant.current_configuration
     assert cfg is not None
@@ -665,8 +670,6 @@ def test_quarter_hour_csv_export_round_trips_unchanged(
     unit_header: str,
     cells: tuple[str, str, str, str],
 ) -> None:
-    from decimal import Decimal
-
     screen = Screen(monkeypatch, label="quarter-roundtrip")
     cfg = screen.plant.current_configuration
     assert cfg is not None

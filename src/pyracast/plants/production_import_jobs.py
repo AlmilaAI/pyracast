@@ -19,6 +19,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantEventAction,
+    ProductionImportFormat,
     ProductionImportJob,
     ProductionObservation,
 )
@@ -40,6 +41,12 @@ OPEN_FOR = timedelta(days=1)
 # How long a confirmed file waits for its plant's approval: the owner's decision.
 WAITS_FOR_APPROVAL = timedelta(days=30)
 MOST_WAITING_FILES = 5
+FORMAT_BY_EXTENSION = {
+    "csv": ProductionImportFormat.CSV,
+    # Excel gives this extension to its tab-separated and Unicode text files.
+    "txt": ProductionImportFormat.CSV,
+    "xlsx": ProductionImportFormat.XLSX,
+}
 
 
 def summaries() -> QuerySet[ProductionImportJob]:
@@ -210,8 +217,8 @@ def upload(
     """Open an import, or answer with the open one of the same file. A finished file is read again:
     what it once saved, or the plant details it was judged by, may have changed since."""
     name = (file.name or "").strip()
-    kind = name.rpartition(".")[2].lower()
-    if kind not in ("csv", "xlsx") or not file.size:
+    file_format = FORMAT_BY_EXTENSION.get(name.rpartition(".")[2].lower())
+    if file_format is None or not file.size:
         raise DomainError(ErrorCode.UNSUPPORTED_IMPORT_FORMAT)
     digest = sha256()
     data = bytearray()
@@ -239,7 +246,7 @@ def upload(
             actor=actor,
             code_run=0,
             file_name=name,
-            file_format=kind,
+            file_format=file_format,
             file_sha256=fingerprint,
             file_size=len(data),
             file_bytes=bytes(data),

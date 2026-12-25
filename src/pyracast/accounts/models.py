@@ -18,6 +18,7 @@ MAIL_CONTEXT_KEYS = (
     "ip",
     "user_agent",
     "subject_id",
+    "told",
 )
 CONTEXT_ITEMS = (
     'strict $.keyvalue() ? (@.value.type() != "string"'
@@ -393,6 +394,7 @@ class OutboundMailKind(models.TextChoices):
     )
     PURGE_WARNING = "plant_purge_warning", "Plant deletion warning"
     ZERO_PRICE_HOURS = "zero_price_hours", "Zero-price hours tomorrow"
+    WAITING_TASKS = "waiting_tasks", "Tasks that wait for the platform administrators"
 
 
 PLANT_NOTICE_MAIL = (
