@@ -1,4 +1,3 @@
-import { stopTomorrow } from "../src/lib/outage-days";
 import { accessibilityViolations } from "./support/accessibility";
 import { plantPath } from "./support/forecast-series";
 import {
@@ -90,6 +89,7 @@ for (const language of languages)
                         starts_at,
                         ends_at,
                         change_follow_up: followUp,
+                        tomorrow_forecast: runs ? "unaffected" : "zero",
                     },
                 });
             });
@@ -129,6 +129,27 @@ for (const language of languages)
             ).toHaveAttribute("href", `${plantPath}/forecast/?date=2026-11-11`);
         });
 
+test("the answer means the night in which it was given, also when it is sent again after midnight", async ({
+    page,
+}) => {
+    await signIn(page);
+    const { writes } = await serveOutageWrites(page, answers("drop"));
+    const form = await reportStop(page);
+    await form.getByLabel("Start", { exact: true }).fill("2026-11-09T22:00");
+    await page.clock.setFixedTime("2026-11-10T20:59:00Z");
+    await form.getByRole("radio", { name: texts.en.no }).check();
+    await page.clock.setFixedTime("2026-11-10T21:01:00Z");
+    const save = form.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await expect(form.getByRole("radio", { name: texts.en.no })).toBeChecked();
+    await save.click();
+
+    await expect.poll(() => writes.length).toBe(2);
+    const [first, again] = writes.map(({ body }) => body);
+    expect(first).toMatchObject({ ends_at: TONIGHT });
+    expect(again).toEqual(first);
+});
+
 test("a stop reported with its return tomorrow is no planned outage and ends in one step", async ({
     page,
 }) => {
@@ -141,9 +162,6 @@ test("a stop reported with its return tomorrow is no planned outage and ends in 
 
     const card = page.getByRole("article");
     await expect(card.getByText("Full outage", { exact: true })).toBeVisible();
-    await expect(
-        page.getByText(texts.en.unaffected, { exact: false }),
-    ).toBeVisible();
     await expect(
         card.getByRole("button", { name: "End outage", exact: true }),
     ).toBeVisible();
@@ -239,7 +257,11 @@ for (const language of languages)
                 });
             sent.push(route.request().postDataJSON());
             return route.fulfill({
-                json: { ...reopened, change_follow_up: followUp },
+                json: {
+                    ...reopened,
+                    change_follow_up: followUp,
+                    tomorrow_forecast: "zero",
+                },
             });
         });
         await openPlant(page, text.section);
@@ -268,18 +290,3 @@ for (const language of languages)
             },
         ]);
     });
-
-test("a stop leaves tomorrow's forecast alone only when it ends before tomorrow", () => {
-    const stop = { status: "active", effect: "plant_stopped" } as const;
-    const after = (ends_at: string | null) =>
-        stopTomorrow({ ...stop, ends_at }, "Europe/Istanbul");
-    expect(after(null)).toBe("zero");
-    expect(after("2026-01-01T21:00:00Z")).toBe("unaffected");
-    expect(after("2999-01-01T12:00:00Z")).toBeNull();
-    expect(
-        stopTomorrow(
-            { ...stop, status: "resolved", ends_at: null },
-            "Europe/Istanbul",
-        ),
-    ).toBeNull();
-});

@@ -143,22 +143,30 @@ function OutageDayField({
 }
 
 const STANDS_TOMORROW = "stands_tomorrow";
+const STANDS = "yes";
 
-// Whoever reports a stop that just began decides tomorrow's forecast with its end, so an open end is asked about.
-function StandsTomorrow() {
+// Whoever reports a stop that just began decides tomorrow's forecast with its end, so an open end is asked about. "No"
+// carries the midnight that followed the choice, which stays its meaning when the form is sent after that midnight.
+function StandsTomorrow({ timezone }: { timezone: string }) {
     const t = useTranslations("Outages");
-    const [answer, setAnswer] = useState<"yes" | "no" | "">("");
+    const nextMidnight = () =>
+        fromPlantDay(plantDay(timezone, 1), timezone) ?? "";
+    const [midnight, setMidnight] = useState(nextMidnight);
+    const [stands, setStands] = useState<boolean>();
     return (
         <RadioGroup
             name={STANDS_TOMORROW}
             legend={t("standsTomorrow")}
-            value={answer}
+            value={stands === undefined ? "" : stands ? STANDS : midnight}
             options={[
-                ["no", t("runsTomorrow")],
-                ["yes", t("standsUntilUnknown")],
+                [midnight, t("runsTomorrow")],
+                [STANDS, t("standsUntilUnknown")],
             ]}
             required
-            onChange={setAnswer}
+            onChange={(chosen) => {
+                setStands(chosen === STANDS);
+                if (chosen !== STANDS) setMidnight(nextMidnight());
+            }}
         />
     );
 }
@@ -172,16 +180,15 @@ export function outageValues(
     const effect = EFFECTS.find((value) => value === data.get("effect"));
     if (!effect) throw new DisplayError(t("effectRequired"));
     const partial = isPartial(effect);
-    const runsTomorrow = data.get(STANDS_TOMORROW) === "no";
+    const standsTomorrow = formText(data, STANDS_TOMORROW);
+    const runsFrom = standsTomorrow === STANDS ? "" : standsTomorrow;
     const planning = { ahead: effect === "plant_stopped" };
     const starts = partial
         ? plantMidnight(data, "starts_at", timezone, t)
         : plantInstant(data, "starts_at", timezone, t, planning);
     const ends = partial
         ? plantMidnight(data, "ends_at", timezone, t)
-        : runsTomorrow
-          ? fromPlantDay(plantDay(timezone, 1), timezone)
-          : plantInstant(data, "ends_at", timezone, t, planning);
+        : runsFrom || plantInstant(data, "ends_at", timezone, t, planning);
     if (!starts)
         throw new DisplayError(
             t(partial ? "chooseFirstDay" : "enterTheOutageStart"),
@@ -316,12 +323,15 @@ export function OutageFields({
     const fieldKey = (name: OutageTimeName) =>
         `${name} ${edited[name]?.openedWith ?? found[name]}`;
     const startDay = toPlantInput(starts, timezone).slice(0, 10);
+    // An answer already given stays on the form when midnight passes.
+    const [dayBeforeOpened] = useState(() => plantDay(timezone, -1));
     const asksAboutTomorrow =
         effect === "plant_stopped" &&
         !outage &&
         !candidate &&
         !ends &&
-        [plantDay(timezone), plantDay(timezone, -1)].includes(startDay);
+        startDay >= dayBeforeOpened &&
+        startDay <= plantDay(timezone);
     const capacity =
         startDay && ceilings ? capacityOn(ceilings.rows, startDay) : undefined;
     const expectedReturn = (
@@ -411,7 +421,7 @@ export function OutageFields({
                     />
                 </div>
             )}
-            {asksAboutTomorrow && <StandsTomorrow />}
+            {asksAboutTomorrow && <StandsTomorrow timezone={timezone} />}
             {effect === "stations_out" && ceilings && capacity && (
                 <StationChoice
                     capacity={capacity}
