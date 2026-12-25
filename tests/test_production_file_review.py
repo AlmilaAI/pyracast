@@ -149,18 +149,31 @@ def test_a_title_above_the_headings_of_each_sheet_is_passed_over() -> None:
         "Santral raporu, Ocak 2026\n",
         "Santral raporu;\n",
         "sep=;\n",
+        "sep=;\nSantral raporu, Ocak 2026\n",
+        "Santral raporu, Ocak 2026\nBor, Niğde\n",
+        "Santral raporu, 01.05.2026\n",
+        "Santral raporu, Bor\n01.05.2026\n",
     ],
 )
 def test_the_separator_of_a_text_file_is_that_of_its_headings(above: str) -> None:
-    rows = "Time;kW\n2026-05-01 11:00;1000,5\n2026-05-01 12:00;2000,5\nlater;5\n"
+    rows = '"Time";"Power, kW"\n2026-05-01 11:00;1000,5\n2026-05-01 12:00;2000,5\nlater;5\n'
     result = review((above + rows).encode(), timestamp_edge="start")
     assert [row.value for row in result.rows] == ["1000,5", "2000,5"]
     assert [r.record.number for r in result.refused] == [above.count("\n") + 4]
 
 
-def test_a_title_with_semicolons_leaves_a_comma_file_readable() -> None:
-    data = b"Plant; May\nTime,kW\n2026-05-01 11:00,1000.5\n2026-05-01 12:00,2000.5\n"
-    assert len(review(data, timestamp_edge="start").rows) == 2
+@pytest.mark.parametrize(
+    "above",
+    ["Plant; May\nTime,kW\n", 'Time,"Power\n(kW; AC)"\n', "Time,kW\nnot read; see log\n"],
+)
+def test_a_semicolon_outside_the_values_leaves_a_comma_file_readable(above: str) -> None:
+    data = above + "2026-05-01 11:00,1000.5\n2026-05-01 12:00,2000.5\n"
+    assert len(review(data.encode(), timestamp_edge="start").rows) == 2
+
+
+def test_columns_below_a_title_may_be_named_by_a_number() -> None:
+    data = "Santral raporu\nTarih;1;2026;Toplam kW\n2026-05-01 11:00;5;5;10\n"
+    assert read_file(data.encode(), "csv").columns == ("Tarih", "1", "2026", "Toplam kW")
 
 
 @pytest.mark.parametrize(
@@ -193,6 +206,11 @@ def test_a_refused_workbook_names_what_the_person_can_mend(data: bytes, code: st
         (b"Start,End,kW\n2026-05-01 11:00,2026-05-01 12:00,1,2", "column_without_heading"),
         (b"Time\tkW\n2026-05-01 12:00\t1", "no_production_column"),
         (b";kW\n2026-05-01 11:00;1\n2026-05-01 12:00;2", "column_without_heading"),
+        (
+            b";kW\n2026-05-01T00:00:00+03:00;-\n2026-05-01T01:00:00+03:00;0",
+            "column_without_heading",
+        ),
+        (b";;kW\n01.05.2026;11:00;n/a\n01.05.2026;12:00;2", "column_without_heading"),
         (b"Start,End,kW\n" + b"v" * 513, "file_limits"),
     ],
 )

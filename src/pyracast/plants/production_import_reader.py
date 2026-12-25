@@ -25,6 +25,8 @@ MAX_CELL_CHARS = 512
 MAX_XLSX_MEMBERS = 100
 MAX_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_XLSX_COMPRESSION_RATIO = 100
+# How far a CSV is read under a separator to see whether it fits.
+SEPARATOR_PROBE_ROWS = 20
 # About what Excel itself allows; each one costs the reader a kilobyte of memory.
 MAX_XLSX_CELL_STYLES = 65_536
 
@@ -83,6 +85,10 @@ _DECIMAL_POINT = re.compile(
 )
 # 1,234 or 1.234: a thousand or a little over one.
 _UNCLEAR_SEPARATOR = re.compile(r"[+-]?[1-9]\d{0,2}[.,]\d{3}")
+# A date with or without its clock time, and nothing else in the cell.
+_DATE_CELL = re.compile(
+    r"(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\.\d{1,2}\.\d{4})(?:[ T][\d:.+ -]*Z?)?", re.ASCII
+)
 _CELL_STYLE = re.compile(rb"<(?:\w+:)?xf[\s/>]")
 
 
@@ -112,16 +118,12 @@ class Record:
     def text(self, index: int) -> str:
         return str(self.cells[index])
 
-    def may_be_headings(self) -> bool:
+    def is_title(self) -> bool:
         """A file needs a time and a value, so a line with one filled cell is a title."""
-        return sum(bool(str(cell).strip()) for cell in self.cells) > 1
+        return sum(bool(str(cell).strip()) for cell in self.cells) < 2
 
-    def holds_readings(self) -> bool:
-        """A date or a reading has digits and no letters, and so stands in no heading."""
-        return any(
-            any(map(str.isdigit, text)) and not any(map(str.isalpha, text))
-            for text in map(str, self.cells)
-        )
+    def is_dated(self) -> bool:
+        return any(_DATE_CELL.fullmatch(str(cell).strip()) for cell in self.cells)
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,6 +319,11 @@ def _workbook(data: bytes) -> Generator[Iterator[Record]]:
             yield _checked_rows(enumerate(rows, 1), sheet.title)
 
 
+def _headings(sheet: Iterator[Record]) -> Record | None:
+    """Pass over the title lines of a sheet up to its headings."""
+    return next((row for row in sheet if not row.is_title()), None)
+
+
 def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -> Table:
     columns: tuple[str, ...] = ()
     records: list[Record] = []
@@ -325,10 +332,10 @@ def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -
         if (first := next(sheet, None)) is None:
             continue
         blank = False
-        headings = next((row for row in chain([first], sheet) if row.may_be_headings()), None)
+        headings = _headings(chain([first], sheet))
         if headings is None:
             continue
-        if headings is not first and headings.holds_readings():
+        if headings is not first and headings.is_dated():
             raise FileRefused("column_without_heading")
         header = tuple(str(c).strip() for c in headings.cells)
         named = [i for i, name in enumerate(header) if name]
@@ -364,12 +371,22 @@ def _csv_text(data: bytes) -> str:
         return data.decode("cp1254")
 
 
+def _fits(text: str, delimiter: str) -> bool:
+    """Whether a separator parts the headings and, below them, the date from its value."""
+    rows = _checked_rows(_csv_rows(text, delimiter), "CSV")
+    try:
+        return _headings(rows) is not None and any(
+            row.is_dated() and not row.is_title() for row in islice(rows, SEPARATOR_PROBE_ROWS)
+        )
+    except csv.Error, FileRefused:
+        return False
+
+
 def _separator(text: str) -> str:
-    """The separator of the headings; a title above them may have commas of its own."""
-    lines = (line for line in StringIO(text, newline=None) if ";" in line or "," in line)
-    first, second = (*islice(lines, 2), "", "")[:2]
-    headings = second if (";" in second) != ("," in second) else first
-    return ";" if headings.count(";") > headings.count(",") else ","
+    """The separator of the first line, unless only the other one fits: a title may have its own."""
+    first = text.lstrip().partition("\n")[0]
+    likely, other = (";", ",") if first.count(";") > first.count(",") else (",", ";")
+    return other if _fits(text, other) and not _fits(text, likely) else likely
 
 
 def read_file(data: bytes, file_format: str) -> Table:
