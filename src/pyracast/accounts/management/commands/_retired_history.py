@@ -28,6 +28,8 @@ _SEED_LIMITS: tuple[tuple[MigrationKey, MigrationKey | None, str, int], ...] = (
     (("hosted_weather", "0014_weather_accounts"), None, "hosted_weather_weatherterms", 2),
     (("hosted_weather", "0019_weather_store_road"), None, "hosted_weather_weatherservice", 3),
     (("hosted_weather", "0019_weather_store_road"), None, "hosted_weather_weatherterms", 3),
+    (("hosted_weather", "0020_weather_centre_road"), None, "hosted_weather_weatherservice", 4),
+    (("hosted_weather", "0020_weather_centre_road"), None, "hosted_weather_weatherterms", 4),
     (("metering", "0012_production_admission"), None, "metering_marketaccount", 1),
     (("metering", "0023_shared_market_directory"), None, "metering_directoryhead", 2),
 )

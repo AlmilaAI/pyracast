@@ -41,7 +41,7 @@ review plants and workspaces, change settings and read records.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
-  first hour starts the window and run time is unknown. Plant links show current matches.
+  first hour starts the window and run time is unknown.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. A support visit closes these pages to
   its operator.
@@ -50,6 +50,8 @@ review plants and workspaces, change settings and read records.
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
+- Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
+  (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
 - Forms carry build-time values and refuse saves on concurrent change.
 - Approval and location review show initial calls and extra earlier weather at the requested point;
   reload when the signed estimate falls short.

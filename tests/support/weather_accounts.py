@@ -17,7 +17,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
 from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter
-from pyracast.openmeteo.access import Mode, configured_access
+from pyracast.openmeteo.access import OPEN_FILES, Mode, configured_access
 from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeOutcome, ExchangeSpec
 
 UNKNOWN_KEY = {"error": True, "reason": "The supplied API key is invalid."}
@@ -99,16 +99,17 @@ def seed_services() -> None:
             recorded_at=timezone.now(),
         )
         service.save()
-    store = WeatherService.objects.create(mode="store")
-    store.active_terms = WeatherTerms.objects.create(
-        service=store,
-        version=1,
-        reset_kind="rolling_free",
-        verified=True,
-        effective_from=timezone.now(),
-        recorded_at=timezone.now(),
-    )
-    store.save()
+    for road in OPEN_FILES:
+        files = WeatherService.objects.create(mode=road)
+        files.active_terms = WeatherTerms.objects.create(
+            service=files,
+            version=1,
+            reset_kind="rolling_free",
+            verified=True,
+            effective_from=timezone.now(),
+            recorded_at=timezone.now(),
+        )
+        files.save()
 
 
 def confirm_point_fix(admin: User) -> None:

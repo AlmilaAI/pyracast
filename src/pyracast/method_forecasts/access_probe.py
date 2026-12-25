@@ -29,7 +29,13 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.hosted_weather.selection import admissible_runs
 from pyracast.openmeteo.access import ROADS, Access, Mode, Road, configured_access
-from pyracast.openmeteo.client import ExchangeMeter, ExchangeSpec, OpenMeteoError
+from pyracast.openmeteo.client import (
+    HOSTS,
+    Endpoint,
+    ExchangeMeter,
+    ExchangeSpec,
+    OpenMeteoError,
+)
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.satellite import (
     SatelliteRequest,
@@ -90,6 +96,8 @@ def _newest_held_run(now: datetime) -> HostedRun | None:
     return (
         admissible_runs(Mode.PAID, now)
         .filter(Exists(feeds), kind="single_run")
+        # The hosted services may lack a run that came from the weather service itself.
+        .exclude(request__host=HOSTS[Road.DWD, Endpoint.SINGLE_RUNS])
         .only("model", "latitude", "longitude", "first_hour")
         .order_by("-first_hour", "pk")
         .first()

@@ -203,6 +203,7 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/<int:tenant_id>/",
         "admin/workspaces/<int:tenant_id>/administrator/",
         "admin/workspaces/<int:tenant_id>/designation/",
+        "admin/workspaces/<int:tenant_id>/forecast-emails/",
         "admin/workspaces/<int:tenant_id>/invitations/new/",
         "admin/workspaces/<int:tenant_id>/invitations/<int:invitation_id>/reissue/",
         "admin/workspaces/<int:tenant_id>/invitations/<int:invitation_id>/revocation/",

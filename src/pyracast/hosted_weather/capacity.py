@@ -10,7 +10,7 @@ from django.db.models import F, Q, QuerySet, Sum
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.encryption import derived_keys
-from pyracast.openmeteo.access import Access, Mode, Road, configured_access
+from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_access
 from pyracast.openmeteo.client import (
     FORECAST_PATH,
     Endpoint,
@@ -345,7 +345,7 @@ def admission(
         not ops and pending.filter(status="armed").count() >= terms.max_processing_slots
     ):
         return "processing_busy"
-    amount = ZERO if service.mode == Road.STORE else estimated_weight(terms, spec)
+    amount = ZERO if service.mode in OPEN_FILES else estimated_weight(terms, spec)
     delta = ZERO if own else amount
     period = None
     if service.mode == Mode.FREE:

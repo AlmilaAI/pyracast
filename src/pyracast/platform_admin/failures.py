@@ -1,5 +1,6 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import update_wrapper
 from typing import Any, cast
 
@@ -7,7 +8,7 @@ from django.contrib import messages
 from django.db import DatabaseError
 from django.http import HttpRequest, JsonResponse
 from django.shortcuts import redirect
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext, gettext_lazy
 
 from pyracast.errors import ErrorCode, retryable_database_code
 from pyracast.platform_admin.navigation import SAFE_METHODS, console_destination
@@ -23,6 +24,22 @@ RETRY_MESSAGES = {
         "The change took too long, so nothing was saved. Try again in a moment."
     ),
 }
+
+
+@contextmanager
+def reading_after_a_save(request: HttpRequest) -> Iterator[None]:
+    """Keeps `contained` from answering that nothing was saved."""
+    try:
+        yield
+    except DatabaseError as error:
+        code = retryable_database_code(error)
+        if code is None:
+            raise
+        logger.warning("console_result_not_read code=%s", code.value)
+        messages.warning(
+            request,
+            gettext("Saving has ended, but its result could not be read. Check it on this page."),
+        )
 
 
 def wants_json(request: HttpRequest) -> bool:
