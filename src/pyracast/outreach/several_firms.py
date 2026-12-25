@@ -21,11 +21,12 @@ from pyracast.outreach.comparisons import (
     uses_us,
 )
 from pyracast.outreach.figures import Period
-from pyracast.outreach.models import OutreachKind, RecipientRole
+from pyracast.outreach.models import OutreachKind
 from pyracast.outreach.people import (
     Addressee,
     Firm,
     NotWritten,
+    has_company_to,
     not_written,
     own_addresses,
     written_already,
@@ -65,13 +66,7 @@ class FirmFigures:
 
     @property
     def sendable(self) -> bool:
-        return (
-            not self.obstacle
-            and bool(self.addressees)
-            and any(
-                item.role == RecipientRole.TO and not item.person.own for item in self.addressees
-            )
-        )
+        return not self.obstacle and has_company_to(self.addressees)
 
     @property
     def without_a_mail(self) -> tuple[NotWritten, ...]:
@@ -165,7 +160,7 @@ def _drop_if_no_to(
     kept: list[Addressee],
     extra_left: list[NotWritten],
 ) -> FirmFigures:
-    if not any(item.role == RecipientRole.TO and not item.person.own for item in kept):
+    if not has_company_to(kept):
         return replace(figures, addressees=(), left=(*figures.left, *extra_left))
     return replace(figures, addressees=tuple(kept), left=(*figures.left, *extra_left))
 

@@ -5,7 +5,7 @@
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_email_look' submission %}">{% translate "Look and send" %}</a>{% endblock %}
 {% block lead %}<p class="lead">{{ row.mail.firm_name }}</p>{% endblock %}
 {% block content %}<div class="form-page">
-  <section class="panel"><dl class="facts facts--compact facts--first">
+  <section class="panel"><dl class="facts facts--compact facts--mail facts--first">
     {% include "admin/workspace/email_recipients_dl.html" with row=row %}
   </dl></section>
   <iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_one_preview' submission row.mail.pk %}" title="{% translate "The email as its reader sees it" %}"></iframe>

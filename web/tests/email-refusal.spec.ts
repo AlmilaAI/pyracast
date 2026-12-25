@@ -4,7 +4,43 @@ import { answer, mockApi } from "./support/workspace";
 
 const PAGE = "/app/stop-emails/#token=reader-secret";
 
-test("a signed-out reader enters their own address to stop the emails without seeing other recipients", async ({
+test("a single-recipient mail stops with one press", async ({ page }) => {
+    await mockApi(page, { anonymous: true });
+    page.on("request", (request) => {
+        expect(request.url()).not.toContain("reader-secret");
+    });
+    await page.route("**/api/email-refusals/preview/", (route) =>
+        route.fulfill({
+            json: answer("MailRefusalOutput", {
+                address: "ayse@ornek.example",
+                refused: false,
+            }),
+        }),
+    );
+    const refused: unknown[] = [];
+    await page.route("**/api/email-refusals/", (route) => {
+        refused.push(route.request().postDataJSON());
+        return route.fulfill({
+            json: answer("MailRefusalOutput", {
+                address: "ayse@ornek.example",
+                refused: true,
+            }),
+        });
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("main")).toContainText(
+        "We will not write to ayse@ornek.example again.",
+    );
+    expect(refused).toEqual([]);
+    await page.getByRole("button", { name: "Yes, stop them" }).click();
+    await expect(
+        page.getByRole("heading", { name: "These emails have stopped" }),
+    ).toBeVisible();
+    await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+    expect(refused).toEqual([{ token: "reader-secret" }]);
+});
+
+test("a shared mail asks for the reader's own address without showing other recipients", async ({
     page,
 }) => {
     await mockApi(page, { anonymous: true });
@@ -13,14 +49,20 @@ test("a signed-out reader enters their own address to stop the emails without se
     });
     await page.route("**/api/email-refusals/preview/", (route) =>
         route.fulfill({
-            json: answer("MailRefusalPreviewOutput", { valid: true }),
+            json: answer("MailRefusalOutput", {
+                address: null,
+                refused: false,
+            }),
         }),
     );
     const refused: unknown[] = [];
     await page.route("**/api/email-refusals/", (route) => {
         refused.push(route.request().postDataJSON());
         return route.fulfill({
-            json: answer("MailRefusalOutput", { received: true }),
+            json: answer("MailRefusalOutput", {
+                address: null,
+                refused: false,
+            }),
         });
     });
     await page.goto(PAGE);
@@ -29,7 +71,7 @@ test("a signed-out reader enters their own address to stop the emails without se
     );
     expect(refused).toEqual([]);
     await page.getByLabel("Your email address").fill("mehmet@ornek.example");
-    await page.getByRole("button", { name: "Stop these emails" }).click();
+    await page.getByRole("button", { name: "Yes, stop them" }).click();
     await expect(
         page.getByRole("heading", { name: "Request recorded" }),
     ).toBeVisible();
@@ -69,7 +111,10 @@ test("a question that could not be read can be asked again, also for another lin
         fails
             ? route.abort()
             : route.fulfill({
-                  json: answer("MailRefusalPreviewOutput", { valid: true }),
+                  json: answer("MailRefusalOutput", {
+                      address: null,
+                      refused: false,
+                  }),
               }),
     );
     await page.goto(PAGE);

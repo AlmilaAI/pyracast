@@ -17,19 +17,17 @@ class MailRefusalPreviewInput(InputSerializer):
 
 class MailRefusalInput(InputSerializer):
     token = serializers.CharField(max_length=128)
-    address = serializers.EmailField(max_length=254)
+    address = serializers.EmailField(max_length=254, required=False, allow_blank=True, default="")
 
     def validate_address(self, value: str) -> str:
-        return plain_address(value.strip().lower())
-
-
-class MailRefusalPreviewOutput(serializers.Serializer[dict[str, object]]):
-    valid = serializers.BooleanField()
+        cleaned = value.strip().lower()
+        return plain_address(cleaned) if cleaned else ""
 
 
 class MailRefusalOutput(serializers.Serializer[dict[str, object]]):
-    # Neutral confirmation: never reveals whether the typed address stood in the mail.
-    received = serializers.BooleanField()
+    # Populated only when a single company recipient stood on the mail; null on shared mails.
+    address = serializers.EmailField(allow_null=True)
+    refused = serializers.BooleanField()
 
 
 @sensitive_variables("data")
@@ -41,10 +39,10 @@ def _token(request: Request) -> str:
 
 
 class MailRefusalPreviewView(APIView):
-    @extend_schema(request=MailRefusalPreviewInput, responses=MailRefusalPreviewOutput)
+    @extend_schema(request=MailRefusalPreviewInput, responses=MailRefusalOutput)
     def post(self, request: Request) -> Response:
-        refusal_preview(_token(request))
-        return Response(MailRefusalPreviewOutput({"valid": True}).data)
+        address, already_refused = refusal_preview(_token(request))
+        return Response(MailRefusalOutput({"address": address, "refused": already_refused}).data)
 
 
 class MailRefusalView(APIView):
@@ -55,5 +53,7 @@ class MailRefusalView(APIView):
         refusal_preview(token)
         data = MailRefusalInput(data=request.data)
         data.is_valid(raise_exception=True)
-        refuse_by_link(token, str(data.validated_data["address"]), timezone.now())
-        return Response(MailRefusalOutput({"received": True}).data)
+        address, is_refused = refuse_by_link(
+            token, str(data.validated_data.get("address", "")), timezone.now()
+        )
+        return Response(MailRefusalOutput({"address": address, "refused": is_refused}).data)

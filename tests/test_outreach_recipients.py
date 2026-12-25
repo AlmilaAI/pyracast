@@ -577,34 +577,38 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
     token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
     anon = Client()
 
-    # Preview returns ONLY {"valid": true} and leaks zero addresses.
+    # Shared mail preview returns {"address": None, "refused": False} and leaks zero addresses.
     preview = anon.post(
         "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
     )
     assert preview.status_code == 200
-    assert preview.json() == {"valid": True}
+    assert preview.json() == {"address": None, "refused": False}
     assert admin.email not in preview.content.decode()
     assert "mehmet@firma.example" not in preview.content.decode()
     assert "gizli@firma.example" not in preview.content.decode()
 
-    # Unrelated address returns identical 200 {"received": true} and records nothing.
+    # Shared mail without an address returns 400.
+    missing = anon.post("/api/email-refusals/", {"token": token}, content_type="application/json")
+    assert missing.status_code == 400
+
+    # Unrelated address returns identical 200 {"address": None, "refused": False}, records nothing.
     stranger = anon.post(
         "/api/email-refusals/",
         {"token": token, "address": "stranger@other.example"},
         content_type="application/json",
     )
     assert stranger.status_code == 200
-    assert stranger.json() == {"received": True}
+    assert stranger.json() == {"address": None, "refused": False}
     assert not MailRefusal.objects.exists()
 
-    # Own Bcc address returns identical 200 {"received": true} and records nothing.
+    # Own Bcc address returns identical 200 {"address": None, "refused": False}, records nothing.
     own_resp = anon.post(
         "/api/email-refusals/",
         {"token": token, "address": operator.email},
         content_type="application/json",
     )
     assert own_resp.status_code == 200
-    assert own_resp.json() == {"received": True}
+    assert own_resp.json() == {"address": None, "refused": False}
     assert not MailRefusal.objects.exists()
 
     # Bcc company recipient refuses -> recorded, mail.outcome remains "" while others stay open.
@@ -614,7 +618,7 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
         content_type="application/json",
     )
     assert bcc_resp.status_code == 200
-    assert bcc_resp.json() == {"received": True}
+    assert bcc_resp.json() == {"address": None, "refused": False}
     assert MailRefusal.objects.get().address_digest == refusals.address_digest(
         "gizli@firma.example"
     )
@@ -631,6 +635,37 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
         assert resp.status_code == 200
     planned.refresh_from_db()
     assert planned.outcome == OutreachOutcome.NO_MORE_MAIL
+
+    # Single company recipient + own Bcc: preview shows only the company address (never own Bcc),
+    # and one press without typing an address stops it.
+    solo_firm, solo_admin = firm_with_team("Tek Kişi Enerji")
+    solo_by = _by_address(solo_firm)
+    solo_sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        solo_sub,
+        [
+            Addressee(solo_by[solo_admin.email], RecipientRole.TO),
+            Addressee(solo_by[operator.email], RecipientRole.BCC),
+        ],
+        "Konu",
+        "Merhaba,\n\nMetin.",
+    )
+    Mailbox.reset()
+    (solo_planned,) = plan(operator, solo_sub, NOON)
+    queue.send_outreach_mail(solo_planned.pk, LEAVES)
+    solo_token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
+    solo_preview = anon.post(
+        "/api/email-refusals/preview/", {"token": solo_token}, content_type="application/json"
+    )
+    assert solo_preview.json() == {"address": solo_admin.email, "refused": False}
+    assert operator.email not in solo_preview.content.decode()
+    solo_done = anon.post(
+        "/api/email-refusals/", {"token": solo_token}, content_type="application/json"
+    )
+    assert solo_done.json() == {"address": solo_admin.email, "refused": True}
+    solo_planned.refresh_from_db()
+    assert solo_planned.outcome == OutreachOutcome.NO_MORE_MAIL
 
 
 @override_settings(**CONNECTED)

@@ -28,28 +28,21 @@ from pyracast.outreach.models import (
     OutreachRecipient,
     OutreachStatus,
     RecipientRole,
-    RefusalSource,
 )
 from pyracast.outreach.offer_document import VAT_RATE, total_with_vat
 from pyracast.outreach.offer_mail import document_of
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.offers import istanbul_day, refuse_second_offer, take_number
-from pyracast.outreach.operations import (
-    _addressee_signature,
-    _log,
-    _operator,
-    _recipient_signature,
-    _refused_targets,
-    create_recipients,
-    validate_addressees,
+from pyracast.outreach.operations import _log, _operator, validate_addressees
+from pyracast.outreach.people import (
+    Addressee,
+    firm_of,
+    recipient_signature,
+    recipients_of,
+    save_recipients,
 )
-from pyracast.outreach.people import Addressee, firm_of, recipients_of
 from pyracast.outreach.queue import lock_day
-from pyracast.outreach.refusals import (
-    all_company_recipients_refused,
-    record_recipient_refusals,
-    refused_among,
-)
+from pyracast.outreach.refusals import record_told_refusals, refused_among
 from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
 from pyracast.regions.models import active_region
@@ -107,9 +100,9 @@ def write_offer(
     validated = validate_addressees(firm, addressees)
     mail = OutreachMail.objects.select_for_update().filter(submission=submission, copy_of=None)
     if written := mail.first():
-        if (firm_of(written), _recipient_signature(recipients_of(written))) != (
+        if (firm_of(written), recipient_signature(recipients_of(written))) != (
             firm,
-            _addressee_signature(validated),
+            recipient_signature(validated),
         ):
             raise ConflictError(
                 ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
@@ -129,7 +122,7 @@ def write_offer(
     offer = Offer(year=year, counter=counter, mail=draft)
     _fill(offer, draft, terms)
     draft.save()
-    create_recipients(draft, validated)
+    save_recipients(draft, validated)
     offer.save()
     _log(operator, draft, ADDITION, f"Wrote offer {offer.number}.")
 
@@ -310,11 +303,7 @@ def record_answer(
     last_day, confirmed = offer.last_day, _confirmed_facts(offer)
     state, outcome = _RESULTS[answer]
     if answer == OfferAnswer.NO_MORE_MAIL:
-        targets = _refused_targets(mail, refused_ids)
-        record_recipient_refusals(targets, RefusalSource.TOLD, now, recorded_by=operator.pk)
-        mail.outcome = (
-            OutreachOutcome.NO_MORE_MAIL if all_company_recipients_refused(mail) else mail.outcome
-        )
+        record_told_refusals(mail, refused_ids, now, operator.pk)
     else:
         mail.outcome = outcome
     if state is not None:
@@ -442,17 +431,7 @@ def write_reminder(access: Platform, mail_id: int) -> uuid.UUID:
         author=operator,
         created_at=now,
     )
-    OutreachRecipient.objects.bulk_create(
-        OutreachRecipient(
-            mail=offer.reminder,
-            role=row.role,
-            contact_id=row.contact_id,
-            member_id=row.member_id,
-            name=row.name,
-            address=row.address,
-        )
-        for row in remaining
-    )
+    save_recipients(offer.reminder, remaining)
     offer.save(update_fields=["reminder"])
     _log(operator, offer.reminder, ADDITION, f"Wrote a reminder of offer {offer.number}.")
     return offer.reminder.submission

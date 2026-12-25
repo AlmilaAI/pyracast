@@ -39,7 +39,6 @@ from pyracast.outreach.models import (
     OutreachRecipient,
     OutreachStatus,
     RecipientRole,
-    RefusalSource,
     SenderDetails,
 )
 from pyracast.outreach.offer_mail import compose_mail, seller_of
@@ -49,9 +48,12 @@ from pyracast.outreach.people import (
     Addressee,
     Firm,
     firm_of,
+    has_company_to,
     own_address,
     own_addresses,
+    recipient_signature,
     recipients_of,
+    save_recipients,
     team,
     unfamiliar_domain,
 )
@@ -62,11 +64,7 @@ from pyracast.outreach.queue import (
     refused_recipients,
     return_to_draft,
 )
-from pyracast.outreach.refusals import (
-    all_company_recipients_refused,
-    company_recipients,
-    record_recipient_refusals,
-)
+from pyracast.outreach.refusals import record_told_refusals
 from pyracast.outreach.shared_text import refuse_names_of_one
 
 DAILY_MAILS = 10
@@ -212,48 +210,11 @@ def validate_addressees(
                 _("Our own addresses can only be in Cc or Bcc."),
             )
         normalized.append(item)
-    if not any(item.role == RecipientRole.TO for item in normalized):
+    if not has_company_to(normalized):
         raise DomainError(ErrorCode.INVALID_REQUEST, _("Choose at least one recipient in To."))
     if comparison is not None:
         _refuse_foreign_figures(comparison, firm, normalized)
     return sorted(normalized, key=lambda item: ROLE_ORDER[item.role])
-
-
-def _recipient_signature(
-    rows: Sequence[OutreachRecipient],
-) -> tuple[tuple[str, str, str, int | None, int | None], ...]:
-    return tuple(
-        (row.role, row.address.lower(), row.name, row.member_id, row.contact_id) for row in rows
-    )
-
-
-def _addressee_signature(
-    addressees: Sequence[Addressee],
-) -> tuple[tuple[str, str, str, int | None, int | None], ...]:
-    return tuple(
-        (
-            item.role.value,
-            item.person.address.strip().lower(),
-            item.person.name,
-            item.person.member_id,
-            item.person.contact.pk if item.person.contact else None,
-        )
-        for item in addressees
-    )
-
-
-def create_recipients(mail: OutreachMail, addressees: Sequence[Addressee]) -> None:
-    OutreachRecipient.objects.bulk_create(
-        OutreachRecipient(
-            mail=mail,
-            role=item.role,
-            contact=item.person.contact,
-            member_id=item.person.member_id,
-            name=item.person.name,
-            address=plain_address(item.person.address.strip().lower()),
-        )
-        for item in addressees
-    )
 
 
 def write_drafts(
@@ -313,8 +274,8 @@ def write_letters(
             letters[0].message,
         )
     if written := list(_batch(submission).prefetch_related("recipients")):
-        if {(firm_of(m), _recipient_signature(recipients_of(m))) for m in written} != {
-            (letter.firm, _addressee_signature(group)) for letter, group in ordered
+        if {(firm_of(m), recipient_signature(recipients_of(m))) for m in written} != {
+            (letter.firm, recipient_signature(group)) for letter, group in ordered
         }:
             raise ConflictError(
                 ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
@@ -349,7 +310,7 @@ def write_letters(
             author=operator,
             created_at=now,
         )
-        create_recipients(mail, group)
+        save_recipients(mail, group)
         _log(operator, mail, ADDITION, "Wrote a draft.")
     return submission
 
@@ -367,7 +328,7 @@ def update_recipients(
     mail = _chosen_drafts(submission, mail_id).select_for_update().get()
     validated = validate_addressees(firm_of(mail), addressees, comparison=mail.comparison)
     mail.recipients.all().delete()
-    create_recipients(mail, validated)
+    save_recipients(mail, validated)
     mail.held_back = ""
     mail.held_back_detail = ""
     mail.opened_digest = ""
@@ -485,7 +446,7 @@ def delete_drafts(access: Platform, submission: uuid.UUID, mail_id: int | None =
 
 
 def _opened_digest(mail: OutreachMail, composed: Composed) -> str:
-    payload = (composed.digest, _recipient_signature(recipients_of(mail)))
+    payload = (composed.digest, recipient_signature(recipients_of(mail)))
     return hashlib.sha256(repr(payload).encode()).hexdigest()
 
 
@@ -524,7 +485,7 @@ def offer(mails: Sequence[OutreachMail], sender: SenderDetails | None, now: date
     compositions = tuple(compose_mail(mail, sender, now) for mail in mails)
     workday = departure.next_workday(now)
     shown = (
-        *((mail.pk, mail.revision, _recipient_signature(recipients_of(mail))) for mail in mails),
+        *((mail.pk, mail.revision, recipient_signature(recipients_of(mail))) for mail in mails),
         *(composed.html for composed in compositions),
         *(
             (file.name, hashlib.sha256(file.content).hexdigest())
@@ -781,20 +742,6 @@ def stop(access: Platform, mail_ids: Collection[int]) -> tuple[list[OutreachMail
     return stopped, late
 
 
-def _refused_targets(mail: OutreachMail, refused_ids: Collection[int]) -> list[OutreachRecipient]:
-    candidates = company_recipients(mail)
-    if not refused_ids:
-        return candidates
-    selected = [row for row in candidates if row.pk in refused_ids]
-    if not selected:
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST,
-            _("Choose who does not want our emails."),
-            field="refused_recipients",
-        )
-    return selected
-
-
 @transaction.atomic
 def record_outcome(
     access: Platform,
@@ -809,13 +756,7 @@ def record_outcome(
         pk=mail_id, copy_of=None, status__in=TRANSMITTED
     )
     if outcome == OutreachOutcome.NO_MORE_MAIL:
-        targets = _refused_targets(mail, refused_ids)
-        record_recipient_refusals(
-            targets, RefusalSource.TOLD, timezone.now(), recorded_by=operator.pk
-        )
-        mail.outcome = (
-            OutreachOutcome.NO_MORE_MAIL if all_company_recipients_refused(mail) else mail.outcome
-        )
+        record_told_refusals(mail, refused_ids, timezone.now(), operator.pk)
     else:
         mail.outcome = outcome or ""
     mail.note = note

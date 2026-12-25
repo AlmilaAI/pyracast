@@ -508,23 +508,19 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
     preview = client.post(
         "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
     )
-    assert preview.json() == {"valid": True}
+    assert preview.json() == {"address": address, "refused": False}
     assert not refused(address)
-    # A stranger address gets the same neutral confirmation without recording anything.
-    stranger = client.post(
-        "/api/email-refusals/",
-        {"token": token, "address": "stranger@other.example"},
-        content_type="application/json",
-    )
-    assert (stranger.status_code, stranger.json()) == (200, {"received": True})
-    assert not refused("stranger@other.example")
+    # Single company recipient: one press without typing an address records refusal.
     for _press in range(2):
         answer = client.post(
             "/api/email-refusals/",
-            {"token": token, "address": address.upper()},
+            {"token": token},
             content_type="application/json",
         )
-        assert (answer.status_code, answer.json()) == (200, {"received": True})
+        assert (answer.status_code, answer.json()) == (
+            200,
+            {"address": address, "refused": True},
+        )
     assert refused(address.upper())
     row.refresh_from_db()
     assert row.outcome == OutreachOutcome.NO_MORE_MAIL
@@ -534,7 +530,7 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
     assert (
         client.post(
             "/api/email-refusals/",
-            {"token": "x" * 43, "address": address},
+            {"token": "x" * 43},
             content_type="application/json",
         ).status_code
         == 404

@@ -51,8 +51,9 @@ mail a platform administrator writes to a company, `src/pyracast/outreach`.
   invalid recipient or incomplete sender returns the mail to draft naming who caused it. After the marker it is
   sent or "not known" and never resent; late server errors return it to draft unless an answer or refusal exists.
   A restore returns planned mails to draft, except [offers](company-offers.md).
-- A refusal—submitted on the mail's refusal page (typing one's own address, never revealing others or membership)
-  or in the console—stops outreach to that address across all companies; forecast and account mail continue.
+- A refusal—one press on a single-recipient mail, typing one's own address on a shared mail (never revealing
+  others or membership), or recorded in the console—stops outreach to that address across all companies;
+  forecast and account mail continue.
 - Outside delivery failures raise no alarm. Refused credentials raise `outreach_mailbox_refused` until a mail
   leaves; a spent daily limit ends that day.
 - No workspace screen, export or support visit shows outreach rows; console pages require a passkey. Deleting a

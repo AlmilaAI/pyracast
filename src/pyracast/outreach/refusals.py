@@ -4,12 +4,13 @@ from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 
 from django.db import connection, transaction
+from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.invitations import invitation_digest
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.outreach.mailbox import own_address, own_addresses
+from pyracast.outreach.mailbox import own_addresses
 from pyracast.outreach.models import (
     MailRefusal,
     OutreachMail,
@@ -85,6 +86,22 @@ def company_recipients(mail: OutreachMail) -> list[OutreachRecipient]:
     return [row for row in rows if row.address not in ours]
 
 
+def record_told_refusals(
+    mail: OutreachMail, refused_ids: Collection[int], now: datetime, recorded_by: int
+) -> None:
+    candidates = company_recipients(mail)
+    targets = [row for row in candidates if row.pk in refused_ids] if refused_ids else candidates
+    if refused_ids and not targets:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Choose who does not want our emails."),
+            field="refused_recipients",
+        )
+    record_recipient_refusals(targets, RefusalSource.TOLD, now, recorded_by=recorded_by)
+    if all_company_recipients_refused(mail):
+        mail.outcome = OutreachOutcome.NO_MORE_MAIL
+
+
 def all_company_recipients_refused(mail: OutreachMail) -> bool:
     recipients = company_recipients(mail)
     return bool(recipients) and len(refused_among([row.address for row in recipients])) == len(
@@ -109,23 +126,42 @@ def _mail_of(token: str, *, locked: bool = False) -> OutreachMail:
 
 
 @sensitive_variables("token")
-def refusal_preview(token: str) -> None:
-    """Confirm only that the link belongs to a mail; never reveal any recipient address."""
-    _mail_of(token)
+def refusal_preview(token: str) -> tuple[str | None, bool]:
+    """For a single company recipient return `(address, already_refused)` so one press suffices;
+    for a shared mail return `(None, False)` without revealing any recipient."""
+    company = company_recipients(_mail_of(token))
+    if len(company) == 1:
+        address = company[0].address
+        return address, refused(address)
+    return None, False
 
 
 @sensitive_variables("token")
 @transaction.atomic
-def refuse_by_link(token: str, address: str, now: datetime) -> None:
-    """Record refusal only if `address` stood among the non-own recipients of this mail, without
-    revealing to the caller whether it did."""
+def refuse_by_link(token: str, address: str, now: datetime) -> tuple[str | None, bool]:
+    """One company recipient refuses with a single press; on a shared mail, record refusal only
+    if the typed address stood among that mail's non-own recipients, without revealing it."""
     mail = _mail_of(token, locked=True)
-    cleaned = plain_address(address.strip().lower())
-    recipient = mail.recipients.filter(address__iexact=cleaned).first()
-    if recipient is None or own_address(recipient.address):
-        return
-    record_recipient_refusals([recipient], RefusalSource.LINK, now)
-    if not mail.outcome and all_company_recipients_refused(mail):
-        mail.outcome = OutreachOutcome.NO_MORE_MAIL
-        mail.revision += 1
-        mail.save(update_fields=["outcome", "revision"])
+    company = company_recipients(mail)
+    if len(company) == 1:
+        only = company[0]
+        cleaned = plain_address(address.strip().lower()) if address.strip() else ""
+        if cleaned and cleaned != only.address.lower():
+            return only.address, refused(only.address)
+        record_recipient_refusals([only], RefusalSource.LINK, now)
+        if not mail.outcome:
+            mail.outcome = OutreachOutcome.NO_MORE_MAIL
+            mail.revision += 1
+            mail.save(update_fields=["outcome", "revision"])
+        return only.address, True
+    cleaned = plain_address(address.strip().lower()) if address.strip() else ""
+    if not cleaned:
+        raise DomainError(ErrorCode.INVALID_REQUEST, field="address")
+    recipient = next((row for row in company if row.address.lower() == cleaned), None)
+    if recipient is not None:
+        record_recipient_refusals([recipient], RefusalSource.LINK, now)
+        if not mail.outcome and all_company_recipients_refused(mail):
+            mail.outcome = OutreachOutcome.NO_MORE_MAIL
+            mail.revision += 1
+            mail.save(update_fields=["outcome", "revision"])
+    return None, False

@@ -50,7 +50,12 @@ from pyracast.outreach.people import (
     own_addresses,
     recipients_of,
 )
-from pyracast.outreach.refusals import issue_token, lock_addresses, refused_among
+from pyracast.outreach.refusals import (
+    company_recipients,
+    issue_token,
+    lock_addresses,
+    refused_among,
+)
 from pyracast.plants.comparison_workbook import XLSX_MIME
 
 logger = logging.getLogger(__name__)
@@ -254,9 +259,7 @@ def invalid_recipients(mail: OutreachMail) -> list[str]:
 def refused_recipients(mail: OutreachMail) -> list[str]:
     if mail.copy_of_id is not None:
         return []
-    rows = recipients_of(mail)
-    ours = own_addresses([row.address for row in rows])
-    company = [row.address for row in rows if row.address not in ours]
+    company = [row.address for row in company_recipients(mail)]
     refusing = refused_among(company)
     return [address for address in company if address in refusing]
 

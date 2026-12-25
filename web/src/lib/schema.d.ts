@@ -2392,17 +2392,15 @@ export interface components {
         };
         MailRefusalInput: {
             token: string;
-            /** Format: email */
-            address: string;
+            address?: string;
         };
         MailRefusalOutput: {
-            received: boolean;
+            /** Format: email */
+            address: string | null;
+            refused: boolean;
         };
         MailRefusalPreviewInput: {
             token: string;
-        };
-        MailRefusalPreviewOutput: {
-            valid: boolean;
         };
         MarketCodeOutput: {
             code: string;
@@ -4717,7 +4715,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MailRefusalPreviewOutput"];
+                    "application/json": components["schemas"]["MailRefusalOutput"];
                 };
             };
             /** @description The request input was refused. */

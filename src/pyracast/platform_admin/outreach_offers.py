@@ -28,12 +28,11 @@ from pyracast.outreach.models import (
     OutreachFile,
     OutreachKind,
     OutreachStatus,
-    RecipientRole,
 )
 from pyracast.outreach.offer_document import VAT_RATE, lira
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of, plants_of
 from pyracast.outreach.offers import istanbul_day
-from pyracast.outreach.people import Addressee, Firm, addressees_of, firm_of
+from pyracast.outreach.people import Addressee, Firm, addressees_of, firm_of, has_company_to
 from pyracast.platform_admin import outreach as emails
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.platform_admin.offer_rows import OfferRow, invoice_panel
@@ -126,9 +125,7 @@ def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         return redirect("admin:workspace_email_people")
     whom = emails._first_step(request)
     firms = emails._firms_of(everyone)
-    if len(firms) != 1 or not any(
-        item.role == RecipientRole.TO and not item.person.own for item in everyone
-    ):
+    if len(firms) != 1 or not has_company_to(everyone):
         messages.error(request, _("An offer goes to one company. Choose one."))
         return redirect(whom)
     (firm,) = firms

@@ -35,6 +35,7 @@ from pyracast.outreach.people import (
     Addressee,
     firm_of,
     greeting_of_addressees,
+    has_company_to,
     offered,
     recipients_of,
 )
@@ -118,9 +119,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
     if sum(bool(roles) for roles in asked.values()) > 1:
         return new_comparisons(request, site=site)
     everyone, left = _picked_addressees(request)
-    if not everyone or not any(
-        item.role == RecipientRole.TO and not item.person.own for item in everyone
-    ):
+    if not has_company_to(everyone):
         messages.error(request, _("Choose at least one recipient in To."))
         return redirect(_first_step(request))
     firm = everyone[0].person.firm
@@ -244,7 +243,7 @@ def write_table(request: HttpRequest, mail_id: int) -> HttpResponse:
             if not comparison.public and not person.is_team_member:
                 continue
             addressees.append(Addressee(person, RecipientRole(row.role)))
-        if not any(item.role == RecipientRole.TO and not item.person.own for item in addressees):
+        if not has_company_to(addressees):
             messages.error(request, _("This person can get no emails from us any more."))
             return redirect("admin:workspace_email", mail_id=mail.pk)
         subject, message = table_text(greeting_of_addressees(addressees), comparison.plant_name)

@@ -47,7 +47,6 @@ from pyracast.outreach.models import (
     SenderDetails,
 )
 from pyracast.outreach.people import (
-    MAX_RECIPIENTS,
     Addressee,
     Firm,
     NotWritten,
@@ -57,6 +56,7 @@ from pyracast.outreach.people import (
     find_firms,
     firm_of,
     greeting_of_addressees,
+    has_company_to,
     offered,
     one_mail_each,
     outsiders,
@@ -101,8 +101,7 @@ SHOWN_ON_OVERVIEW = 8
 PAGE_SIZE = 50
 # More could not leave on one day.
 MOST_FIRMS = operations.DAILY_MAILS
-# The lowest fines of the year in TL, written to addresses found on the web and without İYS.
-PERSONAL_DATA_FINES = {2026: "256.357", 2027: "327.701"}
+# The lowest fine of the year in TL, written to a general address without İYS.
 REGISTER_FINES = {2026: "28.620", 2027: "36.584"}
 REFUSAL_REPORT_WORKDAYS = 3
 PREVIEW_POLICY = {
@@ -179,10 +178,6 @@ def departure_text(moment: datetime, now: datetime) -> str:
     return f"{formats.date_format(leaves, 'j F l')} {clock}"
 
 
-def recipient_label(row: OutreachRecipient) -> str:
-    return row.name or row.address
-
-
 @dataclass(frozen=True)
 class MailRow:
     mail: OutreachMail
@@ -206,10 +201,9 @@ class MailRow:
 
     @property
     def who(self) -> str:
-        to_names = [recipient_label(row) for row in self.to]
-        extra = len(self.cc) + len(self.bcc)
-        base = ", ".join(to_names[:2]) or ", ".join(recipient_label(r) for r in self.recipients)
-        more = max(len(to_names) - 2, 0) + extra
+        to_names = [row.name or row.address for row in self.to]
+        base = ", ".join(to_names[:2]) or ", ".join(r.name or r.address for r in self.recipients)
+        more = max(len(to_names) - 2, 0) + len(self.cc) + len(self.bcc)
         return f"{base} (+{more})" if more else base
 
     @property
@@ -459,18 +453,15 @@ class PeopleOfFirm:
 
 
 def _options(people: Sequence[Person], selected: Mapping[str, RecipientRole]) -> list[PersonOption]:
-    result: list[PersonOption] = []
-    for person in people:
-        picked_role = selected.get(person.key) if not person.refused else None
-        default = RecipientRole.CC if person.own else RecipientRole.TO
-        result.append(
-            PersonOption(
-                person,
-                checked=picked_role is not None,
-                role=(picked_role or default).value,
-            )
+    return [
+        PersonOption(
+            person,
+            checked=(picked_role := None if person.refused else selected.get(person.key))
+            is not None,
+            role=(picked_role or (RecipientRole.CC if person.own else RecipientRole.TO)).value,
         )
-    return result
+        for person in people
+    ]
 
 
 def _group(
@@ -530,35 +521,57 @@ def _validate_step1(
         picked_items = [item for item in picked_with_roles(firm, roles) if not item.person.refused]
         if not picked_items:
             continue
-        if len(picked_items) > MAX_RECIPIENTS:
-            errors.append(
-                _("%(company)s: at most %(limit)s recipients can stand in one email.")
-                % {"company": firm.name, "limit": MAX_RECIPIENTS}
-            )
-        if any(item.person.own and item.role == RecipientRole.TO for item in picked_items):
-            errors.append(
-                _("%(company)s: our own addresses can only be in Cc or Bcc.")
-                % {"company": firm.name}
-            )
-        if not any(item.role == RecipientRole.TO and not item.person.own for item in picked_items):
-            errors.append(
-                _("%(company)s: choose at least one recipient in To.") % {"company": firm.name}
-            )
+        try:
+            operations.validate_addressees(firm, picked_items)
+        except ValidationError as refusal:
+            errors.extend(f"{firm.name}: {message}" for message in refusal.messages)
     if not any_selected:
         errors.append(_("Choose at least one person."))
     return errors
 
 
 def _add_form_for(request: HttpRequest, index: int, firm: Firm) -> ContactForm:
+    fields = ("address", "name", "domain_confirmed", "reason", "request", "source")
+    keys = ("add_address", "add_name", "add_domain", "add_reason", "add_request", "add_source")
     data = {
-        "address": request.POST.get(f"add_address-{index}", ""),
-        "name": request.POST.get(f"add_name-{index}", ""),
-        "domain_confirmed": request.POST.get(f"add_domain-{index}", ""),
-        "reason": request.POST.get(f"add_reason-{index}", ""),
-        "request": request.POST.get(f"add_request-{index}", ""),
-        "source": request.POST.get(f"add_source-{index}", ""),
+        field: request.POST.get(f"{key}-{index}", "")
+        for field, key in zip(fields, keys, strict=True)
     }
     return ContactForm(data, firms=[firm.name])
+
+
+def _save_inline_contact(
+    request: HttpRequest,
+    firm: Firm,
+    form: ContactForm,
+    roles: dict[str, RecipientRole],
+) -> ContactForm | None:
+    if form.is_valid():
+        try:
+            contact = operations.add_contact(_platform(request), firm, form.entry())
+        except DomainError as refusal:
+            form.add_error(refusal.field, refusal.messages)
+        else:
+            roles[f"contact-{contact.pk}"] = RecipientRole.TO
+            messages.success(
+                request, _("%(name)s added.") % {"name": contact.name or contact.address}
+            )
+            return None
+    form.asks_about_domain = "domain_confirmed" in form.errors or bool(
+        form.data.get("domain_confirmed")
+    )
+    return form
+
+
+def _append_firm(
+    firms_roles: list[tuple[Firm, dict[str, RecipientRole]]],
+    extra: Firm | None,
+    plants: Sequence[tuple[str, str]],
+) -> HttpResponse:
+    if extra is not None and extra not in dict(firms_roles) and len(firms_roles) < MOST_FIRMS:
+        firms_roles.append((extra, default_selection(extra)))
+    query = encode_firms(dict(firms_roles), plants=plants)
+    return redirect(f"{reverse('admin:workspace_email_people')}?{query}")
 
 
 @require_http_methods(["GET", "POST"])
@@ -575,65 +588,32 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
 
     if request.method == "POST":
         action = request.POST.get("action", "continue")
-        firms_roles = _posted_firms(request)
-        if not firms_roles and asked_map:
-            firms_roles = list(asked_map.items())
+        firms_roles = _posted_firms(request) or list(asked_map.items())
         if action.startswith("add:") or (action == "continue" and "address" in request.POST):
-            if action.startswith("add:"):
-                target_idx = (
-                    int(action.split(":", 1)[1]) if action.split(":", 1)[1].isdecimal() else 0
-                )
-                if not 0 <= target_idx < len(firms_roles):
-                    raise Http404
-                firm, roles = firms_roles[target_idx]
-                add_form = _add_form_for(request, target_idx, firm)
-            else:
-                target_idx = (
-                    int(request.POST.get("company", "0"))
-                    if request.POST.get("company", "0").isdecimal()
-                    else 0
-                )
-                if not 0 <= target_idx < len(firms_roles):
-                    raise Http404
-                firm, roles = firms_roles[target_idx]
-                add_form = ContactForm(request.POST, firms=[f.name for f, _ in firms_roles])
-            if add_form.is_valid():
-                try:
-                    contact = operations.add_contact(_platform(request), firm, add_form.entry())
-                except DomainError as refusal:
-                    add_form.add_error(refusal.field, refusal.messages)
-                else:
-                    roles[f"contact-{contact.pk}"] = RecipientRole.TO
-                    messages.success(
-                        request,
-                        _("%(name)s added.") % {"name": contact.name or contact.address},
-                    )
-                    query = encode_firms(dict(firms_roles), plants=plants)
-                    return redirect(f"{reverse('admin:workspace_email_people')}?{query}")
-            add_form.asks_about_domain = "domain_confirmed" in add_form.errors or bool(
-                add_form.data.get("domain_confirmed")
+            inline = action.startswith("add:")
+            raw_idx = action.split(":", 1)[1] if inline else request.POST.get("company", "0")
+            target_idx = int(raw_idx) if raw_idx.isdecimal() else 0
+            if not 0 <= target_idx < len(firms_roles):
+                raise Http404
+            firm, roles = firms_roles[target_idx]
+            form = (
+                _add_form_for(request, target_idx, firm)
+                if inline
+                else ContactForm(request.POST, firms=[f.name for f, _ in firms_roles])
             )
-            add_forms[target_idx] = add_form
+            if failed := _save_inline_contact(request, firm, form, roles):
+                add_forms[target_idx] = failed
+            else:
+                query = encode_firms(dict(firms_roles), plants=plants)
+                return redirect(f"{reverse('admin:workspace_email_people')}?{query}")
         elif action == "search":
             search = request.POST.get("q", "").strip()[:200]
         elif action.startswith("add_firm:"):
-            extra = _firm_from_token(action.split(":", 1)[1])
-            if (
-                extra is not None
-                and extra not in dict(firms_roles)
-                and len(firms_roles) < MOST_FIRMS
-            ):
-                firms_roles.append((extra, default_selection(extra)))
-            query = encode_firms(dict(firms_roles), plants=plants)
-            return redirect(f"{reverse('admin:workspace_email_people')}?{query}")
+            return _append_firm(firms_roles, _firm_from_token(action.split(":", 1)[1]), plants)
         elif action == "add_typed":
             typed_form = FirmForm({"name": request.POST.get("new_company", "")})
             if typed_form.is_valid():
-                extra = Firm(typed_form.cleaned_data["name"])
-                if extra not in dict(firms_roles) and len(firms_roles) < MOST_FIRMS:
-                    firms_roles.append((extra, default_selection(extra)))
-                query = encode_firms(dict(firms_roles), plants=plants)
-                return redirect(f"{reverse('admin:workspace_email_people')}?{query}")
+                return _append_firm(firms_roles, Firm(typed_form.cleaned_data["name"]), plants)
             errors.append(_("Enter the company name."))
         else:
             errors = _validate_step1(firms_roles)
@@ -681,7 +661,6 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             "errors": errors,
             "firm_form": FirmForm(),
             "register_fine": _fine(REGISTER_FINES, today),
-            "personal_data_fine": _fine(PERSONAL_DATA_FINES, today),
         },
         status=400 if request.method == "POST" and (errors or add_forms) else 200,
         template="email_people",
@@ -817,19 +796,16 @@ def _drop_firms_without_to(
     by_firm: dict[Firm, list[Addressee]] = {}
     for item in addressees:
         by_firm.setdefault(item.person.firm, []).append(item)
-    kept: list[Addressee] = []
-    dropped: list[NotWritten] = []
+    kept, dropped = [], []
     for firm, group in by_firm.items():
-        if any(item.role == RecipientRole.TO and not item.person.own for item in group):
+        if has_company_to(group):
             kept.extend(group)
         else:
-            people_list = [item.person for item in group if not item.person.own] or [
-                item.person for item in group
-            ]
+            shown = [i.person for i in group if not i.person.own] or [i.person for i in group]
             dropped.append(
                 NotWritten(
                     firm.name,
-                    ", ".join(p.label for p in people_list),
+                    ", ".join(p.label for p in shown),
                     _("Choose at least one recipient in To."),
                 )
             )
@@ -940,20 +916,16 @@ def edit_recipients(
     if mail is None:
         raise Http404
     firm = firm_of(mail)
-    everyone = offered(firm)
-    by_address = {person.address: person for person in everyone.everyone}
-    current_rows = recipients_of(mail)
-    refusing_now = refused_among([row.address for row in current_rows])
+    by_address = {person.address: person for person in offered(firm).everyone}
     dropped_notes: list[str] = []
     initial_roles: dict[str, RecipientRole] = {}
-    for row in current_rows:
-        person = by_address.get(row.address.lower())
-        if person is None:
+    for row in recipients_of(mail):
+        if (person := by_address.get(row.address.lower())) is None:
             dropped_notes.append(
                 _("%(address)s no longer belongs to the company's people.")
                 % {"address": row.address}
             )
-        elif row.address in refusing_now:
+        elif person.refused:
             dropped_notes.append(
                 _("%(address)s does not want our emails.") % {"address": row.address}
             )
@@ -969,23 +941,9 @@ def edit_recipients(
         posted = _posted_firms(request)
         selected = posted[0][1] if posted else {}
         if action == "add:0":
-            add_form = _add_form_for(request, 0, firm)
-            if add_form.is_valid():
-                try:
-                    contact = operations.add_contact(_platform(request), firm, add_form.entry())
-                except DomainError as refusal:
-                    add_form.add_error(refusal.field, refusal.messages)
-                else:
-                    selected[f"contact-{contact.pk}"] = RecipientRole.TO
-                    add_form = None
-                    messages.success(
-                        request,
-                        _("%(name)s added.") % {"name": contact.name or contact.address},
-                    )
-            if add_form is not None:
-                add_form.asks_about_domain = "domain_confirmed" in add_form.errors or bool(
-                    add_form.data.get("domain_confirmed")
-                )
+            add_form = _save_inline_contact(
+                request, firm, _add_form_for(request, 0, firm), selected
+            )
         else:
             errors = _validate_step1([(firm, selected)])
             if not errors:

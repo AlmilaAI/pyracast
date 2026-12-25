@@ -37,18 +37,6 @@ msgid "%(amount)s, VAT included"
 msgstr "%(amount)s, KDV dahil"
 
 #, python-format
-msgid "%(company)s: at most %(limit)s recipients can stand in one email."
-msgstr "%(company)s: bir e-postada en fazla %(limit)s alıcı olabilir."
-
-#, python-format
-msgid "%(company)s: choose at least one recipient in To."
-msgstr "%(company)s: Kime alanına en az bir alıcı seçin."
-
-#, python-format
-msgid "%(company)s: our own addresses can only be in Cc or Bcc."
-msgstr "%(company)s: kendi adreslerimiz yalnızca Bilgi veya Gizli olabilir."
-
-#, python-format
 msgid "%(count)d task waits for you"
 msgid_plural "%(count)d tasks wait for you"
 msgstr[0] "%(count)d iş sizi bekliyor"

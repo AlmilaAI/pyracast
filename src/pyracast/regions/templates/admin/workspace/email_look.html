@@ -22,7 +22,7 @@
         <form method="post" action="{% url 'admin:workspace_email_one_deletion' submission row.mail.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Leave out" %}<span class="visually-hidden"> {{ row.mail.firm_name }}</span></button></form></div>
     </li>{% endfor %}</ul></section>{% endif %}
   {% if left %}<section class="panel">{% include "admin/workspace/email_left.html" %}</section>{% endif %}
-  {% if not texts_differ %}<section class="panel"><dl class="facts facts--compact facts--first">
+  {% if not texts_differ %}<section class="panel"><dl class="facts facts--compact facts--mail facts--first">
     {% if mails|length == 1 %}{% with row=mails.0 %}
       <div><dt>{% translate "Company" %}</dt><dd>{{ row.mail.firm_name }}</dd></div>
       {% include "admin/workspace/email_recipients_dl.html" with row=row %}

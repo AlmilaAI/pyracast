@@ -12,8 +12,8 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach.comparison_table import comparison_table, table_name
 from pyracast.outreach.evidence import read_evidence
 from pyracast.outreach.figures import Figures, LeftOut, Period, Reason, compare
-from pyracast.outreach.models import COMMITTED, Comparison, OutreachMail, RecipientRole
-from pyracast.outreach.people import Addressee, Firm, NotWritten, not_written, team
+from pyracast.outreach.models import COMMITTED, Comparison, OutreachMail
+from pyracast.outreach.people import Addressee, Firm, NotWritten, has_company_to, not_written, team
 from pyracast.outreach.statement import Statement, shown_periods, write_statement
 from pyracast.plants.models import Plant
 
@@ -65,7 +65,7 @@ class Compared:
         if not outside:
             return list(addressees), []
         kept = [item for item in addressees if item.person.is_team_member]
-        if not any(item.role == RecipientRole.TO for item in kept):
+        if not has_company_to(kept):
             return [], [not_written([item.person for item in addressees], self.restriction)]
         return kept, [not_written([item.person for item in outside], self.restriction)]
 

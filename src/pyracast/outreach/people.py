@@ -124,8 +124,42 @@ def recipients_of(mail: OutreachMail) -> list[OutreachRecipient]:
     return sorted(rows, key=lambda row: (ROLE_ORDER.get(row.role, 9), row.pk))
 
 
-def to_recipients(mail: OutreachMail) -> list[OutreachRecipient]:
-    return [row for row in recipients_of(mail) if row.role == RecipientRole.TO]
+def has_company_to(addressees: Sequence[Addressee]) -> bool:
+    return any(item.role == RecipientRole.TO and not item.person.own for item in addressees)
+
+
+def _recipient_fields(
+    item: OutreachRecipient | Addressee,
+) -> tuple[str, str, str, int | None, int | None]:
+    if isinstance(item, OutreachRecipient):
+        return (str(item.role), item.address.lower(), item.name, item.member_id, item.contact_id)
+    return (
+        item.role.value,
+        plain_address(item.person.address.strip().lower()),
+        item.person.name,
+        item.person.member_id,
+        item.person.contact.pk if item.person.contact else None,
+    )
+
+
+def recipient_signature(
+    items: Sequence[OutreachRecipient | Addressee],
+) -> tuple[tuple[str, str, str, int | None, int | None], ...]:
+    return tuple(_recipient_fields(item) for item in items)
+
+
+def save_recipients(mail: OutreachMail, items: Sequence[Addressee | OutreachRecipient]) -> None:
+    OutreachRecipient.objects.bulk_create(
+        OutreachRecipient(
+            mail=mail,
+            role=role,
+            address=address,
+            name=name,
+            member_id=member_id,
+            contact_id=contact_id,
+        )
+        for role, address, name, member_id, contact_id in map(_recipient_fields, items)
+    )
 
 
 def addressees_of(mail: OutreachMail) -> list[Addressee]:
@@ -173,7 +207,7 @@ def greeting_for(to_people: Sequence[Person | OutreachRecipient]) -> str:
 
 
 def greeting_of_mail(mail: OutreachMail) -> str:
-    return greeting_for(to_recipients(mail))
+    return greeting_for([row for row in recipients_of(mail) if row.role == RecipientRole.TO])
 
 
 def greeting_of_addressees(addressees: Sequence[Addressee]) -> str:
@@ -427,14 +461,13 @@ def picked_with_roles(firm: Firm, roles_by_key: Mapping[str, RecipientRole]) -> 
     return sorted(found, key=lambda item: ROLE_ORDER[item.role])
 
 
-def picked(firm: Firm, keys: Collection[str]) -> list[Person]:
-    """Convenience for callers picking people as To."""
-    roles = dict.fromkeys(keys, RecipientRole.TO)
-    return [item.person for item in picked_with_roles(firm, roles) if not item.person.own]
-
-
 def chosen(firm: Firm, keys: Collection[str]) -> list[Person]:
-    return [person for person in picked(firm, keys) if not person.refused]
+    roles = dict.fromkeys(keys, RecipientRole.TO)
+    return [
+        item.person
+        for item in picked_with_roles(firm, roles)
+        if not item.person.own and not item.person.refused
+    ]
 
 
 def unfamiliar_domain(firm: Firm, address: str) -> bool:

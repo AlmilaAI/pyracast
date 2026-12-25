@@ -13,7 +13,7 @@
   </div>{% elif row.mail.status == "uncertain" %}<p class="callout callout--warn">{% translate "The connection broke while it was leaving. Look in the mailbox's sent folder; it is not sent again by itself." %}</p>{% endif %}
   {% if reminded %}<p class="callout"><a class="text-link" href="{% url 'admin:workspace_email_offer_answer' reminded.mail_id %}">{% blocktranslate with number=reminded.number %}Offer {{ number }}: record the answer there{% endblocktranslate %}</a></p>{% endif %}
   <section class="panel" aria-labelledby="email-title"><div class="panel-head"><h2 id="email-title">{% translate "Email" %}</h2><span class="badge badge--{{ row.state.badge }}">{{ row.state.label }}</span></div>
-    <dl class="facts facts--compact">
+    <dl class="facts facts--compact facts--mail">
       {% include "admin/workspace/email_recipients_dl.html" with row=row %}
       <div><dt>{% translate "Company" %}</dt><dd>{% if row.mail.workspace_deleted %}{{ firm.name }}{% else %}<a class="text-link" href="{% url 'admin:workspace_email_firm' %}?{{ firm_query }}">{{ firm.name }}</a>{% endif %}</dd></div>
       <div><dt>{% translate "Written" context "email" %}</dt><dd>{{ row.mail.created_at|date:"j M H:i" }}</dd></div>

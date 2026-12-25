@@ -4,12 +4,13 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { Brand } from "@/ui/brand";
-import { ActionForm, Field, useErrorMessage } from "@/ui/form";
+import { ActionForm, AsyncButton, Field, useErrorMessage } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { Notice, ReadFailed } from "@/ui/ui";
 
 type State =
-    | { status: "ready" }
+    | { status: "single"; address: string; refused: boolean }
+    | { status: "shared" }
     | { status: "received"; address: string }
     | { status: "unavailable" }
     | { status: "failed"; error: unknown };
@@ -44,8 +45,17 @@ function Question({ token }: { token: string }) {
         if (!token) return;
         let active = true;
         api.post("/api/email-refusals/preview/", { body: { token } }).then(
-            () => {
-                if (active) setState({ status: "ready" });
+            (preview) => {
+                if (!active) return;
+                setState(
+                    preview.address
+                        ? {
+                              status: "single",
+                              address: preview.address,
+                              refused: preview.refused,
+                          }
+                        : { status: "shared" },
+                );
             },
             (error: unknown) => {
                 if (!active) return;
@@ -62,15 +72,31 @@ function Question({ token }: { token: string }) {
             active = false;
         };
     }, [token, attempt]);
-    const refuse = async () => {
+    const refuseSingle = async () => {
+        const result = await api.post("/api/email-refusals/", {
+            body: { token },
+        });
+        if (result.address) {
+            setState({
+                status: "single",
+                address: result.address,
+                refused: result.refused,
+            });
+        }
+    };
+    const refuseShared = async () => {
         const cleaned = address.trim();
         await api.post("/api/email-refusals/", {
             body: { token, address: cleaned },
         });
         setState({ status: "received", address: cleaned });
     };
-    const received = state?.status === "received";
-    const heading = t(received ? "receivedTitle" : "question");
+    const heading =
+        state?.status === "single" && state.refused
+            ? t("stopped")
+            : state?.status === "received"
+              ? t("receivedTitle")
+              : t("question");
     usePageTitle(heading);
     return (
         <main className="auth-page">
@@ -94,7 +120,20 @@ function Question({ token }: { token: string }) {
                         }}
                     />
                 )}
-                {state?.status === "ready" && (
+                {state?.status === "single" && (
+                    <>
+                        <p role={state.refused ? "status" : undefined}>
+                            {t("noMoreTo", { address: state.address })}
+                        </p>
+                        <p>{t("forecastGoesOn")}</p>
+                        {!state.refused && (
+                            <AsyncButton permitted onClick={refuseSingle}>
+                                {t("confirm")}
+                            </AsyncButton>
+                        )}
+                    </>
+                )}
+                {state?.status === "shared" && (
                     <>
                         <p>{t("enterOwnAddress")}</p>
                         <p>{t("forecastGoesOn")}</p>
@@ -102,7 +141,7 @@ function Question({ token }: { token: string }) {
                             permitted
                             submit={t("confirm")}
                             success={null}
-                            onSubmit={refuse}
+                            onSubmit={refuseShared}
                         >
                             <Field
                                 label={t("addressLabel")}
