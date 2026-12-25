@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -6,7 +7,9 @@ from django.db.models import (
     Exists,
     F,
     OuterRef,
+    Q,
     QuerySet,
+    Subquery,
 )
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -15,6 +18,7 @@ from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import RESPONSE_FAULTS, MeterRequirement, MeterSubscription
 from pyracast.metering.market_calendar import (
+    GIVEN_DAY_HOURS,
     SILENT_METER_DAYS,
     newest_due_meter_day,
     prior_day,
@@ -29,6 +33,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
     OfficialScheduleJob,
+    carries_hours,
 )
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
@@ -37,6 +42,7 @@ from pyracast.plants.measurements import effective_connection_snapshots
 from pyracast.plants.models import MeasurementBasis, Plant, PlantCapacity
 from pyracast.plants.operations import configuration_is_current
 from pyracast.provider_readings import decode_provider_hour
+from pyracast.regions.models import RegionStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,30 +165,61 @@ def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasColl
     return meters.union(affected)
 
 
-def regions_with_silent_meters(now: datetime) -> QuerySet[EpiasConnection, int]:
-    """Connected plants without one complete day among the last days that are due."""
-    first_day = prior_day(newest_due_meter_day(now), SILENT_METER_DAYS - 1)
+def _first_awaited_day(now: datetime) -> date:
+    return prior_day(newest_due_meter_day(now), SILENT_METER_DAYS - 1)
+
+
+def _awaited_meters(first_day: date) -> QuerySet[EpiasConnection]:
     connected_before = EpiasConnectionRevision.objects.filter(
         connection_id=OuterRef("pk"),
         revision=OuterRef("revision"),
         connected_at__lt=datetime.combine(first_day, time.min, TIMEZONE),
     )
-    complete = EpiasSnapshot.objects.filter(
+    return connected_plants().filter(
+        Exists(connected_before),
+        plant__region__status=RegionStatus.APPROVED,
+        plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+        plant__current_configuration__production_start__lte=first_day,
+    )
+
+
+def _given_days() -> QuerySet[EpiasSnapshot]:
+    return EpiasSnapshot.objects.filter(
+        Q(complete=True) | carries_hours(GIVEN_DAY_HOURS),
         connection_id=OuterRef("pk"),
         source_kind=EpiasSourceKind.REALTIME_GENERATION,
-        complete=True,
-        target_date__gte=first_day,
     )
-    return (
-        connected_plants()
-        .filter(
-            Exists(connected_before),
-            ~Exists(complete),
-            plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
-            plant__current_configuration__production_start__lte=first_day,
-        )
-        .values_list("plant__region_id", flat=True)
+
+
+def _silent_meters(now: datetime) -> QuerySet[EpiasConnection]:
+    first_day = _first_awaited_day(now)
+    return _awaited_meters(first_day).filter(
+        ~Exists(_given_days().filter(target_date__gte=first_day))
     )
+
+
+def regions_with_silent_meters(now: datetime) -> QuerySet[EpiasConnection, int]:
+    """Connected plants for which none of the last days that are due came."""
+    return _silent_meters(now).values_list("plant__region_id", flat=True)
+
+
+@dataclass(frozen=True, slots=True)
+class MeterSilence:
+    """The last day each silent plant's region got, beside the plants whose days still come."""
+
+    last_days: Mapping[int, date | None]
+    giving: int
+
+
+def meter_silence(now: datetime) -> MeterSilence:
+    last_day = _given_days().order_by("-target_date").values("target_date")[:1]
+    last_days = dict(
+        _silent_meters(now)
+        .annotate(last_day=Subquery(last_day))
+        .values_list("plant__region_id", "last_day")
+    )
+    awaited = _awaited_meters(_first_awaited_day(now)).count()
+    return MeterSilence(last_days, giving=awaited - len(last_days))
 
 
 def regions_with_capacity_refused_official_schedules() -> QuerySet[OfficialScheduleJob, int]:

@@ -8,7 +8,7 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   producing limit (`produced` in `src/pyracast/plants/standing.py`) while every satellite product present sees
   the light the rule asks for. It then reaches over dimmer hours beside it, and over a night when the next
   morning stands too. A missing reading proves nothing and ends the stop within its day.
-- New, imported or corrected readings mark the plant in the transaction that stores them, with the first
+- New, imported, corrected or withdrawn readings mark the plant in the transaction that stores them, with the first
   moment they change; so does a corrected location, and a changed capacity, battery or second source behind
   the meter once stops were decided. The `judge_stops` job judges whole past days from there and clears the mark; today waits for its
   end. Until then the questions about later hours are neither shown nor mailed. A refused weather request is

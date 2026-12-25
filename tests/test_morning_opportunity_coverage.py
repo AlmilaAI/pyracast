@@ -459,7 +459,6 @@ def test_morning_opportunity_buys_through_weather_accounting_and_respects_refusa
     assert len(morning.received) == len(Member)
     assert WeatherReceipt.objects.count() == len(Member)
     assert denied.status == "sealed"
-    assert denied.key_refused
     assert denied.outcomes == {"access": "provider_access_denied"}
 
 

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, ngettext
 
 from pyracast.accounts.models import Tenant
 from pyracast.db import read_snapshot
@@ -33,10 +33,11 @@ from pyracast.metering.models import (
     OfficialResource,
     PlantCodeProposal,
 )
-from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
+from pyracast.metering.status import meter_silence
 from pyracast.method_forecasts.forecast_update_reconcile import forecast_update_summary
 from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.production_record import old_upload_days
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastWaitCode,
@@ -69,13 +70,13 @@ from pyracast.orchestration.delivery_health import (
     check,
     delivery_health,
     listed,
+    listed_customers_first,
     read_broker,
 )
 from pyracast.orchestration.waiting_steps import (
     CHECK_KEY,
     WaitingStep,
     approvals_waiting,
-    plan_linked_plants,
     waiting_steps,
 )
 from pyracast.plants.capacity import local_day
@@ -98,9 +99,27 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.morning_work import SlotStatus, morning_phase
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
-from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
+from pyracast.platform_admin.health import (
+    PRESENTATION,
+    presented,
+    presented_with_silent,
+    summarize_health,
+)
+from pyracast.platform_admin.plan_steps import (
+    PLAN_STEPS,
+    IssueAction,
+    plan_page,
+    plan_step_actions,
+    plan_steps_overview,
+    read_plan_steps,
+)
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import all_records, region_records
+from pyracast.regions.customer_order import (
+    CustomerRank,
+    mailed_regions,
+    region_rank,
+)
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -116,13 +135,6 @@ if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise, StrPromise, WithAnnotations
 
 
-@dataclass(frozen=True, slots=True)
-class IssueAction:
-    label: str
-    url: str
-    since: datetime | None = None
-
-
 @dataclass(frozen=True)
 class PlantSummary:
     id: int
@@ -134,6 +146,7 @@ class PlantSummary:
     created_at: datetime
     latest_issue_at: datetime | None
     review_url: str
+    seen_by: StrOrPromise
     issue_reasons: tuple[str, ...] = ()
     issue_actions: tuple[IssueAction, ...] = ()
 
@@ -163,6 +176,14 @@ LISTED_BECAUSE = {
 }
 
 
+# The query value of each rank on the plant list, and its words there.
+SEEN_BY: Mapping[CustomerRank, tuple[str, StrPromise]] = {
+    CustomerRank.MAILED: ("mailed", gettext_lazy("Daily email goes out")),
+    CustomerRank.VISIBLE: ("visible", gettext_lazy("Customer can open it")),
+    CustomerRank.SILENT: ("silent", gettext_lazy("Only Pyracast")),
+}
+
+
 def _moment(at: datetime) -> str:
     return date_format(timezone.localtime(at), "j M Y, H:i")
 
@@ -181,6 +202,7 @@ def own_check(issue: str, scopes: frozenset[Scope]) -> Check | None:
 class WorkspaceAnnotations(TypedDict):
     workspace_plant_name: str | None
     workspace_latest_issue_at: datetime | None
+    customer_rank: int
 
 
 def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations]]:
@@ -192,8 +214,9 @@ def workspace_regions() -> QuerySet[WithAnnotations[Region, WorkspaceAnnotations
                 Plant.objects.filter(region_id=OuterRef("pk")).order_by("pk").values("name")[:1]
             ),
             workspace_latest_issue_at=latest_current_issue_at(OuterRef("pk")),
+            customer_rank=region_rank(),
         )
-        .order_by("-created_at", "-pk")
+        .order_by("customer_rank", "tenant__name", "workspace_plant_name", "pk")
     )
 
 
@@ -403,17 +426,44 @@ def failed_morning_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return reasons
 
 
+def silent_meter_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    listed_regions = listed(check("meter_days_missing"), window).values_list("pk", flat=True)
+    silence = meter_silence(window.now)
+    if silence.giving:
+        elsewhere = ngettext(
+            "Data still comes for %(count)s other plant. Check that EPİAŞ still publishes this "
+            "one and that its market code is right.",
+            "Data still comes for %(count)s other plants. Check that EPİAŞ still publishes this "
+            "one and that its market code is right.",
+            silence.giving,
+        ) % {"count": silence.giving}
+    elif len(silence.last_days) > 1:
+        elsewhere = _(
+            "No other plant has data for these days either. Look first at EPİAŞ and at market "
+            "collection."
+        )
+    else:
+        elsewhere = str(PRESENTATION["meter_days_missing"].help)
+    return {
+        region_id: (
+            _("Last day with data: %(day)s.") % {"day": date_format(last_day, "j M Y")}
+            if (last_day := silence.last_days.get(region_id))
+            else _("EPİAŞ has not given a day of data yet."),
+            elsewhere,
+        )
+        for region_id in listed_regions
+    }
+
+
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
     "forecasts_stopped": stopped_forecast_reasons,
     "failed_method_jobs": failed_morning_reasons,
+    "meter_days_missing": silent_meter_reasons,
 }
-
-
-def _plan_page(region_id: int, fragment: str) -> str:
-    return f"{reverse('admin:workspace_official_schedules', args=(region_id,))}{fragment}"
+PRODUCTION_DATA_ISSUES = frozenset({"meter_identity_contradictions", "meter_days_missing"})
 
 
 def production_review_url(region_id: int) -> str:
@@ -433,11 +483,11 @@ STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
     ),
     WaitingStep.PLAN_LINK_REVIEW: (
         gettext_lazy("Review the plant and units"),
-        lambda region_id: _plan_page(region_id, "?advanced=1#catalog-title"),
+        lambda region_id: plan_page(region_id, "?advanced=1#catalog-title"),
     ),
     WaitingStep.PLAN_BASIS_UNCONFIRMED: (
         gettext_lazy("Confirm what the plan measures"),
-        lambda region_id: _plan_page(region_id, "#basis-title"),
+        lambda region_id: plan_page(region_id, "#basis-title"),
     ),
     WaitingStep.PLANT_CODE_UNRESOLVED: (
         gettext_lazy("Check the plant code"),
@@ -504,15 +554,51 @@ def summarize_plant(
         review_url=reverse(
             "admin:workspace_plant",
             args=(region.pk,),
-            fragment="production-data-title" if issue == "meter_identity_contradictions" else None,
+            fragment="production-data-title" if issue in PRODUCTION_DATA_ISSUES else None,
         ),
+        seen_by=SEEN_BY[CustomerRank(region.customer_rank)][1],
         issue_reasons=issue_reasons,
         issue_actions=actions,
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ListedPlants:
+    """The plants behind one `issue` of the plant list, by region, and why each is there."""
+
+    key: str
+    label: StrOrPromise
+    region_ids: Collection[int]
+    details: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+    actions: Mapping[int, tuple[IssueAction, ...]] = field(default_factory=dict)
+
+
+def _listed_plants(issue: str, now: datetime) -> ListedPlants | None:
+    if issue == PLAN_STEPS:
+        actions = plan_step_actions(now)
+        return ListedPlants(issue, _("Plant schedule (KGÜP)"), actions.keys(), actions=actions)
+    selected = own_check(issue, PLANT_SCOPES)
+    if selected is None:
+        return None
+    label = PRESENTATION[issue].label
+    window = Window(now, DISPATCH_LAG)
+    if issue == CHECK_KEY:
+        actions = waiting_step_actions(now)
+        return ListedPlants(issue, label, actions.keys(), actions=actions)
+    if read_reasons := REASONS.get(issue):
+        details = read_reasons(window)
+        return ListedPlants(issue, label, details.keys(), details=details)
+    return ListedPlants(issue, label, list(listed(selected, window).values_list("pk", flat=True)))
+
+
 def plant_list_context(
-    query: str, status: str, page: str, issue: str = "", *, location_change: str = ""
+    query: str,
+    status: str,
+    page: str,
+    issue: str = "",
+    *,
+    location_change: str = "",
+    seen_by: str = "",
 ) -> dict[str, Any]:
     with read_snapshot():
         now = timezone.now()
@@ -523,20 +609,9 @@ def plant_list_context(
             ).distinct()
         else:
             location_change = ""
-        selected = own_check(issue, PLANT_SCOPES)
-        details: dict[int, tuple[str, ...]] = {}
-        actions: dict[int, tuple[IssueAction, ...]] = {}
-        if selected is not None:
-            window = Window(now, DISPATCH_LAG)
-            if issue == CHECK_KEY:
-                actions = waiting_step_actions(now)
-                identifiers = list(actions)
-            elif read_reasons := REASONS.get(issue):
-                details = read_reasons(window)
-                identifiers = list(details)
-            else:
-                identifiers = list(listed(selected, window).values_list("pk", flat=True))
-            regions = regions.filter(pk__in=identifiers)
+        behind = _listed_plants(issue, now)
+        if behind is not None:
+            regions = regions.filter(pk__in=behind.region_ids)
         if query:
             regions = regions.filter(
                 Q(name__icontains=query)
@@ -547,15 +622,19 @@ def plant_list_context(
             regions = regions.filter(status=status)
         else:
             status = ""
+        ranks = {value: rank for rank, (value, _label) in SEEN_BY.items()}
+        if seen_by in ranks:
+            regions = regions.filter(customer_rank=ranks[seen_by])
+        else:
+            seen_by = ""
         page_obj = Paginator(regions, 20).get_page(page)
-        issue = selected.key if selected else ""
         plants = [
             summarize_plant(
                 region,
-                issue,
+                behind.key if behind else "",
                 now=now,
-                details=details.get(region.pk, ()),
-                actions=actions.get(region.pk, ()),
+                details=behind.details.get(region.pk, ()) if behind else (),
+                actions=behind.actions.get(region.pk, ()) if behind else (),
             )
             for region in page_obj
         ]
@@ -565,42 +644,11 @@ def plant_list_context(
             "q": query,
             "status": status,
             "status_choices": RegionStatus.choices,
-            "health_filter": presented(issue, page_obj.paginator.count) if selected else None,
+            "seen_by": seen_by,
+            "seen_by_choices": tuple(SEEN_BY.values()),
+            "health_filter": behind,
             "location_change": location_change,
         }
-
-
-@dataclass(frozen=True, slots=True)
-class ScheduleOverviewRow:
-    name: str
-    company: str
-    location: str
-    url: str
-    steps: ScheduleSteps
-
-
-def _schedule_overview_rows(now: datetime) -> list[ScheduleOverviewRow]:
-    candidates = list(
-        plan_linked_plants()
-        .filter(region__tenant__is_internal=False)
-        .select_related("region__tenant")
-        .order_by("name", "pk")
-    )
-    steps_by_plant = schedule_steps([plant.pk for plant in candidates], now)
-    rows = []
-    for plant in candidates:
-        steps = steps_by_plant[plant.pk]
-        if steps.review or steps.basis or steps.missed:
-            rows.append(
-                ScheduleOverviewRow(
-                    plant.name,
-                    plant.region.tenant.name,
-                    plant.region.name,
-                    reverse("admin:workspace_official_schedules", args=(plant.region_id,)),
-                    steps,
-                )
-            )
-    return rows
 
 
 @dataclass(frozen=True, slots=True)
@@ -608,6 +656,13 @@ class MarketProductionAttention:
     plant_name: str
     review_url: str
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class EndedProductionFile:
+    plant_name: str
+    review_url: str
+    last_day: date
 
 
 @dataclass(frozen=True, slots=True)
@@ -619,11 +674,17 @@ class MarketProductionOverview:
     request: str
     request_url: str
     attention: tuple[MarketProductionAttention, ...]
+    ended_files: tuple[EndedProductionFile, ...]
 
     @property
     def visible(self) -> bool:
         return bool(
-            self.counts or self.paused_until or self.last_call or self.request or self.attention
+            self.counts
+            or self.paused_until
+            or self.last_call
+            or self.request
+            or self.attention
+            or self.ended_files
         )
 
 
@@ -705,6 +766,16 @@ def _market_totals(now: datetime, *, internal: bool) -> dict[str, int]:
     }
 
 
+def _ended_production_files(now: datetime) -> tuple[EndedProductionFile, ...]:
+    mailed = Plant.objects.active().filter(
+        region__in=mailed_regions().filter(status=RegionStatus.APPROVED, tenant__is_internal=False)
+    )
+    return tuple(
+        EndedProductionFile(plant.name, production_review_url(plant.region_id), last_day)
+        for plant, last_day in old_upload_days(mailed.order_by("name", "pk"), now).items()
+    )
+
+
 def _market_production_overview(now: datetime) -> MarketProductionOverview:
     account = MarketAccount.objects.filter(pk=1).first()
     totals = _market_totals(now, internal=False)
@@ -727,6 +798,7 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
         request,
         request_url,
         _production_attention(lookups),
+        _ended_production_files(now),
     )
 
 
@@ -744,7 +816,8 @@ def overview_context() -> dict[str, Any]:
     )
     totals["workspaces"] = Tenant.objects.filter(is_internal=True).count()
     totals.update(_market_totals(now, internal=True))
-    health = delivery_health(now, broker=read_broker())
+    plan_steps = read_plan_steps(now)
+    health = delivery_health(now, broker=read_broker(), plan_steps=plan_steps)
     return {
         "internal_counts": totals,
         "internal_totals": [
@@ -762,7 +835,7 @@ def overview_context() -> dict[str, Any]:
             )
             if totals[key]
         ],
-        "schedule_rows": _schedule_overview_rows(now),
+        "plan_steps": plan_steps_overview(plan_steps),
         "market_production": _market_production_overview(now),
         "review_plants": [
             summarize_plant(region)
@@ -911,9 +984,10 @@ def _work_tables(
     region_id: int | None, selected: Check | None, window: Window
 ) -> dict[Scope, QuerySet[Any]]:
     def rows(scope: Scope) -> QuerySet[Any]:
+        newest = (f"-{WORK_ORDER[scope]}", "-pk")
         if selected is not None and selected.scope == scope:
-            return listed(selected, window)
-        return TABLES[scope]()
+            return listed_customers_first(selected, window, *newest)
+        return TABLES[scope]().order_by(*newest)
 
     tables: dict[Scope, QuerySet[Any]] = {
         "deliveries": rows("deliveries")
@@ -926,9 +1000,7 @@ def _work_tables(
         "production_imports": rows("production_imports").select_related("plant__region__tenant"),
     }
     return {
-        scope: (
-            table if region_id is None else table.filter(**{WORK_REGION[scope]: region_id})
-        ).order_by(f"-{WORK_ORDER[scope]}", "-pk")
+        scope: table if region_id is None else table.filter(**{WORK_REGION[scope]: region_id})
         for scope, table in tables.items()
     }
 
@@ -1106,18 +1178,17 @@ def work_pages(
 
 
 def _official_operations(selected: Check | None, now: datetime, query: QueryDict) -> dict[str, Any]:
+    newest = ("-last_seen_at", "-pk")
     incidents = (
-        listed(selected, Window(now, DISPATCH_LAG))
+        listed_customers_first(selected, Window(now, DISPATCH_LAG), *newest)
         if selected
-        else TABLES["official_schedules"]().filter(status="open")
+        else TABLES["official_schedules"]().filter(status="open").order_by(*newest)
     )
     outstanding = OfficialRequest.objects.filter(
         scope_key=OuterRef("scope_key"), status__in=("pending", "running")
     )
-    incidents = (
-        incidents.select_related("last_attempt__request")
-        .annotate(rechecking=Exists(outstanding))
-        .order_by("-last_seen_at", "-pk")
+    incidents = incidents.select_related("last_attempt__request").annotate(
+        rechecking=Exists(outstanding)
     )
     resources = (
         OfficialResource.objects.select_related("stopped_by", "reopened_by")
@@ -1207,7 +1278,11 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         "internal_checks": [
             presented(key, count) for key, count in health.internal_counts.items() if count
         ],
-        "health_filter": presented(issue, health.counts[issue]) if selected else dispatch,
+        "health_filter": (
+            presented_with_silent(issue, health.counts[issue], health.silent_counts.get(issue, 0))
+            if selected
+            else dispatch
+        ),
         "forecast_updates": _forecast_updates_panel(now),
         "show_deliveries": not section or section == "deliveries",
         "show_metering": not section or section == "metering",

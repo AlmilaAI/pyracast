@@ -26,13 +26,14 @@ from pyracast.method_forecasts.weather_history_progress import (
 )
 from pyracast.method_forecasts.weather_resumption import PASSING_STOPS, is_probing
 from pyracast.notifications.operations import set_recipient_limit
+from pyracast.orchestration.delivery_health import check
 from pyracast.platform_admin.forms import (
     WeatherFeedRetryForm,
     WeatherHistorySettingsForm,
     add_refusal,
     form_data,
 )
-from pyracast.platform_admin.health import presented
+from pyracast.platform_admin.health import presented_with_silent
 from pyracast.platform_admin.read_models import (
     operations_context,
     plant_list_context,
@@ -61,6 +62,7 @@ def plants(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         request.GET.get("page", "1"),
         request.GET.get("issue", "")[:80],
         location_change=request.GET.get("location_change", ""),
+        seen_by=request.GET.get("seen_by", ""),
     )
     query = request.GET.copy()
     query.pop("page", None)
@@ -87,7 +89,11 @@ def _save_recipient_limit(request: HttpRequest, context: dict[str, Any]) -> Http
         return None
     paused = newly_paused(context["recipient_limit"], form.cleaned_data["max_recipients"])
     context["newly_paused"] = paused
-    if paused and not form.cleaned_data["confirm_pause"]:
+    listed = set(request.POST.getlist("listed_plant"))
+    unseen = any(str(plant.region_id) not in listed for plant in paused)
+    if paused and (unseen or not form.cleaned_data["confirm_pause"]):
+        # A tick belongs to the plants it was given for, never to a list the operator sees next.
+        form.data = {**form.data.dict(), "confirm_pause": ""}
         form.add_error(
             "confirm_pause",
             _(
@@ -213,7 +219,8 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     context["set_aside_rows"] = set_aside_rows(context.get("set_aside_spans", []))
     if issue in attention_conditions(now):
         count = len(points) + weather_counts({}, now).get(issue, 0)
-        context["health_filter"] = presented(issue, count)
+        silent = sum(point.silent for point in points) if check(issue).customers_only else 0
+        context["health_filter"] = presented_with_silent(issue, count - silent, silent)
     if form is None:
         form = WeatherHistorySettingsForm(
             initial={

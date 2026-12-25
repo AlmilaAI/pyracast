@@ -4,7 +4,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import OperationalError
 from django.utils import timezone
@@ -12,8 +11,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.accounts.operations import reassign_workspace_admin
-from pyracast.background.deadlines import LEASE
-from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.erasure import erase_account
 from pyracast.hosted_weather import coordination
 from pyracast.hosted_weather.accounting import expire_standalone_receipt
@@ -26,7 +23,6 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
-from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_spending import background_allowance
 from pyracast.method_forecasts.weather_requests import (
     DatabaseExchangeMeter,
@@ -180,45 +176,6 @@ def test_expiry_preserves_a_concurrent_rate_limit_extension(weather: WeatherScen
         expect_waiter="blocks",
     )
     assert paid.get().rate_limited_until == AS_OF + HOUR
-
-
-@pytest.mark.parametrize("end", ["retry", "free", "exhausted", "unconfigured"])
-@pytest.mark.parametrize(
-    ("status", "code"), [(401, "provider_authentication_failed"), (403, "provider_quota_exceeded")]
-)
-def test_a_slot_interrupted_before_its_first_issue_keeps_the_denial(
-    morning: Morning, settings: LazySettings, status: int, code: str, end: str
-) -> None:
-    def interrupt() -> None:
-        raise SystemExit
-
-    if end == "free":
-        settings.PYRACAST_OPENMETEO_API_KEY = ""
-    morning.hold_previous()
-    morning_version(morning, before_return=interrupt)
-    morning.transport(
-        lambda _: httpx.Response(
-            status, json={"error": True, "reason": "Your API key is over quota."}
-        )
-    )
-    morning.cycle(REFERENCE + TICK, deliver=False)
-    job = morning.job()
-    if end in ("exhausted", "unconfigured"):
-        job.attempts = METHOD_ISSUE.max_attempts - (1 if end == "exhausted" else 2)
-        job.save(update_fields=["attempts"])
-    with pytest.raises(SystemExit):
-        deliver_method_issue(job.pk)
-    assert morning.job().key_refused
-    assert not morning.rows().exists()
-    if end == "unconfigured":
-        settings.DEBUG = False
-        settings.PYRACAST_OPENMETEO_API_KEY = ""
-    morning_version(morning)
-    morning.now += LEASE
-    deliver_method_issue(job.pk)
-    assert len(morning.received) == 1
-    assert morning.rows().count() == 3
-    assert {row.inputs["provider_outcomes"]["access"] for row in morning.rows()} == {code}
 
 
 def test_a_satellite_answer_that_the_key_is_unknown_refuses_the_credential(

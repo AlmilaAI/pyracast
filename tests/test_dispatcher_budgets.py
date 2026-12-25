@@ -28,9 +28,7 @@ from pyracast.metering import period_store
 from pyracast.metering.collection_models import CheckReason
 from pyracast.metering.jobs import (
     ProjectionPriority,
-    WithdrawalProjectionContext,
     pending_epias_ids,
-    withdrawal_projection_context,
 )
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -468,31 +466,29 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_pending_epias_ids_skips_withdrawal_context_and_admission_when_no_jobs_are_open(
+def test_pending_epias_ids_skips_withdrawals_and_admission_when_no_jobs_are_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _seed_idle_plant(QUIET_AT, monkeypatch)
-    context_calls = 0
+    withdrawal_reads = 0
     admission_calls = 0
 
-    def fail_context(_now: datetime) -> WithdrawalProjectionContext:
-        nonlocal context_calls
-        context_calls += 1
-        return withdrawal_projection_context(_now)
+    def withdrawn_editions() -> set[int]:
+        nonlocal withdrawal_reads
+        withdrawal_reads += 1
+        return set()
 
     def fail_admission() -> bool:
         nonlocal admission_calls
         admission_calls += 1
         return True
 
-    monkeypatch.setattr(
-        "pyracast.metering.jobs.withdrawal_projection_context",
-        fail_context,
-    )
     with captured_statements() as statements:
-        ids = pending_epias_ids(QUIET_AT, include_background=fail_admission)
+        ids = pending_epias_ids(
+            QUIET_AT, include_background=fail_admission, withdrawn_editions=withdrawn_editions
+        )
     assert ids == []
-    assert context_calls == 0
+    assert withdrawal_reads == 0
     assert admission_calls == 0
     assert len(statements) <= 1
 
@@ -685,13 +681,13 @@ def test_quiet_cycle_evaluates_live_work_once_and_flips_on_update_window_boundar
     assert seen_retro_step == 1
 
     # Verify CycleAdmission flips both quiet_for_planning at 05:25 and live_priority at 05:30
-    # with zero additional DB queries once live_work_open is populated, and caches withdrawal
-    # context across calls until invalidated.
+    # with zero additional DB queries once live_work_open is populated, and caches the withdrawn
+    # editions across calls until invalidated.
     admission = background_admission.CycleAdmission(datetime(2026, 11, 10, 5, 24, 59, tzinfo=UTC))
-    first_context = admission.withdrawal_context()
+    first_withdrawn = admission.withdrawn_editions()
     assert admission.quiet_for_planning(datetime(2026, 11, 10, 5, 24, 59, tzinfo=UTC)) is True
     with captured_statements() as boundary_stmts:
-        assert admission.withdrawal_context() is first_context
+        assert admission.withdrawn_editions() is first_withdrawn
         assert admission.quiet_for_planning(datetime(2026, 11, 10, 5, 25, 0, tzinfo=UTC)) is False
         assert admission.live_priority(datetime(2026, 11, 10, 5, 29, 59, tzinfo=UTC)) is False
         assert admission.live_priority(datetime(2026, 11, 10, 5, 30, 0, tzinfo=UTC)) is True
@@ -817,7 +813,7 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
         provider_plant={"id": 901, "eic": "40X000000000091R"},
     )
     admission1 = background_admission.CycleAdmission(at)
-    _ = admission1.withdrawal_context()
+    _ = admission1.withdrawn_editions()
     assert admission1.live_work_open(at) is False
     reconcile.reconcile(at, admission=admission1)
     assert admission1.live_work_open(at) is True
@@ -871,13 +867,13 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
         background=False,
     )
     admission_retry = background_admission.CycleAdmission(at)
-    assert admission_retry.withdrawal_context() is not None
+    assert admission_retry.withdrawn_editions() is not None
     assert admission_retry.live_work_open(at) is False
     reconcile.reconcile(at, admission=admission_retry)
     retry_req.refresh_from_db()
     assert retry_req.status == "pending"
     assert retry_req.available_at <= at + LEASE
-    assert admission_retry._withdrawal_context is None
+    assert admission_retry._withdrawn_editions is None
     assert admission_retry.live_work_open(at) is True
 
     MeterRequirement.objects.all().delete()
@@ -996,8 +992,7 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
     monkeypatch.setattr(reconcile, "reconcile_weather_feeds", observe_weather)
 
     admission2 = background_admission.CycleAdmission(at)
-    ctx_before = admission2.withdrawal_context()
-    assert ctx_before is not None
+    assert admission2.withdrawn_editions() == set()
     assert admission2.live_work_open(at) is False
     with pytest.raises(ItemsFailedError) as err:
         reconcile.reconcile(at, admission=admission2)
@@ -1005,7 +1000,7 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
     assert PlantMethodFacts.objects.filter(plant=plant_ok).exists()
     assert not PlantMethodFacts.objects.filter(plant=plant_bad).exists()
     assert observed_weather_live == [True]
-    assert admission2._withdrawal_context is None
+    assert admission2._withdrawn_editions is None
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -1325,12 +1320,13 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
 
     def assert_parity(at: datetime, lag: timedelta) -> None:
         window = Window(at, lag)
-        counts, internal_counts = health_module._counts(window)
+        counts, internal_counts, silent_counts = health_module._counts(window)
         assert set(counts) == {item.key for item in CHECKS}
         for item in CHECKS:
             if item.scope == "weather":
                 continue
-            assert counts[item.key] == listed(item, window).count(), (at, item.key)
+            counted = counts[item.key] + silent_counts.get(item.key, 0)
+            assert counted == listed(item, window).count(), (at, item.key)
             if item.scope not in platform_scopes:
                 internal_qs = TABLES[item.scope]().filter(
                     item.condition(window), health_module._internal(item.scope)

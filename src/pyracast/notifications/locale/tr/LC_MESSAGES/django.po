@@ -9,6 +9,18 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #, python-format
+msgid ""
+"%(count)d inverter station counts as in service again from today. Still out?"
+msgid_plural ""
+"%(count)d inverter stations count as in service again from today. Still out?"
+msgstr[0] ""
+"%(count)d inverter istasyonu bugünden itibaren yeniden devrede sayılıyor. "
+"Hâlâ devre dışı mı?"
+msgstr[1] ""
+"%(count)d inverter istasyonu bugünden itibaren yeniden devrede sayılıyor. "
+"Hâlâ devre dışı mı?"
+
+#, python-format
 msgid "%(count)d inverter station out"
 msgid_plural "%(count)d inverter stations out"
 msgstr[0] "%(count)d inverter istasyonu devre dışı"
@@ -68,6 +80,10 @@ msgstr "%(plant)s: bugünün tahmini güncellendi, yarın aynı · %(workspace)s
 msgctxt "forecast mail update subject"
 msgid "%(plant)s: updated forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s için güncellenmiş tahmin · %(workspace)s"
+
+#, python-format
+msgid "%(state)s (since %(day)s)"
+msgstr "%(state)s (%(day)s tarihinden beri)"
 
 #, python-format
 msgid "%(state)s since %(day)s. Still out?"
@@ -234,13 +250,16 @@ msgstr "Hazır olursa en geç %(time)s'te yeniden e-posta göndeririz."
 msgid "If it is completed, a new email follows by %(time)s."
 msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
 
+msgid "If the forecast changes, a new email follows."
+msgstr "Tahmin değişirse yeni e-posta gelir."
+
+#, python-format
+msgid "In service outside the full outage: %(state)s"
+msgstr "Tam kesinti dışında devrede: %(state)s"
+
 #, python-format
 msgid "In service: %(state)s"
 msgstr "Devrede: %(state)s"
-
-#, python-format
-msgid "In service: %(state)s (since %(day)s)"
-msgstr "Devrede: %(state)s (%(day)s tarihinden beri)"
 
 #, python-format
 msgid "In the previous email: %(energy)s"

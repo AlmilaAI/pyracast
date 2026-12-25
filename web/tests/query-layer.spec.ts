@@ -196,12 +196,22 @@ test("a portfolio of 101 plants over three pages keeps the request budget while 
         },
     );
     const requests = countApiRequests(page);
+    let forecastReads = 0;
+    await page.route("**/api/**/forecast/?**", (route) => {
+        forecastReads++;
+        return route.fallback();
+    });
+    const tomorrow = page.getByText("No forecast for tomorrow.");
     await page.goto("/app/");
     await expect(page.getByRole("link", { name: /Array 100/ })).toBeVisible();
     await expect(page.locator(".plant-row")).toHaveCount(101);
     expect(siteReads).toBe(3);
+    await expect(tomorrow).toHaveCount(20);
+    expect(forecastReads).toBe(20);
     await page.clock.runFor(FIVE_MINUTES);
     await pollRead;
     expect(siteReads).toBe(6);
-    expect(requests.value).toBeLessThanOrEqual(25);
+    await expect(tomorrow).toHaveCount(40);
+    expect(forecastReads).toBeLessThanOrEqual(40);
+    expect(requests.value - forecastReads).toBeLessThanOrEqual(25);
 });

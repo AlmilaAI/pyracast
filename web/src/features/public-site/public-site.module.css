@@ -25,8 +25,8 @@
     text-wrap: balance;
 }
 .site h1 {
-    font-size: clamp(3rem, 5vw, 4.5rem);
-    line-height: 1.04;
+    font-size: clamp(2.1rem, 4.4vw, 3.5rem);
+    line-height: 1.1;
     margin: 0;
 }
 .site h2 {
@@ -74,8 +74,7 @@
     transform: translateY(0);
 }
 .headerInner,
-.heroInner,
-.product,
+.home,
 .startInner,
 .footerInner {
     max-width: 1240px;
@@ -101,26 +100,18 @@
     width: 164px;
     height: 32px;
 }
-.desktopNav {
-    margin-left: auto;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-8);
-    font-size: 0.9rem;
-}
-.desktopNav a,
 .language {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
 }
-.desktopNav a:hover,
 .language:hover,
 .footer a:hover {
     text-decoration: underline;
     text-underline-offset: 5px;
 }
 .headerActions {
+    margin-left: auto;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -141,17 +132,6 @@
 .login:hover {
     background: var(--olive-94);
 }
-.heroInner {
-    display: grid;
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-20);
-    padding-top: var(--space-24);
-    padding-bottom: var(--space-26);
-}
-.heroCopy {
-    min-width: 0;
-}
 .eyebrow {
     font-size: 0.72rem;
     line-height: 1.5;
@@ -159,186 +139,101 @@
     letter-spacing: 0.12em;
     text-transform: uppercase;
 }
-.site .heroCopy > .eyebrow,
-.site .productHeading > .eyebrow,
-.site .startHeading > .eyebrow {
-    color: var(--accent);
-    margin-bottom: var(--space-6);
+.home {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+    grid-template-rows: auto 1fr;
+    column-gap: var(--space-20);
+    row-gap: var(--space-14);
+    padding-top: var(--space-12);
+    padding-bottom: var(--space-20);
 }
-.hero h1 {
-    max-width: 10.5em;
-}
-.heroIntro {
+.lead h1 + p {
     font-size: 1.08rem;
-    line-height: 1.75;
-    margin-top: var(--space-7-2) !important;
+    margin-top: var(--space-6);
     max-width: 31rem;
 }
-.heroActions {
+.ask {
     display: flex;
     align-items: center;
-    gap: var(--space-3) var(--space-6);
     flex-wrap: wrap;
-    margin-top: var(--space-8);
+    gap: var(--space-1) var(--space-6);
+    margin-top: var(--space-6);
 }
-.primaryButton {
+.site .askButton a {
     display: inline-flex;
-    justify-content: space-between;
     align-items: center;
-    gap: var(--space-6);
-    max-width: 100%;
     min-height: 52px;
     padding: var(--space-3-4) var(--space-4-6);
     border-radius: 4px;
     font-weight: 550;
-    font-size: 0.9rem;
-    line-height: 1.5;
-}
-.primaryButton span {
-    flex-shrink: 0;
-    font-size: 1.1em;
-}
-.site .primaryButton {
     color: var(--white);
     background: var(--accent);
 }
-.primaryButton:hover {
+.site .askButton a:hover {
     background: var(--teal-802);
 }
-.textLink {
-    font-size: 0.9rem;
+.site .askAddress a {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-3-2);
     min-height: 44px;
-}
-.textLink:hover {
     text-decoration: underline;
-    text-underline-offset: 5px;
+    text-underline-offset: 3px;
 }
-.forecastPanel {
+.mail {
+    grid-column: 2;
+    grid-row: 1 / span 2;
     min-width: 0;
     margin: 0;
-    padding: var(--space-6-8) var(--space-7-2) var(--space-5-2);
-    background: var(--olive-80);
-    border: 1px solid var(--olive-163-a);
-    border-radius: 6px;
 }
-.forecastHeading {
+.mail figcaption {
+    margin-bottom: var(--space-3);
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+.phone {
+    overflow: hidden;
+    border: 1px solid var(--green-278);
+    border-radius: 24px;
+    background: var(--white);
+}
+.mailHead {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-}
-.site .forecastHeading h2 {
-    font-size: 1.1rem;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    padding: var(--space-4) var(--space-6);
+    font-size: 0.85rem;
     line-height: 1.4;
-    letter-spacing: -0.025em;
-    font-weight: 600;
 }
-.forecastHeading svg {
-    color: var(--accent);
-    flex-shrink: 0;
-}
-.chart {
-    margin-top: var(--space-9);
-}
-.chartAxis {
-    color: var(--muted);
-    font-size: 0.72rem;
-}
-.chart > svg {
-    display: block;
-    color: var(--green-722);
-    width: 100%;
-    height: auto;
-    overflow: visible;
-}
-.chartTimes {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-2);
-    color: var(--muted);
-    font-size: 0.7rem;
-    font-variant-numeric: tabular-nums;
-    margin-top: calc(-1 * var(--space-1-6));
-}
-.legend {
-    display: flex;
-    gap: var(--space-2) var(--space-5-2);
-    flex-wrap: wrap;
-    font-size: 0.73rem;
-    color: var(--ink);
-    margin-top: var(--space-6-8);
-}
-.legend > span {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-.forecastLine,
-.actualLine {
-    flex-shrink: 0;
-    width: 20px;
-    height: 0;
-    border-top: 2px solid var(--green-722);
-}
-.actualLine {
-    border-top: 2px dashed var(--amber-608);
-}
-.forecastCaption {
-    border-top: 1px solid var(--olive-178);
-    margin-top: var(--space-5-2);
-    padding-top: var(--space-3-6);
-    font-size: 0.7rem;
-    line-height: 1.6;
+.mailHead > span {
     color: var(--muted);
 }
-.product {
-    display: grid;
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-    align-items: start;
-    gap: var(--space-20);
-    padding-top: var(--space-18);
-    padding-bottom: var(--space-22);
-    position: relative;
+.mailHead > .attachment {
+    max-width: 100%;
+    margin-top: var(--space-1);
+    padding: var(--space-1) var(--space-2-6);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    overflow-wrap: anywhere;
 }
-.product::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 3rem;
-    right: 3rem;
-    border-top: 1px solid var(--rule);
+.message {
+    margin: 0 calc(-1 * var(--space-0-25)) calc(-1 * var(--space-0-25));
 }
-.productHeading h2 {
-    max-width: 12em;
+.site .message table {
+    min-width: 0;
 }
-.featureList {
-    padding-top: var(--space-0-8);
-}
-.feature {
-    display: grid;
-    grid-template-columns: 1.8rem minmax(0, 1fr);
-    gap: var(--space-4);
-    padding-bottom: var(--space-7-2);
-    margin-bottom: var(--space-7-2);
-    border-bottom: 1px solid var(--rule);
-}
-.feature:last-child {
-    margin-bottom: 0;
-    padding-bottom: 0;
+.site .message :is(tr, th, td) {
+    box-sizing: content-box;
     border-bottom: 0;
+    background: none;
+    white-space: normal;
 }
-.featureNumber {
-    color: var(--accent);
-    font-size: 0.72rem;
-    padding-top: var(--space-0-8);
-    font-variant-numeric: tabular-nums;
-}
-.feature p {
-    font-size: 0.95rem;
-    line-height: 1.75;
+.answers article {
+    margin-top: var(--space-6);
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--rule);
+    max-width: 38rem;
 }
 .start {
     background: var(--olive-100);
@@ -350,14 +245,6 @@
     gap: var(--space-20);
     padding-top: var(--space-16);
     padding-bottom: var(--space-16);
-}
-.startAction p {
-    max-width: 29rem;
-    font-size: 1rem;
-    line-height: 1.75;
-}
-.startAction .primaryButton {
-    margin-top: var(--space-6-8);
 }
 .footer {
     border-top: 1px solid var(--rule);
@@ -494,27 +381,25 @@
     text-underline-offset: 3px;
 }
 @media (max-width: 1050px) {
-    .desktopNav {
-        display: none;
+    .home {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: none;
+        row-gap: var(--space-10);
+        padding-top: var(--space-6);
+        padding-bottom: var(--space-12);
     }
-    .headerActions {
-        margin-left: auto;
+    .mail {
+        grid-column: auto;
+        grid-row: auto;
+        max-width: 26rem;
     }
-    .heroInner,
-    .product,
     .startInner {
         gap: var(--space-12);
-    }
-    .heroActions {
-        align-items: flex-start;
-        flex-direction: column;
-        gap: var(--space-2);
     }
 }
 @media (max-width: 760px) {
     .headerInner,
-    .heroInner,
-    .product,
+    .home,
     .startInner,
     .footerInner {
         padding-left: var(--space-6);
@@ -532,51 +417,11 @@
         gap: var(--space-2) var(--space-4);
         font-size: 0.8rem;
     }
-    .heroInner {
-        grid-template-columns: 1fr;
-        padding-top: var(--space-14);
-        padding-bottom: var(--space-14);
-        gap: var(--space-12);
-    }
-    .heroCopy {
-        max-width: 36rem;
-    }
-    .site h1 {
-        font-size: clamp(2.75rem, 8vw, 4rem);
-        max-width: 12em;
-    }
-    .heroActions {
-        flex-direction: row;
-        align-items: center;
-        gap: var(--space-3) var(--space-6);
-    }
-    .forecastPanel {
-        max-width: 36rem;
-        width: 100%;
-    }
-    .product {
-        grid-template-columns: 1fr;
-        padding-top: var(--space-14);
-        padding-bottom: var(--space-14);
-        gap: var(--space-10);
-    }
-    .product::before {
-        left: 1.5rem;
-        right: 1.5rem;
-    }
-    .productHeading h2 {
-        max-width: 17em;
-    }
     .startInner {
         grid-template-columns: 1fr;
         gap: var(--space-6);
         padding-top: var(--space-12);
         padding-bottom: var(--space-12);
-    }
-    .site .heroCopy > .eyebrow,
-    .site .productHeading > .eyebrow,
-    .site .startHeading > .eyebrow {
-        margin-bottom: var(--space-4);
     }
     .footerInner {
         flex-direction: column;
@@ -605,8 +450,7 @@
 }
 @media (max-width: 400px) {
     .headerInner,
-    .heroInner,
-    .product,
+    .home,
     .startInner,
     .footerInner {
         padding-left: var(--space-4);
@@ -628,40 +472,6 @@
     }
     .login span {
         display: none;
-    }
-    .site h1 {
-        font-size: 2.75rem;
-    }
-    .heroIntro {
-        font-size: 1rem;
-    }
-    .heroActions {
-        align-items: stretch;
-        flex-direction: column;
-        gap: var(--space-2);
-    }
-    .textLink {
-        align-self: flex-start;
-    }
-    .forecastPanel {
-        padding: var(--space-5) var(--space-4) var(--space-4);
-    }
-    .chart {
-        margin-top: var(--space-7);
-    }
-    .legend {
-        gap: var(--space-2) var(--space-4);
-    }
-    .product::before {
-        left: 1rem;
-        right: 1rem;
-    }
-    .feature {
-        grid-template-columns: 1.3rem minmax(0, 1fr);
-        gap: var(--space-2-6);
-    }
-    .startAction .primaryButton {
-        width: 100%;
     }
     .contents ol {
         columns: 1;
