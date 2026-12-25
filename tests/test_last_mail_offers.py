@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
+from django.core import mail
 from django.db import IntegrityError, transaction
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -25,6 +26,7 @@ from pyracast.outreach.offer_mail import document_of
 from pyracast.outreach.offer_operations import EarlyEnd, OfferAnswer, answer_of
 from pyracast.outreach.people import Firm, team
 from pyracast.outreach.waiting import waiting
+from pyracast.outreach.waiting_mail import tell_what_waits
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.outreach_offer_forms import OfferForm
 from pyracast.regions.models import Region, RegionStatus
@@ -33,6 +35,7 @@ from tests.support.api import verified_admin
 from tests.support.invoices import confirm, pay, revision_of, write_invoice
 from tests.support.last_mail import named_day
 from tests.support.offers import SENTENCE, answer, planned_offer, plant_of, typed_firm
+from tests.support.outbox import deliver_mail
 from tests.support.outreach import (
     CONNECTED,
     MAILBOX,
@@ -111,10 +114,11 @@ def mailed(plant: Plant, language: str = "en", address: str = "filer@plan.exampl
 def test_plants_we_only_study_never_get_a_last_day(
     operator: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    study = Firm("Study", Tenant.objects.create(name="Study").pk)
+    tenant = Tenant.objects.create(name="Study")
+    study = Firm("Study", tenant.pk)
     second = User.objects.create_user("second", f"second@{MAILBOX.partition('@')[2]}")
     EmailAddress.objects.create(user=second, email=second.email, primary=True, verified=True)
-    Membership.objects.create(tenant_id=study.tenant_id, user=second, role=WorkspaceRole.VIEWER)
+    Membership.objects.create(tenant=tenant, user=second, role=WorkspaceRole.VIEWER)
     for number in range(49):
         plant = plant_of(study, f"Study {number}", latitude=36 + number / 10)
         if number % 2:
@@ -381,3 +385,46 @@ def test_an_offer_says_that_emails_end_only_where_they_still_come(
     turn_off_tonight(Platform(operator), plant.region_id, ASKED)
     offer = Offer.objects.get(pk=offer.pk)
     assert not document_of(offer, None, NOON).mails_the_firm
+
+
+def test_a_yes_that_fits_two_plants_asks_whose_last_day_falls_away(
+    console: Client, operator: User, firm: Firm
+) -> None:
+    offer = sent_offer(operator, typed_firm(operator, firm.name.upper()))
+    twin = Tenant.objects.create(name=firm.name)
+    plants = [Plant.objects.get(), plant_of(Firm(twin.name, twin.pk), latitude=38.1)]
+    for plant in plants:
+        named_day(plant, operator, date(2027, 1, 12))
+
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, TODAY)
+
+    page = console.get(reverse("admin:workspace_email_offer_answer", args=(offer.mail_id,)))
+    assert [region.pk for region in page.context["ending_plants"]] == [
+        plant.region_id for plant in plants
+    ]
+    assert LastMailDay.objects.filter(closed_as="").count() == 2
+
+
+def test_overview_and_our_own_mail_lead_to_the_plant(
+    console: Client, operator: User, firm: Firm
+) -> None:
+    plant, off = Plant.objects.select_related("region").get(), plant_of(firm, "Göl", latitude=38.1)
+    for each in (plant, off):
+        mailed(each)
+    named_day(plant, operator, TODAY)
+    Region.objects.filter(pk=off.region_id).update(delivery_ends_at=local("2026-12-24 00:00"))
+    links = [
+        reverse("admin:workspace_plant_last_mail", args=(plant.region_id,)),
+        reverse("admin:workspace_plant", args=(off.region_id,)),
+    ]
+    page = shown(console.get(reverse("admin:index")))
+    assert f'href="{links[0]}">Today is the last forecast email: stop, or give more time' in page
+    assert f'href="{links[1]}">Stopped last night: look in the inbox' in page
+    assert "Plants whose forecasts are off" in page
+
+    EmailAddress.objects.create(user=operator, email=operator.email, primary=True, verified=True)
+    tell_what_waits(NOON)
+    deliver_mail(NOON)
+    text = str(mail.outbox[-1].body)
+    assert "Today is the last forecast email: stop, or give more time" in text
+    assert "Örnek GES" in text
