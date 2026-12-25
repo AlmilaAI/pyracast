@@ -39,9 +39,11 @@ from pyracast.notifications.send_window import regular_deadline, regular_slot
 from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issued_forecasts import day_ahead_issues
+from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
 from tests.support.api import verified_admin
 from tests.support.deferrals import reset_deferrals
+from tests.support.invariants import stored_again
 from tests.support.late_morning import plant_at_the_same_point
 from tests.support.method_issues import VERSION, enrol_capacity, issue_only_by
 from tests.support.morning import (
@@ -705,6 +707,26 @@ def test_only_a_change_of_the_day_itself_takes_the_figures_of_a_later_release_aw
     )
     assert len(dispatch(morning, "11:47", "12:15")) == 1
     assert _shown_mwh(morning) == pytest.approx(_energy(newest))
+
+
+@pytest.mark.usefixtures("later_schema")
+@pytest.mark.parametrize(
+    ("record", "left"),
+    [({"record_days": 13}, []), ({"record_days": 14}, ["09:00"]), ({}, ["09:00"])],
+)
+def test_the_mail_waits_for_enough_record_days_also_with_a_later_release(
+    morning: Morning, record: dict[str, int], left: list[str]
+) -> None:
+    held_before(morning)
+    with _later_release(morning):
+        assert dispatch(morning, "08:40", "08:55") == []
+    for row in morning.rows():
+        assert row.version == LATER
+        stored_again(row, diagnostics={"method": record})
+
+    assert has_settled_forecast(morning.plant.pk, at("08:56")) is bool(left)
+    assert dispatch(morning, "08:56", "09:10") == left
+    assert _page(morning)["provisional_record_days"] == (None if left else 13)
 
 
 def _shown_everywhere(plant: Plant, now: datetime) -> set[int]:

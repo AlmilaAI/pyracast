@@ -5,8 +5,8 @@ from datetime import date, datetime
 from pyracast.plants.capacity import Row
 from pyracast.plants.issue_choice import forward_issues_with_version
 from pyracast.plants.issued_forecasts import capacity_rows_for_source, issues_by_id, versions_by_id
-from pyracast.plants.method_outlook import provisional_record_days
-from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueVersion
+from pyracast.plants.method_outlook import may_be_provisional, provisional_record_days
+from pyracast.plants.models import MethodIssue, MethodIssueVersion
 
 type IssueKey = tuple[int, int | None]
 
@@ -22,7 +22,7 @@ class ForwardIdentity:
 
 
 def _provisional(identity: ForwardIdentity) -> bool:
-    if identity.issue.version != ForecastSeries.OPEN_BLEND_V5:
+    if not may_be_provisional(identity.issue.version):
         return False
     version = (
         None
