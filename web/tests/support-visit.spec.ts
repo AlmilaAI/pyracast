@@ -602,6 +602,10 @@ async function openScreen(
     await expect(
         page.locator("main").getByText(screen.ready(language)).first(),
     ).toBeVisible();
+    const { tomorrowReading } = (language === "en" ? enCore : trCore).Dashboard;
+    await expect(page.locator("main").getByText(tomorrowReading)).toHaveCount(
+        0,
+    );
 }
 
 async function administratorView(
