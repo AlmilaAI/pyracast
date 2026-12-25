@@ -11,6 +11,8 @@ CATCH_UP_CHECKS_UTC = tuple(
 )
 QUIET_BEFORE = timedelta(minutes=10)
 QUIET_AFTER = timedelta(minutes=30)
+# Past days are calculated until 08:30 and from 10:00 local time, never beside the daily email.
+PAST_DAYS_AFTER = timedelta(minutes=80)
 QUALIFIED_ZONES = frozenset({"Europe/Istanbul"})
 
 
@@ -69,11 +71,17 @@ def in_update_window(now: datetime) -> bool:
     return any(slot - QUIET_BEFORE <= now <= slot + QUIET_AFTER for slot in update_times(now))
 
 
-def update_windows(now: datetime, horizon: timedelta) -> tuple[tuple[datetime, datetime], ...]:
+def past_days_rest(now: datetime) -> bool:
+    return any(slot - QUIET_BEFORE <= now < slot + PAST_DAYS_AFTER for slot in update_times(now))
+
+
+def update_windows(
+    now: datetime, horizon: timedelta, *, after: timedelta = QUIET_AFTER
+) -> tuple[tuple[datetime, datetime], ...]:
     end = now + horizon
     windows: list[tuple[datetime, datetime]] = []
     for slot in update_times(now, through=end):
-        first, last = max(now, slot - QUIET_BEFORE), min(end, slot + QUIET_AFTER)
+        first, last = max(now, slot - QUIET_BEFORE), min(end, slot + after)
         if first <= last:
             windows.append((first, last))
     return tuple(windows)

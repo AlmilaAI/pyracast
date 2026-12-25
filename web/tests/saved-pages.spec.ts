@@ -325,6 +325,34 @@ for (const readOn of ["2026-11-11", null]) {
     });
 }
 
+for (const [language, mark] of [
+    ["en", "Calculated afterwards"],
+    ["tr", "Sonradan hesaplandı"],
+] as const) {
+    test(`a saved day says that its forecast was calculated afterwards (${language})`, async () => {
+        const date = "2026-11-10";
+        const shown = (made: object) =>
+            savedPage(
+                plantAddress("forecast", date),
+                copy({
+                    holder: holder({ language }),
+                    days: [
+                        forecastDay(date, {
+                            freshness: "archived",
+                            ...made,
+                        }),
+                    ],
+                }),
+            );
+        const calculated = await shown({ calculated_afterwards: true });
+        expect(calculated).toContain(mark);
+        expect(calculated).toContain('class="totals"');
+        const issued = await shown({ calculated_afterwards: false });
+        expect(issued).not.toContain(mark);
+        expect(issued).toEqual(await shown({}));
+    });
+}
+
 test("an issued forecast without provider metadata shows its total, bars and data time", async () => {
     const date = "2026-11-11";
     const issued = forecastDay(date);
@@ -1966,6 +1994,7 @@ if (workerState === "figures")
                             unavailable_reason: null,
                             issue: forecastIssue,
                             updated_at: null,
+                            calculated_afterwards: false,
                             rule: "latest",
                             forecast_basis: null,
                             assumed_state: null,

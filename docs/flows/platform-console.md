@@ -14,10 +14,9 @@ review plants and workspaces, change settings and read records.
   `/admin/` and `/app/` redirect to each other.
 
 ## Market collection
-- It shows official unit collections and shared meter feeds with their subscriptions, gaps, checks and
-  incidents; plant schedules show active capacity refusals.
+- It shows official unit collections and shared meter feeds with their state and incidents; plant schedules show active capacity refusals.
 - Stop, Reopen and Check again are logged under the public identity and unavailable during support visits.
-  Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions and keeps history, incidents, other feeds, plans and email.
+  Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions and deletes nothing.
 - Rechecking a stopped unit keeps daily collection stopped; returning subscribers reopen it.
 
 ## Records and pages
@@ -27,7 +26,9 @@ review plants and workspaces, change settings and read records.
 - Times are Türkiye time; weather grid, runs and account stay in labelled UTC.
 - Overview, plant list and Operations open without provider or mail calls, counting from the
   [health report](delivery-health-check.md): action first, then delays, waiting work and reviews.
-- Plant lists lead with mailed plants, then those a customer can open, then the rest
+- Operations, or a plant's own page, [renews](retrospective-values.md) past days that an earlier method
+  forecast (`src/pyracast/platform_admin/forecast_renewal.py`).
+- Plant lists lead with mailed plants, then those a customer can open
   (`src/pyracast/regions/customer_order.py`).
 - Overview begins with [what waits for us](company-offers.md), the plants we send a forecast without
   an accepted offer and those whose forecasts are off.
@@ -36,7 +37,7 @@ review plants and workspaces, change settings and read records.
   (`src/pyracast/platform_admin/last_mail_day.py`); the workspace's page gives several plants a trial.
 - An approved plant of an internal workspace can be
   [emptied](plant-trash-and-restore.md#emptying-a-test-plant).
-- Emails writes to chosen people: an own text, a plant's hourly error beside its first KGÜP
+- Emails writes to chosen people: a text, a plant's hourly error beside its first KGÜP
   ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
   Several companies get one email per person: their plant's comparison, sent only after each was opened,
   or one text naming no customer.
@@ -55,21 +56,19 @@ review plants and workspaces, change settings and read records.
 - Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
   (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
 - Approval and location review show initial calls and extra earlier weather at the requested point;
-  an internal plant buys none.
-  Settings shows shared stops and retries [earlier history](weather-extensions.md).
+  an internal plant buys none. Settings retries [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings
   takes verified terms, opening balances or exposure estimates and resolves incidents with dated
-  evidence; stale forms never clear new
-  refusals. Plant changes leave [audit events](audit-trail.md).
-- Only platform administrators may confirm a plant code failing only its check character (some registry codes
-  do), waiving no other rule; history records it. The console handles that confirmation, lookup
+  evidence; stale forms never clear new refusals. Plant changes leave [audit events](audit-trail.md).
+- Only platform administrators may confirm a plant code failing just its check character; history records
+  it. The console handles that confirmation, lookup
   retries, disconnects and held-code removal for any plant; resolving review reasons, picking ambiguous
   candidates, rechecking held codes (retiring open proposals for other codes) and rechecking enabled codes
   (blocked by open non-platform proposals for another code; platform proposals retire) require a current
   approved configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant
   use an editing support visit ([support-visit](support-visit.md)).
 - Production data shows paused settlement reads, contradictions and only this plant's connection. A registration in review names another
-  workspace running its code only while nobody outside Pyracast sees it; this decides nothing: codes are public.
+  workspace running its code only while nobody outside Pyracast sees it.
   “Reconnection pending” means a restored plant's connection awaits checks. Outside support visits, verify pairs
   against both directories; mismatches refresh choices and keep the hold. After workspace code removal, verification closes the hold without
   reconnecting only if current revision evidence matches

@@ -41,7 +41,13 @@ from .models import (
     UnitOutcome,
     UnitStatus,
 )
-from .retrospective_freshness import Slot, SlotAssessment, classify_slots, replacement_stop
+from .retrospective_freshness import (
+    Slot,
+    SlotAssessment,
+    SlotState,
+    classify_slots,
+    replacement_stop,
+)
 from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
@@ -174,10 +180,6 @@ def _stored_slots(
         origin=MethodIssueOrigin.RETROSPECTIVE,
         target_date__lt=now.astimezone(ZoneInfo(zone)).date(),
     )
-    if first := retrospective.first_live_issue_day(plant):
-        rows = rows.filter(target_date__lt=first)
-    if morning := retrospective.first_morning_at(plant):
-        rows = rows.filter(slot_at__lt=morning)
     # A manual range can adopt a newer altitude for just the days it computed.
     newer = (
         site_epoch_facts_queryset()
@@ -196,7 +198,11 @@ def _stored_slots(
 def _replacement_work(
     plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, slots: list[Slot], now: datetime
 ) -> tuple[SlotAssessment, ...]:
-    candidates = [a for a in classify_slots(plant, facts, capacity, slots, now) if not a.saved]
+    candidates = [
+        a
+        for a in classify_slots(plant, facts, capacity, slots, now)
+        if a.state in (SlotState.STALE, SlotState.INVALID_EVIDENCE)
+    ]
     refused = set(
         retrospective.refused_units(plant)
         .filter(replacement_key__in=[a.replacement_key for a in candidates])

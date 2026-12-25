@@ -100,6 +100,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import SlotStatus, morning_phase
+from pyracast.platform_admin.forecast_renewal import all_plants_panel, days_left
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import (
     PRESENTATION,
@@ -855,6 +856,7 @@ def overview_context() -> dict[str, Any]:
     return {
         "waiting": [WaitingRow(line) for line in waits.lines],
         "without_an_offer": waits.without_an_offer,
+        "past_days_left": days_left(),
         "stopped_plants": waits.stopped,
         "internal_counts": totals,
         "internal_totals": [
@@ -1313,6 +1315,7 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
     section = selected.scope if selected else "dispatch" if dispatch else ""
     return {
         "records": all_records(),
+        "renewal": None if section else all_plants_panel(now),
         "health": health,
         "health_summary": summary,
         "internal_checks": [
