@@ -278,7 +278,7 @@ def test_main_tags_and_names_the_images_the_host_runs_not_those_just_published(
         pin_release_images, "pin_images", lambda images, project: pinned.append((images, project))
     )
 
-    pin_release_images.main()
+    pin_release_images.main([])
 
     assert pinned == [(running, "pyracast")]
     assert capsys.readouterr().out.split() == list(running.values())

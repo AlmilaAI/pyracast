@@ -1,9 +1,11 @@
 # ruff: noqa: S603, S607 -- Fixed executables and argument lists; remote source is fixed and shell-quoted.
+import argparse
 import json
 import os
 import re
 import shlex
 import subprocess
+from collections.abc import Sequence
 
 IMAGE_PACKAGES = {
     "BACKEND_IMAGE": "backend",
@@ -109,7 +111,10 @@ def pin_images(images: dict[str, str], project: str) -> None:
             raise ValueError(f"Production retention tag does not match {package}.")
 
 
-def main() -> None:
+def main(arguments: Sequence[str] | None = None) -> None:
+    argparse.ArgumentParser(
+        description="Tag the images that production runs and print their digests."
+    ).parse_args(arguments)
     project = os.environ["GCP_PROJECT_ID"]
     images = current_images(
         project,
