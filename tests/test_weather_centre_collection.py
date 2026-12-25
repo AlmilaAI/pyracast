@@ -650,9 +650,9 @@ def test_late_run_is_read_for_its_own_day_and_not_as_the_history_of_a_later_one(
     "fields",
     [
         {"source": 9},
-        {"gap": "unknown"},
+        {"gap": "late", "content": None, "sha256": "", "road": ""},
+        {"gap": "missing"},
         {"road": "post"},
-        {"gap": "late"},
         {"road": ""},
         {"content": None},
         {"sha256": "short"},
