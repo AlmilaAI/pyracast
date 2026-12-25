@@ -14,7 +14,7 @@
     {% csrf_token %}
     <input type="hidden" name="member_set" value="{{ member_set }}">
     <div class="field"><fieldset><legend>{% translate "Plants" %}</legend>
-      {% for plant, ticked, kept in plants %}<label><input type="checkbox" name="plant" value="{{ plant.shown_at }}"{% if plant.obstacle %} disabled{% elif ticked %} checked{% endif %}><span class="cell"><span>{{ plant.name }}</span><span class="row-meta">{{ plant.situation }}{% if plant.obstacle %}. {{ plant.obstacle }}{% endif %}{% if kept %}<br>{% blocktranslate %}Already on its list: {{ kept }}{% endblocktranslate %}{% endif %}</span></span></label>
+      {% for plant, ticked, kept in plants %}<label><input type="checkbox" name="plant" value="{{ plant.shown_at }}"{% if plant.obstacle %} disabled{% elif ticked %} checked{% endif %}><span class="cell"><span>{{ plant.name }}</span><span class="row-meta">{{ plant.summary }}{% if kept %}<br>{% blocktranslate %}Already on its list: {{ kept }}{% endblocktranslate %}{% endif %}</span></span></label>
       {% empty %}<p class="empty">{% translate "No plants yet." %}</p>{% endfor %}
     </fieldset></div>
     <div class="field"><fieldset><legend>{% translate "People to add" %}</legend>

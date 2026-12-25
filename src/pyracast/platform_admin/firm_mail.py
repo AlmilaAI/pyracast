@@ -119,6 +119,12 @@ class PlantMail:
             return self._on()
         return _("Off, saved by the company") if self.saved_by_firm else _("Off, saved by us")
 
+    @property
+    def summary(self) -> str:
+        if self.state == ReminderState.FORECASTS_OFF:
+            return self.obstacle
+        return f"{self.situation}. {self.obstacle}" if self.obstacle else self.situation
+
     def _on(self) -> str:
         if self.state in HELD_BACK:
             return _("On, but held back: check its recipients")
@@ -327,7 +333,7 @@ def _report(
             answer = _next_email(row, press.people, now), _recipients(row, members)
             on.setdefault(answer, []).append(name)
         elif row is not None and region_id not in refused:
-            messages.warning(request, f"{name}: {row.situation}. {row.obstacle}".rstrip())
+            messages.warning(request, f"{name}: {row.summary}")
         else:
             reason = refused.get(region_id) or _("The plant is in the trash.")
             messages.error(
