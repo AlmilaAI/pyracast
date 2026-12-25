@@ -69,13 +69,16 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 )
 # The correction of `open-blend-v5-shared` was measured on longer records alone.
 LONG_RECORD_DAYS = 180
-# For every live day the first that answers, from the first days that allow a forecast; the last
-# gives a day its status whatever that is. A past day takes the first and the last alone.
-SERVED: tuple[Calculation, ...] = (
-    Calculation(PRESENT_VERSION),
-    Calculation(OPEN_BLEND_V6),
-    Calculation(PRESENT_VERSION, corrected=False),
-)
+
+
+def calculations_in_turn(present: str) -> tuple[Calculation, ...]:
+    """For every live day the first that answers, from the first days that allow a forecast; the
+    last gives a day its status whatever that is. A past day takes the first and the last alone."""
+    corrections = dict.fromkeys((Calculation(present), Calculation(OPEN_BLEND_V6)))
+    return (*corrections, Calculation(present, corrected=False))
+
+
+SERVED = calculations_in_turn(PRESENT_VERSION)
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is

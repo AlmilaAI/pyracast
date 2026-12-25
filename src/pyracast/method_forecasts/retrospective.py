@@ -41,7 +41,12 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
-from pyracast.plants.present_version import holding, of_another_version, reserve
+from pyracast.plants.present_version import (
+    holding,
+    of_a_later_version,
+    of_another_version,
+    reserve,
+)
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import update_start
 from pyracast.update_clock import MORNING_UTC, morning_clock, past_days_rest
@@ -687,13 +692,19 @@ def days_left_empty(selection: Selection, days: Collection[date]) -> dict[date, 
 
 
 def _days_to_renew(plant: Plant, days: list[SlotAssessment]) -> list[SlotAssessment]:
-    """A reserve goes as soon as its day is over; earlier days of another version wait for a
-    platform administrator."""
+    """A reserve goes as soon as its day is over. Days before the first of the present version, and
+    those of a version that was turned back from, wait for a platform administrator."""
     first = first_live_issue_day(plant)
+    of_later = set(
+        MethodIssue.objects.filter(of_a_later_version(), plant=plant).values_list(
+            "target_date", flat=True
+        )
+    )
     return [
         item
         for item in days
         if (item.state == SlotState.OTHER_VERSION or item.stands)
+        and item.slot.target_date not in of_later
         and (item.reserve or (first is not None and item.slot.target_date >= first))
     ]
 

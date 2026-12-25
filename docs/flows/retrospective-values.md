@@ -10,12 +10,13 @@ a forecast is renewed from the ninth day on.
 A plant can have one open request.
 
 - Days whose forecast is of another version become the present one's. From the plant's first held day on
-  this happens alone, and a reserve goes as soon as its day is over; earlier days wait for a platform administrator, who can reach every day that still has such a
-  forecast, or for a record edit that makes their estimate out of date. In one transaction per day the
-  emails' links to the old forecasts are cleared, their updates and every row of other versions deleted
-  and the new estimate stored (`src/pyracast/method_forecasts/retrospective_swap.py`). Sent emails keep
-  their status, time and recipients. A day without enough data keeps only the reason; after a
-  technical fault everything stays and the day is offered again. Deleted plants keep their rows.
+  this happens alone, and a reserve goes as soon as its day is over. Earlier days, and those of a version
+  that was [turned back from](../FORECAST_METHOD.md#versions), wait for a platform administrator,
+  or for a record edit that makes their estimate out of date. In one transaction per day the emails' links
+  to the old forecasts are cleared, their updates and every row of other versions deleted and the new
+  estimate stored (`src/pyracast/method_forecasts/retrospective_swap.py`). Sent emails keep their status,
+  time and recipients. A day without enough data keeps only the reason; after a technical fault everything
+  stays and the day is offered again. Deleted plants keep their rows.
 - No unit starts between 08:30 and 10:00 plant time (`past_days_rest` in `src/pyracast/update_clock.py`);
   a running one may end.
 - Missing days are queued newest first, after estimates an outage or capacity edit made stale, once the

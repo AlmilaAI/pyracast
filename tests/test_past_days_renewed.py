@@ -9,7 +9,7 @@ from django.urls import reverse
 
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.calculation import Calculation
-from pyracast.method_forecasts.issue import SERVED
+from pyracast.method_forecasts.issue import SERVED, calculations_in_turn
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.method_forecasts.other_versions import other_version_days
 from pyracast.method_forecasts.retrospective import (
@@ -66,7 +66,7 @@ from tests.support.series_reads import METHOD, SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
-OLDER = ForecastSeries.OPEN_BLEND_V6
+OLDER = ForecastSeries.OPEN_BLEND_V3
 OLDEST = ForecastSeries.OPEN_BLEND_V2
 RESERVE = {"reserve_for": VERSION}
 MORNING = time(8, 40)
@@ -186,6 +186,11 @@ def ready(site: Morning) -> Morning:
 
 def test_the_version_that_holds_a_day_is_the_first_that_makes_one() -> None:
     assert SERVED[0] == Calculation(PRESENT_VERSION)
+    turned_back = calculations_in_turn(ForecastSeries.OPEN_BLEND_V6)
+    assert turned_back == (
+        Calculation(ForecastSeries.OPEN_BLEND_V6),
+        Calculation(ForecastSeries.OPEN_BLEND_V6, corrected=False),
+    )
 
 
 def test_a_press_leaves_one_forecast_a_day_and_the_mails_as_they_were(ready: Morning) -> None:
@@ -355,6 +360,24 @@ def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Mo
     assert forecasts(ready, QUALIFYING[1]) == [(VERSION, "live")]
     assert forecasts(ready, QUALIFYING[2]) == [(OLDER, "live")]
     plans_nothing(ready)
+
+
+@pytest.mark.parametrize("later", [ForecastSeries.OPEN_BLEND_V7, "of-a-later-release"])
+def test_days_of_a_version_turned_back_from_wait_for_the_press(ready: Morning, later: str) -> None:
+    last, middle, first = QUALIFYING
+    live(ready, first, version=VERSION)
+    live(ready, middle, version=later)
+    live(ready, last, version=VERSION)
+    live(ready, last, version=later, later=HOUR)
+    plans_nothing(ready)
+    assert forecasts(ready, middle) == [(later, "live")]
+    assert finish(press(ready)) == [
+        ("already_there", ""),
+        ("replaced", ""),
+        ("already_there", ""),
+    ]
+    assert forecasts(ready, middle) == [(VERSION, "retrospective")]
+    assert forecasts(ready, last) == [(VERSION, "live")]
 
 
 @pytest.mark.parametrize("shown_before", [True, False])

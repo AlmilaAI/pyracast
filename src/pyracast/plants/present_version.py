@@ -5,6 +5,7 @@ from datetime import timedelta
 from django.db.models import DateTimeField, F, Func, Q, QuerySet
 
 from .models import (
+    METHOD_SERIES,
     RESERVE_FOR,
     ForecastSeries,
     MethodIssue,
@@ -17,6 +18,11 @@ PRESENT_VERSION: str = ForecastSeries.OPEN_BLEND_V7
 
 def of_another_version() -> Q:
     return ~Q(version=PRESENT_VERSION)
+
+
+def of_a_later_version() -> Q:
+    """Of the one that was turned back from, or of one that only a later release knows."""
+    return ~Q(version__in=METHOD_SERIES[: METHOD_SERIES.index(ForecastSeries(PRESENT_VERSION)) + 1])
 
 
 def reserve() -> Q:
