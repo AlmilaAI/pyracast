@@ -7,7 +7,15 @@ from pyracast.forecasts.models import (
     DispatcherPhase,
     DispatcherStatus,
 )
-from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, check, listed
+from pyracast.method_forecasts.weather_history_progress import weather_counts
+from pyracast.orchestration.delivery_health import (
+    DISPATCH_LAG,
+    SILENT,
+    Window,
+    _weather_conditions,
+    check,
+    listed,
+)
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
 from tests.support.method_issues import capacity_of
 
@@ -23,7 +31,11 @@ def dispatched(at: datetime = NOW) -> None:
 
 def health_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
     """One count of the health report, read alone: the whole report counts everything else too."""
-    return listed(check(key), Window(now, lag)).count()
+    item, window = check(key), Window(now, lag)
+    if item.scope == "weather":
+        return weather_counts({key: _weather_conditions(window)[key]}, now)[key]
+    rows = listed(item, window)
+    return (rows.exclude(SILENT[item.scope]()) if item.customers_only else rows).count()
 
 
 def weather_issue(plant: Plant, facts: PlantMethodFacts, at: datetime) -> MethodIssue:
