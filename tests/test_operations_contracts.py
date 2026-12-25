@@ -1388,6 +1388,19 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     assert "env_file" not in services["maintenance"]
 
 
+def test_a_held_request_ends_before_the_uptime_check_gives_up_and_is_never_sent_twice() -> None:
+    retry = middleware("hold-request")["retry"]
+    uptime = re.search(r'^  timeout += "(\d+)s"$', text(TERRAFORM / "monitoring.tf"), re.M)
+    assert uptime
+    held = seconds(retry["timeout"])
+    first_pause = int(retry["initialInterval"].removesuffix("ms")) / 1000
+
+    # Traefik doubles the pause over all attempts and varies each by half.
+    assert held + 1.5 * 2 * first_pause < int(uptime[1])
+    assert (retry["attempts"] - 1) * first_pause > held
+    assert set(retry) == {"attempts", "initialInterval", "timeout"}
+
+
 @pytest.mark.parametrize(("path", "status"), [("/health", 0), ("/page", 1)])
 def test_the_maintenance_check_passes_only_on_a_served_health_answer(
     path: str, status: int
@@ -1788,6 +1801,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "production-import-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "api": [
             "security",
@@ -1797,6 +1811,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "api-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "authentication": [
             "security",
@@ -1807,6 +1822,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "api-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "admin": [
             "security",
@@ -1815,6 +1831,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "api-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "backend": [
             "security",
@@ -1823,6 +1840,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "page-body-limit",
             "maintenance-api",
             "compression",
+            "hold-request",
         ],
         "frontend": [
             "security",
@@ -1831,6 +1849,7 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "page-body-limit",
             "maintenance-page",
             "compression",
+            "hold-request",
         ],
     }
     for name in ("client-rate", "authentication-rate", "client-in-flight"):

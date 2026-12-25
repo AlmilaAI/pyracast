@@ -28,8 +28,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its lock.
 - An automatic release keeps the serving `postgres`, `rabbitmq` or `gateway` image while its folder under
   `deploy/` is unchanged; a dispatch or re-run installs its own. A release is light when these containers can
-  run on (healthy, same Compose hash) and no migration, unit or runtime password changes: the site then
-  closes only for the seconds `api` and `web` are replaced. The log names the path and why it is full.
+  run on (healthy, same Compose hash) and no migration, unit or runtime password changes: it replaces `api`
+  and `web` while the gateway holds requests up to 8 s. The log names the path and, if full, why.
 - The gateway mounts its files from `/opt/pyracast/gateway-files/<content hash>`, never pruned: Compose
   compares mounted paths, not contents.
 - Commits that each touch only unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) do not release; a
