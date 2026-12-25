@@ -429,13 +429,19 @@ def _refuse_overlap(plant: Plant, row: PlantIncident, *, field: str = "starts_at
     )
     if other is not None:
         starts_at = other.starts_at.astimezone(ZoneInfo(plant.region.timezone))
-        raise DomainError(
-            ErrorCode.INCIDENT_OVERLAP,
+        message = (
             gettext(
+                "The plant is already recorded as stopped (start: %(start)s). Correct that record."
+            )
+            if is_open_stop(other)
+            else gettext(
                 "The outage that starts on %(start)s covers part of this time. "
                 "Correct that outage, or change the start or the end."
             )
-            % {"start": date_format(starts_at, "j F H:i")},
+        )
+        raise DomainError(
+            ErrorCode.INCIDENT_OVERLAP,
+            message % {"start": date_format(starts_at, "j F H:i")},
             field=field,
         )
 

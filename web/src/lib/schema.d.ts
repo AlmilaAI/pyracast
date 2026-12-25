@@ -2113,6 +2113,7 @@ export interface components {
             /** Format: date */
             last_date?: string;
         };
+        /** @description What an administrator writes; it may say how many stations the plant has. */
         IncidentCreate: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -2128,11 +2129,12 @@ export interface components {
             stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
+            stations?: components["schemas"]["StatedStationsInput"];
+            /** @default false */
+            confirm_large_update?: boolean;
             further_periods?: components["schemas"]["PeriodInput"][];
             /** Format: uuid */
             idempotency_key?: string;
-            /** @default false */
-            confirm_large_update?: boolean;
         };
         IncidentInput: {
             kind: components["schemas"]["IncidentKindEnum"];
@@ -2275,6 +2277,7 @@ export interface components {
          * @enum {string}
          */
         IncidentStatusEnum: "planned" | "active" | "resolved" | "cancelled";
+        /** @description What an administrator writes; it may say how many stations the plant has. */
         IncidentUpdate: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -2290,9 +2293,10 @@ export interface components {
             stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
-            expected_revision: number;
+            stations?: components["schemas"]["StatedStationsInput"];
             /** @default false */
             confirm_large_update?: boolean;
+            expected_revision: number;
         };
         InvitationAcceptanceOutput: {
             tenant_id: number;
@@ -2687,6 +2691,7 @@ export interface components {
             readonly reviewed_at: string | null;
             readonly decision_reason: string;
         };
+        /** @description What an administrator writes; it may say how many stations the plant has. */
         OutageCandidateConfirm: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -2702,9 +2707,10 @@ export interface components {
             stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
-            expected_revision: number;
+            stations?: components["schemas"]["StatedStationsInput"];
             /** @default false */
             confirm_large_update?: boolean;
+            expected_revision: number;
         };
         OutageCandidateConflict: {
             code: components["schemas"]["ErrorCode"];
@@ -4568,6 +4574,11 @@ export interface components {
          * @enum {string}
          */
         StaleReasonEnum: "collection_overdue";
+        StatedStationsInput: {
+            inverter_station_count: number;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
+        };
         StillOpenInput: {
             expected_revision: number;
             question: components["schemas"]["OpenLossQuestionKindEnum"];
