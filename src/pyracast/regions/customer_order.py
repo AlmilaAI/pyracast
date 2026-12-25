@@ -57,12 +57,13 @@ def customer_regions() -> QuerySet[Region]:
 
 
 def told_a_forecast(known_by: datetime) -> QuerySet[Region]:
-    """Locations that a forecast was emailed to; the email outlives the forecast it carried."""
+    """Locations that a forecast was emailed to; the email outlives the forecast it carried. One
+    that left without a confirmation counts too: it may have arrived."""
     sent = "reminderschedule__notificationdelivery__"
     return Region.objects.filter(
         **{
-            f"{sent}status": "sent",
-            f"{sent}sent_at__lte": known_by,
+            f"{sent}status__in": ("sent", "uncertain"),
+            f"{sent}transmit_started_at__lte": known_by,
             f"{sent}forecast_kind__in": ("current", "saved_complete"),
         }
     )
