@@ -1,11 +1,15 @@
 import re
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+from django.utils.functional import lazy
+from django.utils.html import format_html
+from django.utils.safestring import SafeString
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
@@ -30,6 +34,14 @@ _PRICE = re.compile(
     r"(?:(?!(?P=group))[.,](?P<cents>\d{2}))?"
 )
 _NUMBER_OR_MONEY = re.compile(r"\d[\d.,:]*|\b(?:TL|TRY|lira\w*)\b|₺", re.IGNORECASE)
+
+
+_with_hint = lazy(
+    partial(
+        format_html, '<span class="cell"><span>{}</span><span class="row-meta">{}</span></span>'
+    ),
+    SafeString,
+)
 
 
 class LiraField(forms.Field):
@@ -157,13 +169,22 @@ class OfferNoteForm(forms.Form):
     )
 
 
-class OfferAnswerForm(OfferNoteForm):
+class OfferConfirmationForm(forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput)
+
+
+class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
     answer = forms.ChoiceField(
         required=False,
         choices=(
             (OfferAnswer.NONE, gettext_lazy("Nothing yet")),
-            (OfferAnswer.TALKING, gettext_lazy("We are talking")),
+            (
+                OfferAnswer.TALKING,
+                _with_hint(
+                    gettext_lazy("We are talking"),
+                    gettext_lazy("An order form or “it is with purchasing” belongs here."),
+                ),
+            ),
             (OfferAnswer.ACCEPTED, gettext_lazy("They accepted")),
             (OfferAnswer.DECLINED, gettext_lazy("They do not want it; the offer ends")),
             (
@@ -176,7 +197,20 @@ class OfferAnswerForm(OfferNoteForm):
         widget=forms.RadioSelect,
         label=gettext_lazy("What happened?"),
     )
-    accepted_by = LineField(required=False, max_length=120, label=gettext_lazy("Who accepted?"))
+    open_until = _day(
+        gettext_lazy("Until when do we keep the offer open?"),
+        gettext_lazy("Write a later day if they need time."),
+    )
+    accepted_by = LineField(
+        required=False,
+        max_length=120,
+        label=gettext_lazy("Who accepted?"),
+        help_text=gettext_lazy(
+            "Did the yes come from the person who uses the forecast every day, from a private "
+            "address or from another company? Then ask for the person who signs before you record "
+            "it."
+        ),
+    )
     accepted_role = LineField(
         required=False, max_length=120, label=gettext_lazy("Role in the company")
     )
@@ -193,7 +227,8 @@ class OfferAnswerForm(OfferNoteForm):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.fields["accepted_on"].required = False
+        for field in ("open_until", "accepted_on"):
+            self.fields[field].required = False
 
     def clean(self) -> dict[str, Any] | None:
         data = super().clean()

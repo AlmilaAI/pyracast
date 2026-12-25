@@ -3,7 +3,7 @@ leave. The worker uses these rules too, so nothing here draws a PDF."""
 
 from datetime import date, datetime, timedelta
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -11,6 +11,8 @@ from pyracast.errors import ConflictError, ErrorCode
 from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
     HOLDING,
+    LAST_DAY,
+    TRANSMITTED,
     HeldBack,
     Offer,
     OfferCounter,
@@ -66,7 +68,7 @@ def obstacle(mail: OutreachMail, now: datetime) -> HeldBack | None:
     offer = offer_of(mail)
     if offer is None:
         return None
-    if offer.valid_until < istanbul_day(now):
+    if offer.last_day < istanbul_day(now):
         return HeldBack.OFFER_EXPIRED
     if not _plant_is_the_firms(offer, mail):
         return HeldBack.PLANT_GONE
@@ -96,23 +98,39 @@ def _concern_one_plant(one: Offer, other: Offer) -> bool:
     )
 
 
-def refuse_second_offer(offer: Offer) -> None:
-    """The database holds the same rule for one registered or one typed plant; the day's lock holds
-    it here for a plant that was offered before its firm registered it, or after it was removed."""
+def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Offer | None:
+    """The first of the others for the same plant and an overlapping period."""
     named = Q(plant_key=offer.plant_key)
     if offer.plant_id is not None:
         named = Q(plant=offer.plant_id) | (named & Q(plant=None))
-    others = (
-        Offer.objects.filter(named, state__in=HOLDING)
+    overlapping = (
+        others.filter(named, starts_on__lte=offer.ends_on, ends_on__gte=offer.starts_on)
         .exclude(pk=offer.pk)
-        .filter(starts_on__lte=offer.ends_on, ends_on__gte=offer.starts_on)
-        .filter(Q(state=OfferState.ACCEPTED) | Q(valid_until__gte=offer.issued_on))
         .select_related("mail")
+    )
+    return next((other for other in overlapping if _concern_one_plant(offer, other)), None)
+
+
+def offer_to_replace(offer: Offer) -> Offer | None:
+    """The newest offer the firm received and did not accept."""
+    received = Offer.objects.filter(mail__status__in=TRANSMITTED).exclude(
+        state__in=(OfferState.ACCEPTED, OfferState.UNDELIVERED)
+    )
+    return _of_the_plant(offer, received.order_by("-issued_on", "-pk"))
+
+
+def refuse_second_offer(offer: Offer) -> None:
+    """The database holds the same rule for one registered or one typed plant; the day's lock holds
+    it here for a plant that was offered before its firm registered it, or after it was removed."""
+    others = (
+        Offer.objects.alias(held_until=LAST_DAY)
+        .filter(state__in=HOLDING)
+        .filter(Q(state=OfferState.ACCEPTED) | Q(held_until__gte=offer.issued_on))
         .order_by("pk")
     )
     if offer.state != OfferState.ACCEPTED:
-        others = others.filter(issued_on__lte=offer.valid_until)
-    if found := next((other for other in others if _concern_one_plant(offer, other)), None):
+        others = others.filter(issued_on__lte=offer.last_day)
+    if found := _of_the_plant(offer, others):
         raise ConflictError(
             ErrorCode.CONFLICT,
             _("Offer %(number)s holds this plant for an overlapping period. Record its end first.")
@@ -123,6 +141,7 @@ def refuse_second_offer(offer: Offer) -> None:
 def issue(offer: Offer, issued_on: date, seller: Seller) -> None:
     """From here on the offer binds as soon as its mail leaves."""
     offer.issued_on, offer.state = issued_on, OfferState.OPEN
+    offer.replaces = offer_to_replace(offer)
     offer.terms_version = TERMS_VERSION
     offer.seller_name, offer.seller_phone = seller.name, seller.phone
     offer.seller_registration, offer.seller_mailbox = seller.registration, seller.mailbox
@@ -136,7 +155,7 @@ def withdraw_unsent(mail: OutreachMail) -> None:
     if offer is None or mail.kind != OutreachKind.OFFER:
         return
     offer.year, offer.counter = take_number()
-    offer.issued_on, offer.state = None, OfferState.DRAFT
+    offer.issued_on, offer.replaces, offer.state = None, None, OfferState.DRAFT
     offer.seller_name = offer.seller_phone = ""
     offer.seller_registration = offer.seller_mailbox = ""
     offer.save()
