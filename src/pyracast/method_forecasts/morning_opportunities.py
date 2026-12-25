@@ -248,6 +248,7 @@ def _snapshot(row: MorningOpportunity, point: Point, checks: tuple[RunCheck, ...
             for model, run in late:
                 if row.outcomes:
                     row.outcomes.pop(f"{model}/{run.isoformat()}", None)
+                    row.outcomes.pop("access", None)
             checks = tuple(
                 replace(check, outcome=RunOutcome.PARTIAL)
                 if (check.member, check.run) in late or check.outcome == RunOutcome.BLOCKED
