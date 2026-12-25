@@ -760,7 +760,7 @@ const outagePage = (outages: Outage[], member: boolean, zeroPrice = false) =>
         ...paged(outages),
         can_propose: member,
         proposal_unavailable_reason: member ? null : "admin_edits_directly",
-        ...(zeroPrice && !outages.length
+        ...(zeroPrice && !outages.some(({ kind }) => kind === "price")
             ? { zero_price_hours: zeroPriceHours }
             : {}),
     });
@@ -856,6 +856,7 @@ export async function serveOutageWrites(
                     ...period,
                     id: id + index,
                     revision: 1,
+                    created_at: now.toISOString(),
                     ...standing({ ...first, ...period }),
                 }),
             );

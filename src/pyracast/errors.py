@@ -113,7 +113,8 @@ NOT_SAVED_NOW = _("This could not be saved right now. Try again in a moment.")
 SIGN_IN_AGAIN = _("Sign in again.")
 ENTER_A_VALUE = _("Enter a value.")
 
-# No default for the limit refusals: their raise sites must pass the text with the limit.
+# No default for the limit refusals and the overlap of two outages: their raise sites pass the text
+# with the limit or the other outage.
 MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.CAPACITY_ENTRY_CHANGED: _(
         "This change was edited while you were editing. Check it and save again."
@@ -181,9 +182,6 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
         "The EPİAŞ plant ID and EIC did not match. Check both identifiers."
     ),
     ErrorCode.INCIDENT_CLOSED: _("This outage is no longer ongoing."),
-    ErrorCode.INCIDENT_OVERLAP: _(
-        "Another outage already covers part of this time. Change the start or the end."
-    ),
     ErrorCode.INCIDENT_STARTS_IN_FUTURE: FUTURE_TIME,
     ErrorCode.INCIDENT_ENDS_BEFORE_START: _("The outage end must be after its start."),
     ErrorCode.INCIDENT_ENDS_IN_FUTURE: FUTURE_TIME,

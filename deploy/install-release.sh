@@ -150,7 +150,8 @@ stop_application() {
   "${compose[@]}" stop -t 660 dispatcher || stopped=0
   "${compose[@]}" stop -t 660 worker background notifications || stopped=0
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway || noticed=0
-  "${compose[@]}" stop -t 100 api web || stopped=0
+  "${compose[@]}" stop -t 30 web || stopped=0
+  "${compose[@]}" stop -t 100 api || stopped=0
 }
 
 # The host's recovery starts the unit if this start fails after the marker is gone.
@@ -292,8 +293,9 @@ release_lightly() {
   resumable=1
   begin_maintenance
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance
-  # Mail keeps leaving while the long jobs end.
-  "${compose[@]}" stop -t 660 worker background
+  # Forecasts and meter readings go on while the long jobs end, and mail until both are through.
+  "${compose[@]}" stop -t 660 background
+  "${compose[@]}" stop -t 660 worker
   "${compose[@]}" stop -t 660 dispatcher notifications
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api web
   ready
@@ -316,7 +318,8 @@ release_in_full() {
       edge_answers
       gated=1
     fi
-    "${compose[@]}" stop -t 100 api web
+    "${compose[@]}" stop -t 30 web
+    "${compose[@]}" stop -t 100 api
   fi
   switch_runtime
   switched=1

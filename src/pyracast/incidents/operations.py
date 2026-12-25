@@ -422,8 +422,22 @@ def _refuse_overlap(plant: Plant, row: PlantIncident, *, field: str = "starts_at
     ).exclude(pk=row.pk)
     if row.ends_at is not None:
         others = others.filter(starts_at__lt=row.ends_at)
-    if others.filter(Q(ends_at__isnull=True) | Q(ends_at__gt=row.starts_at)).exists():
-        raise DomainError(ErrorCode.INCIDENT_OVERLAP, field=field)
+    other = (
+        others.filter(Q(ends_at__isnull=True) | Q(ends_at__gt=row.starts_at))
+        .order_by("starts_at", "pk")
+        .first()
+    )
+    if other is not None:
+        starts_at = other.starts_at.astimezone(ZoneInfo(plant.region.timezone))
+        raise DomainError(
+            ErrorCode.INCIDENT_OVERLAP,
+            gettext(
+                "The outage that starts on %(start)s covers part of this time. "
+                "Correct that outage, or change the start or the end."
+            )
+            % {"start": date_format(starts_at, "j F H:i")},
+            field=field,
+        )
 
 
 def prepare_incident(

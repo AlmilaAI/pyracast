@@ -1382,6 +1382,15 @@ def pipeline_then_document(root: Path) -> dict[str, str]:
     }
 
 
+def two_pipeline_changes_then_product(root: Path) -> dict[str, str]:
+    return {
+        "B": commit(root, "src/a.py"),
+        "A": commit(root, "deploy/x.sh"),
+        "S": commit(root, "deploy/y.sh"),
+        "X": commit(root, "src/a.py"),
+    }
+
+
 def pipeline_then_product(root: Path) -> dict[str, str]:
     return {
         "B": commit(root, "src/a.py", "deploy/x.sh"),
@@ -1449,6 +1458,18 @@ def landing_facts(sha: str, *bases: str) -> dict[str, Any]:
             ["B"],
             "Main gained a pipeline change from {B} to {X} (deploy/x.sh)",
             id="a pipeline change whose push run has not passed",
+        ),
+        pytest.param(
+            two_pipeline_changes_then_product,
+            ["B", "A"],
+            "Main gained a pipeline change from {A} to {X} (deploy/y.sh)",
+            id="a second pipeline change whose waiting run was replaced",
+        ),
+        pytest.param(
+            two_pipeline_changes_then_product,
+            ["B", "A", "S"],
+            None,
+            id="each pipeline change ran on main",
         ),
         pytest.param(
             root_configuration_then_product,
@@ -1846,16 +1867,19 @@ def test_after_a_deployment_that_did_not_finish_the_next_commit_is_released(
     assert main.decide_again(following) == GOES_ON
 
 
-def test_a_commit_whose_run_failed_is_refused_and_the_next_good_one_contains_it(
-    main: Main,
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
+def test_a_commit_whose_run_did_not_pass_is_refused_and_the_next_good_one_contains_it(
+    main: Main, conclusion: str
 ) -> None:
     main.deployed(main.land())
-    failed = main.land()
+    unreleased = main.land()
     good = main.land()
 
-    status, outputs, _ = main.authorize(failed, conclusion="failure")
+    status, outputs, _ = main.authorize(unreleased, conclusion=conclusion)
     assert (status, outputs) == (1, {"authorized": "false"})
     assert main.authorize(good)[1]["authorized"] == "true"
+    main.deployed(good)
+    assert main.authorize(unreleased)[1] == {"authorized": "false"}
 
 
 def test_a_commit_outside_the_history_of_main_is_refused(main: Main) -> None:

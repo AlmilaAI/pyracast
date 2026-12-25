@@ -22,6 +22,7 @@ from pyracast import maintenance
 from pyracast.accounts import session_lock
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.session import SessionView
+from pyracast.errors import DomainError, ErrorCode
 from tests.support.auth_lifecycle import PASSWORD
 from tests.support.plant_operations import make_plant
 from tests.support.step_up import with_proof
@@ -527,10 +528,22 @@ CASES: dict[str, Case] = {
     ),
     "incident_overlap": Case(
         400,
-        "Another outage already covers part of this time. Change the start or the end.",
-        "Bu zaman\u0131n bir k\u0131sm\u0131nda başka bir kesinti kay\u0131tl\u0131. "
-        "Başlang\u0131c\u0131 veya bitişi değiştirin.",
-        domain("DomainError", "incident_overlap", field="starts_at"),
+        "The outage that starts on 25 December 12:00 covers part of this time. "
+        "Correct that outage, or change the start or the end.",
+        "25 December 12:00 başlang\u0131çl\u0131 kesinti bu zaman\u0131n bir "
+        "k\u0131sm\u0131n\u0131 kaps\u0131yor. O kesintiyi düzeltin veya başlang\u0131c\u0131 "
+        "ya da bitişi değiştirin.",
+        raising(
+            lambda: DomainError(
+                ErrorCode.INCIDENT_OVERLAP,
+                gettext(
+                    "The outage that starts on %(start)s covers part of this time. "
+                    "Correct that outage, or change the start or the end."
+                )
+                % {"start": "25 December 12:00"},
+                field="starts_at",
+            )
+        ),
         fields=("starts_at",),
     ),
     "incident_starts_in_future": Case(
@@ -887,10 +900,11 @@ def test_every_error_reaches_the_client_as_one_localized_body(
 
 
 def test_domain_error_fields_carry_the_localized_message(monkeypatch: pytest.MonkeyPatch) -> None:
-    response = domain("DomainError", "incident_overlap", field="starts_at")(monkeypatch, "tr")
+    response = domain("DomainError", "incident_starts_in_future", field="starts_at")(
+        monkeypatch, "tr"
+    )
     assert json.loads(response.content)["fields"] == {
-        "starts_at": "Bu zaman\u0131n bir k\u0131sm\u0131nda başka bir kesinti kay\u0131tl\u0131. "
-        "Başlang\u0131c\u0131 veya bitişi değiştirin."
+        "starts_at": "Şimdiki saati veya daha önceki bir saati seçin."
     }
 
 

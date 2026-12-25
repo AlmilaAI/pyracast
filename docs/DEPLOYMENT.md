@@ -109,8 +109,9 @@ and release the file as a runtime change.
   stop of `pyracast.service` share `/var/lib/pyracast/release.lock`.
 - The application containers are `dispatcher`, `worker`, `background`, `notifications`, `api` and `web`;
   stop them by hand in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
-- To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images; if its Release
-  reports "Superseded" or "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
+- To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images. If a landing
+  replaces that run while it waits, follow the newer commit's run. If the Release reports "Superseded" or
+  "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
   follow "A release that fails during maintenance"; dispatch only as its branch says.
 - Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a

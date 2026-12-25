@@ -546,6 +546,7 @@ CUSTOMER_FIELDS = {
     "title",
     "today",
     "token",
+    "tomorrow_forecast",
     "total_mwh",
     "unavailable_reason",
     "unit",

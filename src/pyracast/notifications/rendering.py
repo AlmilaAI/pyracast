@@ -201,6 +201,8 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
             "The plant has produced nothing since %(day)s %(time)s. Is it producing again?"
         ) % {"day": day, "time": prompt.since_clock}
     if prompt.effect == OutageEffect.PLANT_STOPPED:
+        if prompt.question == OpenLossQuestionKind.RAN_OVER:
+            return _("The plant counts as running again from today. Still stopped?")
         return _(
             "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
         ) % {"day": day, "time": prompt.since_clock}

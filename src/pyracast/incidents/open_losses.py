@@ -15,6 +15,7 @@ from pyracast.incidents.evidence import (
     decode_panels,
     decode_recorded,
     decode_stations,
+    select_incidents,
 )
 from pyracast.incidents.models import (
     OPEN_LOSS_EFFECTS,
@@ -72,16 +73,37 @@ def is_open_loss(row: PlantIncident) -> bool:
     return row.cancelled_at is None and row.ends_at is None and row.effect in OPEN_LOSS_EFFECTS
 
 
-def _is_asked_about(row: PlantIncident, today: date, zone: ZoneInfo) -> bool:
-    return is_open_loss(row) or (
-        row.cancelled_at is None
-        and row.effect in PARTIAL_EFFECTS
-        and row.ends_at == local_day_bounds(today, zone.key)[0]
+def _is_asked_about(row: PlantIncident, now: datetime, zone: ZoneInfo) -> bool:
+    if is_open_loss(row):
+        return True
+    midnight = local_day_bounds(now.astimezone(zone).date(), zone.key)[0]
+    if row.cancelled_at is not None or row.ends_at != midnight:
+        return False
+    return row.effect in PARTIAL_EFFECTS or (
+        row.effect == OutageEffect.PLANT_STOPPED
+        and row.planned
+        and _may_still_stand(row.plant_id, row.starts_at, row.created_at, midnight, now)
     )
 
 
-def _may_run_over(suffix: Sequence[IncidentRevision], ends_at: datetime, zone: ZoneInfo) -> bool:
-    """Stated before the last day began, an end is a plan and says nothing of how it went."""
+def _may_still_stand(
+    plant_id: int, starts_at: datetime, recorded_at: datetime, midnight: datetime, now: datetime
+) -> bool:
+    """A stop reported after it began; a job planned ahead ends as planned, and a later stop on
+    record says more than the question would."""
+    return starts_at <= recorded_at and not any(
+        row.stops_plant
+        for row in select_incidents(plant_id, midnight, now + timedelta.resolution, now)
+    )
+
+
+def _may_run_over(
+    suffix: Sequence[IncidentRevision], ends_at: datetime, zone: ZoneInfo, effect: str
+) -> bool:
+    """Stated before the last day began, an end is a plan and says nothing of how it went. The end
+    of a full stop is a plan until it comes, also in a report approved later."""
+    if effect == OutageEffect.PLANT_STOPPED:
+        return suffix[-1].created_at < ends_at or suffix[-1].revision == 1
     stated_on = suffix[-1].created_at.astimezone(zone).date()
     return ends_at > local_day_bounds(stated_on, zone.key)[1]
 
@@ -200,13 +222,14 @@ def _question_state(
     suffix_answers: Sequence[OpenLossAnswer],
     expected_return_on: date | None,
     *,
+    effect: str,
     ends_at: datetime | None,
     today: date,
     zone: ZoneInfo,
 ) -> OpenLossQuestionState | None:
     """None for a loss whose end a person reported."""
     if ends_at is not None:
-        if not _may_run_over(suffix, ends_at, zone):
+        if not _may_run_over(suffix, ends_at, zone, effect):
             return None
         return OpenLossQuestionState(
             kind=OpenLossQuestionKind.RAN_OVER, next_ask_on=None, latest_answer_id=None
@@ -228,12 +251,16 @@ def _load_suffix_answers(
     *,
     known_at: datetime | None = None,
 ) -> tuple[dict[int, tuple[IncidentRevision, ...]], dict[int, list[OpenLossAnswer]]]:
+    """An ended record has no answers, so that the email about it does not depend on them."""
     suffix_by_incident: dict[int, tuple[IncidentRevision, ...]] = {}
     suffix_revision_ids: list[int] = []
     for incident_id, revisions_desc in revisions_by_incident.items():
         suffix = unchanged_loss_state_revisions(revisions_desc)
         suffix_by_incident[incident_id] = suffix
-        suffix_revision_ids.extend(revision.pk for revision in suffix)
+        with decoding("incident_revision", suffix[0].pk):
+            ended = decode_moment(decode_recorded(suffix[0])["ends_at"]) is not None
+        if not ended:
+            suffix_revision_ids.extend(revision.pk for revision in suffix)
     answers_qs = OpenLossAnswer.objects.filter(revision_id__in=suffix_revision_ids)
     if known_at is not None:
         answers_qs = answers_qs.filter(answered_at__lte=known_at)
@@ -252,7 +279,7 @@ def current_open_loss_state(
     plant: Plant, row: PlantIncident, now: datetime
 ) -> tuple[IncidentRevision, OpenLossQuestionState] | None:
     today, zone = plant_today(plant, now), ZoneInfo(plant.region.timezone)
-    if not _is_asked_about(row, today, zone):
+    if not _is_asked_about(row, now, zone):
         return None
     revisions_desc = list(
         IncidentRevision.objects.filter(incident=row, revision__lte=row.revision).order_by(
@@ -265,6 +292,7 @@ def current_open_loss_state(
         suffix,
         answers_by_incident[row.pk],
         row.expected_return_on,
+        effect=row.effect,
         ends_at=row.ends_at,
         today=today,
         zone=zone,
@@ -297,7 +325,7 @@ def open_loss_states_for_incidents(
     today = plant_today(plant, now)
     zone = ZoneInfo(plant.region.timezone)
     row_by_incident = {
-        row.pk: row for row in rows if row.starts_at <= now and _is_asked_about(row, today, zone)
+        row.pk: row for row in rows if row.starts_at <= now and _is_asked_about(row, now, zone)
     }
     if not row_by_incident:
         return {}
@@ -313,6 +341,7 @@ def open_loss_states_for_incidents(
             suffix_by_incident[incident_id],
             suffix_answers,
             row_by_incident[incident_id].expected_return_on,
+            effect=row_by_incident[incident_id].effect,
             ends_at=row_by_incident[incident_id].ends_at,
             today=today,
             zone=zone,
@@ -391,10 +420,19 @@ def _recorded_loss_prompts(
             if ends_at is not None and ends_at != midnight:
                 continue
             effect = decode_effect(data["effect"])
-            if ends_at is not None and effect not in PARTIAL_EFFECTS:
-                continue
             starts_at = decode_instant(data["starts_at"])
             if effect not in OPEN_LOSS_EFFECTS or starts_at > known_at:
+                continue
+            if (
+                ends_at is not None
+                and effect == OutageEffect.PLANT_STOPPED
+                and not (
+                    data.get("planned", False)
+                    and _may_still_stand(
+                        plant_id, starts_at, revision.incident.created_at, midnight, known_at
+                    )
+                )
+            ):
                 continue
             expected_return_on = decode_optional_day(data.get("expected_return_on"))
             if effect == OutageEffect.STATIONS_OUT:
@@ -443,12 +481,13 @@ def _recorded_loss_prompts(
         ends_at,
     ) in active:
         suffix = suffix_by_incident[incident_id]
-        if suffix[-1].created_at.astimezone(zone).date() == today:
+        if ends_at is None and suffix[-1].created_at.astimezone(zone).date() == today:
             continue
         state = _question_state(
             suffix,
             answers_by_incident[incident_id],
             expected_return_on,
+            effect=effect,
             ends_at=ends_at,
             today=today,
             zone=zone,
