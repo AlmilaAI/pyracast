@@ -134,6 +134,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_knowledge import record_knowledge, record_mapping_state
 from pyracast.method_forecasts import (
+    issue,
     retrospective_reconcile,
     weather_extension_discovery,
     weather_history_reconcile,
@@ -2574,6 +2575,9 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
         return clock.now
 
     _serve_satellites(patch)
+    # These histories hold no run of a weather centre, so that a correction would leave every
+    # morning a reserve, which goes once its day is over.
+    patch.setattr(issue, "SERVED", issue.SERVED[-1:])
     # Model defaults retain the original callable even after the module's clock changes.
     for model in apps.get_models():
         for column in model._meta.concrete_fields:

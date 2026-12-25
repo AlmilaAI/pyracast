@@ -11,6 +11,7 @@ import {
     mockApi,
     paged,
     plant,
+    reasonFor,
     region,
     sessionIdentity,
     tenantRow,
@@ -557,6 +558,67 @@ for (const language of ["en", "tr"] as const) {
         }
     });
 }
+
+for (const language of ["en", "tr"] as const)
+    test(`a forecast of a plant above its power says what to check in ${language}`, async ({
+        page,
+    }) => {
+        const { text, readOnly, link } = {
+            en: {
+                text: "Production is higher than the plant's details allow. Check the panel power (DC), panel direction, meter point and the unit of the production values.",
+                readOnly:
+                    "Production is higher than the plant's details allow. The workspace administrator needs to check the panel power (DC), panel direction, meter point and the unit of the production values.",
+                link: "Open technical details",
+            },
+            tr: {
+                text: "Üretim, santral bilgilerine göre fazla yüksek. Panel gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini kontrol edin.",
+                readOnly:
+                    "Üretim, santral bilgilerine göre fazla yüksek. Çalışma alanı yöneticisinin panel gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini kontrol etmesi gerekiyor.",
+                link: "Teknik bilgileri aç",
+            },
+        }[language];
+        await page.setViewportSize({ width: 390, height: 844 });
+        let warned = true;
+        for (const role of ["admin", "viewer"] as const) {
+            await setupApp(page, { role, language });
+            await page.route(
+                `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+                (route) =>
+                    route.fulfill({
+                        json: {
+                            ...forecastWithLatestProduction(
+                                "2026-12-19",
+                                "ac_generation",
+                            ),
+                            forecast_reasons: warned
+                                ? [reasonFor("production_above_power")]
+                                : [],
+                        },
+                    }),
+            );
+            await openForecast(page);
+            const notice = page.locator(".notice.warning");
+            await expect(notice).toHaveText(
+                role === "admin" ? `${text} ${link}` : readOnly,
+            );
+            if (role === "admin")
+                await expect(notice.getByRole("link")).toHaveAttribute(
+                    "href",
+                    `/app/w/1/plants/${region.id}/settings/?view=configuration`,
+                );
+            else await expect(notice.getByRole("link")).toHaveCount(0);
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth -
+                        document.documentElement.clientWidth,
+                ),
+            ).toBeLessThanOrEqual(0);
+        }
+        warned = false;
+        await openForecast(page);
+        await expect(page.locator(".notice.warning")).toHaveCount(0);
+    });
 
 test("a plant that uploads files sees no production warning before its record is old", async ({
     page,

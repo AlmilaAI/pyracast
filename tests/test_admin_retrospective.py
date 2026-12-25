@@ -164,6 +164,11 @@ def hold_day(facts: PlantMethodFacts, day: date, clock: str) -> None:
     held_issue(facts, day=day, slot=slot)
 
 
+def hold_every_day(facts: PlantMethodFacts, clock: str) -> None:
+    for offset in range((NOW.date() - FIRST).days):
+        hold_day(facts, FIRST + timedelta(days=offset), clock)
+
+
 @pytest.mark.parametrize(
     "role",
     [
@@ -292,7 +297,7 @@ def test_the_form_is_available_until_every_day_is_saved(
     url = page_url(system.region.pk)
     one_day(plant)
     if case == "all_held":
-        hold_day(facts, FIRST, TIMES[0])
+        hold_every_day(facts, TIMES[0])
     elif case != "unsettled":
         request = start(system, facts, FIRST, FIRST)
         finish(
@@ -758,7 +763,7 @@ def test_a_finished_calculation_stays_above_the_form_and_earlier_calculations(
     assert 'data-state="finished"' in html
     assert (
         html.index("Finished 1 Dec 2026 13:00 · took 1 minute")
-        < html.index(">New calculation</h2>")
+        < html.index("<summary>Only certain days</summary>")
         < html.index("Start calculation")
         < html.index("Other calculations")
     )
@@ -792,8 +797,8 @@ def test_finished_duration_reflects_the_work_done(
     expected = finished if saved else f"{finished} · {duration}"
     assert f'<p class="row-meta">{expected}</p>' in html
     page = client.get(page_url(system.region.pk), HTTP_ACCEPT_LANGUAGE=language).content.decode()
-    heading = "Yeni hesaplama" if language == "tr" else "New calculation"
-    assert f">{heading}</h2>" in page
+    heading = "Yaln\u0131z belirli günler" if language == "tr" else "Only certain days"
+    assert f"<summary>{heading}</summary>" in page
 
 
 @pytest.mark.parametrize("surface", ["page", "preview"])
@@ -1223,9 +1228,8 @@ def test_the_default_leaves_out_outer_days_estimated_at_another_time(
 def test_nothing_is_offered_when_every_day_is_estimated_at_another_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, facts = retrospective_plant(monkeypatch)
-    one_day(plant)
-    hold_day(facts, FIRST, "09:50")
+    system, _, facts = retrospective_plant(monkeypatch)
+    hold_every_day(facts, "09:50")
     client, _ = verified_admin()
     html = client.get(page_url(system.region.pk)).content.decode()
     assert "No days left to calculate." in html
@@ -1373,27 +1377,19 @@ def test_invalid_outages_never_announce_a_saved_selection(
     monkeypatch: pytest.MonkeyPatch, live: bool
 ) -> None:
     from pyracast.incidents.models import IncidentRevision
-    from pyracast.plants.models import MethodIssue
+    from pyracast.plants.models import MethodIssueOrigin
     from tests.support.incidents import incident
-    from tests.support.method_issues import VERSION
 
     system, plant, facts = retrospective_plant(monkeypatch)
     held_issue(facts)
     if live:
         slot = SLOT - timedelta(days=1)
-        MethodIssue.objects.create(
-            plant=plant,
-            configuration=plant.current_configuration,
-            capacity=capacity_of(plant),
-            facts=facts,
-            slot_at=slot,
-            reference_at=slot,
+        held_issue(
+            facts,
+            day=DAY - timedelta(days=1),
+            slot=slot,
+            origin=MethodIssueOrigin.LIVE,
             issued_at=slot,
-            target_date=DAY - timedelta(days=1),
-            cutoff_at=slot + timedelta(hours=23),
-            mode="paid",
-            version=VERSION,
-            status="too_few_members",
         )
     row = incident(system, plant, SLOT, None)
     IncidentRevision.objects.create(incident=row, revision=2, snapshot={}, actor=system.member)

@@ -9,10 +9,10 @@ per plant for today and the following two days.
   compatible equipment and valid meter cap; unknown equipment is assumed absent). A day is judged and
   computed with the capacity rows begun by then (`forecast_rows`, `capacity_until`): a planned row stops
   only its own days.
-- `src/pyracast/method_forecasts/readiness.py` explains a missing forecast on the page, in the email,
+- `src/pyracast/method_forecasts/readiness.py` explains a missing or doubtful forecast on the page, in the email,
   the console and delivery health: before the first live paid issue at the current location and meter
   point, and for each day whose newest check found production above the declared power or too few counted
-  days.
+  days. A warned [level](../FORECAST_METHOD.md#versions) still issues.
 - Outside live priority, `reconcile` picks the first [eligible altitude](hosted-weather.md) and starts
   history 365 days before approval or, if later, plant creation, bounded by production and
   capacity dates. Moves carry the bounded start and need fresh altitude evidence; administrators can
@@ -21,9 +21,9 @@ per plant for today and the following two days.
   Reads show a refusal's counts only when it matches current configuration, capacity and facts.
 - `src/pyracast/method_forecasts/issue.py` picks each day's version
   [in one order](../FORECAST_METHOD.md#versions). The next version stands in where one fails
-  (`method_version_failed`) or withholds a day (`method_version_withheld`). A level above the limit is stored as `facts_incomplete`,
+  (`method_version_failed`) or withholds a day (`method_version_withheld`). A level at the limit is stored as `facts_incomplete`,
   by a catch-up only for a capacity not yet refused.
-  One customer-visible and one shadow row per plant, slot and day (`methodissue_slot_day_uniq`).
+  One customer-visible row per plant, slot and day (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py`
   ([mailed plants first](background-processing.md), window before catch-up; moves end
@@ -31,11 +31,12 @@ per plant for today and the following two days.
   issues with the weather there is, ahead of the [email](forecast-email.md#the-daily-email); catch-up
   runs half-hourly from 09:25 to 11:55 with the capacity recorded by then, or the morning's once an outage
   was edited since; a later correction waits for the next morning.
-- `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one `phase='shadow'` job at `10:15 UTC`
-  for each plant with a daily email. It reads held `00 UTC` runs only; without a newer run or same-day
-  baseline it ends `no_new_run` (`no_baseline`).
+- All looks of a morning share one `reference_at`; a later round of the day has its own. The morning's
+  forecast (`of_the_morning` in `src/pyracast/plants/issued_forecasts.py`) scores its day, clears the
+  missing-tomorrow alarm and sets the weather that corrections learn (`morning_reference`); pages,
+  downloads and updated emails take the newest.
 - Every customer reader calls `MethodIssue.objects.customer_visible()`, and a PostgreSQL trigger on
-  `notifications_notificationdelivery` refuses email links to `origin='shadow'` issues.
+  `notifications_notificationdelivery` refuses email links to stored `origin='shadow'` issues.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
   held weather). Private jobs share its weather and cutoff and reuse saved attempts.
 - Attempts count per phase: a spent window hands over to catch-up. Late opportunities stamp
@@ -66,10 +67,8 @@ per plant for today and the following two days.
   costs no attempt; a timeout on the final one excludes only that target.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios. `"15"` is left out when
   building it fails (`method_quarter_payload_failed`).
-- `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
-  replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
-  issues on common post-lead daylight hours, with excess energy under `--tolerance-percent`.
-  `day_ahead_accuracy` selects paid live issues on the current basis; other readers keep the recorded one.
-  Both leave [false zeros](full-stops.md) and curtailed hours out with outages, and count them.
+- `forecast_method_status` inspects slots read-only.
+  `day_ahead_accuracy` selects the morning's paid live issues on the current basis; other readers keep the
+  recorded one. It leaves [false zeros](full-stops.md) and curtailed hours out with outages, and counts them.
 - `bash deploy/one-off.sh pyracast replay_forecast_method` replays recorded inputs (other days are
   stand-ins), compares versions or record sets by the hour, and fails on drift.

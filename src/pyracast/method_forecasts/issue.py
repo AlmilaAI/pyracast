@@ -30,6 +30,7 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     PlantConfiguration,
 )
+from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.shared_correction.centre_version import (
     CENTRE_VERSIONS,
     OPEN_BLEND_V6,
@@ -69,13 +70,16 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 )
 # The correction of `open-blend-v5-shared` was measured on longer records alone.
 LONG_RECORD_DAYS = 180
-# For every live day the first that answers, from the first days that allow a forecast; the last
-# gives a day its status whatever that is. A past day takes the first and the last alone.
-SERVED: tuple[Calculation, ...] = (
-    Calculation(OPEN_BLEND_V7),
-    Calculation(OPEN_BLEND_V6),
-    Calculation(OPEN_BLEND_V7, corrected=False),
-)
+
+
+def calculations_in_turn(present: str) -> tuple[Calculation, ...]:
+    """For every live day the first that answers, from the first days that allow a forecast; the
+    last gives a day its status whatever that is. A past day takes the first and the last alone."""
+    corrections = dict.fromkeys((Calculation(present), Calculation(OPEN_BLEND_V6)))
+    return (*corrections, Calculation(present, corrected=False))
+
+
+SERVED = calculations_in_turn(PRESENT_VERSION)
 # Of one statement that reads the weather centres' runs, which a morning can do without.
 CENTRE_READ_LIMIT = timedelta(seconds=5)
 
@@ -266,7 +270,6 @@ def history_refusal_rows(
     errors: dict[str, str],
     *,
     label: datetime | None = None,
-    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
     label = site.slot if label is None else label
     now = max(timezone.now(), label)
@@ -286,7 +289,6 @@ def history_refusal_rows(
                 }
             },
             label,
-            origin=origin,
         )
         for day, refusal in sorted(refusals.items())
     ]

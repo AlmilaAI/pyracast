@@ -215,6 +215,8 @@ POST_ONLY = {
     "workspace_market_collection_incident_recheck",
     "workspace_language",
     "workspace_check_official_incident",
+    "workspace_renew_all",
+    "workspace_renew_plant",
     "workspace_retry_missed_plans",
     "workspace_stop_official_unit",
     "workspace_reopen_official_unit",

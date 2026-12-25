@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -21,6 +21,7 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     MountingType,
     Plant,
+    PlantMethodFacts,
 )
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
@@ -41,9 +42,9 @@ type SqlValue = int | str | date | datetime | UUID | None
 
 @pytest.mark.parametrize(
     "boundary",
-    ["today", "facts", "job", "live", "same_day", "before_first_light", "retrospective", "history"],
+    ["today", "facts", "job", "live", "retrospective", "history"],
 )
-def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_history(
+def test_the_period_ends_yesterday_and_starts_after_weather_and_meter_history(
     monkeypatch: pytest.MonkeyPatch, boundary: str
 ) -> None:
     from pyracast.method_forecasts.retrospective import Period, computable_period
@@ -68,21 +69,8 @@ def test_the_period_ends_before_live_work_and_starts_after_weather_and_meter_his
     elif boundary == "job":
         pending_slot(plant, SLOT)
         pending_slot(plant, SLOT + timedelta(days=2))
-        last = DAY - timedelta(days=1)
-    elif boundary == "facts":
-        last = DAY - timedelta(days=1)
     elif boundary == "live":
         held_issue(facts, origin=MethodIssueOrigin.LIVE, issued_at=SLOT)
-        last = DAY - timedelta(days=1)
-    elif boundary in ("same_day", "before_first_light"):
-        start = datetime.combine(DAY, time.min, ZoneInfo(system.region.timezone))
-        cutoff = start + timedelta(hours=7)
-        slot = cutoff + timedelta(hours=2 if boundary == "same_day" else -1)
-        held_issue(
-            facts, origin=MethodIssueOrigin.LIVE, slot=slot, issued_at=slot, cutoff_at=cutoff
-        )
-        if boundary == "before_first_light":
-            last = DAY - timedelta(days=1)
     elif boundary == "retrospective":
         held_issue(facts)
     assert computable_period(plant, NOW) == Period(first, last, TIMES)
@@ -111,7 +99,17 @@ def test_the_period_requires_an_approved_tracking_plant_with_eligible_days(
         elif missing == "zone":
             Region.objects.filter(pk=system.region.pk).update(timezone="Australia/Sydney")
         elif missing == "days":
-            pending_slot(plant, datetime(2026, 4, 3, 5, 40, tzinfo=UTC))
+            PlantMethodFacts.objects.create(
+                plant=plant,
+                revision=2,
+                altitude_m=1000,
+                latitude=system.region.latitude,
+                longitude=system.region.longitude,
+                history_from=NOW.date(),
+                recorded_at=NOW,
+                actor=system.admin,
+                reason="Production starts today",
+            )
         elif missing == "active":
             trash_region(Member(system.member), system.tenant.pk, system.region.pk)
         elif missing == "facts_cell":
@@ -164,10 +162,8 @@ def test_only_platform_administrators_can_start_a_calculation(
     [
         ("stale", ErrorCode.CONFLICT, None),
         ("early", ErrorCode.DATE_OUT_OF_RANGE, "first_day"),
-        ("late", ErrorCode.DATE_OUT_OF_RANGE, "last_day"),
         ("today", ErrorCode.DATE_OUT_OF_RANGE, "last_day"),
         ("reversed", ErrorCode.DATE_OUT_OF_RANGE, "last_day"),
-        ("job", ErrorCode.DATE_OUT_OF_RANGE, "last_day"),
         ("foreign", ErrorCode.INVALID_REQUEST, "times"),
         ("repeated", ErrorCode.INVALID_REQUEST, "times"),
         ("empty", ErrorCode.INVALID_REQUEST, "times"),
@@ -181,20 +177,16 @@ def test_invalid_calculations_store_neither_a_request_nor_units(
     from pyracast.method_forecasts import retrospective
     from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 
-    system, plant, facts = retrospective_plant(monkeypatch)
+    system, _, facts = retrospective_plant(monkeypatch)
     first = last = DAY
     now = NOW
     times: tuple[str, ...] = TIMES[:1]
     if case == "early":
         first = date(2026, 4, 3)
-    elif case == "late":
-        held_issue(facts, origin=MethodIssueOrigin.LIVE, issued_at=SLOT)
     elif case == "today":
         last = NOW.date()
     elif case == "reversed":
         last -= timedelta(days=1)
-    elif case == "job":
-        pending_slot(plant, SLOT)
     elif case == "foreign":
         times = ("10:50",)
     elif case == "repeated":
@@ -205,7 +197,6 @@ def test_invalid_calculations_store_neither_a_request_nor_units(
         first = date(2026, 4, 4)
         last = first + timedelta(days=retrospective.MAX_UNITS)
         now = datetime.combine(last + timedelta(days=2), NOW.timetz())
-        pending_slot(plant, now)
     elif case == "trashed":
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     with pytest.raises(DomainError) as error:

@@ -18,7 +18,7 @@ from pyracast.plants.history import PendingCallsReader, day_outlook
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue, display_changed
-from pyracast.plants.models import Plant
+from pyracast.plants.models import MethodIssueOrigin, Plant
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import (
     NativeProduction,
@@ -78,6 +78,7 @@ class ForecastDay:
     provisional_record_days: int | None = None
     resolution_minutes: int | None = None
     updated_at: datetime | None = None
+    calculated_afterwards: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,6 +168,7 @@ def plant_days(
             official_plan_read=official_plan_read,
             extra_pending_calls=lazy_pending,
             has_incidents_out=has_incidents,
+            include_retrospective=True,
         )
         overlays: dict[date, Overlays] = {}
         if has_incidents and has_incidents[0]:
@@ -249,6 +251,8 @@ def _forecast_day(
         assumed_state(chosen) if assumed_state else None,
         forecast_basis(chosen) if forecast_basis else None,
         updated_at=updated_at,
+        calculated_afterwards=chosen.issue is not None
+        and chosen.issue.origin == MethodIssueOrigin.RETROSPECTIVE,
     )
 
 
@@ -259,6 +263,7 @@ def _projected(
     forecast_basis: dict[str, object] | None,
     *,
     updated_at: datetime | None = None,
+    calculated_afterwards: bool = False,
 ) -> ForecastDay:
     result: dict[str, Any] | None = outlook["result"]
     scenario: dict[str, Any] | None = outlook["outage_scenario"]
@@ -283,6 +288,7 @@ def _projected(
         rule=selection.rule if selection is not None else None,
         resolution_minutes=cast(int, result["resolution_minutes"]) if result is not None else None,
         updated_at=updated_at,
+        calculated_afterwards=calculated_afterwards,
     )
 
 

@@ -7,7 +7,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import System
-from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, issue
+from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet
@@ -39,7 +39,8 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
     earlier = later if updates == "shared" else later - timedelta(hours=1)
     issue(facts, TODAY, earlier, 50, delay=timedelta(minutes=3))
     if updates != "today-only":
-        issue(facts, TOMORROW, later, 60, delay=timedelta(minutes=2))
+        saved = MORNING - timedelta(days=1)
+        issue(facts, TOMORROW, later, 60, delay=timedelta(minutes=2), reference=saved)
 
     assert process_notification(delivery.pk, SLOT)
 

@@ -19,7 +19,7 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import translation
 
-from pyracast import trash, update_clock
+from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.incidents.evidence import pinned_incidents
@@ -50,6 +50,7 @@ from pyracast.plants.capacity import Row
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import (
     ForecastUpdateState,
+    MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
     Plant,
@@ -57,7 +58,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import set_plant_forecast_interval
 from pyracast.regions.models import Region
-from pyracast.update_clock import SHADOW_SCHEDULES, morning_of, shadow_slots_for
+from pyracast.update_clock import morning_of
 from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
 from tests.support.delivery_health import health_count
@@ -163,13 +164,8 @@ def test_an_hour_of_tomorrow_counts_from_a_lower_limit_once_an_outage_record_cha
     assert m.update(recorded).source_changed_at == recorded
 
 
-def test_the_hidden_midday_forecast_never_sends_an_update(
-    morning: Morning, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (daily,) = SHADOW_SCHEDULES
-    monkeypatch.setattr(update_clock, "SHADOW_SCHEDULES", (replace(daily, effective_from=TODAY),))
-    hidden = shadow_slots_for(SLOT)[0]
-    assert hidden.astimezone(ZoneInfo("Europe/Istanbul")).time() == time(13, 15)
+def test_only_a_forecast_that_the_customer_sees_sends_an_update(morning: Morning) -> None:
+    hidden = datetime.combine(TODAY, time(10, 15), UTC)
     morning.publish(SLOT - HOUR)
     morning.sent()
     issue(
@@ -183,6 +179,38 @@ def test_the_hidden_midday_forecast_never_sends_an_update(
     _no_change(morning, hidden)
     issue(morning.facts, TOMORROW, hidden, 20, reference=morning_of(hidden))
     assert morning.update(hidden, "plan").source_changed_at == hidden
+
+
+def _later_round(morning: Morning, at: datetime, power: float = 20) -> MethodIssue:
+    return issue(morning.facts, TOMORROW, at, power, reference=at)
+
+
+def test_the_daily_email_keeps_the_forecast_of_its_send_time_and_the_update_takes_the_newest(
+    morning: Morning,
+) -> None:
+    own = morning.publish(SLOT - 10 * MINUTE)
+    first = morning.regular()
+    later = _later_round(morning, CHANGE)
+    morning.at(CHANGE)
+
+    assert process_notification(first.pk, CHANGE)
+
+    first.refresh_from_db()
+    assert (first.method_issue_id, first.forecast_kind) == (own.pk, "current")
+    update = morning.update(CHANGE)
+    assert process_notification(update.pk, DUE)
+    update.refresh_from_db()
+    assert (update.method_issue_id, update.forecast_kind) == (later.pk, "current")
+
+
+def test_a_daily_email_due_after_a_later_round_carries_that_round(morning: Morning) -> None:
+    morning.publish(SLOT - HOUR)
+    morning.configure(SLOT - HOUR, send_time=time(14))
+    later = _later_round(morning, CHANGE)
+
+    first = morning.sent(SLOT + 5 * HOUR)
+
+    assert (first.method_issue_id, first.forecast_kind) == (later.pk, "current")
 
 
 def test_a_forecast_that_turns_provisional_sends_no_second_email(morning: Morning) -> None:
@@ -219,6 +247,19 @@ def test_the_email_starts_with_the_first_settled_forecast(
     assert row.status == "pending"
     assert process_notification(row.pk, SLOT + HOUR)
     assert len(mail.outbox) == 1
+
+
+def test_the_first_email_waits_for_a_settled_forecast_that_it_may_carry(morning: Morning) -> None:
+    row = morning.regular()
+    assert not process_notification(row.pk, SLOT)
+
+    _later_round(morning, CHANGE)
+    morning.at(CHANGE)
+    enqueue_due(CHANGE)
+
+    row.refresh_from_db()
+    assert (row.status, row.last_error) == ("skipped", "provisional_forecast")
+    assert mail.outbox == []
 
 
 @pytest.mark.parametrize("quarters", [False, True])

@@ -54,6 +54,7 @@ from tests.support.method_issues import (
     enroll,
     fake_version,
     neutral_plant,
+    present_version,
     recorded_access,
     sample_stages,
     weather_transport,
@@ -303,6 +304,7 @@ def _scenario(
     clock = SimpleNamespace(now=lambda _: scenario.now)
     monkeypatch.setattr("pyracast.notifications.runtime.datetime", clock)
     accept_any_record(monkeypatch)
+    present_version(monkeypatch)
     scenario.transport()
     return scenario
 

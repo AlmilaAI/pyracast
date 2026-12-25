@@ -367,6 +367,9 @@ progress {
 .retrospective button.text-link:hover {
     color: var(--teal-753);
 }
+.forecast-renewal > * + * {
+    margin-top: 12px;
+}
 .retrospective-results-toggle {
     margin-bottom: 24px;
 }

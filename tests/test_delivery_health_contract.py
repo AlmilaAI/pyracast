@@ -70,8 +70,8 @@ COUNTERS = (
     "failed_production_imports",
     "saved_forecast_notifications",
     "paused_notifications",
-    "delayed_shadow_updates",
     "failed_forecast_updates",
+    "production_above_power",
 )
 
 

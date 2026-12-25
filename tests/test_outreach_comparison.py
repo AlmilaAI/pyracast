@@ -206,13 +206,14 @@ def test_the_table_goes_once_as_the_file_that_was_frozen(series_reads: SeriesRea
         plan(operator, twice, NOW)
 
 
-def test_an_issued_month_counts_the_last_forecast_before_noon(series_reads: SeriesReads) -> None:
+def test_an_issued_month_counts_the_last_forecast_of_the_day_before_until_noon(
+    series_reads: SeriesReads,
+) -> None:
     plant = planned_plant(series_reads)
     missing = DAYS[9]
     for day in DAYS:
         plant.measure(day, energies())
-        if day != missing:
-            plant.issue(day, energies(3))
+        plant.issue(day, energies(3), days_before=2 if day == missing else 1)
     plant.issue(DAYS[0], energies(), clock=(NOW.replace(hour=14, minute=0)).time())
     figures = compare_plant(series_reads.plant, NOW).figures
     month = figures.month

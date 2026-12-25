@@ -18,6 +18,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
+from pyracast.plants.morning_work import morning_phase
 
 from .inputs import (
     Prepared,
@@ -67,14 +68,14 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
     capacity = latest_capacity(plant.pk)
     latest = latest_site_facts(plant.pk, plant.region)
     jobs = list(
-        MethodSlotJob.objects.filter(plant=plant)
+        MethodSlotJob.objects.filter(morning_phase(), plant=plant)
         .order_by("-slot_at")[:limit]
         .values("id", "slot_at", "phase", "status", "attempts", "started_check_at", "last_error")
     )
     issues: dict[datetime, list[dict[str, object]]] = {}
     for row in MethodIssue.objects.filter(
         plant=plant,
-        origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.SHADOW),
+        origin=MethodIssueOrigin.LIVE,
         reference_at__in=[job["slot_at"] for job in jobs],
     ).order_by("slot_at", "version", "target_date"):
         issues.setdefault(row.reference_at, []).append(_issue(row))
@@ -110,12 +111,10 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
     }
 
 
-def export_inputs(
-    plant: Plant, slot: datetime, *, origin: MethodIssueOrigin = MethodIssueOrigin.LIVE
-) -> dict[str, object]:
+def export_inputs(plant: Plant, slot: datetime) -> dict[str, object]:
     rows = (
         MethodIssue.objects.filter(
-            plant=plant, slot_at=slot, origin=origin, inputs__has_key="as_of"
+            plant=plant, slot_at=slot, origin=MethodIssueOrigin.LIVE, inputs__has_key="as_of"
         )
         .select_related("configuration", "facts", "capacity")
         .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")

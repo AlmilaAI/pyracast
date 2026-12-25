@@ -23,7 +23,13 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import OutboundMail, OutboundMailKind, Tenant
 from pyracast.errors import ConflictError, ForbiddenError
-from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
+from pyracast.method_forecasts.models import (
+    MethodCheck,
+    MethodSlotJob,
+    RetrospectiveRequest,
+    RetrospectiveUnit,
+)
+from pyracast.method_forecasts.retrospective_runtime import UnitScope
 from pyracast.method_forecasts.runtime import Scope, deliver_method_issue
 from pyracast.method_forecasts.scheduler import _schedule_enrolled
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
@@ -47,6 +53,7 @@ from tests.support.metering import connected
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import (
     LIVE_SLOT,
+    capacity_of,
     enroll,
     fake_version,
     neutral_plant,
@@ -271,7 +278,27 @@ def _morning_job(m: Morning) -> Callable[[], object]:
     return Scope(job.pk, job.plant_id, m.system.region.pk, m.system.tenant.pk).lock
 
 
-@pytest.mark.parametrize("queued", [_import_job, _morning_job])
+def _past_day(m: Morning) -> Callable[[], object]:
+    day = LIVE_SLOT.date()
+    request = RetrospectiveRequest.objects.create(
+        plant=m.facts.plant,
+        facts=m.facts,
+        capacity=capacity_of(m.facts.plant),
+        actor=m.system.admin,
+        origin="manual",
+        first_day=day,
+        last_day=day,
+        times=["08:40"],
+        created_at=LIVE_SLOT,
+    )
+    unit = RetrospectiveUnit.objects.create(
+        request=request, target_date=day, slot_at=LIVE_SLOT - 24 * HOUR, available_at=LIVE_SLOT
+    )
+    place = m.system.region
+    return UnitScope(unit.pk, request.pk, m.facts.plant_id, place.pk, m.system.tenant.pk).lock
+
+
+@pytest.mark.parametrize("queued", [_import_job, _morning_job, _past_day])
 def test_work_that_waited_for_the_reset_finds_its_row_gone(
     morning: Morning, queued: Callable[[Morning], Callable[[], object]]
 ) -> None:

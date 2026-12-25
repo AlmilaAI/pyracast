@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -11,7 +10,11 @@ CATCH_UP_CHECKS_UTC = tuple(
 )
 QUIET_BEFORE = timedelta(minutes=10)
 QUIET_AFTER = timedelta(minutes=30)
+# Past days are calculated until 08:30 and from 10:00 local time, never beside the daily email.
+PAST_DAYS_AFTER = timedelta(minutes=80)
 QUALIFIED_ZONES = frozenset({"Europe/Istanbul"})
+# Before it a morning had several references, some at other times of day.
+ONE_REFERENCE_FROM = datetime(2026, 12, 4, tzinfo=UTC)
 
 
 def morning_of(moment: datetime) -> datetime:
@@ -22,6 +25,14 @@ def morning_of(moment: datetime) -> datetime:
 
 def is_morning(moment: datetime) -> bool:
     return moment == morning_of(moment)
+
+
+def morning_reference(reference: datetime) -> datetime:
+    """That of the same day's morning, also for a later round: the corrections learn what the
+    mornings read."""
+    if reference < ONE_REFERENCE_FROM:
+        return reference
+    return datetime.combine(reference.astimezone(UTC).date(), MORNING_UTC)
 
 
 def window_checks(reference: datetime) -> tuple[datetime, ...]:
@@ -69,53 +80,17 @@ def in_update_window(now: datetime) -> bool:
     return any(slot - QUIET_BEFORE <= now <= slot + QUIET_AFTER for slot in update_times(now))
 
 
-def update_windows(now: datetime, horizon: timedelta) -> tuple[tuple[datetime, datetime], ...]:
+def past_days_rest(now: datetime) -> bool:
+    return any(slot - QUIET_BEFORE <= now < slot + PAST_DAYS_AFTER for slot in update_times(now))
+
+
+def update_windows(
+    now: datetime, horizon: timedelta, *, after: timedelta = QUIET_AFTER
+) -> tuple[tuple[datetime, datetime], ...]:
     end = now + horizon
     windows: list[tuple[datetime, datetime]] = []
     for slot in update_times(now, through=end):
-        first, last = max(now, slot - QUIET_BEFORE), min(end, slot + QUIET_AFTER)
+        first, last = max(now, slot - QUIET_BEFORE), min(end, slot + after)
         if first <= last:
             windows.append((first, last))
     return tuple(windows)
-
-
-@dataclass(frozen=True)
-class DatedShadowSchedule:
-    effective_from: date
-    times_utc: tuple[time, ...]
-
-
-SHADOW_SCHEDULES: tuple[DatedShadowSchedule, ...] = (
-    DatedShadowSchedule(
-        effective_from=date(2026, 12, 20),
-        times_utc=(time(10, 15, tzinfo=UTC),),
-    ),
-)
-
-
-def shadow_slots_for(reference: datetime) -> tuple[datetime, ...]:
-    day = reference.astimezone(UTC).date()
-    active = [schedule for schedule in SHADOW_SCHEDULES if schedule.effective_from <= day]
-    if not active:
-        return ()
-    times = max(active, key=lambda schedule: schedule.effective_from).times_utc
-    return tuple(datetime.combine(day, clock) for clock in times)
-
-
-def is_shadow_slot(moment: datetime) -> bool:
-    return moment in shadow_slots_for(morning_of(moment))
-
-
-def due_shadow_slots(now: datetime) -> tuple[datetime, ...]:
-    return tuple(slot for slot in shadow_slots_for(morning_of(now)) if slot <= now)
-
-
-def active_due_shadow_slots(now: datetime) -> tuple[datetime, ...]:
-    return tuple(
-        slot
-        for slot in due_shadow_slots(now)
-        if any(
-            slot.astimezone(ZoneInfo(zone)).date() == now.astimezone(ZoneInfo(zone)).date()
-            for zone in QUALIFIED_ZONES
-        )
-    )

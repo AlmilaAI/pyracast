@@ -328,8 +328,6 @@ def test_a_scheduling_failure_keeps_the_published_count_on_the_phase_record(
     )
     monkeypatch.setattr(method_scheduler, "_schedule_enrolled", MagicMock())
     monkeypatch.setattr(method_scheduler, "pending_method_job_ids", MagicMock(return_value=[]))
-    monkeypatch.setattr(method_scheduler, "_schedule_shadow", MagicMock())
-    monkeypatch.setattr(method_scheduler, "pending_shadow_job_ids", MagicMock(return_value=[]))
     weather_actor = MagicMock()
     weather_actor.broker = None
     method_actor = MagicMock()

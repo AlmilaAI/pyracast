@@ -1,6 +1,6 @@
 from bisect import bisect_left
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
 from hashlib import sha256
@@ -8,7 +8,7 @@ from itertools import accumulate
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import F, Max, Q
+from django.db.models import Max, Q
 from django.db.models.functions import TruncDate
 
 from pyracast.incidents.evidence import (
@@ -21,16 +21,19 @@ from pyracast.incidents.models import IncidentRevision
 from pyracast.json_transforms import KeyTransform
 from pyracast.local_time import local_day_bounds
 from pyracast.outage_engine.stops import Span
+from pyracast.plants import present_version
 from pyracast.plants.capacity import history_start
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
+    MethodIssueStatus,
     Plant,
     PlantCapacity,
     PlantConfiguration,
     PlantMethodFacts,
     ProductionObservation,
 )
+from pyracast.plants.present_version import holding, reserve
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 from .assemble import canonical_json, slot_day
@@ -49,6 +52,7 @@ class SlotState(StrEnum):
     HELD_LIVE = "held_live"
     CURRENT = "current"
     STALE = "stale"
+    OTHER_VERSION = "other_version"
     INVALID_EVIDENCE = "invalid_evidence"
 
 
@@ -62,10 +66,25 @@ class SlotAssessment:
     current_incident_ids: tuple[int, ...] = ()
     # When a person last corrected production or the meter point, whatever else is stale.
     corrected_at: datetime | None = None
+    source_version: str = ""
+    # The day has only a reserve, which goes once the day is over.
+    reserve: bool = False
+    # Rows of another version stand on the day, shown or not.
+    has_other_rows: bool = False
+
+    @property
+    def stands(self) -> bool:
+        return self.state in (SlotState.HELD_LIVE, SlotState.CURRENT)
+
+    @property
+    def by_an_earlier_method(self) -> bool:
+        return self.state == SlotState.OTHER_VERSION or (
+            self.state == SlotState.STALE and self.source_version != present_version.PRESENT_VERSION
+        )
 
     @property
     def saved(self) -> bool:
-        return self.state in (SlotState.HELD_LIVE, SlotState.CURRENT)
+        return self.stands and not self.has_other_rows
 
 
 def _instant(value: object) -> datetime | None:
@@ -91,6 +110,9 @@ class _Stored:
     incident_ids: object
     false_zeros: Any
     measurement_basis: str
+    version: str
+    reserve: bool
+    calculated: bool
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -120,25 +142,40 @@ class _Stored:
         return recorded_left_out({"false_zeros": self.false_zeros or []}).asked
 
 
-def _stored(plant: Plant, slots: Sequence[Slot]) -> tuple[set[Slot], dict[Slot, _Stored]]:
-    requested = set(slots)
-    rows = (
-        MethodIssue.objects.customer_visible()
-        .filter(plant=plant, target_date__in={slot.target_date for slot in slots})
+@dataclass(frozen=True, slots=True)
+class _Days:
+    held: frozenset[date]
+    # What a new forecast of the slot would replace: its estimate, else what the day still shows of
+    # another version or as a reserve.
+    sources: dict[Slot, _Stored]
+    with_other_rows: frozenset[date]
+
+
+def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
+    rows = MethodIssue.objects.filter(
+        plant=plant, target_date__in={slot.target_date for slot in slots}
+    )
+    visible = rows.customer_visible()
+    held = frozenset(holding(visible).values_list("target_date", flat=True))
+    estimates: dict[Slot, _Stored] = {}
+    renewable: dict[date, _Stored] = {}
+    for day, at, *pins in (
+        visible.filter(status=MethodIssueStatus.ISSUED)
+        .exclude(target_date__in=held)
         .annotate(
-            day_ahead=Q(issued_at__lt=F("cutoff_at")),
             pinned=Q(inputs__has_any_keys=["incident_revision_ids", "facts_sha256"]),
             as_of=KeyTransform("as_of", "inputs"),
             has_meter_cutoff=Q(inputs__has_key="meter_known_by"),
             meter_cutoff=KeyTransform("meter_known_by", "inputs"),
             incidents=KeyTransform("incident_revision_ids", "inputs"),
             zeros=KeyTransform("false_zeros", "inputs"),
+            stands_in=reserve(),
+            calculated=Q(origin=MethodIssueOrigin.RETROSPECTIVE),
         )
+        .order_by("calculated", "slot_at", "pk")
         .values_list(
             "target_date",
             "slot_at",
-            "origin",
-            "day_ahead",
             "pk",
             "mode",
             "capacity_id",
@@ -150,21 +187,23 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> tuple[set[Slot], dict[Slot, 
             "incidents",
             "zeros",
             "configuration__measurement_basis",
+            "version",
+            "stands_in",
+            "calculated",
         )
-    )
-    live_days = set()
-    live_slots = set()
-    stored = {}
-    for day, at, origin, day_ahead, *pins in rows:
-        slot = Slot(day, at)
-        if origin == MethodIssueOrigin.LIVE:
-            live_slots.add(slot)
-            if day_ahead:
-                live_days.add(day)
-        elif slot in requested:
-            stored[slot] = _Stored(*pins)
-    live_slots.update(slot for slot in slots if slot.target_date in live_days)
-    return live_slots, {slot: row for slot, row in stored.items() if slot not in live_slots}
+    ):
+        row = _Stored(*pins)
+        if row.calculated:
+            estimates[Slot(day, at)] = row
+        if row.reserve or row.version != present_version.PRESENT_VERSION:
+            renewable[day] = row
+    sources = {
+        slot: source
+        for slot in slots
+        if (source := estimates.get(slot) or renewable.get(slot.target_date)) is not None
+    }
+    others = rows.filter(present_version.of_another_version()).values_list("target_date", flat=True)
+    return _Days(held, sources, frozenset(others))
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,14 +270,32 @@ def classify_slots(
     slots: Sequence[Slot],
     now: datetime,
 ) -> tuple[SlotAssessment, ...]:
-    live, stored = _stored(plant, slots)
-    assessments = {slot: SlotAssessment(slot, SlotState.HELD_LIVE) for slot in live}
-    if stored:
-        assessments.update(_classify_estimates(plant, facts, capacity, stored, now))
-    return tuple(assessments.get(slot, SlotAssessment(slot, SlotState.ABSENT)) for slot in slots)
+    days = _stored(plant, slots)
+    assessed = _classify_sources(plant, facts, capacity, days.sources, now) if days.sources else {}
+    return tuple(
+        replace(
+            assessed.get(
+                slot,
+                SlotAssessment(
+                    slot,
+                    SlotState.HELD_LIVE if slot.target_date in days.held else SlotState.ABSENT,
+                ),
+            ),
+            has_other_rows=slot.target_date in days.with_other_rows,
+        )
+        for slot in slots
+    )
 
 
-def _classify_estimates(
+def _source_state(row: _Stored, *, up_to_date: bool) -> SlotState:
+    if row.calculated and not up_to_date:
+        return SlotState.STALE
+    if row.reserve or row.version != present_version.PRESENT_VERSION:
+        return SlotState.OTHER_VERSION
+    return SlotState.CURRENT
+
+
+def _classify_sources(
     plant: Plant,
     facts: PlantMethodFacts,
     capacity: PlantCapacity,
@@ -284,7 +341,7 @@ def _classify_estimates(
         explained = tuple(asked for asked in answered if asked[0] < slot_start)
         fresh = previous == current and row.answered == explained
         corrected_at = corrections.made_after(row, learnt_before)
-        state = SlotState.CURRENT if fresh and corrected_at is None else SlotState.STALE
+        state = _source_state(row, up_to_date=fresh and corrected_at is None)
         identity: dict[str, object] = {
             "source_issue_id": row.pk,
             "facts_id": facts.pk,
@@ -307,6 +364,8 @@ def _classify_estimates(
             sha256(canonical_json(identity).encode()).hexdigest(),
             current,
             corrected_at,
+            source_version=row.version,
+            reserve=row.reserve,
         )
     return results
 
@@ -322,7 +381,7 @@ def replacement_stop(
     assessment: SlotAssessment | None,
 ) -> tuple[UnitOutcome, str] | None:
     if assessment is not None:
-        if assessment.saved:
+        if assessment.stands:
             return UnitOutcome.ALREADY_THERE, ""
         if (
             assessment.state == SlotState.INVALID_EVIDENCE
@@ -332,7 +391,7 @@ def replacement_stop(
             unit.replacement_key = assessment.replacement_key
             return UnitOutcome.NOT_COMPUTED, RetrospectiveRefusalReason.INVALID_EVIDENCE
         if (
-            assessment.state == SlotState.STALE
+            assessment.state in (SlotState.STALE, SlotState.OTHER_VERSION)
             and assessment.source_issue_id == unit.replaces_issue_id
             and assessment.replacement_key == unit.replacement_key
         ):

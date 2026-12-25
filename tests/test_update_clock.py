@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from pyracast.forecast_method.availability import PUBLICATION_LAG
 from pyracast.forecast_method.contract import Member
 from pyracast.method_forecasts.gate import gate_run, history_candidates
-from pyracast.update_clock import catch_up_checks, window_checks
+from pyracast.update_clock import catch_up_checks, morning_reference, window_checks
 
 
 def test_morning_checks_use_the_utc_date_in_every_zone() -> None:
@@ -57,3 +57,19 @@ def test_morning_clock_keeps_the_gate_and_history_set() -> None:
         assert slot - midnight - PUBLICATION_LAG[Member.ICON_GLOBAL] == timedelta(minutes=40)
         assert slot - midnight - PUBLICATION_LAG[Member.GFS] == timedelta(minutes=10)
         assert midnight + PUBLICATION_LAG[Member.AIFS025] - slot == timedelta(minutes=50)
+
+
+def test_the_corrections_of_a_later_round_learn_what_the_mornings_read() -> None:
+    morning = datetime(2026, 12, 4, 5, 40, tzinfo=UTC)
+    later = morning.replace(hour=7, minute=45)
+    today = morning.date()
+    day = timedelta(days=1)
+
+    assert gate_run(Member.AIFS025, later) > gate_run(Member.AIFS025, morning)
+    for member in Member:
+        assert history_candidates(member, later, today - day, today + day) == (
+            history_candidates(member, morning, today - day, today + day)
+        )
+    assert morning_reference(later) == morning_reference(morning) == morning
+    # Until then a morning had references at several times.
+    assert morning_reference(later - day) == later - day

@@ -7,16 +7,28 @@ import pytest
 from django.contrib.auth.models import User
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.plants.models import MethodIssue, MethodIssueStatus
+from pyracast.plants import issued_forecasts, present_version
+from pyracast.plants.models import (
+    ForecastUpdateCallScope,
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+    MeasurementBasis,
+    MethodIssue,
+    MethodIssueStatus,
+)
+from pyracast.regions.zones import ISTANBUL_ZONE
 from pyracast.stored_data import DamagedStoredDataError
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll
-from tests.support.series_reads import SeriesReads, days_by_date, local_day
+from tests.support.series_reads import SeriesReads, days_by_date, local_day, official_mapping
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.trash_operations import sibling_plant
+from tests.support.updated_forecast_mail import lowered_version
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -742,3 +754,92 @@ def test_chosen_days_and_retrospective_day_edges(series_reads: SeriesReads) -> N
         )
         == {}
     )
+
+
+def test_a_later_round_moves_the_page_and_never_what_scores_the_day(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(present_version, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
+    read = series_reads
+    for offset in (-2, -1):
+        read.meter(offset, 40)
+    morning = read.issue(-1, issued_at=local_time(-2, 8, 40), power_mw=20)
+    later = read.issue(-1, issued_at=local_time(-2, 10, 45), power_mw=40)
+    alone = read.issue(-2, issued_at=local_time(-3, 10, 45), power_mw=40)
+    today = [read.issue(0, issued_at=local_time(-1, *clock)) for clock in ((8, 40), (10, 45))]
+
+    assert read.forecast(0)["selection"]["forecast_id"] == today[1].pk
+    for mode in ("auto", "best"):
+        shown = read.forecast(-1, selection_mode=mode)["selection"]
+        assert shown["forecast_id"] == morning.pk
+        assert [option["forecast_id"] for option in shown["options"]] == [later.pk, morning.pk]
+    assert read.forecast(-1, forecast_id=later.pk)["selection"]["forecast_id"] == later.pk
+    assert read.forecast(-2)["selection"]["forecast_id"] is None
+
+    missing, scored = read.compare(-2, -1)
+    assert missing["reason"] == "forecast_not_available"
+    assert datetime.fromisoformat(scored["forecast_slot_at"]) == morning.slot_at
+    chosen = read.compare(-2, -1, forecast_time="10:45")
+    assert [datetime.fromisoformat(day["forecast_slot_at"]) for day in chosen] == [
+        alone.slot_at,
+        later.slot_at,
+    ]
+
+    noon = {local_day(offset): local_time(offset - 1, 12, 0) for offset in (-2, -1)}
+    for zone in ("UTC", ISTANBUL_ZONE):
+        with timezone.override(zone):
+            counted = issued_forecasts.day_ahead_issues(read.plant.pk, noon)
+            offered = issued_forecasts.issue_options(
+                read.plant.pk, list(noon), known_by=NOW, today=local_day(0)
+            )
+        assert {day: row.pk for day, row in counted.items()} == {local_day(-1): morning.pk}
+        assert [option.of_the_morning for option in offered.by_day[local_day(-1)]] == [False, True]
+
+
+def test_an_unfinished_update_of_a_later_round_leaves_the_morning_its_own(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(present_version, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
+    read = series_reads
+    read.meter(-1, 40)
+    morning = read.issue(-1, issued_at=local_time(-2, 8, 40), power_mw=20)
+    later = read.issue(-1, issued_at=local_time(-2, 10, 45), power_mw=40)
+    updated = lowered_version(morning, local_time(-1, 9, 0))
+    ForecastUpdateState.objects.create(
+        plant=read.plant,
+        reference_at=later.reference_at,
+        slot_at=later.slot_at,
+        call_scope=ForecastUpdateCallScope.AHEAD,
+        lane=ForecastUpdateLane.BACKGROUND,
+        priority_band=2,
+        focus_date=later.target_date,
+        automatic_candidate=True,
+        target_call_fingerprint=updated.call_fingerprint,
+        due_since=updated.committed_at,
+        status=ForecastUpdateStatus.PENDING,
+        available_at=updated.committed_at,
+    )
+
+    options = issued_forecasts.issue_options(
+        read.plant.pk, [local_day(-1)], known_by=NOW, today=local_day(0)
+    ).by_day[local_day(-1)]
+
+    assert [(option.forecast_id, option.version_id) for option in options] == [
+        (later.pk, None),
+        (morning.pk, updated.pk),
+    ]
+
+
+def test_a_plan_day_with_only_a_later_round_has_no_forecast_before_the_deadline(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(present_version, "ONE_REFERENCE_FROM", local_time(-10, 0, 0))
+    read = series_reads
+    official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.meter(-1, 40)
+    read.issue(-1, issued_at=local_time(-2, 10, 45))
+    read.issue(-1, slot_at=local_time(-2, 8, 40), issued_at=local_time(-2, 16, 0))
+
+    [day] = read.compare(-1, -1)
+
+    assert day["reason"] == "no_forecast_before_1530"

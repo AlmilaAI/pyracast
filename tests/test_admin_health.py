@@ -25,6 +25,7 @@ COUNTERS = [
     ("regular_mail_not_planned", "action", "plants"),
     ("full_stops_not_checked", "action", "plants"),
     ("meter_days_missing", "action", "plants"),
+    ("production_above_power", "review", "plants"),
     ("morning_weather_late", "review", "plants"),
     ("weather_unreadable", "review", "plants"),
     ("weather_grid_cell_changed", "review", "grid"),
@@ -61,7 +62,6 @@ COUNTERS = [
     ("weather_centre_silent", "action", "weather_sources"),
     ("overdue_forecast_updates", "action", "plants"),
     ("failed_forecast_updates", "action", "plants"),
-    ("delayed_shadow_updates", "delay", "plants"),
 ]
 
 

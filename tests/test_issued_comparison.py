@@ -10,12 +10,14 @@ from django.utils import timezone
 
 from pyracast.local_time import local_day_bounds
 from pyracast.plants import performance
+from pyracast.plants.issued_forecasts import recalculated_issues
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueStatus,
     ProductionObservation,
 )
 from pyracast.plants.performance import ComparisonResult, production_comparison
+from pyracast.regions.zones import ISTANBUL_ZONE
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
@@ -133,14 +135,17 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
     read.retrospective(-3, time(9, 40), damage=True)
     read.retrospective(-2, time(8, 40))
     published = _issue(read, -2, _slot(-3, 9), 30)
-    read.retrospective(-1, time(8, 40))
+    read.retrospective(-1, time(8, 40), power_mw=3)
 
     automatic = _comparison(read, first=-4)
-    estimated, damaged, live, missing = automatic["days"]
+    estimated, damaged, live, after_live = automatic["days"]
     assert automatic["forecast_times"] == ["09:50", "09:40", "08:40"]
-    assert automatic["compared_days"] == 2
-    assert automatic["compared_intervals"] == len(estimated["hours"]) + len(live["hours"])
+    assert automatic["compared_days"] == 3
+    assert automatic["compared_intervals"] == sum(
+        len(day["hours"]) for day in (estimated, live, after_live)
+    )
     assert estimated["reason"] is None
+    assert after_live["reason"] is None
     assert live["reason"] is None
     assert datetime.fromisoformat(estimated["forecast_slot_at"]) == present.slot_at
     assert datetime.fromisoformat(live["forecast_slot_at"]) == published.slot_at
@@ -148,7 +153,7 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
         True,
         False,
         False,
-        False,
+        True,
     ]
     assert sum(hour["forecast_energy_mwh"] for hour in live["hours"]) == pytest.approx(30, abs=0.05)
     assert [hour["forecast_energy_mwh"] for hour in estimated["hours"]] == pytest.approx(
@@ -157,14 +162,14 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
     assert estimated["forecast_error_total_mwh"] == pytest.approx(len(estimated["hours"]) * 2)
     assert estimated["forecast_error_average_mwh"] == pytest.approx(2)
     assert damaged["reason"] == "invalid_forecast_data"
-    assert missing["reason"] == "forecast_not_available"
     assert estimated.keys() == live.keys()
     assert all("rule" not in day and "issue" not in day for day in automatic["days"])
 
     by_time = _comparison(read, first=-4, forecast_time="08:40")
     assert by_time["forecast_time"] == "08:40"
-    assert by_time["compared_days"] == 1
+    assert by_time["compared_days"] == 2
     assert by_time["days"][0] == estimated
+    assert by_time["days"][3] == after_live
     assert by_time["days"][2]["reason"] == "no_forecast_at_time"
 
     other_time = _comparison(read, first=-4, forecast_time="09:40")
@@ -716,6 +721,15 @@ def test_a_past_day_keeps_one_estimate_even_when_another_is_closer_to_production
     assert "issue" not in day
     assert "rule" not in day
     assert datetime.fromisoformat(day["forecast_slot_at"]) == chosen.slot_at
+    with timezone.override(ISTANBUL_ZONE):
+        estimates = recalculated_issues(
+            read.plant.pk,
+            chosen.target_date,
+            chosen.target_date,
+            local_day(0),
+            known_by=timezone.now(),
+        )
+    assert estimates[chosen.target_date].pk == chosen.pk
     assert sum(hour["forecast_energy_mwh"] for hour in day["hours"]) == 55
     forecast = read.forecast(-2)
     assert (

@@ -190,6 +190,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
+    "production_above_power": Presentation(
+        gettext_lazy("Production above the plant's details"),
+        gettext_lazy(
+            "The plant's details do not fit its production. Above level 1.20 its forecast carries "
+            "a warning; from 1.55 it gets none. Ask the workspace administrator to check them."
+        ),
+        PLANTS,
+        "review",
+        recent=False,
+    ),
     "morning_weather_late": Presentation(
         gettext_lazy("Morning weather data late"),
         gettext_lazy("Some weather data was late on at least 3 mornings in the last 14 days."),
@@ -461,15 +471,6 @@ PRESENTATION: Mapping[str, Presentation] = {
         IMPORTS,
         "review",
         recent=False,
-    ),
-    "delayed_shadow_updates": Presentation(
-        gettext_lazy("Delayed shadow updates"),
-        gettext_lazy(
-            "A scheduled shadow update is missing or unfinished 60 minutes after its time. "
-            "Customers are not affected."
-        ),
-        PLANTS,
-        "delay",
     ),
     "overdue_forecast_updates": Presentation(
         gettext_lazy("Delayed forecast updates"),

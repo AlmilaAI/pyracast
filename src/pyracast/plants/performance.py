@@ -1036,8 +1036,8 @@ def _uncompared_reason(
             and timed_selection(day.options, forecast_time, zone).forecast_id is not None
         )
         return DayReason.NO_FORECAST_BEFORE_1530 if came_too_late else DayReason.NO_FORECAST_AT_TIME
-    if not any(option.day_ahead for option in day.options):
+    if not any(option.day_ahead and option.of_the_morning for option in day.options):
         return DayReason.FORECAST_NOT_AVAILABLE
-    if day.plan_day and not day.pool:
+    if day.plan_day and not any(option.of_the_morning for option in day.pool):
         return DayReason.NO_FORECAST_BEFORE_1530
     return DayReason.INVALID_FORECAST_DATA
