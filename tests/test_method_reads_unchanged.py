@@ -98,7 +98,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issue_options",
             "retrospective_options",
         },
-        "plants/plant_days.py": {"issue_choice", "chosen_days"},
+        "plants/plant_days.py": {"MethodIssueOrigin", "issue_choice", "chosen_days"},
         "plants/issued_forecasts.py": {
             "MethodIssue",
             "MethodIssue.objects",

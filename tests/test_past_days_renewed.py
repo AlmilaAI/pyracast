@@ -31,7 +31,13 @@ from pyracast.plants.models import (
     Plant,
 )
 from tests.support.incidents import incident
-from tests.support.method_issues import VERSION, capacity_of, fake_version, present_version
+from tests.support.method_issues import (
+    VERSION,
+    capacity_of,
+    count_stations,
+    fake_version,
+    present_version,
+)
 from tests.support.morning import DAY as STEP
 from tests.support.morning import HOUR, Morning
 from tests.support.past_days import (
@@ -302,6 +308,18 @@ def test_a_day_keeps_its_old_forecast_after_a_fault_and_not_without_data(
         status="finished", finished_at=ready.now
     )
     assert finish(press(ready, LAST)) == [("replaced" if left else "computed", "")]
+
+
+def test_only_a_press_takes_an_outdated_estimate_whose_day_lacks_data(ready: Morning) -> None:
+    calculated(ready, LAST)
+    ready.now += HOUR
+    count_stations(ready.plant, ready.system.admin, ready.now, 30)
+    fake_version(ready.monkeypatch, status="missing_hours")
+    assert planned_days(ready) == [LAST]
+    assert deliver(ready) == [(LAST, "not_computed", "missing_hours")]
+    assert forecasts(ready, LAST) == [(OLDEST, "retrospective")]
+    assert finish(press(ready, LAST)) == [("not_computed", "missing_hours")]
+    assert forecasts(ready, LAST) == []
 
 
 def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Morning) -> None:
