@@ -5192,7 +5192,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/IncidentListOutput"
+                                    "$ref": "#/components/schemas/StillOpenOutput"
                                 }
                             }
                         },
@@ -11703,9 +11703,9 @@
                 "description": "* `valid` - Valid\n* `outage` - Outage\n* `curtailed` - Curtailed\n* `invalid` - Invalid"
             },
             "OpenLossQuestionKindEnum": {
-                "enum": ["still_so", "expected_return"],
+                "enum": ["still_so", "expected_return", "ran_over"],
                 "type": "string",
-                "description": "* `still_so` - Still so\n* `expected_return` - Expected return"
+                "description": "* `still_so` - Still so\n* `expected_return` - Expected return\n* `ran_over` - Ran over"
             },
             "OutageCandidate": {
                 "type": "object",
@@ -16436,6 +16436,190 @@
                     }
                 },
                 "required": ["expected_revision", "question"]
+            },
+            "StillOpenOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "kind": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentKindEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "title": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "notes": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "planned": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "ended_from_production": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "effect": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/OutageEffectEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 32767,
+                            "minimum": 0
+                        },
+                        "readOnly": true
+                    },
+                    "available_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "declared_configuration_id": {
+                        "type": "integer"
+                    },
+                    "status": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentStatusEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "pending_request_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "pending_return_request_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_question": {
+                        "nullable": true,
+                        "readOnly": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/OpenLossQuestionKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "open_loss_next_ask_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_answer_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_recorded_by": {
+                        "type": "string",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_confirmed_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "forecast_update": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastUpdateImpactOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "change_follow_up": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ChangeFollowUpOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "available_dc_mw",
+                    "created_at",
+                    "declared_configuration_id",
+                    "effect",
+                    "ended_from_production",
+                    "ends_at",
+                    "expected_return_on",
+                    "id",
+                    "kind",
+                    "notes",
+                    "open_loss_answer_id",
+                    "open_loss_confirmed_on",
+                    "open_loss_next_ask_on",
+                    "open_loss_question",
+                    "open_loss_recorded_by",
+                    "pending_request_id",
+                    "pending_return_request_id",
+                    "planned",
+                    "revision",
+                    "starts_at",
+                    "stations_out",
+                    "status",
+                    "title",
+                    "updated_at"
+                ]
             },
             "StorageCouplingEnum": {
                 "enum": ["ac", "dc"],
