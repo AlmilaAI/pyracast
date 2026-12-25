@@ -17,7 +17,6 @@ from pyracast.hosted_weather.models import (
 from pyracast.local_time import local_day_bounds
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
-from pyracast.regions.models import Region
 from tests.support.forecast_replay import FIRST, replay_plant, without_reconcile_time_budget
 from tests.support.method_issues import LIVE_SLOT
 
@@ -63,7 +62,6 @@ def test_weather_withdrawal_records_refusal_keeps_previous_figure_and_shows_fail
     )
 
     # Trigger an outage edit covering FIRST so the call is swept and attempted.
-    Region.objects.filter(pk=rp.plant.region_id).update(approved_binding=None)
     rp.plant.region.refresh_from_db()
     save_at = LIVE_SLOT + timedelta(hours=1)
     today_start, _ = local_day_bounds(LIVE_SLOT.date(), rp.system.region.timezone)

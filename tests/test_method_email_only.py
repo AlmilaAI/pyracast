@@ -4,18 +4,10 @@ import pytest
 from django.core import mail
 from django.test import Client
 
-from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.scheduler import enqueue_due
-from pyracast.plants.models import (
-    ForecastIssuance,
-    ForecastSeries,
-    Plant,
-    PlantMethodFacts,
-    PublishedSeries,
-)
-from tests.support.domain import NOW, System
+from pyracast.plants.models import Plant, PlantMethodFacts
+from tests.support.domain import System
 from tests.support.method_email import (
     HOUR,
     TODAY,
@@ -34,15 +26,6 @@ from tests.support.notifications import (
     prepare_without_wait,
     ready,
 )
-from tests.support.provider_rows import (
-    ProviderSystem,
-    estimated_actuals,
-    publish_snapshot,
-    saved_forecast,
-    snapshot_for,
-    stored_calibration,
-    with_provider_rows,
-)
 from tests.support.series_reads import SeriesReads, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -58,24 +41,6 @@ def morning_email(
     return system, plant, delivery, enroll(system, plant, monkeypatch)
 
 
-def add_provider_data(system: ProviderSystem, plant: Plant) -> tuple[ForecastSnapshot, ...]:
-    stored_calibration(system, plant)
-    snapshots = tuple(
-        publish_snapshot(snapshot_for(system, day, collected_at=NOW, power_kw=power))
-        for day, power in ((TODAY, 0.43), (TOMORROW, 0.57))
-    )
-    actuals = estimated_actuals(system, TODAY, 0.68, SLOT - timedelta(minutes=1))
-    assert ForecastIssuance.objects.filter(plant=plant, snapshot__in=snapshots).count() == 2
-    CollectionJob.objects.create(
-        binding=system.binding,
-        scheduled_for=SLOT,
-        available_at=SLOT,
-        target_date=TOMORROW,
-        status="succeeded",
-    )
-    return (*snapshots, actuals)
-
-
 def test_the_message_depends_only_on_live_issues(
     morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     stable_workbook: None,
@@ -86,18 +51,9 @@ def test_the_message_depends_only_on_live_issues(
     selected = issue(facts, TOMORROW, slot, 71)
     before = prepared_message(delivery.pk, delivery.scheduled_for)
 
-    add_provider_data(with_provider_rows(system), plant)
     retrospective = SeriesReads(system, plant, facts, Client())
     retrospective.retrospective(
         (TODAY - local_day(0)).days, time(10, 50), calculated_at=SLOT - HOUR
-    )
-    PublishedSeries.objects.create(
-        plant=plant,
-        series=ForecastSeries.SOLCAST,
-        first_day=TODAY,
-        recorded_at=SLOT,
-        actor=system.admin,
-        reason="Record the legacy series",
     )
 
     assert prepared_message(delivery.pk, delivery.scheduled_for) == before
@@ -115,36 +71,15 @@ def test_region_without_plant_receives_the_no_figures_message() -> None:
     assert NO_FIGURES in delivery.prepared_message["body"]
     assert "attachment_base64" not in delivery.prepared_message
     assert delivery.forecast_kind == "unavailable"
-    assert delivery.method_issue_id is delivery.snapshot_id is None
+    assert delivery.method_issue_id is None
 
 
-def test_the_email_sends_the_update_figure_while_provider_jobs_are_pending(
+def test_the_email_sends_the_update_figure(
     morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    plain, _, delivery, facts = morning_email
-    system = with_provider_rows(plain)
-    assert not ForecastSnapshot.objects.exists()
-    for at in (SLOT - UPDATE_LEAD, SLOT):
-        CollectionJob.objects.create(
-            binding=system.binding,
-            scheduled_for=at,
-            available_at=at,
-            target_date=TOMORROW,
-            status="pending",
-        )
+    _, _, delivery, facts = morning_email
     issue(facts, TOMORROW, SLOT - UPDATE_LEAD, 70)
     assert process_notification(delivery.pk, SLOT)
     (message,) = mail.outbox
     assert "140.00 MWh" in message.body
     assert attached_sheet(message)["C7"].value == 140
-
-
-def test_enqueue_leaves_the_delivery_without_a_snapshot(
-    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-) -> None:
-    system, _, existing, _ = morning_email
-    snapshot = saved_forecast(with_provider_rows(system))
-    existing.delete()
-    delivery = NotificationDelivery.objects.get(pk__in=enqueue_due(SLOT))
-    assert snapshot.collected_at < delivery.scheduled_for
-    assert delivery.snapshot_id is None

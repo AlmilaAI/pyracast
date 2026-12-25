@@ -2,7 +2,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Iterator
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from email.message import Message
 from io import BytesIO, StringIO
@@ -20,7 +20,6 @@ from django.core.management import call_command
 from django.db import transaction
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
-from django.utils import timezone
 from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
@@ -28,16 +27,8 @@ from pyracast.accounts.invitations import compose_invitation, invitation_digest
 from pyracast.accounts.models import Membership, SupportVisit, WorkspaceInvitation
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import reject_request, submit_production
-from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.epias import EpiasPlant
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import (
-    CollectionJob,
-    ForecastResult,
-    ForecastSnapshot,
-    RequestAttempt,
-)
-from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -50,7 +41,6 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.series import Model
 from pyracast.outage_engine.stops import ENGINE_VERSION as STOP_ENGINE
 from pyracast.plants.models import (
-    CalibrationRun,
     ForecastSeries,
     MeasurementBasis,
     Plant,
@@ -66,16 +56,14 @@ from tests.support.change_request_boundaries import (
     production_request,
     review_fingerprint,
 )
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System
 from tests.support.market_directory import hold_directory
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import LOCAL_MAIL, SLOT, attached_workbook
 from tests.support.outage_cards import outage_card
-from tests.support.performance_history import ProviderReads, with_provider_archive
 from tests.support.production_changes import provider
-from tests.support.provider_rows import with_provider_rows
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.series_reads import (
     HOUR,
@@ -617,13 +605,8 @@ CUSTOMER_FIELDS = {
 }
 PRIVATE_VALUES = (
     "987654.321",
-    "private-account-k05",
     "private-site-k05",
     "private-authorization-k05",
-    "private-key-k05",
-    "private-upload-k05",
-    "private-file-label-k05",
-    "private-reference-k05",
 )
 PRIVATE_KEYS = {
     "available_at",
@@ -661,6 +644,7 @@ def _name_tokens(text: str) -> str:
 
 # Cards that a plant answered keep the name of the rule that raised them.
 ANSWERED_ALGORITHM = "frozen-reference-derating-v1"
+STORED_REFERENCE = ("dwd_mtg_open_meteo", "DWD satellite radiation")
 PROVIDER_NAMES = sorted(
     {
         _name_tokens(name)
@@ -678,6 +662,7 @@ PROVIDER_NAMES = sorted(
             "NOAA",
             "NCEP",
             "Met Office",
+            "WeatherNext",
             "open blend",
             STOP_ENGINE,
             ANSWERED_ALGORITHM,
@@ -687,8 +672,7 @@ PROVIDER_NAMES = sorted(
             *[domain for model in Model for domain in model.run_refusal_domains],
             *ForecastSeries.values,
             *ForecastSeries.labels,
-            *OutageReferenceSource.values,
-            *OutageReferenceSource.labels,
+            *STORED_REFERENCE,
         )
     }
 )
@@ -846,113 +830,17 @@ def test_customer_schema_fields_are_an_allowlist() -> None:
     assert "source" not in schemas["RevertIntervalOutput"]["properties"]
 
 
-def _stored_reference_manifest(binding_id: int, administrator_id: int) -> dict[str, Any]:
-    return {
-        "snapshot_id": 71,
-        "binding_id": binding_id,
-        "source_kind": "estimated_actuals",
-        "source_product": "historical_rooftop_pv",
-        "capacity_normalization": _stored_normalization(administrator_id),
-        "reference_import": {
-            "id": 7,
-            "sha256": "b" * 64,
-            "source_name": "private-upload-k05.json",
-            "imported_at": NOW.isoformat(),
-            "source_settings": {
-                "product": "historical_rooftop_pv",
-                "settings_matched": True,
-                "unit": "kW",
-                "timestamp_convention": "period_end",
-                "period": "PT30M",
-                "source_reference": "private-reference-k05",
-                "upload_provenance": {
-                    "transport": "json",
-                    "file_metadata": {"site_label": "private-file-label-k05"},
-                    "file_verified_fields": ["capacity"],
-                    "operator_declared_fields": ["azimuth"],
-                    "warnings": ["timezone_assumed"],
-                    "binding_id": binding_id,
-                },
-            },
-        },
-    }
-
-
-def _stored_normalization(administrator_id: int) -> dict[str, Any]:
-    return {
-        "id": 3,
-        "policy": "capacity-ratio-v1",
-        "source_snapshot_id": 11,
-        "source_binding_id": 12,
-        "source_capacity_kw": 1.0,
-        "source_available_at": None,
-        "target_capacity_kw": 2.0,
-        "factor": 2.0,
-        "authorized_by_id": administrator_id,
-        "authorization_reference": "private-authorization-k05",
-        "normalized_at": NOW.isoformat(),
-        "raw_payload_capacity_kw": 1.0,
-    }
-
-
-def _store_provider_records(read: ProviderReads) -> None:
-    system, plant = read.system, read.plant
-    ProviderAccount.objects.filter(pk=system.account.pk).update(
-        provider="solcast",
-        external_account_id="private-account-k05",
-        authorization_reference="private-authorization-k05",
-        encrypted_api_key="encrypted:v1:private-key-k05",
-    )
-    SiteBinding.objects.filter(pk=system.binding.pk).update(site_id="private-site-k05")
-    job = CollectionJob.objects.filter(binding=system.binding).earliest("pk")
-    snapshot = ForecastSnapshot.objects.create(
-        job=job,
-        binding=system.binding,
-        raw_payload={"resource_id": "private-site-k05"},
-        normalized_intervals=[],
-        collected_at=NOW,
-        source_kind="forecast",
-    )
-    ForecastResult.objects.create(
-        snapshot=snapshot,
-        payload={
-            "energy_kwh_m2": None,
-            "complete": False,
-            "quality_flags": ["unvalidated"],
-            "reference_capacity_normalization": _stored_normalization(system.admin.pk),
-        },
-        published_at=NOW,
-    )
-    assert plant.current_configuration is not None
-    CalibrationRun.objects.create(
-        plant=plant,
-        configuration=plant.current_configuration,
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date(),
-        window_end=NOW.date(),
-        cutoff_at=NOW,
-        dataset_manifest={
-            "sources": {
-                "2026-11-08": _stored_reference_manifest(system.binding.pk, system.admin.pk)
-            }
-        },
-        dataset_sha256="a" * 64,
-        result={"quality_flags": ["unvalidated"]},
-    )
-
-
-def _outage_candidates(read: ProviderReads) -> set[int]:
+def _outage_candidates(read: SeriesReads) -> set[int]:
     ids = set()
-    for index, source in enumerate(OutageReferenceSource):
-        start = NOW - (4 - 2 * index) * HOUR
+    source, model = STORED_REFERENCE
+    for start in (NOW - 4 * HOUR, NOW - 2 * HOUR):
         card = outage_card(
             read.plant,
             (start, start + HOUR),
             evidence={
-                "reference_source": source.value,
-                "reference_model": source.label,
-                "provider_account_id": read.system.account.pk,
+                "reference_source": source,
+                "reference_model": model,
+                "provider_account_id": 4711,
                 "source_site_id": "private-site-k05",
                 "authorization_reference": "private-authorization-k05",
             },
@@ -1034,13 +922,13 @@ def _private_stages() -> dict[str, object]:
 
 @pytest.mark.django_db(transaction=True)
 def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> None:
-    read = with_provider_archive(series_reads)
+    read = series_reads
     system = read.system
     proposer = User.objects.create_user(username="proposer")
     Membership.objects.create(user=proposer, tenant=system.tenant)
     request = production_request(RequestCase(system, read.plant, proposer))
-    _store_provider_records(read)
-    read.seed_readings()
+    for offset in (-4, -3, -2, -1):
+        read.meter(offset)
     config = read.plant.current_configuration
     assert config is not None
     acquisition((config, provider(system, read.plant)), day=local_day(-1))
@@ -1234,31 +1122,6 @@ def test_production_history_returns_customer_source_text_unchanged(
         [interval] = [row for row in response.json()["intervals"] if row["effective"]]
         assert interval["effective"]["source"] == source
         assert interval["observation"]["source"] == source
-
-
-@pytest.mark.django_db(transaction=True)
-def test_reminder_settings_ignore_the_request_ledger(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = with_provider_rows(make_system(approved=True))
-    client = Client()
-    client.force_login(system.member)
-    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
-    now = timezone.now()
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    before = client.get(path)
-    RequestAttempt.objects.create(
-        provider_account=system.account,
-        binding=system.binding,
-        utc_day=now.astimezone(UTC).date(),
-        created_at=now,
-        purpose="forecast",
-        outcome="succeeded",
-    )
-    after = client.get(path)
-
-    assert before.status_code == after.status_code == 200
-    assert before.content == after.content
 
 
 OPERATOR_NAME, OPERATOR_HANDLE = "Zerrin Quorum", "zq-support-handle"

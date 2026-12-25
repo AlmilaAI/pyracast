@@ -26,7 +26,6 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.accounts.models import OutboundMail
 from pyracast.epias import EpiasClient, EpiasPlant
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -112,6 +111,7 @@ from pyracast.plants.models import (
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, trash_region
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System
 from tests.support.market_directory import publish
 from tests.support.meter_periods import CODE, OTHER_CODE
@@ -123,7 +123,6 @@ from tests.support.notifications import SLOT, chosen
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import import_file
-from tests.support.provider_rows import make_plant_with_provider_rows, snapshot_for
 from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
 from tests.support.weather_acquisitions import platform_observations
@@ -139,9 +138,6 @@ ROOTS = frozenset(
     {
         "regions.Region",
         "plants.Plant",
-        "connections.SiteBinding",
-        "forecasts.CollectionJob",
-        "forecasts.ForecastSnapshot",
         "plants.PlantConfiguration",
     }
 )
@@ -158,18 +154,6 @@ FOREIGN_KEYS = {
     ("change_requests.ProductionChangeItem", "applied_observation"): ORDERED,
     ("change_requests.ProductionChangeItem", "expected_head"): ORDERED,
     ("change_requests.ProductionChangeItem", "request"): ORDERED,
-    ("connections.SiteBinding", "region"): ORDERED,
-    ("forecasts.CollectionJob", "binding"): ORDERED,
-    ("forecasts.CollectionJob", "reference_import"): ORDERED,
-    ("forecasts.ForecastResult", "snapshot"): ORDERED,
-    ("forecasts.ForecastSnapshot", "binding"): ORDERED,
-    ("forecasts.ForecastSnapshot", "job"): ORDERED,
-    ("forecasts.HistoricalReferenceImport", "binding"): ORDERED,
-    ("forecasts.ReferenceCapacityNormalization", "snapshot"): ORDERED,
-    ("forecasts.ReferenceCapacityNormalization", "source_snapshot"): ORDERED,
-    ("forecasts.ReferenceCapacityNormalization", "target_binding"): ORDERED,
-    ("forecasts.RequestAttempt", "binding"): CLEARED,
-    ("forecasts.RequestAttempt", "job"): CLEARED,
     ("incidents.IncidentRevision", "incident"): ORDERED,
     ("incidents.OpenLossAnswer", "revision"): ORDERED,
     ("incidents.OutageCandidate", "incident"): ORDERED,
@@ -177,14 +161,6 @@ FOREIGN_KEYS = {
     ("incidents.StopDecision", "candidate"): ORDERED,
     ("incidents.StopDecision", "plant"): ORDERED,
     ("incidents.OutageCandidateEvidence", "candidate"): ORDERED,
-    ("incidents.OutageDetectionScan", "configuration"): ORDERED,
-    ("incidents.OutageDetectionScan", "plant"): ORDERED,
-    ("incidents.OutageDetectionScan", "reference_unresolved_configuration"): ORDERED,
-    ("incidents.OutageDetectionScan", "reference_unresolved_meter"): ORDERED,
-    ("incidents.OutageDetectionScan", "restart_owed_configuration"): ORDERED,
-    ("incidents.OutageDetectionScan", "restart_owed_meter"): ORDERED,
-    ("incidents.OutageReferenceDecision", "configuration"): ORDERED,
-    ("incidents.OutageReferenceDecision", "meter_identity"): ORDERED,
     ("incidents.PlantIncident", "declared_configuration"): ORDERED,
     ("incidents.PlantIncident", "plant"): ORDERED,
     ("metering.EpiasCollectionJob", "configuration"): ORDERED,
@@ -242,26 +218,13 @@ FOREIGN_KEYS = {
     ("notifications.OutboundMail", "plant"): CLEARED,
     ("notifications.OutboundMail", "audit_event"): CLEARED,
     ("outreach.Offer", "plant"): CLEARED,
-    ("notifications.NotificationDelivery", "snapshot"): ORDERED,
     ("notifications.NotificationDelivery", "today_issue"): ORDERED,
     ("notifications.NotificationDelivery", "today_issue_version"): ORDERED,
     ("notifications.ReminderMemberRole", "schedule"): ORDERED,
     ("notifications.ReminderRecipient", "schedule"): ORDERED,
     ("notifications.ReminderRecipientTie", "recipient"): ORDERED,
     ("notifications.ReminderSchedule", "region"): ORDERED,
-    ("plants.CalibrationActivation", "calibration"): ORDERED,
-    ("plants.CalibrationActivation", "configuration"): ORDERED,
-    ("plants.CalibrationActivation", "plant"): ORDERED,
-    ("plants.CalibrationRun", "binding"): ORDERED,
     ("outreach.Comparison", "plant"): CLEARED,
-    ("plants.CalibrationRun", "comparison_activation"): CLEARED,
-    ("plants.CalibrationRun", "configuration"): ORDERED,
-    ("plants.CalibrationRun", "capacity"): ORDERED,
-    ("plants.CalibrationRun", "plant"): ORDERED,
-    ("plants.ForecastIssuance", "calibration"): ORDERED,
-    ("plants.ForecastIssuance", "configuration"): ORDERED,
-    ("plants.ForecastIssuance", "plant"): ORDERED,
-    ("plants.ForecastIssuance", "snapshot"): ORDERED,
     ("plants.ForecastUpdateState", "plant"): ORDERED,
     ("plants.MethodIssue", "configuration"): ORDERED,
     ("plants.MethodIssue", "capacity"): ORDERED,
@@ -278,7 +241,6 @@ FOREIGN_KEYS = {
     ("plants.PlantCapacityArray", "row"): ORDERED,
     ("plants.PlantCapacityRow", "capacity"): ORDERED,
     ("plants.PlantCapacityStation", "row"): ORDERED,
-    ("plants.PlantConfiguration", "binding"): ORDERED,
     ("plants.PlantConfiguration", "plant"): ORDERED,
     ("plants.PlantConfiguration", "region"): ORDERED,
     ("plants.PlantConsumptionSite", "plant"): ORDERED,
@@ -295,7 +257,6 @@ FOREIGN_KEYS = {
     ("plants.PlantRegimeEvidence", "plant"): ORDERED,
     ("plants.PlantRegimeRow", "plant"): ORDERED,
     ("plants.PlantRegimeRow", "regime"): ORDERED,
-    ("plants.PublishedSeries", "plant"): ORDERED,
     ("plants.PlantSensorReading", "plant"): ORDERED,
     ("plants.PlantSensorReading", "production_import"): ORDERED,
     ("plants.PlantSubmission", "base_configuration"): ORDERED,
@@ -309,7 +270,6 @@ FOREIGN_KEYS = {
     ("plants.ProductionObservation", "production_import"): ORDERED,
     ("plants.ProductionObservation", "supersedes"): LEAVES_FIRST,
     ("regions.AuditEvent", "region"): ORDERED,
-    ("regions.Region", "approved_binding"): CLEARED,
     ("regions.RegionLocationChangeRequest", "region"): ORDERED,
 }
 DELETERS = frozenset({"_delete", "_delete_leaves_first"})
@@ -410,20 +370,11 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.incidents.models import OpenLossAnswer
-    from pyracast.plants.models import PublishedSeries
     from tests.support.method_email import TODAY, TOMORROW
     from tests.support.method_email import issue as held_issue
     from tests.support.plant_operations import record_answered_partial_loss
 
-    system, plant = make_plant_with_provider_rows(monkeypatch)
-    publication = PublishedSeries.objects.create(
-        plant=plant,
-        series=VERSION,
-        first_day=NOW.date(),
-        recorded_at=NOW,
-        actor=system.admin,
-        reason="Publish the new series",
-    )
+    system, plant = make_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=NOW)
     _, answer = record_answered_partial_loss(
         monkeypatch,
@@ -471,7 +422,6 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
         target_date=NOW.date() + timedelta(days=1),
         cutoff_at=NOW + timedelta(days=1),
     )
-    snapshot_for(system, NOW.date() - timedelta(days=1))
     revised_observation(system, plant, 2)
     holder = member(system, "holder@example.com")
     schedule = group(system, ["holder@example.com", "external@example.com"])
@@ -522,7 +472,6 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     assert not type(unit).objects.filter(pk=unit.pk).exists()
     assert not RetrospectiveRequest.objects.filter(pk=retrospective.pk).exists()
     assert not PlantMethodFacts.objects.filter(pk=facts.pk).exists()
-    assert not PublishedSeries.objects.filter(pk=publication.pk).exists()
     comparison.refresh_from_db()
     assert (comparison.plant_id, bytes(comparison.table)) == (None, b"")
 
@@ -1351,7 +1300,6 @@ def test_purging_a_plant_removes_automatic_replacement_records(
     from tests.support.retrospective import held_issue, retrospective_plant
 
     system, plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     held_issue(facts)
     count_stations(plant, system.admin, PLANNED)
     from pyracast.hosted_weather.models import WeatherHistorySettings
@@ -1394,7 +1342,6 @@ def test_purge_and_future_days_cannot_resolve_a_broken_publication(
     from pyracast.metering.market_controls import recheck_official_incident, stop_official_resource
     from pyracast.metering.models import OfficialIncident, OfficialRequest, OfficialResource
     from pyracast.metering.official_publication_runtime import run_official_publication
-    from pyracast.orchestration.delivery_health import delivery_health
 
     system, plant = make_plant(monkeypatch)
     provider = JobProvider()
@@ -1407,20 +1354,20 @@ def test_purge_and_future_days_cannot_resolve_a_broken_publication(
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert trash.purge_expired(NOW + RETENTION)["plants"] == 1
     at = NOW + RETENTION + timedelta(days=2)
-    assert delivery_health(at).counts["official_schedule_incidents"] == 1
+    assert health_count("official_schedule_incidents", at) == 1
     provider.error = None
     actors = register_actors(StubBroker())
     assert dispatch_epias(actors, now=at) == 1
     request = OfficialRequest.objects.get(product="plan", status="pending")
     assert run_official_publication(request.pk, now=at, client=provider)
     assert provider.requests == [TODAY, request.target_date]
-    assert delivery_health(at).counts["official_schedule_incidents"] == 1
+    assert health_count("official_schedule_incidents", at) == 1
     resource = OfficialResource.objects.get()
     stop_official_resource(
         resource.pk, actor=system.admin, expected_revision=resource.revision, reason="End"
     )
     assert dispatch_epias(actors, now=at + timedelta(days=1)) == 0
-    assert delivery_health(at).counts["stopped_official_schedule_incidents"] == 1
+    assert health_count("stopped_official_schedule_incidents", at) == 1
     assert recheck_official_incident(incident.pk, actor=system.admin, now=at)
     check = OfficialRequest.objects.get(product="plan", status="pending")
     assert run_official_publication(check.pk, now=at, client=provider)

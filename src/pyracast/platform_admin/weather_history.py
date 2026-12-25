@@ -47,6 +47,8 @@ SOURCES = {
     Source.ENSEMBLE: gettext_lazy("ECMWF ensemble"),
     Source.MET_OFFICE: gettext_lazy("Met Office global model"),
     Source.CLOUD_LAYERS: gettext_lazy("ECMWF cloud layers"),
+    Source.ICON: gettext_lazy("German ICON model"),
+    Source.WEATHERNEXT: gettext_lazy("Google WeatherNext 3 mean"),
 }
 STATES = {
     "queued": gettext_lazy("Scheduled for weather collection"),

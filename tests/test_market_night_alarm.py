@@ -13,7 +13,6 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.epias import EpiasDay, EpiasPlant
 from pyracast.errors import CONTACT_EMAIL
-from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.collection_models import ANSWERED, CollectionState, Fault
 from pyracast.metering.market_admission import may_claim
 from pyracast.metering.market_priority import METER, daily_meter
@@ -30,12 +29,13 @@ from pyracast.metering.models import (
 )
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.orchestration import dispatcher
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import register_actors
 from tests.support.customer_ranks import mail_to
+from tests.support.delivery_health import alarm_count
 from tests.support.meter_acquisition import FixtureMeter
-from tests.support.metering import FixtureClient, connect, day_data
+from tests.support.metering import FixtureClient, connect, day_data, shorten_meter_history
 from tests.support.plant_operations import make_plant
+from tests.support.prepared_rows import prepared
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -104,10 +104,10 @@ class Night:
         OfficialAttempt.objects.create(request=request, started_at=self.clock)
 
     def overdue(self) -> int:
-        return delivery_health(self.clock).alarms.get("overdue_market_acquisitions", 0)
+        return alarm_count("overdue_market_acquisitions", self.clock)
 
     def overdue_answers(self) -> int:
-        return delivery_health(self.clock).alarms.get("overdue_metering", 0)
+        return alarm_count("overdue_metering", self.clock)
 
     def oldest_answer_waits(self) -> timedelta:
         oldest = self.answers().first()
@@ -122,9 +122,7 @@ class Night:
         return MeterRequirement.objects.filter(status="pending", background=False).count()
 
 
-@pytest.fixture
-def night(monkeypatch: pytest.MonkeyPatch) -> Night:
-    """Eight plants whose reads of this night take the market account longer than the lag."""
+def _connect_plants(monkeypatch: pytest.MonkeyPatch) -> None:
     identities = tuple(_market_plant(index) for index in range(1, PLANTS + 1))
 
     class Directory(FixtureClient):
@@ -134,12 +132,19 @@ def night(monkeypatch: pytest.MonkeyPatch) -> Night:
     for index, identity in enumerate(identities, 1):
         system, plant = make_plant(monkeypatch, label=f"p{index}")
         connect(plant, system.admin, Directory(), identity=identity)
-    # The first year is collected; only this night's own reads remain.
+    # The first history is collected; only this night's own reads remain.
     MeterRequirement.objects.exclude(status="complete").update(
         status="superseded", dispatched_at=None
     )
     MeterPeriod.objects.filter(period_start__lt=date(2026, 11, 4)).update(coverage_state="complete")
     ScheduleDiscoveryJob.objects.update(status="failed", last_error="unmatched")
+
+
+@pytest.fixture
+def night(monkeypatch: pytest.MonkeyPatch) -> Night:
+    """Eight plants whose reads of this night take the market account longer than the lag."""
+    shorten_meter_history(monkeypatch)
+    prepared("eight plants of one market account", lambda: _connect_plants(monkeypatch))
     served = Night()
     monkeypatch.setattr(timezone, "now", lambda: served.clock)
     monkeypatch.setattr(
@@ -293,7 +298,6 @@ def older_days(night: Night, monkeypatch: pytest.MonkeyPatch) -> Night:
     """The same night, whose next fourteen reads are all of days before yesterday and the only
     live work."""
     monkeypatch.setattr(dispatcher, "enqueue_discovery", lambda _: None)
-    CollectionJob.objects.all().delete()
     night.serve(1)
     pending = MeterRequirement.objects.filter(status="pending", background=False)
     older = pending.filter(period__period_start__lt=date(2026, 11, 10)).order_by("pk")
@@ -303,6 +307,17 @@ def older_days(night: Night, monkeypatch: pytest.MonkeyPatch) -> Night:
     )
     night.answered = 0
     return night
+
+
+def _serve_older_days(night: Night, cycles: int, *, answers_held: bool = False) -> None:
+    """The reads start from the same state in every test, so a worker makes them once."""
+    night.answers_held = answers_held
+
+    def serve() -> tuple[datetime, int]:
+        night.serve(cycles)
+        return night.clock, night.answered
+
+    night.clock, night.answered = prepared(f"{cycles} older reads, {answers_held}", serve)
 
 
 def test_answers_of_older_days_are_not_overdue_while_the_night_is_read(older_days: Night) -> None:
@@ -321,7 +336,7 @@ def test_answers_of_older_days_are_not_overdue_while_the_night_is_read(older_day
 
 def test_answers_are_overdue_once_the_market_account_stands_still(older_days: Night) -> None:
     night = older_days
-    night.serve(12)
+    _serve_older_days(night, 12)
     assert night.answered == 12
     assert night.oldest_answer_waits() > timedelta(minutes=5)
 
@@ -334,8 +349,7 @@ def test_answers_are_overdue_once_the_market_account_stands_still(older_days: Ni
 
 def test_answers_nobody_takes_after_the_last_read_are_overdue(older_days: Night) -> None:
     night = older_days
-    night.answers_held = True
-    night.serve(14)
+    _serve_older_days(night, 14, answers_held=True)
     assert night.answered == 14
     night.read_plan()
     assert night.overdue_answers() == 0
@@ -351,8 +365,7 @@ def test_answers_nobody_takes_after_the_last_read_are_overdue(older_days: Night)
 
 def test_answers_of_older_days_wait_for_the_mornings_forecasts(older_days: Night) -> None:
     night = older_days
-    night.answers_held = True
-    night.serve(14)
+    _serve_older_days(night, 14, answers_held=True)
     morning = datetime(2026, 11, 11, 5, 40, tzinfo=UTC)
     night.clock = morning + timedelta(minutes=30)
     assert night.overdue_answers() == 0
@@ -377,7 +390,7 @@ def test_an_answer_for_yesterday_does_not_wait_for_the_reads_of_older_days(
     older_days: Night,
 ) -> None:
     night = older_days
-    night.serve(12)
+    _serve_older_days(night, 12)
     assert night.overdue_answers() == 0
 
     late = night.answers()[0]

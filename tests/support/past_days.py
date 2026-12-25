@@ -12,7 +12,6 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as Operator
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import day_ahead_slot
@@ -52,7 +51,6 @@ OLDER_MORNING = timedelta(hours=1, minutes=10)
 @pytest.fixture
 def site(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
     system, plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     count_stations(plant, system.admin, NOW)
     scenario = Morning(system, plant, facts, monkeypatch, now=NOW + STEP)
     monkeypatch.setattr(timezone, "now", lambda: scenario.now)

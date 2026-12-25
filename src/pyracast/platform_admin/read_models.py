@@ -79,12 +79,12 @@ from pyracast.orchestration.waiting_steps import (
     approvals_waiting,
     waiting_steps,
 )
+from pyracast.outreach.waiting import waiting
 from pyracast.plants.capacity import local_day
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
-    AUTOMATIC_CALIBRATION_ACTIONS,
     OPEN_IMPORT_STATUSES,
     MethodIssueStatus,
     MountKind,
@@ -115,6 +115,7 @@ from pyracast.platform_admin.plan_steps import (
 )
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import all_records, region_records
+from pyracast.platform_admin.waiting_rows import WaitingRow
 from pyracast.regions.customer_order import (
     CustomerRank,
     mailed_regions,
@@ -818,7 +819,10 @@ def overview_context() -> dict[str, Any]:
     totals.update(_market_totals(now, internal=True))
     plan_steps = read_plan_steps(now)
     health = delivery_health(now, broker=read_broker(), plan_steps=plan_steps)
+    waits = waiting(now)
     return {
+        "waiting": [WaitingRow(line) for line in waits.lines],
+        "without_an_offer": waits.without_an_offer,
         "internal_counts": totals,
         "internal_totals": [
             (label, totals[key])
@@ -902,10 +906,8 @@ def _plant_event_detail(action: str, details: Mapping[str, Any]) -> str:
 
 
 def _plant_activity(region_id: int, limit: int) -> list[tuple[datetime, str, int, ActivityRow]]:
-    """A person's plant events and the automatic ones that are not calibration routine."""
     rows = (
         PlantEvent.objects.filter(active_plant("plant__"), plant__region_id=region_id)
-        .exclude(actor__isnull=True, action__in=AUTOMATIC_CALIBRATION_ACTIONS)
         .order_by("-created_at", "-pk")
         .values_list("pk", "action", "created_at", "actor__username", "details")[:limit]
     )
@@ -925,16 +927,21 @@ def _plant_activity(region_id: int, limit: int) -> list[tuple[datetime, str, int
     ]
 
 
+def _audit_label(action: str) -> str:
+    """After a way back the trail may hold an action that only a later version names."""
+    return str(AuditAction(action).label) if action in AuditAction else action
+
+
 def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
     """Audit events of live plants; for one plant, its plant events merged in, newest first."""
-    events = AuditEvent.objects.filter(active_region("region__"), region__isnull=False)
+    events = AuditEvent.objects.filter(active_region("region__"))
     if region_id is None:
         rows = events.order_by("-created_at", "-pk").values(
             "action", "created_at", "region__name", "actor__username"
         )[:limit]
         return [
             ActivityRow(
-                str(AuditAction(row["action"]).label),
+                _audit_label(row["action"]),
                 row["created_at"],
                 row["actor__username"] or "",
                 row["region__name"],
@@ -946,7 +953,7 @@ def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> 
             created_at,
             "audit",
             pk,
-            ActivityRow(str(AuditAction(action).label), created_at, who or _("Automatic")),
+            ActivityRow(_audit_label(action), created_at, who or _("Automatic")),
         )
         for pk, action, created_at, who in events.filter(region_id=region_id)
         .order_by("-created_at", "-pk")

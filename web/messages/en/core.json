@@ -245,6 +245,7 @@
         "awaitingSetup": "An administrator will finish it",
         "forecastEmail": "Forecast email: {state}",
         "tomorrowTotal": "Tomorrow <strong>{energy}</strong>",
+        "tomorrowProvisional": "provisional forecast",
         "tomorrowNone": "No forecast for tomorrow.",
         "tomorrowIncomplete": "Tomorrow's forecast lacks some hours.",
         "tomorrowReading": "Loading tomorrow's forecast…",
@@ -465,7 +466,6 @@
         "PreparedMessageKind": {
             "current": "Forecast",
             "saved_complete": "Newer forecast data was not available.",
-            "saved_partial": "Data is missing for some hours.",
             "unavailable": "No forecast data."
         },
         "WorkspaceRole": {

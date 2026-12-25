@@ -149,12 +149,8 @@ KEPT = {
     "regions.RegionLocationChangeRequest.requested_by": HISTORY,
     "regions.RegionLocationChangeRequest.reviewed_by": HISTORY,
     "regions.AuditEvent.actor": HISTORY,
-    "connections.ProviderAccount.authorized_by": HISTORY,
-    "forecasts.HistoricalReferenceImport.imported_by": HISTORY,
-    "forecasts.ReferenceCapacityNormalization.authorized_by": HISTORY,
-    "forecasts.RestoreHold.lifted_by": HISTORY,
+    "orchestration.RestoreHold.lifted_by": HISTORY,
     "method_forecasts.RetrospectiveRequest.actor": HISTORY,
-    "plants.Plant.automatic_calibration_enabled_by": HISTORY,
     "plants.PlantSubmission.submitted_by": HISTORY,
     "plants.PlantConfiguration.created_by": HISTORY,
     "plants.ProductionImportJob.actor": HISTORY,
@@ -162,8 +158,6 @@ KEPT = {
     "plants.ProductionObservation.recorded_by": HISTORY,
     "plants.PlantProductionPlan.recorded_by": HISTORY,
     "plants.PlantProductionPlanHour.cost_recorded_by": HISTORY,
-    "plants.CalibrationRun.requested_by": HISTORY,
-    "plants.CalibrationActivation.actor": HISTORY,
     "plants.PlantEvent.actor": HISTORY,
     "plants.PlantCapacity.actor": HISTORY,
     "plants.PlantRegime.actor": HISTORY,
@@ -172,7 +166,6 @@ KEPT = {
     "plants.BalanceGroupMembership.recorded_by": HISTORY,
     "plants.BalanceGroupMembership.revoked_by": HISTORY,
     "plants.PlantMethodFacts.actor": HISTORY,
-    "plants.PublishedSeries.actor": HISTORY,
     "incidents.PlantIncident.created_by": HISTORY,
     "incidents.PlantIncident.updated_by": HISTORY,
     "incidents.IncidentRevision.actor": HISTORY,
@@ -505,7 +498,6 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.metering.models import OfficialScheduleMapping
-    from pyracast.plants.models import ForecastSeries, PublishedSeries
 
     seed = seeded(monkeypatch)
     person = seed.person
@@ -519,14 +511,6 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         recorded_at=NOW,
         actor=person,
         reason="Dated capacity",
-    )
-    PublishedSeries.objects.create(
-        plant=Plant.objects.get(region=seed.system.region),
-        series=ForecastSeries.OPEN_BLEND_V2,
-        first_day=NOW.date(),
-        recorded_at=NOW,
-        actor=person,
-        reason="Publish the new series",
     )
     OfficialScheduleMapping.objects.create(
         plant=seed.plant, starts_on=NOW.date(), configured_by=person
@@ -554,7 +538,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
     observed_through = NOW - timedelta(hours=1)
     OutageCandidate.objects.create(
         plant=seed.plant,
-        kind="short_stop",
+        kind="full_stop",
         status="recovered",
         priority="red",
         starts_at=observed_from,
@@ -633,7 +617,6 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "plants.PlantProductionPlan.recorded_by",
         "plants.PlantProductionPlanHour.cost_recorded_by",
         "plants.PlantSubmission.submitted_by",
-        "plants.PublishedSeries.actor",
         "regions.AuditEvent.actor",
         "regions.RegionLocationChangeRequest.requested_by",
     }

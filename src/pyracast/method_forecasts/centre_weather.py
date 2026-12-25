@@ -11,6 +11,7 @@ import numpy as np
 from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.shared_correction.centre_light import CentreWeather, MetOfficeLight
+from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import clouds_at, light_at, runs_by_day
 from pyracast.weather_centres.runs import Source
@@ -36,8 +37,12 @@ def _runs_for(first: date, day: date, known_at: datetime) -> list[CentreRun]:
 
 
 def _pinned_runs(ids: list[int]) -> list[CentreRun]:
-    runs = CentreRun.objects.defer("content").in_bulk(ids)
-    return [runs[number] for number in ids]
+    held = CentreRun.objects.defer("content").in_bulk(ids)
+    runs = []
+    for number in ids:
+        with decoding("centre_run", number):
+            runs.append(held[number])
+    return runs
 
 
 def _pins(runs: Iterable[CentreRun], day: date) -> dict[str, object]:
@@ -92,11 +97,12 @@ def read_centre(
     # With their values the runs of a year are a hundred megabytes.
     held = CentreRun.objects.filter(pk__in=[run.pk for run in runs])
     for run in held.iterator(chunk_size=_AT_ONCE):
-        match Source(run.source):
-            case Source.ENSEMBLE:
-                ensemble[run.day] = light_at(run, site.latitude, site.longitude)
-            case Source.MET_OFFICE:
-                met_office[run.day] = _met_office_light(run, site)
-            case Source.CLOUD_LAYERS if (cover := _cloud_cover(run, site)) is not None:
-                clouds[run.day] = cover
+        with decoding("centre_run", run.pk):
+            match Source(run.source):
+                case Source.ENSEMBLE:
+                    ensemble[run.day] = light_at(run, site.latitude, site.longitude)
+                case Source.MET_OFFICE:
+                    met_office[run.day] = _met_office_light(run, site)
+                case Source.CLOUD_LAYERS if (cover := _cloud_cover(run, site)) is not None:
+                    clouds[run.day] = cover
     return CentreReading(CentreWeather(ensemble, met_office, clouds), _pins(runs, day))

@@ -25,7 +25,6 @@ from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterRequirement
 from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
 from pyracast.metering.subscriptions import reconcile_projections
-from pyracast.plants.models import CalibrationRun
 from pyracast.plants.production import native_production_days
 from tests.support.domain import NOW
 from tests.support.job_states import complete_meter_requirements
@@ -769,7 +768,6 @@ def test_nightly_complete_data_stops_retries_without_matched_reference_history(
     assert job.status == "succeeded"
     assert not run_epias_job(job.pk, fetch=day_data, now=NEXT_NIGHT + timedelta(minutes=30))
     assert EpiasSnapshot.objects.filter(job=job, complete=True).count() == 1
-    assert not CalibrationRun.objects.exists()
 
 
 def test_deadline_reached_after_claim_prevents_provider_io(

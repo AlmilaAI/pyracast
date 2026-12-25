@@ -20,7 +20,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, UserLanguagePreference
-from pyracast.connections.models import SiteBinding
 from pyracast.epias import (
     CREDENTIALS_MISSING,
     CREDENTIALS_REJECTED,
@@ -66,6 +65,7 @@ from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import expired_admin, verified_admin
 from tests.support.approvals import approve_region
 from tests.support.customer_ranks import mail_to, only_pyracast_looks
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import check_proposal, publish
 from tests.support.meter_periods import attach, release
@@ -74,7 +74,6 @@ from tests.support.method_email import issue
 from tests.support.method_issues import enroll
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import import_file
-from tests.support.provider_rows import with_provider_rows
 from tests.support.sites import submit_site
 from tests.support.trash_operations import sibling_plant
 
@@ -496,7 +495,6 @@ def _lookup_for(plant: Plant) -> PlantCodeProposal:
     return PlantCodeProposal.objects.open().get(plant=plant)
 
 
-@pytest.mark.parametrize("site_bound", [False, True], ids=["site-free", "provider-site"])
 @pytest.mark.parametrize(
     ("outcome", "message"),
     [
@@ -509,17 +507,11 @@ def _lookup_for(plant: Plant) -> PlantCodeProposal:
     ],
 )
 def test_both_approval_forms_show_current_eic_without_controlling_approval(
-    monkeypatch: pytest.MonkeyPatch, site_bound: bool, outcome: str, message: str
+    monkeypatch: pytest.MonkeyPatch, outcome: str, message: str
 ) -> None:
     system, plant = _console_plant(
         monkeypatch, approved=False, eic="" if outcome == "blank" else CONSOLE_EIC
     )
-    if site_bound:
-        site = with_provider_rows(system)
-        SiteBinding.objects.filter(pk=site.binding.pk).update(
-            validated_at=NOW,
-            validated_credential_revision=site.account.credential_revision,
-        )
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
     provider = FixtureClient(lambda: pytest.fail("Review and approval must not read directories."))
@@ -1368,7 +1360,6 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
         MeterPeriod,
         MeterRequirement,
     )
-    from pyracast.orchestration.delivery_health import delivery_health
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     client, operator = verified_admin()
@@ -1403,7 +1394,7 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     assert stop in body
     assert reopen not in body
     assert feed.eic in body
-    assert delivery_health(NOW).counts["open_market_incidents"] == 1
+    assert health_count("open_market_incidents", NOW) == 1
     for invalid in (" ", "x" * 501):
         assert client.post(stop, {"reason": invalid, "expected_version": 1}).status_code == 400
     action = {"reason": "maintenance", "expected_version": 1}
@@ -1423,15 +1414,15 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
         already_stopped.content.decode()
     )
     assert client.post(check).status_code == 409
-    assert delivery_health(NOW).counts["open_market_incidents"] == 0
-    assert delivery_health(NOW).counts["paused_market_incidents"] == 1
+    assert health_count("open_market_incidents", NOW) == 0
+    assert health_count("paused_market_incidents", NOW) == 1
     body = client.get(page, headers=headers).content.decode()
     assert reopen in body
     assert check not in body
     assert stop not in body
     assert client.post(reopen, action).status_code == 409
     assert client.post(reopen, {**action, "expected_version": 2}).status_code == 302
-    assert delivery_health(NOW).counts["open_market_incidents"] == 1
+    assert health_count("open_market_incidents", NOW) == 1
     assert MeterRequirement.objects.filter(period=period).count() == 1
     assert client.post(check).status_code == 302
     from tests.support.job_states import fail_meter_requirements
@@ -1467,7 +1458,7 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     incident.resolved_at = NOW + timedelta(hours=1)
     incident.save(update_fields=("resolved_at",))
     assert client.post(check).status_code == 409
-    assert delivery_health(NOW + timedelta(hours=1)).counts["open_market_incidents"] == 0
+    assert health_count("open_market_incidents", NOW + timedelta(hours=1)) == 0
 
 
 @pytest.mark.parametrize(

@@ -19,7 +19,6 @@ PRIVATE_FIELDS = {
     "data_source",
     "snapshot_id",
     "issuance_id",
-    "calibration_id",
     "regional_irradiance",
     "production_diagnostic",
     "provenance",

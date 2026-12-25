@@ -2,6 +2,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Barrier
+from typing import cast
 
 import httpx
 import pytest
@@ -23,6 +24,8 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
+from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.store import store_series
 from pyracast.method_forecasts.access_probe import deliver_access_probe, dispatch_access_probe
 from pyracast.method_forecasts.weather_accounts import (
     change_weather_credential,
@@ -30,14 +33,19 @@ from pyracast.method_forecasts.weather_accounts import (
 )
 from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter
 from pyracast.notifications.preparation import compose
-from pyracast.openmeteo.access import configured_access
+from pyracast.openmeteo.access import ROADS, Mode, Road, configured_access
 from pyracast.openmeteo.client import ExchangeOutcome
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.openmeteo.fetch import fetch_from_files
+from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.kinds import WEATHER_ACCESS
+from pyracast.weather_centres.reads import icon_answer
 from tests.support.api import verified_admin
+from tests.support.delivery_health import alarm_count
+from tests.support.hosted_weather import POINT
 from tests.support.late_morning import reminder
 from tests.support.morning import (
     CATCH_UP,
+    DAY,
     GATE_ICON,
     HOUR,
     ICON,
@@ -53,6 +61,7 @@ from tests.support.morning import (
 from tests.support.morning import morning as morning
 from tests.support.weather_accounts import key_refusal, refuse_account
 from tests.support.weather_loads import verified_absence
+from tests.support.weather_roads import centre_keeps
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -184,7 +193,7 @@ def test_a_lasting_refusal_leaves_the_mail_on_held_weather_and_the_alarm_standin
     assert len(morning.received) == 1 + len(_probes()) == 5
     assert HostedRun.objects.count() == held
     assert _icon_run_mailed(MAIL) < GATE_ICON.isoformat()
-    assert delivery_health(FIRST_LATE_CHECK + TICK).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", FIRST_LATE_CHECK + TICK) == 1
 
 
 @pytest.mark.parametrize("opened_by", ["morning", "satellite"])
@@ -284,6 +293,26 @@ def test_an_answer_that_is_not_the_run_closes_nothing_and_counts_as_the_hours_pr
     assert _probe(morning, start + 59 * MINUTE) == 0
     assert _probe(morning, start + HOUR) == 1
     assert _open() == []
+
+
+def test_probe_asks_for_a_run_that_the_paid_service_had(morning: Morning) -> None:
+    _refuse_morning(morning)
+    roads = cast("dict[Mode, tuple[Road, ...]]", ROADS)
+    morning.monkeypatch.setitem(roads, Mode.PAID, (Road.PAID, Road.DWD))
+    centre_keeps(GATE_ICON)
+    window = HourWindow(GATE_ICON, GATE_ICON + 3 * DAY)
+    road = configured_access().by(Road.DWD)
+    model = Model.ICON_GLOBAL
+    series = fetch_from_files(
+        icon_answer, road, model, POINT, GATE_ICON, window, now=lambda: REFERENCE
+    )
+    item = HistoryItem(model, "single_run", GATE_ICON, window)
+    assert store_series(item, series, POINT, version=1, clock=lambda: REFERENCE) == "stored"
+    morning.transport()
+
+    assert _probe(morning, morning.now + HOUR) == 1
+
+    assert morning.received[-1].url.params["run"] < f"{GATE_ICON:%Y-%m-%dT%H:%M}"
 
 
 @pytest.mark.parametrize("missing", ["held_run", "paid_key"])

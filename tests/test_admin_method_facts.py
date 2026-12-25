@@ -11,7 +11,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts.capacity_save import save_capacity
@@ -597,7 +596,6 @@ def test_console_plant_review_renders_waiting_state_and_per_value_provenance(
 
     # State 1: brand-new waiting plant (plain waiting text, no warning callout, no edit form).
     system, plant = approved_plant()
-    CollectionJob.objects.update(status=CollectionJobStatus.SUCCEEDED)
     client1, admin1 = verified_admin()
     path = f"/admin/plants/{system.region.pk}/"
     html = client1.get(path, HTTP_ACCEPT_LANGUAGE=language).content.decode()

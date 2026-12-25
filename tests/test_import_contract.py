@@ -42,8 +42,8 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("epias", "mail", "maintenance", "openmeteo", "outbound"),
     ("accounts",),
     ("regions",),
-    ("connections",),
-    ("forecasts",),
+    # The first two hold only their migrations.
+    ("connections", "forecasts", "dispatcher_state"),
     ("plants",),
     ("operator_commands",),
     ("hosted_weather", "incidents", "metering"),
@@ -121,6 +121,8 @@ def _layer(module: str) -> str:
         return "project"
     if parts[0] == "platform_admin":
         return "platform_admin"
+    if module == "orchestration.models":
+        return "dispatcher_state"
     if ".management.commands." in module:
         return "orchestration"
     if parts[0] == "api" or parts[-1] in HTTP_MODULES or parts[-1].endswith(("_api", "_views")):
@@ -201,9 +203,9 @@ def framework_imports_in_pure_modules() -> set[tuple[str, str]]:
 
 
 def test_a_module_imported_from_its_package_keeps_its_own_layer() -> None:
-    tree = ast.parse("from pyracast.forecasts import views\nfrom pyracast import errors\n")
-    imported = {name for name, _nested in _internal(tree, {"forecasts", "forecasts.views"})}
-    assert imported == {"forecasts.views", "errors"}
+    tree = ast.parse("from pyracast.plants import views\nfrom pyracast import errors\n")
+    imported = {name for name, _nested in _internal(tree, {"plants", "plants.views"})}
+    assert imported == {"plants.views", "errors"}
 
 
 def test_every_module_belongs_to_a_layer() -> None:

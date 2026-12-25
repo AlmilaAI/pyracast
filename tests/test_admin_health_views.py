@@ -6,7 +6,6 @@ import pytest
 from django.urls import reverse
 from django.utils import timezone
 
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRunRecheck, WeatherIncident, WeatherService
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, MeterRequirement
@@ -20,6 +19,7 @@ from pyracast.orchestration import waiting_steps
 from pyracast.orchestration.delivery_health import CHECKS, Window, delivery_health, listed
 from pyracast.orchestration.delivery_health import check as health_check
 from pyracast.orchestration.dispatcher import record_dispatch_phase
+from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import Plant
@@ -36,11 +36,12 @@ from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import expired_admin, verified_admin
 from tests.support.delivery_health import (
     NOW,
+    alarm_count,
     answering_broker,
 )
 from tests.support.domain import make_system
 from tests.support.job_states import fail_meter_requirements
-from tests.support.metering import connected
+from tests.support.metering import connected, shorten_meter_history
 from tests.support.method_issues import neutral_plant
 from tests.support.notifications import store
 from tests.support.official_schedule import stored_snapshot, verified_schedule
@@ -60,6 +61,7 @@ from tests.support.weather_loads import (
     midnight,
     missing_weather,
     seed_held,
+    shorten_history,
     weather_feed,
 )
 from tests.support.weather_loads import weather as weather
@@ -101,7 +103,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,
         status="sent",
-        forecast_kind="saved_partial",
+        forecast_kind="current",
         forecast_complete=False,
         prepared_at=NOW,
     )
@@ -408,6 +410,7 @@ def test_metering_periods_publication_waits_and_email_content_are_distinct(
 def test_a_weather_stop_links_only_affected_points_to_settings(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     page = weather.client.get("/admin/")
     assert "weather_history_stopped" in page.context["health"].counts
     local = weather.plant("Stopped tracking plant")
@@ -449,7 +452,7 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
 
     deny_access(AS_OF)
     held = weather.client.get(issue, headers={"Accept-Language": "tr"})
-    assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 2
+    assert alarm_count("weather_history_stopped", AS_OF) == 2
     assert {plant.id for plant in held.context["weather_points"]} == {stopped.pk}
     assert held.content.decode().count("Hava verisi erişimi reddedildi") == 1
     assert "Olay\u0131 kapat" in held.content.decode()
@@ -461,6 +464,7 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
 def test_limit_count_and_filtered_points_include_suspended_locations(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     assert "weather_history_load_limit" in delivery_health(AS_OF).counts
     both = weather.plant("Both limits")
     month_only = weather.plant("Monthly limit only", longitude=35.10)
@@ -540,10 +544,12 @@ def test_preparation_without_a_load_does_not_require_a_weather_hold(
 def test_plant_preparation_distinguishes_weather_history_states(
     weather: WeatherScenario, state: str, label: str
 ) -> None:
+    shorten_history(weather)
     plant = weather.plant(mounting="fixed" if state == "not-needed" else "tracking")
     page = weather.page(plant)
     assert 'id="weather-history"' in page
     if state != "not-needed":
+        shorten_meter_history(weather.monkeypatch)
         link = weather.connect(plant, measured=state != "waiting")
         if state == "waiting":
             fail_meter_requirements(
@@ -644,6 +650,7 @@ def test_local_progress_hides_point_spending_and_shows_the_recheck_date(
     pending: str,
     next_attempt: str,
 ) -> None:
+    shorten_history(weather)
     first = TODAY - timedelta(days=2)
     plant = weather.plant(first=first)
     weather.connect(plant)
@@ -692,6 +699,7 @@ def test_local_progress_hides_point_spending_and_shows_the_recheck_date(
 def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     first = TODAY - timedelta(days=7)
     plant = weather.plant("Tripped plant", first=first)
     weather.connect(plant)
@@ -777,7 +785,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
     weather.connect(other)
     weather_feed(other, "stopped", calls=1, stop_reason="request_refused")
     shows(plant)
-    assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 1
+    assert alarm_count("weather_history_stopped", weather.clock.now) == 1
     assert "Manage in settings" in weather.page(other)
 
     rows = history_rows("WeatherFeed").filter(pk=load.pk)
@@ -810,7 +818,7 @@ def test_dispatcher_records_name_both_preparation_and_background_work(
     for phase in ("reconcile", "background"):
         record_dispatch_phase(phase, AS_OF)
     records = weather.client.get(
-        reverse("admin:forecasts_dispatcherstatus_changelist"),
+        reverse("admin:orchestration_dispatcherstatus_changelist"),
         headers={"Accept-Language": language},
     )
     assert records.status_code == 200

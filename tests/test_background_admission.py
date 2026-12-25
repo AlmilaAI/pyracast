@@ -25,7 +25,6 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import history_plan
 from pyracast.metering import acquisition as production_jobs
@@ -49,12 +48,12 @@ from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.orchestration import dispatcher
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
+from tests.support.delivery_health import alarm_count, health_count
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.job_states import (
@@ -71,6 +70,7 @@ from tests.support.metering import (
     connect,
     night_jobs,
     repair_jobs,
+    shorten_meter_history,
     unfinished_jobs,
 )
 from tests.support.method_issues import (
@@ -201,12 +201,7 @@ def fixed_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
 
 def other_tracking_plant(system: System) -> Plant:
     plant = sibling_plant(system)
-    configuration_id = plant.current_configuration_id
-    assert configuration_id is not None
     set_plant_mounting(plant, "tracking")
-    CollectionJob.objects.filter(binding_id=plant.region.approved_binding_id).update(
-        status="succeeded"
-    )
     plant.refresh_from_db()
     return plant
 
@@ -270,6 +265,7 @@ def test_initial_production_keeps_only_the_nightly_deadline_in_the_foreground(
 def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    shorten_meter_history(monkeypatch)
     system, plant = make_plant(monkeypatch)
     linked = meter(system, plant, settlement=True)
     configuration = plant.current_configuration
@@ -389,10 +385,10 @@ def test_initial_production_can_wait_without_a_delayed_collection_alarm(
     cycle.now += timedelta(minutes=6)
 
     assert unfinished_jobs(linked).count() == 90
-    assert delivery_health(cycle.now).counts["overdue_metering"] == 0
+    assert health_count("overdue_metering", cycle.now) == 0
 
     projection_job(linked, NOW + STEP, background=False, retry_until=NEXT_NIGHT)
-    assert delivery_health(cycle.now).alarms["overdue_metering"] == 1
+    assert alarm_count("overdue_metering", cycle.now) == 1
 
 
 def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_change(
@@ -1463,7 +1459,6 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     config2 = PlantConfiguration.objects.create(
         plant=plant,
         region=plant.region,
-        binding=config1.binding,
         region_revision=config1.region_revision,
         revision=config1.revision + 1,
         latitude=config1.latitude,

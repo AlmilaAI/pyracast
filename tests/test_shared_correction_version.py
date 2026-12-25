@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
@@ -46,6 +46,7 @@ from tests.support.shared_correction import (
     local_day,
     midnight,
     with_facts,
+    with_german_run_by_day,
     with_stations_out,
     without_meter_days,
     without_runs,
@@ -132,6 +133,18 @@ def test_the_recent_run_rests_on_the_last_thirty_counted_days(
         record_days,
         recent_from,
     )
+
+
+@pytest.mark.parametrize("version", [open_blend_v4, new_base, corrected])
+def test_german_run_without_the_hours_of_night_gives_the_same_forecast(
+    version: Callable[[MethodInput], MethodOutput], share_of_a_tenth: dict[str, FloatArray]
+) -> None:
+    inputs = BASE_CASES["counted_300"]().inputs
+
+    without = with_german_run_by_day(inputs)
+
+    assert without != inputs
+    assert version(without) == version(inputs)
 
 
 def test_similar_hours_are_asked_from_forty_hours_on() -> None:

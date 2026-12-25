@@ -19,10 +19,6 @@ from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.forecasts.models import (
-    DispatcherPhase,
-    DispatcherStatus,
-)
 from pyracast.hosted_weather.models import (
     HostedRun,
     WeatherFeed,
@@ -44,6 +40,7 @@ from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import (

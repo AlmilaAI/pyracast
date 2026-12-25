@@ -352,6 +352,7 @@ export type HourEnergy = {
     start: string;
     end: string;
     energy_mwh: number | null;
+    without_outage_mwh: number | null;
     sunlit: boolean;
 };
 
@@ -388,7 +389,10 @@ function summedCell(cells: readonly (EnergyCell | ExportText)[]): ExportCell {
     return { kind: "number", value: roundedEnergy(sum, 1, decimals), decimals };
 }
 
-/** The hours in which any of the plants has sun, with a column for each plant and one for their sum. */
+/**
+ * The hours in which any of the plants has sun, with a column for each plant and one for their sum. As in the forecast
+ * email, no first or last hour reads 0 at every plant; one that an outage brings to 0 stays.
+ */
 export function plantsForecastExport(
     workspace: Pick<PlantRef, "tenantId" | "workspaceName" | "timezone">,
     date: string,
@@ -413,8 +417,22 @@ export function plantsForecastExport(
             .filter((hour) => hour.sunlit)
             .map((hour) => [hour.start, hour]),
     );
-    const rows = [...sunlit.values()]
-        .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+    const isListed = ({ start }: HourEnergy) =>
+        plants.some(({ hours, displayUnits }, index) => {
+            if (typeof hours === "string") return false;
+            const energy = forecasts[index]!.get(start)?.without_outage_mwh;
+            return (
+                energy == null ||
+                energyCell(energy, displayUnits, units).value !== 0
+            );
+        });
+    const byTime = [...sunlit.values()].sort(
+        (a, b) => Date.parse(a.start) - Date.parse(b.start),
+    );
+    const first = Math.max(0, byTime.findIndex(isListed));
+    const last = byTime.findLastIndex(isListed);
+    const rows = byTime
+        .slice(first, last < 0 ? undefined : last + 1)
         .map(({ start, end }): Row => ({
             start,
             end,

@@ -63,9 +63,8 @@ from tests.support.notifications import (
     schedule_addresses,
 )
 from tests.support.plant_operations import make_plant
-from tests.support.provider_rows import ProviderSystem, with_provider_rows
 from tests.support.support_visits import editing_on, operator_in_visit
-from tests.support.weather_loads import WeatherScenario
+from tests.support.weather_loads import WeatherScenario, shorten_history
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -281,10 +280,10 @@ def reclamation(
 )
 def test_workspace_lock_order(
     monkeypatch: pytest.MonkeyPatch,
-    operation: Callable[[pytest.MonkeyPatch, ProviderSystem, Plant], Callable[[], object]],
+    operation: Callable[[pytest.MonkeyPatch, System, Plant], Callable[[], object]],
 ) -> None:
     system, plant, _linked = connected(monkeypatch)
-    run = operation(monkeypatch, with_provider_rows(system), plant)
+    run = operation(monkeypatch, system, plant)
 
     with lock_order() as order:
         run()
@@ -980,6 +979,7 @@ def weather_lock_order() -> Iterator[list[list[float]]]:
 def test_history_purchase_retry_and_expiry_take_platform_locks_last(
     weather: WeatherScenario,
 ) -> None:
+    shorten_history(weather)
     from pyracast.hosted_weather.models import WeatherFeed
     from pyracast.method_forecasts.weather_history_operations import (
         retry_weather_feed,
@@ -1083,8 +1083,8 @@ def test_an_access_probe_and_its_closing_take_platform_locks_without_a_morning_j
 def test_replacements_lock_the_workspace_before_units_without_locking_people(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
+
     from pyracast.forecast_method.contract import Member as WeatherMember
-    from pyracast.forecasts.models import CollectionJob
     from pyracast.method_forecasts.models import RetrospectiveUnit
     from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
     from pyracast.orchestration.reconcile import reconcile
@@ -1095,7 +1095,6 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
     from tests.support.retrospective import held_issue, held_run, retrospective_plant
 
     system, plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     held_issue(facts)
     count_stations(plant, system.admin, PLANNED)
     for model in (WeatherMember.GFS, WeatherMember.ICON_GLOBAL):

@@ -7,7 +7,6 @@ from django.conf import LazySettings
 from django.utils import timezone
 
 from pyracast.accounts.models import UserLanguagePreference
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.method_forecasts.models import (
     MethodSlotJob,
     SlotStatus,
@@ -19,6 +18,7 @@ from pyracast.method_forecasts.retrospective_runtime import deliver_retrospectiv
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase
+from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants.capacity import (
     CapacityArray,
     OtherGenerationSpec,

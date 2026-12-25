@@ -39,6 +39,7 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
 )
+from tests.support.delivery_health import health_count
 from tests.support.forecast_replay import (
     FIRST,
     HOUR,
@@ -679,11 +680,6 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
     assert st2.lane == ForecastUpdateLane.FORWARD
 
     # Ensure no live work blocks the forward lane at delivery time.
-    from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
-
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
 
     real_forecast = issue_mod.forecast
     in_fit = threading.Event()
@@ -958,7 +954,6 @@ def test_fresh_catch_up_of_old_revision_is_overdue_only_after_threshold_from_act
     from django.db import transaction
 
     from pyracast.method_forecasts.forecast_update_scope import target_due_since
-    from pyracast.orchestration.delivery_health import delivery_health
     from pyracast.plants.models import MeasurementBasis, wake_forecast_updates
     from pyracast.plants.operations import activate_configuration
     from pyracast.plants.parameters import PlantParameters
@@ -1009,15 +1004,9 @@ def test_fresh_catch_up_of_old_revision_is_overdue_only_after_threshold_from_act
     assert bg_state.lane == ForecastUpdateLane.BACKGROUND
     assert fwd_state.due_since == activation_at
     assert bg_state.due_since == activation_at
-    assert delivery_health(first_cycle).counts["overdue_forecast_updates"] == 0
-    assert (
-        delivery_health(activation_at + timedelta(minutes=29)).counts["overdue_forecast_updates"]
-        == 0
-    )
-    assert (
-        delivery_health(activation_at + timedelta(minutes=31)).counts["overdue_forecast_updates"]
-        == 1
-    )
+    assert health_count("overdue_forecast_updates", first_cycle) == 0
+    assert health_count("overdue_forecast_updates", activation_at + timedelta(minutes=29)) == 0
+    assert health_count("overdue_forecast_updates", activation_at + timedelta(minutes=31)) == 1
 
     rp.at(activation_at + timedelta(minutes=5))
     for forward_state in ForecastUpdateState.objects.filter(
@@ -1028,15 +1017,11 @@ def test_fresh_catch_up_of_old_revision_is_overdue_only_after_threshold_from_act
         plant=rp.plant, lane=ForecastUpdateLane.FORWARD
     ).exists()
     assert (
-        delivery_health(activation_at + timedelta(hours=23, minutes=59)).counts[
-            "overdue_forecast_updates"
-        ]
+        health_count("overdue_forecast_updates", activation_at + timedelta(hours=23, minutes=59))
         == 0
     )
     assert (
-        delivery_health(activation_at + timedelta(hours=24, minutes=1)).counts[
-            "overdue_forecast_updates"
-        ]
+        health_count("overdue_forecast_updates", activation_at + timedelta(hours=24, minutes=1))
         == 1
     )
 
@@ -1072,21 +1057,14 @@ def test_fresh_catch_up_of_old_revision_is_overdue_only_after_threshold_from_act
     reconcile_forecast_updates(reactivated_at + timedelta(minutes=1))
     restored_state = ForecastUpdateState.objects.get(plant=restored.plant, call_scope="ahead")
     assert restored_state.due_since == reactivated_at
-    assert (
-        delivery_health(reactivated_at + timedelta(minutes=1)).counts["overdue_forecast_updates"]
-        == 0
-    )
-    assert (
-        delivery_health(reactivated_at + timedelta(minutes=31)).counts["overdue_forecast_updates"]
-        == 1
-    )
+    assert health_count("overdue_forecast_updates", reactivated_at + timedelta(minutes=1)) == 0
+    assert health_count("overdue_forecast_updates", reactivated_at + timedelta(minutes=31)) == 1
 
 
 def test_issue_published_behind_older_edit_is_due_from_publication_not_edit(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    from pyracast.orchestration.delivery_health import delivery_health
 
     day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
     edit_at = LIVE_SLOT + timedelta(minutes=5)
@@ -1106,18 +1084,13 @@ def test_issue_published_behind_older_edit_is_due_from_publication_not_edit(
     deliver_method_issue(job_a.pk)
     rp_a.plant.refresh_from_db()
     assert rp_a.plant.forecast_updates_dirty_since == published_at
-    assert delivery_health(published_at).counts["overdue_forecast_updates"] == 0
+    assert health_count("overdue_forecast_updates", published_at) == 0
 
     reconcile_forecast_updates(published_at + timedelta(minutes=1))
     state_a = ForecastUpdateState.objects.get(plant=rp_a.plant, call_scope="ahead")
     assert state_a.due_since == published_at
-    assert (
-        delivery_health(published_at + timedelta(minutes=1)).counts["overdue_forecast_updates"] == 0
-    )
-    assert (
-        delivery_health(published_at + timedelta(minutes=31)).counts["overdue_forecast_updates"]
-        == 1
-    )
+    assert health_count("overdue_forecast_updates", published_at + timedelta(minutes=1)) == 0
+    assert health_count("overdue_forecast_updates", published_at + timedelta(minutes=31)) == 1
 
     rp_a.at(published_at + timedelta(minutes=2))
     for open_state in ForecastUpdateState.objects.filter(plant=rp_a.plant):
@@ -1134,13 +1107,8 @@ def test_issue_published_behind_older_edit_is_due_from_publication_not_edit(
     reconcile_forecast_updates(published_at + timedelta(minutes=1))
     state_b = ForecastUpdateState.objects.get(plant=rp_b.plant, call_scope="ahead")
     assert state_b.due_since == published_at
-    assert (
-        delivery_health(published_at + timedelta(minutes=1)).counts["overdue_forecast_updates"] == 0
-    )
-    assert (
-        delivery_health(published_at + timedelta(minutes=31)).counts["overdue_forecast_updates"]
-        == 1
-    )
+    assert health_count("overdue_forecast_updates", published_at + timedelta(minutes=1)) == 0
+    assert health_count("overdue_forecast_updates", published_at + timedelta(minutes=31)) == 1
 
 
 def test_outstanding_target_keeps_age_across_retry_suspension_requeue_and_unrelated_edit(
@@ -1149,7 +1117,6 @@ def test_outstanding_target_keeps_age_across_retry_suspension_requeue_and_unrela
 ) -> None:
     from unittest.mock import patch
 
-    from pyracast.orchestration.delivery_health import delivery_health
     from pyracast.trash import restore_region, trash_region
 
     rp = _seed_plant(monkeypatch, settings, label="preserve_age", seed_weather=True)
@@ -1194,7 +1161,7 @@ def test_outstanding_target_keeps_age_across_retry_suspension_requeue_and_unrela
     reconcile_forecast_updates(restored_at)
     state.refresh_from_db()
     assert state.due_since == t1
-    assert delivery_health(restored_at).counts["overdue_forecast_updates"] == 1
+    assert health_count("overdue_forecast_updates", restored_at) == 1
 
     claim_at = restored_at + timedelta(minutes=1)
     rp.at(claim_at)
@@ -1213,7 +1180,6 @@ def test_retargeting_to_older_revision_uses_activation_time_in_reconcile_and_wor
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    from pyracast.orchestration.delivery_health import delivery_health
 
     day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
     t1 = LIVE_SLOT + timedelta(hours=1)
@@ -1236,8 +1202,8 @@ def test_retargeting_to_older_revision_uses_activation_time_in_reconcile_and_wor
     reconcile_forecast_updates(t3 + timedelta(minutes=1))
     state_a.refresh_from_db()
     assert state_a.due_since == t3
-    assert delivery_health(t3 + timedelta(minutes=1)).counts["overdue_forecast_updates"] == 0
-    assert delivery_health(t3 + timedelta(minutes=31)).counts["overdue_forecast_updates"] == 1
+    assert health_count("overdue_forecast_updates", t3 + timedelta(minutes=1)) == 0
+    assert health_count("overdue_forecast_updates", t3 + timedelta(minutes=31)) == 1
 
     rp_a.at(t3 + timedelta(minutes=2))
     for open_state in ForecastUpdateState.objects.filter(plant=rp_a.plant):
@@ -1282,11 +1248,11 @@ def test_retargeting_to_older_revision_uses_activation_time_in_reconcile_and_wor
     assert state_b.status == ForecastUpdateStatus.PENDING
     assert state_b.attempts == 0
     assert state_b.due_since == t3
-    assert delivery_health(t3 + timedelta(minutes=1)).counts["overdue_forecast_updates"] == 0
-    assert delivery_health(t3 + timedelta(minutes=31)).counts["overdue_forecast_updates"] == 1
+    assert health_count("overdue_forecast_updates", t3 + timedelta(minutes=1)) == 0
+    assert health_count("overdue_forecast_updates", t3 + timedelta(minutes=31)) == 1
     rp_b.at(t3 + timedelta(minutes=2))
     reconcile_forecast_updates(t3 + timedelta(minutes=2))
     state_b.refresh_from_db()
     assert state_b.due_since == t3
-    assert delivery_health(t3 + timedelta(minutes=2)).counts["overdue_forecast_updates"] == 0
-    assert delivery_health(t3 + timedelta(minutes=31)).counts["overdue_forecast_updates"] == 1
+    assert health_count("overdue_forecast_updates", t3 + timedelta(minutes=2)) == 0
+    assert health_count("overdue_forecast_updates", t3 + timedelta(minutes=31)) == 1

@@ -30,10 +30,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 CLEAN = dict.fromkeys(
     (
-        "forecasts_collectionjob",
         "metering_epiascollectionjob",
         "metering_directoryrefresh",
-        "plants_calibrationrun",
         "plants_productionimportjob",
         "notifications_notificationdelivery",
         "notifications_outboundmail",

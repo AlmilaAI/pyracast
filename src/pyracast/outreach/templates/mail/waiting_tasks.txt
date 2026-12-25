@@ -1,0 +1,11 @@
+{% load i18n %}{% autoescape off %}Pyracast
+
+{{ title }}
+{% for line in lines %}
+{{ line.text }}{% if line.offer %}
+{{ line.offer.plant_name }} · {{ line.offer.mail.firm_name }}{% endif %}{% if line.also_open %}
+{{ line.also_open }}{% endif %}
+{% blocktranslate with day=line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}
+{% endfor %}
+{% translate "Open the list" %}: {{ console_url }}
+{% endautoescape %}

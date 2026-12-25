@@ -683,7 +683,7 @@ def test_production_review_query_count_does_not_grow_with_existing_head_items(
             reason="Verified corrections",
             idempotency_key=uuid4(),
         )
-        request = ChangeRequest.objects.select_related("configuration__binding").get(pk=request.pk)
+        request = ChangeRequest.objects.select_related("configuration").get(pk=request.pk)
         with CaptureQueriesContext(connection) as captured:
             context = production_context(request)
         assert len(context) == count

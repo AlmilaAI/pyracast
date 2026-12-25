@@ -22,11 +22,11 @@ from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.lease import holding
 from pyracast.erasure import erase_account
 from pyracast.errors import ConflictError, DomainError, ForbiddenError
-from pyracast.forecasts.models import RestoreHold
 from pyracast.mail.errors import DeliveryUncertainError, MailFailure, NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.transmitting import transmitting_mail
 from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.models import RestoreHold
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import departure, operations, queue
 from pyracast.outreach.models import (
@@ -46,6 +46,7 @@ from pyracast.outreach.refusals import address_digest, refuse_by_link, refused
 from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.outreach.wording import hints, refuse_figures_and_verdicts
 from tests.support.concurrency import behind_open_transaction
+from tests.support.delivery_health import alarm_count
 from tests.support.notifications import SLOT, ready
 from tests.support.outreach import (
     CONNECTED,
@@ -376,7 +377,7 @@ def test_a_refused_credential_alarms_until_a_mail_leaves(
     mailbox.on_open = fails(NotSentError(code=MailFailure.CREDENTIALS_REJECTED))
     queue.send_outreach_mail(row.pk, LEAVES)
     assert status(row) == ("draft", HeldBack.CREDENTIAL_REFUSED)
-    assert delivery_health(LEAVES).alarms["outreach_mailbox_refused"] == 1
+    assert alarm_count("outreach_mailbox_refused", LEAVES) == 1
 
     mailbox.on_open = None
     queue.send_outreach_mail(plan(operator, row.submission, NOON)[0].pk, LEAVES)

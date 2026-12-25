@@ -15,6 +15,7 @@ class Mode(StrEnum):
 
 class Road(StrEnum):
     PAID = "paid"
+    DWD = "dwd"
     STORE = "store"
     FREE = "free"
 
@@ -22,11 +23,14 @@ class Road(StrEnum):
 # The services that give the weather of each mode, in the order they are asked. All of them hold
 # the same product, model, run and grid; what a run is stored as does not depend on the road.
 # None is always first with a new run: the services had ICON minutes before the store, GFS after it.
-# The provider's public store holds named runs only (HOSTS in client.py).
+# The provider's public store holds named runs only (HOSTS in client.py). The run of the German
+# weather service comes from its own files, read once for all points before the first look.
 ROADS: Mapping[Mode, tuple[Road, ...]] = {
-    Mode.PAID: (Road.PAID, Road.STORE, Road.FREE),
+    Mode.PAID: (Road.PAID, Road.DWD, Road.STORE, Road.FREE),
     Mode.FREE: (Road.FREE,),
 }
+# Public files, which count against no allowance.
+OPEN_FILES = (Road.DWD, Road.STORE)
 
 
 @dataclass(frozen=True, kw_only=True)

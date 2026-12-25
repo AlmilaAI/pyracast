@@ -283,7 +283,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
-from pyracast.forecasts.models import CollectionJob
+from pyracast.notifications.models import NotificationDelivery
 
 
 def test_flagged(var_state: str, cond: bool) -> None:
@@ -306,7 +306,7 @@ def test_flagged(var_state: str, cond: bool) -> None:
 
 
 def test_allowed(cond: bool) -> None:
-    CollectionJob.objects.filter(pk=1).update(status="succeeded")
+    NotificationDelivery.objects.filter(pk=1).update(status="sent")
     MeterRequirement.objects.filter(pk=1).update(status="superseded")
     MeterRequirement.objects.create(status="pending")
     OfficialScheduleJob.objects.filter(pk=1).update(status=EpiasJobStatus.FAILED)

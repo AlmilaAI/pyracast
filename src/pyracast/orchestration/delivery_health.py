@@ -40,7 +40,6 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
 from pyracast.background.retry_policy import MAIL
 from pyracast.epias import TIMEZONE
-from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, RestoreHold
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
@@ -117,6 +116,7 @@ from pyracast.notifications.update_delivery import PARKED
 from pyracast.notifications.update_delivery import WAITING as REMINDER_WAITING
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus, RestoreHold
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.outreach.models import SenderDetails
 from pyracast.plants import production_import_jobs as import_jobs
@@ -637,10 +637,7 @@ CHECKS: tuple[Check, ...] = (
         "deliveries",
         lambda window: _recent(
             window,
-            forecast_kind__in=(
-                PreparedMessageKind.SAVED_COMPLETE,
-                PreparedMessageKind.SAVED_PARTIAL,
-            ),
+            forecast_kind=PreparedMessageKind.SAVED_COMPLETE,
         ),
         alarm=False,
     ),

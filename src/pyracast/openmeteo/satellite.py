@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -30,6 +30,7 @@ WEST, EAST = -20, 60
 
 GHI_VARIABLE = "shortwave_radiation"
 MAX_IRRADIANCE_WM2 = 1600
+CELL_WITHIN_DEGREES = 0.25
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +138,14 @@ def _get(
     names = {
         model: GHI_VARIABLE if len(models) == 1 else f"{GHI_VARIABLE}_{model}" for model in models
     }
-    latitude, longitude, hours = _decode(payload, asked, tuple(names.values()))
+    ends = [asked.start + (index + 1) * HOUR for index in range((asked.end - asked.start) // HOUR)]
+    latitude, longitude, hours = decode_light(
+        payload,
+        (asked.latitude, asked.longitude),
+        ends,
+        tuple(names.values()),
+        within_degrees=CELL_WITHIN_DEGREES,
+    )
     not_passed = (None,) * ((request.end - asked.end) // HOUR)
     ghi_wm2 = {model: (*hours[name], *not_passed) for model, name in names.items()}
     return SatelliteLight(request.start, ghi_wm2, latitude, longitude, record)
@@ -155,27 +163,29 @@ def _bad_response() -> OpenMeteoError:
     return OpenMeteoError("invalid_provider_schema", retryable=False)
 
 
-def _decode(
-    payload: object, request: SatelliteRequest, variables: tuple[str, ...]
+def decode_light(
+    payload: object,
+    place: tuple[float, float],
+    hour_ends: Sequence[datetime],
+    variables: tuple[str, ...],
+    *,
+    within_degrees: float,
 ) -> tuple[float, float, dict[str, list[float | None]]]:
+    """The answer's place and each variable's light in W/m², None for an impossible value."""
     if not isinstance(payload, dict) or payload.get("utc_offset_seconds") != 0:
         raise _bad_response()
     latitude, longitude = (_number(payload.get(name)) for name in ("latitude", "longitude"))
     if (
         latitude is None
         or longitude is None
-        or abs(latitude - request.latitude) > 0.25
-        or abs((longitude - request.longitude + 180) % 360 - 180) > 0.25
+        or abs(latitude - place[0]) > within_degrees
+        or abs((longitude - place[1] + 180) % 360 - 180) > within_degrees
     ):
         raise _bad_response()
     hourly, units = payload.get("hourly"), payload.get("hourly_units")
     if not isinstance(hourly, dict) or not isinstance(units, dict):
         raise _bad_response()
-    count = (request.end - request.start) // HOUR
-    expected = [
-        (request.start + (index + 1) * HOUR).isoformat(timespec="minutes")[:-6]
-        for index in range(count)
-    ]
+    expected = [end.isoformat(timespec="minutes")[:-6] for end in hour_ends]
     if hourly.get("time") != expected:
         raise _bad_response()
     hours = {}

@@ -12,6 +12,9 @@ Scans in `.github/workflows/` and Dependabot keep known vulnerabilities out of p
 - Results follow today's advisory databases, so an unchanged commit can turn red. Release re-runs only the
   image scans; a daily image rescan and a daily dependency audit report advisories published after a green
   run.
+- An automatic release keeps the serving gateway, PostgreSQL and RabbitMQ images while their folders are
+  unchanged. When the daily rescan is red but `main` is green, dispatch CI on `main` and, once it passed,
+  Release: only a dispatched release installs the rebuilt images.
 - An enabled Sonar quality gate is part of `CI result`; CodeQL findings stay in GitHub code scanning and gate
   nothing. The CI scan step gets one waited retry when its first try fails, so a short connection fault does
   not fail the job while a failing quality gate still does.

@@ -245,6 +245,7 @@
         "awaitingSetup": "Yönetici tamamlayacak",
         "forecastEmail": "Tahmin e-postası: {state}",
         "tomorrowTotal": "Yarın <strong>{energy}</strong>",
+        "tomorrowProvisional": "geçici tahmin",
         "tomorrowNone": "Yarın için tahmin yok.",
         "tomorrowIncomplete": "Yarının tahmininde bazı saatler eksik.",
         "tomorrowReading": "Yarının tahmini yükleniyor…",
@@ -465,7 +466,6 @@
         "PreparedMessageKind": {
             "current": "Tahmin",
             "saved_complete": "Daha yeni tahmin verisi alınamadı.",
-            "saved_partial": "Bazı saatlerin verisi eksik.",
             "unavailable": "Tahmin verisi yok."
         },
         "WorkspaceRole": {

@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta
-from uuid import uuid4
 
 import pytest
 from django.conf import LazySettings
@@ -11,7 +10,6 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import Scope, _claim, deliver_method_issue
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
@@ -19,7 +17,6 @@ from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register
 from pyracast.plants.models import MethodIssue
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.domain import NOW
 from tests.support.method_issues import (
     SLOT,
     enroll,
@@ -30,8 +27,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.morning import weather
-from tests.support.provider_rows import with_provider_rows
-from tests.support.trash_operations import provider_sibling_plant
+from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -47,27 +43,9 @@ def worker(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> None:
     fake_version(monkeypatch)
 
 
-@pytest.mark.parametrize(
-    "fault",
-    ["disabled", "unauthorized", "rotated", "quota-one", "quota-two", "refused", "blocked"],
-)
-def test_forecasts_issue_once_in_the_morning_during_provider_faults(
-    monkeypatch: pytest.MonkeyPatch, worker: None, fault: str
-) -> None:
+def test_forecasts_issue_once_in_the_morning(monkeypatch: pytest.MonkeyPatch, worker: None) -> None:
     system, plant = neutral_plant(monkeypatch)
-    system = with_provider_rows(system)
     enroll(system, plant, monkeypatch)
-    account = system.account
-    changes: dict[str, dict[str, object]] = {
-        "disabled": {"enabled": False},
-        "unauthorized": {"authorized_at": None},
-        "rotated": {"credential_revision": account.credential_revision + 1},
-        "quota-one": {"daily_quota": 1},
-        "quota-two": {"daily_quota": 2},
-        "refused": {"authentication_failed_revision": account.credential_revision},
-        "blocked": {"request_blocked_until": SLOT + timedelta(days=1)},
-    }
-    type(account).objects.filter(pk=account.pk).update(**changes[fault])
     broker = StubBroker()
     actors = register_actors(broker)
     point_actor, actor = actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor]
@@ -95,53 +73,6 @@ def test_forecasts_issue_once_in_the_morning_during_provider_faults(
     for saved_slot in (EARLY, SLOT):
         dispatch_method_issues(point_actor, actor, saved_slot + FIVE_SECONDS)
     assert not MethodSlotJob.objects.filter(plant=plant, slot_at__in=(EARLY, SLOT)).exists()
-
-
-@pytest.mark.parametrize(
-    ("status", "lease_minutes"),
-    [
-        ("pending", None),
-        ("running", 5),
-        ("running", -1),
-        ("retry", None),
-        ("succeeded", None),
-        ("failed", None),
-        ("stale", None),
-        (None, None),
-    ],
-    ids=["pending", "running", "expired", "retry", "succeeded", "failed", "stale", "absent"],
-)
-def test_method_publication_is_independent_of_same_slot_collection(
-    monkeypatch: pytest.MonkeyPatch, status: str | None, lease_minutes: int | None
-) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    system = with_provider_rows(system)
-    enroll(system, plant, monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: MORNING + FIVE_SECONDS)
-    if status is not None:
-        CollectionJob.objects.create(
-            binding=system.binding,
-            endpoint="forecasts",
-            scheduled_for=MORNING,
-            available_at=MORNING,
-            target_date=MORNING.date() + timedelta(days=1),
-            status=status,
-            lease_token=None if lease_minutes is None else uuid4(),
-            lease_expires_at=None
-            if lease_minutes is None
-            else MORNING + timedelta(minutes=lease_minutes),
-        )
-    broker = StubBroker()
-    actors = register_actors(broker)
-    point_actor, actor = actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor]
-    assert dispatch_method_issues(point_actor, actor, MORNING + FIVE_SECONDS).published == 2
-    job = MethodSlotJob.objects.get(plant=plant, slot_at=MORNING)
-    assert (
-        Message.decode(broker.queues[actor.queue_name].get_nowait()).actor_name
-        == MORNING_WEATHER.actor
-    )
-    assert Message.decode(broker.queues[actor.queue_name].get_nowait()).args == (job.pk,)
-    assert broker.queues[actor.queue_name].empty()
 
 
 @pytest.mark.parametrize(
@@ -223,23 +154,13 @@ def test_claim_rechecks_approval_and_the_morning_clock(
 
 
 @pytest.mark.parametrize("count", [1, 3])
-def test_method_scheduling_and_claim_do_not_read_provider_collection(
+def test_method_scheduling_and_claim_stay_within_their_queries(
     monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
-    plain, plant = neutral_plant(monkeypatch)
-    system = with_provider_rows(plain)
+    system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     for _ in range(count - 1):
-        other = provider_sibling_plant(system)
-        enroll(system, other, monkeypatch)
-        binding = other.region.approved_binding
-        assert binding is not None
-        CollectionJob.objects.create(
-            binding=binding,
-            scheduled_for=NOW,
-            available_at=NOW,
-            target_date=NOW.date() + timedelta(days=1),
-        )
+        enroll(system, sibling_plant(system), monkeypatch)
     from pyracast.hosted_weather.models import WeatherFeed
 
     points_due = WeatherFeed.objects.count()
@@ -273,7 +194,3 @@ def test_method_scheduling_and_claim_do_not_read_provider_collection(
     counts = (len(idle) - points[0], len(due) - points[1], len(claim))
     limits = {1: (5, 10, 13), 3: (11, 26, 13)}[count]
     assert all(actual <= limit for actual, limit in zip(counts, limits, strict=True)), counts
-    queries = [str(row["sql"]) for batch in (idle, due, claim) for row in batch.captured_queries]
-    assert not [sql for sql in queries if "connections_provideraccount" in sql], counts
-    assert not [sql for sql in queries if "connections_sitebinding" in sql], counts
-    assert not [sql for sql in queries if "forecasts_collectionjob" in sql], counts

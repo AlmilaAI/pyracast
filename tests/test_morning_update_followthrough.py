@@ -11,13 +11,10 @@ from django.utils import timezone
 from pyracast.accounts.models import UserLanguagePreference
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.models import WeatherGridChange
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.metering.jobs import _current
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.scheduler import enqueue_initial_backfill
-from pyracast.method_forecasts import runtime
 from pyracast.method_forecasts.fetching import RunCheck, RunOutcome
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.grid_cells import get_grid_change_detail
@@ -27,14 +24,15 @@ from pyracast.method_forecasts.retrospective import Slot, computable_period, req
 from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.orchestration.dispatcher import record_dispatch_phase
+from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
 from pyracast.update_clock import in_update_window
 from tests.support.api import verified_admin
-from tests.support.delivery_health import answering_broker, weather_issue
+from tests.support.delivery_health import answering_broker, health_count, weather_issue
 from tests.support.domain import System
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
-from tests.support.metering import NEXT_NIGHT, connect, connected, night_jobs
+from tests.support.metering import NEXT_NIGHT, connected, night_jobs
 from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.retrospective import held_issue
 from tests.support.trash_operations import sibling, sibling_plant
@@ -531,8 +529,8 @@ def test_unreadable_weather_changes_mornings_at_the_last_check(
     run_check(today, 10, {Member.ICON_GLOBAL: RunOutcome.INVALID}, run_offset=-timedelta(hours=6))
 
     end = REFERENCE + timedelta(minutes=10)
-    assert delivery_health(end - timedelta(seconds=1)).counts["weather_unreadable"] == 1
-    assert delivery_health(end).counts["weather_unreadable"] == 0
+    assert health_count("weather_unreadable", end - timedelta(seconds=1)) == 1
+    assert health_count("weather_unreadable", end) == 0
 
 
 def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
@@ -625,48 +623,6 @@ def test_an_attention_card_tags_only_its_review_heading(
     assert tag not in action
     assert tag in review
     assert overview.count(tag) == 1
-
-
-def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.method_forecasts.scheduler import _schedule
-    from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-    from pyracast.notifications.reminder_slot import update_slot
-
-    system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
-    plant.refresh_from_db()
-    meter = connect(plant, system.admin)
-    at = REFERENCE.replace(hour=6)
-    job_ids = night_jobs(meter, NEXT_NIGHT)
-    job = EpiasCollectionJob.objects.get(
-        pk__in=job_ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
-    )
-    reminder = ReminderSchedule(region=plant.region)
-    delivery = NotificationDelivery(
-        schedule=reminder, region_revision=system.region.revision, scheduled_for=at
-    )
-    with CaptureQueriesContext(connection) as statements:
-        _schedule(facts, REFERENCE - timedelta(seconds=1))
-        _schedule(facts, REFERENCE)
-        method_job = MethodSlotJob.objects.get(plant=plant, slot_at=REFERENCE)
-        monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
-        assert (
-            runtime._claim(
-                runtime.Scope(method_job.pk, plant.pk, system.region.pk, system.tenant.pk)
-            )
-            is not None
-        )
-        assert update_slot(delivery, delivery.scheduled_for) == REFERENCE
-        computable_period(plant, at)
-        in_update_window(at)
-        night_jobs(meter, NEXT_NIGHT)
-        _current(job, REFERENCE)
-
-    assert not [
-        query["sql"] for query in statements if "forecasts_collectionschedule" in query["sql"]
-    ]
 
 
 def test_the_past_day_console_starts_a_calculation_without_a_time_input(
@@ -903,7 +859,7 @@ def test_grid_checks_match_weather_stored_at_the_rounded_plant_point(
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     client, _ = verified_admin()
 
-    assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == 1
+    assert health_count("weather_grid_cell_changed", REFERENCE) == 1
     page = client.get(f"/admin/weather-grid/{WeatherGridChange.objects.get().pk}/")
     assert [p.region_id for p in page.context["detail"].plants.items] == [plant.region_id]
 
@@ -929,7 +885,7 @@ def test_every_version_of_a_weather_run_can_record_a_grid_change(
     client, _ = verified_admin()
 
     expected = 1 if latest_changed else 2
-    assert delivery_health(REFERENCE).counts["weather_grid_cell_changed"] == expected
+    assert health_count("weather_grid_cell_changed", REFERENCE) == expected
     page = client.get("/admin/weather-grid/")
     assert [item.after.version for item in page.context["page"].items] == (
         [2] if latest_changed else [2, 1]

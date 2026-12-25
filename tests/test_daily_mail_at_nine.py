@@ -18,7 +18,6 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
-from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import finish_incident
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue, runtime
@@ -70,6 +69,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 NEVER = "23:59"
+UPKEEP = ("reconcile", "retention")
 QUIET_CHECKS = (
     "overdue_notifications",
     "regular_mail_not_planned",
@@ -91,7 +91,7 @@ def clocks(first: str, last: str, day: date = TODAY) -> list[datetime]:
         for moment in minutes
         if moment == start
         or moment.minute % 5 == 0
-        or at("08:50", day) <= moment <= at("09:12", day)
+        or at("08:55", day) <= moment <= at("09:10", day)
     ]
 
 
@@ -124,12 +124,15 @@ def dispatch(
     each: Callable[[datetime], None] = lambda _: None,
     day: date = TODAY,
 ) -> list[str]:
-    """The dispatcher and the workers at each clock; the clock of each email that left."""
+    """The dispatcher and the workers at each clock; the clock of each email that left.
+
+    Upkeep of other records takes no part in an email and runs every quarter of an hour.
+    """
     left = []
     for moment in clocks(first, last, day):
         morning.now = moment
         each(moment)
-        morning.cycle(moment)
+        morning.cycle(moment, leave_out=() if moment.minute % 15 == 0 else UPKEEP)
         left += mails(morning.now)
     return left
 
@@ -440,7 +443,6 @@ def test_an_outage_saved_around_nine_reaches_the_plant(
     icon_arrives(morning, NEVER)
 
     def outage(moment: datetime) -> None:
-        CollectionJob.objects.update(status="succeeded")
         if moment == at(saved):
             stop = morning.outage(at("00:00"), None)
             assert stop.revisions.get().created_at == at(saved)
@@ -490,7 +492,8 @@ def test_an_afternoon_email_leaves_at_its_minute_while_late_weather_is_looked_fo
     held_before(morning)
     icon_arrives(morning, NEVER)
 
-    assert dispatch(morning, "08:40", "15:00") == ["14:00"]
+    assert dispatch(morning, "08:40", "09:30") == []
+    assert dispatch(morning, "13:50", "14:30") == ["14:00"]
 
 
 def test_every_plant_gets_its_email_at_nine(morning: Morning) -> None:
@@ -663,6 +666,29 @@ def test_the_release_before_shows_and_mails_the_stored_forecast_and_lowers_it_fo
     assert 0 < _energy(updated) < _energy(newest)
     assert _mails()[-1].method_issue_version == updated
     assert _shown_mwh(morning) == pytest.approx(_energy(updated))
+
+
+@pytest.mark.usefixtures("later_schema")
+def test_figures_that_replaced_a_later_release_follow_the_record(morning: Morning) -> None:
+    held_before(morning)
+    _by_panels(morning)
+    with _later_release(morning):
+        assert dispatch(morning, "08:40", "08:55") == []
+    newest = morning.rows().get(target_date=TOMORROW, slot_at=REFERENCE)
+    morning.now = at("10:31")
+    morning.outage(at("00:00"), None, panels_mw=30.0)
+    dispatch(morning, "10:32", "10:45")
+    lowered = newest.versions.get()
+    assert lowered.payloads["60"]["model_version"] == VERSION
+
+    morning.monkeypatch.setitem(SHARE, VERSION, 0.4)  # what the shorter record now gives
+    morning.now = at("10:46")
+    morning.outage(at("00:00", TODAY - DAY), at("00:00"))
+    dispatch(morning, "10:47", "11:15")
+
+    followed = newest.versions.latest("version_number")
+    assert followed.payloads["60"]["model_version"] == VERSION
+    assert _energy(followed) < _energy(lowered)
 
 
 @pytest.mark.usefixtures("later_schema")

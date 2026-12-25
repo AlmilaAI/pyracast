@@ -1,11 +1,18 @@
 from pyracast.openmeteo.access import ROADS, Mode, Road
 from pyracast.openmeteo.client import HOSTS, Endpoint
+from pyracast.openmeteo.series import Model
 
 from .capacity import account_refusal, refused_satellites
 from .models import WeatherService
+from .plan import HistoryItem
 
 # The history also asks for fixed leads, so only a road that has them carries it.
 HISTORY_ENDPOINT = Endpoint.PREVIOUS_RUNS
+
+
+def may_bring(road: Road, item: HistoryItem) -> bool:
+    """The German weather service has its own model, of which the run of 00 UTC is read."""
+    return road != Road.DWD or (item.model == Model.ICON_GLOBAL and item.window.start.hour == 0)
 
 
 def _closed(road: Road, endpoint: Endpoint) -> str:

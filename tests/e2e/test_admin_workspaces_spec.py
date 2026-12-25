@@ -2,9 +2,13 @@ import socket
 from datetime import date
 
 import pytest
+from allauth.account.models import EmailAddress
+from django.utils import timezone
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
 from pyracast.plants.models import Plant
+from pyracast.regions.models import RegionStatus
+from pyracast.regions.review import set_review_status
 from tests.support.browser import run_spec, seed_accounts, seed_forecast_days, seed_other_workspace
 from tests.support.gateway import Gateway
 from tests.support.hosted_weather import refuse_socket
@@ -32,6 +36,10 @@ def test_a_platform_administrator_creates_a_workspace_with_a_plant_and_manages_m
     accounts = seed_accounts()
     seed_forecast_days(accounts.system)
     other = seed_other_workspace()
+    EmailAddress.objects.create(
+        user=other.removable, email=other.removable.email, verified=True, primary=True
+    )
+    set_review_status(other.region, RegionStatus.APPROVED, now=timezone.now())
 
     run_spec(
         "admin-workspaces.spec.ts",

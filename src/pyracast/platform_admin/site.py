@@ -28,11 +28,13 @@ from pyracast.accounts.security import (
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
+    firm_mail,
     grid_review,
     layout_views,
     market_collection,
     outreach,
     outreach_comparison,
+    outreach_invoices,
     outreach_leads,
     outreach_offers,
     outreach_several,
@@ -285,6 +287,11 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_tenant_administrator",
             ),
             (
+                f"{WORKSPACE}forecast-emails/",
+                partial(firm_mail.forecast_emails, site=self),
+                "workspace_tenant_mail",
+            ),
+            (
                 f"{WORKSPACE}invitations/new/",
                 partial(tenant_views.new_invitation, site=self),
                 "workspace_invitation_new",
@@ -309,6 +316,7 @@ class PlatformAdminSite(admin.AdminSite):
                 outreach_comparison.pages(self),
                 outreach_leads.pages(self),
                 outreach_offers.pages(self),
+                outreach_invoices.pages(self),
                 outreach_several.pages(self),
             ),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),

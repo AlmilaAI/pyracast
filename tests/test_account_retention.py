@@ -30,8 +30,8 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.background import failures
-from pyracast.forecasts.models import DispatcherStatus
 from pyracast.orchestration import dispatcher as dispatch
+from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from pyracast.retention import RETENTION as SWEEPS

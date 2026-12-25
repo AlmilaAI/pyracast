@@ -118,5 +118,5 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
 - Messages never carry stack or database text. A server error names its logged traceback by request id; a
   lock wait, deadlock or statement timeout answers with its own retryable code.
 - Customer bodies never name a provider, weather model or method: serializers allowlist fields and
-  `pyracast.api.renderers.CustomerJSONRenderer` strips the rest. Allauth answers, middleware refusals, the
-  console, health checks and mail bypass that renderer and must never carry provider detail.
+  nothing filters the answer afterwards. Allauth answers, middleware refusals, the console, health checks and
+  mail must never carry provider detail either.

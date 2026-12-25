@@ -7,13 +7,13 @@ from django.utils import timezone
 
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import OutboundMailKind
-from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus
 from pyracast.metering.models import EpiasJobError, EpiasJobStatus, OfficialScheduleJob
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.orchestration.delivery_health import CHECKS, delivery_health
+from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import Plant
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import NOW, answering_broker, dispatched
+from tests.support.delivery_health import NOW, answering_broker, dispatched, health_count
 from tests.support.domain import System, make_system
 from tests.support.notifications import store
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
@@ -162,6 +162,8 @@ def test_the_printed_report_keeps_every_key_with_its_type_on_degraded_and_health
     assert failed is True
     assert report["invalid_reminder_recipients"] == 1
     assert report["overdue_outbound_mail"] == 1
+    alone = {item.key: health_count(item.key, NOW) for item in CHECKS}
+    assert alone == {key: report[key] for key in alone}
 
 
 @pytest.mark.django_db(transaction=True)

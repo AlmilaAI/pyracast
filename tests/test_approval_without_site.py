@@ -3,15 +3,12 @@ from html import unescape
 from pathlib import Path
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import OutboundMail, OutboundMailKind
 from pyracast.errors import MESSAGES, ConflictError, ErrorCode
-from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.plant_codes import propose_code
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -48,8 +45,7 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
     region = site_free.region
     url = reverse("admin:workspace_plant", args=(region.pk,))
     approval = site_free_approval(region)
-    with CaptureQueriesContext(connection) as queries:
-        response = site_free.client.post(url, approval, follow=True)
+    response = site_free.client.post(url, approval, follow=True)
 
     assert response.redirect_chain == [(f"{url}#weather-history", 302)]
     assert [str(message) for message in response.context["weather_history_notices"]] == [
@@ -63,7 +59,6 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
         1,
         APPROVED_AT,
     )
-    assert region.approved_binding_id is None
     configuration = site_free.plant.configurations.get()
     assert (configuration.revision, configuration.region_revision) == (1, 1)
     assert (configuration.latitude, configuration.longitude, configuration.timezone) == (
@@ -71,17 +66,10 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
         35,
         "Europe/Istanbul",
     )
-    assert configuration.binding_id is None
     events = AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED)
     mail = OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED)
     assert events.get().details == {"market_code": None}
     assert list(mail.values_list("recipient", flat=True)) == [site_free.member.email]
-    assert not CollectionJob.objects.exists()
-    assert not any(
-        query["sql"].lstrip().startswith(("INSERT", "UPDATE", "DELETE"))
-        and '"connections_' in query["sql"]
-        for query in queries.captured_queries
-    )
 
     repeated = site_free.client.post(url, approval, follow=True)
 
@@ -147,7 +135,6 @@ def test_an_earlier_location_page_cannot_approve_a_reapproved_plant(site_free: S
     assert AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED).count() == 2
     assert OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED).count() == 2
     assert site_free.plant.configurations.count() == 2
-    assert not CollectionJob.objects.exists()
 
 
 @pytest.mark.parametrize("moved", [False, True], ids=["first_approval", "after_move"])
@@ -257,10 +244,9 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         reason="Correct the plant location.",
     )
     region.refresh_from_db()
-    assert (region.status, region.revision, region.approved_binding_id, approvals.get()) == (
+    assert (region.status, region.revision, approvals.get()) == (
         RegionStatus.PENDING,
         2,
-        None,
         (None, None),
     )
     assert job.pk in pending_method_job_ids(moved_at)
@@ -322,7 +308,6 @@ def test_approved_plant_can_save_technical_details_and_connect_metering(
         configuration.timezone,
         configuration.production_start,
     ) == (1, 39, 35, "Europe/Istanbul", start)
-    assert configuration.binding_id is None
 
     metering = FixtureClient()
     verify_queued_meter(plant, site_free.operator, metering)
