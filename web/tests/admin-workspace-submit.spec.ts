@@ -209,15 +209,12 @@ test("a page that reads for long says so until it is shown again", async ({
           <script src="/admin-workspace.js" defer></script></html>`);
     try {
         await page.goto(`${origin}/admin/emails/comparison/`);
-        const [ofTheLink, ofTheForm] = [0, 1].map((index) =>
-            page.locator("body > * > [data-reading]").nth(index),
-        );
+        const ofTheLink = page.locator(".row-main [data-reading]");
+        const ofTheForm = page.locator("form [data-reading]");
         await page.getByRole("link", { name: "Comparison" }).click();
         await expect(ofTheLink).toHaveText("Reading");
         await expect(ofTheForm).toBeEmpty();
-        await page.evaluate(() =>
-            window.dispatchEvent(new Event("pageshow")),
-        );
+        await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
         await expect(ofTheLink).toBeEmpty();
         await page
             .getByRole("button", { name: "Continue" })
