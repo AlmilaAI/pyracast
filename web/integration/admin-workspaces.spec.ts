@@ -172,7 +172,7 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await page.getByRole("link", { name: /^Off for \d+ of \d+$/ }).click();
     await page.setViewportSize({ width: 320, height: 800 });
     await expect(
-        page.getByRole("group", { name: "Who gets the emails" }),
+        page.getByRole("group", { name: "People to add" }),
     ).toBeVisible();
     await checkPage(page, testInfo, "console-forecast-emails-mobile");
     await page.setViewportSize({ width: 1440, height: 1000 });

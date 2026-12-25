@@ -24,6 +24,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.recipients import workspace
+from pyracast.notifications.regular_plan import next_slot
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
@@ -134,7 +135,7 @@ def form(client: Client, firm: Firm) -> dict[str, Any]:
     context = client.get(firm.page).context
     return {
         "member_set": context["member_set"],
-        "plant": [row.shown_at for row, ticked in context["plants"] if ticked],
+        "plant": [row.shown_at for row, ticked, _ in context["plants"] if ticked],
         "to": [member.address for member, chosen in context["people"] if chosen],
     }
 
@@ -168,7 +169,7 @@ def test_the_page_proposes_the_silent_plants_and_the_administrator(
 
     response = console[0].get(firm.page)
 
-    assert [(row.name, ticked) for row, ticked in response.context["plants"]] == [
+    assert [(row.name, ticked) for row, ticked, _ in response.context["plants"]] == [
         ("Files through another", False),
         ("In review", False),
         ("Silent A", True),
@@ -181,7 +182,9 @@ def test_the_page_proposes_the_silent_plants_and_the_administrator(
         (firm.engineer.email, False),
     ]
     html = response.content.decode()
-    assert "Plants mailed at 09:00: 1 now, 4 with those suggested here." in html
+    assert (
+        "Plants calculated first for the 09:00 email: 1 now, 4 with those suggested here." in html
+    )
     assert "aggregator.example" not in html
     assert len(re.findall(r'<input type="checkbox" name="plant"[^>]* disabled>', html)) == 1
 
@@ -290,6 +293,93 @@ def test_a_member_who_leaves_during_the_press_gets_no_plant(firm: Firm) -> None:
     assert enabled(firm) == set()
 
 
+def test_a_member_whose_address_changes_during_the_press_is_not_saved_under_the_old_one(
+    firm: Firm,
+) -> None:
+    region = firm.silent_plant("Plant")
+    rows = list(firm.rows().values())
+    engineer = workspace(firm.tenant.pk).member(firm.engineer.email)
+    assert engineer is not None
+    EmailAddress.objects.filter(user=firm.engineer).update(email="new@firm.example")
+    User.objects.filter(pk=firm.engineer.pk).update(email="new@firm.example")
+    press = Press({region.pk: 1}, [engineer], member_set(firm.tenant.pk))
+
+    assert turn_on(firm.operator, firm.tenant, rows, press, timezone.now()) == {region.pk: LATER}
+    assert enabled(firm) == set()
+
+
+def test_the_only_chosen_member_leaving_during_the_press_refuses_every_plant(firm: Firm) -> None:
+    region = firm.silent_plant("Plant")
+    rows = list(firm.rows().values())
+    engineer = workspace(firm.tenant.pk).member(firm.engineer.email)
+    assert engineer is not None
+    press = Press({region.pk: 1}, [engineer], member_set(firm.tenant.pk))
+    Membership.objects.filter(user=firm.engineer).delete()
+
+    assert turn_on(firm.operator, firm.tenant, rows, press, timezone.now()) == {
+        region.pk: "The members changed. Check who gets the emails and press again."
+    }
+
+
+def test_a_plant_suspended_since_the_page_was_opened_is_refused(
+    console: tuple[Client, User], firm: Firm
+) -> None:
+    region = firm.plant("Plant")
+    firm.save(region, enabled=True, recipients=[firm.engineer.email])
+    page = form(console[0], firm)
+    page["plant"] = [row.shown_at for row in firm.rows().values()]
+    set_review_status(region, RegionStatus.SUSPENDED, now=timezone.now())
+
+    assert pressed(console[0], firm, page) == ["Plant: not turned on. Not approved yet."]
+    assert firm.rows()["Plant"].recipients == (firm.engineer.email,)
+
+
+def test_a_plant_suspended_during_the_press_is_not_reported_as_on(
+    console: tuple[Client, User], firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    region = firm.silent_plant("Plant")
+    page = form(console[0], firm)
+
+    def then_suspended(*pressed: Any) -> dict[int, str]:
+        refused = turn_on(*pressed)
+        set_review_status(region, RegionStatus.SUSPENDED, now=timezone.now())
+        return refused
+
+    monkeypatch.setattr(firm_mail, "turn_on", then_suspended)
+
+    assert pressed(console[0], firm, page) == ["Plant: On at 09:00, to 1 person. Not approved yet."]
+
+
+UNREAD = "Saving has ended, but its result could not be read. Check it on this page."
+
+
+def test_an_unreadable_result_does_not_say_that_nothing_was_saved(
+    console: tuple[Client, User], firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firm.silent_plant("Plant")
+    page = form(console[0], firm)
+    monkeypatch.setattr(
+        firm_mail, "has_settled_forecast", raising(OperationalError(), LockNotAvailable())
+    )
+
+    assert pressed(console[0], firm, page) == [UNREAD]
+    assert enabled(firm) == {"Plant"}
+
+    page = form(console[0], firm) | {"plant": [firm.rows()["Plant"].shown_at]}
+    monkeypatch.setattr(firm_mail, "has_settled_forecast", raising(DatabaseError()))
+    with pytest.raises(DatabaseError):
+        console[0].post(firm.page, page)
+
+
+def test_a_person_added_after_todays_mail_was_planned_gets_the_next_one(firm: Firm) -> None:
+    firm.save(firm.plant("Plant"), enabled=True, recipients=[firm.manager.email])
+    enqueue_due(at(9))
+    schedule = firm.rows()["Plant"].schedule
+
+    assert next_slot(schedule, at(9, 1), readers=[firm.manager.email]) == at(9)
+    assert next_slot(schedule, at(9, 1), readers=[firm.engineer.email]) == at(9) + timedelta(days=1)
+
+
 def test_a_refused_plant_is_named_and_does_not_stop_the_others(
     console: tuple[Client, User], firm: Firm
 ) -> None:
@@ -385,6 +475,25 @@ def test_addresses_from_outside_the_workspace_are_counted_not_shown(
     assert told.endswith(f"To: {firm.manager.email}, 1 other address.")
 
 
+def test_the_page_shows_who_stays_on_the_list_of_a_plant(
+    console: tuple[Client, User], firm: Firm
+) -> None:
+    firm.save(firm.plant("Everybody"), by=firm.manager, include_workspace_members=True)
+    firm.save(firm.plant("Two"), recipients=[firm.engineer.email, "plan@aggregator.example"])
+    firm.silent_plant("Nobody")
+
+    response = console[0].get(firm.page)
+
+    assert {row.name: kept for row, _, kept in response.context["plants"]} == {
+        "Everybody": "all members",
+        "Two": f"{firm.engineer.email}, 1 other address",
+        "Nobody": "",
+    }
+    html = response.content.decode()
+    assert "Off, saved by the company<br>Already on its list: all members</span>" in html
+    assert html.count("Already on its list") == 2
+
+
 def test_each_plant_says_how_its_mail_stands(firm: Firm) -> None:
     firm.plant("Never saved")
     firm.silent_plant("Off by us")
@@ -412,7 +521,7 @@ def test_each_plant_says_how_its_mail_stands(firm: Firm) -> None:
         "Never saved": ("Never saved", "", True),
         "Off by us": ("Off, saved by us", "", True),
         "Off by them": ("Off, saved by the company", "", True),
-        "Off with a reader": ("Off, 1 recipient saved", "", True),
+        "Off with a reader": ("Off, saved by us", "", True),
         "On": ("On at 09:00, to 2 people", "", False),
         "Ours": ("On, but only we get it", "", True),
         "Nobody": ("On, but nobody gets it", "", True),
@@ -485,6 +594,35 @@ def test_a_new_administrator_brings_up_the_plants_without_mail(
     html = hand_over(firm.manager, firm.engineer)
     assert "no forecast email" not in html
     assert f'<a href="{firm.page}">On for every plant</a>' in html
+
+
+def test_the_silent_plants_open_the_workspace_page_at_its_messages(
+    console: tuple[Client, User], firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firm.silent_plant("Plant")
+    url = f"/admin/workspaces/{firm.tenant.pk}/administrator/"
+    change = {"administrator": firm.engineer.pk, "expected_admin_id": firm.manager.pk}
+    top = f"/admin/workspaces/{firm.tenant.pk}/"
+
+    assert console[0].post(url, change)["Location"] == top
+
+    busy = raising(OperationalError(), LockNotAvailable())
+    monkeypatch.setattr(firm_mail, "mail_summary", busy)
+    change = {"administrator": firm.manager.pk, "expected_admin_id": firm.engineer.pk}
+    response = console[0].post(url, change, follow=True)
+
+    assert response.redirect_chain == [(top, 302)]
+    assert UNREAD in [str(message) for message in response.context["messages"]]
+    assert Membership.objects.get(user=firm.manager).role == WorkspaceRole.ADMIN
+
+
+def test_a_platform_administrator_does_not_count_as_the_company(firm: Firm) -> None:
+    colleague = "colleague@pyracast.example"
+    EmailAddress.objects.create(user=firm.operator, email=colleague, verified=True, primary=True)
+    firm.save(firm.plant("Plant"), enabled=True, recipients=[colleague])
+
+    row = firm.rows()["Plant"]
+    assert (row.situation, row.silent) == ("On, but only we get it", True)
 
 
 def test_an_internal_workspace_has_no_forecast_mail_step(

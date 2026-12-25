@@ -519,6 +519,10 @@ msgstr "Tüm işler."
 msgid "All workspaces"
 msgstr "Tüm çalışma alanları"
 
+#, python-format
+msgid "Already on its list: %(kept)s"
+msgstr "Zaten listede: %(kept)s"
+
 msgid "Already saved"
 msgstr "Zaten kayıtlı"
 
@@ -3381,12 +3385,6 @@ msgstr "Gözlem numarası"
 msgid "Off for %(silent)s of %(approved)s"
 msgstr "%(approved)s santralin %(silent)s tanesinde kapalı"
 
-#, python-format
-msgid "Off, %(count)s recipient saved"
-msgid_plural "Off, %(count)s recipients saved"
-msgstr[0] "Kapalı, %(count)s kayıtlı alıcı"
-msgstr[1] "Kapalı, %(count)s kayıtlı alıcı"
-
 msgid "Off, saved by the company"
 msgstr "Kapalı, firma kaydetti"
 
@@ -3756,6 +3754,9 @@ msgstr "Tarama bekliyor"
 msgid "People"
 msgstr "Kişiler"
 
+msgid "People to add"
+msgstr "Eklenecek kişiler"
+
 msgid "People who want no emails"
 msgstr "Yazmamızı istemeyenler"
 
@@ -3917,11 +3918,11 @@ msgstr "Santraller"
 
 #, python-format
 msgid ""
-"Plants mailed at 09:00: %(now)s now, %(proposed)s with those suggested here."
-" Forecasts are calculated one after another."
+"Plants calculated first for the 09:00 email: %(now)s now, %(proposed)s with "
+"those suggested here. Forecasts are calculated one after another."
 msgstr ""
-"09:00'da e-posta giden santral: şu an %(now)s, burada önerilenlerle "
-"%(proposed)s. Tahminler sırayla hesaplanır."
+"09:00 e-postası için önce hesaplanan santraller: şu an %(now)s, burada "
+"önerilenlerle %(proposed)s. Tahminler sırayla hesaplanır."
 
 msgid "Plants not forecast yet"
 msgstr "Henüz tahmin edilmeyen santraller"
@@ -4769,6 +4770,10 @@ msgid ""
 msgstr ""
 "Farklı koordinatlar kaydetmek açık konum değişikliği talebini reddeder ve "
 "santrali yeniden incelemeye alır."
+
+msgid ""
+"Saving has ended, but its result could not be read. Check it on this page."
+msgstr "Kayıt işlemi bitti ama sonucu okunamadı. Bu sayfadan kontrol edin."
 
 msgid ""
 "Saving this layout stops forecasts for this plant until this layout is "
@@ -6578,9 +6583,6 @@ msgstr "Önce hangi firma?"
 msgid "Who accepted?"
 msgstr "Kabul eden"
 
-msgid "Who gets the emails"
-msgstr "E-postaları kim alsın"
-
 msgid "Whole period (%(first)s – %(last)s)"
 msgstr "Tüm dönem (%(first)s – %(last)s)"
 
@@ -6768,6 +6770,9 @@ msgstr "yaklaşık %(duration)s; canlı işler uzatabilir."
 
 msgid "all attempts were used up."
 msgstr "tüm denemeler tükendi."
+
+msgid "all members"
+msgstr "tüm üyeler"
 
 msgid "and %(count)s more"
 msgid_plural "and %(count)s more"

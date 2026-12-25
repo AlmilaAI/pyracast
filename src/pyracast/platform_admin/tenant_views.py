@@ -186,7 +186,8 @@ def workspace_administrator(
             messages.success(request, _("%(member)s is now the workspace administrator.") % label)
         else:
             messages.info(request, _("%(member)s is already the workspace administrator.") % label)
-        remind_of_silent_plants(request, tenant)
+        if remind_of_silent_plants(request, tenant):
+            return redirect("admin:workspace_tenant", tenant_id=tenant.pk)
         return _workspace_section(tenant.pk, "members-title")
 
     return submitted(request, form, reassign) or form_page(
