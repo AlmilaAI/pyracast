@@ -90,6 +90,14 @@ def versions_by_record(prepared: Prepared) -> dict[date, str]:
     }
 
 
+def version_on_record(version: str, day: date, prepared: Prepared) -> str:
+    """The version itself, unless the day's record is too short for its correction."""
+    if version != OPEN_BLEND_V5_SHARED:
+        return version
+    counted = record_days(prepared.record).get(day, 0)
+    return version if counted >= LONG_RECORD_DAYS else OPEN_BLEND_V5
+
+
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:
     return method.forecast(version, inputs)
 

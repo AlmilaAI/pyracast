@@ -40,7 +40,6 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.customer_order import plant_rank
 from pyracast.shared_correction.centre_version import WithheldError
-from pyracast.shared_correction.version import OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, record_days
 from pyracast.stored_data import DamagedStoredDataError
 
 from . import issue
@@ -532,14 +531,6 @@ def _days_by_version(
     return {version: tuple(sorted(days[version])) for version in sorted(days)}
 
 
-def _version_for(row: MethodIssue, prepared: Prepared) -> str:
-    """The one of the issue, unless the changed record is too short for its correction."""
-    if row.version != OPEN_BLEND_V5_SHARED:
-        return row.version
-    counted = record_days(prepared.record).get(row.target_date, 0)
-    return row.version if counted >= issue.LONG_RECORD_DAYS else OPEN_BLEND_V5
-
-
 type _Answers = dict[date, tuple[str, ComputedDay]]
 
 
@@ -567,7 +558,10 @@ def _computed_days(
     call_issues: list[MethodIssue], prepared: Prepared
 ) -> dict[int, tuple[str, DayForecast]]:
     """The day of each issue, by the version it was issued with where that answers."""
-    versions = {row.pk: _version_for(row, prepared) for row in call_issues}
+    versions = {
+        row.pk: issue.version_on_record(row.version, row.target_date, prepared)
+        for row in call_issues
+    }
     by_version = {
         version: _by_version(version, days, prepared)
         for version, days in _days_by_version(call_issues, versions).items()
