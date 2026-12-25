@@ -21,14 +21,15 @@ per plant for today and the following two days.
   Reads show a refusal's counts only when it matches current configuration, capacity and facts.
 - `src/pyracast/method_forecasts/issue.py` picks each day's version
   [in one order](../FORECAST_METHOD.md#versions). The next version stands in where one fails
-  (`method_version_failed`) or withholds a day (`method_version_withheld`). A level above the declared power is stored as `facts_incomplete`.
+  (`method_version_failed`) or withholds a day (`method_version_withheld`). A level above the limit is stored as `facts_incomplete`.
   One customer-visible and one shadow row per plant, slot and day (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py`
   ([mailed plants first](background-processing.md), window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight). The window's last look, at 08:50 local,
   issues with the weather there is, ahead of the [email](forecast-email.md#the-daily-email); catch-up
-  runs half-hourly from 09:25.
+  runs half-hourly from 09:25 to 11:55 with the capacity recorded by then, so a corrected entry still brings
+  a refused day; a later correction waits for the next morning.
 - `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one `phase='shadow'` job at `10:15 UTC`
   for each plant with a daily email. It reads held `00 UTC` runs only; without a newer run or same-day
   baseline it ends `no_new_run` (`no_baseline`).

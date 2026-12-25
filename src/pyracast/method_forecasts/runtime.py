@@ -386,6 +386,14 @@ def _configuration(job: MethodSlotJob) -> PlantConfiguration | None:
     )
 
 
+def _declared_by(job: MethodSlotJob, check: datetime | DeferredCheck) -> datetime:
+    """A catch-up takes the capacity corrected before it, so a day refused for a wrong entry is
+    forecast the same morning."""
+    if isinstance(check, datetime) and check in catch_up_checks(job.slot_at):
+        return check
+    return job.slot_at
+
+
 def _await_weather(job: MethodSlotJob, now: datetime) -> None:
     window = window_checks(job.slot_at)
     job.check_retry = None
@@ -486,7 +494,8 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
         if job.check_retry and _withdrawn(job.check_retry["weather_ids"], now):
             job.check_retry = None
             job.save(update_fields=("check_retry",))
-        capacity = latest_capacity(job.plant_id, as_of=job.slot_at)
+        check = _peek_check(job, now)
+        capacity = latest_capacity(job.plant_id, as_of=_declared_by(job, check))
         if capacity is None:
             _end(job, SlotStatus.FAILED, now, MethodIssueStatus.FACTS_INCOMPLETE)
             return None
@@ -497,7 +506,6 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
             unwritten = Progress(_held_issues(job)).unwritten(days)
             _exhaust(job, site, configuration, unwritten, {}, now)
             return None
-        check = _peek_check(job, now)
         if isinstance(check, DeferredCheck):
             _schedule_check(job, check.at, check.phase)
             return None
@@ -1063,7 +1071,7 @@ def _prepare_check(
     facts = latest_site_facts(job.plant_id, region, as_of=job.slot_at, withdrawal_as_of=now)
     if facts is None or refusal(
         configuration,
-        latest_capacity(job.plant_id, as_of=job.slot_at),
+        latest_capacity(job.plant_id, as_of=_declared_by(job, check)),
         facts,
         region,
         slot_day(job.slot_at, region.timezone),
