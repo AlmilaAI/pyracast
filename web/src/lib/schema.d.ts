@@ -4234,6 +4234,7 @@ export interface components {
             confirm_large_update?: boolean;
             /** Format: date-time */
             ends_at: string;
+            stations_back?: number[];
         };
         /**
          * @description * `trash_retention_expired` - Trash Retention Expired

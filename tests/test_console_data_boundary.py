@@ -386,7 +386,7 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     support_url = reverse("admin:workspace_support_open", args=(system.tenant.pk,))
     assert f'<form method="post" action="{support_url}"' in workspace_html
     assert 'name="reason"' in workspace_html
-    assert ('name="code"' in workspace_html) is (not uses_passkey)
+    assert 'name="code"' not in workspace_html
     assert ('data-passkey-action="support"' in workspace_html) is uses_passkey
     assert MEMBER_ADDRESS in workspace_html
 

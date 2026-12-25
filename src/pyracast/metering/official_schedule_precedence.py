@@ -48,10 +48,10 @@ def preferred_schedule_receipts(
     )
 
 
-def preferred_schedule_days(
-    mappings: Iterable[OfficialScheduleMapping], first: date, last: date
-) -> dict[date, OfficialScheduleMapping]:
-    preferred: dict[date, OfficialScheduleMapping] = {}
+def preferred_schedule_days[M: OfficialScheduleMapping](
+    mappings: Iterable[M], first: date, last: date
+) -> dict[date, M]:
+    preferred: dict[date, M] = {}
     for mapping in mappings:
         start = max(first, mapping.starts_on)
         end = min(last + timedelta(days=1), mapping.ends_before or last + timedelta(days=1))

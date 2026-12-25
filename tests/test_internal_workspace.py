@@ -23,7 +23,7 @@ from pyracast.plants.morning_work import method_work_due
 from pyracast.platform_admin.read_models import overview_context
 from pyracast.platform_admin.weather_history import approval_estimate
 from pyracast.regions.models import RegionLocationChangeRequest
-from tests.support.api import verified_admin
+from tests.support.api import expired_admin, verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.late_morning import plant_at_the_same_point
@@ -69,7 +69,7 @@ def test_workspace_designation_is_platform_only_audited_guarded_and_hidden_from_
     assert refused.status_code == 400
     assert b"End the active support visit before changing workspace type." in refused.content
     assert not Tenant.objects.get(pk=workspace.pk).is_internal
-    unconfirmed, _ = verified_admin(confirmed=False)
+    unconfirmed, _ = expired_admin()
     refused = unconfirmed.post(path, data)
     assert refused.status_code == 403
     assert "X-Console-Confirmation" in refused.headers

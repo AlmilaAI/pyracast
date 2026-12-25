@@ -211,6 +211,53 @@ test("an open outage names who recorded it and when it was last confirmed", asyn
     await expect(line("Bitti")).toHaveCount(0);
 });
 
+test("some stations back from tomorrow: the page says what follows and keeps who recorded the rest", async ({
+    page,
+}) => {
+    const loss: Schemas["IncidentListOutput"] = {
+        ...activeOutage,
+        effect: "stations_out",
+        stations_out: [3, 4, 9],
+        open_loss_recorded_by: "Ayşe Kaya",
+        open_loss_confirmed_on: "2026-11-10",
+    };
+    const rows = [loss];
+    await openOutages(page, { rows });
+    await page.route("**/outages/51/resolve/", (route) => {
+        const rest = { ...loss, revision: 2, stations_out: [4, 9] };
+        rows[0] = { ...rest, open_loss_confirmed_on: "2026-11-11" };
+        return route.fulfill({
+            json: answer("IncidentOutput", {
+                ...rest,
+                forecast_update: {
+                    changed_days: 1,
+                    first_date: day,
+                    last_date: day,
+                },
+                change_follow_up: { ...nobodyWrites, all_day_reaches: true },
+            }),
+        });
+    });
+    await page.goto(`${plantPath}/outages/`);
+    const card = page.locator("article", { hasText: loss.title });
+
+    await card.getByRole("button", { name: "Yeniden devrede" }).click();
+    for (const number of [4, 9])
+        await card
+            .getByRole("checkbox", { name: `İstasyon ${number}`, exact: true })
+            .uncheck();
+    await card.getByRole("radio", { name: "Yarın", exact: true }).check();
+    await card.getByRole("button", { name: "Kaydet", exact: true }).click();
+
+    await expect(page.getByRole("main").locator(".notice p")).toHaveText([
+        "12 Kasım 2026 tahmini güncelleniyor. Tahmini göster",
+        "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin. Gün boyunca tekrar gönderimi aç",
+    ]);
+    await expect(card.getByText("Kaydeden")).toHaveText(
+        "Kaydeden: Ayşe Kaya, 9 Kasım 2026 · Son teyit: 11 Kasım 2026",
+    );
+});
+
 test("an approval in the inbox says what follows for that plant", async ({
     page,
 }) => {

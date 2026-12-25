@@ -12,10 +12,9 @@ the limit while debugging. `tests/settings.py` fixes every settings-derived `PYR
 changes with `uv build --no-sources`; CI also imports the resulting wheel outside the checkout.
 Settings belong in `pyproject.toml`, not duplicated command-line policies.
 
-During iteration, run affected tests first. Use the full suite for coverage
-claims and run long verification in CI as described in `AGENTS.md`. A targeted
-run can use `--no-cov` without changing shared configuration. Inspect `pytest -ra`
-skip reasons and report unrun checks accurately.
+Before a push run the static gate and single tests by name (`--no-cov` after `--`). Push to a
+draft pull request for the changed test modules and browser specs, and mark it ready for the
+full suite and coverage. Inspect `pytest -ra` skip reasons and report unrun checks accurately.
 
 Choose evidence at the changed boundary:
 

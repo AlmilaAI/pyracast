@@ -2295,6 +2295,7 @@ const stationWords = {
         end: "Back in service",
         saveReturn: "Save",
         backDay: "Back in service on",
+        earlier: "An earlier day",
     },
     tr: {
         outages: "Kesintiler",
@@ -2310,6 +2311,7 @@ const stationWords = {
         end: "Yeniden devrede",
         saveReturn: "Kaydet",
         backDay: "Devreye girdiği gün",
+        earlier: "Daha önceki bir gün",
     },
 };
 
@@ -2403,6 +2405,9 @@ for (const language of ["en", "tr"] as const)
             await page
                 .getByRole("button", { name: words.end, exact: true })
                 .click();
+            await page
+                .getByRole("radio", { name: words.earlier, exact: true })
+                .check();
             const back = page.getByLabel(words.backDay, { exact: true });
             await expect(back).toHaveAttribute("type", "date");
             await expect(back).toHaveAttribute("min", "2026-11-04");

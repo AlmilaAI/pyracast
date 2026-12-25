@@ -75,6 +75,9 @@ services:
     logging: *local-logs
   background:
     logging: *local-logs
+    # Inner names resolve, outer ones fail at once: a real download of an open weather source would
+    # outlast the stop that smoke.sh allows.
+    dns: [127.0.0.1]
   notifications:
     logging: *local-logs
   dispatcher:
