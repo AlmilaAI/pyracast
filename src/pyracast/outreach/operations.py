@@ -274,6 +274,13 @@ def drafts(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
 
 
 type _Content = Mapping[str, str | Comparison | None]
+def still_waiting(submissions: Collection[str]) -> set[str]:
+    waiting = OutreachMail.objects.filter(
+        submission__in=submissions, copy_of=None, status=OutreachStatus.DRAFT
+    )
+    return {str(submission) for submission in waiting.values_list("submission", flat=True)}
+
+
 
 
 def _rewrite(submission: uuid.UUID, contents: Mapping[int, _Content]) -> uuid.UUID:

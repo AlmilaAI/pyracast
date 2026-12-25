@@ -213,17 +213,17 @@ def _rows(mails: Sequence[OutreachMail]) -> list[MailRow]:
 
 
 def leave_out(request: HttpRequest, submission: uuid.UUID, left: Sequence[NotWritten]) -> None:
-    """Who gets no mail has no row; the next page still names each with the reason."""
-    if left:
-        rows = [astuple(row) for row in left]
-        request.session[_LEFT_OUT] = {"submission": str(submission), "left": rows}
+    """Who gets no mail has no row; the pages of the drafts still name each with the reason."""
+    kept = request.session.get(_LEFT_OUT, {}) | {str(submission): [astuple(row) for row in left]}
+    waiting = operations.still_waiting(kept)
+    request.session[_LEFT_OUT] = {
+        key: rows for key, rows in kept.items() if rows and key in waiting
+    }
 
 
 def left_out(request: HttpRequest, submission: uuid.UUID) -> list[NotWritten]:
     kept = request.session.get(_LEFT_OUT, {})
-    if kept.get("submission") != str(submission):
-        return []
-    return [NotWritten(*row) for row in kept["left"]]
+    return [NotWritten(*row) for row in kept.get(str(submission), [])]
 
 
 def _platform(request: HttpRequest) -> Platform:

@@ -60,7 +60,7 @@ if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
 
 _SEAL = "emails: comparisons of several companies"
-# In the session: the batch that a new one of the same choice replaces.
+# In the session: for each choice the batch that a new one replaces.
 _NEWEST = "emails_newest_comparisons"
 _SPANS = {
     Span.MONTH: gettext_lazy("Last month"),
@@ -206,15 +206,17 @@ def _write_comparisons(request: HttpRequest) -> uuid.UUID:
     data = form.cleaned_data
     closing = CLOSING_SENTENCES[Closing(data["closing"])]
     choice = _same_people(request)
-    before = request.session.get(_NEWEST, {})
+    newest: dict[str, str] = request.session.get(_NEWEST, {})
     written = operations.write_letters(
         _platform(request),
         data["submission"],
         [letter for figures in each for letter in _letters(figures, closing)],
         kind=OutreachKind.COMPARISON,
-        replaces=uuid.UUID(before["submission"]) if before.get("choice") == choice else None,
+        replaces=uuid.UUID(newest[choice]) if choice in newest else None,
     )
-    request.session[_NEWEST] = {"choice": choice, "submission": str(written)}
+    newest = newest | {choice: str(written)}
+    waiting = operations.still_waiting(newest.values())
+    request.session[_NEWEST] = {key: batch for key, batch in newest.items() if batch in waiting}
     leave_out(request, written, shown.left)
     return written
 
