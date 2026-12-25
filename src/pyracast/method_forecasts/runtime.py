@@ -388,10 +388,14 @@ def _configuration(job: MethodSlotJob) -> PlantConfiguration | None:
 
 def _declared_by(job: MethodSlotJob, check: datetime | DeferredCheck) -> datetime:
     """A catch-up takes the capacity corrected before it, so a day refused for a wrong entry is
-    forecast the same morning."""
-    if isinstance(check, datetime) and check in catch_up_checks(job.slot_at):
-        return check
-    return job.slot_at
+    forecast the same morning. Outages are read as of the morning: once one was edited since, the
+    corrected stations may no longer fit them, and the morning's capacity stays."""
+    if not isinstance(check, datetime) or check not in catch_up_checks(job.slot_at):
+        return job.slot_at
+    outage_edited = IncidentRevision.objects.filter(
+        incident__plant_id=job.plant_id, created_at__gt=job.slot_at, created_at__lte=check
+    ).exists()
+    return job.slot_at if outage_edited else check
 
 
 def _await_weather(job: MethodSlotJob, now: datetime) -> None:
@@ -575,7 +579,7 @@ def _held_issues(job: MethodSlotJob) -> list[MethodIssue]:
         MethodIssue.objects.filter(
             plant_id=job.plant_id, reference_at=job.slot_at, origin=MethodIssueOrigin.LIVE
         )
-        .only("target_date", "slot_at", "status", "inputs", "version")
+        .only("target_date", "slot_at", "status", "inputs", "version", "capacity_id")
         .order_by("slot_at", "target_date", "version")
     )
 
@@ -665,8 +669,11 @@ def _compute(
     return [
         row
         for row in rows
-        if (row.status == MethodIssueStatus.ISSUED or check.ends_window)
-        and check.progress.accepts(row, check.catch_up)
+        if (
+            (row.status == MethodIssueStatus.ISSUED or check.ends_window)
+            and check.progress.accepts(row, check.catch_up)
+        )
+        or (check.catch_up and check.progress.newly_refused(row))
     ]
 
 

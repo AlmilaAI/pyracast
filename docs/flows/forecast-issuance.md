@@ -12,7 +12,7 @@ per plant for today and the following two days.
 - `src/pyracast/method_forecasts/readiness.py` explains a missing forecast on the page, in the email,
   the console and delivery health: before the first live paid issue at the current location and meter
   point, and for each day whose newest check found production above the declared power or too few counted
-  days. Missing production follows `meter_evidence` in `weather_history_eligibility.py`.
+  days.
 - Outside live priority, `reconcile` picks the first [eligible altitude](hosted-weather.md) and starts
   history 365 days before approval or, if later, plant creation, bounded by production and
   capacity dates. Moves carry the bounded start and need fresh altitude evidence; administrators can
@@ -21,15 +21,16 @@ per plant for today and the following two days.
   Reads show a refusal's counts only when it matches current configuration, capacity and facts.
 - `src/pyracast/method_forecasts/issue.py` picks each day's version
   [in one order](../FORECAST_METHOD.md#versions). The next version stands in where one fails
-  (`method_version_failed`) or withholds a day (`method_version_withheld`). A level above the limit is stored as `facts_incomplete`.
+  (`method_version_failed`) or withholds a day (`method_version_withheld`). A level above the limit is stored as `facts_incomplete`,
+  by a catch-up only for a capacity not yet refused.
   One customer-visible and one shadow row per plant, slot and day (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py`
   ([mailed plants first](background-processing.md), window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight). The window's last look, at 08:50 local,
   issues with the weather there is, ahead of the [email](forecast-email.md#the-daily-email); catch-up
-  runs half-hourly from 09:25 to 11:55 with the capacity recorded by then, so a corrected entry still brings
-  a refused day; a later correction waits for the next morning.
+  runs half-hourly from 09:25 to 11:55 with the capacity recorded by then, or the morning's once an outage
+  was edited since; a later correction waits for the next morning.
 - `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one `phase='shadow'` job at `10:15 UTC`
   for each plant with a daily email. It reads held `00 UTC` runs only; without a newer run or same-day
   baseline it ends `no_new_run` (`no_baseline`).
@@ -54,8 +55,7 @@ per plant for today and the following two days.
   each live call's recorded weather and pre-exclusion meter inputs without provider calls, bounding
   same-day replay meters before local midnight. [Past-day estimates](retrospective-values.md)
   (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
-  weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
-  and outage revisions known at cutoff.
+  weather, layout, meter withdrawals and outage revisions known at cutoff.
   Claims and outage/capacity writers share `lock_incident_plant`.
 - The dispatcher rotates through marked plants in bounded pages, newest calls first, and resumes only
   against unchanged evidence. The mark survives interruptions and suspension; the last verified page
@@ -71,6 +71,5 @@ per plant for today and the following two days.
   issues on common post-lead daylight hours, with excess energy under `--tolerance-percent`.
   `day_ahead_accuracy` selects paid live issues on the current basis; other readers keep the recorded one.
   Both leave [false zeros](full-stops.md) and curtailed hours out with outages, and count them.
-- `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
-  record sets per day and hour, and fails on drift. Run
-  `bash deploy/one-off.sh pyracast replay_forecast_method` outside `api`.
+- `bash deploy/one-off.sh pyracast replay_forecast_method` replays recorded inputs (other days are
+  stand-ins), compares versions or record sets by the hour, and fails on drift.

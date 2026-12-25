@@ -17,6 +17,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.hosted_weather.models import WeatherFeed
+from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.calculation import Calculation
@@ -34,6 +35,7 @@ from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     Plant,
+    PlantCapacity,
     ProductionImportJob,
     ProductionObservation,
 )
@@ -489,6 +491,70 @@ def test_a_corrected_power_brings_the_forecast_with_the_next_catch_up(
     forecast = MethodIssue.objects.filter(plant=plant, status="issued")
     assert {(row.slot_at, row.target_date) for row in forecast} == {
         (first_after, day) for day in (TODAY, TOMORROW, AFTER)
+    }
+
+
+def test_a_correction_that_is_not_enough_keeps_telling_what_to_check(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, admin, plant = seeded(20)
+    for recorded_at, dc_mw in ((REFERENCE - HOUR, 45), (REFERENCE + HOUR, 46)):
+        enrol_capacity(
+            plant,
+            admin,
+            recorded_at,
+            (Row(1, date(2026, 11, 1), 80, dc_mw, arrays=TRACKING_ARRAYS),),
+        )
+    first_after = next(at for at in catch_up_checks(REFERENCE) if at > REFERENCE + HOUR)
+
+    run_morning_schedule(plant, monkeypatch)
+
+    rows = MethodIssue.objects.filter(plant=plant)
+    assert {row.status for row in rows} == {"facts_incomplete"}
+    assert sorted((row.slot_at, row.target_date) for row in rows) == [
+        (at, day) for at in (REFERENCE, first_after) for day in (TODAY, TOMORROW, AFTER)
+    ]
+    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == [
+        "production_above_power"
+    ]
+
+
+def test_a_catch_up_keeps_the_stations_its_outages_were_recorded_for(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, admin, plant = seeded(20)
+
+    def with_stations(count: int, at: datetime) -> PlantCapacity:
+        row = Row(
+            1, date(2026, 11, 1), 80, 100, inverter_station_count=count, arrays=TRACKING_ARRAYS
+        )
+        return enrol_capacity(plant, admin, at, (row,))
+
+    place = (WorkspaceMember(member), plant.region.tenant_id, plant.region_id, plant.pk)
+    of_the_morning = with_stations(4, REFERENCE - HOUR)
+    outage = save_incident(
+        *place,
+        kind="inverter",
+        title="Station out",
+        notes="",
+        starts_at=local_day_bounds(TODAY - DAY, plant.region.timezone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    corrected_at = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: corrected_at)
+    finish_incident(*place, incident_id=outage.pk, expected_revision=outage.revision, cancel=True)
+    with_stations(3, corrected_at)
+    _base_at_level(monkeypatch, lambda _day: 1.3 if timezone.now() < corrected_at else 1.0)
+
+    job = run_morning_schedule(plant, monkeypatch)
+
+    assert job.last_error == ""
+    forecast = MethodIssue.objects.filter(plant=plant, status="issued")
+    assert {(row.target_date, row.capacity_id) for row in forecast} == {
+        (day, of_the_morning.pk) for day in (TODAY, TOMORROW, AFTER)
     }
 
 
