@@ -20,6 +20,35 @@ def shared_database(run_directory: Path, label: str, build: Callable[[], str]) -
     return built.read_text(encoding="utf-8")
 
 
+def reach_server_directly() -> None:
+    """Leave out Docker's own process, which hands every query to a published port on.
+
+    The server behind such a port names another address than the configured one.
+    """
+    with server_session() as session:
+        identity = "SELECT pg_postmaster_start_time(), system_identifier FROM pg_control_system()"
+        server = session.execute(identity).fetchone()
+        own = session.execute("SELECT host(inet_server_addr()), inet_server_port()").fetchone()
+    assert own is not None
+    address, port = own
+    if address is None:
+        return
+    direct = connections[DEFAULT_DB_ALIAS].get_connection_params() | {
+        "host": address,
+        "port": port,
+        "connect_timeout": 2,
+        "dbname": "postgres",
+    }
+    try:
+        with psycopg.connect(**direct) as session:
+            if session.execute(identity).fetchone() != server:
+                return
+    except psycopg.OperationalError:
+        return
+    for alias in connections:
+        connections[alias].settings_dict.update(HOST=address, PORT=str(port))
+
+
 @contextmanager
 def server_session() -> Iterator[psycopg.Connection]:
     """Connect beside the test databases, with time to copy or drop one on a busy server."""

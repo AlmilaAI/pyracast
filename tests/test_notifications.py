@@ -34,8 +34,9 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import configure_reminders, get_reminder_schedule
 from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
+from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.regions.models import Region
+from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
@@ -814,7 +815,7 @@ def test_queued_delivery_records_recipient_problem_found_by_the_worker(
     assert not delivered
     delivery = NotificationDelivery.objects.get(pk=key)
     assert (delivery.status, delivery.last_error) == ("skipped", code)
-    assert delivery_health(SLOT, timedelta(minutes=5)).counts["paused_notifications"] == 1
+    assert health_count("paused_notifications", SLOT, timedelta(minutes=5)) == 1
     assert set(listed(check("paused_notifications"), Window(SLOT, timedelta(minutes=5)))) == {
         delivery
     }

@@ -36,6 +36,7 @@ from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration import restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import ForecastUpdateState, MethodIssue, Plant
+from tests.support.delivery_health import health_count
 from tests.support.forecast_replay import (
     DAY,
     HOUR,
@@ -345,7 +346,7 @@ def test_an_update_no_longer_needed_after_eight_refusals_raises_no_alarm(
     row.refresh_from_db()
     assert row.update_decision_reason == "no_longer_material"
     Delivery.objects.filter(pk=row.pk).update(status="retry", last_error="mail_not_sent")
-    assert delivery_health(DUE).counts["failed_notifications"] == 0
+    assert health_count("failed_notifications", DUE) == 0
 
 
 @pytest.mark.parametrize("error", ["", "mail_not_sent"])
@@ -353,7 +354,7 @@ def test_only_a_refusal_makes_many_attempts_an_alarm(transport: Morning, error: 
     row = transport.change()
     Delivery.objects.filter(pk=row.pk).update(attempts=8, status="retry", last_error=error)
 
-    assert delivery_health(DUE).counts["failed_notifications"] == bool(error)
+    assert health_count("failed_notifications", DUE) == bool(error)
 
 
 def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
@@ -370,7 +371,7 @@ def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
         assert day(m, "09:00", "11:30", 1) == []
     row = Delivery.objects.get()
     assert row.attempts < 25
-    assert delivery_health(at("11:30")).counts["failed_notifications"] == 1
+    assert health_count("failed_notifications", at("11:30")) == 1
 
     assert len(day(m, "11:31", "11:42", 1)) == 1
 
@@ -444,7 +445,7 @@ def test_the_days_mail_leaves_soon_after_the_mail_service_works_again(
 
     assert len(cycles(m.at, back, back + 11 * MINUTE)) == 1
     assert cycles(m.at, back + 12 * MINUTE, PLAN, 15 * MINUTE) == []
-    assert delivery_health(PLAN).counts["failed_notifications"] == 0
+    assert health_count("failed_notifications", PLAN) == 0
 
 
 def test_a_refused_update_is_tried_once_more_just_before_its_gate_closes(

@@ -620,8 +620,11 @@ def _drain_meter_requirements(
     with pytest.MonkeyPatch.context() as patch:
         if period_store.store is None:
             patch.setattr(period_store, "store", PlatformMeterStore())
+        live = True
         while remaining:
-            winner = leading(now, extra_live_due=extra_live_due)
+            # Settling background work brings no live work at the same moment, and the claim itself
+            # refuses a requirement that has to wait.
+            winner = leading(now, extra_live_due=extra_live_due) if live else None
             if winner is not None:
                 if winner.kind != METER or winner.work_id not in remaining:
                     raise AssertionError(
@@ -631,6 +634,7 @@ def _drain_meter_requirements(
                     )
                 next_id = winner.work_id
             else:
+                live = False
                 bg_id = (
                     due_requirements(now)
                     .filter(pk__in=remaining, background=True)
@@ -642,16 +646,6 @@ def _drain_meter_requirements(
                     raise AssertionError(
                         f"Cannot reach {state_name!r}: remaining MeterRequirements "
                         f"{sorted(remaining)!r} are not claimable at {now.isoformat()}"
-                    )
-                bg_winner = leading(
-                    now,
-                    background_meter_id=bg_id,
-                    extra_live_due=extra_live_due,
-                )
-                if bg_winner is None or (bg_winner.kind, bg_winner.work_id) != (METER, bg_id):
-                    raise AssertionError(
-                        f"Cannot reach {state_name!r} for background MeterRequirement(pk={bg_id})"
-                        f" at {now.isoformat()}: leading returned {bg_winner!r}"
                     )
                 next_id = bg_id
             settled = run_one(by_id[next_id])

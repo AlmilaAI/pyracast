@@ -45,6 +45,7 @@ from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_prices import leave_out_prices
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.notification_groups import second_workspace
+from tests.support.prepared_rows import prepared
 from tests.support.series_reads import ROWS
 from tests.support.settlement_snapshots import settlement
 
@@ -424,10 +425,16 @@ class PlanLinkWorld:
             measurement_basis=MeasurementBasis.NET_EXPORT,
         )
 
+    def add_unit(self) -> None:
+        self.server.plant_units(PLANT_CODE, (ORGANIZATION, *UNIT), (ORGANIZATION, *SECOND_UNIT))
+
+    def only_link(self) -> OfficialScheduleMapping:
+        return OfficialScheduleMapping.objects.get(plant=self.plant)
+
     def confirmed_link(self) -> OfficialScheduleMapping:
         self.connect()
         self.discover()
-        mapping = OfficialScheduleMapping.objects.get(plant=self.plant)
+        mapping = self.only_link()
         self.clock.at(market_time(FIRST_DAY, 10))
         self.confirm_basis(mapping)
         self.collect(FIRST_DAY)
@@ -595,23 +602,75 @@ class FrozenMarketDateTime(datetime):
         return cls.fromtimestamp(cls.clock.now.timestamp(), tz)
 
 
-@pytest.fixture
-def plan_link_world(monkeypatch: pytest.MonkeyPatch) -> PlanLinkWorld:
-    leave_out_prices(monkeypatch)
+type Parties = tuple[System, Plant, User]
+
+
+def _new_plant(monkeypatch: pytest.MonkeyPatch) -> Parties:
     system, plant = neutral_plant(monkeypatch, eic=PLANT_CODE)
     enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=ROWS)
     viewer = User.objects.create(username="viewer")
     Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
-    clock = MarketClock(market_time(FIRST_DAY, 8))
+    plant.refresh_from_db()
+    return system, plant, viewer
+
+
+def _world(
+    monkeypatch: pytest.MonkeyPatch,
+    parties: Parties,
+    now: datetime,
+    server: MarketServer,
+) -> PlanLinkWorld:
+    leave_out_prices(monkeypatch)
+    clock = MarketClock(now)
     monkeypatch.setattr(timezone, "now", lambda: clock.now)
     FrozenMarketDateTime.clock = clock
     monkeypatch.setattr(epias, "datetime", FrozenMarketDateTime)
-    server = MarketServer()
     provider = EpiasClient(
         httpx.Client(transport=httpx.MockTransport(server.respond)),
         username=USERNAME,
         password=PASSWORD,
     )
     monkeypatch.setattr(market_client, "_cached_client", lambda: provider)
-    plant.refresh_from_db()
-    return PlanLinkWorld(system, plant, viewer, server, clock, register_actors(StubBroker()))
+    return PlanLinkWorld(*parties, server, clock, register_actors(StubBroker()))
+
+
+@pytest.fixture
+def plan_link_world(monkeypatch: pytest.MonkeyPatch) -> PlanLinkWorld:
+    return _world(monkeypatch, _new_plant(monkeypatch), market_time(FIRST_DAY, 8), MarketServer())
+
+
+def _reached(
+    monkeypatch: pytest.MonkeyPatch, *steps: Callable[[PlanLinkWorld], object]
+) -> PlanLinkWorld:
+    def build() -> tuple[Parties, datetime, list[str], dict[str, CataloguePlant]]:
+        parties = _new_plant(monkeypatch)
+        world = _world(monkeypatch, parties, market_time(FIRST_DAY, 8), MarketServer())
+        for step in steps:
+            step(world)
+        return parties, world.clock.now, world.server.calls, world.server.catalogue
+
+    name = " ".join(step.__name__ for step in steps)
+    parties, now, calls, catalogue = prepared(name, build)
+    return _world(monkeypatch, parties, now, MarketServer(calls=calls, catalogue=catalogue))
+
+
+@pytest.fixture
+def connected_world(monkeypatch: pytest.MonkeyPatch) -> PlanLinkWorld:
+    return _reached(monkeypatch, PlanLinkWorld.connect)
+
+
+@pytest.fixture
+def discovered_world(monkeypatch: pytest.MonkeyPatch) -> PlanLinkWorld:
+    return _reached(monkeypatch, PlanLinkWorld.connect, PlanLinkWorld.discover)
+
+
+@pytest.fixture
+def confirmed_world(monkeypatch: pytest.MonkeyPatch) -> PlanLinkWorld:
+    return _reached(monkeypatch, PlanLinkWorld.confirmed_link)
+
+
+@pytest.fixture
+def two_unit_world(monkeypatch: pytest.MonkeyPatch) -> PlanLinkWorld:
+    return _reached(
+        monkeypatch, PlanLinkWorld.add_unit, PlanLinkWorld.connect, PlanLinkWorld.discover
+    )

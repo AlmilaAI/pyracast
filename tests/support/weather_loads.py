@@ -1,6 +1,9 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from functools import reduce
+from http.cookies import SimpleCookie
+from operator import or_
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -9,7 +12,8 @@ import pytest
 from django.apps import apps
 from django.conf import LazySettings
 from django.contrib.auth.models import User
-from django.db import models, transaction
+from django.db import connection, models, transaction
+from django.db.models import Q
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -19,11 +23,25 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.epias import EpiasPlant
-from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherPointSpend
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    HostedRunAvailability,
+    HostedRunEvidence,
+    WeatherFeed,
+    WeatherPointSpend,
+)
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.metering.market_calendar import HORIZON_DAYS
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.plant_codes import propose_code
-from pyracast.method_forecasts import background_admission, weather_history_reconcile
+from pyracast.method_forecasts import (
+    background_admission,
+    operator,
+    readiness,
+    weather_feeds,
+    weather_history_eligibility,
+    weather_history_reconcile,
+)
 from pyracast.method_forecasts.weather_feeds import active_feeds, ensure_weather_feed, point_fields
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import open_client
@@ -39,9 +57,10 @@ from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.hosted_weather import refuse_socket, seed_hosted_runs
 from tests.support.meter_periods import collected
-from tests.support.metering import FixtureClient, connect
+from tests.support.metering import FixtureClient, connect, shorten_meter_history
 from tests.support.method_issues import recorded_access
 from tests.support.openmeteo import body
+from tests.support.prepared_rows import prepared
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -52,6 +71,7 @@ TODAY = AS_OF.date()
 DECLARED_START = date(2025, 1, 1)
 ANNUAL_FLOOR = date(2025, 12, 10)
 JUNE = date(2026, 6, 1)
+ENTRY_START = TODAY - 42 * DAY
 ZONE = ZoneInfo("Europe/Istanbul")
 WEATHER_ACTOR = "deliver_weather_feed"
 MIDNIGHT_MODELS = (
@@ -409,15 +429,57 @@ def weather_feed(
     return feed
 
 
-def missing_keys(weather: WeatherScenario, keys: set[WeatherKey], *, first: date = JUNE) -> Plant:
-    plant = weather.plant(first=first)
-    weather.connect(plant)
-    expected = (
-        complete_horizon(weather.feeds(plant).get().entry_first_day, weather.clock.now.date())
-        - keys
+def shorten_history(weather: WeatherScenario, first: date = ENTRY_START) -> None:
+    """New points buy weather and new meters ask for readings from `first` on, not for a year."""
+    window = weather.clock.now.date() - first
+    if window < HORIZON_DAYS * DAY:
+        shorten_meter_history(weather.monkeypatch, days=window.days)
+    for module in (weather_feeds, weather_history_eligibility, readiness, operator):
+        weather.monkeypatch.setattr(module, "ANNUAL_WINDOW", window)
+
+
+def _drop_held(keys: Collection[WeatherKey]) -> None:
+    wanted = (Q(model=k.model, kind=k.kind, first_hour=k.first_hour) for k in keys)
+    dropped = list(
+        HostedRun.objects.filter(reduce(or_, wanted, Q(pk=None))).values_list("pk", flat=True)
     )
-    seed_held(plant, expected, fetched_at=weather.clock.now)
+    with transaction.atomic(), connection.cursor() as cursor:
+        # Stored weather is never deleted by the product, so its triggers refuse this.
+        cursor.execute("SET LOCAL session_replication_role = replica")
+        for model in (HostedRunAvailability, HostedRunEvidence):
+            model.objects.filter(run__in=dropped).delete()
+        HostedRun.objects.filter(pk__in=dropped).delete()
+
+
+def held_plant(
+    weather: WeatherScenario,
+    missing: Collection[WeatherKey],
+    *,
+    first: date,
+    opened: date,
+    measured: bool = True,
+) -> Plant:
+    """The first plant of a test with all weather since `opened` but the missing keys."""
+    shorten_history(weather, opened)
+    now = weather.clock.now
+
+    def build() -> tuple[User, SimpleCookie, Plant]:
+        plant = weather.plant(first=first)
+        weather.connect(plant, measured=measured)
+        seed_held(plant, complete_horizon(opened, now.date()), fetched_at=now)
+        return weather.admin, weather.client.cookies, plant
+
+    weather.admin, weather.client.cookies, plant = prepared(
+        f"weather held for {first} from {opened} at {now}, measured {measured}", build
+    )
+    _drop_held(missing)
     return plant
+
+
+def missing_keys(
+    weather: WeatherScenario, keys: set[WeatherKey], *, first: date = ENTRY_START
+) -> Plant:
+    return held_plant(weather, keys, first=first, opened=first)
 
 
 def new_load(weather: WeatherScenario, plant: Plant) -> WeatherFeed:

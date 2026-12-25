@@ -40,6 +40,10 @@ set-based and is pinned equivalent to real completion. If a test needs a state n
 production transition can reach, stop and record it as a finding rather than
 faking the row or inventing a transition.
 
+When many tests start from one state that takes seconds to reach, build it through those
+transitions once in each worker with `prepared` in `tests/support/prepared_rows.py`.
+Let a history, a horizon or a clock run only as long as the claim needs.
+
 For durable jobs, cover duplicate delivery, interrupted leases, stale revisions,
 retry budget consumption and publication after approval changes. Synchronize
 concurrent tests with events and use bounded timeouts rather than arbitrary sleeps.
