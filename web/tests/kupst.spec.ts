@@ -148,21 +148,24 @@ test("no text of a market page holds a figure of its own", () => {
     }
 });
 
-test("a text that names an unknown rule or example is refused", () => {
+test("a text that names an unknown rule, example or observation is refused", () => {
     expect(() => withFigures("{rule:kupst.none}", firstOf2027)).toThrow(
         "kupst.none",
     );
     expect(() => withFigures("{example:none}", firstOf2027)).toThrow("none");
+    expect(() => withFigures("{obs:none}", firstOf2027)).toThrow("none");
 });
 
 test("a text takes its figures from the rule of the day", () => {
     const id: MarketRuleId = "kupst.coefficient.consumption";
     expect(
         withFigures(
-            `{rule:kupst.priceFloor}, {rule:${id}}, {from:${id}}, {rule:kupst.manyFaults}, {example:amountWithoutFloor}`,
+            `{rule:kupst.priceFloor}, {rule:${id}}, {from:${id}}, {before:balancing.quarterHour}, {rule:kupst.manyFaults}, {example:amount}, {example:amountWithoutFloor}, {obs:noonFloorPeriod}, {obs:noonFloorDays}, {obs:noonFloorBelow}`,
             lastOf2026,
         ).replaceAll("\u00a0", " "),
-    ).toBe("750 TL/MWh, %1, 1 Ocak 2027, 30, 36,00 TL");
+    ).toBe(
+        "750 TL/MWh, %1, 1 Ocak 2027, 31 Aralık 2027, 30, 45 TL, 36 TL, 1 Ocak–21 Aralık 2026, 355, 132",
+    );
 });
 
 const typed = (values: string[]) => {

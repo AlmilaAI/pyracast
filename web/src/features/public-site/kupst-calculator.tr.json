@@ -1,31 +1,31 @@
 {
-    "intro": "Örnek değerlerin yerine kendi planınızı, üretiminizi ve fiyatları yazın; tutarı ve nasıl bulunduğunu görün. Yazdıklarınız bu cihazda kalır, bize gönderilmez.",
-    "notAdvice": "Bu hesap bilgi içindir, hukuki görüş değildir. Kesin tutar nihai uzlaştırma bildirimindedir.",
-    "form": "Hesap bilgileri",
+    "intro": "Planınızı, üretiminizi ve piyasa fiyatlarını girin. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
+    "notAdvice": "Kesin tutar EPİAŞ'ın nihai uzlaştırma bildiriminde belli olur. Sözleşme hazırlarken ya da bir anlaşmazlık çıktığında doğrudan 14907 sayılı EPDK Kurul Kararına bakın.",
+    "form": "KÜPST hesaplama bilgileri",
     "kind": "Santral türü",
     "kinds": {
         "licensed": {
-            "name": "Lisanslı güneş",
-            "note": "Bütünleşik depolama ünitesi olan santralde de güneşin toleransı geçerlidir."
+            "name": "Lisanslı GES",
+            "note": "Santralinize bütünleşik depolama kurduysanız da bu seçeneği kullanın, lisanslı GES toleransı değişmez."
         },
         "storage": {
-            "name": "Depolamalı güneş",
-            "note": "6446 sayılı Kanun madde 7/10 veya madde 7/11 ile kurulan santral. Madde 7/11 ile kurulanlarda bu tolerans yalnız o üniteler içindir."
+            "name": "Depolamalı GES",
+            "note": "Depolama taahhüdüyle kurulan santraller içindir. Mevcut santrale depolama şartıyla kapasite artışı yapıldıysa sadece yeni ünitelerin plan ve üretimini girin."
         },
         "unlicensedTransmission": {
-            "name": "Lisanssız, iletimden bağlı",
-            "note": "Lisanssız Elektrik Üretim Yönetmeliği madde 5/1 (ç), (d) ve (e) kapsamındaki santrallere uygulanmaz."
+            "name": "Lisanssız GES, iletimden bağlı",
+            "note": "Ürettiği elektriğin tamamını şebekeye vermeden tüketen tesisler kapsam dışındadır."
         },
         "unlicensedDistribution": {
-            "name": "Lisanssız, dağıtımdan bağlı",
-            "note": "Tek santral için hesaplanmaz. Tedarik şirketinin veya toplayıcının dağıtımdan bağlı bütün lisanssız santrallerinin toplam planını ve toplam üretimini yazın."
+            "name": "Lisanssız GES, dağıtımdan bağlı",
+            "note": "Tek santral için hesaplanmaz. Görevli tedarik şirketinin ya da toplayıcının portföyündeki dağıtımdan bağlı lisanssızların toplam plan ve üretimini girin."
         }
     },
-    "manyFaults": "O ay {rule:kupst.manyFaults} veya daha çok arıza kaydı girildi",
-    "day": "Gün",
-    "span": "Hesaplanacak süre",
-    "oneHour": "Bir saat",
-    "wholeDay": "Bir gün",
+    "manyFaults": "O ay en az {rule:kupst.manyFaults} arıza kaydı var",
+    "day": "Tarih",
+    "span": "Dönem",
+    "oneHour": "Tek saat",
+    "wholeDay": "Tüm gün",
     "fields": {
         "planMwh": "Son plan (MWh)",
         "netMwh": "Net üretim (MWh)",
@@ -33,28 +33,28 @@
         "dayAheadPrice": "PTF (TL/MWh)",
         "systemMarginalPrice": "SMF (TL/MWh)"
     },
-    "planHint": "Son plan, gün içi piyasasından sonra güncellenen KGÜP'tür. Yük alma talimatını ekleyin, yük atma talimatını düşün.",
-    "paste": "Günün saatleri",
-    "pasteHint": "Excel'den dört sütunu kopyalayıp yapıştırın: son plan, üretim, PTF, SMF. Her satır bir saattir.",
+    "planHint": "Son plan, gün içi piyasası kapandıktan sonra güncellenen son KGÜP'tür. Yük alma talimatı (YAL) varsa ekleyin, yük atma talimatı (YAT) varsa çıkarın.",
+    "paste": "Saatlik veriler",
+    "pasteHint": "Excel'den dört sütun yapıştırın: son plan, üretim (lisanslıda net), PTF, SMF. Her satır bir saattir.",
     "problems": {
-        "missing": "Değer yazın.",
-        "notANumber": "Sayı yazın; ondalığı virgülle ayırın.",
-        "dotUnclear": "Nokta binlik mi, ondalık mı anlaşılmıyor. Binliği ayırmadan, ondalığı virgülle yazın.",
+        "missing": "Değer girin.",
+        "notANumber": "Sayı girin.",
+        "dotUnclear": "Nokta binlik mi ondalık mı belli değil. Binlik ayırıcı koymadan, ondalığı virgülle yazın.",
         "negativePlan": "Plan sıfırdan küçük olamaz.",
-        "negativeProduction": "Lisanssız santralde yalnız üretim sayılır; sıfırdan küçük olamaz.",
-        "fourColumns": "Dört sütun olmalı: son plan, üretim, PTF, SMF.",
-        "tooManyRows": "Bir günden çok satır var. Tek günün saatlerini yapıştırın."
+        "negativeProduction": "Üretim sıfırdan küçük olamaz.",
+        "fourColumns": "Her satırda dört sütun olmalı: son plan, üretim, PTF, SMF.",
+        "tooManyRows": "Tek bir günün saatlik verilerini yapıştırın, en fazla yirmi dört satır girilebilir."
     },
-    "noRule": "Bu tarih için hesap yapılamıyor. Hesaplayıcı {from:kupst.tolerance.licensed} gününden {from:balancing.quarterHour} gününe kadar olan saatleri kapsar.",
+    "noRule": "Hesaplayıcı {from:kupst.tolerance.licensed} – {before:balancing.quarterHour} arasındaki günleri kapsar. Seçtiğiniz tarih bu aralığın dışında.",
     "result": "KÜPST",
-    "dayResult": "Günün KÜPST toplamı",
+    "dayResult": "Günlük toplam KÜPST",
     "steps": {
         "deviation": "Sapma",
         "tolerance": "Tolerans",
-        "beyond": "Toleransı aşan sapma",
-        "within": "sapma tolerans içinde",
+        "beyond": "Toleransı aşan kısım",
+        "within": "tolerans içinde kaldı",
         "price": "Fiyat",
-        "highest": "taban, PTF ve SMF'nin en yükseği",
+        "highest": "taban fiyat, PTF ve SMF arasından en yükseği",
         "amount": "KÜPST"
     }
 }

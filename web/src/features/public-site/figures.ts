@@ -5,7 +5,7 @@ import {
     type MarketRuleId,
 } from "@/lib/market-rules";
 import { formatPercent } from "@/lib/format/number";
-import { formatDay } from "@/lib/format/time";
+import { formatDay, shiftDay } from "@/lib/format/time";
 import { exampleHour, kupstOfHour, type KupstRules } from "./kupst";
 
 const language = "tr";
@@ -22,6 +22,19 @@ export const money = (amount: number) =>
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     }).format(amount)}${unitSpace}TL`;
+const proseMoney = (amount: number) =>
+    Number.isInteger(amount)
+        ? `${decimal(amount)}${unitSpace}TL`
+        : money(amount);
+
+// Recount from .dev/forecast-accuracy/data/{day-ahead,system-marginal}-prices.parquet (EPİAŞ PTF & SMF): Europe/Istanbul 2026 hour==12 rows (2026-01-01..2026-12-21): days = len(s), below = (np.maximum(s.ptf, s.smf) < 750).sum().
+const noonBelowFloor = {
+    from: "2026-01-01",
+    until: "2026-12-21",
+    hour: "12:00–13:00",
+    days: 355,
+    below: 132,
+} as const;
 
 function ruleFigure({ value, unit }: MarketRule): string {
     switch (unit) {
@@ -61,9 +74,11 @@ function exampleFigure(name: string, day: string): string {
             return energyPrice(charge.dayAheadPrice);
         case "systemMarginalPrice":
             return energyPrice(charge.systemMarginalPrice);
+        case "amount":
+            return proseMoney(charge.amount);
         case "amountWithoutFloor": {
             const priceFloor = { ...rules.priceFloor, value: 0 };
-            return money(
+            return proseMoney(
                 kupstOfHour(exampleHour, { ...rules, priceFloor }).amount,
             );
         }
@@ -72,16 +87,41 @@ function exampleFigure(name: string, day: string): string {
     }
 }
 
-// Fills {rule:id}, {from:id} and {example:name}: the text of a page holds no figure of its own.
+function observedFigure(name: string): string {
+    switch (name) {
+        case "noonFloorPeriod": {
+            const start = formatDay(language, noonBelowFloor.from);
+            const end = formatDay(language, noonBelowFloor.until);
+            const sameYear =
+                noonBelowFloor.from.slice(0, 4) ===
+                noonBelowFloor.until.slice(0, 4);
+            return `${sameYear ? start.replace(/ \d{4}$/, "") : start}–${end}`;
+        }
+        case "noonFloorHour":
+            return noonBelowFloor.hour;
+        case "noonFloorDays":
+            return String(noonBelowFloor.days);
+        case "noonFloorBelow":
+            return String(noonBelowFloor.below);
+        default:
+            throw new Error(`No observed figure ${name}.`);
+    }
+}
+
+// Fills {rule:id}, {from:id}, {before:id}, {example:name} and {obs:name}: the text of a page holds no figure of its own.
 export function withFigures(text: string, day: string): string {
     return text.replaceAll(
-        /\{(rule|from|example):([\w.]+)\}/g,
+        /\{(rule|from|before|example|obs):([\w.]+)\}/g,
         (_, kind: string, name: string) => {
             if (kind === "example") return exampleFigure(name, day);
+            if (kind === "obs") return observedFigure(name);
             const rule = ruleNamed(name, day);
-            return kind === "rule"
-                ? ruleFigure(rule)
-                : formatDay(language, rule.validFrom);
+            if (kind === "rule") return ruleFigure(rule);
+            const date =
+                kind === "before"
+                    ? shiftDay(rule.validFrom, -1)
+                    : rule.validFrom;
+            return formatDay(language, date);
         },
     );
 }

@@ -75,7 +75,7 @@ export function KupstGuide({ day }: { day: string }) {
     });
     const section = (
         id: string,
-        { title, before, after }: (typeof sections)["example"],
+        { title, before, after }: (typeof sections)["calculate"],
         middle: ReactNode,
         references: Reference[],
     ) => ({
@@ -109,22 +109,12 @@ export function KupstGuide({ day }: { day: string }) {
             sections={[
                 section(
                     "nasil-hesaplanir",
-                    sections.steps,
-                    <ol>
-                        {sections.steps.list.map((step) => (
-                            <li key={step}>{text(step)}</li>
-                        ))}
-                    </ol>,
+                    sections.calculate,
+                    <KupstSteps {...example(day)} />,
                     [
                         decision("madde 1"),
                         ruleOnOrAfter("kupst.priceFloor", day),
                     ],
-                ),
-                section(
-                    "ornek",
-                    sections.example,
-                    <KupstSteps {...example(day)} />,
-                    [],
                 ),
                 section("oranlar", sections.rates, <RateTable day={day} />, [
                     decision("madde 1/3 ve 2-5"),

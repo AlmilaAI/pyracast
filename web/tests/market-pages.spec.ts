@@ -116,7 +116,7 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     await expect(page.locator("h1")).toHaveText(guide.title);
     const main = page.locator("main");
     await expect(main.locator("header p").nth(1)).toHaveText(
-        /^KÜPST, santralin .*%8.*%5/,
+        /^Diyelim ki .*10\sMWh.*8\sMWh.*45\sTL/,
     );
     const text = plainSpaces(await main.innerText());
     expect(text.split(/\s+/).length).toBeLessThanOrEqual(700);
@@ -176,7 +176,7 @@ test("the calculator shows every step of an hour and sends nothing", async ({
     await page.waitForLoadState("networkidle");
     const requests: string[] = [];
     page.on("request", (request) => requests.push(request.url()));
-    await page.getByLabel("Gün", { exact: true }).fill("2027-01-01");
+    await page.getByLabel("Tarih", { exact: true }).fill("2027-01-01");
     await expect(total(page)).toHaveText(/^45,00\sTL$/);
     await field(page, "PTF (TL/MWh)").fill("2.500,00");
     await expect(total(page)).toHaveText(/^150,00\sTL$/);
@@ -187,11 +187,11 @@ test("the calculator shows every step of an hour and sends nothing", async ({
         "href",
         /20250121-3\.htm$/,
     );
-    await page.getByLabel(/30 veya daha çok arıza/).check();
+    await page.getByLabel(/en az 30 arıza/).check();
     await expect(total(page)).toHaveText(/^240,00\sTL$/);
     await page
         .getByLabel("Santral türü")
-        .selectOption("Lisanssız, iletimden bağlı");
+        .selectOption("Lisanssız GES, iletimden bağlı");
     await expect(page.getByLabel(/arıza kaydı/)).toHaveCount(0);
     await field(page, "Üretim (MWh)").fill("9");
     await expect(steps.nth(2)).toContainText("tolerans içinde");
@@ -211,10 +211,10 @@ test("the calculator says what is wrong instead of guessing", async ({
     await expect(total(page)).toHaveCount(0);
     await price.fill("2500");
     await expect(total(page)).toHaveText(/^150,00\sTL$/);
-    const day = page.getByLabel("Gün", { exact: true });
+    const day = page.getByLabel("Tarih", { exact: true });
     await day.fill("2026-10-31");
     await expect(day).toHaveAccessibleDescription(
-        /1 Kasım 2026 gününden 1 Ocak 2028 gününe kadar/,
+        /1 Kasım 2026 – 31 Aralık 2027 arasındaki günleri kapsar/,
     );
     await expect(total(page)).toHaveCount(0);
 });
@@ -224,10 +224,12 @@ test("a pasted day gives the total and the steps of each hour", async ({
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(calculator.path);
-    await page.getByLabel("Bir gün").check();
-    const sheet = page.getByLabel("Günün saatleri");
+    await page.getByLabel("Tüm gün").check();
+    const sheet = page.getByLabel("Saatlik veriler");
     await sheet.fill("10\t8\t600");
-    await expect(sheet).toHaveAccessibleDescription(/^1\. satır: Dört sütun/);
+    await expect(sheet).toHaveAccessibleDescription(
+        /^1\. satır: Her satırda dört sütun/,
+    );
     const night = "0\t0\t2.100,00\t2.000,00";
     const rows = Array.from({ length: 24 }, (_, hour) =>
         hour === 9 || hour === 10 ? "10\t8\t600\t400" : night,
@@ -239,6 +241,6 @@ test("a pasted day gives the total and the steps of each hour", async ({
     await hours.nth(9).locator("summary").click();
     await expect(hours.nth(9)).toContainText("09:00–10:00");
     await expect(hours.nth(9).locator("ol > li")).toHaveCount(5);
-    await page.getByLabel("Gün", { exact: true }).fill("2028-01-01");
+    await page.getByLabel("Tarih", { exact: true }).fill("2028-01-01");
     await expect(hours).toHaveCount(0);
 });
