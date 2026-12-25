@@ -100,7 +100,7 @@ _REASONS = {
         "unknown size, was stopped or limited."
     ),
     Reason.PLAN_CLOSER: gettext_lazy("The KGÜP was closer to the production than we were."),
-    Reason.SMALL: gettext_lazy("The difference is only %(percent)s percent; it may be chance."),
+    Reason.SMALL: gettext_lazy("There is no clear difference in this period."),
     Reason.FEW_DAYS: gettext_lazy("The lead comes from only a few days."),
     Reason.NOT_LASTING: gettext_lazy(
         "Over the last 3 months or the longest period we were not ahead."
@@ -125,8 +125,7 @@ def reason_text(period: Period) -> str:
     if period.reason == Reason.MISSING:
         cause, gap = period.largest_gap
         return str(_GAPS[cause]) % {"gap": gap, "days": period.days}
-    text = str(_REASONS[period.reason])
-    return text % {"percent": period.percent} if period.reason == Reason.SMALL else text
+    return str(_REASONS[period.reason])
 
 
 def drop_unused_comparisons(_cutoff: datetime, limit: int) -> int:

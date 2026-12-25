@@ -3324,6 +3324,10 @@ msgstr "Açık davet yok."
 msgid "No live forecast for today or later used this observation."
 msgstr "Bugün veya sonrası için bu gözlemi kullanan canlı tahmin yok."
 
+#, python-format
+msgid "No longer going: %(company)s, %(people)s. %(reason)s"
+msgstr "Artık gitmeyecek: %(company)s, %(people)s. %(reason)s"
+
 msgid "No market units verified yet."
 msgstr "Henüz bir piyasa birimi doğrulanmadı."
 
@@ -4593,6 +4597,9 @@ msgstr "Bütün firmaları okumak çok uzun sürdü. Daha az firma seçin."
 
 msgid "Reading this plant took too long. Try again."
 msgstr "Bu santralin verisini okumak çok uzun sürdü. Yeniden deneyin."
+
+msgid "Reading; this can take a minute"
+msgstr "Okunuyor, bir dakika sürebilir"
 
 msgid "Ready"
 msgstr "Hazır"
@@ -5926,10 +5933,6 @@ msgstr ""
 "Bu sayfa açıldıktan sonra beyan edilen santral bilgileri değişti. Şimdi "
 "gösterilen bilgiler güncel olanlardır; onaylamadan önce bunları inceleyin."
 
-#, python-format
-msgid "The difference is only %(percent)s percent; it may be chance."
-msgstr "Fark yalnız yüzde %(percent)s, şans olabilir."
-
 msgid "The directory no longer matches the meter."
 msgstr "Dizin artık sayaçla eşleşmiyor."
 
@@ -6523,6 +6526,9 @@ msgstr "Hesabı, santraller ve kaydedilmiş veriler korunur."
 msgid "There are no days to calculate for this plant."
 msgstr "Bu santral için hesaplanabilecek gün yok."
 
+msgid "There is no clear difference in this period."
+msgstr "Bu dönemde belirgin bir fark yok."
+
 msgid "There is no entered value to remove."
 msgstr "Kaldırılacak girilen değer yok."
 
@@ -6535,9 +6541,6 @@ msgstr "Kaldırılacak bir sağlayıcı beklemesi yok."
 msgid "Thermal class"
 msgstr "Isıl sınıf"
 
-msgid "These companies get no email"
-msgstr "Bu firmalara gitmeyecek"
-
 msgid "These companies get their comparison"
 msgstr "Bu firmalara gidecek"
 
@@ -6546,6 +6549,9 @@ msgstr "Bu günler kendiliğinden yeniden denenmez."
 
 msgid "These forecasts were recalculated later; the email says so."
 msgstr "Bu tahminler sonradan hesaplandı, e-posta bunu söyler."
+
+msgid "These get no email"
+msgstr "Bunlara gitmeyecek"
 
 msgid "These open invitations are withdrawn:"
 msgstr "Şu açık davetler geri çekilir:"
@@ -6625,6 +6631,9 @@ msgstr "Bu hesapta geçiş anahtarı yok."
 
 msgid "This address belongs to this company"
 msgstr "Bu adres bu firmanın"
+
+msgid "This address no longer belongs to the company's people."
+msgstr "Bu adres artık firmanın kişileri arasında değil."
 
 msgid "This browser cannot use passkeys. Use another supported browser."
 msgstr ""
@@ -6796,6 +6805,9 @@ msgstr "Bu sayfayla başka kişilere yazıldı. Yeni bir e-posta başlatın."
 
 msgid "This person can get no emails from us any more."
 msgstr "Bu kişiye artık e-posta gönderemeyiz."
+
+msgid "This person does not want our emails."
+msgstr "Bu kişi yazmamızı istemiyor."
 
 msgid "This person is already in the team."
 msgstr "Bu kişi zaten ekipte."

@@ -344,10 +344,10 @@ def test_a_period_over_new_year_names_both_years() -> None:
         (month(NOVEMBER), "", "hatamız %25 daha az"),  # noqa: RUF001 -- Turkish copy.
         (
             month(NOVEMBER, "3.8"),
-            "The difference is only 5 percent; it may be chance.",
+            "There is no clear difference in this period.",
             "belirgin bir fark yok",
         ),
-        (month(NOVEMBER, "0", plan="0"), "The difference is only 0 percent; it may be chance.", ""),
+        (month(NOVEMBER, "0", plan="0"), "There is no clear difference in this period.", ""),
         (
             month(NOVEMBER, "4", plan="3"),
             "The KGÜP was closer to the production than we were.",
@@ -375,6 +375,11 @@ def test_a_period_over_new_year_names_both_years() -> None:
             STOPPED,
             "hesaba katılan 300 saatin 30 saatinde kurulu gücün en az %10’u veya büyüklüğü "  # noqa: RUF001 -- Turkish copy.
             "bilinmeyen bir bölümü durdu ya da kısıtlandı, bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
+        ),
+        (
+            month(NOVEMBER, change=stopped_from(1, A_TENTH)),
+            STOPPED,
+            "hesaba katılan saatlerin tamamında kurulu gücün en az %10’u durdu ",  # noqa: RUF001 -- Turkish copy.
         ),
         (
             month(NOVEMBER, change=without_output(20)),

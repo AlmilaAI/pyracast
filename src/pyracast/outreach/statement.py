@@ -67,7 +67,7 @@ _VERDICTS = {
     Verdict.NOT_LASTING: "hatamız daha azdı, ama bu fark kalıcı değil",  # noqa: RUF001 -- Turkish copy.
     Verdict.PLAN_CLOSER: "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
     Verdict.STOPPED: (
-        "hesaba katılan {counted} saatin {stopped} saatinde {what}, "  # noqa: RUF001 -- Turkish copy.
+        "hesaba katılan {when} {what}, "  # noqa: RUF001 -- Turkish copy.
         "bu yüzden bir sonuç çıkarmıyoruz"  # noqa: RUF001 -- Turkish copy.
     ),
     Verdict.UNDECIDED: "bir sonuç için veri yeterli değil",
@@ -84,11 +84,17 @@ def _what_stopped(period: Period) -> str:
     return "kurulu gücün en az %10’u durdu ya da kısıtlandı"  # noqa: RUF001 -- Turkish copy.
 
 
+def _when_stopped(period: Period) -> str:
+    counted, stopped = len(period.counted), len(period.stops)
+    if stopped == counted:
+        return "saatlerin tamamında"  # noqa: RUF001 -- Turkish copy.
+    return f"{_number(counted)} saatin {_number(stopped)} saatinde"
+
+
 def verdict_text(period: Period) -> str:
     return _VERDICTS[period.verdict].format(
         percent=period.percent,
-        counted=_number(len(period.counted)),
-        stopped=_number(len(period.stops)),
+        when=_when_stopped(period),
         what=_what_stopped(period),
     )
 
