@@ -454,7 +454,6 @@ CUSTOMER_FIELDS = {
     "previous_answer_id",
     "other_basis_observations",
     "other_in_service_dc_mw",
-    "paid_market_price",
     "priority",
     "production",
     "production_items",

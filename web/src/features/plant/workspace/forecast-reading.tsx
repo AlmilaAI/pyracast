@@ -33,6 +33,7 @@ export function PlantForecast({
                                 forecast={forecast}
                                 retrying={Boolean(resource.retryAfter)}
                                 refreshing={resource.refreshing}
+                                readFailed={Boolean(resource.error)}
                                 productionFromFiles={productionFromFiles}
                                 afterTotal={afterTotal}
                                 afterHours={afterHours}

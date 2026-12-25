@@ -117,6 +117,7 @@ function PlanHourField({
     value,
     minDay,
     maxDay,
+    minHour,
     midnightMax = false,
     onChange,
     onBlurGroup,
@@ -128,6 +129,7 @@ function PlanHourField({
     value: string;
     minDay: string;
     maxDay: string;
+    minHour?: string;
     midnightMax?: boolean;
     onChange: (next: string) => void;
     onBlurGroup?: () => void;
@@ -138,7 +140,11 @@ function PlanHourField({
     const error = useFieldError(dateName);
     const [day = "", rawHour = ""] = value.split("T");
     const hour = rawHour.length >= 5 ? `${rawHour.slice(0, 2)}:00` : "";
-    const hours = midnightMax && day === maxDay ? MIDNIGHT_ONLY : HOURS;
+    const allHours = midnightMax && day === maxDay ? MIDNIGHT_ONLY : HOURS;
+    const hours =
+        minHour && day === minDay
+            ? allHours.filter((option) => option >= minHour)
+            : allHours;
     const invalid = error ? true : undefined;
     const describedBy = error ? `${dateId}-error` : undefined;
     return (
@@ -167,7 +173,14 @@ function PlanHourField({
                     onChange={(event) => {
                         const nextDay = event.currentTarget.value;
                         const nextHour =
-                            midnightMax && nextDay === maxDay ? "00:00" : hour;
+                            midnightMax && nextDay === maxDay
+                                ? "00:00"
+                                : minHour &&
+                                    nextDay === minDay &&
+                                    hour &&
+                                    hour < minHour
+                                  ? ""
+                                  : hour;
                         onChange(joinHour(nextDay, nextHour));
                     }}
                 />
@@ -228,13 +241,22 @@ function PlanHours({
         ),
     );
     const [bounds] = useState(() => {
-        const today = plantDay(timezone);
+        const nowHour = hourInput(Date.now(), timezone);
+        const [today = "", currentHour = "00:00"] = nowHour.split("T");
+        const [endToday = today, nextEndHour = "00:00"] = hourLater(
+            nowHour,
+            timezone,
+        ).split("T");
         const startMaxDay = plantDay(timezone, PLANNING_DAYS);
         const endMaxDay = plantDay(timezone, PLANNING_DAYS + 1);
         const firstDay = periods[0]?.starts.slice(0, 10) ?? "";
+        const minDay = firstDay && firstDay < today ? firstDay : today;
         const limit = fromPlantInput(`${endMaxDay}T00:00`, timezone);
         return {
-            minDay: firstDay && firstDay < today ? firstDay : today,
+            minDay,
+            endMinDay: outage ? minDay : endToday,
+            minStartHour: outage ? undefined : currentHour,
+            minEndHour: outage ? undefined : nextEndHour,
             startMaxDay,
             endMaxDay,
             endMaxMs: limit ? Date.parse(limit) : Number.POSITIVE_INFINITY,
@@ -268,6 +290,7 @@ function PlanHours({
                         value={period.starts}
                         minDay={bounds.minDay}
                         maxDay={bounds.startMaxDay}
+                        minHour={bounds.minStartHour}
                         onBlurGroup={() => settle(index)}
                         onChange={(starts) =>
                             change(index, (current) =>
@@ -286,8 +309,9 @@ function PlanHours({
                         dateName={index ? `ends_at_${index}` : "ends_at"}
                         hourName={index ? `end_hour_${index}` : "end_hour"}
                         value={period.ends}
-                        minDay={bounds.minDay}
+                        minDay={bounds.endMinDay}
                         maxDay={bounds.endMaxDay}
+                        minHour={bounds.minEndHour}
                         midnightMax
                         onChange={(ends) =>
                             change(index, (current) => ({
@@ -417,7 +441,6 @@ export function PlanFields({
     stopHours = [],
     outages,
     ceilings,
-    allowPriceStop = true,
     inputUnits,
 }: {
     outage?: Outage;
@@ -427,7 +450,6 @@ export function PlanFields({
     stopHours?: Period[];
     outages: readonly OutageRow[];
     ceilings?: Ceilings;
-    allowPriceStop?: boolean;
     inputUnits: DisplayUnits;
 }) {
     const t = useTranslations("Outages");
@@ -435,14 +457,10 @@ export function PlanFields({
     const [scope, setScope] = useState<Scope>(
         outage?.effect === "stations_out" ? "stations_out" : "plant_stopped",
     );
-    const allowed: readonly Reason[] =
-        allowPriceStop || stopHours.length > 0
-            ? PLANNED_REASONS
-            : PLANNED_REASONS.filter((reason) => reason !== "price");
     const reasons: readonly Reason[] =
-        outage && !allowed.some((reason) => reason === outage.kind)
-            ? [outage.kind, ...allowed]
-            : allowed;
+        outage && !PLANNED_REASONS.some((reason) => reason === outage.kind)
+            ? [outage.kind, ...PLANNED_REASONS]
+            : PLANNED_REASONS;
     // A job that has begun keeps its stations out on the days behind it.
     const choosable =
         !stopHours.length && (!outage || outage.status === "planned");

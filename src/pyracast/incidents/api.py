@@ -1,6 +1,6 @@
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any, cast
 
 from django.db.models import Q
@@ -47,7 +47,6 @@ from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView
 from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
-from pyracast.plants.regime import paid_market_price, plant_regime
 from pyracast.plants.serializers import AwareDateTime
 
 # A day holds at most twelve separate spells of whole hours.
@@ -392,14 +391,6 @@ def _active_in_service(plant: Plant, now: datetime) -> tuple[float | None, dict[
     return total, without_each
 
 
-def _paid_market_price(plant: Plant, now: datetime) -> bool | None:
-    loaded = plant_regime(plant)
-    if loaded is None:
-        return None
-    tomorrow = local_day(now, plant.region.timezone) + timedelta(days=1)
-    return paid_market_price(loaded[1], tomorrow)
-
-
 def outage_rows(
     authority: Authority,
     plant: Plant,
@@ -452,7 +443,6 @@ class IncidentPage(serializers.Serializer[dict[str, Any]]):
     other_in_service_dc_mw = serializers.DictField(
         child=serializers.FloatField(allow_null=True), required=False
     )
-    paid_market_price = serializers.BooleanField(allow_null=True, required=False)
     zero_price_hours = ZeroPriceHoursOutput(required=False)
     results = IncidentListOutput(many=True)
 
@@ -483,14 +473,14 @@ class IncidentsView(ScopedView[PlantIncident]):
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
         response = self.get_paginated_response(outage_rows(authority, plant, page))
         response.data.update(outage_proposal(authority, plant))
-        if query.validated_data["scope"] == "all":
-            in_service_dc_mw, other_in_service = _active_in_service(plant, now)
-            response.data["in_service_dc_mw"] = in_service_dc_mw
-            if other_in_service:
-                response.data["other_in_service_dc_mw"] = other_in_service
-            response.data["paid_market_price"] = _paid_market_price(plant, now)
-        if question := zero_price_hours(plant, now):
-            response.data["zero_price_hours"] = ZeroPriceHoursOutput(question.as_dict()).data
+        if query.validated_data.get("page", 1) == 1:
+            if query.validated_data["scope"] == "all":
+                in_service_dc_mw, other_in_service = _active_in_service(plant, now)
+                response.data["in_service_dc_mw"] = in_service_dc_mw
+                if other_in_service:
+                    response.data["other_in_service_dc_mw"] = other_in_service
+            if question := zero_price_hours(plant, now):
+                response.data["zero_price_hours"] = ZeroPriceHoursOutput(question.as_dict()).data
         return response
 
     @extend_schema(
@@ -510,12 +500,16 @@ class IncidentsView(ScopedView[PlantIncident]):
         ]
         stations = stated_stations(values)
         impacts: list[ForecastUpdateImpact] = []
-        with with_stated_stations(*scope, stations, *periods[0]):
+        with with_stated_stations(*scope, stations, *periods[0]) as before_capacity:
             rows = operations.create_incidents(
                 *scope,
                 periods=periods,
                 check_impact=impact_checker(
-                    created_incidents_impact, confirm_large_update=confirm, holder=impacts
+                    lambda plant, change, now: created_incidents_impact(
+                        plant, change, now, before_capacity=before_capacity
+                    ),
+                    confirm_large_update=confirm,
+                    holder=impacts,
                 ),
                 **values,
             )
@@ -543,13 +537,19 @@ class IncidentView(ScopedView[PlantIncident]):
         impacts: list[ForecastUpdateImpact] = []
         with (
             current_on_conflict(access_of(request._request), kwargs["tenant_id"]),
-            with_stated_stations(*scope, stations, values["starts_at"], values["ends_at"]),
+            with_stated_stations(
+                *scope, stations, values["starts_at"], values["ends_at"]
+            ) as before_capacity,
         ):
             row = operations.save_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
                 check_impact=impact_checker(
-                    incident_impact_for_write, confirm_large_update=confirm, holder=impacts
+                    lambda plant, change, now: incident_impact_for_write(
+                        plant, change, now, before_capacity=before_capacity
+                    ),
+                    confirm_large_update=confirm,
+                    holder=impacts,
                 ),
                 **values,
             )

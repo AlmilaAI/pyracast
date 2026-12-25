@@ -1397,6 +1397,58 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toHaveAttribute("href", `${plantPath}/forecast/?date=2026-10-20`);
     });
 
+    const fullDayForecast = (
+        date: string,
+        energy: number,
+        state: "updating" | "updated" | "none",
+        updatedAt: string | null = null,
+        late = false,
+    ) => {
+        const start = Date.parse(`${date}T00:00:00+03:00`);
+        const HOUR = 3_600_000;
+        return answer("PlantForecastOutput", {
+            date,
+            timezone: region.timezone,
+            freshness: date < "2026-11-11" ? "archived" : "fresh",
+            issue: {
+                slot_at: "2026-11-11T05:40:00Z",
+                issued_at: "2026-11-11T05:45:00Z",
+            },
+            forecast_reasons: [],
+            forecast_update: {
+                state,
+                updated_at: updatedAt,
+                as_issued_available: state === "updated",
+                showing_as_issued: false,
+                late,
+            },
+            result: {
+                start: new Date(start).toISOString(),
+                end: new Date(start + 24 * HOUR).toISOString(),
+                complete: true,
+                energy_mwh: energy,
+                resolution_minutes: 60,
+                daylight: {
+                    status: "normal",
+                    complete: true,
+                    windows: [
+                        {
+                            start: new Date(start + 7 * HOUR).toISOString(),
+                            end: new Date(start + 17 * HOUR).toISOString(),
+                        },
+                    ],
+                },
+                intervals: Array.from({ length: 24 }, (_, hour) => ({
+                    start: new Date(start + hour * HOUR).toISOString(),
+                    end: new Date(start + (hour + 1) * HOUR).toISOString(),
+                    mean_power_mw: hour === 12 ? energy : 0,
+                    energy_mwh: hour === 12 ? energy : 0,
+                })),
+            },
+            retrospective: null,
+        });
+    };
+
     test("copy and Excel wait while the forecast is updating, return automatically when ready, and unlock knowingly after a hang", async ({
         page,
     }) => {
@@ -1414,62 +1466,24 @@ test.describe("Forecast update copy and offline contracts", () => {
             });
         });
         await setupPlantApp(page, { role: "admin", language: "tr" });
-        const start = Date.parse("2026-11-12T00:00:00+03:00");
-        const HOUR = 3_600_000;
-        const fullDay = (
-            energy: number,
-            state: "updating" | "updated",
-            updatedAt: string | null,
-            late = false,
-        ) =>
-            answer("PlantForecastOutput", {
-                date: "2026-11-12",
-                timezone: region.timezone,
-                freshness: "fresh",
-                issue: {
-                    slot_at: "2026-11-11T05:40:00Z",
-                    issued_at: "2026-11-11T05:45:00Z",
-                },
-                forecast_reasons: [],
-                forecast_update: {
-                    state,
-                    updated_at: updatedAt,
-                    as_issued_available: state === "updated",
-                    showing_as_issued: false,
-                    late,
-                },
-                result: {
-                    start: new Date(start).toISOString(),
-                    end: new Date(start + 24 * HOUR).toISOString(),
-                    complete: true,
-                    energy_mwh: energy,
-                    resolution_minutes: 60,
-                    daylight: {
-                        status: "normal",
-                        complete: true,
-                        windows: [
-                            {
-                                start: new Date(start + 7 * HOUR).toISOString(),
-                                end: new Date(start + 17 * HOUR).toISOString(),
-                            },
-                        ],
-                    },
-                    intervals: Array.from({ length: 24 }, (_, hour) => ({
-                        start: new Date(start + hour * HOUR).toISOString(),
-                        end: new Date(start + (hour + 1) * HOUR).toISOString(),
-                        mean_power_mw: hour === 12 ? energy : 0,
-                        energy_mwh: hour === 12 ? energy : 0,
-                    })),
-                },
-                retrospective: null,
-            });
         let phase: "updating" | "late" | "updated" = "updating";
         await page.route("**/api/**/plants/*/forecast/**", (route) =>
             route.fulfill({
                 json:
                     phase === "updated"
-                        ? fullDay(40, "updated", "2026-11-11T12:01:10Z")
-                        : fullDay(50, "updating", null, phase === "late"),
+                        ? fullDayForecast(
+                              "2026-11-12",
+                              40,
+                              "updated",
+                              "2026-11-11T12:01:10Z",
+                          )
+                        : fullDayForecast(
+                              "2026-11-12",
+                              50,
+                              "updating",
+                              null,
+                              phase === "late",
+                          ),
             }),
         );
 
@@ -1519,6 +1533,17 @@ test.describe("Forecast update copy and offline contracts", () => {
             ),
         ).toBe("50,000");
 
+        // A new renewal (late: false, same updated_at) locks the unlocked figure again and clears the override.
+        phase = "updating";
+        await page.clock.fastForward(10_000);
+        await expect(copyBtn).toBeDisabled();
+        await expect(excelBtn).toBeDisabled();
+        await expect(unlockBtn).toHaveCount(0);
+        phase = "late";
+        await page.clock.fastForward(10_000);
+        await expect(copyBtn).toBeDisabled();
+        await expect(unlockBtn).toBeVisible();
+
         // Once the new figure arrives via automatic 10s poll, the warning clears and the new figure copies.
         phase = "updated";
         await page.clock.fastForward(10_000);
@@ -1537,5 +1562,148 @@ test.describe("Forecast update copy and offline contracts", () => {
                     ).__copied?.[1]?.split("\n")[12],
             ),
         ).toBe("40,000");
+    });
+
+    test("failing or offline reads count as late, refreshing holds ahead exports with notice, and past Excel is never held", async ({
+        page,
+        context,
+    }) => {
+        await setupPlantApp(page, { role: "admin", language: "tr" });
+        let failNext = false;
+        let mode: "updating" | "none" = "updating";
+        let held: { date: string; wait: Promise<void> } | null = null;
+        const holdFor = (date: string) => {
+            let release!: () => void;
+            const wait = new Promise<void>((resolve) => {
+                release = () => {
+                    held = null;
+                    resolve();
+                };
+            });
+            held = { date, wait };
+            return release;
+        };
+        await page.route("**/api/**/plants/*/forecast/**", async (route) => {
+            const date =
+                new URL(route.request().url()).searchParams.get("date") ??
+                "2026-11-12";
+            if (failNext) {
+                failNext = false;
+                return route.fulfill({
+                    status: 503,
+                    json: { code: "unavailable", message: "Unavailable" },
+                });
+            }
+            if (held?.date === date) await held.wait;
+            return route.fulfill({ json: fullDayForecast(date, 50, mode) });
+        });
+        await page.route("**/api/**/plants/*/outages/", (route) =>
+            route.request().method() === "POST"
+                ? route.fulfill({
+                      status: 201,
+                      json: answer("IncidentOutput", {
+                          id: 91,
+                          revision: 1,
+                          kind: "grid",
+                          effect: "plant_stopped",
+                          stations_out: [],
+                          starts_at: "2026-11-11T06:00:00Z",
+                          ends_at: null,
+                          forecast_update: {
+                              changed_days: 1,
+                              first_date: "2026-11-12",
+                              last_date: "2026-11-12",
+                          },
+                      }),
+                  })
+                : route.fulfill({
+                      json: answer("IncidentPage", {
+                          ...paged([]),
+                          can_propose: false,
+                          proposal_unavailable_reason: "admin_edits_directly",
+                      }),
+                  }),
+        );
+        const saveOutage = async () => {
+            await page
+                .getByRole("button", { name: "Kesintiler", exact: true })
+                .click();
+            await page
+                .getByRole("button", { name: "Kesinti bildir", exact: true })
+                .click();
+            await page
+                .getByLabel("Etki", { exact: true })
+                .selectOption("plant_stopped");
+            await page
+                .getByLabel("Başlangıç", { exact: true })
+                .fill("2026-11-11T09:00");
+            await page.getByRole("radio", { name: /^Hayır/ }).check();
+            await page.getByLabel("Tür", { exact: true }).selectOption("grid");
+            await page
+                .getByRole("button", { name: "Kaydet", exact: true })
+                .click();
+        };
+
+        const copyBtn = page.getByRole("button", {
+            name: "24 saati kopyala (MWh)",
+            exact: true,
+        });
+        const excelBtn = page.getByRole("button", {
+            name: "Excel indir",
+            exact: true,
+        });
+        const unlockBtn = page.getByRole("button", {
+            name: "Önceki tahmini yine de kullan",
+            exact: true,
+        });
+
+        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
+        await expect(copyBtn).toBeDisabled();
+        await expect(unlockBtn).toHaveCount(0);
+
+        // A failing read while awaiting renewal counts as late immediately.
+        failNext = true;
+        await page.clock.fastForward(10_000);
+        await expect(unlockBtn).toBeVisible();
+        await unlockBtn.click();
+        await expect(copyBtn).toBeEnabled();
+
+        // Recovery to updating (late: false) re-locks; losing connection counts as late too.
+        await page.clock.fastForward(10_000);
+        await expect(copyBtn).toBeDisabled();
+        await context.setOffline(true);
+        await expect(unlockBtn).toBeVisible();
+        await context.setOffline(false);
+
+        // Post-invalidation refetch on an ahead day holds exports and shows the notice.
+        mode = "none";
+        await page.clock.fastForward(10_000);
+        await expect(copyBtn).toBeEnabled();
+        const releaseAhead = holdFor("2026-11-12");
+        await saveOutage();
+        await page
+            .getByRole("link", { name: "Tahmini göster", exact: true })
+            .click();
+        await expect(copyBtn).toBeDisabled();
+        await expect(excelBtn).toBeDisabled();
+        await expect(
+            page.getByText(
+                "Yeni tahmin hesaplanıyor; hazır olunca kopyalama ve Excel açılır.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        releaseAhead();
+        await expect(copyBtn).toBeEnabled();
+
+        // Past day (2026-11-10): Excel stays enabled even during an in-flight refetch.
+        await page.getByRole("button", { name: "Önceki gün" }).click();
+        await page.getByRole("button", { name: "Önceki gün" }).click();
+        await expect(excelBtn).toBeEnabled();
+        const releasePast = holdFor("2026-11-10");
+        await saveOutage();
+        await page.getByRole("button", { name: "Tahmin", exact: true }).click();
+        await page.getByRole("button", { name: "Önceki gün" }).click();
+        await expect(excelBtn).toBeEnabled();
+        releasePast();
     });
 });

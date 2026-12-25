@@ -252,7 +252,6 @@ export function OutageFields({
     outages,
     onShowRecord,
     ceilings,
-    allowPriceStop = true,
     inServiceDcMw = null,
     otherInServiceDcMw,
     inputUnits,
@@ -272,7 +271,6 @@ export function OutageFields({
     // Left out where the form cannot give way to a record.
     onShowRecord?: (id: number) => void;
     ceilings?: Ceilings;
-    allowPriceStop?: boolean;
     inServiceDcMw?: number | null;
     otherInServiceDcMw?: Record<string, number | null>;
     inputUnits: DisplayUnits;
@@ -294,6 +292,10 @@ export function OutageFields({
     const [chosenEffect, setChosenEffect] = useState<Effect>();
     const effect = chosenEffect ?? facts.effect ?? "";
     const [chosenKind, setChosenKind] = useState(opened.kind);
+    const kind =
+        chosenKind ??
+        (candidate ? "other" : effect && USUAL_KIND[effect]) ??
+        "";
     const initialPanels = format.editableDecimal(
         outage?.available_dc_mw == null
             ? null
@@ -333,15 +335,6 @@ export function OutageFields({
         `${name} ${edited[name]?.openedWith ?? found[name]}`;
     const startDay = toPlantInput(starts, timezone).slice(0, 10);
     const today = plantDay(timezone);
-    const kinds =
-        !allowPriceStop && opened.kind !== "price"
-            ? INCIDENT_KINDS.filter((item) => item !== "price")
-            : INCIDENT_KINDS;
-    const rawKind =
-        chosenKind ??
-        (candidate ? "other" : effect && USUAL_KIND[effect]) ??
-        "";
-    const kind = kinds.some((item) => item === rawKind) ? rawKind : "";
     // An answer already given stays on the form when midnight passes.
     const [dayBeforeOpened] = useState(() => plantDay(timezone, -1));
     const asksAboutTomorrow =
@@ -573,15 +566,17 @@ export function OutageFields({
                     value={kind}
                     onChange={(event) =>
                         setChosenKind(
-                            kinds.find((value) => value === event.target.value),
+                            INCIDENT_KINDS.find(
+                                (value) => value === event.target.value,
+                            ),
                         )
                     }
                     required
                 >
                     {!kind && <option value="">{t("choose")}</option>}
-                    {kinds.map((item) => (
-                        <option key={item} value={item}>
-                            {label("IncidentKind", item)}
+                    {INCIDENT_KINDS.map((kind) => (
+                        <option key={kind} value={kind}>
+                            {label("IncidentKind", kind)}
                         </option>
                     ))}
                 </Select>
@@ -609,7 +604,6 @@ export function OutageEditor({
     outages,
     onShowRecord,
     ceilings,
-    allowPriceStop = true,
     inServiceDcMw = null,
     otherInServiceDcMw,
     onSubmit,
@@ -624,7 +618,6 @@ export function OutageEditor({
     outages: readonly OutageRow[];
     onShowRecord: (id: number) => void;
     ceilings?: Ceilings;
-    allowPriceStop?: boolean;
     inServiceDcMw?: number | null;
     otherInServiceDcMw?: Record<string, number | null>;
     onSubmit: (change: OutageChange) => Promise<Submitted>;
@@ -723,7 +716,6 @@ export function OutageEditor({
                         stopHours={stopHours}
                         outages={outages}
                         ceilings={ceilings}
-                        allowPriceStop={allowPriceStop}
                         inputUnits={inputUnits}
                     />
                 ) : (
@@ -740,7 +732,6 @@ export function OutageEditor({
                         outages={outages}
                         onShowRecord={onShowRecord}
                         ceilings={ceilings}
-                        allowPriceStop={allowPriceStop}
                         inServiceDcMw={inServiceDcMw}
                         otherInServiceDcMw={otherInServiceDcMw}
                         inputUnits={inputUnits}

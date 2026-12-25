@@ -755,20 +755,11 @@ for (const [language, section, question, still, tell] of [
         ]);
     });
 
-test("fixed-price plants hide low-price stops and planned hours accept whole hours only", async ({
+test("planned hours accept whole hours only, skip past hours today, and keep low-price stops", async ({
     page,
 }) => {
     await signIn(page, { language: "tr" });
-    await page.route("**/plants/21/outages/", (route) =>
-        route.fulfill({
-            json: answer("IncidentPage", {
-                ...paged([]),
-                can_propose: false,
-                proposal_unavailable_reason: "admin_edits_directly",
-                paid_market_price: false,
-            }),
-        }),
-    );
+    await serveOutageWrites(page, answers());
     await page.setViewportSize({ width: 390, height: 844 });
     await openPlant(page, "Kesintiler");
 
@@ -776,36 +767,42 @@ test("fixed-price plants hide low-price stops and planned hours accept whole hou
         .getByRole("button", { name: "Planlı kesinti ekle", exact: true })
         .click();
     const reason = page.getByLabel("Neden", { exact: true });
-    await expect(reason.locator('option[value="price"]')).toHaveCount(0);
+    await expect(reason.locator('option[value="price"]')).toHaveCount(1);
 
-    // Whole-hour select offers only 00:00..23:00 and clamps the 15th day end to 00:00.
+    const startDate = page.getByLabel("Başlangıç", { exact: true });
+    const endDate = page.getByLabel("Bitiş", { exact: true });
     const startHour = page.getByLabel("Başlangıç saati", { exact: true });
     const endHour = page.getByLabel("Bitiş saati", { exact: true });
-    const startOptions = await startHour
+
+    // Today (2026-11-10, 15:00 Istanbul): past hours are not offered on a new plan.
+    await startDate.fill("2026-11-10");
+    const todayStart = await startHour
         .locator("option[value]:not([value=''])")
         .allTextContents();
-    expect(startOptions).toHaveLength(24);
-    expect(startOptions.every((value) => /^\d{2}:00$/.test(value))).toBe(true);
+    expect(todayStart[0]).toBe("15:00");
+    expect(todayStart).not.toContain("14:00");
+    await endDate.fill("2026-11-10");
+    const todayEnd = await endHour
+        .locator("option[value]:not([value=''])")
+        .allTextContents();
+    expect(todayEnd[0]).toBe("16:00");
+    expect(todayEnd).not.toContain("15:00");
 
-    await page.getByLabel("Başlangıç", { exact: true }).fill("2026-11-24");
+    // Tomorrow offers all 24 whole hours; day +14 end clamps to 00:00.
+    await startDate.fill("2026-11-11");
+    const tomorrowStart = await startHour
+        .locator("option[value]:not([value=''])")
+        .allTextContents();
+    expect(tomorrowStart).toHaveLength(24);
+    expect(tomorrowStart.every((value) => /^\d{2}:00$/.test(value))).toBe(true);
+
+    await startDate.fill("2026-11-24");
     await startHour.selectOption("23:00");
-    await expect(page.getByLabel("Bitiş", { exact: true })).toHaveValue(
-        "2026-11-25",
-    );
+    await expect(endDate).toHaveValue("2026-11-25");
     await expect(endHour).toHaveValue("00:00");
     expect(await endHour.locator("option").allTextContents()).toEqual([
         "00:00",
     ]);
 
-    // Report outage also hides low-price stops when the server says paid_market_price is false.
-    await page.getByRole("button", { name: "Vazgeç", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Kesinti bildir", exact: true })
-        .click();
-    await expect(
-        page
-            .getByLabel("Tür", { exact: true })
-            .locator('option[value="price"]'),
-    ).toHaveCount(0);
     expect(await accessibilityViolations(page)).toEqual([]);
 });

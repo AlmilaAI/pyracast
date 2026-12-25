@@ -62,6 +62,31 @@ def test_forecast_api_as_issued_toggle_qp_interval_display_changed_and_saved_day
     ahead_late = _client_get(rp, "forecast/", {"date": FIRST.isoformat()})
     assert ahead_late["forecast_update"]["state"] == "updating"
     assert ahead_late["forecast_update"]["late"] is True
+
+    # While an earlier call is still running, a newer change resets the 60s wait from dirty_since.
+    from uuid import uuid4
+
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.plants.models import ForecastUpdateState, Plant
+
+    reconcile_forecast_updates(save_at)
+    ForecastUpdateState.objects.filter(plant=rp.plant).update(
+        status="running",
+        lease_token=uuid4(),
+        lease_expires_at=save_at + timedelta(minutes=5),
+        due_since=save_at,
+    )
+    second_change_at = save_at + timedelta(seconds=55)
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=second_change_at)
+    rp.at(save_at + timedelta(seconds=65))
+    after_second = _client_get(rp, "forecast/", {"date": FIRST.isoformat()})
+    assert after_second["forecast_update"]["state"] == "updating"
+    assert after_second["forecast_update"]["late"] is False
+    rp.at(second_change_at + timedelta(seconds=65))
+    after_second_late = _client_get(rp, "forecast/", {"date": FIRST.isoformat()})
+    assert after_second_late["forecast_update"]["late"] is True
+    ForecastUpdateState.objects.filter(plant=rp.plant).delete()
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=save_at)
     rp.at(save_at + timedelta(seconds=5))
 
     # Saved offline pages (GET .../days/) must NEVER expose "updating", only committed updated_at.

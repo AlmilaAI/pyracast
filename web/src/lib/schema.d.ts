@@ -2199,7 +2199,6 @@ export interface components {
             other_in_service_dc_mw?: {
                 [key: string]: number | null;
             };
-            paid_market_price?: boolean | null;
             zero_price_hours?: components["schemas"]["ZeroPriceHoursOutput"];
             results: components["schemas"]["IncidentListOutput"][];
         };

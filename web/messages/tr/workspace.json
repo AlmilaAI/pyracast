@@ -482,7 +482,6 @@
         "backdateHelp": "Arıza haftalar önce başladıysa bile başladığı günü girin.",
         "stationCountAsked": "Kaç inverter istasyonu var?",
         "inverterTotalAsked": "İnverterlerin toplam gücü ({unit}), bilmiyorsanız boş bırakın",
-        "inverterTotalOutageHint": "Kayıtlı değil; olmadan öğle saatlerindeki tahmin düşmez. Tek hat şemasında yazar.",
         "stationCountFrom": "{day} tarihli kayıttan alındı. O zaman farklıysa düzeltin.",
         "stationCountMissing": "İstasyonları seçebilmeniz için çalışma alanı yöneticisi istasyon sayısını girmeli.",
         "reportPanelsInstead": "Şimdi bildirmek için “Panellerin bir kısmı devre dışı” etkisini seçin.",

@@ -2,6 +2,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useState, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
+import { useOffline } from "@/lib/connection";
 import { forecastExport } from "@/lib/exports";
 import { AppLink } from "@/ui/app-link";
 import { ExportDownload } from "@/ui/export-download";
@@ -67,6 +68,7 @@ export function ForecastSummary({
     forecast,
     retrying = false,
     refreshing = false,
+    readFailed = false,
     productionFromFiles = false,
     result,
     scenario,
@@ -77,6 +79,7 @@ export function ForecastSummary({
     forecast: Forecast;
     retrying?: boolean;
     refreshing?: boolean;
+    readFailed?: boolean;
     productionFromFiles?: boolean;
     result: ForecastResult;
     scenario: OutageScenario | null;
@@ -107,6 +110,7 @@ export function ForecastSummary({
     } | null>(null);
     const feedback = copyFeedback?.key === copyKey ? copyFeedback : null;
 
+    const offline = useOffline();
     const version = displayedForecastVersion(forecast, {
         isPast,
         retrying,
@@ -114,13 +118,16 @@ export function ForecastSummary({
     });
     const waitingForUpdate =
         version.updating && !forecast.forecast_update?.showing_as_issued;
+    const late = Boolean(
+        waitingForUpdate &&
+        (forecast.forecast_update?.late || readFailed || offline),
+    );
     const waitEpisode = `${forecast.plant_id}|${forecast.date}|${forecast.issue?.slot_at ?? ""}|${forecast.forecast_update?.updated_at ?? ""}`;
     const [unlockedEpisode, setUnlockedEpisode] = useState<string | null>(null);
-    const unlocked = waitingForUpdate && unlockedEpisode === waitEpisode;
-    const late = Boolean(waitingForUpdate && forecast.forecast_update?.late);
-    const exportsWaiting =
-        Boolean(refreshing && !waitingForUpdate) ||
-        (waitingForUpdate && !unlocked);
+    if (unlockedEpisode !== null && !late) setUnlockedEpisode(null);
+    const unlocked = late && unlockedEpisode === waitEpisode;
+    const awaitingRefresh = Boolean(refreshing && !isPast);
+    const exportsWaiting = awaitingRefresh || (waitingForUpdate && !unlocked);
     const formatWhen = (at: string) =>
         format.updateTime(at, plant.timezone, today);
     const previousAt =
@@ -234,16 +241,25 @@ export function ForecastSummary({
                 )}
                 {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
             </DayTotals>
-            {waitingForUpdate &&
-                (unlocked ? (
-                    <Notice warning>
-                        {previousWhen
-                            ? t("usingPreviousForecastAt", {
-                                  when: previousWhen,
-                              })
-                            : t("usingPreviousForecast")}
-                    </Notice>
-                ) : late ? (
+            {awaitingRefresh || (waitingForUpdate && !late) ? (
+                <Notice>
+                    {t(
+                        showCopyPlan
+                            ? "exportsWaitForUpdate"
+                            : "downloadWaitsForUpdate",
+                    )}
+                </Notice>
+            ) : waitingForUpdate && unlocked ? (
+                <Notice warning>
+                    {previousWhen
+                        ? t("usingPreviousForecastAt", {
+                              when: previousWhen,
+                          })
+                        : t("usingPreviousForecast")}
+                </Notice>
+            ) : (
+                waitingForUpdate &&
+                late && (
                     <Notice warning>
                         <p>
                             {previousWhen
@@ -262,15 +278,8 @@ export function ForecastSummary({
                             </button>
                         </div>
                     </Notice>
-                ) : (
-                    <Notice>
-                        {t(
-                            showCopyPlan
-                                ? "exportsWaitForUpdate"
-                                : "downloadWaitsForUpdate",
-                        )}
-                    </Notice>
-                ))}
+                )
+            )}
             {version.asIssuedToggle && onToggleAsIssued && (
                 <p className="fine">
                     <button

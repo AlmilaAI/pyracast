@@ -34,40 +34,35 @@ export function useStatedStations(scale: UnitScale) {
     const refuse = (field: keyof StatedStations, message: string) =>
         new ApiError(message, { fields: { [field]: message } });
     return (data: FormData): StatedStations | undefined => {
-        if (data.has("inverter_station_count")) {
-            const count = stationCount(
-                formText(data, "inverter_station_count"),
-            );
-            if (!count)
-                throw refuse(
-                    "inverter_station_count",
-                    capacity("stationCountRange"),
-                );
-            const power = decimalValue(formText(data, "inverter_capacity_mw"));
-            if (power !== undefined && !(power > 0))
-                throw refuse(
-                    "inverter_capacity_mw",
-                    configuration("invalidInverterCapacity"),
-                );
-            return {
-                inverter_station_count: count,
-                inverter_capacity_mw:
-                    power === undefined ? null : unscaleDecimal(power, scale),
-            };
-        }
-        if (!data.has("inverter_capacity_mw")) return undefined;
+        const askingCount = data.has("inverter_station_count");
+        if (!askingCount && !data.has("inverter_capacity_mw")) return undefined;
         const power = decimalValue(formText(data, "inverter_capacity_mw"));
-        if (power === undefined) return undefined;
-        if (!(power > 0))
+        if (power !== undefined && !(power > 0))
             throw refuse(
                 "inverter_capacity_mw",
                 configuration("invalidInverterCapacity"),
             );
-        const count = stationCount(formText(data, "recorded_station_count"));
-        if (!count) return undefined;
+        if (!askingCount && power === undefined) return undefined;
+        const count = stationCount(
+            formText(
+                data,
+                askingCount
+                    ? "inverter_station_count"
+                    : "recorded_station_count",
+            ),
+        );
+        if (!count) {
+            if (askingCount)
+                throw refuse(
+                    "inverter_station_count",
+                    capacity("stationCountRange"),
+                );
+            return undefined;
+        }
         return {
             inverter_station_count: count,
-            inverter_capacity_mw: unscaleDecimal(power, scale),
+            inverter_capacity_mw:
+                power === undefined ? null : unscaleDecimal(power, scale),
         };
     };
 }
@@ -95,6 +90,7 @@ export function StationChoice({
     panelsOffered?: boolean;
 }) {
     const t = useTranslations("Outages");
+    const onboarding = useTranslations("PlantOnboarding");
     const format = useFormat();
     const [typed, setTyped] = useState<string>();
     const known = nearestStationCount(ceilings.rows, capacity);
@@ -118,7 +114,7 @@ export function StationChoice({
             })}
             name="inverter_capacity_mw"
             inputMode="decimal"
-            hint={t("inverterTotalOutageHint")}
+            hint={onboarding("inverterCapacityHint")}
         />
     );
     const count = recorded ?? stationCount(answer) ?? 0;

@@ -482,7 +482,6 @@
         "backdateHelp": "Enter the day the fault began, even if it was weeks ago.",
         "stationCountAsked": "How many inverter stations are there?",
         "inverterTotalAsked": "Total inverter power ({unit}), leave blank if you do not know",
-        "inverterTotalOutageHint": "Not on record; without it, midday hours cannot fall. Found on the single-line diagram.",
         "stationCountFrom": "Taken from the record of {day}. Change it if it was different then.",
         "stationCountMissing": "You can choose stations once the workspace administrator enters how many there are.",
         "reportPanelsInstead": "To report it now, choose the effect “Some panels out”.",

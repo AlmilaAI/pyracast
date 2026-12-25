@@ -112,7 +112,6 @@ export function CandidateReview({
     timezone,
     outages,
     ceilings,
-    allowPriceStop = true,
     inServiceDcMw = null,
     permitted,
     onClose,
@@ -127,7 +126,6 @@ export function CandidateReview({
     timezone: string;
     outages?: readonly OutageRow[];
     ceilings?: Ceilings;
-    allowPriceStop?: boolean;
     inServiceDcMw?: number | null;
     permitted: boolean;
     onClose: () => void;
@@ -368,7 +366,6 @@ export function CandidateReview({
                                 timezone={timezone}
                                 outages={outages ?? []}
                                 ceilings={ceilings}
-                                allowPriceStop={allowPriceStop}
                                 inServiceDcMw={inServiceDcMw}
                                 inputUnits={inputUnits}
                                 dotIssue={dotIssue}

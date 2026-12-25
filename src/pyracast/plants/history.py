@@ -118,11 +118,20 @@ def _forecast_update_payload(
             ForecastUpdateStatus.RUNNING,
         ):
             state = "updating"
-            waiting_since = (
-                stored[2]
-                if stored
-                and stored[0] in (ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RUNNING)
-                else plant.forecast_updates_dirty_since
+            waiting_since = max(
+                (
+                    value
+                    for value in (
+                        stored[2]
+                        if stored
+                        and stored[0]
+                        in (ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RUNNING)
+                        else None,
+                        plant.forecast_updates_dirty_since,
+                    )
+                    if value is not None
+                ),
+                default=None,
             )
         elif status == ForecastUpdateStatus.RETRY and stored:
             retry_at = stored[1]

@@ -589,7 +589,7 @@ test("total inverter power is asked once when station count is already set, with
     await expect(power).toBeVisible();
     await expect(
         page.getByText(
-            "Kayıtlı değil; olmadan öğle saatlerindeki tahmin düşmez. Tek hat şemasında yazar.",
+            "Tahmin bu gücü aşmaz, arızada buna göre düşer. Tüm inverterlerin AC toplamı; tek hat şemasında yazar.",
             { exact: true },
         ),
     ).toBeVisible();

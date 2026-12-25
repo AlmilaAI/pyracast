@@ -207,7 +207,6 @@ export function OutageCandidates({
     locked,
     outages,
     ceilings,
-    allowPriceStop = true,
     inServiceDcMw = null,
     reviewId,
     onReview,
@@ -222,7 +221,6 @@ export function OutageCandidates({
     locked: boolean;
     outages?: readonly OutageRow[];
     ceilings?: Ceilings;
-    allowPriceStop?: boolean;
     inServiceDcMw?: number | null;
     reviewId: number | null;
     onReview: (id: number | null) => void;
@@ -438,7 +436,6 @@ export function OutageCandidates({
                                             timezone={timezone}
                                             outages={outages}
                                             ceilings={ceilings}
-                                            allowPriceStop={allowPriceStop}
                                             inServiceDcMw={inServiceDcMw}
                                             permitted={
                                                 direct && !resource.denied
