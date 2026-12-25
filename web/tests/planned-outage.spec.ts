@@ -718,6 +718,9 @@ for (const [language, section, question, still, tell] of [
         await card.getByRole("button", { name: still, exact: true }).click();
         await expect(card.getByText(question, { exact: true })).toHaveCount(0);
         await expect(page.getByText(tell, { exact: true })).toBeVisible();
+        await expect(
+            page.locator('.notice a[href*="/forecast/"]'),
+        ).toHaveAttribute("href", /\?date=2026-11-11$/);
         expect(sent).toEqual([
             {
                 expected_revision: 1,

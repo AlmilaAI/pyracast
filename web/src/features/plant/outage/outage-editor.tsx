@@ -28,6 +28,7 @@ import {
     type Submitted,
 } from "@/ui/form";
 import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
+import { RadioGroup } from "@/ui/radio-group";
 import {
     ThousandsDotWarning,
     thousandsDotText,
@@ -141,6 +142,27 @@ function OutageDayField({
     );
 }
 
+const STANDS_TOMORROW = "stands_tomorrow";
+
+// Whoever reports a stop that just began decides tomorrow's forecast with its end, so an open end is asked about.
+function StandsTomorrow() {
+    const t = useTranslations("Outages");
+    const [answer, setAnswer] = useState<"yes" | "no" | "">("");
+    return (
+        <RadioGroup
+            name={STANDS_TOMORROW}
+            legend={t("standsTomorrow")}
+            value={answer}
+            options={[
+                ["no", t("runsTomorrow")],
+                ["yes", t("standsUntilUnknown")],
+            ]}
+            required
+            onChange={setAnswer}
+        />
+    );
+}
+
 export function outageValues(
     data: FormData,
     timezone: string,
@@ -150,13 +172,16 @@ export function outageValues(
     const effect = EFFECTS.find((value) => value === data.get("effect"));
     if (!effect) throw new DisplayError(t("effectRequired"));
     const partial = isPartial(effect);
+    const runsTomorrow = data.get(STANDS_TOMORROW) === "no";
     const planning = { ahead: effect === "plant_stopped" };
     const starts = partial
         ? plantMidnight(data, "starts_at", timezone, t)
         : plantInstant(data, "starts_at", timezone, t, planning);
     const ends = partial
         ? plantMidnight(data, "ends_at", timezone, t)
-        : plantInstant(data, "ends_at", timezone, t, planning);
+        : runsTomorrow
+          ? fromPlantDay(plantDay(timezone, 1), timezone)
+          : plantInstant(data, "ends_at", timezone, t, planning);
     if (!starts)
         throw new DisplayError(
             t(partial ? "chooseFirstDay" : "enterTheOutageStart"),
@@ -291,6 +316,12 @@ export function OutageFields({
     const fieldKey = (name: OutageTimeName) =>
         `${name} ${edited[name]?.openedWith ?? found[name]}`;
     const startDay = toPlantInput(starts, timezone).slice(0, 10);
+    const asksAboutTomorrow =
+        effect === "plant_stopped" &&
+        !outage &&
+        !candidate &&
+        !ends &&
+        [plantDay(timezone), plantDay(timezone, -1)].includes(startDay);
     const capacity =
         startDay && ceilings ? capacityOn(ceilings.rows, startDay) : undefined;
     const expectedReturn = (
@@ -380,6 +411,7 @@ export function OutageFields({
                     />
                 </div>
             )}
+            {asksAboutTomorrow && <StandsTomorrow />}
             {effect === "stations_out" && ceilings && capacity && (
                 <StationChoice
                     capacity={capacity}

@@ -1,6 +1,6 @@
 # Forecast email
 
-Who gets the daily forecast, when, and what it says (`src/pyracast/notifications/`).
+Who gets the daily forecast, when and what (`src/pyracast/notifications/`).
 
 ## Settings
 - A plant with forecast email on gets one regular email a day at its send time, 09:00 or a later half hour,
@@ -11,13 +11,13 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   any Bcc choice or conflict means Bcc (`addressing.py`).
 - Turning email on sends no past email; off cancels open ones.
 - `pyracast preview_forecast_email` mails the administrator a preview.
-- Approval, recipients and the [console](platform-console.md) limit are checked again before sending. A
+- Approval, recipients and the [console](platform-console.md) limit are rechecked before sending. A
   plant over the limit skips until its list fits. Internal recipients are active
   platform administrators with a unique verified primary address.
 
 ## The daily email
 - Only this morning's forecast still being calculated, or about to be, holds the email, at most six
-  minutes; no late weather run does. One held up longer still leaves that day.
+  minutes. One held up longer still leaves that day.
 - Without this morning's forecast it carries the saved one with a note. Without a total for tomorrow it
   says what the plant lacks, else by when an update can follow; without figures, no file.
 - A [provisional](forecast-and-comparison.md) day is in no email; today's block is left out. While
@@ -27,8 +27,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   message or eight workers in a row that die on it end it. An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
 - If outages cannot be read by then, tomorrow's forecast leaves as issued, without today, saying since when
   they are unchecked; updates follow once they are read.
-- A late email says when it was due. Slots from before a database restore
-  ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
+- A late email says when it was due. Slots before a [restore](host-supervision-and-alerting.md#backups) are skipped.
 
 ## Updated forecasts
 - Tomorrow's forecast is compared with the last email that left or may have left. A change counts from 3%
@@ -57,7 +56,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When production
   is behind, both emails repeat Forecast's warning; for a plant fed by files only
   from the age in `src/pyracast/method_forecasts/production_record.py`, with a link.
-- Open losses and outages prompt a question with an Outages link, without titles, notes or station numbers.
+- Outages, open or just ended as stated, prompt a question with an Outages link, without
+  titles, notes or station numbers.
 - One line names what is in service while tomorrow's total counts on less than the whole plant; in the
   body, questions about each loss replace it.
 - Unsent retries keep frozen bytes; prompts answered before sending are dropped. Changed figures or status

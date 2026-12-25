@@ -15,13 +15,18 @@ export function dayAfter(day: string): string {
         .slice(0, 10);
 }
 
-// A partial loss reported back from tomorrow stays ongoing until midnight, with its return already recorded.
+// A partial loss reported back from tomorrow stays ongoing until midnight, with its return already recorded; a full
+// stop can be ended until its stated end.
 export function returnOpen(
     outage: Pick<Outage, "effect" | "starts_at" | "ends_at">,
 ): boolean {
     return (
         Date.parse(outage.starts_at) < Date.now() &&
-        !(isPartial(outage.effect) && outage.ends_at)
+        !(
+            outage.ends_at &&
+            (isPartial(outage.effect) ||
+                Date.parse(outage.ends_at) <= Date.now())
+        )
     );
 }
 
@@ -37,6 +42,23 @@ export function endsAhead(
             toPlantInput(outage.ends_at, timezone).slice(0, 10) >
                 plantDay(timezone, 1))
     );
+}
+
+export type StopTomorrow = "zero" | "unaffected";
+
+// What a full stop that is going on does to tomorrow's forecast; null where it ends in the course of a later day.
+export function stopTomorrow(
+    outage: Pick<Outage, "effect" | "ends_at" | "status">,
+    timezone: string,
+): StopTomorrow | null {
+    if (outage.status !== "active" || outage.effect !== "plant_stopped")
+        return null;
+    if (!outage.ends_at) return "zero";
+    const lastDay = toPlantInput(
+        Date.parse(outage.ends_at) - 1,
+        timezone,
+    ).slice(0, 10);
+    return lastDay <= plantDay(timezone) ? "unaffected" : null;
 }
 
 // The whole plant days from a start to an end; without either, tomorrow alone.

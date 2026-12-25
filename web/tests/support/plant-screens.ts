@@ -856,6 +856,7 @@ export async function serveOutageWrites(
                     ...period,
                     id: id + index,
                     revision: 1,
+                    created_at: now.toISOString(),
                     ...standing({ ...first, ...period }),
                 }),
             );

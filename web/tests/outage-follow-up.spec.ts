@@ -77,6 +77,7 @@ async function reportFullOutage(page: Page, language: "en" | "tr") {
     await page
         .locator("form select[name=effect]")
         .selectOption("plant_stopped");
+    await page.locator('form [name="stands_tomorrow"][value="yes"]').check();
     await page.locator("form select[name=kind]").selectOption("grid");
     await page.locator("form button[type=submit]").click();
 }
@@ -92,7 +93,8 @@ for (const { name, language, update, followUp, lines, link } of [
             leaves_at: "15:25",
         },
         lines: [
-            "12 Kasım 2026 tahmini güncelleniyor. Tahmini göster",
+            "Yarının tahmini bu kesinti yüzünden 0 MWh. Tahmini göster",
+            "12 Kasım 2026 tahmini güncelleniyor.",
             "Tahmin yeterince değişirse en geç 15:25'te yeni e-posta gider.",
         ],
         link: false,
@@ -103,6 +105,7 @@ for (const { name, language, update, followUp, lines, link } of [
         update: false,
         followUp: { ...nobodyWrites, all_day_reaches: true },
         lines: [
+            "Yarının tahmini bu kesinti yüzünden 0 MWh. Tahmini göster",
             "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin. Gün boyunca tekrar gönderimi aç",
         ],
         link: true,
@@ -113,6 +116,7 @@ for (const { name, language, update, followUp, lines, link } of [
         update: false,
         followUp: { ...nobodyWrites, files_plan: false },
         lines: [
+            "Tomorrow's forecast is 0 MWh because of this outage. View forecast",
             "Do not count on an email about this today; tell whoever uses the forecast.",
         ],
         link: false,
@@ -122,7 +126,10 @@ for (const { name, language, update, followUp, lines, link } of [
         language: "en",
         update: false,
         followUp: { ...nobodyWrites, email: "regular", leaves_at: "09:00" },
-        lines: ["Today's email (09:00) will carry the change."],
+        lines: [
+            "Tomorrow's forecast is 0 MWh because of this outage. View forecast",
+            "Today's email (09:00) will carry the change.",
+        ],
         link: false,
     },
 ] as const) {
