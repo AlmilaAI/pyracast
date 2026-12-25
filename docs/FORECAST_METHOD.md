@@ -58,8 +58,7 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 - A median correction from the nearest historical hours follows the blend; under `open-blend-v4` a day with
   too little history (`pyracast.forecast_method.analog.MIN_HISTORY_HOURS`) is not issued.
 - An issued day records its hourly output after each step with its daylight mask
-  (`pyracast.forecast_method.contract.DayStages`), so neighbouring steps can be compared; when they cannot be
-  computed the day is still issued without them.
+  (`pyracast.forecast_method.contract.DayStages`), or is issued without them.
 
 ## By the record
 `src/pyracast/shared_correction/` holds three versions. `open-blend-v5` issues the days with fewer than
@@ -67,7 +66,8 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 tomorrow and `open-blend-v5-shared` today and the day after. Where one fails or withholds a day the next
 answers: v6, v5-shared, `open-blend-v4`.
 - `TOMORROW_VERSION` and `LONG_RECORD_VERSION` in `pyracast.method_forecasts.issue`, set to an earlier version,
-  return every plant to it; stored days keep theirs.
+  return every plant to it; stored days keep theirs. Turn back only by `TOMORROW_VERSION`: an older release
+  does not see stored `open-blend-v6` days and mails older figures.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models.
@@ -101,7 +101,7 @@ answers: v6, v5-shared, `open-blend-v4`.
   closure.
 - Each array's plane, cell temperature and DC power are computed on its own with its own module and thermal
   values, and only on the hours its layout is in force. The arrays' power is summed per ten-minute sub-step
-  before the levels and the cap; a plane's light, angle or temperature is never averaged across arrays.
+  before the levels and the cap.
 - A fixed plane keeps its orientation at night; a tracker lies flat. A tracker backtracks only when declared
   to; self-shading between fixed ground rows is not modelled. Rotation and transposition use the apparent
   zenith.
