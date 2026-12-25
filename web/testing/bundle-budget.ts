@@ -15,6 +15,15 @@ export type Budget = {
 };
 export type Measured = { name: string; bytes: number; limit: number };
 
+// A rise of a recorded size is a decision, so each allowance bounds what may grow without one:
+// the budget's own tolerance for a first page; for a part loaded later enough for a new button,
+// not for a library; less for the two languages' texts and the unnamed rest, which are large, and
+// the reader's language is wanted early while an unknown import shows in the rest.
+const PART_ALLOWANCE_PERCENT = 25;
+const PART_ALLOWANCE_BYTES = 8 * 1024;
+const BULK_ALLOWANCE_PERCENT = 10;
+const TEXT_PARTS = new Set(["english", "turkish"]);
+
 const pageFolder = (dist: string, route: string) =>
     path.join(dist, "server", "app", route, "page");
 
@@ -84,6 +93,15 @@ export function budgetLimit(recorded: number, tolerancePercent: number) {
     return Math.floor((recorded * (100 + tolerancePercent)) / 100);
 }
 
+function partLimit(name: string, recorded: number) {
+    if (TEXT_PARTS.has(name))
+        return budgetLimit(recorded, BULK_ALLOWANCE_PERCENT);
+    return Math.max(
+        budgetLimit(recorded, PART_ALLOWANCE_PERCENT),
+        recorded + PART_ALLOWANCE_BYTES,
+    );
+}
+
 const literally = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Turbopack registers a module's exports by name (`e.s(["ProductionSection",0,...`), the one stable
@@ -130,18 +148,18 @@ export function measure(dist: string, budget: Budget): Measured[] {
         (file) => !loaded.has(file) && !polyfills.has(file),
     );
     const named = new Map<string, string>();
-    const entry = (
-        name: string,
-        recorded: number,
-        files: Iterable<string>,
-    ) => ({
+    const entry = (name: string, limit: number, files: Iterable<string>) => ({
         name,
         bytes: bytes(dist, files),
-        limit: budgetLimit(recorded, budget.tolerancePercent),
+        limit,
     });
     const measured = [
         ...Object.entries(budget.firstLoad).map(([route, recorded]) =>
-            entry(route, recorded, firstLoadFiles(dist, route)),
+            entry(
+                route,
+                budgetLimit(recorded, budget.tolerancePercent),
+                firstLoadFiles(dist, route),
+            ),
         ),
         ...Object.entries(budget.onDemand).map(([name, recorded]) => {
             const files = exporting(dist, onDemand, name);
@@ -153,12 +171,16 @@ export function measure(dist: string, budget: Budget): Measured[] {
                     );
                 named.set(file, name);
             }
-            return entry(name, recorded, files);
+            return entry(name, partLimit(name, recorded), files);
         }),
     ];
     const rest = onDemand.filter((file) => !named.has(file));
     return [
         ...measured,
-        entry("other on-demand chunks", budget.otherOnDemand, rest),
+        entry(
+            "other on-demand chunks",
+            budgetLimit(budget.otherOnDemand, BULK_ALLOWANCE_PERCENT),
+            rest,
+        ),
     ];
 }
