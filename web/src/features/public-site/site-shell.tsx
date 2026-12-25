@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
-import { publicPath, type PublicPage } from "@/lib/public-metadata";
+import {
+    marketPages,
+    publicPath,
+    type PublicPage,
+} from "@/lib/public-metadata";
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { routes } from "@/lib/routes";
 import { Brand } from "@/ui/brand";
@@ -19,6 +23,9 @@ export function SiteShell({
     const copy = homeCopy[language];
     const other = language === "en" ? "tr" : "en";
     const home = publicPath(language, "home");
+    const guides = Object.values(marketPages).filter(
+        (guide) => guide.language === language,
+    );
     return (
         <div className={styles.site}>
             <a className={styles.skipLink} href="#main-content">
@@ -56,6 +63,15 @@ export function SiteShell({
                         </a>
                         <p>{copy.footer}</p>
                     </div>
+                    {guides.length > 0 && (
+                        <nav aria-label="Rehber ve hesaplama">
+                            {guides.map(({ path, title }) => (
+                                <a key={path} href={path}>
+                                    {title}
+                                </a>
+                            ))}
+                        </nav>
+                    )}
                     <nav
                         aria-label={
                             language === "en"

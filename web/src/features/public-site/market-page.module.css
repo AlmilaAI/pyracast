@@ -1,0 +1,147 @@
+.section > * + * {
+    margin-top: var(--space-4) !important;
+}
+.section ol {
+    padding-left: var(--space-5-2);
+    color: var(--muted);
+}
+.section li + li {
+    margin-top: var(--space-2-4);
+}
+.next a,
+.closing a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--teal-753);
+    text-decoration: underline !important;
+    text-underline-offset: 3px;
+}
+.next {
+    margin-top: var(--space-2) !important;
+}
+.sources {
+    font-size: 0.8rem;
+}
+.sources .source,
+.steps .source {
+    display: inline-block;
+    padding: var(--space-1) var(--space-2) var(--space-1) 0;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--teal-753);
+    text-decoration: underline !important;
+    text-underline-offset: 3px;
+}
+.rates {
+    min-width: 0;
+    font-size: 0.9rem;
+}
+.rates :is(th, td) {
+    padding: var(--space-2-6) var(--space-2) var(--space-2-6) 0;
+    white-space: normal;
+    background: none;
+}
+.rates :is(th, td):not(:first-child) {
+    text-align: right;
+    white-space: nowrap;
+}
+.section .steps,
+.steps {
+    margin: var(--space-4) 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--ink);
+}
+.steps li {
+    display: grid;
+    gap: var(--space-0-5);
+    margin: 0;
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--rule);
+    overflow-wrap: anywhere;
+}
+.stepName {
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+.calculator {
+    max-width: 38rem;
+}
+.field {
+    font-size: 0.9rem;
+}
+.field :is(input, select, textarea) {
+    font-size: 1rem;
+}
+.field textarea {
+    font-variant-numeric: tabular-nums;
+}
+.pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 var(--space-4);
+}
+.hint {
+    font-size: 0.8rem;
+}
+.span {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-6);
+    margin-bottom: var(--space-4);
+}
+.span legend {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+.span label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 44px;
+}
+.span input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--teal-753);
+}
+.total {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-6) !important;
+    padding: var(--space-4);
+    border-radius: 4px;
+    background: var(--olive-100);
+}
+.total output {
+    font-size: 1.6rem;
+    font-weight: 600;
+    color: var(--ink);
+}
+.hour {
+    margin: 0;
+    border-top: 0;
+    border-bottom: 1px solid var(--rule);
+}
+.hour > .hourName {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 44px;
+    cursor: pointer;
+}
+.hourName > span::before {
+    content: "▸ ";
+}
+.hour[open] > .hourName > span::before {
+    content: "▾ ";
+}
+.closing {
+    max-width: 38rem;
+    margin-top: var(--space-10);
+}

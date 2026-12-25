@@ -5,9 +5,52 @@ export const siteOrigin = "https://pyracast.app";
 export const siteName = "Pyracast";
 export const contactEmail = "info@pyracast.app";
 export const publicPages = ["home", "privacy", "terms"] as const;
-export type PublicPage = (typeof publicPages)[number];
+
+// Pages about one market's law, written in that market's language only: they have no twin.
+export const marketPages = {
+    kupstGuide: {
+        market: "TR",
+        language: "tr",
+        path: "/tr/rehber/kupst-nedir/",
+        updated: "2026-12-25",
+        title: "KÜPST nedir, nasıl hesaplanır?",
+        description:
+            "Güneş santralinde plandan sapmanın bedeli: KÜPST formülü, taban fiyat, santral türüne göre tolerans ve katsayı, rakamlı örnek ve dayandığı maddeler.",
+    },
+    kupstCalculator: {
+        market: "TR",
+        language: "tr",
+        path: "/tr/hesapla/kupst/",
+        updated: "2026-12-25",
+        title: "KÜPST hesaplama",
+        description:
+            "Güneş santralinin plandan sapma tutarını bir saat veya bütün gün için TL olarak hesaplayın; her adım ve dayandığı madde görünür.",
+    },
+} as const satisfies Record<
+    string,
+    {
+        market: "TR";
+        language: Language;
+        path: string;
+        updated: string;
+        title: string;
+        description: string;
+    }
+>;
+export type MarketPage = keyof typeof marketPages;
+export type PublicPage = (typeof publicPages)[number] | MarketPage;
+
+const marketPageNames = Object.keys(marketPages) as MarketPage[];
+
+function isMarketPage(page: PublicPage): page is MarketPage {
+    return page in marketPages;
+}
 
 export function publicPath(language: Language, page: PublicPage): string {
+    if (isMarketPage(page))
+        return marketPages[page].language === language
+            ? marketPages[page].path
+            : publicPath(language, "home");
     const prefix = language === "tr" ? "/tr" : "";
     return `${prefix}${page === "home" ? "" : `/${page}`}/`;
 }
@@ -21,6 +64,11 @@ export function publicRoute(
             if (pathname === path || (path !== "/" && `${pathname}/` === path))
                 return { language, page };
         }
+    for (const page of marketPageNames) {
+        const { language, path } = marketPages[page];
+        if (pathname === path || `${pathname}/` === path)
+            return { language, page };
+    }
     return undefined;
 }
 
@@ -62,8 +110,11 @@ const descriptions = {
 };
 
 export function publicMetadata(language: Language, page: PublicPage): Metadata {
-    const { title, description } = descriptions[language][page];
+    const { title, description } = isMarketPage(page)
+        ? marketPages[page]
+        : descriptions[language][page];
     const canonical = publicPath(language, page);
+    const twin = !isMarketPage(page);
     const image =
         language === "tr" ? "/tr/opengraph-image" : "/opengraph-image";
     const imageAlt =
@@ -75,11 +126,13 @@ export function publicMetadata(language: Language, page: PublicPage): Metadata {
         description,
         alternates: {
             canonical,
-            languages: {
-                en: publicPath("en", page),
-                tr: publicPath("tr", page),
-                "x-default": publicPath("en", page),
-            },
+            ...(twin && {
+                languages: {
+                    en: publicPath("en", page),
+                    tr: publicPath("tr", page),
+                    "x-default": publicPath("en", page),
+                },
+            }),
         },
         robots: { index: true, follow: true },
         openGraph: {
@@ -89,7 +142,9 @@ export function publicMetadata(language: Language, page: PublicPage): Metadata {
             url: canonical,
             type: "website",
             locale: language === "tr" ? "tr_TR" : "en_US",
-            alternateLocale: language === "tr" ? "en_US" : "tr_TR",
+            ...(twin && {
+                alternateLocale: language === "tr" ? "en_US" : "tr_TR",
+            }),
             images: [{ url: image, width: 1200, height: 630, alt: imageAlt }],
         },
         twitter: {
