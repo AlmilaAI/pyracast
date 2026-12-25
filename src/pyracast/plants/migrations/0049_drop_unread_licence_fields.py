@@ -70,7 +70,7 @@ class Migration(migrations.Migration):
     ]
 
     operations: ClassVar[list[Operation]] = [
-        migrations.RunPython(refuse_recorded_values, migrations.RunPython.noop),
+        pyracast.db.Precondition(refuse_recorded_values),
         *operations("plants", "0049_drop_unread_licence_fields"),
         *(migrations.DeleteModel(name=name) for name in UNREAD_MODELS),
         *(

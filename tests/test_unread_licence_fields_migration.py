@@ -2,9 +2,12 @@ from datetime import date
 from typing import Any
 
 import pytest
+from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.recorder import MigrationRecorder
 
+from pyracast.accounts.management.commands.migrate import ask_pending_preconditions
 from pyracast.plants.models import PlantRegimeRow
 from tests.support.domain import NOW
 from tests.support.plant_operations import make_plant
@@ -67,14 +70,24 @@ def test_the_unread_fields_go_only_while_they_are_empty(monkeypatch: pytest.Monk
             app_label="plants", model="marketparticipant"
         )
 
-        with pytest.raises(RuntimeError, match=r"lost: has_scheme_addition, MarketParticipant$"):
+        refused = r"lost: has_scheme_addition, MarketParticipant$"
+        # A release asks for the plan while the site still serves.
+        with pytest.raises(RuntimeError, match=refused):
+            call_command("migrate", plan=True, verbosity=0)
+        with pytest.raises(RuntimeError, match=refused):
             MigrationExecutor(connection).migrate(AFTER)
+        # On an older database an earlier migration may still change these rows.
+        ledger = MigrationRecorder(connection)
+        ledger.record_unapplied(*BEFORE[1])
+        ask_pending_preconditions(connection)
+        ledger.record_applied(*BEFORE[1])
 
         assert old.get_model("plants.PlantRegimeRow").objects.get().has_scheme_addition is False
         company.delete()
         # Recorded rows never change, so the empty one replaces it.
         row.delete()
         add("plants.PlantRegimeRow", regime=regime, plant_id=plant.pk, **KEPT)
+        call_command("migrate", plan=True, verbosity=0)
         MigrationExecutor(connection).migrate(AFTER)
     finally:
         MigrationExecutor(connection).migrate(leaves)
