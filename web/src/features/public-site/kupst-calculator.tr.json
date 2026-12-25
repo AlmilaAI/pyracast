@@ -1,6 +1,6 @@
 {
-    "intro": "Tekil lisanslı, depolamalı ya da lisanssız GES için planınızı, üretiminizi ve piyasa fiyatlarını girin. Toplayıcı topluluklarını kapsamaz. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
-    "notAdvice": "Kesin tutar izleyen ayın on beşinde, tatilse sonraki iş gününde EPİAŞ nihai uzlaştırma bildiriminde çıkar. Bu hesabın dayanakları Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
+    "intro": "Lisanslı, depolamalı ya da lisanssız GES için planınızı, üretiminizi ve piyasa fiyatlarını girin. Dengeleme birimi olan toplayıcı topluluklarını kapsamaz. Hesap tarayıcıda yapılır, verileriniz sunucuya gönderilmez.",
+    "notAdvice": "EPİAŞ nihai uzlaştırma bildirimini izleyen ayın on beşinde, hafta sonu veya resmî tatilse sonraki iş günü duyurur. Bu hesabın dayanakları Dengeleme ve Uzlaştırma Yönetmeliği ile 14907 sayılı EPDK Kurul Kararıdır.",
     "exampleNotice": "Örnek hesap. Değerleri değiştirmek için JavaScript gerekir.",
     "interactiveNotice": "Değerleri değiştirebilirsiniz.",
     "compareNote": "İlk örneği kullanır. Yukarıdaki değişiklikleri taşımaz.",
@@ -17,7 +17,7 @@
         },
         "unlicensedTransmission": {
             "name": "Lisanssız GES, iletimden bağlı",
-            "note": "Üretim ve tüketimi aynı ölçüm noktasında, şebekeye hiç elektrik vermeyecek şekilde kurulan GES'ler (Lisanssız Elektrik Üretim Yönetmeliği madde 5/1 (ç)) ile aynı maddenin (d) ve (e) bentlerindeki tesisler muaftır."
+            "note": "Ürettiği elektriğin tamamını şebekeye vermeden aynı ölçüm noktasında kullanan GES'ler (Lisanssız Elektrik Üretim Yönetmeliği madde 5/1 (ç)) ile aynı maddenin (d) ve (e) bentlerindeki tesisler muaftır."
         },
         "unlicensedDistribution": {
             "name": "Lisanssız GES, dağıtımdan bağlı",
