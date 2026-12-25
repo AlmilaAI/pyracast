@@ -1,3 +1,4 @@
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from io import BytesIO
@@ -9,6 +10,7 @@ from openpyxl import Workbook
 from pyracast.plants.capacity import Row
 from pyracast.plants.production_import_analysis import Analysis, analyse_file
 from pyracast.plants.production_import_reader import (
+    MAX_IMPORT_ROWS,
     FileRefused,
     RowRefusedError,
     read_file,
@@ -171,6 +173,71 @@ def test_a_semicolon_outside_the_values_leaves_a_comma_file_readable(above: str)
     assert len(review(data.encode(), timestamp_edge="start").rows) == 2
 
 
+UNICODE_TEXT = (
+    "Tarih\tÜretim (kW)\tDurum\r\n"
+    '01.05.2026 11:00\t"1.000,5"\tNormal\r\n'
+    "01.05.2026 12:00\t2000,5\tK\u0131s\u0131ld\u0131\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        UNICODE_TEXT.encode(),
+        UNICODE_TEXT.encode("cp1254"),
+        BOM_UTF16_LE + UNICODE_TEXT.encode("utf-16-le"),
+        BOM_UTF16_BE + UNICODE_TEXT.encode("utf-16-be"),
+        BOM_UTF16_LE + UNICODE_TEXT.replace("\t", ";").encode("utf-16-le"),
+        BOM_UTF16_LE + ("Santral raporu, Ocak 2026\r\n" + UNICODE_TEXT).encode("utf-16-le"),
+    ],
+    ids=["utf-8", "turkish windows", "utf-16 le", "utf-16 be", "semicolons", "title"],
+)
+def test_a_text_file_of_excel_or_a_scada_is_read_like_any_other(data: bytes) -> None:
+    result = review(data, timestamp_edge="start")
+    assert [(row.energy_mwh, row.quality) for row in result.rows] == [
+        (Decimal("1.0005"), "valid"),
+        (Decimal("2.0005"), "curtailed"),
+    ]
+    assert result.refused == []
+
+
+@pytest.mark.parametrize("above", ["", "Plant, Bor, Ni\u011fde\n", "Plant; Bor\n"])
+def test_tabs_part_a_file_whose_other_lines_hold_more_commas(above: str) -> None:
+    rows = "Time\tPower, kW, net\n2026-05-01 11:00\t1000,5\n2026-05-01 12:00\t2000,5\n"
+    assert len(review((above + rows).encode(), timestamp_edge="start").rows) == 2
+
+
+def test_a_tabbed_copy_of_a_download_does_not_guess_its_decimal_mark() -> None:
+    copy = (
+        "Start\tEnd\tActual (MWh)\tStatus\tSource\n2026-05-01 11:00\t2026-05-01 12:00\t1,234\t\t\n"
+    )
+    result = review(copy.encode())
+    assert [row.reason for row in result.refused] == ["unreadable_value"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        (BOM_UTF16_LE + UNICODE_TEXT.encode("utf-16-le"))[:-1],
+        BOM_UTF16_LE + b"\x00\xd8",
+        UNICODE_TEXT.encode("utf-16-le"),
+        UNICODE_TEXT.encode("utf-32"),
+        b"Time,kW\n2026-05-01 12:00,1\0\n",
+        b"PK\x03\x04" + b"x" * 600 + bytes(8),
+    ],
+    ids=["cut off", "half a letter", "no mark", "utf-32", "zero byte", "binary"],
+)
+def test_a_file_that_is_not_text_is_not_called_too_large(data: bytes) -> None:
+    with pytest.raises(FileRefused, match="unreadable_file"):
+        read_file(data, "csv")
+
+
+def test_the_row_limit_counts_the_rows_of_a_decoded_file() -> None:
+    data = ("t\t1\n" * (MAX_IMPORT_ROWS + 2)).encode("utf-16")
+    with pytest.raises(FileRefused, match="file_limits"):
+        read_file(data, "csv")
+
+
 def test_columns_below_a_title_may_be_named_by_a_number() -> None:
     data = "Santral raporu\nTarih;1;2026;Toplam kW\n2026-05-01 11:00;5;5;10\n"
     assert read_file(data.encode(), "csv").columns == ("Tarih", "1", "2026", "Toplam kW")
@@ -204,7 +271,8 @@ def test_a_refused_workbook_names_what_the_person_can_mend(data: bytes, code: st
         (b"Start,End,kW\nnoon,later,1", "no_times"),
         (b"Photo,Size\nroof.jpg,12\ngate.jpg,15", "no_times"),
         (b"Start,End,kW\n2026-05-01 11:00,2026-05-01 12:00,1,2", "column_without_heading"),
-        (b"Time\tkW\n2026-05-01 12:00\t1", "no_production_column"),
+        (b"Time\tkW\n2026-05-01 12:00\t1", "unsupported_interval"),
+        (b"Time|kW\n2026-05-01 12:00|1", "no_production_column"),
         (b";kW\n2026-05-01 11:00;1\n2026-05-01 12:00;2", "column_without_heading"),
         (
             b";kW\n2026-05-01T00:00:00+03:00;-\n2026-05-01T01:00:00+03:00;0",

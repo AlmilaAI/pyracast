@@ -946,8 +946,8 @@ msgstr "%(date)s veya daha önceki bir günü seçin."
 msgid "Choose %(day)s or a later day."
 msgstr "%(day)s ya da daha geç bir gün seçin."
 
-msgid "Choose a CSV or Excel (.xlsx) file."
-msgstr "Bir CSV veya Excel (.xlsx) dosyası seçin."
+msgid "Choose a CSV, .txt or Excel (.xlsx) file."
+msgstr "Bir CSV, .txt veya Excel (.xlsx) dosyası seçin."
 
 msgid "Choose a date range of 1 to 31 days."
 msgstr "1 ile 31 gün arasında bir tarih aralığı seçin."
