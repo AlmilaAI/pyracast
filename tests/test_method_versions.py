@@ -461,3 +461,21 @@ def test_method_version_series_and_slot_uniqueness_constraints(
             diagnostics={},
         )
     assert violated_constraint(duplicate_slot.value) == "methodissue_slot_day_uniq"
+
+
+@pytest.mark.parametrize(
+    ("version", "reads"),
+    [
+        ("open-blend-v2", False),
+        ("open-blend-v3", False),
+        ("open-blend-v4", False),
+        ("open-blend-v5", True),
+        ("open-blend-v5-shared", True),
+        ("open-blend-v6", True),
+        ("open-blend-v99", True),
+    ],
+)
+def test_only_the_three_oldest_versions_keep_the_whole_cap(version: str, reads: bool) -> None:
+    from pyracast.method_forecasts.forecast_update_scope import reads_inverter_ac
+
+    assert reads_inverter_ac([MethodIssue(version=version)]) is reads

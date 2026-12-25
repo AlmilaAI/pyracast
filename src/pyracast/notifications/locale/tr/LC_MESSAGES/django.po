@@ -8,7 +8,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-#, python-format
 msgid ""
 "%(count)d inverter station counts as in service again from today. Still out?"
 msgid_plural ""
@@ -459,6 +458,10 @@ msgstr "Santral yarın %(time)s itibarıyla yeniden çalışıyor sayılıyor."
 #, python-format
 msgid "The plant counts as running again from %(time)s."
 msgstr "Santral %(time)s itibarıyla yeniden çalışıyor sayılıyor."
+
+msgid "The plant counts as running again from today. Still stopped?"
+msgstr ""
+"Santral bugünden itibaren yeniden çalışıyor sayılıyor. Hâlâ duruyor mu?"
 
 msgid "The plant counts as running again from tomorrow."
 msgstr "Santral yarından itibaren yeniden çalışıyor sayılıyor."

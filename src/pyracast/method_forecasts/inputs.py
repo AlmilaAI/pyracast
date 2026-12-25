@@ -781,11 +781,10 @@ def recorded_weather_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
         )
         and replay.manifest["history_sha256"] == row.inputs["history_sha256"]
         and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
-        and _centre_runs_match(row, replay)
     )
 
 
-def _centre_runs_match(row: MethodIssue, replay: Prepared) -> bool:
+def recorded_centre_runs_match(row: MethodIssue, replay: Prepared) -> bool:
     recorded = row.inputs.get("centre_runs")
     return recorded is None or replay.centre(row.target_date).pins == recorded
 
@@ -798,6 +797,7 @@ def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
         digests.append("layout_sha256")
     return (
         recorded_weather_inputs_match(row, replay)
+        and recorded_centre_runs_match(row, replay)
         and replay.manifest.get("meter_withdrawal_ids") == row.inputs.get("meter_withdrawal_ids")
         and all(replay.manifest[key] == row.inputs[key] for key in digests)
     )

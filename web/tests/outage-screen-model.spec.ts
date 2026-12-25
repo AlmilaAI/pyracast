@@ -1544,6 +1544,7 @@ test("only a return for an active loss with a known effect gets a return receipt
             last_date: "2026-11-10",
         },
         followUp: null,
+        tomorrow: null,
         settingsHref: "/app/w/11/plants/21/settings/",
     };
     expect(classifyReturnChange(ended, null, receipt)).toEqual({

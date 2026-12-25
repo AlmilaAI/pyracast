@@ -9,9 +9,10 @@ from django.utils import translation
 
 from pyracast.background.failures import log_failure
 from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.incidents.models import IncidentKind
+from pyracast.incidents.models import IncidentKind, OutageEffect
 from pyracast.incidents.open_losses import (
     OpenLossPrompt,
+    OpenLossQuestionKind,
     StopQuestionKind,
     open_loss_prompts_known_at,
 )
@@ -61,6 +62,14 @@ def isolate_optional_part[T](
         return fallback
 
 
+def _is_asked_once(prompt: OpenLossPrompt) -> bool:
+    """The daily email asks whether a stop was one, or still stands past its stated end."""
+    return isinstance(prompt.question, StopQuestionKind) or (
+        prompt.effect == OutageEffect.PLANT_STOPPED
+        and prompt.question == OpenLossQuestionKind.RAN_OVER
+    )
+
+
 def _load_open_losses(
     delivery: NotificationDelivery,
     plant_id: int,
@@ -74,7 +83,7 @@ def _load_open_losses(
             return [
                 serialize_open_loss_prompt(prompt)
                 for prompt in prompts
-                if not (delivery.is_update and isinstance(prompt.question, StopQuestionKind))
+                if not (delivery.is_update and _is_asked_once(prompt))
             ]
         except DamagedStoredDataError as damage:
             log_fault("plant", plant_id, tomorrow, "open_losses", damage)

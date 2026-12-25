@@ -474,7 +474,7 @@ def _word_ceiling(document: str) -> tuple[str, int] | None:
         return "an area page", AREA_PAGE_WORDS
     if document == "docs/DEPLOYMENT.md":
         return "the runbook", DEPLOYMENT_WORDS
-    if path.parent == PurePosixPath("docs") and path.name != "DATA_MODEL.md":
+    if path.parent == PurePosixPath("docs"):
         return "a top-level page", TOP_LEVEL_PAGE_WORDS
     return None
 
@@ -628,10 +628,10 @@ def test_a_page_over_the_ceiling_of_its_kind_is_reported(document: str, words: i
     assert "cut or split the page" in (_size_problem(document, page + "more\n") or "")
 
 
-def test_the_generated_data_model_and_pages_outside_docs_have_no_word_ceiling() -> None:
+def test_pages_outside_docs_have_no_word_ceiling() -> None:
     page = "word " * (DEPLOYMENT_WORDS + 1)
 
-    for document in ("docs/DATA_MODEL.md", "README.md", ".agents/skills/verify/SKILL.md"):
+    for document in ("README.md", ".agents/skills/verify/SKILL.md"):
         assert _size_problem(document, page) is None
 
 
