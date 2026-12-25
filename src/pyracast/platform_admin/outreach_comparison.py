@@ -32,13 +32,14 @@ from pyracast.platform_admin.outreach import (
     SECTION,
     Pages,
     _asked,
-    _everyone_chosen,
-    _firms_of,
+    _asked_firms,
     _first_step,
+    _picked_people,
     _platform,
     _same_people,
     _written_to,
     kind_choices,
+    leave_out,
 )
 from pyracast.platform_admin.outreach_comparison_forms import (
     CLOSING_SENTENCES,
@@ -86,13 +87,14 @@ def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRo
 
 @require_http_methods(["GET", "POST"])
 def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    addressees = _everyone_chosen(request)
+    # Also a company whose people all refused since the page opened counts as chosen.
+    if sum(bool(keys) for keys in _asked_firms(request).values()) > 1:
+        return new_comparisons(request, site=site)
+    addressees, left = _picked_people(request)
     if not addressees:
         messages.error(request, _("Choose at least one person."))
         return redirect(_first_step(request))
-    firm, *others = _firms_of(addressees)
-    if others:
-        return new_comparisons(request, site=site)
+    firm = addressees[0].firm
     plants = list(comparable_plants(firm))
     asked = request.GET.get("plant", "")
     plant = next((plant for plant in plants if str(plant.pk) == asked), None)
@@ -142,6 +144,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             closing=CLOSING_SENTENCES[Closing(data["closing"])],
             comparison=compared.freeze(period),
         )
+        leave_out(request, written, left)
         return redirect("admin:workspace_email_look", submission=written)
 
     if response := submitted(request, form, write):
@@ -156,6 +159,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             "form": form,
             "seen": compared.seen if compared else "",
             "written_to": _written_to(addressees),
+            "left": left,
             "plants": plants,
             "plant": plant,
             "asked": _asked(request),

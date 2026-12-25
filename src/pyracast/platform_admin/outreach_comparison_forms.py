@@ -76,7 +76,7 @@ CLOSING_SENTENCES = {
 
 class ComparisonsForm(forms.Form):
     submission = forms.UUIDField(widget=forms.HiddenInput)
-    seen = forms.CharField(max_length=64, widget=forms.HiddenInput)
+    seen = forms.CharField(widget=forms.HiddenInput)
     closing = forms.ChoiceField(label=gettext_lazy("What does the last sentence offer?"))
 
     def __init__(self, *args: Any, to_users: Collection[bool], **kwargs: Any) -> None:
@@ -92,7 +92,9 @@ class ComparisonsForm(forms.Form):
 
 class ComparisonForm(ComparisonsForm):
     period = forms.TypedChoiceField(
-        coerce=int, error_messages={"required": gettext_lazy("Choose a period.")}
+        coerce=int,
+        label=gettext_lazy("Period"),
+        error_messages={"required": gettext_lazy("Choose a period.")},
     )
 
     def __init__(self, *args: Any, sendable: Collection[int], **kwargs: Any) -> None:

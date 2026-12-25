@@ -196,6 +196,39 @@ test("figures of one plant are hidden once another is chosen", async ({
     }
 });
 
+test("a page that reads for long says so until it is shown again", async ({
+    page,
+}) => {
+    const reading = '<p role="status" data-reading="Reading"></p>';
+    // The frame takes the answers, so the pressed page stays.
+    const { server, answerPosts, origin } =
+        await serveConsolePage(`<!doctype html><html lang="en"><title>Companies</title>
+          <div class="row-main"><a class="row-title" href="/next" target="next">Comparison</a>${reading}</div>
+          <form method="post" target="next"><button>Continue</button>${reading}</form>
+          <iframe name="next" title="Next page"></iframe>
+          <script src="/admin-workspace.js" defer></script></html>`);
+    try {
+        await page.goto(`${origin}/admin/emails/comparison/`);
+        const [ofTheLink, ofTheForm] = [0, 1].map((index) =>
+            page.locator("body > * > [data-reading]").nth(index),
+        );
+        await page.getByRole("link", { name: "Comparison" }).click();
+        await expect(ofTheLink).toHaveText("Reading");
+        await expect(ofTheForm).toBeEmpty();
+        await page.evaluate(() =>
+            window.dispatchEvent(new Event("pageshow")),
+        );
+        await expect(ofTheLink).toBeEmpty();
+        await page
+            .getByRole("button", { name: "Continue" })
+            .click({ noWaitAfter: true });
+        await expect(ofTheForm).toHaveText("Reading");
+    } finally {
+        answerPosts();
+        await close(server);
+    }
+});
+
 const coordinateCopy = {
     en: [
         "Enter a latitude from -90 to 90, such as 41.0082.",

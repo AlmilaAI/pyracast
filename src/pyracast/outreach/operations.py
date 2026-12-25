@@ -166,9 +166,15 @@ def write_drafts(
 
 @transaction.atomic
 def write_letters(
-    access: Platform, submission: uuid.UUID, letters: Sequence[Letter], *, kind: OutreachKind
+    access: Platform,
+    submission: uuid.UUID,
+    letters: Sequence[Letter],
+    *,
+    kind: OutreachKind,
+    replaces: uuid.UUID | None = None,
 ) -> uuid.UUID:
-    """One mail for each person; the same form sent again only changes the text of its drafts."""
+    """One mail for each person; the same form sent again only changes the text of its drafts.
+    A new form takes the place of what still waits of the form it `replaces`."""
     operator = _operator(access)
     lock_day()
     people = [letter.person for letter in letters]
@@ -205,6 +211,8 @@ def write_letters(
                 for letter in letters
             },
         )
+    if replaces is not None:
+        delete_drafts(access, replaces)
     now = timezone.now()
     for letter in letters:
         person = letter.person

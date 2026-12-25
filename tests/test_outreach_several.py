@@ -92,16 +92,18 @@ def whole_teams(firms: Sequence[Firm]) -> str:
     return f"?{urlencode(pairs)}"
 
 
-def answers(shown: Any, **data: object) -> dict[str, object]:
+def answers(shown: Any) -> dict[str, object]:
     """The form as the page holds it."""
-    plants = {row["field"]: row["plant"].pk for row in shown.context["each"] if row["plant"]}
-    return {
-        "submission": str(uuid4()),
-        "seen": shown.context["seen"],
-        "span": shown.context["span"],
-        "closing": "call",
-        **plants,
-    } | data
+    return {name: str(value) for name, value in shown.context["form"].initial.items()} | {
+        "closing": "call"
+    }
+
+
+def refused_press(console: Client, page: str, data: dict[str, object]) -> Any:
+    """Not followed by the test client, which would sort the address by its keys."""
+    back = console.post(page, data, headers=TURKISH)
+    assert back["Location"] == page
+    return console.get(page, headers=TURKISH)
 
 
 def compared(console: Client, chosen_firms: Sequence[Firm]) -> str:
@@ -245,24 +247,26 @@ def test_a_stranger_is_offered_the_largest_plant_that_can_be_shown(
     firm, _member = firms.add("Örnek Enerji", {"Büyük GES": "4", "Orta GES": "3", "Son GES": "2"})
     people = {firm: team(firm)}
 
-    def read(**plants: str) -> several_firms.FirmFigures:
-        chosen_plants = {firm: plants.get("plant", "")}
-        (found,) = several_firms.figures_of_each(people, several_firms.Span.MONTH, chosen_plants)
+    def read(
+        plant: str = "", reading_time: timedelta = several_firms.READING_TIME
+    ) -> several_firms.FirmFigures:
+        (found,) = several_firms.figures_of_each(
+            people, several_firms.Span.MONTH, {firm: plant}, reading_time
+        )
         return found
 
     found = read()
     assert found.plant is not None
     assert (found.plant.name, found.obstacle) == ("Orta GES", "")
     largest = read(plant=str(Plant.objects.get(name="Büyük GES").pk))
-    assert "only 0 percent" in largest.obstacle
+    assert "no clear difference" in largest.obstacle
 
     def refuse(_plant: Plant, _now: datetime) -> Compared:
         raise DomainError(ErrorCode.INVALID_REQUEST, "Try again.")
 
     monkeypatch.setattr(several_firms, "compare_plant", refuse)
     assert (read().obstacle, read().plant) == ("Try again.", None)
-    monkeypatch.setattr(several_firms, "READING_TIME", timedelta(0))
-    assert "took too long" in read().obstacle
+    assert "took too long" in read(reading_time=timedelta(0)).obstacle
 
 
 def test_what_only_the_team_may_see_reaches_no_outsider(firms: ComparedFirms) -> None:
@@ -278,7 +282,12 @@ def test_what_only_the_team_may_see_reaches_no_outsider(firms: ComparedFirms) ->
 
     both = reached(contact, f"member-{member.pk}")
     assert ([person.address for person in both.people], both.obstacle) == ([member.email], "")
-    assert "not public" in reached(contact).obstacle
+    outside = reached(contact)
+    assert not outside.sendable
+    for found in (both, outside):
+        (left,) = found.without_a_mail
+        assert (left.firm, left.people) == (firm.name, "Mehmet Demir")
+        assert "not public" in left.reason
 
 
 @override_settings(**CONNECTED)
@@ -291,18 +300,21 @@ def test_a_plant_that_lost_its_figures_is_named_with_its_reason(
     add_contact(operator(), Firm("Göl"), "ali@gol.example")
     page = url("email_comparison") + whole_teams(three) + f"{typed}{Contact.objects.get().pk}"
     shown = console.get(page)
-    assert [row["firm"].name for row in shown.context["left"]] == ["Göl"]
+    assert [row.firm for row in shown.context["left"]] == ["Göl"]
 
     lost = Plant.objects.get(name="Yayla Örnek GES")
     firms.by_plant[lost.pk] = figures("4")
-    again = console.post(page, answers(shown))
-    assert "The figures changed" in text(again, 400)
+    again = refused_press(console, page, answers(shown))
+    assert (
+        "Artık gitmeyecek: Yayla Örnek, Ayşe Gök. Yayla Örnek GES, Kasım 2026: "  # noqa: RUF001 -- Turkish copy.
+        "Bu dönemde belirgin bir fark yok." in text(again)
+    )
     assert not OutreachMail.objects.exists()
-    data = answers(again)
+    data = answers(console.get(page))
     console.post(page, data)
     assert OutreachMail.objects.count() == 2
     look = text(console.get(url("email_look", data["submission"])))
-    assert "Yayla Örnek GES: The difference is only 0 percent" in look
+    assert "Yayla Örnek GES, November 2026: There is no clear difference in this period." in look
     assert "No plant of this company can be compared." in look
 
 
@@ -411,21 +423,131 @@ def test_a_second_tab_takes_the_last_places(console: Client) -> None:
     )
 
 
+@pytest.fixture
+def three(firms: ComparedFirms) -> list[Firm]:
+    return [firms.add(name)[0] for name in ("Örnek Enerji", "Bozkır Örnek", "Yayla Örnek")]  # noqa: RUF001 -- Turkish copy.
+
+
+def test_an_outsider_of_a_private_plant_is_named_on_both_pages(
+    console: Client, firms: ComparedFirms, three: list[Firm]
+) -> None:
+    first, second, _third = three
+    add_contact(operator(), second, "mehmet@baska.example")
+    firms.private |= {Plant.objects.get(region__tenant_id=second.tenant_id).pk}
+    page = f"{url('email_comparison')}{whole_teams([first, second])}&to=contact-"
+    page += str(Contact.objects.get().pk)
+    shown = console.get(page, headers=TURKISH)
+    assert "2 kişi · Örnek Enerji, Bozkır Örnek<" in text(shown)  # noqa: RUF001 -- Turkish copy.
+    look = console.post(page, answers(shown), headers=TURKISH, follow=True)
+    assert "2 e-posta gidecek" in text(look)
+    for body in (text(shown), text(look)):
+        _before, left = body.split("Bunlara gitmeyecek")
+        assert "Mehmet Demir" in left
+        assert "Bu santralin üretimi herkese açık değil." in left  # noqa: RUF001 -- Turkish copy.
+
+
+def test_the_press_reads_only_the_companies_shown_as_going(
+    console: Client, firms: ComparedFirms, three: list[Firm], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(several_firms, "uses_us", lambda _firm: False)
+    weak = Plant.objects.get(region__tenant_id=three[1].tenant_id)
+    firms.by_plant[weak.pk] = figures("4")
+    page = url("email_comparison") + whole_teams(three)
+    shown = console.get(page)
+    # What was left out stays out, whatever became of it.
+    firms.by_plant[weak.pk] = figures("2")
+    read: list[int] = []
+
+    def compare(plant: Plant, now: datetime) -> Compared:
+        read.append(plant.pk)
+        return firms._compare(plant, now)
+
+    monkeypatch.setattr(several_firms, "compare_plant", compare)
+    look = console.post(page, answers(shown), follow=True)
+    assert weak.pk not in read
+    assert len(read) == 2
+    assert set(OutreachMail.objects.values_list("firm_name", flat=True)) == {
+        three[0].name,
+        three[2].name,
+    }
+    assert "no clear difference" in text(look)
+
+
+def test_the_press_names_who_refused_or_left_after_the_page_opened(
+    console: Client, three: list[Firm]
+) -> None:
+    page = url("email_comparison") + whole_teams(three)
+    shown = console.get(page)
+    record_mail_refusal(
+        OutreachMail.objects.get(submission=draft(operator(), three[0])), RefusalSource.LINK, NOON
+    )
+    Membership.objects.filter(tenant_id=three[1].tenant_id).delete()
+    again = text(refused_press(console, page, answers(shown)))
+    refused = "Bu kişi yazmamızı istemiyor."  # noqa: RUF001 -- Turkish copy.
+    assert f"Artık gitmeyecek: Örnek Enerji, Ayşe Gök. {refused}" in again  # noqa: RUF001 -- Turkish copy.
+    gone = "Bu adres artık firmanın kişileri arasında değil."  # noqa: RUF001 -- Turkish copy.
+    assert f"Artık gitmeyecek: Bozkır Örnek, Ayşe Gök. {gone}" in again  # noqa: RUF001 -- Turkish copy.
+    assert "değişti" not in again
+    assert not OutreachMail.objects.filter(kind=OutreachKind.COMPARISON).exists()
+    # Nobody is left at all: the first step shows who refuses.
+    nobody = url("email_comparison") + whole_teams(three[:2])
+    assert console.get(nobody)["Location"] == url("email_people") + whole_teams(three[:2])
+
+
+def test_the_press_refuses_what_the_page_did_not_show(
+    console: Client, firms: ComparedFirms, three: list[Firm]
+) -> None:
+    page = url("email_comparison") + whole_teams(three)
+    data = answers(console.get(page))
+    elsewhere = url("email_comparison") + whole_teams(three[1:])
+    changed = "Siz sayfayı açtıktan sonra e-posta değişti."  # noqa: RUF001 -- Turkish copy.
+    assert changed in text(refused_press(console, elsewhere, data))
+    assert changed in text(refused_press(console, page, data | {"seen": "forged"}))
+    # We ask a company that uses us about outages; it gets no offer of a trial.
+    trial = refused_press(console, page, data | {"closing": "trial"})
+    assert "trial mevcut seçeneklerden biri değil" in text(trial)
+    firms.by_plant[Plant.objects.earliest("pk").pk] = figures("2")
+    assert changed in text(refused_press(console, page, data))
+    assert not OutreachMail.objects.exists()
+
+
+def test_a_new_batch_of_the_same_choice_replaces_the_waiting_one(
+    console: Client, three: list[Firm]
+) -> None:
+    own_text = write_text(console, three)["Location"].split("/")[-2]
+    other = compared(console, three[:2])
+    compared(console, three)
+    page = f"{url('email_comparison')}{whole_teams(three)}"
+    batches = []
+    for _press in range(2):
+        shown = console.get(f"{page}&span=quarter")
+        batches.append(answers(shown)["submission"])
+        console.post(f"{page}&span=quarter", answers(shown))
+    # Of the last choice only the last batch waits; other choices and own texts stay.
+    waiting = OutreachMail.objects.values_list("submission", flat=True).distinct()
+    assert {str(submission) for submission in waiting} == {own_text, other, batches[1]}
+
+
 def test_a_person_of_two_companies_gets_one_mail(console: Client, firms: ComparedFirms) -> None:
     first, member = firms.add("Örnek Enerji")
     second, other = firms.add("Bozkır Örnek")  # noqa: RUF001 -- Turkish copy.
     tenant = Tenant.objects.get(pk=second.tenant_id or 0)
     Membership.objects.create(tenant=tenant, user=member, role=WorkspaceRole.VIEWER)
-    write_text(console, [first, second])
+    text_page = url("email_text") + whole_teams([first, second])
+    written = write_text(console, [first, second])["Location"]
+    twice = "Aynı kişi Örnek Enerji e-postasını zaten alıyor."  # noqa: RUF001 -- Turkish copy.
+    for body in (text(console.get(text_page, headers=TURKISH)), text(console.get(written))):
+        assert twice in body
     assert sorted(OutreachMail.objects.values_list("firm_name", "address")) == sorted(
         [(first.name, member.email), (second.name, other.email)]
     )
 
     query = f"?firm={first.tenant_id}&to=team&firm={second.tenant_id}&to=member-{member.pk}"
     (left,) = console.get(url("email_comparison") + query).context["left"]
-    assert left["reason"].endswith("The same person already gets the email of Örnek Enerji.")
+    assert left.reason == "The same person already gets the email of Örnek Enerji."
     page = console.get(url("email_comparison") + query, headers=TURKISH)
-    assert "1 kişi · Örnek Enerji, Bozkır Örnek" in text(page)  # noqa: RUF001 -- Turkish copy.
+    # Only who gets a mail stands in the lead.
+    assert "Adım 2 / 3 · Ayşe Gök · Örnek Enerji<" in text(page)  # noqa: RUF001 -- Turkish copy.
     # An offer names one company, so a person chosen in two gets none.
     assert next(k for k in page.context["kinds"] if k.label == "Teklif").address is None
     assert console.get(url("email_offer") + query).status_code == 302

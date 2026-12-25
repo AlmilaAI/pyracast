@@ -1,7 +1,7 @@
 import re
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from datetime import date, datetime, timedelta
 from functools import partial, update_wrapper
 from itertools import chain
@@ -49,15 +49,18 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.people import (
     Firm,
+    NotWritten,
     Person,
-    chosen,
     find_firms,
     firm_of,
     greeting_of_all,
     one_mail_each,
     outsiders,
     person_of,
+    picked,
+    refusing,
     team,
+    without_a_second_mail,
 )
 from pyracast.outreach.plans import reads_plan
 from pyracast.outreach.wording import Hints, hints
@@ -214,16 +217,18 @@ def _rows(mails: Sequence[OutreachMail]) -> list[MailRow]:
     return [MailRow(mail, now) for mail in mails]
 
 
-def leave_out(
-    request: HttpRequest, submission: uuid.UUID, firms: Sequence[tuple[str, str]]
-) -> None:
-    """Companies without a mail have no row; the next page still names each with its reason."""
-    request.session[_LEFT_OUT] = {"submission": str(submission), "firms": [*map(list, firms)]}
+def leave_out(request: HttpRequest, submission: uuid.UUID, left: Sequence[NotWritten]) -> None:
+    """Who gets no mail has no row; the next page still names each with the reason."""
+    if left:
+        rows = [astuple(row) for row in left]
+        request.session[_LEFT_OUT] = {"submission": str(submission), "left": rows}
 
 
-def left_out(request: HttpRequest, submission: uuid.UUID) -> list[list[str]]:
+def left_out(request: HttpRequest, submission: uuid.UUID) -> list[NotWritten]:
     kept = request.session.get(_LEFT_OUT, {})
-    return kept["firms"] if kept.get("submission") == str(submission) else []
+    if kept.get("submission") != str(submission):
+        return []
+    return [NotWritten(*row) for row in kept["left"]]
 
 
 def _platform(request: HttpRequest) -> Platform:
@@ -418,20 +423,18 @@ def _unchecked(person: Person) -> bool:
     )
 
 
-def _chosen_people(request: HttpRequest) -> dict[Firm, list[Person]]:
-    """Without the companies of which nobody is chosen."""
-    people_of: dict[Firm, list[Person]] = {}
+def _picked_people(request: HttpRequest) -> tuple[list[Person], list[NotWritten]]:
+    """Whom we may write to, and who refuses; who is chosen in two companies stands here twice."""
+    people: list[Person] = []
     for firm, keys in _asked_firms(request).items():
         if "team" in keys:
             keys |= {member.key for member in team(firm)}
-        if found := chosen(firm, keys):
-            people_of[firm] = found
-    return people_of
+        people += picked(firm, keys)
+    return [person for person in people if not person.refused], refusing(people)
 
 
 def _everyone_chosen(request: HttpRequest) -> list[Person]:
-    """Who is chosen in two companies stands here twice."""
-    return [*chain.from_iterable(_chosen_people(request).values())]
+    return _picked_people(request)[0]
 
 
 def _firms_of(people: Sequence[Person]) -> list[Firm]:
@@ -462,6 +465,7 @@ class KindChoice:
     explanation: str
     address: str | None
     chosen: bool
+    reads_long: bool
 
 
 def kind_choices(
@@ -487,6 +491,8 @@ def kind_choices(
             explanation,
             f"{reverse(f'admin:workspace_{page}')}?{query}" if page else None,
             kind == chosen_kind,
+            # One plant is read in seconds.
+            reads_long=kind == OutreachKind.COMPARISON and len(_firms_of(people)) > 1,
         )
         for kind, label, explanation, page in kinds
     ]
@@ -502,8 +508,9 @@ def _starting_text(introduced: Plant | None, addressees: Sequence[Person]) -> di
 
 @require_http_methods(["GET", "POST"])
 def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    everyone = _everyone_chosen(request)
+    everyone, refused = _picked_people(request)
     addressees = one_mail_each(everyone)
+    left = [*refused, *without_a_second_mail(everyone)]
     if not addressees:
         messages.error(request, _("Choose at least one person."))
         return redirect(_first_step(request))
@@ -531,6 +538,7 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             if plant
             else None,
         )
+        leave_out(request, written, left)
         return redirect("admin:workspace_email_look", submission=written)
 
     return submitted(request, form, write) or form_page(
@@ -541,6 +549,7 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         {
             "form": form,
             "written_to": _written_to(addressees),
+            "left": left,
             "back": _first_step(request),
             "kinds": kind_choices(request, everyone, OutreachKind.OWN_TEXT),
         },
@@ -680,7 +689,7 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
             "mails": _draft_rows(offered),
             "texts_differ": operations.texts_differ(waiting),
             "unopened": len(offered.unopened),
-            "left_out": left_out(request, submission),
+            "left": left_out(request, submission),
             "subject": waiting[0].subject,
             "kind": waiting[0].kind,
             "table": waiting[0].comparison_id,

@@ -3,25 +3,24 @@
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{{ back }}">{% translate "Back" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{% translate "Step 2 of 3" %} · {{ written_to }}</p>{% endblock %}
+{% block lead %}<p class="lead">{% translate "Step 2 of 3" %}{% if written_to %} · {{ written_to }}{% endif %}</p>{% endblock %}
 {% block content %}<div class="form-page">
-  {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
   {% include "admin/workspace/email_kinds.html" %}
   <form method="get" class="panel form">
     {% for key, value in asked %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
     <div class="field"><label for="span">{% translate "Period for all companies" %}:</label><select id="span" name="span" data-compared-value="{{ span }}">{% for value, label in spans %}<option value="{{ value }}"{% if value == span %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     {% for row in each %}{% if row.plants|length > 1 and row.plant %}<div class="field"><label for="{{ row.field }}">{{ row.firm.name }}:</label><select id="{{ row.field }}" name="{{ row.field }}" data-compared-value="{{ row.plant.pk|unlocalize }}">{% for plant in row.plants %}<option value="{{ plant.pk|unlocalize }}"{% if plant.pk == row.plant.pk %} selected{% endif %}>{{ plant.name }}</option>{% endfor %}</select></div>{% endif %}{% endfor %}
     <div class="form-actions"><button type="submit" class="btn">{% translate "Compare" context "console" %}</button></div>
+    {% include "admin/workspace/email_reading.html" %}
   </form>
   <form method="post" class="panel form" data-compared-figures>{% csrf_token %}
-    {{ form.submission }}<input type="hidden" name="seen" value="{{ seen }}"><input type="hidden" name="span" value="{{ span }}">
-    {% for row in each %}{% if row.plant %}<input type="hidden" name="{{ row.field }}" value="{{ row.plant.pk|unlocalize }}">{% endif %}{% endfor %}
+    {{ form.submission }}{{ form.seen }}
     {% if sendable %}<h2>{% translate "These companies get their comparison" %}</h2>
       <ul class="rows">{% for row in sendable %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ row.firm.name }}</p><p class="row-meta">{{ row.plant.name }}, {{ row.span }}: {{ row.verdict }}</p><p class="row-meta">{% for person in row.people %}{{ person.label }}{% if not forloop.last %}, {% endif %}{% endfor %}</p></div></li>{% endfor %}</ul>{% endif %}
-    {% if left %}<h2>{% translate "These companies get no email" %}</h2>
-      <ul class="rows">{% for row in left %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ row.firm.name }}</p><p class="row-meta">{% if row.span %}{{ row.span }}. {% endif %}{{ row.reason }}</p></div></li>{% endfor %}</ul>{% endif %}
+    {% if left %}{% include "admin/workspace/email_left.html" %}{% endif %}
     {% if sendable %}{% include "admin/workspace/field.html" with field=form.closing %}
       <div class="form-actions"><button type="submit" class="btn btn--primary">{% blocktranslate count counter=mails %}Continue: {{ counter }} email{% plural %}Continue: {{ counter }} emails{% endblocktranslate %}</button>
-        <a class="text-link" href="{% url 'admin:workspace_emails' %}">{% translate "Cancel" context "console" %}</a></div>{% endif %}
+        <a class="text-link" href="{% url 'admin:workspace_emails' %}">{% translate "Cancel" context "console" %}</a></div>
+      {% include "admin/workspace/email_reading.html" %}{% endif %}
   </form>
 </div>{% endblock %}

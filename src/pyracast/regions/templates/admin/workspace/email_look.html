@@ -18,8 +18,7 @@
       <div class="row-side form-actions">{% if texts_differ %}<a class="btn" href="{% url 'admin:workspace_email_draft' submission row.mail.pk %}">{% translate "Look" context "email" %}<span class="visually-hidden"> {{ row.who }}, {{ row.mail.firm_name }}</span></a>{% endif %}
         <form method="post" action="{% url 'admin:workspace_email_one_deletion' submission row.mail.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Leave out" %}<span class="visually-hidden"> {{ row.who }}, {{ row.mail.firm_name }}</span></button></form></div>
     </li>{% endfor %}</ul></section>{% endif %}
-  {% if left_out %}<section class="panel" aria-labelledby="left-out-title"><div class="panel-head"><h2 id="left-out-title">{% translate "These companies get no email" %}</h2></div>
-    <ul class="rows">{% for company, reason in left_out %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ company }}</p><p class="row-meta">{{ reason }}</p></div></li>{% endfor %}</ul></section>{% endif %}
+  {% if left %}<section class="panel">{% include "admin/workspace/email_left.html" %}</section>{% endif %}
   {% if not texts_differ %}<section class="panel"><dl class="facts facts--compact facts--first">
     {% if mails|length == 1 %}<div><dt>{% translate "To" context "email recipient" %}</dt><dd>{% for row in mails %}<span class="cell"><span>{{ row.who }}, {{ row.mail.firm_name }}</span>{% if row.mail.recipient_name %}<span class="row-meta">{{ row.mail.address }}</span>{% endif %}{% if row.reason %}<span class="row-meta">{{ row.reason }}</span>{% endif %}</span>{% endfor %}</dd></div>{% endif %}
     <div><dt>{% translate "Subject" %}</dt><dd>{{ subject }}</dd></div>

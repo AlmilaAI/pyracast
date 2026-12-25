@@ -17,6 +17,7 @@
     {% if rows %}<div class="field"><fieldset><legend>{{ plant.name }}: {% translate "our error beside the first KGÜP" %}</legend>
       {% for row in rows %}<label><input type="radio" name="period" value="{{ forloop.counter0 }}"{% if form.period.value|stringformat:"s" == forloop.counter0|stringformat:"s" %} checked{% endif %}{% if not row.sendable %} disabled{% endif %}><span class="cell"><span>{{ row.label }}{% if row.result %}: {{ row.result }}{% endif %}</span><span class="row-meta">{{ row.span }}{% if row.reason %}. {{ row.reason }}{% endif %}</span></span></label>{% endfor %}
     </fieldset></div>{% endif %}
+    {% if left %}{% include "admin/workspace/email_left.html" %}{% endif %}
     {% if sendable %}
       <p class="row-meta">{% if recalculated %}{% translate "These forecasts were recalculated later; the email says so." %} {% endif %}{% translate "The longest period always stands second in the email." %}</p>
       {% include "admin/workspace/field.html" with field=form.closing %}

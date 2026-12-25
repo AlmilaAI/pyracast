@@ -20,12 +20,15 @@ from pyracast.outreach.comparisons import (
     uses_us,
 )
 from pyracast.outreach.figures import Period
-from pyracast.outreach.people import Firm, Person
+from pyracast.outreach.people import Firm, NotWritten, Person, not_written, written_already
+from pyracast.outreach.statement import span_name
 from pyracast.plants.capacity import in_force, plant_capacity
 from pyracast.plants.models import Plant
 
 # All readings of one page, well inside the 90 seconds a request may take.
 READING_TIME = timedelta(seconds=40)
+# A press reads one plant for each company the page showed; a slow moment must not refuse it.
+PRESS_READING_TIME = timedelta(seconds=60)
 
 
 class Span(StrEnum):
@@ -38,7 +41,7 @@ class Span(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class FirmFigures:
-    """One plant of one firm: what goes to whom, or why nothing does."""
+    """One plant of one firm: what goes to whom, and who gets nothing."""
 
     firm: Firm
     people: tuple[Person, ...]
@@ -46,7 +49,24 @@ class FirmFigures:
     to_a_user: bool
     plants: tuple[Plant, ...] = ()
     compared: Compared | None = None
+    # Why nobody of the firm gets these figures.
     obstacle: str = ""
+    # Some of the firm who get nothing; the others stand in `people`.
+    left: tuple[NotWritten, ...] = ()
+
+    @property
+    def sendable(self) -> bool:
+        return bool(self.people) and not self.obstacle
+
+    @property
+    def without_a_mail(self) -> tuple[NotWritten, ...]:
+        if not self.obstacle:
+            return self.left
+        reason = self.obstacle
+        if self.plant and self.period:
+            span = span_name(self.period.first, self.period.last)
+            reason = f"{self.plant.name}, {span}: {reason}"
+        return (not_written(self.people, reason),)
 
     @property
     def plant(self) -> Plant | None:
@@ -58,10 +78,13 @@ class FirmFigures:
 
 
 def figures_of_each(
-    chosen: Mapping[Firm, Sequence[Person]], span: Span, plants: Mapping[Firm, str]
+    chosen: Mapping[Firm, Sequence[Person]],
+    span: Span,
+    plants: Mapping[Firm, str],
+    reading_time: timedelta = READING_TIME,
 ) -> list[FirmFigures]:
     """`plants` holds the chosen plant's number; else it is the largest one that can be sent."""
-    now, until = timezone.now(), time.monotonic() + READING_TIME.total_seconds()
+    now, until = timezone.now(), time.monotonic() + reading_time.total_seconds()
 
     def in_time() -> bool:
         return time.monotonic() < until
@@ -71,7 +94,7 @@ def figures_of_each(
     for firm, people in chosen.items():
         figures = _of_firm(firm, tuple(people), span, plants.get(firm, ""), now, in_time)
         figures = _without_the_written(figures, written)
-        if not figures.obstacle:
+        if figures.sendable:
             written |= {person.address: firm for person in figures.people}
         each.append(figures)
     return each
@@ -98,7 +121,7 @@ def _of_firm(
             figures = _judged(replace(nothing, compared=compare_plant(plant, now)))
         except DomainError as refusal:
             figures = replace(nothing, obstacle=" ".join(refusal.messages))
-        if not figures.obstacle:
+        if figures.sendable:
             return figures
         first = first or figures
     return first or replace(
@@ -115,23 +138,24 @@ def _judged(figures: FirmFigures) -> FirmFigures:
     if compared.public:
         return figures
     team = tuple(person for person in figures.people if person.member_id is not None)
-    if team:
-        return replace(figures, people=team)
-    return replace(
-        figures,
-        obstacle=_("This plant's production is not public. Only people of the team may get it."),
-    )
+    outside = [person for person in figures.people if person.member_id is None]
+    if not outside:
+        return figures
+    reason = _("This plant's production is not public. Only people of the team may get it.")
+    return replace(figures, people=team, left=(not_written(outside, reason),))
 
 
 def _without_the_written(figures: FirmFigures, written: Mapping[str, Firm]) -> FirmFigures:
-    left = tuple(person for person in figures.people if person.address not in written)
-    if left or figures.obstacle:
-        return replace(figures, people=left or figures.people)
-    firm = written[figures.people[0].address]
+    if figures.obstacle:
+        return figures
+    again = [person for person in figures.people if person.address in written]
     return replace(
         figures,
-        obstacle=_("The same person already gets the email of %(company)s.")
-        % {"company": firm.name},
+        people=tuple(person for person in figures.people if person.address not in written),
+        left=(
+            *figures.left,
+            *(written_already(person, written[person.address]) for person in again),
+        ),
     )
 
 
@@ -145,16 +169,16 @@ def _size(plant: Plant, day: date) -> float:
     return float(row.dc_capacity_mw) if row else 0
 
 
-def seen_of(each: Sequence[FirmFigures]) -> str:
-    """Names exactly the people, plants and figures on the page."""
+def seen_of(going: Sequence[FirmFigures]) -> str:
+    """Names exactly the people, texts and figures that go."""
     shown = [
         (
             figures.firm,
-            [person.key for person in figures.people],
+            [(person.key, person.name, person.address) for person in figures.people],
             figures.span.value,
+            figures.to_a_user,
             figures.compared.seen if figures.compared else "",
-            bool(figures.obstacle),
         )
-        for figures in each
+        for figures in going
     ]
     return hashlib.sha256(repr(shown).encode()).hexdigest()

@@ -13,8 +13,15 @@ from django.utils import timezone
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach import evidence, queue
-from pyracast.outreach.models import Comparison, Contact, OutreachKind, OutreachMail
+from pyracast.outreach.models import (
+    Comparison,
+    Contact,
+    OutreachKind,
+    OutreachMail,
+    RefusalSource,
+)
 from pyracast.outreach.people import Firm
+from pyracast.outreach.refusals import record_mail_refusal
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
 from tests.support.compared_month import (
@@ -26,7 +33,7 @@ from tests.support.compared_month import (
     team_member,
 )
 from tests.support.domain import NOW
-from tests.support.outreach import CONNECTED, Mailbox, add_contact, firm_with_team, sender
+from tests.support.outreach import CONNECTED, Mailbox, add_contact, draft, firm_with_team, sender
 from tests.support.passkeys import PasskeyDevice
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -161,12 +168,40 @@ def test_the_stored_hours_of_a_plant_stand_beside_a_company_without_one(
         series_reads.plant,
         "hatamız %25 daha az",  # noqa: RUF001 -- Turkish copy.
     )
-    assert left["firm"] == Firm("Göl")
-    data = {"submission": str(uuid4()), "seen": shown.context["seen"], "closing": "table"}
-    client.post(page("email_comparison", **whom) + typed, data)
+    assert left.firm == "Göl"
+    client.post(
+        page("email_comparison", **whom) + typed,
+        shown.context["form"].initial | {"closing": "table"},
+    )
     mail = OutreachMail.objects.get()
     assert (mail.address, mail.kind) == (member.email, OutreachKind.COMPARISON)
     assert "No plant of this company" in text(client.get(page("email_look", mail.submission)))
+
+
+def test_who_refuses_is_named_beside_a_comparison_and_its_mail(series_reads: SeriesReads) -> None:
+    plant = recalculated_plant(series_reads)
+    client, _member, whom = opened(plant)
+    operator = User.objects.get(email="deniz@operator.example")
+    add_contact(operator, plant.firm, "ali@gol.example")
+    contact = f"contact-{Contact.objects.get().pk}"
+    earlier = OutreachMail.objects.get(submission=draft(operator, plant.firm, [contact]))
+    record_mail_refusal(earlier, RefusalSource.LINK, NOW)
+    address = f"{page('email_comparison', **whom)}&to={contact}"
+    shown = client.get(address, headers=TURKISH)
+    assert "Bunlara gitmeyecek" in text(shown)
+    refused = "Bu kişi yazmamızı istemiyor."  # noqa: RUF001 -- Turkish copy.
+    assert [(row.people, row.reason) for row in shown.context["left"]] == [
+        ("Mehmet Demir", refused)
+    ]
+    look = client.post(address, answers(shown), headers=TURKISH, follow=True)
+    assert refused in text(look)
+
+
+def test_a_missing_period_is_named_in_the_operators_language(series_reads: SeriesReads) -> None:
+    client, _member, whom = opened(recalculated_plant(series_reads))
+    address = page("email_comparison", **whom)
+    refused = client.post(address, answers(client.get(address), period=""), headers=TURKISH)
+    assert "Dönem: Bir dönem seçin." in text(refused, 400)
 
 
 def test_figures_that_changed_after_the_page_opened_are_not_sent(
