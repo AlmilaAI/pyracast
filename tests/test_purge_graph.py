@@ -244,8 +244,6 @@ FOREIGN_KEYS = {
     ("plants.PlantCapacityStation", "row"): ORDERED,
     ("plants.PlantConfiguration", "plant"): ORDERED,
     ("plants.PlantConfiguration", "region"): ORDERED,
-    ("plants.PlantConsumptionSite", "plant"): ORDERED,
-    ("plants.PlantConsumptionSite", "regime_row"): ORDERED,
     ("plants.PlantEvent", "plant"): ORDERED,
     ("plants.PlantMethodFacts", "plant"): ORDERED,
     ("plants.PlantMethodFacts", "site_location_change"): ORDERED,
@@ -502,19 +500,12 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
+def test_plant_purge_deletes_regime_rows_and_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import date
 
-    from pyracast.plants.models import (
-        BalanceGroupMembership,
-        MarketParticipant,
-        PlantConsumptionSite,
-        PlantRegime,
-        PlantRegimeEvidence,
-        PlantRegimeRow,
-    )
+    from pyracast.plants.models import PlantRegime, PlantRegimeEvidence, PlantRegimeRow
 
     system, plant = make_plant(monkeypatch)
     regime = PlantRegime.objects.create(
@@ -540,13 +531,6 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
             "feeds_consumer_at_connection_point": "declared",
         },
     )
-    site = PlantConsumptionSite.objects.create(
-        regime_row=row,
-        plant=plant,
-        position=1,
-        name="Purged Factory",
-        field_sources={"name": "declared"},
-    )
     evidence = PlantRegimeEvidence.objects.create(
         plant=plant,
         kind="call_letter_or_connection",
@@ -555,33 +539,13 @@ def test_plant_purge_deletes_regime_rows_and_evidence_while_keeping_participant(
         checked_by=system.admin,
         checked_at=NOW,
     )
-    participant = MarketParticipant.objects.create(
-        tenant=system.tenant,
-        organization_id=777,
-        name="Kept Workspace Co",
-        revision=1,
-        field_sources={"organization_id": "declared", "name": "declared"},
-        updated_by=system.member,
-    )
-    membership = BalanceGroupMembership.objects.create(
-        participant=participant,
-        tenant=system.tenant,
-        starts_on=date(2026, 1, 1),
-        group_name="Kept DSG",
-        field_sources={"starts_on": "declared", "group_name": "declared"},
-        recorded_by=system.member,
-    )
-
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     purged = trash.purge_expired(NOW + RETENTION)
     assert purged == {"regions": 1, "plants": 1}
 
-    assert not PlantConsumptionSite.objects.filter(pk=site.pk).exists()
     assert not PlantRegimeRow.objects.filter(pk=row.pk).exists()
     assert not PlantRegime.objects.filter(pk=regime.pk).exists()
     assert not PlantRegimeEvidence.objects.filter(pk=evidence.pk).exists()
-    assert MarketParticipant.objects.filter(pk=participant.pk).exists()
-    assert BalanceGroupMembership.objects.filter(pk=membership.pk).exists()
 
 
 OFFICIAL_OBSERVATIONS = (

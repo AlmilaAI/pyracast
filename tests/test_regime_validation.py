@@ -1,5 +1,4 @@
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -12,7 +11,6 @@ from django.urls import reverse
 from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.plants.models import (
-    BalanceGroupMembership,
     GridLevel,
     LicenceKind,
     Plant,
@@ -20,16 +18,9 @@ from pyracast.plants.models import (
     RegimeEvidenceKind,
     SchemeKind,
     SellerKind,
-    SubscriberGroup,
-)
-from pyracast.plants.participant import (
-    MarketParticipantConflictError,
-    save_balance_group_membership,
-    save_participant,
 )
 from pyracast.plants.regime import (
     AddRegime,
-    ConsumptionSiteSpec,
     DeleteRegime,
     InitialRegime,
     RegimeConflictError,
@@ -59,12 +50,6 @@ def _row(**overrides: Any) -> RegimeRow:
     return RegimeRow(**base)
 
 
-def _site(**overrides: Any) -> ConsumptionSiteSpec:
-    base: dict[str, Any] = {"name": "Main Plant"}
-    base.update(overrides)
-    return ConsumptionSiteSpec(**base)
-
-
 def test_ten_years_after_handles_leap_day() -> None:
     assert ten_years_after(date(2024, 2, 29)) == date(2034, 2, 28)
     assert ten_years_after(date(2025, 3, 15)) == date(2035, 3, 15)
@@ -80,7 +65,6 @@ def test_initial_regime_validation_rejects_unknown_licence_kind() -> None:
     ("row", "expected_field"),
     [
         (_row(licence_kind="unknown"), "licence_kind"),
-        (_row(consumption_sites=(_site(),)), "consumption_sites"),
         (
             _row(
                 licence_kind=LicenceKind.UNLICENSED,
@@ -89,113 +73,14 @@ def test_initial_regime_validation_rejects_unknown_licence_kind() -> None:
             ),
             "licence_power_mwe",
         ),
-        (
-            _row(
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                licence_power_mwm=5.0,
-            ),
-            "licence_power_mwm",
-        ),
         (_row(licence_power_mwe=0.0), "licence_power_mwe"),
         (_row(connection_power_mw=-1.0), "connection_power_mw"),
-        (_row(aggregator_name="Agg Co"), "aggregator_name"),
-        (_row(aggregator_code="AGG-1"), "aggregator_code"),
         (_row(seller_other="Broker"), "seller_other"),
-        (_row(imbalance_cost_share_pct=Decimal("10")), "imbalance_cost_share_pct"),
-        (
-            _row(seller=SellerKind.AGGREGATOR, imbalance_cost_share_pct=Decimal("120")),
-            "imbalance_cost_share_pct",
-        ),
-        (
-            _row(
-                seller=SellerKind.AGGREGATOR,
-                seller_fee_per_mwh=Decimal("-1"),
-                seller_fee_currency="TRY",
-            ),
-            "seller_fee_per_mwh",
-        ),
-        (
-            _row(
-                seller=SellerKind.AGGREGATOR,
-                seller_fee_per_mwh=Decimal("5"),
-                seller_fee_currency="123",
-            ),
-            "seller_fee_currency",
-        ),
-        (
-            _row(
-                seller=SellerKind.AGGREGATOR,
-                seller_fee_per_mwh=None,
-                seller_fee_currency="TRY",
-            ),
-            "seller_fee_currency",
-        ),
-        (_row(scheme=SchemeKind.MARKET, scheme_other="Custom"), "scheme_other"),
-        (
-            _row(scheme=SchemeKind.YEKDEM, has_scheme_addition=False, scheme_addition="Domestic"),
-            "scheme_addition",
-        ),
+        (_row(purchase_start=date(2024, 6, 1)), "purchase_start"),
+        (_row(feeds_consumer_at_connection_point=False), "feeds_consumer_at_connection_point"),
+        (_row(scheme_ends_on=date(2034, 12, 31)), "scheme_ends_on"),
+        (_row(scheme=SchemeKind.MARKET, scheme_ends_on=date(2034, 12, 31)), "scheme_ends_on"),
         (_row(grid_level="unknown"), "grid_level"),
-        (
-            _row(
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                feeds_consumer_at_connection_point=True,
-                consumption_sites=tuple(_site(name=f"Site {i}") for i in range(51)),
-            ),
-            "consumption_sites",
-        ),
-        (
-            _row(
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                feeds_consumer_at_connection_point=True,
-                consumption_sites=(_site(name=""),),
-            ),
-            "consumption_sites.0.name",
-        ),
-        (
-            _row(
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                feeds_consumer_at_connection_point=True,
-                consumption_sites=(_site(subscriber_group="unknown"),),
-            ),
-            "consumption_sites.0.subscriber_group",
-        ),
-        (
-            _row(
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                feeds_consumer_at_connection_point=True,
-                consumption_sites=(
-                    _site(
-                        subscriber_group=SubscriberGroup.INDUSTRIAL,
-                        subscriber_group_other="Extra",
-                    ),
-                ),
-            ),
-            "consumption_sites.0.subscriber_group_other",
-        ),
-        (
-            _row(
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                feeds_consumer_at_connection_point=True,
-                consumption_sites=(_site(voltage_level="unknown"),),
-            ),
-            "consumption_sites.0.voltage_level",
-        ),
-        (
-            _row(
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                feeds_consumer_at_connection_point=True,
-                consumption_sites=(_site(tariff_time_structure="unknown"),),
-            ),
-            "consumption_sites.0.tariff_time_structure",
-        ),
     ],
 )
 def test_regime_row_validation_rejects_inconsistent_fields(
@@ -619,258 +504,6 @@ def test_console_regime_actions_and_operations_error_paths() -> None:
     assert licensed_entry.value.field == "entry"
 
 
-def test_participant_and_balance_group_validation_conflicts_and_overlap(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = make_system()
-    client = Client()
-    client.force_login(system.member)
-    part_url = f"/api/tenants/{system.tenant.pk}/market-participant/"
-    bg_url = f"/api/tenants/{system.tenant.pk}/market-participant/balance-groups/"
-
-    # Direct validation errors on save_participant.
-    with pytest.raises(DomainError) as bad_org:
-        save_participant(
-            Member(system.member),
-            system.tenant.pk,
-            expected_revision=0,
-            organization_id=0,
-            name=None,
-        )
-    assert bad_org.value.field == "organization_id"
-
-    with pytest.raises(DomainError) as bad_rev:
-        save_participant(
-            Member(system.member),
-            system.tenant.pk,
-            expected_revision=5,
-            organization_id=100,
-            name=None,
-        )
-    assert bad_rev.value.field == "expected_revision"
-
-    # Save with organization_id only (name=None) covers _participant_sources False branch.
-    saved = client.put(
-        part_url,
-        {"expected_revision": 0, "organization_id": "100", "name": None},
-        content_type="application/json",
-    )
-    assert saved.status_code == 200
-    assert saved.json()["revision"] == 1
-    assert saved.json()["field_sources"] == {"organization_id": "declared"}
-
-    # Update existing participant (revision 1 -> 2).
-    updated = client.put(
-        part_url,
-        {"expected_revision": 1, "organization_id": "100", "name": "Sunfield AS"},
-        content_type="application/json",
-    )
-    assert updated.status_code == 200
-    assert updated.json()["revision"] == 2
-
-    # Stale expected_revision on PUT -> 409 with current.
-    stale_put = client.put(
-        part_url,
-        {"expected_revision": 1, "organization_id": "200", "name": "Other Co"},
-        content_type="application/json",
-    )
-    assert stale_put.status_code == 409
-    assert stale_put.json()["code"] == ErrorCode.PARTICIPANT_CHANGED
-    assert stale_put.json()["current"]["revision"] == 2
-
-    # Balance group serializer validation errors.
-    r = client.post(
-        bg_url,
-        {"operation": "revoke", "expected_revision": 1, "membership_id": 1, "group_name": "X"},
-        content_type="application/json",
-    )
-    assert r.status_code == 400
-    r = client.post(
-        bg_url,
-        {"operation": "revoke", "expected_revision": 1},
-        content_type="application/json",
-    )
-    assert r.status_code == 400
-    assert "membership_id" in r.json()["fields"]
-    r = client.post(
-        bg_url,
-        {"operation": "add", "expected_revision": 1},
-        content_type="application/json",
-    )
-    assert r.status_code == 400
-    assert "starts_on" in r.json()["fields"]
-    r = client.post(
-        bg_url,
-        {"operation": "correct", "expected_revision": 1},
-        content_type="application/json",
-    )
-    assert r.status_code == 400
-    assert set(r.json()["fields"]) == {"starts_on", "membership_id"}
-
-    # Direct validation errors on save_balance_group_membership.
-    invalid_cases: list[tuple[dict[str, Any], str]] = [
-        (
-            {"expected_revision": 9, "operation": "add", "starts_on": date(2026, 1, 1)},
-            "expected_revision",
-        ),
-        ({"expected_revision": 1, "operation": "add", "starts_on": None}, "starts_on"),
-        (
-            {
-                "expected_revision": 1,
-                "operation": "add",
-                "starts_on": date(2026, 5, 1),
-                "ends_before": date(2026, 5, 1),
-            },
-            "ends_before",
-        ),
-        (
-            {
-                "expected_revision": 1,
-                "operation": "add",
-                "starts_on": date(2026, 5, 1),
-                "damping_pct": Decimal("101"),
-            },
-            "damping_pct",
-        ),
-        ({"expected_revision": 2, "operation": "correct", "membership_id": None}, "membership_id"),
-        (
-            {"expected_revision": 2, "operation": "correct", "membership_id": 1, "starts_on": None},
-            "starts_on",
-        ),
-        (
-            {
-                "expected_revision": 2,
-                "operation": "correct",
-                "membership_id": 999999,
-                "starts_on": date(2026, 2, 1),
-            },
-            "membership_id",
-        ),
-        ({"expected_revision": 2, "operation": "revoke", "membership_id": None}, "membership_id"),
-        ({"expected_revision": 2, "operation": "bogus"}, "operation"),
-    ]
-    for kwargs, field in invalid_cases:
-        with pytest.raises(DomainError) as exc:
-            save_balance_group_membership(Member(system.member), system.tenant.pk, **kwargs)
-        assert exc.value.field == field
-
-    # Stale add -> 409.
-    stale_add = client.post(
-        bg_url,
-        {"operation": "add", "expected_revision": 1, "starts_on": "2026-01-01"},
-        content_type="application/json",
-    )
-    assert stale_add.status_code == 409
-
-    # Add two non-overlapping periods, then trigger BALANCE_GROUP_OVERLAP on add and correct.
-    bg1 = client.post(
-        bg_url,
-        {
-            "operation": "add",
-            "expected_revision": 2,
-            "starts_on": "2026-01-01",
-            "ends_before": "2026-06-01",
-            "group_name": "First",
-        },
-        content_type="application/json",
-    )
-    assert bg1.status_code == 200
-    bg1_id = bg1.json()["balance_groups"][0]["id"]
-
-    bg2 = client.post(
-        bg_url,
-        {
-            "operation": "add",
-            "expected_revision": 3,
-            "starts_on": "2026-06-01",
-            "ends_before": "2026-12-01",
-            "group_name": "Second",
-        },
-        content_type="application/json",
-    )
-    assert bg2.status_code == 200
-    bg2_id = next(g["id"] for g in bg2.json()["balance_groups"] if g["group_name"] == "Second")
-
-    overlap_add = client.post(
-        bg_url,
-        {
-            "operation": "add",
-            "expected_revision": 4,
-            "starts_on": "2026-03-01",
-            "ends_before": "2026-04-01",
-        },
-        content_type="application/json",
-    )
-    assert overlap_add.status_code == 400
-    assert overlap_add.json()["code"] == ErrorCode.BALANCE_GROUP_OVERLAP
-
-    overlap_correct = client.post(
-        bg_url,
-        {
-            "operation": "correct",
-            "expected_revision": 4,
-            "membership_id": bg2_id,
-            "starts_on": "2026-05-01",
-            "ends_before": "2026-12-01",
-        },
-        content_type="application/json",
-    )
-    assert overlap_correct.status_code == 400
-    assert overlap_correct.json()["code"] == ErrorCode.BALANCE_GROUP_OVERLAP
-
-    # Stale correct and stale revoke -> 409.
-    stale_correct = client.post(
-        bg_url,
-        {
-            "operation": "correct",
-            "expected_revision": 2,
-            "membership_id": bg2_id,
-            "starts_on": "2026-07-01",
-            "ends_before": "2026-12-01",
-        },
-        content_type="application/json",
-    )
-    assert stale_correct.status_code == 409
-
-    stale_revoke = client.post(
-        bg_url,
-        {"operation": "revoke", "expected_revision": 2, "membership_id": bg1_id},
-        content_type="application/json",
-    )
-    assert stale_revoke.status_code == 409
-
-    # Revoke bg1, then attempting to correct the already-revoked bg1 -> 409.
-    revoked = client.post(
-        bg_url,
-        {"operation": "revoke", "expected_revision": 4, "membership_id": bg1_id},
-        content_type="application/json",
-    )
-    assert revoked.status_code == 200
-    with pytest.raises(MarketParticipantConflictError):
-        save_balance_group_membership(
-            Member(system.member),
-            system.tenant.pk,
-            expected_revision=5,
-            operation="correct",
-            membership_id=bg1_id,
-            starts_on=date(2026, 2, 1),
-        )
-
-    # Unrelated IntegrityError from create is re-raised, not misclassified as overlap.
-    def _boom(*_args: Any, **_kwargs: Any) -> Any:
-        raise IntegrityError("unexpected db constraint")
-
-    monkeypatch.setattr(BalanceGroupMembership.objects, "create", _boom)
-    with pytest.raises(IntegrityError):
-        save_balance_group_membership(
-            Member(system.member),
-            system.tenant.pk,
-            expected_revision=5,
-            operation="add",
-            starts_on=date(2027, 1, 1),
-        )
-
-
 def test_management_commands_reject_incompatible_licence_and_seller(
     settings: Any,
 ) -> None:
@@ -899,28 +532,15 @@ def test_management_commands_reject_incompatible_licence_and_seller(
         )
 
 
-def test_scheme_details_are_constrained_in_python_and_postgresql() -> None:
+def test_a_scheme_end_is_constrained_in_python_and_postgresql() -> None:
     from django.db import transaction
     from psycopg.errors import CheckViolation
 
     from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
 
     for row, field in (
-        (_row(scheme=None, scheme_version="2026"), "scheme_version"),
         (_row(scheme=None, scheme_ends_on=date(2034, 12, 31)), "scheme_ends_on"),
-        (_row(scheme=None, has_scheme_addition=False), "has_scheme_addition"),
-        (_row(scheme=SchemeKind.MARKET, scheme_version="2026"), "scheme_version"),
         (_row(scheme=SchemeKind.MARKET, scheme_ends_on=date(2034, 12, 31)), "scheme_ends_on"),
-        (_row(scheme=SchemeKind.MARKET, has_scheme_addition=True), "has_scheme_addition"),
-        (
-            _row(
-                licence_kind=LicenceKind.UNLICENSED,
-                seller=SellerKind.INCUMBENT_SUPPLIER,
-                scheme=SchemeKind.UNLICENSED_PURCHASE,
-                scheme_version="2026",
-            ),
-            "scheme_version",
-        ),
         (
             _row(
                 licence_kind=LicenceKind.UNLICENSED,
@@ -951,19 +571,13 @@ def test_scheme_details_are_constrained_in_python_and_postgresql() -> None:
             "licence_kind": LicenceKind.LICENSED,
             "seller": SellerKind.SELF,
             "scheme": SchemeKind.MARKET,
-            "scheme_version": "CB7189",
+            "scheme_ends_on": date(2034, 12, 31),
         },
         {
             "licence_kind": LicenceKind.LICENSED,
             "seller": SellerKind.SELF,
             "scheme": None,
             "scheme_ends_on": date(2034, 12, 31),
-        },
-        {
-            "licence_kind": LicenceKind.LICENSED,
-            "seller": SellerKind.SELF,
-            "scheme": SchemeKind.MARKET,
-            "has_scheme_addition": False,
         },
         {
             "licence_kind": LicenceKind.UNLICENSED,
@@ -1009,82 +623,6 @@ def test_evidence_kinds_match_confirmed_vocabulary() -> None:
         reference="EPIAS-1",
     )
     assert (ev1.kind, ev2.kind) == ("system_usage_agreement", "epias_record")
-
-
-def test_organization_id_enforces_max_market_id_bound() -> None:
-    from pyracast.epias import MAX_MARKET_ID
-
-    system = make_system()
-    client = Client()
-    client.force_login(system.member)
-    overflow = MAX_MARKET_ID + 1
-    response = client.put(
-        f"/api/tenants/{system.tenant.pk}/market-participant/",
-        {"expected_revision": 0, "organization_id": str(overflow), "name": "Too Big"},
-        content_type="application/json",
-    )
-    assert response.status_code == 400, response.content
-    assert "organization_id" in response.json()["fields"]
-
-    with pytest.raises(DomainError) as exc:
-        save_participant(
-            Member(system.member),
-            system.tenant.pk,
-            expected_revision=0,
-            organization_id=overflow,
-            name="Too Big",
-        )
-    assert exc.value.field == "organization_id"
-
-
-def test_organization_id_round_trips_above_js_safe_integer_as_decimal_text() -> None:
-    from pyracast.epias import MAX_MARKET_ID
-
-    system = make_system()
-    client = Client()
-    client.force_login(system.member)
-    url = f"/api/tenants/{system.tenant.pk}/market-participant/"
-    large_id = "9007199254740993"
-
-    saved = client.put(
-        url,
-        {"expected_revision": 0, "organization_id": large_id, "name": "Large ID Co"},
-        content_type="application/json",
-    )
-    assert saved.status_code == 200, saved.content
-    assert saved.json()["organization_id"] == large_id
-    assert isinstance(saved.json()["organization_id"], str)
-
-    loaded = client.get(url)
-    assert loaded.status_code == 200
-    assert loaded.json()["organization_id"] == large_id
-    assert isinstance(loaded.json()["organization_id"], str)
-
-    # Max 64-bit positive ID accepted as text; blank clears to null; bad text/numbers refused.
-    max_saved = client.put(
-        url,
-        {"expected_revision": 1, "organization_id": str(MAX_MARKET_ID), "name": "Max ID Co"},
-        content_type="application/json",
-    )
-    assert max_saved.status_code == 200, max_saved.content
-    assert max_saved.json()["organization_id"] == str(MAX_MARKET_ID)
-
-    cleared = client.put(
-        url,
-        {"expected_revision": 2, "organization_id": "   ", "name": "Cleared ID Co"},
-        content_type="application/json",
-    )
-    assert cleared.status_code == 200, cleared.content
-    assert cleared.json()["organization_id"] is None
-
-    for bad_value in ("0", "00123", "-5", "abc", str(MAX_MARKET_ID + 1), 1234, True):
-        bad = client.put(
-            url,
-            {"expected_revision": 3, "organization_id": bad_value, "name": "Bad ID"},
-            content_type="application/json",
-        )
-        assert bad.status_code == 400, (bad_value, bad.content)
-        assert "organization_id" in bad.json()["fields"]
 
 
 def test_seller_other_required_in_settings_without_blocking_initial_registration() -> None:
@@ -1394,38 +932,16 @@ def test_regime_entries_never_recycle_deleted_numbers_and_approval_uses_no_code_
     assert seen_advisory_locks == [0]
 
 
-def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> None:
+def test_a_blank_seller_is_refused_and_a_viewer_reads_no_licence_warnings() -> None:
     from django.contrib.auth.models import User
-    from django.contrib.postgres.constraints import ExclusionConstraint
-    from django.db import connection, models, transaction
+    from django.db import transaction
     from psycopg.errors import CheckViolation
 
     from pyracast.accounts.models import Membership, WorkspaceRole
-    from pyracast.plants.models import (
-        MarketParticipant,
-        PlantRegime,
-        PlantRegimeRow,
-        RegimeOrigin,
-    )
+    from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
 
-    # S11 invariants.
     assert list(RegimeOrigin.values) == ["workspace", "platform"]
-    assert MarketParticipant._meta.get_field("updated_by").null is False
-    assert MarketParticipant._meta.get_field("updated_by").remote_field.on_delete is models.PROTECT
-    assert BalanceGroupMembership._meta.get_field("recorded_by").null is False
-    assert (
-        BalanceGroupMembership._meta.get_field("recorded_by").remote_field.on_delete
-        is models.PROTECT
-    )
-    excl = next(
-        c
-        for c in BalanceGroupMembership._meta.constraints
-        if c.name == "balancegroupmembership_period_excl"
-    )
-    assert isinstance(excl, ExclusionConstraint)
-    assert excl.expressions[0][0] == "participant"
 
-    # DB rejects NaN fee and whitespace-only text values.
     system = make_system()
     plant = submitted_plant(system)
     from tests.support.domain import NOW
@@ -1437,34 +953,19 @@ def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> Non
         actor=system.member,
         origin=RegimeOrigin.WORKSPACE,
     )
-    with pytest.raises(IntegrityError) as nan_err, transaction.atomic(), connection.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO plants_plantregimerow
-                (regime_id, plant_id, entry, first_day, licence_kind, seller,
-                 seller_fee_per_mwh, seller_fee_currency, field_sources)
-            VALUES (%s, %s, 1, '2026-01-01', 'licensed', 'aggregator',
-                    'NaN'::numeric, 'TRY',
-                    '{"licence_kind":"declared","seller":"declared"}'::jsonb)
-            """,
-            [regime.pk, plant.pk],
-        )
-    assert isinstance(nan_err.value.__cause__, CheckViolation)
-
     with pytest.raises(IntegrityError) as blank_err, transaction.atomic():
         PlantRegimeRow.objects.create(
             regime=regime,
             plant=plant,
-            entry=2,
-            first_day=date(2026, 1, 2),
+            entry=1,
+            first_day=date(2026, 1, 1),
             licence_kind=LicenceKind.LICENSED,
-            seller=SellerKind.AGGREGATOR,
-            aggregator_name="   ",
+            seller=SellerKind.OTHER,
+            seller_other="   ",
             field_sources={"licence_kind": "declared", "seller": "declared"},
         )
     assert isinstance(blank_err.value.__cause__, CheckViolation)
 
-    # V2 & V4: viewer does not receive commercial terms or warnings on GET /sites/ or GET /plants/.
     viewer_sys = make_system(label="viewer-redaction")
     viewer_plant = submitted_plant(viewer_sys)
     admin_client = Client()
@@ -1484,10 +985,6 @@ def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> Non
             "licence_kind": "licensed",
             "licence_power_mwe": 120.0,
             "seller": "aggregator",
-            "aggregator_name": "Alpha Agg",
-            "imbalance_cost_share_pct": "12.5",
-            "seller_fee_per_mwh": "45.0",
-            "seller_fee_currency": "TRY",
             "scheme": "yekdem",
         },
         content_type="application/json",
@@ -1501,57 +998,12 @@ def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> Non
         admin_data = admin_client.get(endpoint).json()["results"][0]
         admin_plant = admin_data.get("plant", admin_data)
         admin_row = admin_plant["regime"]["rows"][0]
-        assert admin_row["imbalance_cost_share_pct"] == "12.5000"
-        assert admin_row["seller_fee_per_mwh"] == "45.000000"
-        assert admin_row["seller_fee_currency"] == "TRY"
         assert "aggregator_over_100_mw" in admin_row["warnings"]
 
         viewer_data = viewer_client.get(endpoint).json()["results"][0]
         viewer_plant = viewer_data.get("plant", viewer_data)
         viewer_row = viewer_plant["regime"]["rows"][0]
-        assert viewer_row["imbalance_cost_share_pct"] is None
-        assert viewer_row["seller_fee_per_mwh"] is None
-        assert viewer_row["seller_fee_currency"] is None
-        assert "imbalance_cost_share_pct" not in viewer_row["field_sources"]
-        assert "seller_fee_per_mwh" not in viewer_row["field_sources"]
-        assert "seller_fee_currency" not in viewer_row["field_sources"]
         assert viewer_row["warnings"] == []
-
-
-def test_db_rejects_zero_seller_fee_with_null_currency() -> None:
-    from django.db import transaction
-    from psycopg.errors import CheckViolation
-
-    from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
-    from tests.support.domain import NOW, make_system
-
-    system = make_system()
-    plant = submitted_plant(system)
-    regime = PlantRegime.objects.create(
-        plant=plant,
-        revision=1,
-        recorded_at=NOW,
-        actor=system.member,
-        origin=RegimeOrigin.WORKSPACE,
-    )
-    with pytest.raises(IntegrityError) as raised, transaction.atomic():
-        PlantRegimeRow.objects.create(
-            regime=regime,
-            plant=plant,
-            entry=1,
-            first_day=date(2026, 1, 1),
-            licence_kind=LicenceKind.LICENSED,
-            seller=SellerKind.AGGREGATOR,
-            seller_fee_per_mwh=Decimal("0"),
-            seller_fee_currency=None,
-            field_sources={
-                "licence_kind": "declared",
-                "seller": "declared",
-                "seller_fee_per_mwh": "declared",
-            },
-        )
-    assert isinstance(raised.value.__cause__, CheckViolation)
-    assert raised.value.__cause__.diag.constraint_name == "plantregimerow_fee_currency_chk"
 
 
 def test_purchase_start_year_bound_and_phase_boundaries() -> None:

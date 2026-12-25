@@ -50,6 +50,10 @@
     font-size: 13px;
     font-weight: 550;
 }
+.station[data-out] {
+    color: var(--muted);
+    text-decoration: line-through;
+}
 .station input {
     width: 18px;
     height: 18px;

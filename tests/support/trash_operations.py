@@ -70,7 +70,6 @@ PURGED = frozenset(
         "plants.PlantCapacityRow",
         "plants.PlantCapacityStation",
         "plants.PlantConfiguration",
-        "plants.PlantConsumptionSite",
         "plants.PlantEvent",
         "plants.PlantMethodFacts",
         "plants.PlantProductionPlan",

@@ -664,7 +664,7 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
     @extend_schema_field(RegimeOutput(allow_null=True))
     def get_regime(self, plant: Plant) -> dict[str, Any] | None:
         return serialize_plant_regime(
-            plant, include_commercial_terms=bool(self.context.get("include_commercial_terms", True))
+            plant, include_warnings=bool(self.context.get("include_regime_warnings", True))
         )
 
     @extend_schema_field(DisplayUnitsOutput)

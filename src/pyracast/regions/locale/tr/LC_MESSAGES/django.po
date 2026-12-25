@@ -1882,6 +1882,13 @@ msgstr ""
 msgid "Enter the reason the customer will read."
 msgstr "Müşterinin okuyacağı gerekçeyi yazın."
 
+msgid ""
+"Enter the total of all inverters. It cannot be below the export limit or "
+"above the panel capacity. Leave it blank if you do not know it."
+msgstr ""
+"Tüm inverterlerin toplamını girin. Şebekeye veriş sınırından az, panel "
+"gücünden çok olamaz. Bilmiyorsanız boş bırakın."
+
 msgid "Enter when the outage ended."
 msgstr "Kesintinin bittiği zamanı girin."
 
@@ -6001,6 +6008,14 @@ msgid ""
 msgstr ""
 "Santralin tahminleri vardı; konumu veya ölçüm noktası değiştiğinden beri "
 "yok. Eksik olan listede yazar."
+
+#, python-format
+msgid ""
+"The plant is already recorded as stopped (start: %(start)s). Correct that "
+"record."
+msgstr ""
+"Santral zaten duruyor olarak kayıtlı (başlangıç: %(start)s). O kaydı "
+"düzeltin."
 
 msgid "The plant is in the trash."
 msgstr "Santral çöp kutusunda."

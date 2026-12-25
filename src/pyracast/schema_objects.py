@@ -146,6 +146,7 @@ _REGIONS_DROP = ("regions", "0014_drop_provider_records")
 _PLANTS_DROP = ("plants", "0048_drop_calibration")
 _INCIDENTS_DROP = ("incidents", "0019_drop_reference_scan")
 _FORECASTS_DROP = ("forecasts", "0016_drop_provider_forecasts")
+_REGIME_DROP = ("plants", "0050_drop_unread_licence_fields")
 
 
 def _owner_key(
@@ -2619,6 +2620,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_plantregimerow",
         ("id", "plant_id"),
         ("plants", "0030_plant_regime"),
+        dropped_by=_REGIME_DROP,
     ),
     CompositeForeignKey(
         "balancegroupmembership_participant_tenant_fk",
@@ -2627,6 +2629,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_marketparticipant",
         ("id", "tenant_id"),
         ("plants", "0030_plant_regime"),
+        dropped_by=_REGIME_DROP,
     ),
     _immutable("plants_plantregime", "Plant regime revisions", ("plants", "0030_plant_regime")),
     _immutable("plants_plantregimerow", "Plant regime rows", ("plants", "0030_plant_regime")),
@@ -2634,6 +2637,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "plants_plantconsumptionsite",
         "Plant consumption sites",
         ("plants", "0030_plant_regime"),
+        dropped_by=_REGIME_DROP,
     ),
     _immutable(
         "plants_plantregimeevidence",
@@ -2647,6 +2651,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_plantconsumptionsite_unlicensed",
         _CONSUMPTION_SITE_UNLICENSED_GUARD,
         ("plants", "0030_plant_regime"),
+        dropped_by=_REGIME_DROP,
     ),
     RowTrigger(
         "balancegroupmembership_identity_guard",
@@ -2655,6 +2660,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_balancegroupmembership_identity",
         _BALANCE_GROUP_IDENTITY_GUARD,
         ("plants", "0030_plant_regime"),
+        dropped_by=_REGIME_DROP,
     ),
     CompositeForeignKey(
         "methodissueversion_issue_plant_fk",

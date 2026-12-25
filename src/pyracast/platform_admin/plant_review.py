@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
@@ -92,16 +92,11 @@ from pyracast.plants.models import (
     PlantSubmission,
     SchemeKind,
     SellerKind,
-    SubscriberGroup,
-    TariffTimeStructure,
     ValueSource,
-    VoltageLevel,
 )
-from pyracast.plants.participant import participant_snapshot
 from pyracast.plants.regime import (
     RegimeRow,
     correct_unlicensed_grid_level,
-    plant_balance_groups,
     plant_regime,
     record_regime_evidence,
     regime_warnings,
@@ -655,24 +650,10 @@ ACTIONS: dict[str, Action] = {
 }
 
 
-def _console_balance_group_period(starts_on: date, ends_before: date | None, today: date) -> str:
-    start_text = date_format(starts_on, "j F Y")
-    if ends_before is not None:
-        last_day = ends_before - timedelta(days=1)
-        if last_day == starts_on:
-            return start_text
-        return f"{start_text} \u2013 {date_format(last_day, 'j F Y')}"
-    if starts_on > today:
-        return _("Starts %(date)s") % {"date": start_text}
-    return _("From %(date)s (Ongoing)") % {"date": start_text}
-
-
 def _console_regime_row(
     row: RegimeRow,
     current: RegimeRow | None,
-    today: Any,
-    next_day: Any,
-    balance_groups: Any,
+    today: date,
     revision: int,
 ) -> dict[str, Any]:
     phase = unlicensed_purchase_phase(row, today)
@@ -696,57 +677,20 @@ def _console_regime_row(
         "licence_kind": row.licence_kind,
         "licence_kind_label": str(LicenceKind(row.licence_kind).label),
         "licence_power_mwe": row.licence_power_mwe,
-        "licence_power_mwm": row.licence_power_mwm,
         "connection_power_mw": row.connection_power_mw,
         "seller": row.seller,
         "seller_label": str(SellerKind(row.seller).label),
-        "aggregator_name": row.aggregator_name,
-        "aggregator_code": row.aggregator_code,
         "seller_other": row.seller_other,
-        "imbalance_cost_share_pct": row.imbalance_cost_share_pct,
-        "seller_fee_per_mwh": row.seller_fee_per_mwh,
-        "seller_fee_currency": row.seller_fee_currency,
         "scheme": row.scheme,
         "scheme_label": str(SchemeKind(row.scheme).label) if row.scheme else None,
-        "scheme_other": row.scheme_other,
-        "scheme_version": row.scheme_version,
-        "has_scheme_addition": row.has_scheme_addition,
-        "scheme_addition": row.scheme_addition,
         "scheme_ends_on": row.scheme_ends_on,
-        "call_letter_reference": row.call_letter_reference,
-        "call_letter_date": row.call_letter_date,
-        "connection_agreement_date": row.connection_agreement_date,
-        "acceptance_date": row.acceptance_date,
         "purchase_start": row.purchase_start,
         "purchase_phase_label": phase_label,
         "grid_level": row.grid_level,
         "grid_level_label": str(GridLevel(row.grid_level).label) if row.grid_level else None,
         "grid_level_assumed": row.field_sources.get("grid_level") == ValueSource.ASSUMED,
         "feeds_consumer_at_connection_point": row.feeds_consumer_at_connection_point,
-        "consumption_sites": [
-            {
-                "name": site.name,
-                "contract_power_kw": site.contract_power_kw,
-                "same_metering_point": site.same_metering_point,
-                "subscriber_group_label": (
-                    str(SubscriberGroup(site.subscriber_group).label)
-                    if site.subscriber_group
-                    else None
-                ),
-                "subscriber_group_other": site.subscriber_group_other,
-                "voltage_level_label": (
-                    str(VoltageLevel(site.voltage_level).label) if site.voltage_level else None
-                ),
-                "tariff_time_structure_label": (
-                    str(TariffTimeStructure(site.tariff_time_structure).label)
-                    if site.tariff_time_structure
-                    else None
-                ),
-                "meter_code": site.meter_code,
-            }
-            for site in row.consumption_sites
-        ],
-        "warnings": [str(w.label) for w in regime_warnings(row, next_day, balance_groups)],
+        "warnings": [str(w.label) for w in regime_warnings(row)],
         "grid_form": (
             UnlicensedGridLevelForm(
                 prefix="grid_level",
@@ -861,13 +805,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     if loaded_regime is not None:
         regime_rev, r_rows = loaded_regime
         current_regime = in_force(r_rows, today)
-        bgs = plant_balance_groups(shown[0][0]) if shown else ()
-        for index, r_row in enumerate(r_rows):
-            next_day = r_rows[index + 1].first_day if index + 1 < len(r_rows) else None
-            regime_view_rows.append(
-                _console_regime_row(r_row, current_regime, today, next_day, bgs, regime_rev)
-            )
-        regime_view_rows.reverse()
+        regime_view_rows = [
+            _console_regime_row(r_row, current_regime, today, regime_rev)
+            for r_row in reversed(r_rows)
+        ]
     regime_evidences = (
         list(
             PlantRegimeEvidence.objects.filter(plant=primary_plant)
@@ -877,18 +818,6 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if primary_plant is not None
         else []
     )
-    participant = participant_snapshot(page.region.tenant_id)
-    market_participant_groups = [
-        {
-            "group_name": group.group_name,
-            "group_code": group.group_code,
-            "period_label": _console_balance_group_period(
-                group.starts_on, group.ends_before, today
-            ),
-            "damping_pct": group.damping_pct,
-        }
-        for group in participant.balance_groups
-    ]
     approval_descriptions = " ".join(
         identifier
         for enabled, identifier in (
@@ -979,8 +908,6 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             if approved or page.region.delivery_ends_at is not None
             else None,
             "delivery_form": page.delivery_form,
-            "market_participant": participant,
-            "market_participant_groups": market_participant_groups,
         },
         status=400
         if request.method == "POST"
