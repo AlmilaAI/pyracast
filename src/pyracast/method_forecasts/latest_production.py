@@ -10,7 +10,6 @@ from pyracast.forecast_method.chain import ArrayInService, LayoutInService
 from pyracast.forecast_method.contract import HourlyWeather, Member, WeatherHour
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_DAY_HOURS
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
-from pyracast.forecast_method.open_blend import in_force_on
 from pyracast.forecast_method.weather_selection import RunSummary, daylight_starts, hours_on
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
@@ -33,7 +32,7 @@ from pyracast.method_forecasts.inputs import (
 from pyracast.method_forecasts.standing_hours import without_hours
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, begun_by, covering, local_day
-from pyracast.plants.layout import dated_layouts_if_computable
+from pyracast.plants.layout import dated_layouts
 from pyracast.plants.measurements import (
     Measurement,
     meter_configurations_at,
@@ -316,12 +315,7 @@ def _hourly_weather(starts: tuple[datetime, ...], hours: tuple[WeatherHour, ...]
 
 
 def _layout_for_day(rows: Sequence[Row], day: date, hour_count: int) -> LayoutInService:
-    layouts = dated_layouts_if_computable(begun_by(rows, day))
-    first_days = [layout.first_day for layout in layouts]
-    index = in_force_on(first_days, day) if layouts else -1
-    arrays = (
-        layouts[index].arrays if index >= 0 and layouts[index].arrays else (OPEN_BLEND_V2_TRACKER,)
-    )
+    arrays = dated_layouts(begun_by(rows, day))[-1].arrays or (OPEN_BLEND_V2_TRACKER,)
     row = covering(rows, day)
     dc_mw = float(row.dc_capacity_mw)
     return LayoutInService(

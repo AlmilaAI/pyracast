@@ -14,7 +14,6 @@ from pyracast.plants.comparison_figure import (
     usable_hourly_figure,
 )
 from pyracast.plants.issued_forecasts import day_ahead_issues
-from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueStatus,
@@ -477,24 +476,20 @@ def _arm_a_version_set(
     recorded_count: int,
     total_days: int,
     recorded_versions: set[str],
-    capacity: PlantCapacity | None,
 ) -> set[str]:
     versions = set(recorded_versions)
     if recorded_count < total_days:
-        versions.add(
-            plant_version(capacity_rows(capacity)) if capacity is not None else choose_version(())
-        )
+        versions.add(choose_version(()))
     return versions
 
 
-def arm_a_versions(plant: Plant, first: date, last: date, now: datetime) -> set[str]:
+def arm_a_versions(plant: Plant, first: date, last: date) -> set[str]:
     days = _span_days(first, last)
     counted = day_ahead_issues(
         plant.pk, {day: day_ahead_decision_cutoff(day) for day in days}, current_basis_only=False
     )
     recorded_versions = {row.version for row in counted.values()}
-    capacity = None if len(counted) == len(days) else latest_capacity(plant.pk, as_of=now)
-    return _arm_a_version_set(len(counted), len(days), recorded_versions, capacity)
+    return _arm_a_version_set(len(counted), len(days), recorded_versions)
 
 
 def _read_span(
@@ -554,9 +549,7 @@ def replay_report(
     mismatches = tuple(day.mismatch for day in replayed if day.mismatch is not None)
     recorded = len(span.counted)
     recorded_versions = {row.version for row in span.recorded.values()}
-    arm_a_version = "/".join(
-        sorted(_arm_a_version_set(recorded, len(days), recorded_versions, span.capacity))
-    )
+    arm_a_version = "/".join(sorted(_arm_a_version_set(recorded, len(days), recorded_versions)))
     arm_b_version = arms.candidate if arms.candidate is not None else arm_a_version
     return ReplayReport(
         plant_id=plant.pk,
