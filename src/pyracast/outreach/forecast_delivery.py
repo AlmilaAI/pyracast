@@ -1,13 +1,14 @@
 """The operator ends a plant's forecasts at its next midnight and brings them back at once; a
 recorded yes brings them back too. Locks: the operator, the workspace, the plant."""
 
-from datetime import datetime, timedelta
+from collections.abc import Collection
+from datetime import date, datetime
 from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import formats, timezone, translation
 from django.utils.translation import gettext as _
 
@@ -19,12 +20,13 @@ from pyracast.notifications.formats import long_day
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.regular_plan import first_slot
 from pyracast.orchestration.models import RestoreHold
-from pyracast.outreach.models import Offer, OfferState
-from pyracast.outreach.offers import accepted_offer_from, istanbul_day, regions_of
+from pyracast.outreach.last_mail import close_open_day, open_day
+from pyracast.outreach.models import LastMailDay, LastMailDayEnd, Offer, OfferState
+from pyracast.outreach.offers import accepted_offers_from, istanbul_day, regions_of
 from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.plants.models import Plant
 from pyracast.regions.audit import record_audit
-from pyracast.regions.delivery import next_midnight
+from pyracast.regions.delivery import last_delivered_day, next_midnight
 from pyracast.regions.models import AuditAction, AuditEvent, Region
 
 
@@ -35,13 +37,14 @@ def _operator(access: Platform) -> User:
     return operator
 
 
-def _locked(region_id: int) -> list[Region]:
+def _locked(region_ids: Collection[int]) -> list[Region]:
     """In the recycle bin too, as a plant may come back from there after its firm said yes; none
     once its deletion has begun."""
-    found = Region.objects.filter(pk=region_id, purge_started_at=None)
+    found = Region.objects.filter(pk__in=region_ids, purge_started_at=None)
     # Rows that only refer to the workspace, as a new offer does, never wait for this lock.
-    list(Tenant.objects.select_for_update(no_key=True).filter(pk__in=found.values("tenant_id")))
-    return list(found.select_for_update(of=("self",)).select_related("tenant"))
+    tenants = Tenant.objects.filter(pk__in=found.values("tenant_id")).order_by("pk")
+    list(tenants.select_for_update(no_key=True))
+    return list(found.select_for_update(of=("self",)).select_related("tenant").order_by("pk"))
 
 
 def reaches_its_firm(region: Region) -> bool:
@@ -53,26 +56,32 @@ def reaches_its_firm(region: Region) -> bool:
 
 @transaction.atomic
 def turn_off_tonight(access: Platform, region_id: int, asked_by: str) -> None:
-    """At once while a restored database is held: the stop it forgot had begun before."""
     operator = _operator(access)
-    (region,) = _locked(region_id)
-    if region.delivery_ends_at is not None:
-        return
+    (region,) = _locked([region_id])
+    if region.delivery_ends_at is None:
+        end_tonight(operator, region, asked_by)
+
+
+def end_tonight(operator: User, region: Region, asked_by: str) -> None:
+    """Call it under the plant's lock. At once while a restored database is held: the stop it
+    forgot had begun before."""
     if not reaches_its_firm(region):
         raise ConflictError(ErrorCode.CONFLICT, _("These forecasts reach nobody of the firm."))
     now = timezone.now()
     held = RestoreHold.objects.filter(lifted_at__isnull=True).exists()
     ends_at = now if held else next_midnight(region, now)
     first_day_off = ends_at.astimezone(ZoneInfo(region.timezone)).date()
-    if offer := accepted_offer_from(region, first_day_off):
+    if offers := accepted_offers_from(region, first_day_off):
+        offer = max(offers, key=lambda each: each.covered_until)
         raise ConflictError(
             ErrorCode.CONFLICT,
             _(
-                "This plant has an accepted offer until %(day)s (%(number)s). Ask us before you "
-                "turn its forecasts off."
+                "This plant has an accepted offer until %(day)s (%(number)s). If the company "
+                "leaves earlier, record its end on the offer's page first."
             )
-            % {"number": offer.number, "day": formats.date_format(offer.ends_on, "j F Y")},
+            % {"number": offer.number, "day": formats.date_format(offer.covered_until, "j F Y")},
         )
+    close_open_day(region, LastMailDayEnd.STOPPED, now)
     region.delivery_ends_at = ends_at
     region.save(update_fields=["delivery_ends_at"])
     record_audit(
@@ -86,21 +95,37 @@ def turn_off_tonight(access: Platform, region_id: int, asked_by: str) -> None:
 
 @transaction.atomic
 def turn_on_again(access: Platform, region_id: int) -> None:
-    _turn_on(_operator(access), region_id)
+    turn_on(_operator(access), region_id)
 
 
 def turn_on_for_accepted(operator: User, offer: Offer) -> None:
     """Call it in the transaction that records the yes, before the day's lock: a stop that is
-    being pressed is waited for here, or finds the acceptance."""
+    being pressed is waited for here, or finds the acceptance. Its last mail day falls away."""
     if offer.ends_on < istanbul_day(timezone.now()):
         return
     region_ids = regions_of(offer)
     if len(region_ids) == 1:
-        _turn_on(operator, *region_ids)
+        turn_on(operator, region_ids[0], accepted=True)
 
 
-def _turn_on(operator: User, region_id: int) -> None:
-    for region in _locked(region_id):
+def turn_on_for_later_end(operator: User, offer: Offer) -> None:
+    """Call it under the plant's lock once the early end of an accepted offer is recorded: a stop
+    or a last mail day before the last day the offer now covers falls away."""
+    region_ids = regions_of(offer)
+    if offer.covered_until < istanbul_day(timezone.now()) or len(region_ids) != 1:
+        return
+    for region in _locked(region_ids):
+        row = open_day(region)
+        last = last_delivered_day(region) or (row.day if row else None)
+        if last is not None and last < offer.covered_until:
+            turn_on(operator, region.pk, accepted=True)
+
+
+def turn_on(operator: User, region_id: int, *, accepted: bool = False) -> None:
+    """Call it in the transaction of what brings the forecasts back."""
+    for region in _locked([region_id]):
+        if accepted:
+            close_open_day(region, LastMailDayEnd.ACCEPTED, timezone.now())
         if region.delivery_ends_at is None:
             continue
         resume_delivery(region, timezone.now())
@@ -109,16 +134,19 @@ def _turn_on(operator: User, region_id: int) -> None:
         )
 
 
-def stopped_plants_to_choose_from(offer: Offer) -> list[Region]:
-    """An accepted offer that fits several plants turned none on: only the operator knows which
-    of them it is for."""
-    if offer.state != OfferState.ACCEPTED or offer.ends_on < istanbul_day(timezone.now()):
+def ending_plants_to_choose_from(offer: Offer) -> list[Region]:
+    """An accepted offer that fits several plants turned none on and closed no last mail day: only
+    the operator knows which of them it is for."""
+    if offer.state != OfferState.ACCEPTED or offer.covered_until < istanbul_day(timezone.now()):
         return []
     region_ids = regions_of(offer)
     if len(region_ids) < 2:
         return []
-    stopped = Region.objects.filter(pk__in=region_ids, delivery_ends_at__isnull=False)
-    return list(stopped.select_related("tenant").order_by("pk"))
+    ending = LastMailDay.objects.filter(closed_as="").values("plant__region_id")
+    regions = Region.objects.filter(
+        Q(delivery_ends_at__isnull=False) | Q(pk__in=ending), pk__in=region_ids
+    )
+    return list(regions.select_related("tenant").order_by("pk"))
 
 
 def turned_on_by_a_restore(after: datetime) -> list[Plant]:
@@ -157,8 +185,7 @@ def last_email_letter(region: Region, plant_name: str) -> str:
     the last day with an email is today."""
     if (schedule := _schedule_to_the_firm(region)) is None:
         return ""
-    ends_at = cast(datetime, region.delivery_ends_at)
-    day = ends_at.astimezone(ZoneInfo(region.timezone)).date() - timedelta(days=1)
+    day = cast(date, last_delivered_day(region))
     with translation.override(schedule.language):
         return _(
             "Understood, thank you. The last forecast email for %(plant)s comes on %(day)s. Your "

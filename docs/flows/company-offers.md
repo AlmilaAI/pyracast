@@ -9,35 +9,35 @@ A platform administrator sends one person a numbered offer for one plant from Em
   a typed plant.
 - **Terms.** Terms and the acceptance box of page 1 have files of their own for each version in
   `src/pyracast/outreach/templates/offer`. Changed words are new files and a new `TERMS_VERSION`; a sent version is
-  never edited. A draft leaves with the version of the day it is sent.
-- **Acceptance.** Page 1 is enough for a signatory who was only forwarded the PDF: mailbox, exact sentence, last day
-  and a link that opens the acceptance ready to send.
+  never edited.
+- **Acceptance.** Page 1 is enough for a signatory who was only forwarded the PDF.
   Mail and page say that silence ends the forecast emails only where somebody of the firm gets them
   (`outreach/people.py`).
-- **Number.** Year and counter, taken with the draft, never used twice. An offer whose mail did not leave is a draft
-  again under a new number.
+- **Trial.** The operator names a plant's last mail day by hand (`last_mail_operations.py`); no plant gets one by
+  itself. It is a working day before two others. A sent or extended offer moves it past its own last day, even once
+  that evening's stop is pressed; a yes closes it. The paid period starts after the offer's last day; more time than
+  that needs a new offer. The company is told a week ahead; only the operator's press on that day ends anything.
+- **Number.** Never used twice.
 - **Last day.** The day on the paper, or a later one we promised (`Offer.last_day`); every rule asks this one.
-  "We are talking" may set a later day, up to the end of the period; the page then shows the text for the company. It
-  stays when an answer is corrected. An earlier one only corrects our typing, before the company was told, never
-  below the day on the paper.
+  "We are talking" may set a later day, up to the end of the period; the page then shows the text for the company. An
+  earlier one only corrects our typing.
 - **Binding.** An offer binds from the press to the end of its last day in Istanbul. The database refuses a second
   one for the same plant with a shared day while the first is open, under discussion or accepted; a mail that may have
   left counts as open. A plant offered by its typed name counts as the registered one when plant and company carry the
-  same names in any letter case or spelling of the Turkish i (`name_key`); under other names only the list of binding
-  offers shows it. Nothing sweeps ended offers: the date decides.
+  same names (`name_key`). Nothing sweeps ended offers: the date decides.
 - **Answer.** The administrator records it. An acceptance needs name, role, date and the sentence as written.
   One after the last day counts too; only after the end of the period, or where another offer holds the plant, is a
-  new offer needed. A page opened before another answer or a refusal of our
-  mails saves none. A recorded answer can be corrected; saving a note leaves it alone.
+  new offer needed. A recorded answer can be corrected; saving a note leaves it alone.
   An acceptance turns [forecasts](forecast-email.md#settings) that were off on again; where a typed name fits several
   plants, the offer's page asks which.
+- **Early end.** An accepted offer may end on an earlier day: it stays accepted and its invoice paid, but it covers no
+  later day. A later one brings forecasts back. Money given back is a note.
 - **Confirmation.** An accepted offer's page shows the text to send by hand as an answer to the acceptance; no
   code sends it. A late acceptance holds only once it is confirmed in writing. The
   recorded day of the confirmation falls away when state, name, role or date of the acceptance is corrected.
 - **Invoice.** Written and paid elsewhere, typed on the page of the accepted offer. One is valid at a time and holds the
   acceptance; a returned one is cancelled. Late counts from the later of due and promised day.
-- **What waits for us.** Overview and our own mail list what needs a hand (`outreach/waiting.py`); a line vanishes when
-  the missing fact is typed.
+- **What waits for us.** Overview and our own mail list what needs a hand (`outreach/waiting.py`).
 - **Replacing.** A new offer names, in PDF and mail, the newest one for the same plant and an overlapping period that
   surely reached the same company and was not accepted: the same address, or the same workspace or typed company under
   the same legal name.
@@ -45,7 +45,7 @@ A platform administrator sends one person a numbered offer for one plant from Em
   from the mailbox the offer names, while the offer is valid and no answer is recorded.
 - **Restore.** A planned offer becomes "not known", since it may have left. Numbers go on from the minute of the year,
   above every number given since the backup. Compare the mailbox's sent folder: an offer pressed after the backup
-  exists only there. A later day or an acceptance typed since the backup is lost and the offer may read "expired";
-  type the acceptance again, a late one counts. A lost invoice or payment is asked of us again.
+  exists only there. Type a later day or an acceptance again. A lost invoice or payment is asked of us again. Every named
+  last mail day falls away; Overview lists those plants.
 - **Kept.** Offers and their PDFs are commercial letters, kept ten years. No code deletes a sent one; a removed plant or
   workspace leaves its names on it.

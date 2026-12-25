@@ -57,6 +57,7 @@ PURGED = frozenset(
         "notifications.ReminderRecipient",
         "notifications.ReminderRecipientTie",
         "notifications.ReminderSchedule",
+        "outreach.LastMailDay",
         "plants.ForecastUpdateState",
         "plants.MethodIssue",
         "plants.MethodIssueRefusal",

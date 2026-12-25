@@ -1394,6 +1394,7 @@ a.stat:hover {
     border-top: 0;
 }
 .form:not(:has([name="answer"][value="accepted"]:checked)) .offer-acceptance,
+.form:not(:has([name="answer"][value="ended"]:checked)) .offer-early-end,
 .form:not(:has([name="answer"][value="talking"]:checked)) .offer-open-until {
     display: none;
 }

@@ -1,6 +1,6 @@
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import date, datetime
 from html import unescape
 from io import StringIO
@@ -31,7 +31,7 @@ from pyracast.outreach import forecast_delivery
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
 from pyracast.outreach.models import Offer, OfferState, OutreachMail
 from pyracast.outreach.offer_operations import OfferAnswer
-from pyracast.outreach.waiting import waiting_lines
+from pyracast.outreach.waiting import waiting, waiting_lines
 from pyracast.outreach.waiting_mail import tell_what_waits
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.urls import urlpatterns as plant_routes
@@ -257,8 +257,8 @@ def test_a_press_that_gets_its_lock_after_midnight_ends_the_new_day(
 ) -> None:
     locked = forecast_delivery._locked
 
-    def waited(region_id: int) -> list[Region]:
-        regions = locked(region_id)
+    def waited(region_ids: Collection[int]) -> list[Region]:
+        regions = locked(region_ids)
         plant.at(at("00:01", TOMORROW))
         return regions
 
@@ -304,7 +304,7 @@ def test_an_accepted_offer_refuses_the_stop(plant: Morning, typed: bool) -> None
     offer = offer_of(plant, state=OfferState.ACCEPTED, typed=typed)
 
     until = date_format(offer.ends_on, "j F Y")
-    with pytest.raises(ConflictError, match=rf"until {until} \({offer.number}\)\. Ask us"):
+    with pytest.raises(ConflictError, match=rf"until {until} \({offer.number}\)\. If the company"):
         stop(plant)
 
     Offer.objects.update(starts_on=TODAY - 90 * DAY, ends_on=TODAY, valid_until=TODAY)
@@ -350,6 +350,33 @@ def test_a_yes_under_the_legal_name_of_an_earlier_offer_brings_the_forecasts_bac
     assert region_of(plant).delivery_ends_at is None
 
 
+@pytest.mark.parametrize(
+    ("workspace", "concerned"),
+    [
+        pytest.param("own", True, id="registered-again"),
+        pytest.param("namesake", False, id="another-workspace-of-that-name"),
+        pytest.param(None, False, id="deleted-workspace"),
+    ],
+)
+def test_the_offer_of_a_removed_plant_concerns_only_its_own_workspace(
+    plant: Morning, workspace: str | None, concerned: bool
+) -> None:
+    tenant = plant.system.tenant
+    tenants = {"own": tenant, "namesake": Tenant.objects.create(name=tenant.name), None: None}
+    offer = offer_of(plant)
+    Offer.objects.update(plant=None)
+    OutreachMail.objects.update(tenant=tenants[workspace])
+    stop(plant)
+    plant.at(at("11:00", TOMORROW))
+
+    answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
+
+    assert (region_of(plant).delivery_ends_at is None) == concerned
+    Region.objects.update(delivery_ends_at=None)
+    listed = waiting(at("11:00", TOMORROW)).without_an_offer
+    assert listed == ([] if concerned else [plant.facts.plant])
+
+
 def test_a_yes_that_fits_two_plants_turns_none_on_and_asks_which(plant: Morning) -> None:
     other = mail_plant(plant.patch, label="other")
     Tenant.objects.filter(pk=other.system.tenant.pk).update(name=OFFER.legal_name)
@@ -374,7 +401,7 @@ def test_a_yes_that_fits_two_plants_turns_none_on_and_asks_which(plant: Morning)
     def asked() -> list[int]:
         shown = client.get(page)
         assert shown.status_code == 200
-        listed = [region.pk for region in shown.context["stopped_plants"]]
+        listed = [region.pk for region in shown.context["ending_plants"]]
         links = [reverse("admin:workspace_plant", args=(pk,)) for pk in listed]
         assert all(link in shown.content.decode() for link in links)
         return listed

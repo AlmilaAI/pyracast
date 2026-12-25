@@ -58,6 +58,17 @@ def workday_before(day: date, count: int = 1) -> date:
     return _workday(day, count, timedelta(days=-1))
 
 
+def may_be_last(day: date) -> bool:
+    """Somebody must be here on the day of a last forecast email and on the two after it."""
+    return all(is_workday(day + timedelta(days=n)) for n in range(3))
+
+
+def last_day_from(day: date) -> date:
+    while not may_be_last(day):
+        day += timedelta(days=1)
+    return day
+
+
 def year_without_holidays(today: date) -> int | None:
     """This year, or from 1 December the next one, if nobody has entered its religious holidays."""
     year = (today + timedelta(days=31)).year
