@@ -2364,6 +2364,25 @@ export interface components {
         LanguageInput: {
             language: components["schemas"]["LanguageEnum"];
         };
+        LastMailOutput: {
+            /**
+             * @description `ends` once the firm was told, `goes_on` when the day it was told fell away.
+             *
+             *     * `trial` - trial
+             *     * `ends` - ends
+             *     * `goes_on` - goes_on
+             */
+            state: components["schemas"]["LastMailOutputStateEnum"];
+            /** Format: date */
+            day: string;
+        };
+        /**
+         * @description * `trial` - trial
+         *     * `ends` - ends
+         *     * `goes_on` - goes_on
+         * @enum {string}
+         */
+        LastMailOutputStateEnum: "trial" | "ends" | "goes_on";
         /**
          * @description * `licensed` - Licensed
          *     * `unlicensed` - Unlicensed
@@ -3188,6 +3207,8 @@ export interface components {
              * @description Set on a coming day that is not shown because the plant's forecasts are off.
              */
             forecasts_off_since?: string | null;
+            /** @description The plant's last forecast email, where one is named. */
+            last_mail?: components["schemas"]["LastMailOutput"] | null;
             /**
              * @description True while the plant's readings cannot be read: what the page tells from them (old production, latest usable day, reasons for the wait) is unknown.
              * @default false

@@ -1169,7 +1169,8 @@
           "timezone": "Europe/Istanbul",
           "unavailable_reason": "forecast_unavailable",
           "workspace_name": "Tenant",
-          "forecasts_off_since": null
+          "forecasts_off_since": null,
+          "last_mail": null
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
@@ -3695,7 +3696,8 @@
           "timezone": "Europe/Istanbul",
           "unavailable_reason": "forecast_unavailable",
           "workspace_name": "Tenant",
-          "forecasts_off_since": null
+          "forecasts_off_since": null,
+          "last_mail": null
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [

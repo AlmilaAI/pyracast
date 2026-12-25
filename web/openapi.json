@@ -11079,6 +11079,29 @@
                 },
                 "required": ["language"]
             },
+            "LastMailOutput": {
+                "type": "object",
+                "properties": {
+                    "state": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/LastMailOutputStateEnum"
+                            }
+                        ],
+                        "description": "`ends` once the firm was told, `goes_on` when the day it was told fell away.\n\n* `trial` - trial\n* `ends` - ends\n* `goes_on` - goes_on"
+                    },
+                    "day": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": ["day", "state"]
+            },
+            "LastMailOutputStateEnum": {
+                "enum": ["trial", "ends", "goes_on"],
+                "type": "string",
+                "description": "* `trial` - trial\n* `ends` - ends\n* `goes_on` - goes_on"
+            },
             "LicenceKindEnum": {
                 "enum": ["licensed", "unlicensed"],
                 "type": "string",
@@ -12873,6 +12896,15 @@
                         "format": "date",
                         "nullable": true,
                         "description": "Set on a coming day that is not shown because the plant's forecasts are off."
+                    },
+                    "last_mail": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/LastMailOutput"
+                            }
+                        ],
+                        "nullable": true,
+                        "description": "The plant's last forecast email, where one is named."
                     },
                     "readings_unavailable": {
                         "type": "boolean",
