@@ -1128,7 +1128,7 @@ def test_a_roof_with_more_inverter_power_than_its_agreement_can_be_forecast(
     assert regime[1][0].connection_power_mw == 11.0
 
 
-def test_a_factory_can_clear_a_grid_limit_that_no_device_applies(
+def test_only_a_factory_can_clear_a_grid_limit_that_no_device_applies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1163,6 +1163,7 @@ def test_a_factory_can_clear_a_grid_limit_that_no_device_applies(
     factory = registered(**FACTORY_ROOF, zero_export_device="no", inverter_capacity_mw=11.304)
     stated = limited(factory, 9.0, 1)
     assert layout_codes(stated.json()["parameters"]) == ["export_limit_below_inverter_capacity"]
+    assert stated.json()["parameters"]["forecast_reasons"][0]["actor"] == "workspace_admin"
     assert limited(factory, 0.0, 2).status_code == 400
     cleared = limited(factory, None, 2)
     assert cleared.status_code == 200, cleared.content
@@ -1172,9 +1173,40 @@ def test_a_factory_can_clear_a_grid_limit_that_no_device_applies(
     blocked = registered(
         **{**FACTORY_ROOF, "name": "Blocked roof", "latitude": 38.7}, zero_export_device="yes"
     )
-    assert limited(blocked, None, 1).status_code == 400
-    licensed = registered(name="Licensed", latitude=38.9)
-    assert limited(licensed, None, 1).status_code == 400
+    for limit in (None, 9.0):
+        assert limited(blocked, limit, 1).status_code == 400
+
+    unsure = registered(
+        **{**FACTORY_ROOF, "name": "Unsure roof", "latitude": 38.9}, zero_export_device="no"
+    )
+    raised = limited(unsure, 12.0, 1).json()["capacity"]["rows"][0]
+    assert raised["inverter_capacity_mw"] == 12.0
+    lowered = limited(unsure, None, 2).json()["capacity"]["rows"][0]
+    assert (lowered["inverter_capacity_mw"], lowered["export_limit_mw"]) == (11.0, None)
+    assert lowered["field_sources"]["inverter_capacity_mw"] == "assumed"
+
+    licensed = registered(
+        name="Licensed plant", latitude=39.1, dc_capacity_mw=14.6, inverter_capacity_mw=11.304
+    )
+    plant = licensed["plant"]
+    moved = client.put(
+        f"/api/tenants/{tenant.pk}/regions/{licensed['id']}/plants/{plant['id']}/",
+        json.dumps(
+            {
+                "name": "Licensed plant",
+                "production_start": "2025-10-01",
+                "measurement_basis": "ac_generation",
+                "expected_revision": plant["parameters_revision"],
+            }
+        ),
+        content_type="application/json",
+    )
+    assert moved.status_code == 200, moved.content
+    (below,) = [r for r in moved.json()["parameters"]["forecast_reasons"] if r["first_day"]]
+    assert (below["code"], below["actor"]) == ("export_limit_below_inverter_capacity", "none")
+    metered_at_grid = registered(name="Licensed", latitude=39.3)
+    for site in (licensed, metered_at_grid):
+        assert limited(site, None, 1).status_code == 400
 
 
 def test_registration_refuses_an_inverter_power_of_zero() -> None:

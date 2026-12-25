@@ -69,6 +69,7 @@ from pyracast.plants.parameters import (
     declaration,
     without_negative_zero,
 )
+from pyracast.plants.regime import RegimeRow, plant_regime
 from pyracast.regions.models import Region
 
 UNSET: object = object()
@@ -119,18 +120,21 @@ def _with_corrections_since(row: Row, shown: Row | None, latest: Row) -> Row:
     )
 
 
-def _keeping_layout(row: Row, source: Row, stations: tuple[CapacityStation, ...]) -> Row:
-    """What the capacity form does not show stays as in the source row."""
+def _keeping_layout(
+    row: Row,
+    source: Row,
+    stations: tuple[CapacityStation, ...],
+    *,
+    agreement_power_mw: float | None,
+) -> Row:
+    """What the capacity form does not show stays as in the source row. An assumed inverter power
+    is the agreement power, or a higher grid limit for as long as that limit is recorded."""
     permitted, inverter = row.export_limit_mw, source.inverter_capacity_mw
     provenance = dict(source.provenance)
     if permitted != source.export_limit_mw:
         provenance.pop("export_limit_mw", None)
-    if (
-        provenance.get("inverter_capacity_mw") == "assumed"
-        and permitted is not None
-        and permitted > (inverter or 0)
-    ):
-        inverter = permitted
+    if provenance.get("inverter_capacity_mw") == "assumed":
+        inverter = max(agreement_power_mw or inverter or 0, permitted or 0) or None
     return replace(
         row,
         inverter_capacity_mw=inverter,
@@ -142,14 +146,34 @@ def _keeping_layout(row: Row, source: Row, stations: tuple[CapacityStation, ...]
     )
 
 
-def _check_export_limit(limit: float | None, held: Collection[float | None], basis: str) -> None:
-    """Zero belongs to a device only Pyracast records or removes. A plant metered at its inverters
-    needs no limit, so a wrong one can be cleared."""
-    if limit in held or (limit is not None and limit > 0):
+def _check_export_limit(
+    limit: float | None, held: Collection[float | None], *, clearable: bool
+) -> None:
+    """Zero belongs to a device only Pyracast records or removes."""
+    if limit in held:
         return
-    if limit is None and basis == MeasurementBasis.AC_GENERATION and 0 not in held:
+    if 0 in held:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, PLATFORM_MANAGED_LAYOUT, field="export_limit_mw"
+        )
+    if limit is None and clearable:
         return
-    raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
+    if limit is None or limit <= 0:
+        raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
+
+
+def _regime_on(plant: Plant, day: date) -> RegimeRow | None:
+    regime = plant_regime(plant)
+    return (in_force(regime[1], day) or regime[1][0]) if regime else None
+
+
+def _needs_no_export_limit(regime: RegimeRow | None, measurement_basis: str) -> bool:
+    """Elsewhere the limit is the licence or agreement power, which is recorded nowhere else."""
+    return (
+        measurement_basis == MeasurementBasis.AC_GENERATION
+        and regime is not None
+        and regime.feeds_consumer_at_connection_point is True
+    )
 
 
 def _prepare_workspace_operation(
@@ -161,17 +185,27 @@ def _prepare_workspace_operation(
 ) -> Operation:
     if isinstance(operation, DeclareLayout):
         raise DomainError(ErrorCode.INVALID_REQUEST)
+    if not isinstance(operation, Add | Correct):
+        return operation
+    regime = _regime_on(plant, operation.row.first_day)
+    agreement_power_mw = regime.connection_power_mw if regime else None
+    clearable = _needs_no_export_limit(regime, measurement_basis)
     if isinstance(operation, Add):
         inherited = in_force(before, operation.row.first_day) or before[0]
         row = _with_corrections_since(
             operation.row, in_force(base, operation.row.first_day), inherited
         )
-        _check_export_limit(row.export_limit_mw, (inherited.export_limit_mw,), measurement_basis)
+        _check_export_limit(row.export_limit_mw, (inherited.export_limit_mw,), clearable=clearable)
         highest = PlantCapacityRow.objects.filter(capacity__plant=plant).aggregate(
             last=Max("entry")
         )["last"]
         if not row.arrays:
-            row = _keeping_layout(replace(row, entry=highest + 1), inherited, ())
+            row = _keeping_layout(
+                replace(row, entry=highest + 1),
+                inherited,
+                (),
+                agreement_power_mw=agreement_power_mw,
+            )
         else:
             row = replace(
                 row,
@@ -188,10 +222,17 @@ def _prepare_workspace_operation(
             _check_export_limit(
                 operation.row.export_limit_mw,
                 [row.export_limit_mw for row in (target, base_target) if row is not None],
-                measurement_basis,
+                clearable=clearable,
             )
             if not operation.row.arrays:
-                return Correct(_keeping_layout(operation.row, target, target.stations))
+                return Correct(
+                    _keeping_layout(
+                        operation.row,
+                        target,
+                        target.stations,
+                        agreement_power_mw=agreement_power_mw,
+                    )
+                )
             return Correct(
                 replace(
                     operation.row,

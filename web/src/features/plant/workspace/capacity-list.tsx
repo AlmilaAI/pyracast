@@ -471,13 +471,17 @@ function CapacityEditor({
         row ??
         capacityOn(plant.capacity.rows, day) ??
         plant.capacity.rows.at(-1);
-    const lockedZeroExportLimit =
-        exportSource !== undefined && exportSource.export_limit_mw === 0;
-    const unknownExportLimit =
-        exportSource !== undefined && exportSource.export_limit_mw === null;
-    const meteredAtInverters =
-        plant.parameters?.measurement_basis === "ac_generation";
-    const optionalExportLimit = unknownExportLimit || meteredAtInverters;
+    const lockedZeroExportLimit = exportSource?.export_limit_mw === 0;
+    const unknownExportLimit = exportSource?.export_limit_mw === null;
+    const limitOfDevice =
+        plant.parameters?.measurement_basis === "ac_generation" &&
+        plant.regime?.rows.find((r) => r.state === "current")
+            ?.feeds_consumer_at_connection_point;
+    const exportLimitHint = limitOfDevice
+        ? labels("exportLimitDeviceHint")
+        : unknownExportLimit
+          ? labels("exportLimitUnknownHint")
+          : undefined;
     const exportLimitReadOnly = lockedZeroExportLimit
         ? format.recordedQuantityScaled(0, inputUnits.power, inputUnits.scale)
         : undefined;
@@ -520,7 +524,7 @@ function CapacityEditor({
             first_day: formText(data, "first_day"),
             export_limit_mw: lockedZeroExportLimit
                 ? 0
-                : optionalExportLimit && parsedExportLimit === undefined
+                : exportLimitHint && parsedExportLimit === undefined
                   ? null
                   : parsedExportLimit === undefined ||
                       Number.isNaN(parsedExportLimit)
@@ -847,14 +851,7 @@ function CapacityEditor({
                             confirmedDecimals={confirmedDecimals}
                             dotIssues={dotIssues}
                             exportLimitReadOnly={exportLimitReadOnly}
-                            exportLimitOptional={optionalExportLimit}
-                            exportLimitHint={
-                                meteredAtInverters
-                                    ? labels("exportLimitDeviceHint")
-                                    : unknownExportLimit
-                                      ? labels("exportLimitUnknownHint")
-                                      : undefined
-                            }
+                            exportLimitHint={exportLimitHint}
                             onChange={(field, value) => {
                                 setDotIssues((prev) => ({
                                     ...prev,

@@ -137,7 +137,7 @@ function reasonText(
             break;
         case "export_limit_below_inverter_capacity":
             return config(
-                canWrite
+                canWrite && reason.actor === "workspace_admin"
                     ? "forecastNotice.export_limit_below_inverter_capacity_settings"
                     : "forecastNotice.export_limit_below_inverter_capacity",
             );

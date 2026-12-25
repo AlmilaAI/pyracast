@@ -490,10 +490,28 @@ test("forecast notices follow server facts, role and the date of the refusal", (
         formatForecastReason(
             config,
             onboarding,
-            reasonFor("export_limit_below_inverter_capacity"),
+            reasonFor("export_limit_below_inverter_capacity", null, {
+                actor: "workspace_admin",
+            }),
             options,
         ),
     ).toBe("forecastNotice.export_limit_below_inverter_capacity_settings");
+    expect(
+        formatForecastReason(
+            config,
+            onboarding,
+            reasonFor("export_limit_below_inverter_capacity"),
+            options,
+        ),
+    ).toBe("forecastNotice.export_limit_below_inverter_capacity");
+    expect(
+        formatForecastReason(
+            config,
+            onboarding,
+            reasonFor("missing_inverter_capacity"),
+            { ...options, surface: "registration" },
+        ),
+    ).toBe("unknownInverterNotice");
     expect(
         formatForecastReason(
             config,
@@ -757,11 +775,12 @@ test("readiness maps server actions without deriving them from capacity", () => 
     ] as const) {
         for (const canWrite of [true, false]) {
             expect(
-                formatForecastReason(translate, translate, reasonFor(code), {
-                    surface: "settings",
-                    locale: "en",
-                    canWrite,
-                }),
+                formatForecastReason(
+                    translate,
+                    translate,
+                    reasonFor(code, null, { actor: "workspace_admin" }),
+                    { surface: "settings", locale: "en", canWrite },
+                ),
             ).toBe("forecastNotice." + (canWrite ? writer : viewer));
         }
     }

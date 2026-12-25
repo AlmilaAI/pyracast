@@ -1684,6 +1684,7 @@ for (const language of ["en", "tr"] as const) {
                                                   (r) => r.state === "current",
                                               )?.first_day ?? "2025-10-01",
                                               {
+                                                  actor: "workspace_admin",
                                                   missing_field:
                                                       currentReason ===
                                                       "export_limit_not_known"
@@ -1920,6 +1921,7 @@ for (const language of ["en", "tr"] as const) {
                                             ? "export_limit_not_known"
                                             : "export_limit_below_inverter_capacity",
                                         unknownRow.first_day,
+                                        { actor: "workspace_admin" },
                                     ),
                                 ],
                                 production_start: "2025-10-01",

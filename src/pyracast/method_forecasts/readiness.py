@@ -285,7 +285,13 @@ def _layout_reasons(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
                 not isfinite(limit)
                 or (inverter is not None and isfinite(inverter) and limit < inverter)
             ):
-                add(ForecastReason(code.EXPORT_LIMIT_BELOW_INVERTER_CAPACITY, first_day=day))
+                add(
+                    ForecastReason(
+                        code.EXPORT_LIMIT_BELOW_INVERTER_CAPACITY,
+                        writer if own_site else ForecastReasonActor.NONE,
+                        day,
+                    )
+                )
         storage = row.storage.present is True
         other = net and row.other_generation.present is True
         if other or (storage and (net or row.storage.coupling != StorageCoupling.AC)):
