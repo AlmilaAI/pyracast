@@ -689,7 +689,7 @@ def test_open_market_jobs_do_not_add_queries_per_plant(
 
     def action() -> None:
         if surface == "health":
-            assert health_count("plants_not_forecast_yet", NOW) == len(plants)
+            assert delivery_health(NOW).counts["plants_not_forecast_yet"] == len(plants)
         else:
             response = client.get(_sites(plants[0]))
             assert response.status_code == 200
