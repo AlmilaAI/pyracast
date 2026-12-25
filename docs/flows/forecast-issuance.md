@@ -37,9 +37,8 @@ per plant for today and the following two days.
   `notifications_notificationdelivery` refuses email links to `origin='shadow'` issues.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
   held weather). Private jobs share its weather and cutoff and reuse saved attempts.
-- Attempts count per phase: a spent window hands over to catch-up. A refused key ends the job;
-  cleared before the first catch-up check, it reopens there. Late opportunities stamp weather-in-hand
-  time; claims past the grid write only days whose cutoff lies ahead.
+- Attempts count per phase: a spent window hands over to catch-up. Late opportunities stamp
+  weather-in-hand time; claims past the grid write only days whose cutoff lies ahead.
 
 ## Which weather a day uses
 - Model runs are tried only after inferred publication (`src/pyracast/forecast_method/availability.py`),

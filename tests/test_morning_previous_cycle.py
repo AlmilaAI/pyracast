@@ -324,7 +324,7 @@ def test_key_refusal_records_the_previous_cycle_without_requesting_it(morning: M
     assert window(morning) == [4, 1, 1]
     previous = previous_record(morning)
     assert (previous["outcome"], previous["requested"]) == ("key_refused", False)
-    assert morning.job().status == "succeeded"
+    assert morning.job().available_at == CATCH_UP[0]
 
 
 @pytest.mark.parametrize(("status", "outcome"), [(401, "key_refused"), (429, "transient")])
@@ -346,12 +346,9 @@ def test_failure_of_the_previous_cycle_stops_requests_under_the_ordinary_policy(
     record = previous_record(morning)
     assert (record["outcome"], record["requested"]) == (outcome, True)
     job = morning.job()
-    if status == 401:
-        assert job.key_refused
-        assert job.status == "succeeded"
-    else:
+    assert job.available_at == CATCH_UP[0]
+    if status == 429:
         assert job.requests_blocked_until == WINDOW[-1] + TICK + timedelta(hours=1)
-        assert job.available_at == CATCH_UP[0]
     assert morning.rows().count() == 3
 
     morning.cycle(CATCH_UP[0] + TICK)

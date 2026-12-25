@@ -413,7 +413,6 @@ def test_a_local_pause_preserves_the_next_scheduled_morning_check(morning: Morni
     WeatherService.objects.filter(mode="paid").update(admission_paused=True)
     morning.cycle(REFERENCE + TICK)
     assert not morning.received
-    assert not morning.job().key_refused
     assert not WeatherReceipt.objects.exists()
     WeatherService.objects.filter(mode="paid").update(admission_paused=False)
     morning.cycle(WINDOW[1] + TICK)

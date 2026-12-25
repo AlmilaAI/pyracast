@@ -14,7 +14,6 @@ from pyracast.hosted_weather.models import (
     MorningOpportunityStatus as Status,
 )
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.hosted_weather.roads import denied_everywhere, no_road_open
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import QUALIFIED_ZONES, catch_up_checks, morning_of, window_checks
@@ -95,10 +94,6 @@ def settled(row: MorningOpportunity) -> bool:
     return same_morning(row).filter(check_at__lt=row.check_at, all_gates_settled=True).exists()
 
 
-def refused(row: MorningOpportunity) -> bool:
-    return bool(denied_everywhere(Mode(row.mode)))
-
-
 def open_check(row: MorningOpportunity, at: datetime) -> None:
     MorningOpportunity.objects.bulk_create(
         [
@@ -174,7 +169,6 @@ def schedule_morning_opportunities(now: datetime) -> None:
     )
     feeds = (
         _profiles(reference, check)
-        .exclude(no_road_open(Mode.PAID))
         .exclude(Exists(covered))
         .exclude(pk__in=DEFERRED.active(now))
         .order_by("pk")
