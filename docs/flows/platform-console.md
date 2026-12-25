@@ -17,7 +17,8 @@ review plants and workspaces, change settings and read records.
 - It shows official unit collections and shared meter feeds with their subscriptions, gaps, checks and
   incidents. Plant schedules show active capacity refusals.
 - Stop, Reopen and Check again are logged under the public identity and unavailable during support visits.
-  Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions, keeps history and incidents and leaves other feeds, plans and email untouched.
+  Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions and keeps history
+  and incidents.
 - Rechecking a stopped unit keeps daily collection stopped; returning subscribers reopen it. Check again on
   a feed queues one check per affected period, unless one is pending or under an hour old.
 
@@ -41,12 +42,15 @@ review plants and workspaces, change settings and read records.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. Support visits block that operator's sessions from reading or
   writing these pages.
-- Run `pyracast inspect_weather_grid_changes --json` for read-only transition inspection. Date
-  filters apply to the later UTC initialisation. Late inserts may change the neighbours.
+- `pyracast inspect_weather_grid_changes --json` reads transitions; date filters apply to the later UTC
+  initialisation.
 
 ## Changing settings and workspaces
 - Outside support visits, confirmed operators toggle workspaces between ordinary and internal
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
+- Forecast emails, on an ordinary workspace's page, turns on the daily email of the ticked plants for the chosen
+  members (`src/pyracast/platform_admin/firm_mail.py`), saving each as its own settings page would. It suggests
+  plants whose email reaches nobody of the company and was never saved by one of them.
 - Forms carry build-time values and refuse saves on concurrent change.
 - Approval and location review show initial calls and extra earlier weather at the requested point;
   reload if the signed estimate no longer covers the work.
