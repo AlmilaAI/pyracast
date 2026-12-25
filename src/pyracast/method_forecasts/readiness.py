@@ -402,14 +402,14 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
     reasons = list(_layout_reasons(state)) if refusal else []
     if state.region_status in (RegionStatus.SUSPENDED, RegionStatus.REJECTED):
         return tuple(sorted(reasons, key=_action_order))
-    if approved and refusal is None and state.refused_level is not None:
-        return (
-            ForecastReason(
-                ForecastWaitCode.PRODUCTION_ABOVE_POWER,
-                ForecastReasonActor.WORKSPACE_ADMIN,
-                mean_level=state.refused_level,
-            ),
+    if approved and state.refused_level is not None:
+        above_power = ForecastReason(
+            ForecastWaitCode.PRODUCTION_ABOVE_POWER,
+            ForecastReasonActor.WORKSPACE_ADMIN,
+            mean_level=state.refused_level,
         )
+        # A layout row that begins on a later day leaves the earlier day's refusal standing.
+        return tuple(sorted([*reasons, above_power], key=_action_order))
     if approved and refusal is None and state.has_ever_issued and state.stored_progress:
         return (_gathering_history(state),)
     if approved and not _approved_waiting(

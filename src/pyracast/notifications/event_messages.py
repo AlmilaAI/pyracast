@@ -196,8 +196,11 @@ DETAILS_STEPS: dict[ForecastWaitCode, StepText] = {
         technical_details_url,
     ),
     ForecastWaitCode.PRODUCTION_ABOVE_POWER: (
-        _("The production records do not match the declared power. Check the plant's power."),
-        _("Check the plant's power"),
+        _(
+            "Production is higher than the plant's details allow. Check the panel power (DC), "
+            "panel direction, meter point and the unit of the production values."
+        ),
+        _("Check the plant's details"),
         technical_details_url,
     ),
 }

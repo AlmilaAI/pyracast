@@ -414,12 +414,12 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
         startsOn: null,
         line: reason("production_above_power"),
         sentence: {
-            en: "The production records do not match the declared power. Check the plant's power.",
-            tr: "Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin.",
+            en: "Production is higher than the plant's details allow. Check the panel power (DC), panel direction, meter point and the unit of the production values.",
+            tr: "Üretim, santral bilgilerine göre fazla yüksek. Panel gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini kontrol edin.",
         },
         readonly: {
-            en: "The production records do not match the declared power. The workspace administrator needs to check the plant's power.",
-            tr: "Üretim kayıtları girilen güçle uyuşmuyor. Çalışma alanı yöneticisinin santral gücünü kontrol etmesi gerekiyor.",
+            en: "Production is higher than the plant's details allow. The workspace administrator needs to check the panel power (DC), panel direction, meter point and the unit of the production values.",
+            tr: "Üretim, santral bilgilerine göre fazla yüksek. Çalışma alanı yöneticisinin panel gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini kontrol etmesi gerekiyor.",
         },
         link: { en: "Open technical details", tr: "Teknik bilgileri aç" },
         href: `${settings}?view=configuration`,
