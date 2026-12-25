@@ -416,6 +416,28 @@ def test_the_price_explains_a_stop_only_if_every_day_is_paid_it(
     assert len(site.questions()) == (verdict == "asked")
 
 
+def test_a_dim_day_at_a_fixed_price_keeps_the_price_from_explaining_the_stop(
+    site: StandingPlant,
+) -> None:
+    def sky(model: str, start: datetime) -> float | None:
+        local = start.astimezone(ZoneInfo(ISTANBUL))
+        if local.date() == TUESDAY and local.hour in LIT:
+            return 150.0 if local.hour == 8 else 80.0
+        return site.clear_sky(model, start)
+
+    site.sky(sky)
+    site.pay(SchemeKind.MARKET)
+    site.pay(SchemeKind.YEKA, since=TUESDAY)
+    site.clock(site.at(WEDNESDAY, 3))
+    for day, standing in ((MONDAY, range(10, 17)), (TUESDAY, range(8, 12))):
+        site.prices(day, range(24))
+        site.measure(day, standing)
+    site.judge()
+    assert site.verdicts() == ["asked"]
+    [card] = site.questions()
+    assert (card.starts_at, card.ends_at) == (site.at(MONDAY, 10), site.at(TUESDAY, 12))
+
+
 def test_yesterdays_stop_is_asked_about_once_its_fixed_price_is_recorded(
     site: StandingPlant,
 ) -> None:

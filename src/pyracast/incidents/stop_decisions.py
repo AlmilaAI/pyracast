@@ -309,8 +309,9 @@ def _recorded_spans(plant_id: int, first: datetime, last: datetime, now: datetim
 
 def _stood_for_the_price(plant_id: int, stop: Stop) -> bool:
     """Whether most of the proven time was worth nothing to a plant paid the market price."""
-    days = {reading.starts_at.astimezone(MARKET_ZONE).date() for reading in stop.proven}
-    return _priced_at_zero(stop, days) and _paid_market_price(plant_id, days)
+    return _priced_at_zero(stop) and _paid_market_price(
+        plant_id, {row.day for row in stop.standing}
+    )
 
 
 def _paid_market_price(plant_id: int, days: Iterable[date]) -> bool:
@@ -319,7 +320,8 @@ def _paid_market_price(plant_id: int, days: Iterable[date]) -> bool:
     return all(paid_market_price(rows, day) for day in days)
 
 
-def _priced_at_zero(stop: Stop, days: Iterable[date]) -> bool:
+def _priced_at_zero(stop: Stop) -> bool:
+    days = {reading.starts_at.astimezone(MARKET_ZONE).date() for reading in stop.proven}
     worthless = [
         (price.starts_at, price.starts_at + timedelta(hours=1))
         for day in days

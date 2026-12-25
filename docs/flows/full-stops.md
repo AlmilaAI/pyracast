@@ -24,7 +24,7 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
 - Every stop gets one `StopDecision` with its reason and the rule's version, listed in the console. A stop
   is not asked about when a record, even cancelled, or a plan not cancelled covers it, a person refused it,
   a battery or second source feeds the meter, or the price explains it: zero or less for most of its proven
-  hours, at a plant recorded as paid the market price on each day of them (`paid_market_price`). A plant at a
+  hours, at a plant recorded as paid the market price on each day it stood (`paid_market_price`). A plant at a
   fixed price, unlicensed or with its scheme not recorded has no known reason to stand, so it is asked.
 - A question is a card under Possible outages; Forecast points to one of the last seven days, an opened day of
   Comparison to one within its hours. Of older stops at most five are open at once, the largest first. The
