@@ -1249,7 +1249,10 @@ def test_held_history_projections_mark_sent_once_and_yield_to_0855_morning_work(
     from pyracast.orchestration.kinds import MARKET_KINDS
 
     market_actors = {kind.actor: cycle.actors[kind.actor] for kind in MARKET_KINDS}
-    assert _publish_market(market_actors, before_morning, extra_live_due=lambda *_: False) == 10
+    with CaptureQueriesContext(connection) as queries:
+        assert _publish_market(market_actors, before_morning, extra_live_due=lambda *_: False) == 10
+    # Once for the background check and once for all ten sends.
+    assert sum('FROM "metering_meterwithdrawal"' in query["sql"] for query in queries) == 2
     first_batch = cycle.messages("epias")
     assert len(first_batch) == 10
     assert all(actor == "collect_epias" for actor, _ in first_batch)

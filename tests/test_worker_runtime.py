@@ -165,7 +165,7 @@ def market_round(
     for name, answer in (
         ("_schedule_market", None),
         ("reserve", None),
-        ("withdrawal_projection_context", None),
+        ("CycleAdmission", MagicMock()),
         ("pending_epias_ids", [3, 5]),
         ("reserve_epias_dispatch", True),
         ("release_epias_dispatch", None),
