@@ -446,3 +446,4 @@ def test_bad_replacement_provenance_or_unexpected_deletion_never_loses_the_sourc
         unit.refresh_from_db()
         assert unit.reason == ("method_error" if failure == "weather" else "superseded_inputs")
     assert MethodIssue.objects.get() == old
+# Run once beside this change.

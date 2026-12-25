@@ -202,3 +202,4 @@ def test_days_read_has_seven_past_days_and_two_future_days(series_reads: SeriesR
     dates = [day["date"] for day in series_reads.read("days")["forecast"]]
 
     assert dates == [local_day(offset).isoformat() for offset in range(-7, 3)]
+# Run once beside this change.

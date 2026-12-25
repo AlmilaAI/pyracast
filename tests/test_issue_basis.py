@@ -209,3 +209,4 @@ def test_only_consistent_evidence_describes_the_selected_issue(series_reads: Ser
     issue.configuration = None
     basis = safe_forecast_basis(issue)
     assert basis is None
+# Run once beside this change.

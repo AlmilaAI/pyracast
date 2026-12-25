@@ -1248,3 +1248,4 @@ def test_a_stop_that_production_ended_sends_one_update_with_the_full_forecast(
         m.at(moment)
         enqueue_due(moment)
     assert len(mail.outbox) == 2
+# Run once beside this change.

@@ -71,3 +71,4 @@ def test_display_names_keep_word_boundaries_when_flattened() -> None:
     assert export_stem(report) == "pyracast-w1-west-park-p2-north-plant"
     for space in ("\r\n", "\v", "\f", "\x85", "\u2028", "\u2029"):
         assert ReportIdentity(1, "Site", 2, f"East{space}array").plant_label == "East array (#2)"
+# Run once beside this change.

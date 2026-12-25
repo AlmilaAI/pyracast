@@ -939,3 +939,4 @@ def test_a_plant_back_below_the_minimum_record_says_so(
                 {"basis": "measured", "meter_days": 5, "required_meter_days": 7},
             )
         ]
+# Run once beside this change.

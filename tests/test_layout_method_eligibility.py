@@ -284,3 +284,4 @@ def test_storage_and_other_generation_refused_by_name(
         assert health_count("plants_not_forecast_yet", NOW) == 1
         listing = admin_client.get("/admin/plants/?issue=plants_not_forecast_yet").content.decode()
         assert expected_reason in listing
+# Run once beside this change.

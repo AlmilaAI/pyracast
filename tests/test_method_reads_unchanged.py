@@ -396,3 +396,4 @@ def test_notifications_choice_guard_rejects_package_selection_and_other_choice_i
         "from ..plants.issue_choice import Chosen, current_forward_days",
     ):
         assert not _customer_forecast_choice_violations(Path("reminder_slot.py"), ast.parse(source))
+# Run once beside this change.

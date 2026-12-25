@@ -616,3 +616,4 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
     PlantCapacity.objects.filter(plant=plant).delete()
     assert plant_forecast_reasons(plant, now=REFERENCE) == ()
     assert method_serves_plant(plant) is False
+# Run once beside this change.

@@ -1700,3 +1700,4 @@ def test_linked_licensed_plant_tomorrow_keeps_post_1530_updates_on_forecast_and_
     assert online_1800["selection"]["forecast_id"] == issue_1750.pk
     saved_1800 = {d["date"]: d for d in read.read("days")["forecast"]}[tomorrow.isoformat()]
     assert datetime.fromisoformat(saved_1800["issue"]["slot_at"]) == issue_1750.slot_at
+# Run once beside this change.

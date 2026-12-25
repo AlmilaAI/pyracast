@@ -141,3 +141,4 @@ def test_a_visit_administrator_and_viewer_see_the_same_comparison_without_costs(
     )
     assert after_demotion.days[0].plan_error_total_mwh is not None
     assert after_demotion.plan_state == "paired"
+# Run once beside this change.

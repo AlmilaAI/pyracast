@@ -1579,3 +1579,4 @@ def test_error_share_uses_scored_totals_handles_zero_outages_and_quarters(
     assert quarter["comparison_interval_minutes"] == 15
     assert quarter["forecast_error_share"] == pytest.approx(0.032)
     assert quarter["days"][0]["forecast_error_share"] == pytest.approx(0.032)
+# Run once beside this change.

@@ -1743,3 +1743,4 @@ def test_withdrawing_earlier_run_keeps_unadmitted_or_stopped_extension_asleep(
     settled.item.refresh_from_db()
     assert settled.item.cause == RecheckCause.WITHDRAWN_REPAIR
     assert settled.item.due_at == now + HOUR
+# Run once beside this change.

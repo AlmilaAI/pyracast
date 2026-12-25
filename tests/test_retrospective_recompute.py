@@ -882,3 +882,4 @@ def test_a_missing_day_is_estimated_at_the_corrected_meter_point(
     unit.refresh_from_db()
     assert (unit.outcome, unit.reason) == ("computed", "")
     assert MethodIssue.objects.filter(issue_at_current_basis(), origin="retrospective").exists()
+# Run once beside this change.

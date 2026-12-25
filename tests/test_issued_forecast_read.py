@@ -1427,3 +1427,4 @@ def test_plant_forecast_read_defaults_to_plant_interval_and_falls_back_to_hourly
     assert damaged_resp.status_code == 400
     assert damaged_resp.json()["code"] == "calculation_out_of_range"
     assert any("forecast_read_fault" in r.getMessage() for r in caplog.records)
+# Run once beside this change.

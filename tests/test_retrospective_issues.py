@@ -384,3 +384,4 @@ def test_a_licensed_plant_compares_one_unmarked_estimate_before_its_first_live_d
     ).lower()
     assert "simulated" not in text
     assert "assumed" not in text
+# Run once beside this change.

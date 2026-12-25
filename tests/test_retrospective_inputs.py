@@ -225,3 +225,4 @@ def test_a_past_day_estimate_pins_an_outage_on_its_target_day_and_none_after_it(
     assert past.manifest["incident_revision_ids"] == [on_target_day]
     assert past.inputs.meter == unpinned.inputs.meter
     assert past.manifest["meter_sha256"] == unpinned.manifest["meter_sha256"]
+# Run once beside this change.

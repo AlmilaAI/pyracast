@@ -1208,3 +1208,4 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
     assert report.counts["tomorrow_missing"] == 0
     assert report.counts["failed_method_jobs"] == 0
     assert report.healthy is True
+# Run once beside this change.

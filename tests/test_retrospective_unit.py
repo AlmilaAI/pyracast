@@ -565,3 +565,4 @@ def test_the_first_live_slot_writes_after_the_whole_retrospective_period_is_held
         .order_by("target_date")
         .values_list("target_date", "status")
     ) == [(job.slot_at.date() + timedelta(days=days), "issued") for days in range(3)]
+# Run once beside this change.

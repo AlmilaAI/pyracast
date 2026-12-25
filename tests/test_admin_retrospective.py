@@ -1406,3 +1406,4 @@ def test_invalid_outages_never_announce_a_saved_selection(
     assert "The selected results are already saved." not in html
     assert "Stored outage records invalid" in html
     assert request.units.filter(outcome="already_there").count() == int(live)
+# Run once beside this change.

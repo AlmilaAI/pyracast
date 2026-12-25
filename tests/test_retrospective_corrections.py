@@ -328,3 +328,4 @@ def test_a_capacity_edit_beside_a_corrected_meter_point_waits_for_its_production
     assert planned_days(site) == QUALIFYING
     assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
     plans_nothing(site)
+# Run once beside this change.

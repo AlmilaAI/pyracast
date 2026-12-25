@@ -2990,3 +2990,4 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_and_complet
     assert not result[st_same.pk].foreground
     assert not result[st_empty_over_rt.pk].foreground
     assert not result[st_unrecorded.pk].foreground
+# Run once beside this change.

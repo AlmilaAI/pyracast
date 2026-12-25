@@ -173,3 +173,4 @@ def test_an_outage_of_unknown_effect_beside_curtailed_hours_stays_the_days_reaso
     [day] = read.compare(-1, -1)
     assert day["compared_intervals"] == 0
     assert day["reason"] == "outage_impact_unknown"
+# Run once beside this change.
