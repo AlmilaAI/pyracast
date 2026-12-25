@@ -57,6 +57,7 @@ from .forecast_update_scope import (
 from .inputs import (
     Prepared,
     prepare_counterfactual_call,
+    recorded_centre_runs_match,
     recorded_weather_inputs_match,
 )
 from .payloads import day_diagnostics
@@ -532,12 +533,12 @@ class _ByVersion:
 
 
 def _by_version(version: str, days: tuple[date, ...], prepared: Prepared) -> _ByVersion:
-    """Where the changed record leaves what the version learnt, the one before it answers: a stale
-    day would hide the outage."""
+    """Where the changed record leaves what the version learnt, or only a later release knows the
+    version, the one of a long record answers: a stale day would hide the outage."""
     asked = tuple(day for day in days if day in prepared.inputs.target_days)
     try:
         computed = issue.compute_version(version, prepared, asked)
-    except WithheldError as reason:
+    except (WithheldError, issue.UnknownVersionError) as reason:
         logger.warning("forecast_update_withheld version=%s reason=%s", version, reason)
         version = issue.LONG_RECORD_VERSION
         computed = issue.compute_version(version, prepared, asked)
@@ -602,6 +603,14 @@ class _Recalculated:
     values: dict[str, object]
 
 
+def _weather_inputs_match(row: MethodIssue, prepared: Prepared) -> bool:
+    # How a version unknown here records the centres' runs is unknown too, and the version that
+    # answers for it reads none.
+    return recorded_weather_inputs_match(row, prepared) and (
+        row.version not in issue.VERSIONS or recorded_centre_runs_match(row, prepared)
+    )
+
+
 def _recalculate(
     group: list[MethodIssue], due: DueCall, zone: str, *, known_at: datetime, started: float
 ) -> dict[int, _Recalculated]:
@@ -620,7 +629,7 @@ def _recalculate(
         ) from exc
 
     for row in group:
-        if not recorded_weather_inputs_match(row, prepared):
+        if not _weather_inputs_match(row, prepared):
             raise _PermanentRefusalError(
                 ForecastUpdateRefusalReason.INPUTS_MISMATCHED, "weather_inputs_changed"
             )

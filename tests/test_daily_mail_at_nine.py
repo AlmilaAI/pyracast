@@ -1,4 +1,5 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -9,7 +10,8 @@ import httpx
 import pytest
 from django.core import mail
 from django.core.mail import EmailMessage
-from django.db import DatabaseError
+from django.db import DatabaseError, connection
+from django.test import Client
 
 from pyracast import provider_retry
 from pyracast.accounts.authorization import Member as WorkspaceMember
@@ -19,7 +21,11 @@ from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.forecasts.models import CollectionJob
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue, runtime
+from pyracast.method_forecasts.forecast_update_scope import eligible_live_issues
+from pyracast.method_forecasts.issued_days import forward_identity
 from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.readiness import issued_as_the_plant_is_now
+from pyracast.method_forecasts.retrospective import issue_keys
 from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
 from pyracast.notifications import jobs, preparation, send_window
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
@@ -30,10 +36,12 @@ from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import regular_deadline, regular_slot
 from pyracast.orchestration.delivery_health import Window, check, listed
+from pyracast.plants.issued_forecasts import day_ahead_issues
+from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
 from tests.support.api import verified_admin
 from tests.support.deferrals import reset_deferrals
 from tests.support.late_morning import plant_at_the_same_point
-from tests.support.method_issues import VERSION
+from tests.support.method_issues import VERSION, issue_only_by
 from tests.support.morning import (
     DAY,
     GATE_ICON,
@@ -546,3 +554,124 @@ def test_the_email_of_a_plant_abroad_leaves_at_nine_of_its_own_time(day: date) -
     slot = regular_slot(day, "Europe/Berlin", DEFAULT_SEND_TIME)
     assert slot == datetime.combine(day, time(9), berlin)
     assert regular_deadline(slot) - slot == timedelta(minutes=6)
+
+
+LATER = "open-blend-v99"
+# Of the panels' power in service, so that an hour's MW names the version and the outage.
+SHARE = {VERSION: 0.5, LATER: 0.6}
+
+
+@pytest.fixture
+def later_schema(morning: Morning) -> Iterator[None]:
+    """The later release's migration has let its version in."""
+    constraint = next(
+        rule for rule in MethodIssue._meta.constraints if rule.name == "methodissue_version_chk"
+    )
+    with connection.schema_editor() as editor:
+        editor.remove_constraint(MethodIssue, constraint)
+    yield
+    with connection.cursor() as cursor:
+        cursor.execute("TRUNCATE plants_methodissue CASCADE")
+    with connection.schema_editor() as editor:
+        editor.add_constraint(MethodIssue, constraint)
+
+
+def _by_panels(morning: Morning) -> None:
+    fake = issue.forecast
+
+    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+        output = fake(version, inputs)
+        days = []
+        for day in output.days:
+            facts = [fact for fact in inputs.plant.facts_by_date if fact.first_day <= day.day]
+            power = SHARE[version] * facts[-1].dc_mw
+            hours = (replace(hour, power_mw=min(hour.power_mw or 0, power)) for hour in day.hours)
+            days.append(replace(day, hours=tuple(hours)))
+        return replace(output, days=tuple(days))
+
+    morning.monkeypatch.setattr(issue, "forecast", forecast)
+    morning.monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
+
+
+@contextmanager
+def _later_release(morning: Morning) -> Iterator[None]:
+    with morning.monkeypatch.context() as patch:
+        issue_only_by(patch, LATER)
+        patch.setattr(issue, "VERSIONS", {LATER: issue.forecast})
+        yield
+
+
+def _page(morning: Morning) -> dict[str, Any]:
+    client = Client()
+    client.force_login(morning.system.member)
+    plant = morning.plant
+    answer = client.get(
+        f"/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}"
+        f"/plants/{plant.pk}/forecast/",
+        {"date": TOMORROW.isoformat()},
+    )
+    assert answer.status_code == 200
+    page: dict[str, Any] = answer.json()
+    return page
+
+
+def _energy(row: MethodIssue | MethodIssueVersion) -> float:
+    assert row.payloads is not None
+    return float(row.payloads["60"]["energy_mwh"])
+
+
+def _mails() -> list[NotificationDelivery]:
+    return list(NotificationDelivery.objects.filter(status="sent").order_by("sent_at"))
+
+
+@pytest.mark.usefixtures("later_schema")
+def test_the_release_before_shows_and_mails_the_stored_forecast_and_lowers_it_for_an_outage(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    held_before(morning)
+    _by_panels(morning)
+    morning.cycle(REFERENCE - DAY)
+    with _later_release(morning):
+        assert dispatch(morning, "08:40", "08:55") == []
+    newest = morning.rows().get(target_date=TOMORROW, slot_at=REFERENCE)
+    assert newest.version == LATER
+
+    assert dispatch(morning, "08:56", "10:30") == ["09:00"]
+
+    (mailed,) = _mails()
+    assert mailed.method_issue == newest
+    assert _shown_everywhere(morning.plant, morning.now) == {newest.pk}
+    assert not MethodIssueVersion.objects.exists()
+    before = _page(morning)
+
+    morning.now = at("10:31")
+    morning.outage(at("00:00"), None, panels_mw=30.0)
+    assert len(dispatch(morning, "10:32", "12:00")) == 1
+
+    updated = MethodIssueVersion.objects.get(issue=newest)
+    assert updated.payloads["60"]["model_version"] == VERSION
+    assert f"version={LATER} reason=unknown_version:{LATER}" in caplog.text
+    assert 0 < _energy(updated) < _energy(newest)
+    assert _mails()[-1].method_issue_version == updated
+    assert _page(morning) != before
+
+
+def _shown_everywhere(plant: Plant, now: datetime) -> set[int]:
+    """The forecast of tomorrow in the mail, Comparison, the update search and the overviews."""
+    identity = forward_identity(plant.pk, TOMORROW, now)
+    assert identity is not None
+    newest_first = ("-slot_at", "-issued_at")
+    updatable = eligible_live_issues(plant, today=TODAY).filter(target_date=TOMORROW)
+    ready = Plant.objects.annotate(
+        newest=issued_as_the_plant_is_now(now)
+        .filter(target_date=TOMORROW)
+        .order_by(*newest_first)
+        .values("pk")[:1]
+    )
+    return {
+        identity.issue.pk,
+        day_ahead_issues(plant.pk, {TOMORROW: now})[TOMORROW].pk,
+        updatable.order_by(*newest_first)[0].pk,
+        issue_keys(plant).filter(target_date=TOMORROW).order_by(*newest_first)[0].pk,
+        ready.get(pk=plant.pk).newest,
+    }
