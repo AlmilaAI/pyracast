@@ -276,7 +276,7 @@ test("eight plants are read one after the other, and a gap keeps its column in t
     );
     replies.set(18, forecast([1, 2.5]));
     listed.sites = sites.filter(({ id }) => id !== 14);
-    await page.clock.runFor(BEAT_MS);
+    await page.clock.fastForward(BEAT_MS);
     await expect(line(page, "Fidan")).toHaveText("Tomorrow 3.50 MWh · 09:15");
     await expect(line(page, "Çam")).toHaveText("Tomorrow 4.50 MWh · 15:00");
     expect(reads.slice(8)).toEqual([13, 18]);
@@ -305,7 +305,7 @@ test("the rate limit holds the other plants back until the list is next read", a
     await expect(page.getByRole("button", { name: "Working…" })).toBeDisabled();
     expect(reads).toEqual([11, 12]);
     replies.set(12, forecast([2]));
-    await page.clock.runFor(BEAT_MS);
+    await page.clock.fastForward(BEAT_MS);
     await expect(line(page, "North")).toContainText("Tomorrow 3.00 MWh");
     await expect(line(page, "West")).toContainText("Tomorrow 2.00 MWh");
     expect(reads).toEqual([11, 12, 12, 13]);
@@ -319,15 +319,18 @@ test("without a line the last figure stays with its age, and an answer over five
     const { reads } = await serve(page, [site(11, "East")], replies, "tr");
     await page.goto("/app/w/1/");
     await expect(line(page, "East")).toHaveText("Yarın 1,00 MWh · 09:15");
-    await page.clock.runFor(4 * BEAT_MS);
+    const list = page.waitForResponse("**/api/tenants/1/sites/");
+    await page.clock.fastForward(4 * BEAT_MS);
+    await list;
+    await expect(line(page, "East")).toHaveText("Yarın 1,00 MWh · 09:15");
     expect(reads).toEqual([11]);
     replies.set(11, "offline");
-    await page.clock.runFor(8 * BEAT_MS);
+    await page.clock.fastForward(8 * BEAT_MS);
     await expect(line(page, "East")).toHaveText(
         /^Yarın 1,00\sMWh · 09:15 Yenilenemedi\. Son yükleme: \d\d:\d\d\.$/,
     );
     replies.set(11, forecast([2]));
-    await page.clock.runFor(BEAT_MS);
+    await page.clock.fastForward(BEAT_MS);
     await expect(line(page, "East")).toHaveText("Yarın 2,00 MWh · 09:15");
 });
 
