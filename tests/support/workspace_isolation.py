@@ -1268,6 +1268,16 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         every(INVITATION_UNAVAILABLE),
         body(lambda _pair, _values: {"token": "unknown-invitation"}),
     ),
+    ("api/forecast-email/stop/", "POST"): unscoped(
+        "The signed capability identifies one delivered forecast.",
+        every(NOT_FOUND),
+        body(lambda _pair, _values: {"token": "unknown-forecast"}),
+    ),
+    ("api/forecast-email/stop/preview/", "POST"): unscoped(
+        "The signed capability identifies one delivered forecast.",
+        every(NOT_FOUND),
+        body(lambda _pair, _values: {"token": "unknown-forecast"}),
+    ),
     ("api/email-refusals/", "POST"): unscoped(
         "The token is a capability for its bearer: tests/test_outreach.py.",
         every(NOT_FOUND),
@@ -1451,6 +1461,20 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     (REGION + "reminders/", "GET"): read(region_slots(region), MEMBERSHIPS_SHOWN),
     (REGION + "reminders/", "PUT"): reminder_forms(saved=True),
     (REGION + "reminders/preview/", "POST"): reminder_forms(saved=False),
+    (REGION + "reminders/resume/", "POST"): write(
+        region_slots(region),
+        body(lambda _pair, _values: {"address": "recipient@example.test"}),
+        {
+            "administrator": NO_CONTENT,
+            "viewer": NO_CONTENT,
+            "visit": Outcome(403, "permission_denied"),
+        },
+        absent={
+            "administrator": NOT_FOUND,
+            "viewer": NOT_FOUND,
+            "visit": Outcome(403, "permission_denied"),
+        },
+    ),
     (REGION + "restore/", "POST"): write(
         region_slots(lambda objects: objects.screens.trash.pk), empty_body
     ),
@@ -1926,6 +1950,18 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ("api/invitations/accept/", "POST", "body:/token"): CAPABILITY.format("acceptance"),
     ("api/invitations/preview/", "POST", "body:/token"): CAPABILITY.format("preview"),
     ("api/email-refusals/", "POST", "body:/token"): REFUSAL_CAPABILITY,
+    ("api/forecast-email/stop/", "POST", "body:/token"): REFUSAL_CAPABILITY,
+    ("api/forecast-email/stop/preview/", "POST", "body:/token"): REFUSAL_CAPABILITY,
+    (
+        "api/forecast-email/stop/",
+        "POST",
+        "body:/address",
+    ): "Matches only an address of the signed delivery.",
+    (
+        REGION + "reminders/resume/",
+        "POST",
+        "body:/address",
+    ): "Names only an address stopped for the requested plant.",
     (
         "api/email-refusals/",
         "POST",
@@ -3870,6 +3906,9 @@ class Comparison:
             return match[1] + str(self.rank(paths[match[1]], int(match[2])))
 
         text = re.sub(r"(/app/w/|/plants/|/proposals/)(\d+)(?=/)", link, text)
+        text = re.sub(
+            r"(/app/stop-forecast-emails/#token=[\da-f-]{36}):[\w-]+", r"\1:<signature>", text
+        )
         return re.sub(
             r"\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b", identifier, text
         )
@@ -4164,6 +4203,7 @@ def withdrawal_twin(
     from pyracast.hosted_weather.models import HostedRunWithdrawal, WeatherPointSpend
     from pyracast.method_forecasts.status import export_inputs
     from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
+    from pyracast.notifications.stops import forecast_stop_url
     from pyracast.orchestration.weather_withdrawal import (
         preview_run_withdrawal,
         withdraw_hosted_run,
@@ -4219,7 +4259,9 @@ def withdrawal_twin(
         return {
             "inputs": issue.inputs,
             "replay": replay,
-            "mail_and_workbook": before,
+            "mail_and_workbook": before.replace(
+                forecast_stop_url(delivery).encode(), b"<stop-url>"
+            ),
             "repair": decision.replacement_state,
             "purchases": len(scenario.received),
         }

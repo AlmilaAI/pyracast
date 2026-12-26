@@ -403,6 +403,10 @@ msgstr ""
 msgid "A platform administrator removed this plan link"
 msgstr "Bu plan bağlantısını bir platform yöneticisi kaldırdı"
 
+msgid "A previous forecast email no longer has recipient addresses to check."
+msgstr ""
+"Önceki bir tahmin e-postasının alıcı adresleri artık kontrol edilemiyor."
+
 msgid "A previously complete period now has missing readings."
 msgstr "Daha önce tam olan bir dönemde artık eksik okumalar var."
 

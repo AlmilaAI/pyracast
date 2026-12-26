@@ -42,6 +42,7 @@ from pyracast.json_transforms import KT
 from pyracast.notifications.models import (
     DeliveryRecipient,
     ReminderRecipient,
+    ReminderSchedule,
 )
 from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
 from pyracast.outreach.models import TRANSMITTED, Contact, OutreachMail, OutreachRecipient
@@ -378,8 +379,13 @@ def _erase(account_id: int) -> Erasure:
     delivered = DeliveryRecipient.objects.filter(key__in=keys).values(
         "delivery__schedule__region_id"
     )
+    stopped_keys = keys | recipient_keys(addresses.addresses)
+    stopped = ReminderSchedule.objects.filter(stopped_recipients__overlap=sorted(stopped_keys))
     regions = Region.objects.filter(
-        Q(tenant_id__in=memberships.values()) | Q(pk__in=entries) | Q(pk__in=delivered)
+        Q(tenant_id__in=memberships.values())
+        | Q(pk__in=entries)
+        | Q(pk__in=delivered)
+        | Q(pk__in=stopped.values("region_id"))
     ).values("pk")
     # Workspaces before their regions, the order of administrator changes, member removals
     # and reminder writers: an administrator assignment that commits first is seen below. A
@@ -397,7 +403,9 @@ def _erase(account_id: int) -> Erasure:
         Region.objects.filter(pk__in=regions, tenant_id__in=list(workspaces)), no_key=True
     )
     changes: Counter[str] = Counter()
-    changes.update(erase_account_recipients(account_id, memberships, list(locked_regions), keys))
+    changes.update(
+        erase_account_recipients(account_id, memberships, list(locked_regions), keys, stopped_keys)
+    )
     _forget_mail(account_id, addresses.addresses, changes)
     _forget_outreach(account_id, addresses.addresses, changes)
     _forget_sessions(account, addresses.addresses, changes)

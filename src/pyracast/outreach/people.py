@@ -9,7 +9,7 @@ from pyracast.accounts.authorization import platform_accounts
 from pyracast.accounts.event_mail import reachable_members
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
-from pyracast.notifications.recipients import effective, explicit_recipients, workspace, workspaces
+from pyracast.notifications.recipients import Explicit, effective, resolve_schedules, workspace
 from pyracast.outreach.mailbox import own_address as own_address
 from pyracast.outreach.mailbox import own_addresses as own_addresses
 from pyracast.outreach.models import (
@@ -254,17 +254,10 @@ def regions_mailing_their_firm(region_ids: Collection[int] | None = None) -> set
     ).select_related("region")
     if region_ids is not None:
         schedules = schedules.filter(region_id__in=region_ids)
-    typed = explicit_recipients(schedule.pk for schedule in schedules)
-    members = workspaces(schedule.region.tenant_id for schedule in schedules)
+    planned = list(schedules)
     recipients = {
-        schedule.region_id: set(
-            effective(
-                schedule.include_workspace_members,
-                typed.get(schedule.pk, []),
-                members[schedule.region.tenant_id],
-            )
-        )
-        for schedule in schedules
+        schedule.region_id: set(resolved.addresses)
+        for schedule, resolved in zip(planned, resolve_schedules(planned), strict=True)
     }
     ours = own_addresses(set[str]().union(*recipients.values()))
     return {region_id for region_id, addresses in recipients.items() if addresses - ours}
@@ -276,17 +269,18 @@ def _eligible_forecast_rows(tenant_id: int) -> list[tuple[int, str, str]]:
     schedules = list(
         ReminderSchedule.objects.filter(
             active_region("region__"), region__tenant_id=tenant_id
-        ).values_list("pk", "region_id", "region__name")
+        ).values_list("pk", "region_id", "region__name", "stopped_recipients")
     )
     if not schedules:
         return []
-    schedule_ids = [pk for pk, _rid, _rname in schedules]
+    schedule_ids = [pk for pk, *_ in schedules]
     plant_by_region = dict(
-        Plant.objects.filter(region_id__in=[rid for _pk, rid, _rname in schedules])
+        Plant.objects.filter(region_id__in=[rid for _pk, rid, *_ in schedules])
         .order_by("pk")
         .values_list("region_id", "name")
     )
-    plant_by_schedule = {pk: plant_by_region.get(rid, rname) for pk, rid, rname in schedules}
+    plant_by_schedule = {pk: plant_by_region.get(rid, rname) for pk, rid, rname, _ in schedules}
+    stopped = {pk: keys for pk, _, _, keys in schedules}
     members = workspace(tenant_id)
     found: dict[str, tuple[int, list[str]]] = {}
     ties_by_row: dict[int, tuple[str, int, set[int]]] = {}
@@ -299,7 +293,9 @@ def _eligible_forecast_rows(tenant_id: int) -> list[tuple[int, str, str]]:
         if membership_id is not None:
             ties.add(membership_id)
     for pk, (raw_address, schedule_id, ties) in ties_by_row.items():
-        if ties and not (members.active & ties):
+        if not effective(
+            False, [Explicit(raw_address, frozenset(ties))], members, stopped=stopped[schedule_id]
+        ):
             continue
         cleaned = raw_address.strip()
         if not cleaned or not is_plain(cleaned):

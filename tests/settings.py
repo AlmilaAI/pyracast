@@ -20,6 +20,7 @@ os.environ.update(
     PYRACAST_OPENMETEO_API_KEY="",
     PYRACAST_STATIC_ROOT="staticfiles",
     PYRACAST_EMAIL_BACKEND="smtp",
+    PYRACAST_SMTP_DKIM_LIST_HEADERS="0",
     PYRACAST_FROM_EMAIL="Pyracast <noreply@localhost>",
     PYRACAST_EMAIL_HOST="localhost",
     PYRACAST_EMAIL_PORT="587",

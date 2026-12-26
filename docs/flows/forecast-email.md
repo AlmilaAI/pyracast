@@ -66,3 +66,15 @@
   the price stops it.
 - Unsent retries keep frozen bytes but drop prompts answered since. Changed figures or status rebuild with
   the frozen interval and `Message-ID`; an overdue retry composes again.
+
+## Stopping mail
+
+- Each forecast and update names the workspace that added the address and links to privacy and to a
+  confirmation page. Opening the link changes nothing. An email sent to several addresses asks the
+  reader for their own, even if a recipient's account was erased. The answer is the same whether the
+  address matches a recipient or not.
+- Stopping applies to that address on that plant, including addresses supplied by workspace membership.
+  It removes the address from pending envelopes and cannot undo a transmission already started. The
+  stopped address receives a confirmation. The administrator in office at transmission receives one
+  notice, which says if nobody now gets the enabled email. The administrator can resume the address from
+  the plant's forecast email settings if asked. Resuming hides the list until it is reviewed again.

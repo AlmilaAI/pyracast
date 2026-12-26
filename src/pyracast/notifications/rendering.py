@@ -64,6 +64,9 @@ class ForecastMail:
     outages_url: str = ""
     production_upload_url: str = ""
     settings_url: str = ""
+    recipient_notice: str = ""
+    privacy_url: str = ""
+    stop_url: str = ""
 
 
 def text_heading(plant: str) -> str:
@@ -461,6 +464,9 @@ def render_no_forecast(
         "url": mail.plant_url,
         "footer": mail.footer,
         "settings_url": mail.settings_url,
+        "recipient_notice": mail.recipient_notice,
+        "privacy_url": mail.privacy_url,
+        "stop_url": mail.stop_url,
     }
     return {
         "subject": resolved_subject,
@@ -603,6 +609,9 @@ def _render_report_bodies(
         ),
         "footer": mail.footer,
         "settings_url": mail.settings_url,
+        "recipient_notice": mail.recipient_notice,
+        "privacy_url": mail.privacy_url,
+        "stop_url": mail.stop_url,
     }
     return {
         "subject": resolved_subject,
