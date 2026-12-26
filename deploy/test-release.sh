@@ -25,7 +25,7 @@ printf 'import os\nimport sys\nos.execvp("python3", ["python3", *sys.argv])\n' \
 cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.py \
   /source/reset_database.py /source/install-units.sh /source/release_record.py \
   /source/release_state.py /source/release_environment.py /source/host_contract.py \
-  /source/edge_gate.py \
+  /source/edge_gate.py /source/needrestart-pyracast.conf \
   /source/release_recovery.py /source/one-off.sh /source/routes.yml /source/origin-pull-off.pem \
   /fixture/deploy/
 cp -R /source/systemd /source/gateway /source/postgres /source/rabbitmq /fixture/deploy/
@@ -525,6 +525,7 @@ units_untouched() {
 
 units_installed() {
   for unit in "${units[@]}"; do cmp "/source/systemd/$unit" "/etc/systemd/system/$unit"; done
+  cmp /source/needrestart-pyracast.conf /etc/needrestart/conf.d/pyracast.conf
   grep -Fxq 'host-owned unit' /etc/systemd/system/pyracast.service
   grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
 }
@@ -753,6 +754,7 @@ PY
   fi
   rm -rf /opt/pyracast/current /opt/pyracast/current.next /opt/pyracast/releases/* /run/pyracast /var/lib/pyracast/reset
   rm -f /var/lib/pyracast/release-blocked /var/lib/pyracast/release-state.json /migration-entered /backup-entered /backup-complete /support-changed /database-initialized
+  rm -f /etc/needrestart/conf.d/pyracast.conf
   rm -f /role /app-running /resumed-with /switched-while-running /first-session.json /first-marker
   rm -f /seeded-session.json
   rm -rf /units /continue /follow-cancelled /run/pyracast-release-*
