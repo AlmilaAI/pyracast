@@ -234,25 +234,3 @@ export function checkedOnDay(
         day,
     );
 }
-
-// Earliest primary-text comparison date across active or upcoming versions of the register.
-export function checkedOnDay(
-    day: string,
-    rules: Record<
-        MarketRuleId,
-        readonly [MarketRule, ...MarketRule[]]
-    > = marketRules,
-): string {
-    const dates = Object.values(rules).flatMap((versions) => {
-        const current = versions.filter(
-            ({ validUntil }) => !validUntil || validUntil >= day,
-        );
-        return (current.length > 0 ? current : [versions.at(-1)!]).map(
-            ({ source }) => source.readOn,
-        );
-    });
-    return dates.reduce(
-        (earliest, current) => (current < earliest ? current : earliest),
-        day,
-    );
-}
