@@ -92,6 +92,8 @@ jobs:
               exit 1
             fi
           fi
+      - name: Install the content checkers
+        run: bash .github/scripts/install_content_tools.sh
       - name: Install validator dependencies and stage compiled bundle
         run: |
           set -euo pipefail

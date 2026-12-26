@@ -769,7 +769,7 @@ def test_coverage_contract_rejects_tolerating_each_required_upload(
 
 def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence() -> None:
     web = ci_jobs()["web_part"]
-    *_, release, node, install, chromium, tests, traces, evidence, report = web["steps"]
+    *_, release, node, install, chromium, checkers, tests, traces, evidence, report = web["steps"]
 
     assert str(node["uses"]).startswith("actions/setup-node@")
     assert release["id"] == "node_release"
@@ -786,6 +786,7 @@ def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence
     ]
     assert all("matrix.part" not in item.get("if", "") for item in (install, chromium, tests))
     assert all(item["working-directory"] == "web" for item in (install, chromium, tests))
+    assert checkers["run"] == "bash .github/scripts/install_content_tools.sh"
     assert tests["env"] == {"CI_WEB_TEST_BUILD": "1"}
     assert tests["name"] == "Build and run the web coverage tests"
     assert traces["if"] == NOT_CANCELLED
@@ -2594,6 +2595,7 @@ MATRIX_SUMMARY_STEPS = {
         "node",
         "web_dependencies",
         "chromium",
+        "content_tools",
         "build_and_test",
         "traces",
         "evidence",
@@ -2638,12 +2640,16 @@ def test_a_matrix_reports_failed_steps_with_its_part_identity(identifier: str) -
     [
         ("python_part", "checkout_retry", MATRIX_SUMMARY_STEPS["python_part"][3:]),
         ("web_part", "checkout_retry", MATRIX_SUMMARY_STEPS["web_part"][3:]),
-        ("web_part", "web_dependencies", ("chromium", "build_and_test", "evidence")),
+        (
+            "web_part",
+            "web_dependencies",
+            ("chromium", "content_tools", "build_and_test", "evidence"),
+        ),
         ("web_part", "build_and_test", ("evidence",)),
         (
             "web_part",
             "node_release",
-            ("node", "web_dependencies", "chromium", "build_and_test", "evidence"),
+            ("node", "web_dependencies", "chromium", "content_tools", "build_and_test", "evidence"),
         ),
     ],
 )
