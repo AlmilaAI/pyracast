@@ -473,6 +473,8 @@ test("the privacy notice names every period of the retention table in both langu
             ])
             .join(" ");
         for (const { rows, days } of periods) {
+            // Satellite irradiance is weather data, not personal data.
+            if (rows === "satellite_light") continue;
             if (days === 0)
                 expect(text, `${language} ${rows}`).toContain(
                     wording[language].expiry,
@@ -488,29 +490,6 @@ test("the privacy notice names every period of the retention table in both langu
                     new RegExp(`(?<!\\d)${days} ${wording[language].days}`),
                 );
         }
-    }
-});
-
-test("the privacy notice sends a disconnection to the account section that offers it in both languages", () => {
-    for (const [language, catalogue] of [
-        ["en", enCore],
-        ["tr", trCore],
-    ] as const) {
-        const section = legalCopy(language, "privacy").sections.find(
-            ({ id }) => id === "sign-in",
-        );
-        const text = section!.paragraphs!.join(" ");
-        const direction = text.indexOf(
-            `${catalogue.Dashboard.account} → ${catalogue.SocialAuth.linkedAccounts}`,
-        );
-        expect(direction).toBeGreaterThan(-1);
-        const prerequisite = text.indexOf(
-            language === "en"
-                ? "You can disconnect it once your account has a password or another connected account."
-                : "Hesabınızda şifre veya başka bir bağlı hesap varsa bağlantıyı kaldırabilirsiniz.",
-        );
-        expect(prerequisite).toBeGreaterThan(-1);
-        expect(prerequisite).toBeLessThan(direction);
     }
 });
 

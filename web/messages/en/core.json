@@ -1,11 +1,11 @@
 {
     "TermsNotice": {
-        "message": "Please review the current terms of use.",
+        "message": "The new terms of use limit our liability and change the data processing rules.",
         "read": "Read",
         "accept": "Accept"
     },
     "Auth": {
-        "acceptTerms": "By creating an account, you accept the <terms>terms of use</terms> for your company.",
+        "acceptTerms": "By creating an account, you accept the <terms>terms of use</terms>, which limit Pyracast's liability, for your company.",
         "privacyNotice": "Privacy notice",
         "publicLinks": "Pyracast information",
         "homepage": "Homepage",

@@ -10,7 +10,6 @@ from pyracast.outreach.offer_document import OfferDocument, Seller, day
 from pyracast.outreach.offer_pdf import draw
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.offers import istanbul_day, offer_to_replace
-from pyracast.outreach.people import regions_mailing_their_firm
 from pyracast.outreach.plans import reads_plan
 
 
@@ -51,10 +50,6 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
         valid_until=offer.valid_until,
         terms_version=terms_version,
         reads_plan=reads_plan(registered, offer.starts_on),
-        # Not where the forecasts are off: the offer says that they end without a yes.
-        mails_the_firm=registered is not None
-        and registered.region.delivery_ends_at is None
-        and registered.region_id in regions_mailing_their_firm([registered.region_id]),
         replaces=replaced.number if replaced else "",
     )
 

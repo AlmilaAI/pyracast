@@ -17,7 +17,7 @@ from pyracast.accounts.models import Membership, TermsAcceptance, TermsAcceptanc
 from pyracast.accounts.processes import lock_account
 
 # The date displayed on both public terms pages.
-TERMS_VERSION = date(2026, 12, 26)
+TERMS_VERSION = date(2026, 12, 27)
 
 
 def legal_url(page: Literal["terms", "privacy"], language: str | None) -> str:
