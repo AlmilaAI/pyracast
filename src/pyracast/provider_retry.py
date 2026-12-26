@@ -47,11 +47,8 @@ def retryable_status(status: int) -> bool:
     return status in {408, 425, 429} or (500 <= status < 600 and status not in {501, 505})
 
 
-MIN_RATE_LIMIT_SECONDS = 60
-
-
 def rate_limit_retry_after(retry_after: int | None) -> int:
-    return 900 if retry_after is None else max(MIN_RATE_LIMIT_SECONDS, retry_after)
+    return 900 if retry_after is None else retry_after
 
 
 def retry_delay(
