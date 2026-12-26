@@ -58,6 +58,7 @@ jobs:
       - name: Read the Node.js release of the web image
         id: node_release
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        working-directory: ${{ github.workspace }}
         run: |
           version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)
           echo "version=$version" >> "$GITHUB_OUTPUT"

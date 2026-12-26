@@ -4,8 +4,8 @@ This document describes the content delivery road: packaging verified content bu
 
 ## Delivery pipeline
 
-- `.github/workflows/content.yml` runs on pull requests to and pushes on `content`. It checks out the commit running in production (from GitHub `production` deployments), rejects changes outside `content/` or a committed `content/bundle.json`, validates and compiles the bundle, and passes the compiled package artifact to `publish`.
-- `publish` runs `scripts/publish_content.py` using the workflow's `github.run_number` as the package sequence number (never `live + 1`). A second attempt of the same run replaces its own `content-<seq>` tarball (`--clobber`), writes the `content-live` `manifest.json` pointer with retries, and heals a missing pointer on the next run (including manual `workflow_dispatch`).
+- `.github/workflows/content.yml` runs on pull requests to and pushes on `content`. It checks out the commit running in production (from GitHub `production` deployments), rejects changes outside `content/` or a committed bundle, validates and compiles the bundle, and passes the compiled package artifact to `publish`.
+- `publish` runs `scripts/publish_content.py` using the workflow's `github.run_number` as the package sequence number (never `live + 1`). A second attempt of the same run replaces its own `content-<seq>` tarball (`--clobber`), writes the `content-live` `manifest.json` pointer with retries, and heals a missing pointer on the next run or when a run is started again.
 - App releases perform no network download for content: `deploy/install-release.sh` only ensures `/var/lib/pyracast/content` exists and installs `pyracast-content.service` and `pyracast-content.timer` alongside the other systemd units.
 
 ## Host sync, rollback and watchdog
