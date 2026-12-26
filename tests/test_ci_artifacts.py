@@ -329,11 +329,8 @@ def test_the_release_downloads_and_verifies_the_images_its_authorization_selecte
     assert "github.run_attempt" not in str(
         {key: value for key, value in deploy.items() if key != "steps"}
     )
-    assert attempt_readers == [
-        {
-            "AUTOMATIC_RELEASE": "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
-        }
-    ]
+    automatic = "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
+    assert attempt_readers == [{"AUTOMATIC_RELEASE": automatic}]
 
 
 def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
