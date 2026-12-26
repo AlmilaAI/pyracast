@@ -53,8 +53,8 @@ class JobKind:
 
 MAIL_QUEUE = "notifications"
 BACKGROUND_QUEUE = "retrospective"
-REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification, priority=50)
-OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail, priority=10)
+REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification, priority=20)
+OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail, priority=50)
 
 
 def _market_kinds(

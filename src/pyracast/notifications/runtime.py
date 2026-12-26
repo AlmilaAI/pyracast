@@ -3,15 +3,18 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 
+from django.db import close_old_connections
 from django.db.models import Q
 from dramatiq import Actor
 
-from pyracast.accounts.models import OutboundMail
+from pyracast.accounts.models import WAITING_ACCOUNT_MAIL, OutboundMail
+from pyracast.background.deadlines import PUBLISH_BATCH, QUEUE_DEPTH_LIMIT
 from pyracast.background.failures import (
     ItemsFailedError,
+    log_failure,
     publish_after,
     published_count,
-    queue_full,
+    queued_messages,
     record_published,
 )
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
@@ -29,35 +32,45 @@ from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach.waiting_mail import tell_what_waits
 
 logger = logging.getLogger(__name__)
+# Non-urgent mail stops publishing at one batch so forecasts and waiting account codes keep room.
+DEFERRED_MAIL_QUEUE_LIMIT = PUBLISH_BATCH
+
+
+def _after_one_waiting_code(eligible: Q | None = None) -> bool:
+    """Whether the turn goes on with its own mail, so that codes which keep coming never hold a
+    forecast back; after a failed or uncertain exchange nothing more is sent."""
+    return claim_and_send_one_urgent_mail(datetime.now(UTC), eligible) is not False
 
 
 def deliver_notification(delivery_id: int) -> None:
-    now = datetime.now(UTC)
     hold = RestoreHold.objects.filter(lifted_at__isnull=True).first()
     eligible = requested_mail(hold.archive_last_mail_id) if hold else None
-    if claim_and_send_one_urgent_mail(now, eligible) or hold:
-        return
-    process_notification(delivery_id, datetime.now(UTC))
+    if _after_one_waiting_code(eligible) and not hold:
+        process_notification(delivery_id, datetime.now(UTC))
 
 
 def deliver_outbound_mail(mail_id: int) -> None:
     hold = RestoreHold.objects.filter(lifted_at__isnull=True).first()
-    if (
-        hold
-        and not OutboundMail.objects.filter(
+    if hold is not None:
+        if OutboundMail.objects.filter(
             requested_mail(hold.archive_last_mail_id), pk=mail_id
-        ).exists()
-    ):
+        ).exists():
+            send_outbound_mail(mail_id, datetime.now(UTC))
         return
-    send_outbound_mail(mail_id, datetime.now(UTC))
+    if _after_one_waiting_code():
+        send_outbound_mail(mail_id, datetime.now(UTC), respect_forecasts=True)
 
 
 def publish_outbound_mail(actor: Actor[[int], None], eligible: Q | None = None) -> int:
     """Ends expired mail and publishes due mail; `eligible`, when given, limits both."""
     now = datetime.now(UTC)
     end_expired_mail(now, eligible=eligible)
-    if queue_full(actor, logger):
+    depth = queued_messages(actor, logger)
+    if depth >= QUEUE_DEPTH_LIMIT:
+        logger.warning("publication_skipped queue=%s depth=%s", actor.queue_name, depth)
         return 0
+    if eligible is None and depth >= DEFERRED_MAIL_QUEUE_LIMIT:
+        eligible = Q(kind__in=WAITING_ACCOUNT_MAIL)
     return publish_due_mail(actor.send, now, eligible=eligible)
 
 
@@ -80,7 +93,6 @@ def dispatch_notifications(
     actor: Actor[[int], None], mail_actor: Actor[[int], None], now: datetime
 ) -> int:
     steps: tuple[Callable[[], int], ...] = (
-        partial(publish_outbound_mail, mail_actor),
         partial(
             publish_after,
             partial(enqueue_due, now),
@@ -89,25 +101,35 @@ def dispatch_notifications(
             logger=logger,
             phase="notification",
         ),
+        partial(publish_outbound_mail, mail_actor),
         partial(_ask_about_zero_prices, now),
         partial(_tell_what_waits, now),
         partial(_ask_for_first_steps, now),
     )
     published: list[int | None] = []
     failed = 0
-    for step in steps:
+    fatal: Exception | None = None
+    for index, step in enumerate(steps):
+        if fatal is not None and index > 1:
+            break
         try:
             published.append(step())
         except ItemsFailedError as error:
             failed += error.count
             published.append(published_count(error))
+            close_old_connections()
         except Exception as error:
             published.append(published_count(error))
-            record_published(
-                error, None if None in published else sum(count or 0 for count in published)
-            )
-            raise
+            if fatal is None:
+                fatal = error
+                close_old_connections()
+            else:
+                log_failure(logger, "notification_step_failed", fatal)
+                log_failure(logger, "notification_step_failed", error)
     total = sum(count or 0 for count in published)
+    if fatal is not None:
+        record_published(fatal, None if None in published else total)
+        raise fatal
     if failed:
         summed = ItemsFailedError(failed)
         summed.published = None if None in published else total

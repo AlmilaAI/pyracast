@@ -39,7 +39,7 @@ export function GuidePage({
                     <a href={publicPath("tr", "guideIndex")}>← Tüm rehberler</a>
                     <GuideDropdown label="İçindekiler" items={items} />
                     <span>
-                        <CheckedOn />
+                        <CheckedOn day={day} />
                     </span>
                 </nav>
                 <div className={styles.lead}>
@@ -52,7 +52,7 @@ export function GuidePage({
                     </section>
                 </div>
                 <p className={styles.date}>
-                    <CheckedOn />
+                    <CheckedOn day={day} />
                 </p>
                 <div className={styles.reading}>
                     <nav aria-label="İçindekiler" className={styles.contents}>

@@ -12,7 +12,7 @@ export function KupstCalculatorPage({ today }: { today: string }) {
             page="kupstCalculator"
             title={marketPages.kupstCalculator.title}
             intro={<p>{copy.intro}</p>}
-            dated={<CheckedOn />}
+            dated={<CheckedOn day={today} />}
         >
             <KupstCalculator today={today} />
             <div className={styles.closing}>

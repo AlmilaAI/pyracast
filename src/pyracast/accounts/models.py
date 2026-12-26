@@ -414,12 +414,13 @@ EVENT_MAIL = (
     OutboundMailKind.ZERO_PRICE_HOURS,
     OutboundMailKind.FIRST_EMAIL_STEP,
 )
-CODED_MAIL = (
-    OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+# Codes an existing account holder waits for at the screen: these go ahead of due forecasts.
+WAITING_ACCOUNT_MAIL = (
     OutboundMailKind.EMAIL_CONFIRMATION,
     OutboundMailKind.PASSWORD_RESET_CODE,
     OutboundMailKind.LOGIN_CODE,
 )
+CODED_MAIL = (OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP, *WAITING_ACCOUNT_MAIL)
 # What a person asks for and waits on: it goes out while a restore holds every other mail.
 REQUESTED_MAIL = (*CODED_MAIL, OutboundMailKind.WORKSPACE_INVITATION)
 # Anyone can trigger these for any address, so the worker sends them within one shared budget.
