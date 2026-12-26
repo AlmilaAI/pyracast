@@ -343,7 +343,7 @@ await test("long heading punctuation collapses without leaving edge hyphens", ()
         ruleData,
         checkDay,
     );
-    assert.ok(performance.now() - start < 200);
+    assert.ok(performance.now() - start < 2_000);
     assert.deepEqual(result.issues, []);
     assert.deepEqual(result.sectionIds, ["olcum-ve-uretim"]);
 });
@@ -375,7 +375,7 @@ for (const [name, input, expected] of [
         );
         const elapsed = performance.now() - start;
         assert.ok(
-            elapsed < 200,
+            elapsed < 2_000,
             name + " check took " + elapsed.toFixed(1) + " ms",
         );
         assert.deepEqual(

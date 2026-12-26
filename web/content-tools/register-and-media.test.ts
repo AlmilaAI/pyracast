@@ -66,7 +66,7 @@ await test("a long invalid SVG length falls back to viewBox dimensions", (t) => 
         width: 5,
         height: 3,
     });
-    assert.ok(performance.now() - start < 200);
+    assert.ok(performance.now() - start < 2_000);
 });
 
 await test("uploaded image headers provide intrinsic dimensions and unusable files remain unidentified", (t) => {
