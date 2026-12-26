@@ -15,30 +15,38 @@
     "intro": "Gün öncesi teklifinizi ve KGÜP’ünüzü hazırlarken yarının üretimini saatlik veya 15 dakikalık görürsünüz. Bugünün tahmini, hava verileri geldikçe güncellenir.",
     "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
     "basis": "Geçmiş günlerin tahminini, bir gün önceki hava tahminiyle sonradan hesaplarız. Tutmayan günler de listede kalır.",
-    "process": "Tekliften üretim gününe",
+    "process": "Tekliften üretim sonrasına",
     "steps": [
         [
             "Gün öncesi teklifi",
-            "Yarının tahminini açın. Seçtiğiniz tarih aralığını Excel’e indirin."
+            "Yarının tahminini Excel’e indirin. Lisanslı santrallerde 24 saati MWh olarak da kopyalayabilirsiniz."
+        ],
+        ["KGÜP", "Planlı tam duruşu girin. O saatlerin tahmini sıfıra iner."],
+        [
+            "Arıza",
+            "Tam duruşu girin. Tahmin duruş boyunca sıfıra iner. TEİAŞ kısıtı yoksa KGÜP’ü teslimattan 30 dakika öncesine kadar TPYS’de güncelleyebilirsiniz."
         ],
         [
-            "KGÜP",
-            "Planlı duruşu girin. Pyracast duruştan etkilenen saatlerin üretim tahminini düşürür."
-        ],
-        [
-            "Ertesi gün",
-            "Gündüz üretim durmuş ve nedeni belli değilse ertesi gün size sorarız."
+            "Duruş kontrolü",
+            "Gündüz üretimin durduğunu görürsek ve kaydı yoksa size sorarız."
         ]
     ],
-    "requirements": "Sizden ne gerekir?",
+    "requirements": "Bedel kime yazılır, başlamak için ne gerekir?",
     "plants": [
         [
-            "Lisanslı santral",
-            "Adı veya EIC koduyla başlayın. Üretim ve plan kayıtlarını EPİAŞ’tan alırız."
+            "Lisanslı, kendi satıyor",
+            "Santral adı veya EIC kodu. Üretim kayıtlarını ve varsa eşleşen ilk KGÜP’ü EPİAŞ’tan alırız.",
+            "KÜPST’yi siz ödersiniz. Denge grubunda değilseniz dengesizlik de size yazılır."
         ],
         [
-            "Lisanssız santral",
-            "Santral bilgilerini girin, en az son üç haftanın saatlik üretimini Excel veya CSV olarak yükleyin."
+            "Lisanslı, toplayıcıyla çalışıyor",
+            "Santral adı veya EIC kodu.",
+            "Piyasaya karşı toplayıcı sorumludur. Size yansıyan payı sözleşmeniz belirler."
+        ],
+        [
+            "Lisanssız",
+            "Saatlik üretimi Excel veya CSV olarak yükleyin. İlk tahmin için en az son üç haftayı, geçmiş günleri karşılaştırmak için üç ay veya daha fazlasını öneririz.",
+            "Dağıtıma bağlıysanız sapma görevli tedarik şirketinin veya toplayıcının portföyünde hesaplanır. İletime bağlıysanız KGÜP’ü siz bildirirsiniz."
         ]
     ],
     "future": "Hedefimiz otonom işletme.",
@@ -57,5 +65,6 @@
             "Üretim ve ticaret raporlarını tek yerde sunmayı planlıyoruz."
         ]
     ],
-    "direction": "Bugün üretimi tahmin ediyoruz."
+    "direction": "Bugün üretimi tahmin ediyoruz.",
+    "offer": "Deneme ücretsiz ve taahhütsüz. Ücretli hizmet, yazılı teklifimizi kabul ederseniz teklifteki tarihte başlar."
 }

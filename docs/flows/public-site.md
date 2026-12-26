@@ -6,10 +6,10 @@ The marketing, legal and market-law pages: `web/src/features/public-site`,
 - A public page renders from copy held in code with no database or API call; only its language link calls
   the API.
 - The front page loads the licensed directory on focus. Only the name, EIC and province are public; all three can be searched.
-  Its 10 MW illustration uses a city centre and a clear sky. The range and comparison examples never use
-  a selected plant’s measurements, plan, equipment or forecast.
+  The dial uses a city centre and a clear sky. All examples are independent of the selected plant's records.
+  The Turkish cost example uses the rules on the price day. Revising the schedule leaves the sale unchanged.
   The two finders share one choice. Only the sign-up link for that choice saves its EIC in tab storage.
-  The timeline and panorama use the page-only stylesheet in `web/public/solar/scenes.css`.
+  The price chart, timeline and panorama use the page-only stylesheet in `web/public/solar/scenes.css`.
 - After each renewal of `src/pyracast/plants/known_plants/known_plants.json`, run
   `node --import ./web/content-tools/register.mjs web/content-tools/licensed-plants.ts` from the root to
   refresh `web/src/features/public-site/licensed-plants.json` with the names, codes and provinces of

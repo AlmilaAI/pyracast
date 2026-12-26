@@ -15,30 +15,35 @@
     "intro": "Use hourly or 15-minute forecasts for your day-ahead bid and schedule. Today’s forecast updates with new weather data.",
     "comparison": "Check our forecast against your plant’s history.",
     "basis": "We reconstruct past forecasts using the weather forecast issued the day before. You can see the days we got wrong, too.",
-    "process": "From bid to delivery",
+    "process": "From bid to review in Türkiye",
     "steps": [
         [
             "Day-ahead bid",
-            "Open tomorrow’s forecast. Export the date range you choose to Excel."
+            "Download tomorrow’s forecast in Excel. For licensed plants you can also copy all 24 hourly values in MWh."
         ],
         [
             "Generation schedule",
-            "Enter planned downtime. Pyracast lowers the forecast for the affected hours."
+            "Enter a planned shutdown. The forecast drops to zero for those hours."
         ],
         [
-            "The next day",
-            "If generation stops during daylight with no clear cause, we ask you about it the next day."
+            "Breakdown",
+            "Record a shutdown to set the forecast to zero while the plant is down. Unless TEİAŞ restricts changes, you can update the schedule in TPYS up to 30 minutes before delivery."
+        ],
+        [
+            "Outage check",
+            "If we detect a daytime stop with no outage on record, we ask you to confirm it."
         ]
     ],
     "requirements": "What do you need to get started?",
     "plants": [
         [
-            "Licensed plant in Türkiye",
-            "Start with the plant name or EIC code. We get production records and schedules from EPİAŞ."
+            "Licensed, selling directly in Türkiye",
+            "Plant name or EIC code. We get output and the first schedule from EPİAŞ when we can match the records."
         ],
+        ["Licensed, with an aggregator in Türkiye", "Plant name or EIC code."],
         [
-            "Unlicensed plant",
-            "Enter your plant details and upload at least the last three weeks of hourly production in Excel or CSV format."
+            "Unlicensed",
+            "Upload hourly output in Excel or CSV. We recommend at least the last three weeks for the first forecast and three months or more to compare past days."
         ]
     ],
     "future": "Our goal is autonomous operation.",
@@ -54,5 +59,6 @@
         ],
         ["Reporting", "We plan production and trading reports in one place."]
     ],
-    "direction": "Today we forecast generation."
+    "direction": "Today we forecast generation.",
+    "offer": "The trial is free, with no commitment. If you accept our written offer, paid service starts on the date it specifies."
 }

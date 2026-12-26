@@ -8,6 +8,8 @@ import { homeCopy, type PublicLanguage } from "./home-copy";
 import { operatorDetails } from "./legal-copy";
 import { SiteShell } from "./site-shell";
 import { ComparisonExample } from "./comparison-example";
+import { pricedDay } from "./hour-cost";
+import { PriceExample } from "./price-example";
 import { MarketDay } from "./market-day";
 import { Panorama } from "./panorama";
 import { Opening } from "./opening";
@@ -44,6 +46,15 @@ function Guides() {
                 ))}
             </div>
         </section>
+    );
+}
+
+function HourCost() {
+    const day = pricedDay(tryRequestBundle()?.ruleData.rules ?? {});
+    return (
+        day && (
+            <PriceExample day={day} href={marketPages.kupstCalculator.path} />
+        )
     );
 }
 
@@ -95,39 +106,32 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                         )
                     }
                 >
-                    <section className={styles.proof}>
-                        <div className={styles.proofHeading}>
-                            <h2>{copy.comparison}</h2>
-                            <div>
-                                <p>{copy.basis}</p>
-                                {tr && (
-                                    <a
-                                        className={styles.link}
-                                        href={marketPages.kupstCalculator.path}
-                                    >
-                                        Sapmanın bedelini hesaplayın ↗
-                                    </a>
-                                )}
-                            </div>
-                        </div>
-                        <ComparisonExample tr={tr} />
-                    </section>
+                    {tr && <HourCost />}
                     <MarketDay
                         tr={tr}
                         steps={copy.steps}
                         title={copy.process}
                     />
+                    <section className={styles.proof}>
+                        <div className={styles.proofHeading}>
+                            <h2>{copy.comparison}</h2>
+                            <p>{copy.basis}</p>
+                        </div>
+                        <ComparisonExample tr={tr} />
+                    </section>
                     <div className={styles.resources}>
                         <section>
                             <h2>{copy.requirements}</h2>
                             <div className={styles.needs}>
-                                {copy.plants.map(([title, text]) => (
+                                {copy.plants.map(([title, text, cost]) => (
                                     <article key={title}>
                                         <h3>{title}</h3>
+                                        {cost && <p>{cost}</p>}
                                         <p>{text}</p>
                                     </article>
                                 ))}
                             </div>
+                            <p className={styles.offer}>{copy.offer}</p>
                         </section>
                         {tr && <Guides />}
                     </div>

@@ -126,7 +126,6 @@
     margin-top: var(--space-1);
 }
 .home .elsewhere a,
-.home .link,
 .home .results a {
     text-decoration: underline;
     text-underline-offset: 4px;
@@ -426,7 +425,6 @@
 }
 .proofHeading,
 .analysis,
-.resources,
 .needs {
     display: grid;
     gap: 5%;
@@ -435,11 +433,6 @@
 }
 .proofHeading h2 {
     max-width: 17em;
-}
-.link {
-    display: inline-block;
-    margin-top: var(--space-3);
-    font-weight: 600;
 }
 .example {
     margin-top: var(--space-10);
@@ -478,7 +471,7 @@
     padding: 0 var(--space-3) 0 var(--space-8);
 }
 .chart {
-    height: clamp(300px, 25vw, 440px);
+    height: clamp(225px, 18vw, 300px);
     position: relative;
     background: repeating-linear-gradient(
         to top,
@@ -607,6 +600,10 @@
     border-left: 4px solid var(--amber);
     color: var(--ink);
 }
+.band .wrap {
+    border-top: 1px solid var(--teal-708);
+    padding-top: var(--space-8);
+}
 .band {
     background: var(--forest);
     --ink: var(--cream);
@@ -614,18 +611,19 @@
     color: var(--ink);
 }
 .resources {
-    align-items: start;
-    grid-template-columns: 1.25fr 1fr;
+    border-top: 1px solid var(--rule);
 }
-.resources section:only-child {
-    grid-column: 1/-1;
+.resources section + section {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    margin-top: var(--space-10);
 }
 .resources h2 {
     font-size: clamp(2rem, 2.6vw, 3.25rem);
     margin-bottom: var(--space-7);
 }
 .needs {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     align-items: start;
     gap: var(--space-6);
 }
@@ -633,8 +631,17 @@
     border-top: 3px solid var(--teal-729);
     padding-top: var(--space-4);
 }
-.needs article + article {
+.needs article:nth-child(2) {
     border-color: var(--amber);
+}
+.needs p + p {
+    margin-top: var(--space-3);
+    color: var(--ink);
+}
+.resources .offer {
+    margin-top: var(--space-6);
+    font-weight: 550;
+    color: var(--ink);
 }
 .needs p,
 .questions {
@@ -950,7 +957,8 @@
 @media (max-width: 900px) {
     .proofHeading,
     .analysis,
-    .resources {
+    .needs,
+    .resources section + section {
         grid-template-columns: 100%;
         gap: var(--space-6);
     }
@@ -990,7 +998,7 @@
         gap: var(--space-4);
     }
     .chart {
-        height: 210px;
+        height: 170px;
     }
     .graph {
         padding-left: var(--space-5);
@@ -1012,9 +1020,6 @@
     .choices {
         width: 100%;
         flex-wrap: wrap;
-    }
-    .needs {
-        grid-template-columns: 100%;
     }
     .close .finder {
         max-width: 100%;

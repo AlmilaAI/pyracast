@@ -19,7 +19,7 @@ export function sunAt(place: Place, instant: number) {
     return getPosition(new Date(instant), place.latitude, place.longitude);
 }
 
-// Clear-sky illustration, 10 MW AC. Fixed panels face the equator at 30°.
+// Clear-sky illustration, 10 MW AC. Fixed panels face the equator.
 // A horizontal north-south tracker rotates up to 60° each way.
 export function tilt(sun: Sun) {
     const rad = Math.PI / 180;
@@ -33,11 +33,16 @@ export function tilt(sun: Sun) {
         Math.sign(ideal) * Math.min(60, (Math.abs(ideal) - correction) / rad)
     );
 }
-export function exampleMW(sun: Sun, tracker: boolean, south: boolean) {
+export function exampleMW(
+    sun: Sun,
+    tracker: boolean,
+    south: boolean,
+    fixedTilt = 30,
+) {
     if (sun.altitude <= 0) return 0;
     const rad = Math.PI / 180;
     const a = sun.altitude * rad;
-    const slope = (tracker ? tilt(sun) : 30) * rad;
+    const slope = (tracker ? tilt(sun) : fixedTilt) * rad;
     const bearing = tracker ? 90 : south ? 0 : 180;
     const incidence =
         Math.sin(a) * Math.cos(slope) +
@@ -45,7 +50,7 @@ export function exampleMW(sun: Sun, tracker: boolean, south: boolean) {
     return 10 * Math.max(0, incidence) * Math.exp(0.12 * (1 - 1 / Math.sin(a)));
 }
 
-export function solarDay(place: Place, date: string) {
+export function solarDay(place: Place, date: string, fixedTilt = 30) {
     // Sample by civil time so the horizontal scale keeps the same clock labels on DST days.
     const noon = Date.parse(fromPlantInput(date + "T12:00", place.zone)!);
     const at = (minute: number) => sunAt(place, noon + (minute - 720) * 60000);
@@ -56,7 +61,7 @@ export function solarDay(place: Place, date: string) {
     for (let t = 0; t < 1440; t += 5) {
         const sun = at(t);
         curve.push({
-            fixed: exampleMW(sun, false, place.latitude < 0),
+            fixed: exampleMW(sun, false, place.latitude < 0, fixedTilt),
             tracker: exampleMW(sun, true, place.latitude < 0),
         });
         if (sun.altitude >= 0) {
@@ -65,7 +70,8 @@ export function solarDay(place: Place, date: string) {
         }
         const middle = at(t + 2.5);
         const hour = hours[Math.floor(t / 60)]!;
-        hour.fixed += exampleMW(middle, false, place.latitude < 0) / 12;
+        hour.fixed +=
+            exampleMW(middle, false, place.latitude < 0, fixedTilt) / 12;
         hour.tracker += exampleMW(middle, true, place.latitude < 0) / 12;
     }
     let rise = samples[0]?.[0] ?? 0,

@@ -29,6 +29,11 @@ function Tomorrow({ tr }: { tr: boolean }) {
                     ))}
                 </tbody>
             </table>
+            <div className="solar-answers">
+                <span>
+                    {tr ? "24 saati kopyala (MWh)" : "Copy 24 hours (MWh)"}
+                </span>
+            </div>
         </>
     );
 }
@@ -79,6 +84,30 @@ function PlannedStop({ tr }: { tr: boolean }) {
         </>
     );
 }
+function Breakdown({ tr }: { tr: boolean }) {
+    return (
+        <>
+            <strong>{tr ? "Tam kesinti" : "Full outage"}</strong>
+            <span>10:00–11:00</span>
+            <div className="solar-revision">
+                <span>
+                    {tr ? "Önceki tahmin" : "Previous forecast"}{" "}
+                    <strong>
+                        {output[10 - 6]!.toFixed(2).replace(
+                            ".",
+                            tr ? "," : ".",
+                        )}{" "}
+                        MWh
+                    </strong>
+                </span>
+                <span>
+                    {tr ? "Yeni tahmin" : "Updated forecast"}{" "}
+                    <strong>0 MWh</strong>
+                </span>
+            </div>
+        </>
+    );
+}
 function StopQuestion({ tr }: { tr: boolean }) {
     return (
         <>
@@ -96,7 +125,7 @@ function StopQuestion({ tr }: { tr: boolean }) {
         </>
     );
 }
-const views = [Tomorrow, PlannedStop, StopQuestion];
+const views = [Tomorrow, PlannedStop, Breakdown, StopQuestion];
 export function MarketDay({
     tr,
     steps,
@@ -106,7 +135,12 @@ export function MarketDay({
     steps: string[][];
     title: string;
 }) {
-    const times = ["12:30", "15:30", ""];
+    const times = [
+        "12:30",
+        "15:30",
+        tr ? "Üretim günü" : "Delivery day",
+        tr ? "Ertesi gün" : "Next day",
+    ];
     return (
         <section className={styles.band} id="how">
             <div className={styles.wrap}>
