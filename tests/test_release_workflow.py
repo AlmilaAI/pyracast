@@ -1213,6 +1213,8 @@ DECIDE_BEFORE_DOWNLOAD = "Decide before the download whether this release is sti
 NEEDED = "steps.before.outputs.current == 'true'"
 INSTALLED = "steps.transfer.outputs.installed == 'true'"
 COLLECTED = "steps.support.outcome == 'success'"
+# True after a failed or superseded transfer as well, so a skipped release stays untouched.
+ATTEMPTED = "${{ !cancelled() && steps.transfer.outcome != 'skipped' }}"
 CURRENT_WITH_RECORDS = (
     'python3 deploy/release_authorization.py current "$RELEASE_SHA" '
     '"$RUNNER_TEMP/release-deployments.json" "$RUNNER_TEMP/release-unfinished.json" '
@@ -1267,7 +1269,10 @@ def test_a_contained_release_skips_every_later_step_of_the_deploy_job_and_ends_g
         NEEDED,
         explained,
     }
-    assert {candidate["if"] for candidate in steps[transfer + 1 : recorded]} == {INSTALLED}
+    assert [candidate["if"] for candidate in steps[transfer + 1 : recorded]] == [
+        ATTEMPTED,
+        INSTALLED,
+    ]
     assert {candidate["if"] for candidate in steps[recorded + 1 :]} == {INSTALLED, COLLECTED}
 
 
@@ -2055,11 +2060,11 @@ def test_the_release_tags_and_records_the_digests_that_run_not_those_just_built(
         "images=$(python3 deploy/pin_release_images.py)",
         r'''printf '%s\n' "$images" > "$RUNNER_TEMP/running-images"''',
         (
-            r"printf 'Released %s\n\n%s\n' "
+            r"printf 'Production runs after the release of %s\n\n%s\n' "
             '"$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"'
         ),
     ]
-    assert record["if"] == "steps.transfer.outputs.installed == 'true'"
+    assert record["if"] == ATTEMPTED
     assert steps.index(record) == steps.index(step(release_jobs()["deploy"], TRANSFER)) + 1
 
 
@@ -4101,6 +4106,24 @@ def test_the_release_reads_the_commit_of_another_release_from_its_run_name() -> 
     # The jobs a waiting release is recognised by.
     assert {"authorize", "deploy"} <= set(release_jobs())
     assert not any("name" in release_jobs()[identifier] for identifier in ("authorize", "deploy"))
+
+
+def test_a_release_is_expected_to_deploy_exactly_when_its_deploy_job_runs() -> None:
+    jobs = release_jobs()
+    marker = jobs["authorize"]["steps"][-1]
+    facts = " ".join((ROOT / RELEASE_FACTS).read_text(encoding="utf-8").split())
+
+    assert marker["name"] == release_authorization.DEPLOY_EXPECTED_STEP
+    assert (
+        marker["if"]
+        .replace("steps.decision.", "needs.authorize.")
+        .replace("steps.classify.", "needs.authorize.")
+        == jobs["deploy"]["if"]
+    )
+    assert (
+        "steps: (steps ?? []).map(step => ({ name: step.name, conclusion: step.conclusion }))"
+        in (facts)
+    )
 
 
 def test_the_deployed_baseline_takes_the_newest_deployment_and_status_by_time_then_by_id() -> None:

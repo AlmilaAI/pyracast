@@ -70,6 +70,8 @@ PROOF_FILE = "merge-proof.json"
 DEPLOYMENTS_FILE = "release-deployments.json"
 UNFINISHED_FILE = "release-unfinished.json"
 RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml"
+# The last step of authorize in release.yml, passed only by a release whose deploy job runs.
+DEPLOY_EXPECTED_STEP = "Expect this release to deploy"
 # The run-name of release.yml: the commit a Release judges, which its own head can be newer than.
 RELEASE_NAME = re.compile(
     r"Release of (?:CI run [1-9][0-9]* attempt [1-9][0-9]* at (?P<judged>[0-9a-f]{40})"
@@ -659,9 +661,15 @@ def _deployed(records: object) -> list[str] | None:
 
 def _waits_to_deploy(jobs: Sequence[Mapping[str, Any]]) -> bool:
     # GitHub may not list a job yet that waits for its turn.
-    authorizations = [job["conclusion"] for job in jobs if job["name"] == "authorize"]
+    expected = [
+        step["conclusion"]
+        for job in jobs
+        if job["name"] == "authorize"
+        for step in job["steps"]
+        if step["name"] == DEPLOY_EXPECTED_STEP
+    ]
     deploys = [job["status"] for job in jobs if job["name"] == "deploy"]
-    return authorizations == ["success"] and not {"in_progress", "completed"} & set(deploys)
+    return expected == ["success"] and not {"in_progress", "completed"} & set(deploys)
 
 
 def _waiting(releases: object) -> list[str] | None:

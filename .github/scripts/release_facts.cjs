@@ -29,7 +29,10 @@ const unfinishedReleases = async ({ github, context }) => {
     });
     releases.push({
       name: run.display_title,
-      jobs: jobs.map(({ name, status, conclusion }) => ({ name, status, conclusion })),
+      jobs: jobs.map(({ name, status, conclusion, steps }) => ({
+        name, status, conclusion,
+        steps: (steps ?? []).map(step => ({ name: step.name, conclusion: step.conclusion })),
+      })),
     });
   }
   return releases;

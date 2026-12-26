@@ -179,6 +179,10 @@ jobs:
           RELEASE_SHA: ${{ steps.decision.outputs.sha }}
           RELEASE_EVENT: ${{ github.event_name }}
         run: python3 deploy/release_scope.py classify "$RELEASE_EVENT" "$DEPLOYED_SHA" "$RELEASE_SHA"
+      # An older release gives way to this one by this step: it passes exactly when deploy runs.
+      - name: Expect this release to deploy
+        if: steps.decision.outputs.authorized == 'true' && steps.classify.outputs.release != 'false'
+        run: 'true'
 
   deploy:
     needs: authorize
@@ -391,15 +395,17 @@ jobs:
           fi
           if (( status == 0 )); then echo 'installed=true' >> "$GITHUB_OUTPUT"; fi
           exit "$status"
-      # The host may have kept the serving support images in place of those published above.
+      # The host may have kept the serving support images in place of those published above. A failed
+      # or superseded transfer tags too: an earlier release may have left the live images untagged,
+      # and the registry cleanup keeps tagged ones.
       - name: Protect and record the digests that production runs
-        if: &installed steps.transfer.outputs.installed == 'true'
+        if: ${{ !cancelled() && steps.transfer.outcome != 'skipped' }}
         run: |
           images=$(python3 deploy/pin_release_images.py)
           printf '%s\n' "$images" > "$RUNNER_TEMP/running-images"
-          printf 'Released %s\n\n%s\n' "$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Production runs after the release of %s\n\n%s\n' "$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"
       - name: Probe the public origin through the edge
-        if: *installed
+        if: &installed steps.transfer.outputs.installed == 'true'
         env:
           PYRACAST_PUBLIC_ORIGIN: ${{ vars.PYRACAST_PUBLIC_ORIGIN }}
         run: python3 deploy/probe_origin.py "$PYRACAST_PUBLIC_ORIGIN"
