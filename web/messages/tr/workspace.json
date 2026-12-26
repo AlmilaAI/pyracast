@@ -43,7 +43,6 @@
         "notListedOrUnlicensed": "Santralim listede yok veya lisanssız",
         "notListedOrUnlicensedHint": "Bilgilerini adım adım girin.",
         "foundIntro": "Açık kayıtlardan dolduruldu. Bilgileri kontrol edip farklı olanları değiştirin.",
-        "publicRecordTag": "Açık kayıt",
         "stillNeededHeading": "Eksik bilgiler",
         "missingReason": {
             "location": "Santralin konumuna göre hava durumu ve güneş açısı için gerekir.",
@@ -58,15 +57,26 @@
         "mountingVisualTracker": "Sıralar kuzey–güney uzanır, gün boyu doğudan batıya döner.",
         "mountingVisualFixedFacing": "Sabit paneller, {direction} yönüne bakıyor; hareket etmez.",
         "mountingVisualEastWest": "Sabit paneller, doğu ve batı yönlerine bakıyor; hareket etmez.",
-        "foundDetailsHeading": "Santral bilgileri",
+        "foundPlaceHeading": "Konum",
+        "foundPowerHeading": "Güç",
+        "foundLicensedPowerLabel": "Lisans gücü",
+        "foundMarketHeading": "Piyasa ve diğer bilgiler",
+        "seeOnMap": "Haritada gör",
+        "foundSellerLabel": "Elektriği kim satıyor",
+        "foundSellerOption": {
+            "self": "Santralin kendi şirketi",
+            "aggregator": "Toplayıcı şirket",
+            "other": "Diğer"
+        },
+        "foundProductionStartLabel": "Üretim başlangıcı",
         "doneEditing": "Tamam",
         "notSetShort": "Girilmedi",
-        "schemeLabel": "Destek veya satış rejimi",
+        "schemeLabel": "Satış",
         "schemeNotKnown": "Bilinmiyor",
         "schemeOptionalHint": "Emin değilseniz Bilinmiyor bırakabilirsiniz.",
         "schemeEndsOnLabel": "Rejim bitiş tarihi (isteğe bağlı)",
         "schemeEndsOnHint": "Enerji miktarıyla bitiyorsa veya bilinmiyorsa boş bırakın.",
-        "schemeWithEnd": "{scheme} · bitiş {date}",
+        "schemeWithEnd": "{scheme}, {date} tarihine kadar",
         "schemeOption": {
             "yekdem": "YEKDEM",
             "yeka": "YEKA",
@@ -201,6 +211,7 @@
         "inReview": "Pyracast bilgilerinizi inceliyor; sonucu e-postayla bildireceğiz.",
         "inReviewReadonly": "Pyracast bilgilerinizi inceliyor.",
         "forecastEmailAfterApproval": "Santral onaylanınca tahmin e-postası santrali ekleyen kişiye açılır.",
+        "automaticMarketReadings": "Onaydan sonra Pyracast bu santralin üretimini piyasa sayacından kendisi okur.",
         "directionSupportAction": "Panellerinizin baktığı yönü Pyracast'e yazın: {contact}"
     },
     "PlantConfiguration": {

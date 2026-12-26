@@ -29,15 +29,22 @@ import {
     thousandsDotText,
 } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
-import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
 import { useForgetDeletion } from "@/features/trash/recent-deletion";
 import { BinnedPlantOffer, type BinOffer } from "./binned-plant-offer";
 import { ChoiceCards } from "./choice-cards";
-import { CoordinateField } from "./coordinate-field";
 import { useDraftCopy } from "./draft-copy";
+import { draftFromRegisteredPlant, emptyDraft } from "./found-plant-draft";
 import { FoundPlantReview } from "./found-plant-review";
+import {
+    CoordinateFields,
+    DcPowerFields,
+    EquipmentFields,
+    MountFields,
+    PermittedPowerFields,
+    SellerFields,
+} from "./onboarding-step-fields";
 import {
     ambiguousPower,
     decimalPowerText,
@@ -51,7 +58,6 @@ import {
 import { normalizeEic } from "./eic";
 import { PlantCodeEntry } from "./plant-code-entry";
 import { PlantFindStep, type RegisteredPlantHit } from "./plant-find-step";
-import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import {
     clearCreatedPlantArrivalFor,
     markCreatedPlantArrival,
@@ -67,9 +73,7 @@ import {
     type PowerUnit,
     type RegistrationDraft,
     type RegistrationLicenceValue,
-    type RegistrationSellerValue,
     type ReviewCorrections,
-    type SiteEquipmentValue,
     type ZeroExportDeviceValue,
 } from "./registration-draft";
 import {
@@ -115,80 +119,16 @@ function holderOf(error: unknown): number | null {
     return typeof region_id === "number" ? region_id : null;
 }
 
-function emptyDraft(existing?: Site): RegistrationDraft {
-    return {
-        step: existing ? "mount" : "find",
-        checkedLocation: null,
-        powerUnit: "MW",
-        powerUnitExplicit: false,
-        answers: {
-            name: existing?.name ?? "",
-            latitude: existing ? String(existing.latitude) : "",
-            longitude: existing ? String(existing.longitude) : "",
-            mount_card: "",
-            direction: "",
-            mount_other: "",
-            licence_choice: "",
-            seller: "",
-            seller_other: "",
-            eic: "",
-            eic_registered_name: "",
-            scheme: "",
-            scheme_ends_on: "",
-            dc_capacity_text: "",
-            permitted_power_mode: "",
-            permitted_power_text: "",
-            zero_export_device: "",
-            production_start: "",
-            site_equipment: "none",
-        },
-        overrides: [],
-    };
-}
-
-const MOUNT_CARDS: readonly MountCardValue[] = [
-    "roof",
-    "ground_fixed",
-    "tracker",
-    "other",
-];
-
-const DIRECTIONS: readonly PanelDirectionValue[] = [
-    "south",
-    "south_east",
-    "south_west",
-    "east",
-    "west",
-    "north_east",
-    "north_west",
-    "north",
-    "east_west",
-    "several_directions",
-    "not_sure",
-];
-
 const LICENCE_CARDS: readonly RegistrationLicenceValue[] = [
     "licensed",
     "unlicensed_own_site",
     "unlicensed_all_grid",
 ];
 
-const LICENSED_SELLERS: readonly Exclude<
-    RegistrationSellerValue,
-    "not_sure"
->[] = ["self", "aggregator", "other"];
-
 const ZERO_EXPORT_OPTIONS: readonly ZeroExportDeviceValue[] = [
     "no",
     "yes",
     "not_sure",
-];
-
-const EQUIPMENT_OPTIONS: readonly SiteEquipmentValue[] = [
-    "none",
-    "storage",
-    "other_generation",
-    "both",
 ];
 
 function typedLocation({
@@ -229,7 +169,6 @@ export function PlantOnboarding({
     const decision = useTranslations("PlantWorkspace");
     const writeErrorMessage = useWriteErrorMessage();
     const format = useFormat();
-    const label = useLabel();
     const refresh = useRefresh();
     const forget = useForgetDeletion();
     const { session } = useSessionState();
@@ -736,124 +675,17 @@ export function PlantOnboarding({
         setOffer({ kind: "none" });
         setPreviewResult(null);
         setLastPreview(null);
-        const facts = plant.known_facts;
-        if (!facts) {
-            const base = emptyDraft(existing);
-            setEntered(true);
-            setClearedDraft(null);
-            setDraft({
-                ...base,
-                step: "where",
-                answers: {
-                    ...base.answers,
-                    name: plant.name,
-                    licence_choice: "licensed",
-                    eic: plant.code,
-                    eic_registered_name: plant.name,
-                },
-            });
-            setEicResetKey((key) => key + 1);
-            setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1 }));
-            return;
-        }
-
-        const hasLocation = facts.latitude !== null && facts.longitude !== null;
-        const mountCard: MountCardValue | "" = facts.mount_card ?? "";
-        const direction: PanelDirectionValue | "" = facts.direction ?? "";
-        const seller = (
-            facts.seller === "self" ||
-            facts.seller === "aggregator" ||
-            facts.seller === "other"
-                ? facts.seller
-                : ""
-        ) as RegistrationSellerValue | "";
-        const scheme =
-            facts.scheme === "market" ||
-            facts.scheme === "yekdem" ||
-            facts.scheme === "yeka" ||
-            facts.scheme === "other"
-                ? facts.scheme
-                : "";
-
-        const publicFields: string[] = ["eic"];
-        if (facts.name) publicFields.push("name");
-        if (hasLocation) publicFields.push("location");
-        if (mountCard) publicFields.push("mount");
-        if (seller) publicFields.push("seller");
-        if (scheme) publicFields.push("scheme");
-        if (facts.dc_capacity_mw !== null) publicFields.push("dc_capacity_mw");
-        if (facts.permitted_power_mw !== null)
-            publicFields.push("permitted_power_mw");
-        if (facts.production_start) publicFields.push("production_start");
-
-        const missingKeys: string[] = [];
-        if (!hasLocation) missingKeys.push("location");
-        if (!mountCard) missingKeys.push("mount");
-        else if (
-            (mountCard === "roof" || mountCard === "ground_fixed") &&
-            !direction
-        )
-            missingKeys.push("direction");
-        if (facts.dc_capacity_mw === null) missingKeys.push("dc_capacity_mw");
-        if (facts.permitted_power_mw === null)
-            missingKeys.push("permitted_power_mw");
-        if (!facts.production_start) missingKeys.push("production_start");
-        if (!seller) missingKeys.push("seller");
-
-        const base = emptyDraft(existing);
-        const nextAnswers: DraftAnswers = {
-            ...base.answers,
-            name: facts.name ?? plant.name,
-            latitude: facts.latitude !== null ? String(facts.latitude) : "",
-            longitude: facts.longitude !== null ? String(facts.longitude) : "",
-            mount_card: mountCard,
-            direction,
-            licence_choice: "licensed",
-            seller,
-            eic: plant.code,
-            eic_registered_name: plant.name,
-            scheme,
-            scheme_ends_on: facts.scheme_ends_on ?? "",
-            dc_capacity_text:
-                facts.dc_capacity_mw !== null
-                    ? decimalPowerText(facts.dc_capacity_mw, "MW", locale)
-                    : "",
-            permitted_power_mode:
-                facts.permitted_power_mw !== null ? "enter" : "",
-            permitted_power_text:
-                facts.permitted_power_mw !== null
-                    ? decimalPowerText(facts.permitted_power_mw, "MW", locale)
-                    : "",
-            production_start: facts.production_start ?? "",
-            site_equipment: "none",
-        };
+        const { draft: nextDraft, locationToCheck } = draftFromRegisteredPlant(
+            plant,
+            locale,
+            existing,
+        );
         setEntered(true);
         setClearedDraft(null);
-        setDraft({
-            step: "found",
-            checkedLocation: null,
-            powerUnit: "MW",
-            powerUnitExplicit: false,
-            answers: nextAnswers,
-            overrides: [],
-            foundPlant: {
-                registeredName: plant.name,
-                province: facts.province ?? "",
-                publicFields,
-                missingKeys,
-            },
-        });
+        setDraft(nextDraft);
+        if (!plant.known_facts) setEicResetKey((key) => key + 1);
         setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1 }));
-        if (
-            hasLocation &&
-            facts.latitude !== null &&
-            facts.longitude !== null
-        ) {
-            void checkLocationInPlace({
-                latitude: canonicalCoordinate(facts.latitude),
-                longitude: canonicalCoordinate(facts.longitude),
-            });
-        }
+        if (locationToCheck) void checkLocationInPlace(locationToCheck);
     }
 
     function changePowerUnit(next: PowerUnit) {
@@ -1386,45 +1218,15 @@ export function PlantOnboarding({
                             />
                         )}
                         {currentStep === "where" && (
-                            <div
-                                key={coordResetKey}
-                                className="onboarding-fields"
-                                onInput={(event) => {
-                                    const target = event.target;
-                                    if (!(target instanceof HTMLInputElement))
-                                        return;
-                                    if (
-                                        target.name === "latitude" ||
-                                        target.name === "longitude"
-                                    ) {
-                                        updateAnswers({
-                                            [target.name]: target.value,
-                                        });
+                            <div className="onboarding-fields">
+                                <CoordinateFields
+                                    latitude={answers.latitude}
+                                    longitude={answers.longitude}
+                                    resetKey={coordResetKey}
+                                    onChange={(axis, value) =>
+                                        updateAnswers({ [axis]: value })
                                     }
-                                }}
-                            >
-                                <div className="form-grid">
-                                    {(["latitude", "longitude"] as const).map(
-                                        (axis) => {
-                                            const raw = answers[axis];
-                                            const parsed = raw
-                                                ? coordinateValue(axis, raw)
-                                                : Number.NaN;
-                                            return (
-                                                <CoordinateField
-                                                    key={axis}
-                                                    axis={axis}
-                                                    label={t(axis)}
-                                                    defaultValue={
-                                                        Number.isNaN(parsed)
-                                                            ? undefined
-                                                            : parsed
-                                                    }
-                                                />
-                                            );
-                                        },
-                                    )}
-                                </div>
+                                />
                                 {nameField}
                             </div>
                         )}
@@ -1432,58 +1234,20 @@ export function PlantOnboarding({
                         {currentStep === "mount" && (
                             <div className="onboarding-fields">
                                 {existing && nameField}
-                                <ChoiceCards
-                                    name="mount_card"
-                                    legend={t("stepHeading.mount")}
-                                    hideLegend
-                                    value={answers.mount_card}
-                                    onChange={changeMountCard}
-                                    error={fieldErrors.mount_card}
-                                    options={MOUNT_CARDS.map((card) => ({
-                                        value: card,
-                                        label: t(`mountCard.${card}`),
-                                        description:
-                                            card === "ground_fixed"
-                                                ? t(
-                                                      "mountCardHelp.ground_fixed",
-                                                  )
-                                                : undefined,
-                                    }))}
+                                <MountFields
+                                    mountCard={answers.mount_card}
+                                    direction={answers.direction}
+                                    mountOther={answers.mount_other}
+                                    mountError={fieldErrors.mount_card}
+                                    directionError={fieldErrors.direction}
+                                    hideMountLegend
+                                    showOtherNotice
+                                    onChangeMountCard={changeMountCard}
+                                    onChangeDirection={changeDirection}
+                                    onChangeMountOther={(mount_other) =>
+                                        updateAnswers({ mount_other })
+                                    }
                                 />
-                                {answers.mount_card === "other" && (
-                                    <Field
-                                        name="mount_other"
-                                        label={t("mountOtherLabel")}
-                                        maxLength={300}
-                                        value={answers.mount_other}
-                                        onChange={(event) =>
-                                            updateAnswers({
-                                                mount_other:
-                                                    event.currentTarget.value,
-                                            })
-                                        }
-                                    />
-                                )}
-                                {answers.mount_card === "other" && (
-                                    <Notice>
-                                        {t("otherMountForecastNotice")}
-                                    </Notice>
-                                )}
-                                {(answers.mount_card === "roof" ||
-                                    answers.mount_card === "ground_fixed") && (
-                                    <ChoiceCards
-                                        name="direction"
-                                        legend={t("directionQuestion")}
-                                        value={answers.direction}
-                                        onChange={changeDirection}
-                                        error={fieldErrors.direction}
-                                        columns={2}
-                                        options={DIRECTIONS.map((dir) => ({
-                                            value: dir,
-                                            label: t(`directionOption.${dir}`),
-                                        }))}
-                                    />
-                                )}
                             </div>
                         )}
 
@@ -1509,11 +1273,11 @@ export function PlantOnboarding({
                                 />
                                 {answers.licence_choice === "licensed" && (
                                     <>
-                                        <ChoiceCards
-                                            name="seller"
-                                            legend={t("sellerQuestion")}
-                                            value={answers.seller}
-                                            onChange={(seller) =>
+                                        <SellerFields
+                                            seller={answers.seller}
+                                            sellerOther={answers.seller_other}
+                                            error={fieldErrors.seller}
+                                            onChangeSeller={(seller) =>
                                                 updateAnswers({
                                                     seller,
                                                     seller_other:
@@ -1522,38 +1286,12 @@ export function PlantOnboarding({
                                                             : "",
                                                 })
                                             }
-                                            error={fieldErrors.seller}
-                                            options={[
-                                                ...LICENSED_SELLERS.map(
-                                                    (seller) => ({
-                                                        value: seller,
-                                                        label: label(
-                                                            "SellerKind",
-                                                            seller,
-                                                        ),
-                                                    }),
-                                                ),
-                                                {
-                                                    value: "not_sure",
-                                                    label: t("notSure"),
-                                                },
-                                            ]}
+                                            onChangeSellerOther={(
+                                                seller_other,
+                                            ) =>
+                                                updateAnswers({ seller_other })
+                                            }
                                         />
-                                        {answers.seller === "other" && (
-                                            <Field
-                                                name="seller_other"
-                                                label={t("sellerOtherLabel")}
-                                                maxLength={200}
-                                                value={answers.seller_other}
-                                                onChange={(event) =>
-                                                    updateAnswers({
-                                                        seller_other:
-                                                            event.currentTarget
-                                                                .value,
-                                                    })
-                                                }
-                                            />
-                                        )}
                                         <PlantCodeEntry
                                             key={eicResetKey}
                                             tenant={tenant}
@@ -1587,20 +1325,10 @@ export function PlantOnboarding({
 
                         {currentStep === "size" && (
                             <div className="onboarding-fields">
-                                <PowerUnitSwitch
-                                    unit={powerUnit}
-                                    onChange={changePowerUnit}
-                                />
-                                <NumberWithUnit
-                                    name="dc_capacity_mw"
-                                    label={t("dcPowerLabel")}
-                                    unit={dcUnit}
+                                <DcPowerFields
+                                    powerUnit={powerUnit}
                                     value={answers.dc_capacity_text}
-                                    onChange={(dc_capacity_text) =>
-                                        updateAnswers({ dc_capacity_text })
-                                    }
                                     equivalent={dcEquivalent}
-                                    hint={t("dcPowerHint")}
                                     warning={dcHighWarning}
                                     error={fieldErrors.dc_capacity_mw}
                                     readings={powerReadings(
@@ -1608,16 +1336,26 @@ export function PlantOnboarding({
                                         "dc_capacity_text",
                                         dcUnit,
                                     )}
-                                />
-                                <PowerAnswer
-                                    legend={
-                                        answers.licence_choice === "licensed"
-                                            ? t("licensedPowerQuestion")
-                                            : t("unlicensedPowerQuestion")
+                                    onChangeUnit={changePowerUnit}
+                                    onChangeValue={(dc_capacity_text) =>
+                                        updateAnswers({ dc_capacity_text })
                                     }
-                                    unit={powerUnit}
+                                />
+                                <PermittedPowerFields
+                                    licensed={
+                                        answers.licence_choice === "licensed"
+                                    }
+                                    powerUnit={powerUnit}
                                     mode={answers.permitted_power_mode}
                                     text={answers.permitted_power_text}
+                                    equivalent={permittedEquivalent}
+                                    warning={permittedAboveWarning}
+                                    error={fieldErrors.permitted_power_mw}
+                                    readings={powerReadings(
+                                        "permitted_power_mw",
+                                        "permitted_power_text",
+                                        powerUnit,
+                                    )}
                                     onModeChange={(permitted_power_mode) =>
                                         updateAnswers({
                                             permitted_power_mode,
@@ -1630,14 +1368,6 @@ export function PlantOnboarding({
                                     onTextChange={(permitted_power_text) =>
                                         updateAnswers({ permitted_power_text })
                                     }
-                                    equivalent={permittedEquivalent}
-                                    warning={permittedAboveWarning}
-                                    error={fieldErrors.permitted_power_mw}
-                                    readings={powerReadings(
-                                        "permitted_power_mw",
-                                        "permitted_power_text",
-                                        powerUnit,
-                                    )}
                                 />
                                 {powerWaits && (
                                     <Notice>
@@ -1702,22 +1432,12 @@ export function PlantOnboarding({
                                         })
                                     }
                                 />
-                                <ChoiceCards
-                                    name="site_equipment"
-                                    legend={t("equipmentQuestion")}
+                                <EquipmentFields
                                     value={answers.site_equipment}
+                                    error={fieldErrors.site_equipment}
                                     onChange={(site_equipment) =>
                                         updateAnswers({ site_equipment })
                                     }
-                                    error={fieldErrors.site_equipment}
-                                    options={EQUIPMENT_OPTIONS.map(
-                                        (option) => ({
-                                            value: option,
-                                            label: t(
-                                                `equipmentOption.${option}`,
-                                            ),
-                                        }),
-                                    )}
                                 />
                             </div>
                         )}

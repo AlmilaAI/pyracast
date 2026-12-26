@@ -257,6 +257,73 @@ for (const language of ["en", "tr"] as const) {
                 name: tr ? "Santralinizi bulduk" : "We found your plant",
             }),
         ).toBeVisible();
+        // Three primary scan groups: place, mount, power.
+        await expect(
+            page.getByRole("heading", { name: tr ? "Konum" : "Place" }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("heading", {
+                name: tr ? "Paneller nasıl duruyor" : "How the panels stand",
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("heading", { name: tr ? "Güç" : "Power" }),
+        ).toBeVisible();
+        // No repeated "Public record" / "Açık kayıt" tags on individual rows.
+        await expect(
+            page.getByText(tr ? "Açık kayıt" : "Public record", {
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        // Place shows province + safe external map link + coordinates.
+        const mapLink = page.getByRole("link", {
+            name: tr ? "Haritada gör" : "See on the map",
+        });
+        await expect(mapLink).toBeVisible();
+        await expect(mapLink).toHaveAttribute(
+            "href",
+            /^https:\/\/www\.openstreetmap\.org\/\?mlat=39\.0938&mlon=37\.3327#map=16\//,
+        );
+        await expect(mapLink).toHaveAttribute("target", "_blank");
+        await expect(mapLink).toHaveAttribute("rel", "noopener noreferrer");
+        // Engineer wording for seller, sales scheme, and production start.
+        await expect(
+            page.getByText(
+                tr ? "Elektriği kim satıyor" : "Who sells the electricity",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Toplayıcı şirket" : "Aggregator company", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "YEKDEM, 31 Aralık 2028 tarihine kadar"
+                    : "YEKDEM, until 31 December 2028",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Üretim başlangıcı" : "Production start", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        // Technical assumptions stay closed by default and hold meter point / inverter capacity.
+        const assumptions = page.locator("details.review-technical-details");
+        await expect(assumptions).not.toHaveAttribute("open", "");
+        await expect(
+            assumptions.getByText(tr ? "Ölçüm noktası" : "Meter point", {
+                exact: true,
+            }),
+        ).toBeHidden();
+        // Compact phone layout stays well below the original ~2,100 px height.
+        const phoneHeight = await page.evaluate(
+            () => document.documentElement.scrollHeight,
+        );
+        expect(phoneHeight).toBeLessThan(1500);
         await expect(
             page.getByText(
                 tr
@@ -271,6 +338,17 @@ for (const language of ["en", "tr"] as const) {
                     : `By sending this plant, you confirm ${HAMAL_EIC} (HAMAL GES) and allow Pyracast to read this plant's production and plans from the exchange.`,
             ),
         ).toBeVisible();
+
+        // Tap a compact fact row to edit DC capacity inline.
+        await page
+            .getByRole("button", {
+                name: tr ? /Panel gücü \(DC\)/ : /Panel power \(DC\)/,
+            })
+            .click();
+        await page
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
+            .fill(tr ? "11,2" : "11.2");
+        await page.getByRole("button", { name: tr ? "Tamam" : "Done" }).click();
 
         // Change mounting in place from fixed south to tracker.
         await page
@@ -317,7 +395,7 @@ for (const language of ["en", "tr"] as const) {
             eic_registered_name: "HAMAL GES",
             scheme: "yekdem",
             scheme_ends_on: "2028-12-31",
-            dc_capacity_mw: 10.9,
+            dc_capacity_mw: 11.2,
             permitted_power_mw: 9,
             production_start: "2018-08-01",
         });

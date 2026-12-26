@@ -411,9 +411,12 @@ export function PendingPlantSummary({
                 </Notice>
             )}
             {!reasons.length && inReview && lk !== "unlicensed" && (
-                <p className="fine review-footer">
-                    {onboarding("reviewFooter")}
-                </p>
+                <>
+                    <p>{t("automaticMarketReadings")}</p>
+                    <p className="fine review-footer">
+                        {onboarding("reviewFooter")}
+                    </p>
+                </>
             )}
 
             <section className="panel">

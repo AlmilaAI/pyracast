@@ -43,7 +43,6 @@
         "notListedOrUnlicensed": "My plant is not listed or has no licence",
         "notListedOrUnlicensedHint": "Enter its details step by step.",
         "foundIntro": "Filled from public records. Check each detail and change anything that differs.",
-        "publicRecordTag": "Public record",
         "stillNeededHeading": "Still needed",
         "missingReason": {
             "location": "Needed for local weather and sun position at the panels.",
@@ -58,15 +57,26 @@
         "mountingVisualTracker": "Rows run north–south and turn east to west with the sun.",
         "mountingVisualFixedFacing": "Fixed panels facing {direction}; they do not move.",
         "mountingVisualEastWest": "Fixed panels facing both east and west; they do not move.",
-        "foundDetailsHeading": "Plant details",
+        "foundPlaceHeading": "Place",
+        "foundPowerHeading": "Power",
+        "foundLicensedPowerLabel": "Licensed power",
+        "foundMarketHeading": "Market and other details",
+        "seeOnMap": "See on the map",
+        "foundSellerLabel": "Who sells the electricity",
+        "foundSellerOption": {
+            "self": "The plant's own company",
+            "aggregator": "Aggregator company",
+            "other": "Other"
+        },
+        "foundProductionStartLabel": "Production start",
         "doneEditing": "Done",
         "notSetShort": "Not set",
-        "schemeLabel": "Support or sales scheme",
+        "schemeLabel": "Sales",
         "schemeNotKnown": "Not known",
         "schemeOptionalHint": "Leave as Not known if you are unsure.",
         "schemeEndsOnLabel": "Scheme end date (optional)",
         "schemeEndsOnHint": "Leave blank if it ends by energy volume or is unknown.",
-        "schemeWithEnd": "{scheme} · ends {date}",
+        "schemeWithEnd": "{scheme}, until {date}",
         "schemeOption": {
             "yekdem": "YEKDEM",
             "yeka": "YEKA",
@@ -201,6 +211,7 @@
         "inReview": "Pyracast is reviewing your details; we will email you the result.",
         "inReviewReadonly": "Pyracast is reviewing your details.",
         "forecastEmailAfterApproval": "When the plant is approved, the forecast email is switched on for the person who added it.",
+        "automaticMarketReadings": "After approval, Pyracast reads this plant's production from the market meter automatically.",
         "directionSupportAction": "Write to Pyracast ({contact}) with the direction your panels face."
     },
     "PlantConfiguration": {

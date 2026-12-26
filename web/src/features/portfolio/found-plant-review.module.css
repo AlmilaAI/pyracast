@@ -1,19 +1,20 @@
 .wrapper {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-3);
     min-width: 0;
 }
 
 .intro {
     margin: 0;
-    font-size: 14px;
-    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--muted);
 }
 
 .missingSection {
     display: grid;
-    gap: var(--space-3-5);
-    padding: var(--space-3-5) var(--space-4);
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-3-5);
     border: 1px solid var(--green-202);
     border-left: 4px solid var(--green-706);
     border-radius: 10px;
@@ -23,7 +24,7 @@
 
 .missingSection h3 {
     margin: 0;
-    font-size: 16px;
+    font-size: 15px;
     color: var(--ink);
 }
 
@@ -44,9 +45,9 @@
     color: var(--muted);
 }
 
-.mountSection {
+.group {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-1);
     min-width: 0;
 }
 
@@ -54,13 +55,137 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-2);
 }
 
 .sectionHeader h3 {
     margin: 0;
+    font-size: 14px;
+    color: var(--ink);
+}
+
+.sectionHeader :global(.text-button) {
+    margin-right: 0;
+    min-height: 36px;
+}
+
+.compactList {
+    display: grid;
+    margin: 0;
+    border-top: 1px solid var(--line);
+}
+
+.compactRow {
+    border-bottom: 1px solid var(--line);
+    min-width: 0;
+}
+
+.rowButton {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: 44px;
+    padding: var(--space-1-5) 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.rowButton:hover .rowCue,
+.rowButton:focus-visible .rowCue {
+    color: var(--teal-753);
+}
+
+.rowButton:hover {
+    background: var(--neutral-33);
+}
+
+.rowStatic {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2);
+    min-height: 44px;
+    padding: var(--space-1-5) 0;
+    min-width: 0;
+}
+
+.rowTerm {
+    color: var(--muted);
+    font-size: 13px;
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.rowValue {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: var(--space-1-5);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: end;
+    overflow-wrap: anywhere;
+}
+
+.rowCue {
+    flex: 0 0 auto;
+    color: var(--muted);
     font-size: 16px;
+    line-height: 1;
+}
+
+.rowRight {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: end;
+}
+
+.rowRight :global(.text-button) {
+    margin-right: 0;
+}
+
+.compactRowEditing {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-2-5) 0;
+    border-bottom: 1px solid var(--line);
+    min-width: 0;
+}
+
+.valueStack {
+    display: inline-grid;
+    justify-items: end;
+    gap: var(--space-0-5);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.subValue {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--muted);
+}
+
+.mapLink {
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
 }
 
 .inlinePanel {
@@ -71,28 +196,16 @@
     border-radius: 9px;
     background: var(--surface);
     min-width: 0;
+    text-align: start;
 }
 
 .consent {
     margin: 0;
-    padding: var(--space-3) var(--space-3-5);
+    padding: var(--space-2) var(--space-3);
     border: 1px solid var(--green-202);
     border-radius: 9px;
     background: var(--neutral-45);
     color: var(--ink);
-    font-size: 14px;
-    line-height: 1.45;
-}
-
-.publicTag {
-    margin-left: var(--space-1-5);
-    color: var(--muted);
-    font-size: 12px;
-    font-weight: 500;
-}
-
-@media (max-width: 640px) {
-    .missingSection {
-        padding: var(--space-3);
-    }
+    font-size: 13px;
+    line-height: 1.4;
 }
