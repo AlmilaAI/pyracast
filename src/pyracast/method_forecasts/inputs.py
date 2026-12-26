@@ -63,7 +63,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_light import CentreWeather
-from pyracast.update_clock import is_bid_slot
+from pyracast.update_clock import is_morning
 from pyracast.weather_centres.runs import Source
 
 from .assemble import (
@@ -127,6 +127,8 @@ class Prepared:
     recorded: Calculation | None = None
     # Whose readings came but teach the forecast nothing: those of an outage or a proven stop.
     unlearnt_hours: frozenset[datetime] = frozenset()
+    arrivals: dict[str, datetime] = field(default_factory=dict)
+    missing_points: set[date] = field(default_factory=set, compare=False)
     _sources: dict[tuple[date, Source], SourceReading] = field(
         default_factory=dict, compare=False, repr=False
     )
@@ -140,14 +142,32 @@ class Prepared:
         """What the version reads of the weather centres for the day."""
         return centre_weather({source: self._source(source, day) for source in sources_of(version)})
 
+    def weather_arrival(self, day: date, version: str | None) -> str | None:
+        latest = self.arrivals.get(day.isoformat())
+        if version:
+            for source in sources_of(version):
+                for run in self._source(source, day).runs:
+                    if run.day == day and (latest is None or run.read_at > latest):
+                        latest = run.read_at
+        return latest.isoformat() if latest else None
+
     def centre_pins(self, day: date, version: str) -> dict[str, object]:
         """The runs that it reads, known without their values."""
         return pins_of((self._source(source, day) for source in sources_of(version)), day)
 
+    def checked_centres(self, day: date) -> dict[str, datetime]:
+        return {
+            source.name.lower(): run.starts_at
+            for (target, source), reading in self._sources.items()
+            if target == day
+            for run in reading.runs
+            if run.day == day
+        }
+
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
             first = min((run.day for run in self.inputs.history), default=day)
-            tomorrow = horizons(self.inputs.slot_at, self.inputs.plant.timezone)[0]
+            today = slot_day(self.inputs.slot_at, self.inputs.plant.timezone)
             reading = read_source(
                 source,
                 self.inputs.plant.site,
@@ -155,7 +175,8 @@ class Prepared:
                 day,
                 known_at=datetime.fromisoformat(cast(str, self.manifest["as_of"])),
                 recorded=self.centre_runs,
-                include_bid=is_bid_slot(self.inputs.slot_at) and day == tomorrow,
+                missing=self.missing_points,
+                include_bid=not is_morning(self.inputs.slot_at) or day == today,
             )
             # The values of the runs that two days share are a hundred megabytes.
             self._sources[day, source] = next(
@@ -507,8 +528,10 @@ def prepare(
         day.isoformat(): {} for day in inputs.target_days
     }
     elevations: dict[str, dict[str, float]] = {day.isoformat(): {} for day in inputs.target_days}
+    arrivals: dict[str, datetime] = {}
     for run, row in chosen:
         name, day = run.member.value, run.day.isoformat()
+        arrivals[day] = max(arrivals.get(day, row.available_at), row.available_at)
         runs[day][name] = {
             "id": row.id,
             "sha256": row.sha256,
@@ -571,6 +594,7 @@ def prepare(
         centre_runs,
         recorded,
         frozenset(evidence.outage_hours | _starts(rows) - _starts(learnt)),
+        arrivals,
     )
 
 

@@ -1144,6 +1144,7 @@
               "storage_present": null
             }
           ],
+          "refresh_state": "none",
           "forecast_update": {
             "as_issued_available": false,
             "late": false,
@@ -3677,6 +3678,7 @@
               "storage_present": null
             }
           ],
+          "refresh_state": "none",
           "forecast_update": {
             "as_issued_available": false,
             "late": false,

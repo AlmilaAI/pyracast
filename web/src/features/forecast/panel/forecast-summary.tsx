@@ -8,7 +8,7 @@ import { forecastExport } from "@/lib/exports";
 import { AppLink } from "@/ui/app-link";
 import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
-import { plantDay } from "@/lib/format/time";
+import { plantDay, throughDay } from "@/lib/format/time";
 import { routes } from "@/lib/routes";
 import { Notice, Tag } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -131,9 +131,34 @@ export function ForecastSummary({
     const exportsWaiting = awaitingRefresh || (waitingForUpdate && !unlocked);
     const formatWhen = (at: string) =>
         format.updateTime(at, plant.timezone, today);
+    const live =
+        !forecast.forecast_update?.showing_as_issued &&
+        version.time.kind !== "warning";
+    const arrival = live && forecast.issue?.weather_arrived_at;
+    const productionDay = forecast.forecast_basis?.latest_usable_production_day;
+    const weather =
+        arrival &&
+        `${format.shortDay(plantDay(plant.timezone, 0, new Date(arrival)), today, "short")} ${format.clock(arrival, plant.timezone)}`;
+    const weatherLine =
+        weather &&
+        (productionDay
+            ? t("weatherAndProduction", {
+                  weather,
+                  day: throughDay(locale, productionDay, today),
+              })
+            : t("weatherData", { weather }));
+    const refreshState =
+        live && !isPast ? (forecast.refresh_state ?? "none") : "none";
+    const { time } = version;
+    const dataLine =
+        weatherLine ||
+        ((time.kind === "as_issued" || time.kind === "prepared") &&
+            t(time.kind === "as_issued" ? "asIssuedHeading" : "preparedAt", {
+                when: formatWhen(time.at),
+            }));
     const previousAt =
-        version.time.kind !== "none"
-            ? version.time.at
+        time.kind !== "none"
+            ? time.at
             : (forecast.issue?.issued_at ?? shownForecastTime(forecast));
     const previousWhen = previousAt ? formatWhen(previousAt) : null;
 
@@ -221,26 +246,19 @@ export function ForecastSummary({
                     </Notice>
                 ))}
             <DayTotals totals={totals} labelled={names !== null}>
-                {version.time.kind === "as_issued" && (
-                    <span className="fine">
-                        {t("asIssuedHeading", {
-                            when: formatWhen(version.time.at),
-                        })}
-                    </span>
-                )}
-                {version.time.kind === "prepared" && (
-                    <span className="fine">
-                        {t("preparedAt", {
-                            when: formatWhen(version.time.at),
-                        })}
-                    </span>
-                )}
-                {version.time.kind === "updated" && (
+                {dataLine && <span className="fine">{dataLine}</span>}
+                {time.kind === "updated" && (
                     <Tag tone="success">
-                        {t("updatedAt", { when: formatWhen(version.time.at) })}
+                        {t("updatedAt", { when: formatWhen(time.at) })}
                     </Tag>
                 )}
                 {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
+                {!version.updating && refreshState === "calculating" && (
+                    <Tag tone="neutral">{t("refreshCalculating")}</Tag>
+                )}
+                {refreshState === "failed" && (
+                    <span className="fine">{t("refreshFailed")}</span>
+                )}
             </DayTotals>
             {awaitingRefresh || (waitingForUpdate && !late) ? (
                 <Notice>
@@ -334,16 +352,11 @@ export function ForecastSummary({
                 }
                 needsLongerFile={needsLongerFile(forecast)}
             />
-            {version.time.kind === "warning" && (
+            {time.kind === "warning" && (
                 <Notice warning>
-                    {t(
-                        version.time.retrying
-                            ? "updateRetrying"
-                            : "updateFailed",
-                        {
-                            when: formatWhen(version.time.at),
-                        },
-                    )}
+                    {t(time.retrying ? "updateRetrying" : "updateFailed", {
+                        when: formatWhen(time.at),
+                    })}
                 </Notice>
             )}
             {(unknown || scenario?.status === "unknown_impact") && (

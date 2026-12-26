@@ -25,6 +25,7 @@ FORECAST_KEYS = {
     "last_mail",
     "readings_unavailable",
     "forecast_update",
+    "refresh_state",
     "forecast_reasons",
     "plant_id",
     "date",
@@ -164,7 +165,7 @@ def test_forecast_projects_the_public_figure_and_outage(
     assert outlook["assumed_state"] is None
     assert outlook["forecast_reasons"] == []
     assert outlook["retrospective"] is None
-    assert set(outlook["issue"]) == {"slot_at", "issued_at"}
+    assert set(outlook["issue"]) == {"slot_at", "issued_at", "weather_arrived_at"}
     _assert_result_keys(outlook["result"])
     scenario = outlook["outage_scenario"]
     if offset in (-1, 1):

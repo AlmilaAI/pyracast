@@ -22,6 +22,7 @@ from pyracast.method_forecasts.issued_days import (
     forward_identity,
     pinned_days,
 )
+from pyracast.method_forecasts.refresh_status import bid_round_settled
 from pyracast.plants.display_units import DisplayUnits, plant_display_units, round_energy_decimal
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.method_outlook import overlay_method_figure
@@ -31,7 +32,8 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
 )
-from pyracast.plants.plan_source import GateWindow
+from pyracast.plants.plan_source import GateWindow, MarketGate
+from pyracast.update_clock import QUALIFIED_ZONES, is_refresh_slot, morning_of
 
 from .delivery_ends import MAY_HAVE_ARRIVED, last_told_of_today
 from .models import (
@@ -84,6 +86,7 @@ class TodayKey:
     version_id: int | None
     overlay_ids: tuple[int, ...]
     open_due_since: datetime | None
+    refresh: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +109,7 @@ class UpdateAssessmentKey:
     zone: str
     # Only for a firm that wants updates throughout the day.
     today: TodayKey | None = None
+    awaiting_bid_round: bool = False
 
     @property
     def completes_only(self) -> bool:
@@ -162,6 +166,7 @@ class Assessment:
     reason: str = ""
     # No update leaves without a whole forecast of tomorrow, also not for a change of today.
     complete: bool = True
+    outage: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +284,7 @@ def _today_key(
         identity.version_id,
         _overlay_key(plant_id, today, zone, at),
         _open_due(identity, zone, at),
+        is_refresh_slot(identity.issue.reference_at),
     )
 
 
@@ -306,6 +312,14 @@ def current_assessment_key(
     zone = plant.current_configuration.timezone
     identity = forward_identity(plant.pk, day, at)
     today_mail = last_told_of_today(anchor) if schedule.updates == ForecastUpdates.DAY else None
+    today = _today_key(today_mail, plant.pk, day - DAY, zone, at) if today_mail else None
+    awaiting_bid_round = (
+        window.gate == MarketGate.SALE
+        and identity is not None
+        and (is_refresh_slot(identity.issue.reference_at) or (today is not None and today.refresh))
+        and zone in QUALIFIED_ZONES
+        and not bid_round_settled(plant, day, morning_of(at), at)
+    )
     key = UpdateAssessmentKey(
         window.gate,
         schedule.updates,
@@ -323,7 +337,8 @@ def current_assessment_key(
         plant.forecast_interval_minutes,
         plant_display_units(plant, today=day - DAY),
         zone,
-        _today_key(today_mail, plant.pk, day - DAY, zone, at) if today_mail else None,
+        today,
+        awaiting_bid_round=awaiting_bid_round,
     )
     return Evidence(key, plant, anchor, at, today_mail)
 
@@ -563,7 +578,7 @@ def _gate_took_weather(anchor: Delivery) -> bool:
     ).exists()
 
 
-def _today_changed_at(evidence: Evidence, mail: Delivery, today: TodayKey) -> datetime | None:
+def _today_change(evidence: Evidence, mail: Delivery, today: TodayKey) -> Assessment:
     key, plant = evidence.key, evidence.plant
     prior_key = (cast(int, mail.today_issue_id), mail.today_issue_version_id)
     current_key = (today.issue_id, today.version_id)
@@ -586,20 +601,38 @@ def _today_changed_at(evidence: Evidence, mail: Delivery, today: TodayKey) -> da
         outages_changed=_outages_changed(plant.pk, change),
         ahead_from=today.ahead_from,
     ):
-        return None
-    return (
-        None if _covered_by_gate(evidence, change) else derive_source_changed_at(evidence, change)
+        return Assessment(key)
+    return _assessment(evidence, change)
+
+
+def _assessment(evidence: Evidence, change: DayChange) -> Assessment:
+    if _covered_by_gate(evidence, change):
+        return Assessment(evidence.key)
+    return Assessment(
+        evidence.key,
+        derive_source_changed_at(evidence, change),
+        outage=_outages_changed(evidence.plant.pk, change),
     )
 
 
 def compare_mailed_days(evidence: Evidence) -> Assessment:
-    """Whether the forecast differs from the last email enough to be mailed again."""
     tomorrow = compare_tomorrow_figure(evidence)
-    mail, today = evidence.today_mail, evidence.key.today
-    if mail is None or today is None or tomorrow.reason or not tomorrow.complete:
+    if tomorrow.reason or not tomorrow.complete:
         return tomorrow
-    changes = (tomorrow.changed_at, _today_changed_at(evidence, mail, today))
-    return replace(tomorrow, changed_at=max((at for at in changes if at), default=None))
+    mail, today = evidence.today_mail, evidence.key.today
+    changes = [tomorrow]
+    if mail and today:
+        changes.append(_today_change(evidence, mail, today))
+    if (
+        evidence.key.awaiting_bid_round
+        and evidence.key.kind != Kind.UNAVAILABLE
+        and not _left_unfinished(evidence)
+        and not any(c.outage for c in changes)
+    ):
+        return Assessment(evidence.key)
+    return replace(
+        tomorrow, changed_at=max((c.changed_at for c in changes if c.changed_at), default=None)
+    )
 
 
 def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
@@ -650,6 +683,4 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
                 outages_changed=_outages_changed(plant.pk, change),
             ):
                 return Assessment(key)
-    if _covered_by_gate(evidence, change):
-        return Assessment(key)
-    return Assessment(key, derive_source_changed_at(evidence, change))
+    return _assessment(evidence, change)

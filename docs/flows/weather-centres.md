@@ -34,8 +34,9 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
   past days it collects the dawn run, with the evening run as reserve.
 - The paid WeatherNext service is the live reserve. It holds its newest run and its note must name the
   wanted run before and after the answer. The values at shared points must differ from the other runs of
-  that day. Receipts limit paid readings of a run and leave the public road open for recovery. The pre-bid
-  round uses the midnight run for tomorrow alone, with refused locations left as gaps.
+  that day. Receipts limit paid readings of a run and leave the public road open for recovery. Refreshes
+  for tomorrow and the next morning's forecast for today can read the midnight run, with refused
+  locations left as gaps. It stays out of correction history.
 - The public cloud store has a rolling archive. Older named cloud runs are bought in one request for the
   missing active points, through the paid service's history allowance. A receipt that may have been
   sent protects those points against another charge after a restart. The paid cloud archive supplies the

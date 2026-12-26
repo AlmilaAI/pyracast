@@ -210,6 +210,27 @@ export function formatShortZonedTime(
         : MISSING;
 }
 
+export function throughDay(locale: string, date: string, today: string) {
+    const label = formatShortDay(locale, date, today, "short");
+    if (locale !== "tr") return label;
+    if (date.slice(0, 4) !== today.slice(0, 4)) return label + " tarihine";
+    const suffix = [
+        "ya",
+        "a",
+        "a",
+        "e",
+        "a",
+        "a",
+        "e",
+        "ya",
+        "e",
+        "ye",
+        "a",
+        "ya",
+    ];
+    return label + "'" + suffix[Number(date.slice(5, 7)) - 1];
+}
+
 function turkishClockDative(clock: string): string {
     const [hourText, minuteText] = clock.split(":");
     const hour = Number(hourText);

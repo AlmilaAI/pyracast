@@ -18,6 +18,7 @@ from pyracast.forecast_method.levels import (
     MIN_METER_DAYS,
     MIN_METER_HOURS,
 )
+from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, covering
 from pyracast.plants.models import (
@@ -307,6 +308,13 @@ def recorded_inputs(
 ) -> dict[str, object]:
     """Without a calculation, of a day that none could make."""
     recorded = {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
+    plant = prepared.inputs.plant
+    recorded["daylight"] = [
+        t.isoformat() for t in sorted(daylight_starts(plant.site, hours_on(day, plant.timezone)))
+    ]
+    recorded["weather_arrived_at"] = prepared.weather_arrival(
+        day, calculation.version if calculation and calculation.corrected else None
+    )
     if calculation is None or calculation.version not in CENTRE_VERSIONS:
         return recorded
     if calculation.corrected:

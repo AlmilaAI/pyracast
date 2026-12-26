@@ -64,6 +64,7 @@ _COUNTED_RECORD_SERIES = (
 class Issue:
     slot_at: datetime
     issued_at: datetime
+    weather_arrived_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +77,7 @@ class IssueFigureSource:
     outage_scenarios: Any
     capacity_row: Row | None = None
     version_id: int | None = None
+    weather_arrived_at: datetime | None = None
 
 
 def issue_figure_source(
@@ -87,6 +89,13 @@ def issue_figure_source(
 ) -> IssueFigureSource:
     issue_id = 0 if issue.pk is None else issue.pk
     issued_at = issue.slot_at if issue.issued_at is None else issue.issued_at
+    inputs = vars(issue).get("inputs")
+    raw = inputs.get("weather_arrived_at") if isinstance(inputs, dict) else None
+    try:
+        arrived = datetime.fromisoformat(raw) if raw else None
+    except (TypeError, ValueError) as error:
+        log_fault("plant", issue.plant_id, issue.target_date, "weather_arrival", error)
+        arrived = None
     if version is None:
         return IssueFigureSource(
             issue_id=issue_id,
@@ -95,6 +104,7 @@ def issue_figure_source(
             payloads=issue.payloads,
             steps=issue.steps if include_steps else None,
             outage_scenarios=issue.outage_scenarios if include_outage_scenarios else None,
+            weather_arrived_at=arrived,
         )
     return IssueFigureSource(
         issue_id=issue_id,
@@ -104,6 +114,7 @@ def issue_figure_source(
         steps=version.steps if include_steps else None,
         outage_scenarios=None,
         version_id=version.pk,
+        weather_arrived_at=arrived,
     )
 
 
@@ -231,7 +242,11 @@ def _issue_result(
     source: IssueFigureSource, resolution_minutes: int
 ) -> tuple[int, dict[str, Any], Issue]:
     served_minutes, result = _decode_issue_result(source, resolution_minutes)
-    return served_minutes, result, Issue(source.slot_at, source.issued_at)
+    return (
+        served_minutes,
+        result,
+        Issue(source.slot_at, source.issued_at, source.weather_arrived_at),
+    )
 
 
 def retrospective_value(

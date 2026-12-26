@@ -12,11 +12,13 @@ QUIET_BEFORE = timedelta(minutes=10)
 QUIET_AFTER = timedelta(minutes=30)
 # Extra forecast rounds never start or overlap 08:30-09:20 Istanbul (05:30-06:20 UTC).
 ROUND_PROTECT_AFTER = timedelta(minutes=40)
+# Refresh arrivals gather for 90 s of quiet, at most 3 min from the first arrival.
+GATHER_QUIET = timedelta(seconds=90)
+GATHER_MAX = timedelta(minutes=3)
 # Pre-bid round: pauses 12:10-12:25 Istanbul (before the 12:25 sale mail cutoff), accepts late runs
-# through 14:40 Istanbul, and expires at 15:10 Istanbul.
+# through 14:40 Istanbul, and keeps priority over ordinary refreshes until 15:10 Istanbul.
 BID_SALE_QUIET_START_UTC = time(9, 10, tzinfo=UTC)
 BID_SALE_QUIET_END_UTC = time(9, 25, tzinfo=UTC)
-BID_RECOVERY_END_UTC = time(11, 40, tzinfo=UTC)
 BID_FINISH_END_UTC = time(12, 10, tzinfo=UTC)
 # Past days are calculated until 08:30 and from 10:00 local time, never beside the daily email.
 PAST_DAYS_AFTER = timedelta(minutes=80)
@@ -108,8 +110,8 @@ def in_morning_protection(now: datetime, horizon: timedelta = timedelta()) -> bo
     return bool(update_windows(now, horizon, after=ROUND_PROTECT_AFTER))
 
 
-def bid_recovery_end(morning: datetime) -> datetime:
-    return datetime.combine(morning.astimezone(UTC).date(), BID_RECOVERY_END_UTC)
+def bid_sale_quiet_start(morning: datetime) -> datetime:
+    return datetime.combine(morning.astimezone(UTC).date(), BID_SALE_QUIET_START_UTC)
 
 
 def bid_finish_end(morning: datetime) -> datetime:
@@ -127,13 +129,8 @@ def in_bid_closing_quiet(now: datetime, horizon: timedelta = timedelta()) -> boo
     )
 
 
-def bid_slot_at(morning: datetime, kept_at: datetime) -> datetime:
-    candidate = kept_at.astimezone(UTC).replace(microsecond=0)
-    return min(max(candidate, morning + ROUND_PROTECT_AFTER), bid_recovery_end(morning))
-
-
-def is_bid_slot(slot: datetime) -> bool:
+def is_refresh_slot(slot: datetime) -> bool:
     if slot < ONE_REFERENCE_FROM or is_morning(slot):
         return False
     morning = morning_reference(slot)
-    return morning + ROUND_PROTECT_AFTER <= slot <= bid_recovery_end(morning)
+    return slot >= morning + ROUND_PROTECT_AFTER

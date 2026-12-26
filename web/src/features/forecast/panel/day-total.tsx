@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
@@ -30,6 +30,7 @@ export function DayTotals({
 }) {
     const format = useFormat();
     const units = usePlantUnits();
+    if (!totals.length && !Children.toArray(children).length) return null;
     return (
         <div className="day-totals">
             {totals.map(({ label, value }) => (

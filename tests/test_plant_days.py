@@ -928,6 +928,7 @@ def test_members_get_one_answer_without_configuration_calibration_or_snapshot_id
         | {
             "slot_at",
             "issued_at",
+            "weather_arrived_at",
             "status",
             "starts_at",
             "ends_at",

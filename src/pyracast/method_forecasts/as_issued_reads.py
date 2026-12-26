@@ -17,7 +17,7 @@ from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_sour
 from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantConfiguration
-from pyracast.plants.morning_work import at_a_bid_slot, morning_phase
+from pyracast.plants.morning_work import at_a_refresh_slot, morning_phase
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.plants.production import native_production_days
 from pyracast.regions.models import Region
@@ -129,12 +129,12 @@ def _false_zeros(
 
 
 def _first_shown_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, datetime]:
-    # A morning check or successful bid job records the time of its write.
+    # A morning check or successful refresh job records the time of its write.
     references = {row.reference_at for row in issues}
-    bids = {
+    refreshes = {
         reference: finished
         for reference, finished in MethodSlotJob.objects.filter(
-            at_a_bid_slot(),
+            at_a_refresh_slot(),
             morning_phase(),
             plant_id=plant_id,
             slot_at__in=references,
@@ -155,7 +155,7 @@ def _first_shown_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, d
             row.issued_at,
             recorded.get(
                 (row.reference_at, row.slot_at.isoformat(), row.target_date.isoformat()),
-                bids.get(row.reference_at) or row.issued_at,
+                refreshes.get(row.reference_at) or row.issued_at,
             ),
         )
         for row in issues

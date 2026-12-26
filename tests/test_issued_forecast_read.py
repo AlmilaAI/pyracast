@@ -30,6 +30,7 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
     answer = series_reads.forecast(1, resolution)
     assert answer["issue"] == {
         "issued_at": "2026-11-09T12:00:00Z",
+        "weather_arrived_at": None,
         "slot_at": "2026-11-09T12:00:00Z",
     }
     assert issue.payloads is not None
@@ -522,6 +523,21 @@ def test_the_forecast_refuses_a_damaged_outage_overlapping_today(
         for record in caplog.records
         if "forecast_read_fault" in record.getMessage()
     ] == [f"incident_revision:{revision.pk} error=KeyError"]
+
+
+def test_a_damaged_weather_arrival_leaves_the_issued_forecast_readable(
+    series_reads: SeriesReads,
+) -> None:
+    issue = series_reads.issue(1)
+    arrival = "2026-11-09T11:00:00Z"
+    stored_again(issue, inputs=issue.inputs | {"weather_arrived_at": arrival})
+    before = series_reads.forecast(1)
+    assert before["issue"]["weather_arrived_at"] == arrival
+
+    stored_again(issue, inputs=issue.inputs | {"weather_arrived_at": "damaged"})
+    after = series_reads.forecast(1)
+    assert after["issue"] == before["issue"] | {"weather_arrived_at": None}
+    assert after["result"] == before["result"]
 
 
 def test_an_older_forecast_has_no_assumed_state(series_reads: SeriesReads) -> None:

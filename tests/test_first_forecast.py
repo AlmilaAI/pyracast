@@ -46,7 +46,7 @@ from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.version import NewBaseDiagnostics, base_forecast
 from pyracast.update_clock import catch_up_checks
 from tests.support.api import verified_admin
-from tests.support.forecast_replay import prepare_recorded_issue
+from tests.support.forecast_replay import prepare_recorded_issue, without
 from tests.support.meter_periods import meter_source
 from tests.support.method_issues import TRACKING_ARRAYS, enrol_capacity, issue_only_by
 from tests.support.morning_history import (
@@ -156,7 +156,6 @@ def test_a_version_served_alone_gives_a_past_day_what_it_gave_live(
         "status",
         "target_date",
         "cutoff_at",
-        "inputs",
         "payloads",
         "outage_scenarios",
         "stages",
@@ -180,6 +179,7 @@ def test_a_version_served_alone_gives_a_past_day_what_it_gave_live(
                     origin=MethodIssueOrigin.RETROSPECTIVE,
                 )
             }[row.target_date]
+        assert alone.inputs == without(row.inputs, "meter_state")
         for name in compared:
             assert getattr(alone, name) == getattr(row, name), name
         assert alone.diagnostics | {"compute_seconds": None} == row.diagnostics | {

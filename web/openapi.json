@@ -10807,6 +10807,11 @@
                     "issued_at": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "weather_arrived_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
                     }
                 },
                 "required": ["issued_at", "slot_at"]
@@ -12617,6 +12622,14 @@
                     },
                     "forecast_update": {
                         "$ref": "#/components/schemas/ForecastUpdateOutput"
+                    },
+                    "refresh_state": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/RefreshStateEnum"
+                            }
+                        ],
+                        "default": "none"
                     },
                     "forecast_reasons": {
                         "type": "array",
@@ -14511,6 +14524,11 @@
                 "enum": ["to", "cc", "bcc"],
                 "type": "string",
                 "description": "* `to` - To\n* `cc` - Cc\n* `bcc` - Bcc"
+            },
+            "RefreshStateEnum": {
+                "enum": ["none", "calculating", "failed"],
+                "type": "string",
+                "description": "* `none` - none\n* `calculating` - calculating\n* `failed` - failed"
             },
             "RegimeOperationInput": {
                 "type": "object",

@@ -7,7 +7,7 @@
         "/app/w/[tenantId]/inbox": 708948,
         "/app/w/[tenantId]/members": 684334,
         "/app/w/[tenantId]/trash": 679471,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 737321
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 738000
     },
     "onDemand": {
         "PendingPlantSummary": 7854,

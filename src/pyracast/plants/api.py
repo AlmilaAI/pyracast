@@ -45,6 +45,7 @@ from pyracast.method_forecasts.issue_basis import (
 )
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
+from pyracast.method_forecasts.refresh_status import day_refresh_state
 from pyracast.outreach.last_mail import last_mail_line
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError, local_day
@@ -88,6 +89,7 @@ from pyracast.plants.serializers import (
 )
 from pyracast.plants.site_api import propose_registration_eic
 from pyracast.regions.models import Region
+from pyracast.update_clock import morning_of
 
 OFFICIAL_PLAN_READ = OfficialPlanRead(
     official_schedule_configured, official_schedule_hours, official_schedule_spans
@@ -359,6 +361,7 @@ class PlantForecastView(ScopedView[Plant]):
             readings=outlook_readings,
             pending_calls=due_call_keys,
             official_plan_read=OFFICIAL_PLAN_READ,
+            refresh_state=lambda plant, day, at: day_refresh_state(plant, day, morning_of(at), at),
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),

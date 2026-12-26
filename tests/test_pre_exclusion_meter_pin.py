@@ -39,6 +39,7 @@ from tests.support.forecast_replay import (
     history_hours,
     replay_plant,
     rewrite,
+    without,
     without_reconcile_time_budget,
 )
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT, TRACKING_ARRAYS
@@ -415,6 +416,8 @@ def test_worker_restores_only_original_unpublished_hours(
         rp.meters(day, kind="realtime_generation", collected_at=LIVE_SLOT + HOUR)
     else:
         assert row.inputs["pre_exclusion_snapshot_ids"] == [snapshot.pk]
+    # Exercise the worker with an issue from before refresh data was recorded.
+    row = rewrite(row, inputs=without(row.inputs, "meter_state", "weather_arrived_at", "daylight"))
     replay = prepare_recorded_issue(row)
     assert {**replay.manifest, "target_runs": replay.target_runs[FIRST.isoformat()]} == row.inputs
     assert not history_hours(replay.inputs, day)

@@ -412,10 +412,9 @@ test("a customer manages one plant site through the real API", async ({
         ),
     ).toBeVisible();
     const dayTotals = page.locator(".day-totals");
-    const forecastTime = dayTotals.getByText(/^Prepared /);
+    const forecastTime = dayTotals.getByText(/^(Prepared |Weather data: )/);
     const updatedTag = dayTotals.locator(".tag", { hasText: /^Updated / });
-    await expect(forecastTime.or(updatedTag)).toHaveCount(1);
-    await expect(forecastTime.or(updatedTag)).toBeVisible();
+    await expect(forecastTime.or(updatedTag).first()).toBeVisible();
     await expect(page.getByText(/^Model: /)).toHaveCount(0);
     await expect(
         page.getByText("No forecast for this day.", { exact: true }),

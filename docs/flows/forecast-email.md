@@ -1,7 +1,5 @@
 # Forecast email
 
-Who gets the daily forecast, when, and what it says (`src/pyracast/notifications/`).
-
 ## Settings
 - A plant with it on gets one regular email a day at its send time, 09:00 or a later half hour,
   and updates: none, until the plan is due, or all day.
@@ -42,7 +40,9 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   the last email that carried today.
 - Three windows take updates, in Turkish market time (`src/pyracast/plants/plan_source.py`); last starts
   12:25, 15:25 and 19:55. Each takes one for the weather and one whenever a compared day's outage records
-  change.
+  change. Sale updates judge both eligible days together. Material outage changes proceed immediately
+  after the quiet period. Early weather and late production wait until the pre-bid round ends,
+  becomes impossible or reaches 12:10, even without WeatherNext.
 - An unfinished email is completed under every answer. The evening window is only for all day and
   completing emails due from 15:30.
 - An open or skipped update holds its window; a failed, cancelled or recipientless one gives way to a newer

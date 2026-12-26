@@ -34,6 +34,9 @@ def issue_figures(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, 
         assert payload["configuration"]["id"] == row.configuration_id
         payload["configuration"]["id"] = 1
     inputs = row.inputs
+    added = [inputs.pop(name) for name in ("meter_state", "daylight", "weather_arrived_at")]
+    assert isinstance(added[0], dict)
+    assert all(added[1:])
     inputs["weather_ids"] = [weather_ranks[pk] for pk in inputs["weather_ids"]]
     for target in inputs["target_runs"].values():
         target["id"] = weather_ranks[target["id"]]
