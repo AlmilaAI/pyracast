@@ -3,15 +3,17 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import httpx
 import numpy as np
 import pytest
 from django.conf import LazySettings
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.background.failures import Deferrals
 from pyracast.forecast_method.contract import Site
 from pyracast.hosted_weather.capacity import capacity
 from pyracast.hosted_weather.models import Usage, WeatherReceipt, WeatherService, WeatherUsage
@@ -66,6 +68,12 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 1)
     monkeypatch.setattr(collection, "HISTORY_DAYS", 1)
+
+
+@pytest.fixture(autouse=True)
+def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collection, "_deferred", Deferrals(collection.RETRY_AFTER))
+    monkeypatch.setattr(collection, "_tries", Counter())
 
 
 def approve(point: tuple[float, float]) -> None:
@@ -520,13 +528,16 @@ def test_an_archive_turn_continues_after_an_old_cloud_file(
     store.gaps[previous] = error
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 3)
+    monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
     collection.deliver_centre_run(previous.job, paid_meter=centre_run_meter)
     cloud_rows = CentreRun.objects.filter(source=Source.CLOUD_LAYERS)
     earlier = cloud_rows.filter(day=previous.day)
     assert list(earlier.values_list("gap", flat=True)) == gaps
     if gaps:
         assert earlier.get().layout["points"] == [list(A)]
-    assert cloud_rows.get(day=older.day).gap == ""
+    assert list(cloud_rows.filter(day=older.day).values_list("gap", flat=True)) == (
+        [""] if gaps else []
+    )
 
 
 def test_a_young_unreadable_cloud_file_can_still_supply_the_plant(store: Store) -> None:
@@ -674,8 +685,8 @@ def test_an_expired_history_turn_leaves_the_run_for_the_next_delivery(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     approve(A)
-    elapsed = iter((0.0, 121.0))
-    monkeypatch.setattr(collection, "monotonic", lambda: next(elapsed, 121.0))
+    elapsed = iter((0.0, 95.0))
+    monkeypatch.setattr(collection, "monotonic", lambda: next(elapsed, 95.0))
     with CaptureQueriesContext(connection) as queries:
         collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
     assert len(queries) == 2  # Only taking and releasing the advisory lock.
@@ -686,28 +697,116 @@ def test_an_expired_history_turn_leaves_the_run_for_the_next_delivery(
     assert CentreRun.objects.get(gap="").layout["points"] == [list(A)]
 
 
-@pytest.mark.parametrize("live_due", [False, True])
-def test_history_turn_yields_to_a_live_run_or_its_time_limit(
-    store: Store, monkeypatch: pytest.MonkeyPatch, live_due: bool
+def test_a_stored_run_can_exhaust_the_history_turn(
+    store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     approve(A)
-    elapsed = [0.0]
-    live = morning_run(DAY + timedelta(days=1))
-    monkeypatch.setattr(collection, "monotonic", lambda: elapsed[0])
-    monkeypatch.setattr(
-        collection,
-        "_wanted",
-        lambda *_: iter((live,)) if live_due and store.asked else iter(()),
-    )
+    elapsed = 0.0
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
 
-    def first(*args: object, **kwargs: float) -> ReadRun:
-        elapsed[0] = 1 if live_due else 101
-        assert args[0] == CLOUDS
-        return store(CLOUDS, Road.AWS, [A], seconds=kwargs["seconds"])
+    def slow_archive(
+        run: Run, road: Road, points: list[tuple[float, float]], *, seconds: float
+    ) -> ReadRun:
+        nonlocal elapsed
+        elapsed += 95
+        return store(run, road, points, seconds=seconds)
 
-    monkeypatch.setattr(collection, "read_apart", first)
+    monkeypatch.setattr(collection, "read_apart", slow_archive)
     collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
+
     assert store.asked == {CLOUDS: 1}
+    assert CentreRun.objects.get().starts_at == CLOUDS.starts_at
+
+
+def test_history_turn_continues_past_a_due_live_run(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    older = cloud_run(DAY - timedelta(days=1))
+    live = morning_run(DAY + timedelta(days=1))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 2)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((live,)))
+    monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
+
+    collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
+
+    assert store.asked == {CLOUDS: 1, older: 1}
+    assert set(CentreRun.objects.values_list("starts_at", flat=True)) == {
+        CLOUDS.starts_at,
+        older.starts_at,
+    }
+
+
+def test_history_turn_ends_when_the_paid_read_no_longer_fits(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    missing = cloud_run(DAY - timedelta(days=1))
+    store.gaps[missing] = NOT_READY
+    elapsed = [0.0]
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 3)
+    monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed[0])
+
+    def slow_archive(
+        run: Run, road: Road, points: list[tuple[float, float]], *, seconds: float
+    ) -> ReadRun:
+        elapsed[0] += 60 if run == CLOUDS else 15
+        return store(run, road, points, seconds=seconds)
+
+    monkeypatch.setattr(collection, "read_apart", slow_archive)
+    paid = MagicMock()
+    collection.deliver_centre_run(CLOUDS.job, paid_meter=paid)
+
+    assert store.asked == {CLOUDS: 1, missing: 1}
+    assert list(CentreRun.objects.values_list("starts_at", flat=True)) == [CLOUDS.starts_at]
+    paid.assert_not_called()
+
+
+@pytest.mark.parametrize("refusal", ["paid_mode_required", "monthly_limit"])
+def test_unfillable_cloud_archive_gets_only_one_attempt_per_poll_for_an_hour(
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    pyracast_logs: pytest.LogCaptureFixture,
+    refusal: str,
+) -> None:
+    approve(A)
+    start = NOW + timedelta(hours=1)
+    now = start
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 275)
+    monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
+    store.gaps.update({cloud_run(DAY - timedelta(days=day)): NOT_READY for day in range(275)})
+    if refusal == "paid_mode_required":
+        settings.PYRACAST_OPENMETEO_API_KEY = ""
+    else:
+        settings.PYRACAST_OPENMETEO_API_KEY = "test-monthly-limit"
+        service = WeatherService.objects.get(mode="paid")
+        assert service.active_terms is not None
+        guard = capacity(service, service.active_terms, NOW).guard
+        WeatherUsage.objects.create(
+            service=service,
+            utc_date=NOW.date(),
+            usage_class=Usage.ENTRY,
+            calls=guard,
+            billed_weight=guard,
+        )
+    actor = MagicMock()
+    for tick in range(120):
+        now = start + timedelta(seconds=30 * tick)
+        assert collection.dispatch_centre_run(actor, now=now) == 1
+        job = actor.send.call_args.args[0]
+        collection.deliver_centre_run(job, paid_meter=centre_run_meter)
+        assert store.asked.total() == tick + 1
+
+    assert len(store.asked) == 120
+    assert f"road=paid code={refusal}" in pyracast_logs.text
+    assert not CentreRun.objects.exists()
+    assert not WeatherReceipt.objects.exists()
 
 
 def test_a_settled_absence_stays_global_after_a_worker_crash(
@@ -750,4 +849,32 @@ def test_an_already_dispatched_archive_run_gets_its_turn(
 
     collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
 
+    assert store.asked[CLOUDS] == 1
+    assert live not in store.asked
+
+
+def test_a_history_turn_continues_after_storing_only_a_box(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    keep(Site(*A, 0), DAWN)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
+
+    collection.deliver_centre_run(DAWN.job, paid_meter=centre_run_meter)
+
+    assert WeatherNextBox.objects.filter(pk=DAWN.starts_at).exists()
+    assert CentreRun.objects.filter(source=Source.CLOUD_LAYERS, day=DAY, gap="").exists()
+
+
+def test_history_turn_propagates_an_unexpected_write_failure(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    write = MagicMock(side_effect=IntegrityError("write failed"))
+    monkeypatch.setattr(CentreRun.objects, "bulk_create", write)
+
+    with pytest.raises(IntegrityError, match="write failed"):
+        collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
+
     assert store.asked == {CLOUDS: 1}
+    assert not CentreRun.objects.exists()

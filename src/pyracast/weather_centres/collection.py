@@ -12,9 +12,10 @@ from datetime import UTC, datetime, time, timedelta
 from time import monotonic
 from typing import Protocol
 
-from django.db import close_old_connections, connection
+from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.utils import timezone
 from dramatiq import Actor
+from psycopg.errors import UniqueViolation
 
 from pyracast.background.deadlines import PROVIDER_REQUEST
 from pyracast.background.failures import Deferrals, queue_full
@@ -83,7 +84,7 @@ _BID_ROADS = {
 # From 05:46 until the last look, the only reading of the morning.
 MORNING_WAIT = timedelta(minutes=4)
 LEAST_SECONDS = 20
-HISTORY_TURN_SECONDS = 120
+HISTORY_TURN_SECONDS = 100
 # Sources publish late by hours, never by days.
 GAP_AFTER = timedelta(days=2)
 # From the latest end of a reading: old runs have their turn, and the source its rest.
@@ -180,7 +181,11 @@ def _past(run: Run, now: datetime) -> bool:
 
 
 def next_run(
-    now: datetime, *, without: Collection[int] = (), tries: Mapping[int, int] | None = None
+    now: datetime,
+    *,
+    without: Collection[int] = (),
+    tries: Mapping[int, int] | None = None,
+    past_only: bool = False,
 ) -> Run | None:
     """The newest run not on record; an old one that failed waits until all were tried."""
     points = set(_points())
@@ -214,7 +219,11 @@ def next_run(
 
     live = [run for run in _wanted(now, in_time) if wanted(run)]
     history = [run for run, _points in past_work(now, points, point_rows, boxes=boxes)]
-    absent = [run for run in (*live, *history) if run.job not in without]
+    absent = [
+        run
+        for run in (*live, *history)
+        if run.job not in without and (not past_only or _past(run, now))
+    ]
     tried = tries or {}
     absent.sort(
         key=lambda run: (
@@ -277,29 +286,28 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
         if not batch or not _past(run, timezone.now()):
             _deliver(run, paid_meter)
             return
-        attempted: set[int] = set()
         while until - monotonic() >= LEAST_SECONDS:
-            _deliver(run, paid_meter, until=until)
-            attempted.add(run.job)
+            if not _deliver(run, paid_meter, until=until):
+                break
             now = timezone.now()
             if until - monotonic() < LEAST_SECONDS or _in_update_window(now, LEAST_SECONDS):
                 break
             with limited_transaction(QUERY_LIMIT):
-                following = next_run(now, without=attempted)
-            if following is None or not _past(following, now):
+                following = next_run(now, past_only=True)
+            if following is None:
                 break
             run = following
 
 
-def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> None:
+def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> bool:
     point_run = run.source in POINT_SOURCES and run != bid_run(run.day)
     if not point_run and _held(run):
-        return
+        return False
     points = _points(run)
     now = timezone.now()
     past = _past(run, now)
     if run.source == Source.WEATHERNEXT and run.day < FIRST_WEATHERNEXT_DAY:
-        return
+        return False
     boxes = (
         WeatherNextBox.objects.defer("content").in_bulk(
             [wanted.starts_at for wanted in weathernext_runs(run.day)] if past else [run.starts_at]
@@ -310,28 +318,29 @@ def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> 
     part = 0
     if point_run:
         if not points:
-            return
+            return False
         held = point_coverage(now, day=run.day)
         cover = held.get(run, Coverage())
         part = cover.last_part + 1
         if past:
             work = dict(work_on_day(run.day, set(points), points_in_box(points), held, boxes=boxes))
             if run not in work:
-                return
+                return False
             points = sorted(work[run])
         else:
             points = sorted(set(points) - cover.points - cover.gaps)
             if not points or cover.archive_gap:
-                return
+                return False
     now = timezone.now()
     seconds = _seconds_for(run, now)
     started = monotonic()
     if until is not None:
         seconds = min(seconds, until - started)
     if seconds < LEAST_SECONDS:
-        return
+        return False
+    box_stored = False
     if run.source == Source.WEATHERNEXT:
-        results = _read_weathernext(
+        results, box_stored = _read_weathernext(
             run, points, now, seconds, paid_meter, boxes.get(run.starts_at), past=past
         )
     elif run.source == Source.CLOUD_LAYERS:
@@ -339,11 +348,23 @@ def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> 
     else:
         row = _read(run, points, now, seconds)
         results = [row] if row is not None else []
+    if not results:
+        return box_stored
     for offset, row in enumerate(results):
         row.part = part + offset
         row.seconds = round(monotonic() - started, 1)
         row.read_at = timezone.now()
-    CentreRun.objects.bulk_create(results, ignore_conflicts=True)
+    try:
+        with transaction.atomic():
+            CentreRun.objects.bulk_create(results)
+    except IntegrityError as error:
+        cause = error.__cause__
+        if (
+            isinstance(cause, UniqueViolation)
+            and cause.diag.constraint_name == "centrerun_run_uniq"
+        ):
+            return box_stored
+        raise
     for row in results:
         logger.info(
             "centre_run_kept source=%s run=%s road=%s gap=%s seconds=%s bytes=%s "
@@ -357,6 +378,8 @@ def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> 
             0 if row.gap else len(points),
             0 if row.gap else len(row.layout.get("points", ())),
         )
+
+    return True
 
 
 def _held(run: Run) -> bool:
@@ -481,17 +504,18 @@ def _read_weathernext(
     box: WeatherNextBox | None,
     *,
     past: bool,
-) -> list[CentreRun]:
+) -> tuple[list[CentreRun], bool]:
+    stored = False
     bid = run == bid_run(run.day)
     if bid and now >= last_use(run):
-        return [_gap(run, Gap.MISSING)]
+        return [_gap(run, Gap.MISSING)], stored
     if box is None:
         left = seconds
         if not past and now < last_use(run):
             left = min(left, (last_use(run) - now).total_seconds())
         try:
             answer = read_apart(run, Road.GOOGLE, [], seconds=left)
-            box, _ = WeatherNextBox.objects.get_or_create(
+            box, stored = WeatherNextBox.objects.get_or_create(
                 starts_at=run.starts_at,
                 defaults={
                     "published_at": answer.published_at,
@@ -504,19 +528,19 @@ def _read_weathernext(
             _log_not_read(run, Road.GOOGLE, error.code)
             if past and error.code in (NOT_READY, WRITTEN_LATE, "invalid_provider_schema"):
                 if error.code == NOT_READY and now.astimezone(UTC).date() < run.day:
-                    return []
-                return [_gap(run, _FAILURES.get(error.code, Gap.MISSING))]
+                    return [], stored
+                return [_gap(run, _FAILURES.get(error.code, Gap.MISSING))], stored
     rows: list[CentreRun] = []
     if box is not None:
         if past and box.published_at > datetime.combine(run.day, time(), UTC):
-            return [_gap(run, Gap.MISSING)]
+            return [_gap(run, Gap.MISSING)], stored
         cut = cut_box(box, points)
         if past:
-            return _point_rows(run, points, Road.GOOGLE, cut)
+            return _point_rows(run, points, Road.GOOGLE, cut), stored
         if cut:
             remaining = sorted(set(points) - set(point_pairs(cut.layout["points"])))
             if not remaining:
-                return [_row(run, Road.GOOGLE, cut)]
+                return [_row(run, Road.GOOGLE, cut)], stored
             if not bid:
                 rows.append(_row(run, Road.GOOGLE, cut))
                 points = remaining
@@ -526,15 +550,15 @@ def _read_weathernext(
         or not run.starts_at + _weathernext_roads(run)[Road.PAID] <= now < last_use(run)
         or _in_update_window(now, most_seconds(run.source))
     ):
-        return rows
+        return rows, stored
     try:
         rows.extend(_from_the_paid_service(run, points, paid_meter))
     except RunReplacedError:
         if bid:
-            return [_gap(run, Gap.MISSING)]
+            return [_gap(run, Gap.MISSING)], stored
     except OpenMeteoError as error:
         _log_not_read(run, Road.PAID, error.code)
-    return rows
+    return rows, stored
 
 
 def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> list[CentreRun]:

@@ -13,9 +13,11 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
   had their turn.
 - The job has no row and no lease: the run that is not kept yet is the work, so a lost message is sent again.
   `collect_centre_run` reads one run at a time, the day ahead first, then the days a forecast looks back for
-  similar hours. A history turn processes several runs within its time budget and yields to live work. Nothing starts that could still run in the update window. The one exception is the Met Office
-  run of 00 UTC, which arrives minutes before the last look: its reading waits for it on one road and ends
-  there. The evening run stands in until then.
+  similar hours. A history turn has 100 seconds and continues while each read stores a run, a box
+  or a gap. The dispatcher gives live runs first call on the next turn. Nothing starts that could
+  still run in the update window. The one exception is the Met Office run of 00 UTC, which
+  arrives minutes before the last look: its reading waits for it on one road and ends there. The
+  evening run stands in until then.
 - Each reading of files is a process of its own at the lowest priority, with limits of time and memory
   (`src/pyracast/weather_centres/reading`), since damaged bytes can crash a decoder.
 - Met Office values changed with one run from the mean of the hour after the stamp to the light at the stamp.
