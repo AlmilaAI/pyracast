@@ -89,8 +89,8 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
             "“2026-13 sayılı teklifi ve sorumluluk sınırı dâhil hizmet koşullarını kabul ediyoruz”"  # noqa: RUF001 -- Turkish copy.
             in text
         )
-        assert "Kabul etmezseniz ücret doğmaz." in text
         assert "sona erer" not in text
+    assert "Kabul etmezseniz ücret doğmaz." in first
     assert (
         "Diğer zararlar için toplam sorumluluğumuz yıllık bedel olan 84.000 TL’yi aşmaz."  # noqa: RUF001 -- Turkish copy.
         in second
@@ -106,7 +106,7 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
     assert "Fatura ödenmezse e-postayla bildirerek yeni tahminleri durdurabiliriz" in second
     assert "kesinti için başka tazminat veya indirim istenemez" in second
     assert "taahhütsüz" not in second
-    assert "sayfasındadır.\n\nSaygılarımla,\n" in mail.text  # noqa: RUF001 -- Turkish copy.
+    assert "kadar geçerlidir.\n\nSaygılarımla,\n" in mail.text  # noqa: RUF001 -- Turkish copy.
     assert "Deniz Örnek" in first
     assert "Örnek Mah. No: 1" in first
     assert "Örnek Enerji Üretim A.Ş." in second

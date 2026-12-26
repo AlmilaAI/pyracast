@@ -12,5 +12,5 @@ Ertesi günün saatlik üretim tahminini uygulamada görürsünüz.
 
 Uygunsa, şirketinizi temsile yetkili kişinin {{ offer.seller.mailbox }} adresine “{{ offer.acceptance }}” yazması, adını ve görevini eklemesi yeterlidir. Bu e-postayı yanıtlayabilir. Onayı başkası veriyorsa bu e-postayı ona iletin.
 
-Teklif {{ offer.last_day }} günü sonuna kadar geçerlidir; kabul tarihi bedeli ve dönemi değiştirmez. Kabul etmezseniz ücret doğmaz. Sorumluluk sınırı ve iade kuralları dâhil hizmet koşulları, ekteki teklifin 2. sayfasındadır.
+Teklif {{ offer.last_day }} günü sonuna kadar geçerlidir.
 {% endblock %}

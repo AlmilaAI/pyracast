@@ -42,8 +42,8 @@
                 "title": "Çalışma alanı, yönetici ve devir",
                 "paragraphs": [
                     "Her çalışma alanının tek yöneticisi olur. Üyeleri, yetkileri ve tahmin alıcılarını bu yönetici belirler. Giriş bilgilerinizi koruyun, izinsiz erişim şüphesini hemen bildirin; kullanıcılarınızın işlemlerinden siz sorumlusunuz.",
-                    "Yöneticiniz şirketten ayrılırsa yetki belgesiyle {email} adresine yazın. Belge yeterliyse yeni yöneticiyi atarız. Çıkarılan üyenin ortak kayıtları kalır.",
-                    "Şirketiniz satılır veya birleşirse yeni yetki belgeleriyle {email} adresine yazın; çalışma alanını devralana aktarabiliriz. Bu sözleşmeyi, ortağı veya yöneticisi olduğumuz bir şirkete ya da bu hizmeti devralana devredebiliriz; buna şimdiden izin verirsiniz.",
+                    "Yöneticiniz şirketten ayrılırsa yetki belgesiyle {email} adresine yazın, yenisini atayalım.",
+                    "Bu sözleşmeyi, ortağı veya yöneticisi olduğumuz bir şirkete ya da bu hizmeti devralana devredebiliriz; buna şimdiden izin verirsiniz.",
                     "Yöneticiniz hesabı olmayan kişileri de tahmin e-postalarına ekleyebilir; onları bilgilendirmek size aittir."
                 ]
             },
@@ -51,17 +51,16 @@
                 "id": "plants",
                 "title": "Santral yetkisi ve aynı santralde iki şirket",
                 "paragraphs": [
-                    "Yalnızca yetkili olduğunuz santrallerin bilgilerini, üretim dosyalarını ve alıcı adreslerini girin. Lisanslı santrallerde kamuya açık EPİAŞ kayıtlarını okuyabiliriz. Girdiğiniz bilgilerin doğruluğu size aittir. Girdiğiniz veriler, eklediğiniz alıcılar veya tahminleri paylaşmanız yüzünden bizden bir talepte bulunulursa, sizden kaynaklanan zararımızı karşılarsınız.",
-                    "Aynı santral için yetkili iki ayrı şirket, örneğin santral sahibi ile toplayıcı, ayrı çalışma alanları açabilir. Bu alanlar birbirinden ayrıdır."
+                    "Yalnızca yetkili olduğunuz santrallerin bilgilerini, üretim dosyalarını ve alıcı adreslerini girin. Girdiğiniz bilgilerin doğruluğu size aittir. Girdiğiniz veriler, eklediğiniz alıcılar veya tahminleri paylaşmanız yüzünden bizden bir talepte bulunulursa, sizden kaynaklanan zararımızı karşılarsınız.",
+                    "Aynı santral için yetkili iki ayrı şirket, örneğin santral sahibi ile toplayıcı, ayrı çalışma alanları açabilir."
                 ]
             },
             {
                 "id": "forecasts",
-                "title": "Tahminler, dış kaynaklar ve yöntem değişiklikleri",
+                "title": "Tahminler ve yöntem değişiklikleri",
                 "paragraphs": [
                     "Tahminler ve duruş uyarıları için doğruluk, üretim, gelir veya teslim saati garantisi vermeyiz. Tahminin tutmaması veya gecikmesi tek başına sözleşmeye aykırılık değildir. Planınızı vermeden önce web uygulamasındaki son yayını, birimleri, saatleri ve duruşları kontrol edin.",
                     "Adınıza bildirim veya piyasa işlemi yapmayız. Tahminleri şebeke veya santral güvenlik kumandasına otomatik bağlayamazsınız.",
-                    "EPİAŞ veya hava verisi eksik kaldığında tahmini eldeki verilerle hazırlayabiliriz.",
                     "Yöntemi, özellikleri ve ekranları, hizmetin temel işlevini azaltmadan değiştirebiliriz. Geçmiş günlerin tahminlerini yeniden hesaplayabiliriz."
                 ]
             },
@@ -203,8 +202,7 @@
                 "id": "sign-in",
                 "title": "Google ve Microsoft ile giriş",
                 "paragraphs": [
-                    "Google veya Microsoft ile giriş yaparsanız yalnızca sağlayıcı kimliğini ve e-posta adresinizi (varsa adınızı) alırız. Erişim veya yenileme belirteci saklamayız, posta kutunuza erişmeyiz.",
-                    "Hesabınızda şifre veya başka bir bağlı hesap varsa bağlantıyı kaldırabilirsiniz. Bunun için Hesap → Bağlı hesaplar bölümünü kullanın. Bağlantıyı kaldırmak çalışma alanı kayıtlarını silmez."
+                    "Google veya Microsoft ile giriş yaparsanız yalnızca sağlayıcı kimliğini ve e-posta adresinizi (varsa adınızı) alırız. Erişim veya yenileme belirteci saklamayız, posta kutunuza erişmeyiz."
                 ],
                 "links": [
                     {
@@ -355,7 +353,7 @@
                 "id": "security",
                 "title": "Güvenlik ve veri ihlali",
                 "paragraphs": [
-                    "Kanunun gerektirdiği teknik ve idari tedbirleri alırız: şifreli bağlantı, özetlenmiş şifreler ve yedekleme gibi. Tedbirleri, korumayı düşürmeden değiştirebiliriz.",
+                    "Kanunun gerektirdiği teknik ve idari tedbirleri alırız: şifreli bağlantı, özetlenmiş şifreler ve yedekleme gibi.",
                     "Şirketiniz adına işlediğimiz kişisel verilerde bir ihlal öğrenirsek gecikmeden size bildirir, değerlendirmeniz için gerekli bilgileri paylaşırız; Kurula ve ilgili kişilere bildirim şirketinize aittir."
                 ]
             },

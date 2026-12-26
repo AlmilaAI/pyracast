@@ -42,8 +42,8 @@
                 "title": "Workspace, administrator and transfer",
                 "paragraphs": [
                     "Each workspace has one administrator who decides members, permissions and forecast recipients. Protect your sign-in details and report suspected unauthorized access promptly; you are responsible for your users' actions.",
-                    "If your administrator leaves the firm, write to {email} with proof of authority. If the proof is sufficient, we assign the new administrator. Removing a member keeps shared records intact.",
-                    "If your company is sold or merges, write to {email} with new proof of authority; we may transfer the workspace to the acquiring company. We may assign this contract to a company we are a partner or manager of, or to whoever takes over this service; you consent to this in advance.",
+                    "If your administrator leaves the firm, write to {email} with proof of authority and we will assign a new one.",
+                    "We may assign this contract to a company we are a partner or manager of, or to whoever takes over this service; you consent to this in advance.",
                     "Your administrator may also add people without an account to forecast emails; informing them is your responsibility."
                 ]
             },
@@ -51,17 +51,16 @@
                 "id": "plants",
                 "title": "Plant authority and two firms on the same plant",
                 "paragraphs": [
-                    "Enter only plant details, production files and recipient addresses you are authorized to use. For licensed plants we may read public EPİAŞ records. The accuracy of the information you enter is your responsibility. If a claim is made against us because of data you entered, recipients you added or forecasts you shared, you cover the loss we suffer from your side.",
-                    "Two authorized companies, such as a plant owner and an aggregator, may open separate workspaces for the same plant. These workspaces are kept separate."
+                    "Enter only plant details, production files and recipient addresses you are authorized to use. The accuracy of the information you enter is your responsibility. If a claim is made against us because of data you entered, recipients you added or forecasts you shared, you cover the loss we suffer from your side.",
+                    "Two authorized companies, such as a plant owner and an aggregator, may open separate workspaces for the same plant."
                 ]
             },
             {
                 "id": "forecasts",
-                "title": "Forecasts, external sources and method updates",
+                "title": "Forecasts and method changes",
                 "paragraphs": [
                     "We give no guarantee of accuracy, output, revenue or delivery time for forecasts and outage alerts. A wrong or late forecast alone is not a breach of contract. Check the latest figures, units, hours and outages in the web app before filing your plan.",
                     "We do not file plans or trade for you. You may not connect forecasts automatically to grid or plant safety controls.",
-                    "When EPİAŞ or weather data are missing, we may prepare the forecast from the data available.",
                     "We may change the method, features and screens without reducing the core function of the service. We may recalculate forecasts for past days."
                 ]
             },
@@ -203,8 +202,7 @@
                 "id": "sign-in",
                 "title": "Google and Microsoft sign-in",
                 "paragraphs": [
-                    "If you sign in with Google or Microsoft, we receive only the provider ID and your email address (and name if provided). We store no access or refresh tokens and do not access your mailbox.",
-                    "You can disconnect it once your account has a password or another connected account. Go to Account → Connected accounts. Disconnecting does not delete workspace records."
+                    "If you sign in with Google or Microsoft, we receive only the provider ID and your email address (and name if provided). We store no access or refresh tokens and do not access your mailbox."
                 ],
                 "links": [
                     {
@@ -355,7 +353,7 @@
                 "id": "security",
                 "title": "Security and data breach",
                 "paragraphs": [
-                    "We take the technical and organizational measures required by law, such as encrypted connections, hashed passwords and backups. We may change these measures without reducing protection.",
+                    "We take the technical and organizational measures required by law, such as encrypted connections, hashed passwords and backups.",
                     "If we learn of a personal data breach affecting data we process for your company, we notify you without delay and share the information needed for your assessment; notifying the Board and affected people belongs to your company."
                 ]
             },
