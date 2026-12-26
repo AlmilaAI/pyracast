@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 
 from .models import CentreRun
 from .reading.weathernext_files import box_cell
-from .reads import CAME_IN_TIME
+from .reads import CAME_IN_TIME, FOR_TODAY
 from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
@@ -39,7 +39,7 @@ class Coverage:
 
 def point_coverage(now: datetime, *, day: date | None = None) -> dict[Run, Coverage]:
     first = now.astimezone(UTC).date() - (HISTORY_DAYS - 1) * DAY
-    base = CentreRun.objects.filter(source__in=POINT_SOURCES)
+    base = CentreRun.objects.filter(source__in=POINT_SOURCES).exclude(FOR_TODAY)
     rows = (
         (base.filter(day=day) if day is not None else base.filter(day__gte=first))
         .annotate(in_time=CAME_IN_TIME)

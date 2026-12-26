@@ -130,6 +130,7 @@ def read_source(
     known_at: datetime,
     recorded: RecordedRuns | None = None,
     include_bid: bool = False,
+    include_today: bool = False,
     missing: set[date] | None = None,
 ) -> SourceReading:
     """The newest runs that had come by `known_at` for the days from `first` until `day`; those
@@ -140,7 +141,14 @@ def read_source(
         since = day if source == Source.CLOUD_LAYERS else first
         place = Point(site.latitude, site.longitude)
         held = runs_by_day(
-            source, since, day, known_at, include_bid=include_bid, place=place, missing=missing
+            source,
+            since,
+            day,
+            known_at,
+            include_bid=include_bid,
+            include_today=include_today,
+            place=place,
+            missing=missing,
         )
         runs = list(held.values())
     return SourceReading(runs, site)

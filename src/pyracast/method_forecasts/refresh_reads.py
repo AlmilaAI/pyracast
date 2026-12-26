@@ -46,7 +46,7 @@ from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.stored_data import log_fault
 from pyracast.update_clock import bid_finish_end
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reads import covers
+from pyracast.weather_centres.reads import FOR_TODAY, covers
 from pyracast.weather_centres.runs import Source, bid_run
 
 from .assemble import CoverageIndex, canonical_json, morning_day_over
@@ -300,10 +300,16 @@ def refresh_plans(
     centres: dict[date, list[CentreRun]] = defaultdict(list)
     sources = sources_of(PRESENT_VERSION)
     bid_known = False
-    stored = CentreRun.objects.filter(source__in=sources, day__in=days)
+    stored = CentreRun.objects.filter(source__in=sources, day__in=days).exclude(
+        ~Q(day=today) & FOR_TODAY
+    )
     for run in stored.defer("content").order_by("starts_at", "-part"):
         held = run.published_at and run.published_at <= now and run.read_at <= now
-        if run.source == Source.WEATHERNEXT and run.starts_at == bid_run(tomorrow).starts_at:
+        if (
+            run.source == Source.WEATHERNEXT
+            and run.day == tomorrow
+            and run.starts_at == bid_run(tomorrow).starts_at
+        ):
             bid_known = bool(run.gap or held)
         if not run.gap and held:
             centres[run.day].append(run)

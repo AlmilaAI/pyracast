@@ -8,7 +8,7 @@ from abc import abstractmethod
 from collections import Counter
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from time import monotonic
 from typing import Protocol
 
@@ -20,6 +20,7 @@ from psycopg.errors import UniqueViolation
 from pyracast.background.deadlines import PROVIDER_REQUEST
 from pyracast.background.failures import Deferrals, queue_full
 from pyracast.db import limited_transaction
+from pyracast.epias import TIMEZONE
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherReceipt
 from pyracast.openmeteo.access import Access, Mode, configured_access
 from pyracast.openmeteo.client import ExchangeKind, ExchangeMeter, OpenMeteoError
@@ -305,7 +306,8 @@ def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> 
     point_run = run.source in POINT_SOURCES and run != bid_run(run.day)
     if not point_run and _held(run):
         return False
-    points = _points(run)
+    all_points = _points(run)
+    points = all_points
     now = timezone.now()
     past = _past(run, now)
     if run.source == Source.WEATHERNEXT and run.day < FIRST_WEATHERNEXT_DAY:
@@ -350,42 +352,98 @@ def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> 
     else:
         row = _read(run, points, now, seconds)
         results = [row] if row is not None else []
-    if not results:
-        return box_stored
-    for offset, row in enumerate(results):
-        row.part = part + offset
-        row.seconds = round(monotonic() - started, 1)
-        row.read_at = timezone.now()
+    if results:
+        for offset, row in enumerate(results):
+            row.part = part + offset
+            row.seconds = round(monotonic() - started, 1)
+            row.read_at = timezone.now()
+        if not _save_rows(results):
+            return box_stored
+        for row in results:
+            logger.info(
+                "centre_run_kept source=%s run=%s road=%s gap=%s seconds=%s bytes=%s "
+                "points_asked=%s points_kept=%s",
+                run.source.name,
+                run.starts_at.isoformat(),
+                row.road,
+                row.gap,
+                row.seconds,
+                row.downloaded_bytes,
+                0 if row.gap else len(points),
+                0 if row.gap else len(row.layout.get("points", ())),
+            )
+    if box_stored and _wants_today(run, now := timezone.now()):
+        # Older collectors combine both days' point coverage by initialisation.
+        covered = point_coverage(now, day=run.day).get(run, Coverage()).points
+        _deliver_today(run, [p for p in all_points if p in covered])
+    return bool(results) or box_stored
+
+
+def _save_rows(rows: list[CentreRun]) -> bool:
     try:
         with transaction.atomic():
-            CentreRun.objects.bulk_create(results)
+            CentreRun.objects.bulk_create(rows)
     except IntegrityError as error:
         cause = error.__cause__
         if (
             isinstance(cause, UniqueViolation)
             and cause.diag.constraint_name == "centrerun_run_uniq"
         ):
-            return box_stored
+            return False
         raise
-    for row in results:
+    return True
+
+
+def _wants_today(run: Run, now: datetime) -> bool:
+    return (
+        run.source == Source.WEATHERNEXT
+        and run == weathernext_runs(run.day)[0]
+        and now.astimezone(TIMEZONE).date() == run.day - DAY
+    )
+
+
+def _deliver_today(run: Run, points: Points) -> None:
+    today = run.day - DAY
+    if (
+        not points
+        or CentreRun.objects.filter(source=run.source, starts_at=run.starts_at, day=today).exists()
+    ):
+        return
+    now = timezone.now()
+    # Leave the shared collector one full turn for tomorrow before the morning pause.
+    if _in_update_window(now, MOST_SECONDS + most_seconds(Source.ICON)):
+        return
+    started = monotonic()
+    seconds = most_seconds(run.source)
+    try:
+        answer = read_apart(run, Road.GOOGLE, points, seconds=seconds, day=today)
+    except OpenMeteoError as error:
+        _log_not_read(run, Road.GOOGLE, error)
+        return
+    row = _row(run, Road.GOOGLE, answer, day=today)
+    row.part = 0
+    row.seconds = round(monotonic() - started, 1)
+    row.read_at = timezone.now()
+    if _save_rows([row]):
         logger.info(
-            "centre_run_kept source=%s run=%s road=%s gap=%s seconds=%s bytes=%s "
+            "centre_run_kept source=%s run=%s day=%s road=%s gap=%s seconds=%s bytes=%s "
             "points_asked=%s points_kept=%s",
             run.source.name,
             run.starts_at.isoformat(),
+            today.isoformat(),
             row.road,
             row.gap,
             row.seconds,
             row.downloaded_bytes,
-            0 if row.gap else len(points),
-            0 if row.gap else len(row.layout.get("points", ())),
+            len(points),
+            len(row.layout.get("points", ())),
         )
-
-    return True
 
 
 def _held(run: Run) -> bool:
-    return CentreRun.objects.filter(source=run.source, starts_at=run.starts_at).exists()
+    return CentreRun.objects.filter(
+        source=run.source, starts_at=run.starts_at, day=run.day
+    ).exists()
 
 
 def _points(run: Run | None = None) -> Points:
@@ -625,11 +683,11 @@ def _gap(run: Run, gap: Gap, points: Points | None = None) -> CentreRun:
     )
 
 
-def _row(run: Run, road: Road, answer: ReadRun) -> CentreRun:
+def _row(run: Run, road: Road, answer: ReadRun, *, day: date | None = None) -> CentreRun:
     return CentreRun(
         source=run.source,
         starts_at=run.starts_at,
-        day=run.day,
+        day=run.day if day is None else day,
         road=road.value,
         published_at=answer.published_at,
         first_seen_at=answer.first_seen_at,

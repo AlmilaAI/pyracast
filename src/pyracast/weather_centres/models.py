@@ -37,7 +37,7 @@ class CentreRun(models.Model):
     class Meta:
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.UniqueConstraint(
-                fields=("source", "starts_at", "part"), name="%(class)s_run_uniq"
+                fields=("source", "starts_at", "day", "part"), name="%(class)s_run_uniq"
             ),
             models.CheckConstraint(
                 condition=models.Q(source__in=[source.value for source in Source]),

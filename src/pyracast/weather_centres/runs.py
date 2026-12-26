@@ -77,9 +77,9 @@ class Run:
         hours, source = divmod(number, 10)
         return cls(Source(source), datetime.fromtimestamp(hours * 3600, UTC))
 
-    def hours_to(self, hour: int) -> int:
-        """From the run to an hour of its day."""
-        midnight = datetime.combine(self.day, time(), UTC)
+    def hours_to(self, hour: int, *, day: date | None = None) -> int:
+        """From the run to an hour of a UTC day."""
+        midnight = datetime.combine(self.day if day is None else day, time(), UTC)
         return (midnight - self.starts_at) // HOUR + hour
 
 

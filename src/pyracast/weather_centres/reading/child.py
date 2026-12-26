@@ -1,7 +1,7 @@
 from base64 import b64decode
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pyracast.background.child import program
@@ -39,16 +39,19 @@ def read_apart(
     *,
     seconds: float,
     wait: bool = False,
+    day: date | None = None,
 ) -> ReadRun:
     """The run over one road, read at low priority by a process that ends with its time."""
     seconds = min(seconds, most_seconds(run.source))
-    order = {
+    order: dict[str, Any] = {
         "job": run.job,
         "road": road.value,
         "points": points,
         "seconds": seconds - _LOADING_SECONDS,
         "wait": wait,
     }
+    if day is not None:
+        order["day"] = day.isoformat()
     answer: dict[str, Any] = answer_apart(PROGRAM, order, seconds)
     if refused := answer.get("refused_light"):
         log_refusal(run.source.name, run.starts_at.isoformat(), *refused)

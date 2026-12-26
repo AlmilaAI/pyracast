@@ -1,7 +1,7 @@
 """What the reading process does with its order."""
 
 from base64 import b64encode
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from time import monotonic, sleep
 from typing import Any
 
@@ -31,11 +31,13 @@ def answered(order: dict[str, Any]) -> dict[str, object]:
 
 def _read(order: dict[str, Any], seconds: float) -> dict[str, object]:
     first_seen_at = datetime.now(UTC)
+    day = date.fromisoformat(order["day"]) if "day" in order else None
     content, downloaded_bytes = read_run(
         Run.of_job(order["job"]),
         Road(order["road"]),
         [(latitude, longitude) for latitude, longitude in order["points"]],
         seconds=seconds,
+        day=day,
     )
     return {
         "published_at": str(content.published_at),

@@ -31,12 +31,14 @@ _SILENT_AFTER = timedelta(days=3)
 _QUERY_LIMIT = timedelta(seconds=2)
 # By the last look for the run's day.
 CAME_IN_TIME = Q(published_at__lte=F("day") - LAST_LOOK_BEFORE_DAY)
-_FOR_THE_BID = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
+# WeatherNext runs initialised on or after the day before their valid day never enter history.
+_AFTER_MORNING = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
+FOR_TODAY = Q(source=Source.WEATHERNEXT, starts_at__gt=F("day") - DAY)
 
 
 def _runs_of_the_morning() -> QuerySet[CentreRun]:
-    """Exclude the pre-bid run from morning history."""
-    return CentreRun.objects.exclude(_FOR_THE_BID)
+    """Exclude pre-bid and same-day WeatherNext runs from morning history."""
+    return CentreRun.objects.exclude(_AFTER_MORNING)
 
 
 def runs_by_day(
@@ -46,17 +48,23 @@ def runs_by_day(
     known_at: datetime,
     *,
     include_bid: bool = False,
+    include_today: bool = False,
     place: Point | None = None,
     missing: set[date] | None = None,
 ) -> dict[date, CentreRun]:
     """The newest available run for each day, checking the target point when supplied.
     The days before the last keep the run of their own morning, as the
-    corrections learnt them; WeatherNext's pre-bid run is only read for the target day when
-    `include_bid` is set and never enters history."""
-    base = CentreRun.objects if include_bid else _runs_of_the_morning()
-    history = CAME_IN_TIME & ~_FOR_THE_BID if include_bid else CAME_IN_TIME
-    held = base.filter(
-        Q(day=last) | history,
+    corrections learnt them; WeatherNext's pre-bid and same-day runs are only read for the target
+    day when explicitly requested and never enter history."""
+    if include_today:
+        target = Q(day=last)
+    elif include_bid:
+        target = Q(day=last) & ~FOR_TODAY
+    else:
+        target = Q(day=last) & ~_AFTER_MORNING
+    history = CAME_IN_TIME & ~_AFTER_MORNING
+    held = CentreRun.objects.filter(
+        target | history,
         source=source,
         day__range=(first, last),
         gap="",
@@ -85,7 +93,10 @@ def runs_by_day(
 def _first_parts_with_values() -> QuerySet[CentreRun]:
     kept = _runs_of_the_morning().filter(gap="")
     earlier_part = kept.filter(
-        source=OuterRef("source"), starts_at=OuterRef("starts_at"), part__lt=OuterRef("part")
+        source=OuterRef("source"),
+        starts_at=OuterRef("starts_at"),
+        day=OuterRef("day"),
+        part__lt=OuterRef("part"),
     )
     return kept.filter(~Exists(earlier_part))
 

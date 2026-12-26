@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import date
 from functools import partial
 from time import sleep
 
@@ -86,7 +87,12 @@ def _public_token() -> httpx.QueryParams:
 
 
 def read_run(
-    run: Run, road: Road, points: Sequence[tuple[float, float]], *, seconds: float
+    run: Run,
+    road: Road,
+    points: Sequence[tuple[float, float]],
+    *,
+    seconds: float,
+    day: date | None = None,
 ) -> tuple[Content, int]:
     """The run's values and the bytes read for them."""
     token = _public_token() if road == Road.AZURE else None
@@ -103,11 +109,11 @@ def read_run(
                         places = StoreObjects(store, _limits_for(run, seconds))
                         content = read_icon(objects, places, run, points)
                 case Source.WEATHERNEXT:
-                    content = read_weathernext_files(objects, run, points)
+                    content = read_weathernext_files(objects, run, points, day=day)
                 case _:
                     content = read_cloud_layers(objects, run, points)
         except ObjectMissingError:
             raise OpenMeteoError(NOT_READY, retryable=True) from None
     if content.published_at is None:
         raise unreadable()
-    return screen(run, content), objects.bytes
+    return screen(run, content, day=day), objects.bytes
