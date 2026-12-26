@@ -26,7 +26,6 @@ from pyracast.outreach.models import (
     LastMailDayEnd,
     Offer,
     OfferState,
-    OutreachMail,
 )
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import REMIND_AFTER, reminder_due
@@ -122,21 +121,24 @@ def _day(value: date) -> str:
     return date_format(value, "j F Y")
 
 
-def _payer(mail: OutreachMail) -> object:
-    """A renamed workspace stays one payer; a deleted one is no typed firm of the same name."""
-    return mail.tenant_id or (mail.of_workspace, mail.firm_name)
+def _payer(offer: Offer) -> object:
+    """A renamed workspace stays one payer; a deleted one is no typed firm of the same name.
+    Two owners in one adviser's workspace stay apart by their legal name."""
+    mail = offer.mail
+    firm: object = mail.tenant_id or (mail.of_workspace, mail.firm_name)
+    return firm, name_key(offer.legal_name)
 
 
 def also_open(invoice: Invoice, invoices: Sequence[Invoice]) -> str:
     """The firm's other unpaid invoices: one transfer may pay two of them."""
-    payer = _payer(invoice.offer.mail)
+    payer = _payer(invoice.offer)
     others = [
         other
         for other in invoices
         if other.pk != invoice.pk
         and other.cancelled_on is None
         and other.paid_on is None
-        and _payer(other.offer.mail) == payer
+        and _payer(other.offer) == payer
     ]
     if not others:
         return ""
