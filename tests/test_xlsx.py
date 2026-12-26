@@ -23,6 +23,7 @@ from pyracast.xlsx import (
     NumberCell,
     TableBlock,
     TableSheet,
+    TextCell,
     TimeCell,
     Workbook,
     clock_time,
@@ -49,7 +50,7 @@ SS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 def test_closed_cell_constructors_and_validation() -> None:
     assert text(None) is EMPTY
-    assert text("hello") == text("hello")
+    assert text("hello") == TextCell("hello")
     assert number(None) is EMPTY
     assert number(True) is EMPTY
     assert number(float("nan")) is EMPTY

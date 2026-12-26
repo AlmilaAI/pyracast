@@ -132,7 +132,8 @@ def number(value: int | float | Decimal | None, *, decimals: int = 0) -> NumberC
     numeric = float(value)
     if not isfinite(numeric):
         return EMPTY
-    return NumberCell(0.0 if numeric == 0.0 else numeric, decimals)
+    # Adding zero turns -0.0 into 0.0; Excel would show a minus sign.
+    return NumberCell(numeric + 0.0, decimals)
 
 
 def integer(value: int | None) -> NumberCell | EmptyCell:
