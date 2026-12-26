@@ -3,6 +3,8 @@
     "entry": [
         "playwright.config.ts",
         "tests/**/*.spec.ts",
+        "content-tools/*.test.ts",
+        "content-tools/market-register.ts",
         "integration/**/*.spec.ts",
         "production-tests/**/*.spec.ts",
         "testing/coverage-reporter.ts",
@@ -12,6 +14,7 @@
     ],
     "project": [
         "src/**/*.{ts,tsx}",
+        "content-tools/**/*.{ts,mjs}",
         "tests/**/*.ts",
         "integration/**/*.ts",
         "production-tests/**/*.ts",
@@ -19,5 +22,5 @@
         "eslint/**/*.mjs"
     ],
     "playwright": false,
-    "ignoreBinaries": ["uv"]
+    "ignoreBinaries": ["uv", "vale", "lychee"]
 }

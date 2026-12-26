@@ -1365,7 +1365,7 @@ def test_late_lower_weather_id_invalidates_an_idle_history_plan(weather: Weather
     assert weather.feeds(plant).get().entry_complete_at == AS_OF
 
 
-@pytest.mark.parametrize("case", ["night", "altitude", "zeros"])
+@pytest.mark.parametrize("case", ["night", "altitude", "night_zeros"])
 def test_only_usable_daylight_closes_a_young_trial(weather: WeatherScenario, case: str) -> None:
     now = weather.clock.now
     key = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY))
@@ -1377,11 +1377,14 @@ def test_only_usable_daylight_closes_a_young_trial(weather: WeatherScenario, cas
         data = weather_answer(request).json()
         if case == "altitude":
             data["elevation"] = 50000
-        for name, values in data["hourly"].items():
-            if name != "time":
-                data["hourly"][name] = [
-                    0.0 if case != "night" or i % 24 == 1 else None for i in range(len(values))
-                ]
+        if case == "night":
+            for name, values in data["hourly"].items():
+                if name != "time":
+                    data["hourly"][name] = [
+                        0.0 if i % 24 == 1 else None for i in range(len(values))
+                    ]
+        else:
+            data["hourly"]["shortwave_radiation"][1::24] = [0.0] * 3
         return httpx.Response(200, json=data)
 
     weather.answer = answer
@@ -1391,7 +1394,7 @@ def test_only_usable_daylight_closes_a_young_trial(weather: WeatherScenario, cas
     assert row.ghi[0] == 0.0
     assert not _receipt_rows(plant).exists()
     load.refresh_from_db()
-    if case == "zeros":
+    if case == "night_zeros":
         assert _breaker(load) == (0, None)
         assert history_rows("HostedRunRecheck").get().due_at is None
     else:
@@ -1445,7 +1448,6 @@ def test_summer_history_counts_a_complete_run_after_its_permanent_leading_gap(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.method_forecasts.weather_history_planning import quote_weather_history
-    from tests.support.hosted_weather import recorded_history
 
     day = date(2026, 6, 21)
     key = WeatherKey(Model.ECMWF_AIFS025_SINGLE, midnight(day))
@@ -1456,7 +1458,15 @@ def test_summer_history_counts_a_complete_run_after_its_permanent_leading_gap(
     keys = complete_horizon(day, day + 2 * DAY)
     annual = complete_horizon(weather.feeds(plant).get().entry_first_day, day + 2 * DAY)
     seed_held(plant, annual - {key}, fetched_at=weather.clock.now)
-    weather.answer = recorded_history
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        payload = weather_answer(request).json()
+        for name, values in payload["hourly"].items():
+            if name != "time":
+                values[:4] = [None] * 4
+        return httpx.Response(200, json=payload)
+
+    weather.answer = answer
     weather.slice(_load(weather, plant).pk)
 
     assert _sent(weather) == [key]

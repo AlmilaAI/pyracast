@@ -51,6 +51,7 @@ def web_static_stages(npm: str) -> list[Stage]:
         *lint_stages(npm),
         *typecheck_stages(npm),
         Stage("web Knip", [npm, "run", "knip"], WEB),
+        Stage("content tool tests", [npm, "run", "test:content"], WEB),
         build,
         Stage("web bundle budget", [npm, "run", "budget"], WEB, (build.name,)),
     ]

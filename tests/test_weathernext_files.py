@@ -12,6 +12,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres.reading import roads, weathernext_files
 from pyracast.weather_centres.reading.content import Content
 from pyracast.weather_centres.runs import Road, bid_run, last_use
+from pyracast.weather_centres.values import MISSING_LIGHT
 from tests.support.public_store import StoredObject
 from tests.support.weathernext import LIGHT
 from tests.support.weathernext_files import (
@@ -115,12 +116,16 @@ def test_the_archive_box_preserves_hourly_watts_for_later_point_cuts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     corners_and_middle = ((1258, 256), (1290, 350), (1323, 450))
+
+    def profile(offset: int) -> list[int]:
+        return [value // 2 + (offset if 9 <= i <= 11 else 0) for i, value in enumerate(LIGHT)]
+
     files = serve(
         monkeypatch,
         WeatherNextFiles(
             RUN,
             {
-                cell: tuple(value + offset if value > 10 else value for value in LIGHT)
+                cell: tuple(profile(offset))
                 for cell, offset in zip((*corners_and_middle, CELL), (0, 10, 20, 30), strict=True)
             },
         ),
@@ -130,14 +135,13 @@ def test_the_archive_box_preserves_hourly_watts_for_later_point_cuts(
 
     content, _ = roads.read_run(RUN, Road.GOOGLE, [], seconds=60)
 
-    assert content.layout == {"hours_end_utc": list(range(1, 25))}
+    assert content.layout["hours_end_utc"] == list(range(1, 25))
     assert content.published_at == published
     assert content.per_unit == 1
     assert content.values.shape == (24, 66, 195)
     for row, column, offset in ((0, 0, 0), (32, 94, 10), (65, 194, 20), (36, 82, 30)):
-        assert content.values[:, row, column].tolist() == [
-            value + offset if value > 10 else value for value in LIGHT
-        ]
+        assert content.values[:, row, column].tolist() == profile(offset)
+    assert (content.values[:, 0, 1] == MISSING_LIGHT).all()
 
 
 def test_an_hour_is_read_in_parts_of_one_version_no_further_than_the_point(

@@ -19,7 +19,7 @@ from pyracast.openmeteo.public_store.hours import rounded
 from pyracast.openmeteo.public_store.objects import StoreObjects, unreadable
 
 from ..runs import HOUR, Run, last_use
-from .content import Content
+from .content import Content, axis
 
 HOURS = 24
 _LEADS, _ROWS, _COLUMNS = 360, 1801, 3600
@@ -133,15 +133,14 @@ def _publication(run: Run, written: datetime | None, now: datetime) -> datetime 
 
 def _follows_the_sun(
     light: npt.NDArray[np.float32], run: Run, points: Sequence[tuple[float, float]]
-) -> bool:
+) -> npt.NDArray[np.bool_]:
     """Whether the hours and places are the ones meant: a shifted grid is as finite as this one."""
     midnight = np.datetime64(datetime.combine(run.day, time()), "s")
     starts = midnight + np.arange(HOURS) * np.timedelta64(1, "h")
     sun = np.stack([hour_mid_elevation(Site(*point, 0.0), starts) for point in points])
-    return bool(
-        (light[sun > _CLEAR_OF_THE_HORIZON_DEGREES] > 0).all()
-        and (light[sun < -_CLEAR_OF_THE_HORIZON_DEGREES] <= _MOST_NIGHT_LIGHT).all()
-    )
+    return ((sun <= _CLEAR_OF_THE_HORIZON_DEGREES) | (light > 0)).all(axis=1) & (
+        (sun >= -_CLEAR_OF_THE_HORIZON_DEGREES) | (light <= _MOST_NIGHT_LIGHT)
+    ).all(axis=1)
 
 
 def read_weathernext_files(
@@ -176,12 +175,18 @@ def read_weathernext_files(
             box[hour] = globe[
                 _FIRST_ROW : _LAST_ROW + 1, _FIRST_COLUMN : _LAST_COLUMN + 1
             ] / np.float32(HOUR.total_seconds())
-    if not _follows_the_sun(light, run, places):
+    follows_sun = _follows_the_sun(light, run, places)
+    if not follows_sun.any():
         raise unreadable()
     if points:
+        light[~follows_sun] = np.nan
         layout["points"] = [list(point) for point in points]
+    else:
+        layout["latitudes"] = axis(35.8, 0.1, BOX_SHAPE[1])
+        layout["longitudes"] = axis(25.6, 0.1, BOX_SHAPE[2])
+    values = light if box is None else box
     return Content(
-        rounded(light if box is None else box, 1),
+        np.where(values < 0, values, rounded(values, 1)),
         layout,
         published or _now(UTC),
         per_unit=1,

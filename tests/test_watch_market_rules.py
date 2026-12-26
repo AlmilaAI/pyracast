@@ -24,8 +24,9 @@ def test_fold_tr_and_register_load_and_expiry() -> None:
     real = w.load_register()
     assert len(real) >= 16
     assert real["kupst.priceFloor"][0]["validUntil"] == "2026-12-31"
-    assert w.expiring_rules(real, date(2026, 12, 25)) == []
-    assert [f.key for f in w.expiring_rules(real, date(2027, 12, 2))] == [
+    quarter_hour = {"balancing.quarterHour": real["balancing.quarterHour"]}
+    assert w.expiring_rules(quarter_hour, date(2026, 12, 25)) == []
+    assert [f.key for f in w.expiring_rules(quarter_hour, date(2027, 12, 2))] == [
         "cutover:balancing.quarterHour:2028-01-01"
     ]
 

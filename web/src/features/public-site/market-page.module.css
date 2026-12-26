@@ -20,17 +20,26 @@
     text-underline-offset: 3px;
 }
 .rates {
+    width: 100%;
     min-width: 0;
+    margin: var(--space-5) 0;
     font-size: 0.9rem;
 }
 .rates :is(th, td) {
-    padding: var(--space-2-6) var(--space-2) var(--space-2-6) 0;
+    padding: var(--space-2-6) var(--space-3) var(--space-2-6) 0;
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
     white-space: normal;
     background: none;
 }
-.rates :is(th, td):not(:first-child) {
+.rates :is(th, td):last-child {
+    padding-right: 0;
+}
+.rates [data-align="right"] {
     text-align: right;
-    white-space: normal;
+}
+.rates [data-align="center"] {
+    text-align: center;
 }
 .steps {
     margin: var(--space-4) 0 0;
@@ -59,39 +68,35 @@
     font-size: 0.9rem;
     color: var(--ink);
 }
-.status {
-    display: grid;
-}
-.status > span {
-    grid-area: 1 / 1;
-}
-.hiddenSlot {
-    visibility: hidden;
-    user-select: none;
-}
+.status,
 .faultSlot {
     display: grid;
-    align-items: center;
-    min-height: 44px;
 }
+.status > span,
 .faultSlot > * {
     grid-area: 1 / 1;
 }
+.hiddenSlot,
 .hiddenFault {
     visibility: hidden;
     user-select: none;
-    padding-left: var(--space-6-5);
+}
+.faultSlot,
+.faultCheck {
+    align-items: center;
+    min-height: 44px;
+}
+.hiddenFault,
+.faultCheck,
+.faultText {
     font-size: 0.9rem;
+}
+.hiddenFault {
+    padding-left: var(--space-6-5);
 }
 .faultCheck {
     display: flex;
     gap: var(--space-2);
-    align-items: center;
-    min-height: 44px;
-    font-size: 0.9rem;
-}
-.faultText {
-    font-size: 0.9rem;
 }
 .staticField {
     display: flex;
@@ -118,12 +123,13 @@
     line-height: 1.4;
     font-variant-numeric: tabular-nums;
 }
-.embedded .staticField {
+.embedded :is(.field, .staticField) {
     gap: var(--space-1);
     margin: 0;
     font-size: 0.85rem;
 }
-.embedded .staticField dd {
+.embedded :is(.field input, .field select, .staticField dd) {
+    height: 46px;
     border-radius: 6px;
     font-weight: 550;
 }
@@ -218,15 +224,8 @@
     font-size: 1.45rem;
     letter-spacing: -0.035em;
 }
-.embedded p,
-.embedded > label {
+.embedded p {
     font-size: 0.9rem;
-}
-.embedded > label {
-    display: flex;
-    gap: var(--space-2);
-    align-items: center;
-    min-height: 44px;
 }
 .embedded input[type="checkbox"] {
     accent-color: var(--ink);
@@ -235,14 +234,7 @@
     margin: 0;
     flex-shrink: 0;
 }
-.embedded .field {
-    gap: var(--space-1);
-    margin: 0;
-    font-size: 0.85rem;
-}
 .embedded .field input {
-    border-radius: 6px;
-    font-weight: 550;
     font-variant-numeric: tabular-nums;
 }
 .embedded .pair {
@@ -256,6 +248,23 @@
     color: var(--cream);
     padding: var(--space-2) var(--space-4);
     border-radius: 8px;
+}
+.total dl {
+    width: 100%;
+    margin: var(--space-2) 0 0;
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--neutral-0-a16);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+.total dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+.total dd {
+    margin: 0;
+    font-weight: 600;
 }
 .embedded output {
     color: var(--amber);
@@ -274,30 +283,37 @@
     color: var(--muted);
 }
 @media (prefers-color-scheme: dark) {
-    .embedded {
+    .embedded,
+    .calculator .total,
+    .quarantine,
+    .quarantineCompact {
         background: var(--forest-822);
     }
-    .embedded .field input,
-    .embedded .staticField dd,
-    .calculator .field :is(input, select, textarea),
-    .calculator .staticField dd {
-        background: var(--forest);
-        border-color: var(--green-267);
+    .calculator .total,
+    .calculator summary {
         color: var(--ink);
     }
-    .embedded .field span,
-    .calculator .field span {
-        color: var(--amber);
+    :is(.embedded, .calculator)
+        :is(.field :is(input, select, textarea), .staticField dd) {
+        background: var(--forest);
+        color: var(--ink);
+        border-color: var(--green-267);
     }
-    .calculator .total {
-        background: var(--forest-822);
-    }
+    :is(.embedded, .calculator) .field :global(.field-error),
     .calculator .total output {
         color: var(--amber);
     }
-    .calculator .span input,
-    .calculator input[type="checkbox"] {
+    :is(.embedded, .calculator) input[type="checkbox"],
+    .calculator .span input {
         accent-color: var(--amber);
+    }
+    .calculator .field :is(input, textarea)::placeholder {
+        color: var(--muted);
+    }
+    :is(.embedded, .calculator)
+        .field
+        :is(input, select, textarea)[aria-invalid="true"] {
+        border-color: var(--amber);
     }
 }
 .sources .source {
@@ -314,12 +330,6 @@
 .sources summary::marker {
     color: var(--muted);
 }
-.rates {
-    table-layout: fixed;
-}
-.rates th:first-child {
-    width: 54%;
-}
 .rates thead th {
     font-size: 0.85rem;
 }
@@ -332,7 +342,7 @@
 .rates td span {
     display: none;
 }
-@container (width < 20rem) {
+@container (width < 24rem) {
     .rates thead {
         position: absolute;
         clip-path: inset(50%);
@@ -343,15 +353,23 @@
     .rates tbody tr {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-1) var(--space-3);
+        padding-block: var(--space-2);
+        border-bottom: 1px solid var(--rule);
+    }
+    .rates tbody tr:last-child {
+        border-bottom: 0;
+    }
+    .rates tbody :is(th, td) {
+        border-bottom: 0;
+        padding: var(--space-1) 0;
     }
     .rates tbody th:first-child {
         grid-column: 1 / -1;
         width: auto;
-        border-bottom: 0;
-        padding-bottom: 0;
         font-weight: 600;
     }
-    .rates tbody td:not(:first-child) {
+    .rates tbody td[data-align] {
         text-align: left;
     }
     .rates td span {
@@ -369,4 +387,29 @@
     .embedded output {
         font-size: 1.2rem;
     }
+}
+.quarantine,
+.quarantineCompact {
+    border-left: 4px solid var(--amber);
+    background: var(--olive-100);
+    color: var(--ink);
+    padding: var(--space-3) var(--space-4);
+    border-radius: 6px;
+    font-size: 0.92rem;
+    line-height: 1.45;
+}
+.quarantine {
+    margin-block: var(--space-4);
+}
+.quarantineCompact {
+    margin-top: var(--space-2);
+    font-size: 0.85rem;
+}
+:is(.quarantine, .quarantineCompact) p {
+    margin: 0;
+}
+:is(.quarantine, .quarantineCompact) a {
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }

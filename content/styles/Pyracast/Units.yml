@@ -1,0 +1,8 @@
+extends: existence
+message: "Birim veya yüzde yazımı hatalı: '%s' -> Türkçe yüzde önde ('%8'), birimler büyük-küçük harfe uygun ('MWh', 'kWh', 'MW', 'kW', 'TL/MWh') yazılır"
+level: error
+ignorecase: false
+nonword: true
+tokens:
+  - '\b\d+(?:[.,]\d+)?\s*%'
+  - '\b(?:mwh|kwh|tl/mwh|tl/kwh|Mwh|Kwh|Kw)\b'

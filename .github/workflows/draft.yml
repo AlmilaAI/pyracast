@@ -199,6 +199,10 @@ jobs:
         working-directory: web
         timeout-minutes: 7
         run: bash ../.github/scripts/install_chromium.sh
+      - name: Install the content checkers
+        id: content_tools
+        timeout-minutes: 5
+        run: bash .github/scripts/install_content_tools.sh
       - name: Build the app for the changed specs
         id: build
         if: *after-web-dependencies

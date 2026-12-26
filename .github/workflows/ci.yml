@@ -913,6 +913,10 @@ jobs:
         timeout-minutes: 7
         run: bash ../.github/scripts/install_chromium.sh
         working-directory: web
+      - name: Install the content checkers
+        id: content_tools
+        timeout-minutes: 5
+        run: bash .github/scripts/install_content_tools.sh
       - name: Build and run the web coverage tests
         id: build_and_test
         timeout-minutes: 18
@@ -955,6 +959,7 @@ jobs:
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
           OUTCOME_chromium: ${{ steps.chromium.outcome }}
+          OUTCOME_content_tools: ${{ steps.content_tools.outcome }}
           OUTCOME_build_and_test: ${{ steps.build_and_test.outcome }}
           OUTCOME_traces: ${{ steps.traces.outcome }}
           OUTCOME_evidence: ${{ steps.evidence.outcome }}

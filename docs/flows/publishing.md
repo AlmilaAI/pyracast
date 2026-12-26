@@ -1,22 +1,40 @@
 # Publishing guides and rules
 
-This document describes the content delivery road: packaging verified content bundles from the protected `content` branch and synchronizing them onto the host's `/var/lib/pyracast/content` directory, mounted read-only into `web` at `/content`.
+Guides, pictures and dated market-rule values publish through the protected `content` branch without building images or restarting containers. Changes pass checks in under a minute and appear on the site one to two minutes after merge.
 
-## Delivery pipeline
+## Files on the `content` branch
 
-- `.github/workflows/content.yml` runs on pull requests to and pushes on `content`. It checks out the commit running in production (from GitHub `production` deployments), rejects changes outside `content/` or a committed bundle, validates and compiles the bundle, and passes the compiled package artifact to `publish`.
-- `publish` runs `scripts/publish_content.py` using the workflow's `github.run_number` as the package sequence number (never `live + 1`). A second attempt of the same run replaces its own `content-<seq>` tarball (`--clobber`), writes the `content-live` `manifest.json` pointer with retries, and heals a missing pointer on the next run or when a run is started again.
-- App releases perform no network download for content: `deploy/install-release.sh` only ensures `/var/lib/pyracast/content` exists and installs `pyracast-content.service` and `pyracast-content.timer` alongside the other systemd units.
+| Path | Holds |
+| --- | --- |
+| `content/TR/tr/<slug>.md` | One Turkish guide per file (schema, tags and placeholders in `content/README.md`) |
+| `content/media/<file>` | Guide images (`.webp`, `.png`, `.jpg`, `.svg`, lowercase `[a-z0-9._-]`) |
+| `content/rules/TR/rules.json` | Dated legal values, sources, observations and optional `underReview` quarantine |
+| `content/withdrawn.json` | Permanently withdrawn slugs (`{"slugs": [...]}`) |
+| `indexnow-key.txt` in the same folder | Optional public IndexNow key (8–128 `[A-Za-z0-9-]`), served at `/indexnow-key.txt` |
 
-## Host sync, rollback and watchdog
+Never commit the compiled bundle: the workflow makes it when it publishes and local tooling builds it on demand.
 
-- Every minute `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync`, which fetches `manifest.json` of the `content-live` release, verifies archive size, SHA-256, safe tar paths, `schemaVersion` and withdrawals, unpacks beside earlier releases, flips `current` atomically, and notifies IndexNow of changed URLs.
-- The served release folder is never deleted: if `current` already points to `releases/<seq>`, sync only writes `state.json`.
-- `state.json` records `last_succeeded` only when a run reaches that manifest, understands it and succeeds. `deploy/watchdog.py` emits `pyracast_content_sync_unhealthy` if `pyracast-content.timer` is inactive or `last_succeeded` is older than 10 minutes.
+## Check locally and open a pull request
+
+Create a branch from `content`, edit files under `content/`, and run from the repository root:
+
+```bash
+npm --prefix web run check:content
+npm --prefix web run content:impact -- --source <sourceId>
+```
+
+Fix any gate issue and open a pull request targeting `content`. `.github/workflows/content.yml` checks out the validator commit currently running in production (from GitHub `production` deployments), rejects any change outside `content/`, and hands the compiled bundle to `publish` as an artifact. An app release performs no network download for content and never waits on or fails because of `content`.
+
+After the merge `publish` runs `scripts/publish_content.py` using `github.run_number` as the package sequence number. A second attempt of the same run replaces its own `content-<seq>` tarball, writes `manifest.json` of the `content-live` release with retries, and heals a missing pointer on the next run or when a run is started again. Every minute `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync`, which verifies size, SHA-256, safe archive paths, `schemaVersion` and withdrawals, unpacks beside earlier releases, never deletes the currently served folder, flips `current` atomically, and notifies IndexNow of changed URLs. `deploy/watchdog.py` alerts if the timer stops or `last_succeeded` (the last run that reached and understood that manifest) is older than 10 minutes.
+
+## Going back and withdrawing an article
+
+- **Normal rollback:** open a `git revert` pull request on `content`. Merging publishes a higher sequence number that replaces the mistake within two minutes.
 - **Immediate host rollback:** on the VM as root, run `python3 /opt/pyracast/current/deploy/content_sync.py rollback` (or pass a sequence number). The timer remembers the rejected high-water sequence and will not flip back until a newer merge publishes.
+- **Withdraw a text:** remove its `.md` file and add its slug to `content/withdrawn.json`. Both CI and host rollback refuse to resurrect a withdrawn slug, and the site answers `410 Gone` with `noindex`.
 
-## First day
+## Starting anew and raising `schemaVersion`
 
-1. Land and deploy this delivery road so `/var/lib/pyracast/content` is mounted and `pyracast-content.timer` is active while the site keeps serving built-in pages.
-2. From a checkout containing `content/` and the content compiler, run `bash scripts/setup-content-branch.sh` to create and protect `content` and publish initial `content-1` + `content-live`. Wait for `pyracast-content.timer` (about one minute) to populate `/var/lib/pyracast/content/current/bundle.json`.
-3. Land the site change that reads `/content` from disk once `/var/lib/pyracast/content/current/bundle.json` is already present.
+- **A repository without the branch:** run `bash scripts/setup-content-branch.sh` from a checkout that holds `content/`. It seeds and protects the branch and publishes the first package.
+- **A new host:** guides answer `503` with `Retry-After: 60` until the timer's first sync, one to two minutes after the first release.
+- **Raising `schemaVersion`:** (1) deploy an app release that raises `SCHEMA_VERSION` while keeping `MIN_SCHEMA_VERSION` at the previous number (dual-read in `web/src/lib/content/blocks.ts` and `deploy/content_sync.py`); (2) merge a change to `content`, or start its last run again, so production's validator emits the new schema and the host swaps cleanly; (3) optionally raise `MIN_SCHEMA_VERSION` in a later app release.

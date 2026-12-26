@@ -6,6 +6,7 @@ inferred: the service's note has to name it before and after the answer.
 
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
+from typing import cast
 
 import numpy as np
 
@@ -13,12 +14,14 @@ from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.client import ExchangeMeter, OpenMeteoError, open_client
 from pyracast.openmeteo.ensemble_mean import HOURS, EnsembleMean, RunNote, unreadable
+from pyracast.openmeteo.light import log_refusal
 from pyracast.openmeteo.public_store.child import NOT_READY
 
 from ..runs import Run
 from ..values import packed
 from .child import ReadRun
-from .content import MOST_LIGHT
+from .content import MOST_LIGHT, Content
+from .light import RefusedLightError, screen
 
 # The service's servers take a new run one after the other.
 SETTLED_AFTER = timedelta(minutes=10)
@@ -58,16 +61,25 @@ def read_weathernext(
     }
     if not whole:
         raise unreadable()
-    values = np.array(list(whole.values()), dtype=np.float64)
+    raw = Content(
+        np.array(list(whole.values()), dtype=np.float64),
+        {"points": [list(point) for point in whole], "hours_end_utc": list(range(1, HOURS + 1))},
+        note.available_at,
+        per_unit=_PER_UNIT,
+    )
+    try:
+        checked = screen(run, raw)
+    except RefusedLightError as error:
+        log_refusal(run.source.name, run.starts_at.isoformat(), *error.summary)
+        raise
+    layout = dict(checked.layout)
+    if summary := cast(tuple[int, str] | None, layout.pop("refused_light", None)):
+        log_refusal(run.source.name, run.starts_at.isoformat(), *summary)
+        layout["refused_points"] = summary[0]
     return ReadRun(
         published_at=note.available_at,
         first_seen_at=first_seen_at,
         downloaded_bytes=0,
-        layout={
-            "points": [list(point) for point in whole],
-            "hours_end_utc": list(range(1, HOURS + 1)),
-            "shape": list(values.shape),
-            "per_unit": _PER_UNIT,
-        },
-        content=packed(values, _PER_UNIT),
+        layout=layout | {"shape": list(checked.values.shape), "per_unit": _PER_UNIT},
+        content=packed(checked.values, _PER_UNIT),
     )

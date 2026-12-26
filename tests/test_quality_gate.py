@@ -305,6 +305,7 @@ def test_gate_reports_independent_failures_and_runs_every_eligible_stage(
         (("next", "typegen"), root / "web"),
         (("tsc", "--noEmit"), root / "web"),
         (("run", "knip"), root / "web"),
+        (("run", "test:content"), root / "web"),
         (("run", "build"), root / "web"),
     ]
     assert len(web_commands) == len(expected)
@@ -418,7 +419,7 @@ def test_hosted_gate_requires_install_success_and_usable_web_tools(
     if outcome == "success" and modules and npm:
         assert result == 0
         assert len(schema) == 1
-        assert len(web) == 8
+        assert len(web) == 9
     else:
         assert result != 0
         assert not schema
@@ -431,6 +432,7 @@ def test_hosted_gate_requires_install_success_and_usable_web_tools(
             "Next type generation",
             "web TypeScript",
             "web Knip",
+            "content tool tests",
             "web build",
             "web bundle budget",
         ):

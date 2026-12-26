@@ -1,0 +1,7 @@
+extends: existence
+message: "Makine kalıbı '%s' kullanmayın -> Tek somut cümleyle yazın; 'sadece ... değil, aynı zamanda' yapısını bölün"
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - 'sadece [^.\n]{1,80} (?:değil|kalma\w*),?\s+aynı zamanda'

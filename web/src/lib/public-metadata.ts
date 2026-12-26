@@ -5,26 +5,19 @@ export const siteOrigin = "https://pyracast.app";
 export const siteName = "Pyracast";
 export const contactEmail = "info@pyracast.app";
 export const publicPages = ["home", "privacy", "terms"] as const;
+export const guideListPath = "/tr/rehber/";
+export const guideFeedPath = "/tr/rehber/feed.xml";
 
-// Pages about one market's law, written in that market's language only: they have no twin.
+// App-shipped market pages; guides live in content/ and load from bundle.json at runtime.
 export const marketPages = {
     guideIndex: {
         market: "TR",
         language: "tr",
-        path: "/tr/rehber/",
+        path: guideListPath,
         updated: "2026-12-26",
         title: "Rehberler ve hesaplayıcılar",
         description:
             "Güneş santraliniz için üretim planını ne zaman değiştirebileceğinizi öğrenin ve plandan sapmanın bedelini hesaplayın.",
-    },
-    kupstGuide: {
-        market: "TR",
-        language: "tr",
-        path: "/tr/rehber/kupst-nedir/",
-        updated: "2026-12-25",
-        title: "KÜPST nedir, nasıl hesaplanır?",
-        description:
-            "Güneş santralinde plandan sapmanın bedeli: KÜPST formülü, taban fiyat, santral türüne göre tolerans ve katsayı, rakamlı örnek ve dayandığı maddeler.",
     },
     kupstCalculator: {
         market: "TR",
@@ -46,7 +39,7 @@ export const marketPages = {
         description: string;
     }
 >;
-export type MarketPage = keyof typeof marketPages;
+type MarketPage = keyof typeof marketPages;
 export type PublicPage = (typeof publicPages)[number] | MarketPage;
 
 const marketPageNames = Object.keys(marketPages) as MarketPage[];
@@ -118,12 +111,7 @@ const descriptions = {
     },
 };
 
-export function previewImage(language: Language, page: PublicPage) {
-    if (page === "kupstGuide")
-        return {
-            url: "/identity/kupst.png",
-            alt: "KÜPST — Plandan sapmanın bedeli ne kadar? Güneş panellerinin ardında yükselen güneş.",
-        };
+export function previewImage(language: Language) {
     return language === "tr"
         ? {
               url: "/tr/opengraph-image",
@@ -141,7 +129,7 @@ export function publicMetadata(language: Language, page: PublicPage): Metadata {
         : descriptions[language][page];
     const canonical = publicPath(language, page);
     const twin = !isMarketPage(page);
-    const image = previewImage(language, page);
+    const image = previewImage(language);
     return {
         title: { absolute: `${title} | Pyracast` },
         description,
@@ -153,6 +141,9 @@ export function publicMetadata(language: Language, page: PublicPage): Metadata {
                     tr: publicPath("tr", page),
                     "x-default": publicPath("en", page),
                 },
+            }),
+            ...(page === "guideIndex" && {
+                types: { "application/atom+xml": guideFeedPath },
             }),
         },
         robots: { index: true, follow: true },

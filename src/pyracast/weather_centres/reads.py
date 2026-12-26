@@ -18,7 +18,7 @@ from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
 from .models import CentreRun
 from .runs import DAY, LAST_LOOK_BEFORE_DAY, Source, last_day_looked_for
-from .values import Values, unpacked
+from .values import MISSING_LIGHT, Values, unpacked
 
 logger = logging.getLogger(__name__)
 # One ten-kilometre cell can miss clouds over the plant.
@@ -181,7 +181,15 @@ def light_at(run: CentreRun, latitude: float, longitude: float, *, ring: int = 0
     """
     rows = _nearest(run.layout["latitudes"], latitude, ring=ring)
     columns = _nearest(run.layout["longitudes"], longitude, ring=ring)
-    light: Values = _values(run)[..., rows, columns].mean(axis=(-2, -1))
+    values = _values(run)[..., rows, columns]
+    present = values != MISSING_LIGHT
+    count = present.sum(axis=(-2, -1))
+    light: Values = np.divide(
+        values.sum(axis=(-2, -1), where=present),
+        count,
+        out=np.full(count.shape, np.nan),
+        where=count > 0,
+    )
     return light
 
 

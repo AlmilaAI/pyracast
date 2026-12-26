@@ -22,7 +22,7 @@ from pyracast.background.failures import Deferrals, queue_full
 from pyracast.db import limited_transaction
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherReceipt
 from pyracast.openmeteo.access import Access, Mode, configured_access
-from pyracast.openmeteo.client import ExchangeMeter, OpenMeteoError
+from pyracast.openmeteo.client import ExchangeKind, ExchangeMeter, OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import update_windows
@@ -40,6 +40,7 @@ from .point_history import (
     work_on_day,
 )
 from .reading.child import MOST_SECONDS, ReadRun, most_seconds, read_apart
+from .reading.light import RefusedLightError
 from .reading.paid_clouds import read_paid_clouds
 from .reading.weathernext import RunReplacedError, read_weathernext
 from .reading.weathernext_files import WRITTEN_LATE
@@ -85,6 +86,7 @@ _BID_ROADS = {
 MORNING_WAIT = timedelta(minutes=4)
 LEAST_SECONDS = 20
 HISTORY_TURN_SECONDS = 100
+PAID_WEATHERNEXT_READ_LIMIT = 6
 # Sources publish late by hours, never by days.
 GAP_AFTER = timedelta(days=2)
 # From the latest end of a reading: old runs have their turn, and the source its rest.
@@ -422,7 +424,7 @@ def _read(run: Run, points: Points, now: datetime, seconds: float) -> CentreRun 
                 wait=waiting,
             )
         except OpenMeteoError as error:
-            _log_not_read(run, road, error.code)
+            _log_not_read(run, road, error)
             if error.code in _FAILURES:
                 gaps.append(_FAILURES[error.code])
             continue
@@ -450,7 +452,7 @@ def _read_clouds(
     try:
         answer = read_apart(run, Road.AWS, points, seconds=seconds)
     except OpenMeteoError as error:
-        _log_not_read(run, Road.AWS, error.code)
+        _log_not_read(run, Road.AWS, error)
         if not _old(run, now):
             return []
         if error.code == NOT_READY and until - monotonic() >= PROVIDER_REQUEST.total_seconds():
@@ -486,7 +488,7 @@ def _buy_clouds(run: Run, points: Points, purpose: str, paid_meter: PaidMeter) -
             run, points, access, paid_meter(access, purpose=purpose, points=points), timezone.now
         )
     except OpenMeteoError as error:
-        _log_not_read(run, Road.PAID, error.code)
+        _log_not_read(run, Road.PAID, error)
         if error.code == "provider_run_unavailable":
             return [_gap(run, Gap.MISSING)]
         if gap := _sent_cloud_gap(run, purpose, error.code):
@@ -525,7 +527,7 @@ def _read_weathernext(
                 },
             )
         except OpenMeteoError as error:
-            _log_not_read(run, Road.GOOGLE, error.code)
+            _log_not_read(run, Road.GOOGLE, error)
             if past and error.code in (NOT_READY, WRITTEN_LATE, "invalid_provider_schema"):
                 if error.code == NOT_READY and now.astimezone(UTC).date() < run.day:
                     return [], stored
@@ -539,9 +541,9 @@ def _read_weathernext(
             return _point_rows(run, points, Road.GOOGLE, cut), stored
         if cut:
             remaining = sorted(set(points) - set(point_pairs(cut.layout["points"])))
-            if not remaining:
-                return [_row(run, Road.GOOGLE, cut)], stored
-            if not bid:
+            if not remaining or (bid and cut.layout.get("refused_points") == len(remaining)):
+                return _point_rows(run, points, Road.GOOGLE, cut), stored
+            if not bid or cut.layout.get("refused_points"):
                 rows.append(_row(run, Road.GOOGLE, cut))
                 points = remaining
     now = timezone.now()
@@ -557,15 +559,28 @@ def _read_weathernext(
         if bid:
             return [_gap(run, Gap.MISSING)], stored
     except OpenMeteoError as error:
-        _log_not_read(run, Road.PAID, error.code)
+        _log_not_read(run, Road.PAID, error)
     return rows, stored
 
 
 def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> list[CentreRun]:
+    purpose = f"weathernext:{run.job}"
+    # The paid servers switch to the named run at different times.
+    if (
+        WeatherReceipt.objects.filter(
+            purpose=purpose, exchange_kind=ExchangeKind.ENSEMBLE, possible_transmission=True
+        ).count()
+        >= PAID_WEATHERNEXT_READ_LIMIT
+    ):
+        return []
     access = configured_access()
-    answer = read_weathernext(run, points, access, paid_meter(access), timezone.now)
+    answer = read_weathernext(
+        run, points, access, paid_meter(access, purpose=purpose), timezone.now
+    )
     row = _row(run, Road.PAID, answer)
-    if run == bid_run(run.day) and len(row.layout["points"]) < len(points):
+    if run == bid_run(run.day) and len(row.layout["points"]) + row.layout.get(
+        "refused_points", 0
+    ) < len(points):
         # Google's files, which have every point, are asked again within minutes.
         raise OpenMeteoError(NOT_READY, retryable=True)
     # A server that lags behind the note still answers with the run before, also when a point
@@ -588,13 +603,15 @@ def _repeats(row: CentreRun, before: CentreRun) -> bool:
         return False
 
 
-def _log_not_read(run: Run, road: Road, code: str) -> None:
+def _log_not_read(run: Run, road: Road, error: OpenMeteoError) -> None:
+    if isinstance(error, RefusedLightError):
+        return
     logger.warning(
         "centre_run_not_read source=%s run=%s road=%s code=%s",
         run.source.name,
         run.starts_at.isoformat(),
         road.value,
-        code,
+        error.code,
     )
 
 

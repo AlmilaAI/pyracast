@@ -3,7 +3,8 @@
 ## Running the checks
 
 - `scripts/check.py` runs Python, API schema and web static checks before pytest. Only local runs skip web
-  checks when `web/node_modules` is missing.
+  checks when `web/node_modules` is missing. The static web checks run the Node coverage gate for
+  `web/content-tools/`. The browser and running site supply application coverage.
 - Each hosted Python part imports only the modules it runs. When `Python coverage`
   reports uneven parts or missing modules, run `uv run --locked python -m scripts.refresh_test_durations`.
 - Ordinary tests have a 360 s limit (`pyproject.toml`); the `migration` marker on `test_*_migration.py` and

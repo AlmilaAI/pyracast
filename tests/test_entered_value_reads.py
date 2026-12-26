@@ -38,7 +38,7 @@ from pyracast.method_forecasts.weather_history_eligibility import (
 from pyracast.openmeteo import fetch as openmeteo_fetch
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import open_client
-from pyracast.openmeteo.series import VARIABLES, Model
+from pyracast.openmeteo.series import Model
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import Values, latest_capacity
@@ -74,6 +74,7 @@ from tests.support.domain import NOW, declared_start
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant, recorded_access
+from tests.support.morning_history import _solar_answer, _solar_point
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, revert_token, write
 from tests.support.production_files import enter_observations
@@ -782,67 +783,6 @@ _GUARD_TODAY = date(2026, 12, 10)
 _GUARD_TOMORROW = date(2026, 12, 11)
 _GUARD_DAY = timedelta(days=1)
 _GUARD_TICK = timedelta(seconds=5)
-_GUARD_MODEL_FACTORS = {
-    Model.ICON_GLOBAL.value: 1.00,
-    Model.ECMWF_IFS025.value: 0.97,
-    Model.ECMWF_AIFS025_SINGLE.value: 1.03,
-    Model.GFS_GLOBAL.value: 0.95,
-}
-
-
-def _guard_solar_point(timestamp: datetime, model: str) -> tuple[float, float, float, float, float]:
-    local_hour = (timestamp.astimezone(UTC).hour + 3) % 24 + 0.5
-    if 6.0 < local_hour < 18.0:
-        curve = math.sin(math.pi * (local_hour - 6.0) / 12.0)
-        day_factor = 0.72 + 0.28 * ((timestamp.date().toordinal() % 7) / 6.0)
-        factor = _GUARD_MODEL_FACTORS.get(model, 1.0)
-        ghi = round(820.0 * curve * day_factor * factor, 2)
-        dni = round(650.0 * curve * day_factor * factor, 2)
-        dhi = round(170.0 * curve * (1.0 - 0.3 * day_factor), 2)
-        temp = round(18.0 + 6.0 * curve, 2)
-        return ghi, dni, dhi, temp, 3.0
-    return 0.0, 0.0, 0.0, 14.0, 2.5
-
-
-def _guard_solar_answer(request: httpx.Request) -> httpx.Response:
-    params = request.url.params
-    model = params["models"]
-    if "run" in params:
-        first = datetime.fromisoformat(params["run"]).replace(tzinfo=UTC)
-        hours = int(params["forecast_hours"])
-    else:
-        first = datetime.fromisoformat(params["start_hour"]).replace(tzinfo=UTC)
-        hours = 24
-    names = params["hourly"].split(",")
-    times = [first + offset * HOUR for offset in range(hours)]
-    samples = [_guard_solar_point(ts, model) for ts in times]
-    by_var = {
-        "shortwave_radiation": [s[0] for s in samples],
-        "direct_normal_irradiance": [s[1] for s in samples],
-        "diffuse_radiation": [s[2] for s in samples],
-        "temperature_2m": [s[3] for s in samples],
-        "wind_speed_10m": [s[4] for s in samples],
-    }
-    return httpx.Response(
-        200,
-        json={
-            "latitude": float(params["latitude"]),
-            "longitude": float(params["longitude"]),
-            "elevation": 1000,
-            "utc_offset_seconds": 0,
-            "hourly_units": {
-                "time": "iso8601",
-                **{name: variable.unit for name, variable in zip(names, VARIABLES, strict=True)},
-            },
-            "hourly": {
-                "time": [ts.replace(tzinfo=None).isoformat(timespec="minutes") for ts in times],
-                **{
-                    name: by_var.get(variable.value, [0.0] * hours)
-                    for name, variable in zip(names, VARIABLES, strict=True)
-                },
-            },
-        },
-    )
 
 
 def _seed_guard_tracker_with_net_export_history(
@@ -935,7 +875,7 @@ def _seed_guard_tracker_with_net_export_history(
         first_hour = datetime.combine(utc_day, time.min, UTC)
         for model in Model:
             samples = [
-                _guard_solar_point(first_hour + offset * HOUR, model.value) for offset in range(24)
+                _solar_point(first_hour + offset * HOUR, model.value) for offset in range(24)
             ]
             digest = hashlib.sha256(
                 f"{lat}:{lon}:{model.value}:fixed_24h:{first_hour.isoformat()}".encode()
@@ -977,7 +917,7 @@ def test_earlier_basis_values_leave_the_plant_short_without_extra_point_requests
 
     def handle(request: httpx.Request) -> httpx.Response:
         received.append(request)
-        return _guard_solar_answer(request)
+        return _solar_answer(request)
 
     transport = httpx.MockTransport(handle)
     monkeypatch.setattr(

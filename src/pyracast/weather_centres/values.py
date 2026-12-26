@@ -8,6 +8,8 @@ from math import prod
 import numpy as np
 import numpy.typing as npt
 
+MISSING_LIGHT = 4095
+
 type Values = npt.NDArray[np.float64]
 
 _MOST_BYTES = 8 * 1024 * 1024

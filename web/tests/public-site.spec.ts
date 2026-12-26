@@ -5,7 +5,12 @@ import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import exampleMail from "../src/features/public-site/example-mail.json";
-import { marketPages, publicMetadata } from "../src/lib/public-metadata";
+import {
+    guideListPath,
+    marketPages,
+    publicMetadata,
+} from "../src/lib/public-metadata";
+import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
 import enCore from "../messages/en/core.json";
 import trCore from "../messages/tr/core.json";
 
@@ -358,7 +363,14 @@ test("search discovery contains only public canonical pages", async ({
         },
         ...Object.values(marketPages).map(({ path, updated }) => ({
             loc: `https://pyracast.app${path}`,
-            lastmod: updated,
+            lastmod:
+                path === guideListPath
+                    ? latestGuideUpdate(readBundle().articles, updated)
+                    : updated,
+        })),
+        ...readBundle().articles.map(({ meta }) => ({
+            loc: `https://pyracast.app${meta.path}`,
+            lastmod: meta.updated,
         })),
     ]);
     expect(xml).toContain('hreflang="tr"');

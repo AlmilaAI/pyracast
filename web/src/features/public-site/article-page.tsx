@@ -6,23 +6,25 @@ import styles from "./public-site.module.css";
 
 type Heading = {
     language: PublicLanguage;
-    page: PublicPage;
+    page?: PublicPage;
+    languageHref?: string;
     title: string;
     intro: ReactNode;
     dated: ReactNode;
 };
-type ArticleSection = { id: string; title: string; content: ReactNode };
+type ArticleSectionView = { id: string; title: string; content: ReactNode };
 
 export function TitledPage({
     language,
     page,
+    languageHref,
     title,
     intro,
     dated,
     children,
 }: Heading & { children: ReactNode }) {
     return (
-        <SiteShell language={language} page={page}>
+        <SiteShell language={language} page={page} languageHref={languageHref}>
             <main id="main-content" className={styles.legalMain} tabIndex={-1}>
                 <a
                     className={styles.backLink}
@@ -47,7 +49,7 @@ export function ArticlePage({
     sections,
     closing,
     ...heading
-}: Heading & { sections: ArticleSection[]; closing: ReactNode }) {
+}: Heading & { sections: ArticleSectionView[]; closing: ReactNode }) {
     const { contents } = homeCopy[heading.language];
     return (
         <TitledPage {...heading}>
