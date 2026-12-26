@@ -13,6 +13,7 @@ Write code, documents and commits in English; explain progress and decisions to 
 - Keep views focused on access, input validation and serialization; place reusable selection and preparation policies in application functions. Use typed values at boundaries and avoid generic service or repository layers without a concrete need.
 - Give frontend components one workflow to own. Group state that changes together, use discriminated unions for mutually exclusive async states and derive values instead of keeping duplicate state.
 - CI runs on Ubuntu, the production system. Use focused local checks for fast feedback and run long or resource-intensive verification in CI. Do not infer OS or live-provider support from mocks or metadata.
+- Every text a person reads (screen, mail, file, legal page) helps that reader decide or act, or the law demands it. Leave out what the layout or a clear name already says, how things work inside and what is not offered; in doubt, leave it out.
 - Keep comments only for non-obvious contracts, units, external limits or hazards. No narrative comments, boilerplate docstrings or commented-out code.
 - Keep one short source of truth per decision; update existing documents instead of creating routine reports or speculative plans.
 - A change that makes a statement in a document false fixes or deletes it in the same pull request; `docs/README.md` says what belongs in a document.
