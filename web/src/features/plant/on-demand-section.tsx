@@ -1,6 +1,12 @@
 import dynamic from "next/dynamic";
+import { useTranslations } from "next-intl";
 import { useState, type ComponentType } from "react";
 import { sectionUnavailable } from "@/lib/on-demand";
+
+export function PlantSectionLoading() {
+    const t = useTranslations("PlantWorkspace");
+    return <p role="status">{t("loadingSection")}</p>;
+}
 
 // A section whose code already arrived renders at once: React shows a suspended one's loading text for at least 300 ms.
 export function onDemandSection<Props extends object>(

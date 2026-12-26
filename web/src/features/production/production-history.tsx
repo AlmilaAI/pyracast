@@ -13,6 +13,7 @@ import { localHourBounds, plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import type { Vocabulary } from "@/lib/vocabulary";
+import { PlantSectionLoading } from "@/features/plant/on-demand-section";
 import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import {
@@ -60,11 +61,13 @@ import {
 } from "./history/screen";
 import { ProductionSourceDetails } from "./history/source-details";
 
-const ProductionImport = dynamic(() =>
-    import("./production-import").then(
-        (module) => module.ProductionImport,
-        sectionUnavailable,
-    ),
+const ProductionImport = dynamic(
+    () =>
+        import("./production-import").then(
+            (module) => module.ProductionImport,
+            sectionUnavailable,
+        ),
+    { loading: PlantSectionLoading },
 );
 
 type Bounds = Pick<Interval, "starts_at" | "ends_at">;

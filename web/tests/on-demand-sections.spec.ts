@@ -465,6 +465,32 @@ test("loading the terms notice leaves the email change ready to submit", async (
     }
 });
 
+test("the plant forecast stays usable while the export dialog loads", async ({
+    page,
+}) => {
+    const script = await interceptScript(
+        page,
+        readingTexts("PlantExport"),
+        "held",
+    );
+    const dialog = page.getByRole("dialog", { name: "Export plant data" });
+    try {
+        await openForecast(page);
+        const exportData = page.getByRole("button", { name: "Export data" });
+        await exportData.click();
+        await script.reached;
+        await expect(
+            page.getByRole("navigation", { name: "Plant sections" }),
+        ).toBeVisible();
+        await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
+        await expect(exportData).toBeFocused();
+        await expect(dialog).toBeHidden();
+    } finally {
+        script.release();
+    }
+    await expect(dialog).toBeVisible();
+});
+
 test("a Turkish visit loads only the Turkish catalogue", async ({
     page,
     baseURL,
