@@ -992,5 +992,41 @@
         "receivedNote": "{address} bu e-postanın alıcıları arasındaysa artık tanıtım ve teklif e-postası göndermeyiz. Adresi yanlış yazdıysanız e-postayı yanıtlayabilirsiniz.",
         "forecastGoesOn": "Tahmin e-postası alıyorsanız o sürer.",
         "confirm": "Evet, dursun"
+    },
+    "DbpNotice": {
+        "requiredPlant": "Bu kesintide yaklaşık {mw} MW devre dışı. 30 MW ve üzeri kayıplar, ortaya çıkınca ya da kesinleşince en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da güncellenir. Pyracast bu girişi yapmaz.",
+        "possiblePlant": "Lisanslı bir tesiste kayıp 30 MW veya üzeriyse, ortaya çıkınca ya da kesinleşince en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da güncellenir. Pyracast bu girişi yapmaz.",
+        "requiredAggregator": "Bu kesintide yaklaşık {mw} MW devre dışı. 30 MW ve üzeri kayıpları toplayıcınıza hemen bildirin; DBP'ye o girer. Değişirse veya biterse toplayıcınıza yine bildirin. Pyracast bu bildirimi yapmaz.",
+        "possibleAggregator": "Kayıp 30 MW veya üzeriyse toplayıcınıza hemen bildirin; DBP'ye o girer. Değişirse veya biterse toplayıcınıza yine bildirin. Pyracast bu bildirimi yapmaz.",
+        "toggleFields": "DBP alanları",
+        "copyFields": "Alanları kopyala",
+        "copied": "Kopyalandı",
+        "copyFailed": "Kopyalanamadı. Alanları seçip kopyalayın.",
+        "openAnnouncement": "DBP duyurusunu aç",
+        "announcementNote": "Canlı açılış 1 Ocak 2027. Duyurudaki bağlantı deneme ortamına gider.",
+        "enterOnDbp": "DBP'de girin",
+        "enterHourOnDbp": "{date} — saati DBP'de girin",
+        "enterEndHourOnDbp": "Tahmini bitiş saatini DBP'de girin",
+        "enterReturnHourOnDbp": "{date} — tahmini bitiş saatini DBP'de girin",
+        "mwValue": "{mw} MW",
+        "planned": "Planlı",
+        "unplanned": "Plansız",
+        "fault": "Arıza",
+        "maintenance": "Bakım",
+        "other": "Diğer",
+        "active": "Aktif",
+        "fields": {
+            "facility": "Santral/Tesis",
+            "eic": "Santral/Tesis EIC Kodu",
+            "uevcb": "UEVÇB",
+            "plannedUnplanned": "Planlı/Plansız",
+            "faultMaintenance": "Arıza/Bakım",
+            "eventStatus": "Olay Durumu",
+            "startDate": "Başlangıç Tarihi",
+            "endDate": "Bitiş Tarihi",
+            "availableCapacity": "Kullanılabilir Kapasite",
+            "unavailableCapacity": "Kullanılmayan Kapasite",
+            "description": "Açıklama"
+        }
     }
 }

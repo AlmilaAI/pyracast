@@ -992,5 +992,41 @@
         "receivedNote": "If this email was sent to {address}, we will no longer write to it about offers or introductions. If you mistyped it, reply to the email.",
         "forecastGoesOn": "If you receive forecast emails, they go on.",
         "confirm": "Yes, stop them"
+    },
+    "DbpNotice": {
+        "requiredPlant": "About {mw} MW is out in this outage. Losses of 30 MW or more are entered on the Inside Information Platform (DBP) within 1 hour once known or confirmed, and updated there on any change or end. Pyracast does not file this.",
+        "possiblePlant": "If this is a licensed plant losing 30 MW or more, enter it on the Inside Information Platform (DBP) within 1 hour once known or confirmed, and update it there on any change or end. Pyracast does not file this.",
+        "requiredAggregator": "About {mw} MW is out in this outage. Notify your aggregator immediately for losses of 30 MW or more; they file on DBP, and notify them again on any change or end. Pyracast does not file this.",
+        "possibleAggregator": "If the loss is 30 MW or more, notify your aggregator immediately; they file on DBP, and notify them again on any change or end. Pyracast does not file this.",
+        "toggleFields": "DBP fields",
+        "copyFields": "Copy fields",
+        "copied": "Copied",
+        "copyFailed": "Could not copy. Select and copy the fields above.",
+        "openAnnouncement": "Open DBP announcement",
+        "announcementNote": "Live launch is 1 January 2027. The link in the announcement opens the test environment.",
+        "enterOnDbp": "Enter on DBP",
+        "enterHourOnDbp": "{date} — enter hour on DBP",
+        "enterEndHourOnDbp": "Enter estimated end hour on DBP",
+        "enterReturnHourOnDbp": "{date} — enter estimated end hour on DBP",
+        "mwValue": "{mw} MW",
+        "planned": "Planned",
+        "unplanned": "Unplanned",
+        "fault": "Fault",
+        "maintenance": "Maintenance",
+        "other": "Other",
+        "active": "Active",
+        "fields": {
+            "facility": "Power Plant / Facility",
+            "eic": "Power Plant / Facility EIC Code",
+            "uevcb": "UGSM",
+            "plannedUnplanned": "Planned / Unplanned",
+            "faultMaintenance": "Fault / Maintenance",
+            "eventStatus": "Event Status",
+            "startDate": "Start Date",
+            "endDate": "End Date",
+            "availableCapacity": "Available Capacity",
+            "unavailableCapacity": "Unavailable Capacity",
+            "description": "Description"
+        }
     }
 }
