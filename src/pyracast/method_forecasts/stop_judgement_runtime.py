@@ -8,14 +8,16 @@ from statistics import fmean
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Exists, OuterRef, QuerySet
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from dramatiq import Actor
+from psycopg.errors import LockNotAvailable
 
+from pyracast import provider_retry
 from pyracast.accounts.fairness import preferred
-from pyracast.background.claims import claim_unless_contended
+from pyracast.background.claims import claim_unless_contended, left_unclaimed
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
@@ -158,7 +160,16 @@ def deliver_stop_judgement(plant_id: int) -> None:
     utc_days = sorted({utc_day for day in days for utc_day in _lit_utc_days(claim, day)})
     try:
         all_asked = fetch_missing_light(point, utc_days, clock)
+    except OperationalError as error:
+        if not isinstance(error.__cause__, LockNotAvailable):
+            raise
+        left_unclaimed(error, "stop_judgement", plant_id)
+        _look_again(claim, provider_retry.next_retry_at(clock.now(), 0))
+        return
     except OpenMeteoError as error:
+        if error.code == "processing_busy":
+            _look_again(claim, provider_retry.next_retry_at(clock.now(), 0))
+            return
         log_failure(logger, "stop_light_unavailable", error, plant_id=plant_id, **error.log_fields)
         _look_again(claim, clock.now() + PROVIDER_RETRY)
         return
