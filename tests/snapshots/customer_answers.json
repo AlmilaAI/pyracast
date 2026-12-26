@@ -2417,6 +2417,7 @@
             "recipients": [
               "support-parity-forecast-operations-overnight-distribution@example.test"
             ],
+            "stopped": [],
             "workspace_recipients": [
               "support-parity-viewer@example.test"
             ]
@@ -2492,6 +2493,7 @@
             "recipients": [
               "support-parity-forecast-operations-overnight-distribution@example.test"
             ],
+            "stopped": [],
             "workspace_recipients": [
               "support-parity-viewer@example.test"
             ]
@@ -2813,6 +2815,12 @@
               "timezone": "Europe/Istanbul"
             }
           ]
+        }
+      ],
+      "/api/tenants/1/terms/": [
+        200,
+        {
+          "version": "2026-12-26"
         }
       ],
       "/api/tenants/1/trash/regions/": [
@@ -5406,6 +5414,13 @@
           ]
         }
       ],
+      "/api/tenants/1/terms/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
       "/api/tenants/1/trash/regions/": [
         403,
         {
@@ -5735,6 +5750,16 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/resume/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "address": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/restore/": [
         200,
         {
@@ -5800,6 +5825,16 @@
             "name": "This field is required.",
             "production_start": "Choose the production start date.",
             "site_equipment": "Choose one."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/terms/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "version": "This field is required."
           },
           "message": "Check the highlighted values and try again."
         }
@@ -6156,6 +6191,13 @@
           "message": "Only the workspace administrator can do this."
         }
       ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/resume/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/restore/": [
         403,
         {
@@ -6199,6 +6241,13 @@
             "site_equipment": "Choose one."
           },
           "message": "Check the highlighted values and try again."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/terms/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
         }
       ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/": [

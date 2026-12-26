@@ -32,6 +32,7 @@ from pyracast.plants.operations import set_plant_forecast_interval
 from tests.support.domain import System
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -174,6 +175,7 @@ def _assert_matches_golden(message: EmailMultiAlternatives, expected: dict[str, 
 @pytest.mark.parametrize("language", ["en", "tr"])
 @pytest.mark.parametrize("state", ["unversioned", "quarter_plant", "pinned_partial_loss"])
 def test_regular_mail_matches_base_captured_goldens(
+    fixed_stop_token: None,
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     stable_workbook: None,
     monkeypatch: pytest.MonkeyPatch,
@@ -191,6 +193,7 @@ def test_regular_mail_matches_base_captured_goldens(
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_equal_figure_committed_version_matches_unversioned_base_golden_byte_for_byte(
+    fixed_stop_token: None,
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     stable_workbook: None,
     monkeypatch: pytest.MonkeyPatch,

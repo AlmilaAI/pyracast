@@ -3,8 +3,20 @@ from datetime import datetime
 from enum import IntEnum
 from typing import Any
 
-from django.db.models import BooleanField, Case, F, Q, QuerySet, SmallIntegerField, Value, When
-from django.db.models.lookups import Exact
+from django.db.models import (
+    BooleanField,
+    Case,
+    F,
+    Func,
+    IntegerField,
+    Q,
+    QuerySet,
+    SmallIntegerField,
+    Value,
+    When,
+)
+from django.db.models.functions import Collate, Lower
+from django.db.models.lookups import Exact, IsNull
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership
@@ -25,17 +37,32 @@ def mailed_regions() -> QuerySet[Region]:
     recipient = "reminderschedule__recipient_rows__"
     member = "tenant__membership__"
     active_member = Q(**{f"{member}user__is_active": True})
-    return Region.objects.active().filter(
+    stopped = F("reminderschedule__stopped_recipients")
+
+    def receives(address: F | Lower) -> Q:
+        return Q(
+            IsNull(
+                Func(stopped, address, function="array_position", output_field=IntegerField()), True
+            )
+        )
+
+    typed = receives(F(f"{recipient}key")) & (
         Q(**{f"{recipient}isnull": False, f"{recipient}ties__isnull": True})
         | active_member & Q(**{f"{recipient}ties__membership_id": F(f"{member}pk")})
-        | active_member
+    )
+    automatic = (
+        active_member
+        & receives(Lower(Collate(F(f"{member}user__email"), "C")))
         & Q(
             **{
                 "reminderschedule__include_workspace_members": True,
                 f"{member}user__emailaddress__verified": True,
                 f"{member}user__emailaddress__email__iexact": F(f"{member}user__email"),
             }
-        ),
+        )
+    )
+    return Region.objects.active().filter(
+        typed | automatic,
         delivery_on_at(timezone.now()),
         reminderschedule__enabled=True,
     )

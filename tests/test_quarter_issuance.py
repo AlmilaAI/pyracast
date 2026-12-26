@@ -36,6 +36,7 @@ from pyracast.plants.models import (
     MountKind,
     ThermalClass,
 )
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     HISTORY_FROM,
@@ -315,6 +316,7 @@ def test_retrospective_issuance_writes_coherent_quarters(
 
 @pytest.mark.parametrize("failure_stage", ["disaggregate", "scenario"])
 def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email(
+    fixed_stop_token: None,
     settings: LazySettings,
     failure_stage: str,
     caplog: pytest.LogCaptureFixture,

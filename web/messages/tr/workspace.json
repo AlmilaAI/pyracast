@@ -416,6 +416,10 @@
         "siteUnavailable": "Bu santral kullanılamıyor."
     },
     "Reminders": {
+        "stoppedRecipients": "Alıcıların durdurduğu adresler",
+        "resumeHint": "Yalnızca alıcı isterse yeniden başlatın. Alıcı listesi yeniden incelenene kadar gizlenir.",
+        "resumeAddress": "{address} adresine gönderimi başlat",
+        "resumeSending": "Gönderimi başlat",
         "emailRecipients": "Alıcılar",
         "emailLanguage": "E-posta dili",
         "addAddress": "Adres ekle",
@@ -1037,6 +1041,17 @@
         "tellWhoFilesThePlan": "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin.",
         "tellWhoUsesTheForecast": "Bugün bunun için e-posta beklemeyin; tahmini kullanan kişiye siz haber verin.",
         "followTheDay": "Gün boyunca tekrar gönderimi aç"
+    },
+    "ForecastMailStop": {
+        "preview": "Bu bir ön izleme e-postasıydı. Hiçbir e-posta durdurulmadı.",
+        "title": "Tahmin e-postalarını durdur",
+        "loading": "Bağlantı kontrol ediliyor…",
+        "unavailable": "Bu bağlantı kullanılamıyor. Yakın tarihli bir tahmin e-postasındaki bağlantıyı kullanın.",
+        "received": "İsteğiniz alındı. Adres bu e-postanın alıcıları arasındaysa bu santralin tahminleri artık gönderilmez.",
+        "confirm": "Bu e-postaları durdur",
+        "shared": "Bu e-postanın gönderildiği adresi yazın.",
+        "single": "Bu santralin tahmin e-postalarını durdurun.",
+        "address": "E-posta adresi"
     },
     "EmailRefusal": {
         "question": "Tanıtım ve teklif e-postaları dursun mu?",

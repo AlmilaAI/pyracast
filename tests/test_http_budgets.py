@@ -43,6 +43,7 @@ NOT_POLLED = frozenset(
     {
         "api/tenants/<int:tenant_id>/change-requests/<int:request_id>/",
         "api/tenants/<int:tenant_id>/members/",
+        "api/tenants/<int:tenant_id>/terms/",
         "api/tenants/<int:tenant_id>/invitations/",
         "api/tenants/<int:tenant_id>/registered-plants/",
         "api/tenants/<int:tenant_id>/trash/regions/",

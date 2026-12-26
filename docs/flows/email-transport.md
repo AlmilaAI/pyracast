@@ -51,3 +51,7 @@ How every mail leaves (`src/pyracast/mail`, `src/pyracast/notifications`, and fo
   succeeds; a spent daily limit ends that day on the page.
 - Workspace screens, exports and support visits hide these rows; console pages require a passkey. Deleting a
   workspace removes contacts and notes; account erasure deletes contacts and unsent mail, keeping sent mail.
+
+For single-recipient forecast mail, the SMTP relay can offer [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058.html)
+one-click unsubscribe. Set `PYRACAST_SMTP_DKIM_LIST_HEADERS=1` after verifying that the relay's valid DKIM
+signature covers both unsubscribe headers. Shared messages use the confirmation link in the body.

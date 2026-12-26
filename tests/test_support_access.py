@@ -496,6 +496,8 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (TENANT + "invitations/<int:invitation_id>/", "DELETE"): (400, "invitation_unavailable"),
     (TENANT + "invitations/<int:invitation_id>/resend/", "POST"): (400, "invitation_unavailable"),
     (TENANT + "members/<int:user_id>/", "DELETE"): (204, None),
+    (TENANT + "terms/", "POST"): INVALID,
+    (REGION + "reminders/resume/", "POST"): INVALID,
     (TENANT + "sites/", "POST"): INVALID,
     (TENANT + "sites/location-check/", "POST"): INVALID,
     (TENANT + "sites/preview/", "POST"): INVALID,
@@ -538,7 +540,7 @@ PERSONAL_WRITES = {
     for route, methods in ROUTE_POLICIES.items()
     for method, policy in methods.items()
     if policy.access == "personal"
-}
+} | {(TENANT + "terms/", "POST"), (REGION + "reminders/resume/", "POST")}
 
 
 def test_a_visit_editing_with_another_workspaces_ids_gets_the_administrators_answers(

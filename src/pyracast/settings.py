@@ -415,6 +415,9 @@ if _email_backend not in {"smtp", "console", "gmail"}:
     raise ImproperlyConfigured("PYRACAST_EMAIL_BACKEND must be smtp, console or gmail.")
 if _email_backend == "console" and not DEBUG:
     raise ImproperlyConfigured("PYRACAST_EMAIL_BACKEND=console requires PYRACAST_DEBUG=1.")
+PYRACAST_SMTP_DKIM_LIST_HEADERS = (
+    _email_backend == "smtp" and os.environ.get("PYRACAST_SMTP_DKIM_LIST_HEADERS") == "1"
+)
 DEFAULT_FROM_EMAIL = os.environ.get("PYRACAST_FROM_EMAIL", "Pyracast <noreply@localhost>")
 if _email_backend == "smtp":
     _email_ssl = os.environ.get("PYRACAST_EMAIL_SSL", "0") == "1"

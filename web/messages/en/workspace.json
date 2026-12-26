@@ -416,6 +416,10 @@
         "siteUnavailable": "This plant is not available."
     },
     "Reminders": {
+        "stoppedRecipients": "Stopped by recipients",
+        "resumeHint": "Resume only if the recipient asks. The recipient list will be hidden until reviewed again.",
+        "resumeAddress": "Resume sending to {address}",
+        "resumeSending": "Resume sending",
         "emailRecipients": "Recipients",
         "emailLanguage": "Email language",
         "addAddress": "Add address",
@@ -1037,6 +1041,17 @@
         "tellWhoFilesThePlan": "Do not count on an email about this today; tell the person who files the plan.",
         "tellWhoUsesTheForecast": "Do not count on an email about this today; tell whoever uses the forecast.",
         "followTheDay": "Turn on updates all day"
+    },
+    "ForecastMailStop": {
+        "preview": "This email was a preview. No emails were stopped.",
+        "title": "Stop forecast emails",
+        "loading": "Checking the link…",
+        "unavailable": "This link is unavailable. Use a link from a recent forecast email.",
+        "received": "Request received. If this address was on the email, it will receive no more forecasts for this plant.",
+        "confirm": "Stop these emails",
+        "shared": "Enter the address that received this email.",
+        "single": "Stop forecast emails for this plant.",
+        "address": "Email address"
     },
     "EmailRefusal": {
         "question": "Stop promotional and offer emails?",

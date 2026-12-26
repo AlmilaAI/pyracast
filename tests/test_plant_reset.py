@@ -32,7 +32,8 @@ from pyracast.method_forecasts.models import (
 from pyracast.method_forecasts.retrospective_runtime import UnitScope
 from pyracast.method_forecasts.runtime import Scope, deliver_method_issue
 from pyracast.method_forecasts.scheduler import _schedule_enrolled
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import DeliveryRecipient, NotificationDelivery, ReminderSchedule
+from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.outreach.models import (
     Comparison,
@@ -441,6 +442,16 @@ def test_a_plant_that_a_company_saw_is_not_emptied(
         reset(plant, morning.system.admin)
 
     assert rows() == before
+
+
+def test_a_plant_that_emailed_an_outsider_cannot_be_reset_after_retention(morning: Morning) -> None:
+    _mailed_outside(morning)
+    assert DeliveryRecipient.objects.exists()
+    assert trim_rendered_mail(SLOT + timedelta(days=91), 10) == 1
+    assert not DeliveryRecipient.objects.exists()
+
+    with pytest.raises(ConflictError, match="recipient addresses to check"):
+        reset(morning.facts.plant, morning.system.admin)
 
 
 def test_our_own_addresses_and_unsent_comparisons_hold_nothing_back(morning: Morning) -> None:

@@ -9,6 +9,7 @@ from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.test import Client
 from django.utils import timezone
 from dramatiq import Worker
 from dramatiq.brokers.stub import StubBroker
@@ -22,6 +23,7 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.send_window import REGULAR_WAIT
+from pyracast.notifications.stops import forecast_stop_url
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import REMINDER
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
@@ -34,6 +36,22 @@ from tests.support.notifications import SLOT, attached_sheet
 
 pytestmark = pytest.mark.django_db(transaction=True)
 ADDRESS = "operator@example.com"
+
+
+def assert_preview_matches(
+    preview: EmailMultiAlternatives,
+    expected: EmailMultiAlternatives,
+    delivery: NotificationDelivery,
+) -> None:
+    stop_url = forecast_stop_url(delivery)
+    preview_url = stop_url.rsplit("=", 1)[0] + "=preview"
+    assert preview.subject == expected.subject
+    assert preview_url in preview.body
+    assert preview.body.replace(preview_url, stop_url) == expected.body
+    [(html, mime)] = preview.alternatives
+    [(expected_html, expected_mime)] = expected.alternatives
+    assert preview_url in str(html)
+    assert (str(html).replace(preview_url, stop_url), mime) == (expected_html, expected_mime)
 
 
 @pytest.mark.parametrize(
@@ -153,9 +171,17 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
         prepared_at=SLOT,
         stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
     )
-    assert preview.subject == expected.subject
-    assert preview.body == expected.body
-    assert preview.alternatives == expected.alternatives
+    assert_preview_matches(preview, expected, delivery)
+    client = Client()
+    assert (
+        client.post(
+            "/api/forecast-email/stop/",
+            {"token": "preview", "address": ADDRESS},
+            content_type="application/json",
+        ).status_code
+        == 404
+    )
+    assert not ReminderSchedule.objects.get(pk=delivery.schedule_id).stopped_recipients
     assert attached_sheet(preview)["C7"].value == 150
     assert str(today.pk) in output.getvalue()
     assert str(tomorrow.pk) in output.getvalue()
@@ -313,9 +339,7 @@ def test_preview_matches_the_frozen_email_without_selecting_a_series(
     assert not any(q["sql"].split(maxsplit=1)[0] in {"INSERT", "UPDATE", "DELETE"} for q in queries)
     (preview,) = mail.outbox
     assert isinstance(preview, EmailMultiAlternatives)
-    assert preview.subject == expected.subject
-    assert preview.body == expected.body
-    assert preview.alternatives == expected.alternatives
+    assert_preview_matches(preview, expected, delivery)
     assert list(attached_sheet(preview).values) == list(attached_sheet(expected).values)
 
 

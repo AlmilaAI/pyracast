@@ -74,6 +74,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from tests.support.customer_ranks import mail_to
 from tests.support.domain import NOW
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     accept_any_record,
@@ -543,7 +544,10 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
 
 
 def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    stable_workbook: None,
+    fixed_stop_token: None,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)

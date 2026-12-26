@@ -75,6 +75,11 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     "api/tenants/": {"GET": ACCOUNT, "POST": Policy(Access.ACCOUNT, Throttle.SUBMISSION)},
     "api/invitations/accept/": {"POST": Policy(Access.ACCOUNT, Throttle.SUBMISSION)},
     "api/invitations/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
+    "api/forecast-email/one-click/<str:token>/": {
+        "POST": Policy(Access.PUBLIC, Throttle.INVITATION)
+    },
+    "api/forecast-email/stop/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
+    "api/forecast-email/stop/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     "api/email-refusals/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     "api/email-refusals/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     TENANT + "change-requests/": {"GET": MEMBER},
@@ -90,6 +95,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     },
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": ADMIN},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": ADMIN},
+    TENANT + "terms/": {"GET": ADMIN, "POST": ADMIN},
     TENANT + "members/": {"GET": ADMIN},
     TENANT + "members/<int:user_id>/": {"DELETE": ADMIN},
     TENANT + "registered-plants/": {"GET": Policy(Access.ADMIN, Throttle.PLANT_SEARCH)},
@@ -112,6 +118,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
         "PUT": ADMIN,
     },
     REGION + "reminders/preview/": {"POST": ADMIN},
+    REGION + "reminders/resume/": {"POST": ADMIN},
     REGION + "restore/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     REGION + "resubmit/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     PLANT: {"PUT": ADMIN},

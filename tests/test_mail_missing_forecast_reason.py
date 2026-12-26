@@ -27,6 +27,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant
 from tests.support.method_email import HOUR, TODAY, issue
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT
@@ -116,6 +117,7 @@ def _broken() -> Iterator[None]:
     ],
 )
 def test_an_unreadable_reason_leaves_the_email_as_it_is_without_one(
+    fixed_stop_token: None,
     morning: Morning,
     due: NotificationDelivery,
     caplog: pytest.LogCaptureFixture,
