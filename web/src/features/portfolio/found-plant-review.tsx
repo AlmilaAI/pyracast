@@ -181,15 +181,20 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
     const showMount = !missing.has("mount") && !missing.has("direction");
     const showPower =
         !missing.has("dc_capacity_mw") || !missing.has("permitted_power_mw");
+    const equipmentMissing = missing.has("site_equipment");
     const equipmentInAssumptions =
-        answers.site_equipment === "none" &&
-        !publicFields.has("site_equipment");
-    const equipmentRow = renderRow({
-        field: "site_equipment",
-        term: t("equipmentLabel"),
-        value: t(`equipmentOption.${answers.site_equipment}`),
-        assumed: equipmentInAssumptions,
-    });
+        !equipmentMissing && answers.site_equipment === "none";
+    const equipmentRow =
+        !equipmentMissing && answers.site_equipment
+            ? renderRow({
+                  field: "site_equipment",
+                  term: t("equipmentLabel"),
+                  value: t(`equipmentOption.${answers.site_equipment}`),
+                  assumed:
+                      answers.site_equipment === "none" &&
+                      !publicFields.has("site_equipment"),
+              })
+            : null;
     const showRegisteredSubname =
         Boolean(answers.eic_registered_name) &&
         answers.eic_registered_name.trim().toLocaleLowerCase(locale) !==

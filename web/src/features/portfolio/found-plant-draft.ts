@@ -8,6 +8,7 @@ import type {
     RegistrationDraft,
     RegistrationSchemeValue,
     RegistrationSellerValue,
+    SiteEquipmentValue,
 } from "./registration-draft";
 import { canonicalCoordinate } from "./site-location";
 
@@ -91,6 +92,13 @@ export function draftFromRegisteredPlant(
         facts.scheme === "other"
             ? facts.scheme
             : "";
+    const siteEquipment: SiteEquipmentValue | "" =
+        facts.site_equipment === "none" ||
+        facts.site_equipment === "storage" ||
+        facts.site_equipment === "other_generation" ||
+        facts.site_equipment === "both"
+            ? facts.site_equipment
+            : "";
 
     const publicFields: string[] = ["eic"];
     if (facts.name) publicFields.push("name");
@@ -102,6 +110,7 @@ export function draftFromRegisteredPlant(
     if (facts.permitted_power_mw !== null)
         publicFields.push("permitted_power_mw");
     if (facts.production_start) publicFields.push("production_start");
+    if (siteEquipment) publicFields.push("site_equipment");
 
     const missingKeys: string[] = [];
     if (!hasLocation) missingKeys.push("location");
@@ -116,6 +125,7 @@ export function draftFromRegisteredPlant(
         missingKeys.push("permitted_power_mw");
     if (!facts.production_start) missingKeys.push("production_start");
     if (!seller) missingKeys.push("seller");
+    if (!siteEquipment) missingKeys.push("site_equipment");
 
     const answers: DraftAnswers = {
         ...base.answers,
@@ -140,7 +150,7 @@ export function draftFromRegisteredPlant(
                 ? decimalPowerText(facts.permitted_power_mw, "MW", locale)
                 : "",
         production_start: facts.production_start ?? "",
-        site_equipment: "none",
+        site_equipment: siteEquipment,
     };
 
     return {

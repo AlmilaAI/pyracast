@@ -1,5 +1,6 @@
 import {
     DRAFT_PREFIX,
+    DRAFT_VERSION,
     browserStorage,
     type StorageLike,
 } from "./registration-draft-clear";
@@ -68,7 +69,7 @@ export type DraftAnswers = {
     permitted_power_text: string;
     zero_export_device: ZeroExportDeviceValue | "";
     production_start: string;
-    site_equipment: SiteEquipmentValue;
+    site_equipment: SiteEquipmentValue | "";
 };
 
 export type DraftOverride = {
@@ -110,7 +111,6 @@ export type StoredDraft = DraftPayload & {
     version: 2;
 };
 
-const DRAFT_VERSION = 2;
 const VALID_STEPS: ReadonlySet<string> = new Set<DraftStep>([
     "find",
     "found",

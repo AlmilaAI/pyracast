@@ -97,6 +97,7 @@ function sizeErrors(answers: DraftAnswers, context: AnswerContext): StepErrors {
         errors.production_start = "chooseProductionStart";
     else if (answers.production_start > context.today)
         errors.production_start = "productionStartNotFuture";
+    if (!answers.site_equipment) errors.site_equipment = "chooseOne";
     return errors;
 }
 

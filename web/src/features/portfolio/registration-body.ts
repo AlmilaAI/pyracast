@@ -27,6 +27,7 @@ export function buildPlantBody(
     if (answers.mount_card === "other" && !answers.mount_other.trim())
         return null;
     if (!answers.name.trim() || !answers.production_start) return null;
+    if (!answers.site_equipment) return null;
     const dcMw = powerToMw(answers.dc_capacity_text, powerUnit, locale);
     if (dcMw === undefined || Number.isNaN(dcMw)) return null;
     let permittedMw: number | null = null;

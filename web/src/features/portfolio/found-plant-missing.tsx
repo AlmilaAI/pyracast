@@ -1,7 +1,9 @@
 "use client";
 import { useTranslations } from "next-intl";
+import { ChoiceCards } from "./choice-cards";
 import { MountingVisual } from "./mounting-visual";
 import { DirectionChoiceField } from "./onboarding-step-fields";
+import type { SiteEquipmentValue } from "./registration-draft";
 import {
     FoundFieldControl,
     FoundInlineEditor,
@@ -106,6 +108,35 @@ export function FoundMissingFields({
                         <FoundFieldControl field={field} handlers={handlers} />
                     </div>
                 ),
+            )}
+            {missing.has("site_equipment") && (
+                <div className={styles.missingItem}>
+                    <p className={styles.missingReason}>
+                        {t("missingReason.site_equipment")}
+                    </p>
+                    <ChoiceCards
+                        name="site_equipment"
+                        legend={t("batteryOperatingQuestion")}
+                        value={answers.site_equipment}
+                        error={fieldErrors.site_equipment}
+                        onChange={(site_equipment: SiteEquipmentValue) =>
+                            handlers.onUpdateAnswers(
+                                { site_equipment },
+                                "site_equipment",
+                            )
+                        }
+                        options={[
+                            {
+                                value: "storage",
+                                label: t("batteryOperatingYes"),
+                            },
+                            {
+                                value: "none",
+                                label: t("batteryOperatingNo"),
+                            },
+                        ]}
+                    />
+                </div>
             )}
         </section>
     );

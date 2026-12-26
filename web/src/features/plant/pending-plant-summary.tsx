@@ -410,14 +410,18 @@ export function PendingPlantSummary({
                     )}
                 </Notice>
             )}
-            {!reasons.length && inReview && lk !== "unlicensed" && (
-                <>
-                    <p>{t("automaticMarketReadings")}</p>
-                    <p className="fine review-footer">
-                        {onboarding("reviewFooter")}
-                    </p>
-                </>
-            )}
+            {!reasons.some(
+                (item) => item.remedy !== "market_code_checking_agreed",
+            ) &&
+                inReview &&
+                lk !== "unlicensed" && (
+                    <>
+                        <p>{t("automaticMarketReadings")}</p>
+                        <p className="fine review-footer">
+                            {onboarding("reviewFooter")}
+                        </p>
+                    </>
+                )}
 
             <section className="panel">
                 <h2>{t("submittedRecord")}</h2>

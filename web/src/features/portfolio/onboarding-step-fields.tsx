@@ -327,7 +327,7 @@ export function EquipmentFields({
     error,
     onChange,
 }: {
-    value: SiteEquipmentValue;
+    value: SiteEquipmentValue | "";
     error?: string;
     onChange: (next: SiteEquipmentValue) => void;
 }) {

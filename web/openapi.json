@@ -8933,6 +8933,9 @@
                     },
                     "code": {
                         "type": "string"
+                    },
+                    "agreed_registered_name": {
+                        "type": "string"
                     }
                 },
                 "required": ["code", "id", "state"]
@@ -10883,6 +10886,18 @@
                         "readOnly": true,
                         "nullable": true
                     },
+                    "site_equipment": {
+                        "readOnly": true,
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SiteEquipmentChoiceEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "seller": {
                         "readOnly": true,
                         "nullable": true,
@@ -10926,7 +10941,8 @@
                     "province",
                     "scheme",
                     "scheme_ends_on",
-                    "seller"
+                    "seller",
+                    "site_equipment"
                 ]
             },
             "LanguageEnum": {
@@ -13467,11 +13483,12 @@
                     "market_code_review",
                     "market_code_held",
                     "market_code_checking",
+                    "market_code_checking_agreed",
                     "market_code_connecting",
                     "awaiting_market_readings"
                 ],
                 "type": "string",
-                "description": "* `market_code` - Market Code\n* `production_file` - Production File\n* `production_file_or_market_code` - Production File Or Market Code\n* `production_file_received` - Production File Received\n* `market_code_connect` - Market Code Connect\n* `market_code_correct` - Market Code Correct\n* `market_code_review` - Market Code Review\n* `market_code_held` - Market Code Held\n* `market_code_checking` - Market Code Checking\n* `market_code_connecting` - Market Code Connecting\n* `awaiting_market_readings` - Awaiting Market Readings"
+                "description": "* `market_code` - Market Code\n* `production_file` - Production File\n* `production_file_or_market_code` - Production File Or Market Code\n* `production_file_received` - Production File Received\n* `market_code_connect` - Market Code Connect\n* `market_code_correct` - Market Code Correct\n* `market_code_review` - Market Code Review\n* `market_code_held` - Market Code Held\n* `market_code_checking` - Market Code Checking\n* `market_code_checking_agreed` - Market Code Checking Agreed\n* `market_code_connecting` - Market Code Connecting\n* `awaiting_market_readings` - Awaiting Market Readings"
             },
             "ProductionDayOutput": {
                 "type": "object",

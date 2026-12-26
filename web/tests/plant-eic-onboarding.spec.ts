@@ -27,6 +27,7 @@ type MockHit = {
         dc_capacity_mw: number | null;
         permitted_power_mw: number | null;
         production_start: string | null;
+        site_equipment: string | null;
         seller: string | null;
         scheme: string | null;
         scheme_ends_on: string | null;
@@ -46,6 +47,7 @@ const HAMAL_HIT: MockHit = {
         dc_capacity_mw: 10.9,
         permitted_power_mw: 9.0,
         production_start: "2018-08-01",
+        site_equipment: "none",
         seller: "aggregator",
         scheme: "yekdem",
         scheme_ends_on: "2028-12-31",
@@ -65,6 +67,7 @@ const PARTIAL_HIT: MockHit = {
         dc_capacity_mw: null,
         permitted_power_mw: 8.974,
         production_start: "2019-10-18",
+        site_equipment: "none",
         seller: "self",
         scheme: null,
         scheme_ends_on: null,
@@ -444,6 +447,130 @@ test("partial known facts highlights only missing fields with reasons and allows
     });
     expect(submitted[0]).not.toHaveProperty("scheme");
 });
+
+const OZE_STORAGE_HIT: MockHit = {
+    name: "OZE DEPOLAMALI GES",
+    code: "40W000005013262Q",
+    known_facts: {
+        name: "Oze Depolamalı GES",
+        province: "Eskişehir",
+        latitude: 39.2038,
+        longitude: 31.4198,
+        mount_card: "ground_fixed",
+        direction: "south",
+        dc_capacity_mw: 49.184,
+        permitted_power_mw: 40.0,
+        production_start: "2025-11-30",
+        site_equipment: null,
+        seller: "self",
+        scheme: "yekdem",
+        scheme_ends_on: "2035-12-31",
+    },
+};
+
+const INTEPE_WIND_HIT: MockHit = {
+    name: "İNTEPE RES",
+    code: "40W000000000502J",
+    known_facts: {
+        name: "İntepe RES",
+        province: "Çanakkale",
+        latitude: 40.0279,
+        longitude: 26.4388,
+        mount_card: "ground_fixed",
+        direction: "south",
+        dc_capacity_mw: 12.956,
+        permitted_power_mw: 10.0,
+        production_start: "2025-05-08",
+        site_equipment: "other_generation",
+        seller: "aggregator",
+        scheme: "market",
+        scheme_ends_on: null,
+    },
+};
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+
+    test(`storage plant with absent site_equipment asks if battery is operating (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const { submitted } = await openOnboarding(page, {
+            language,
+            hits: [OZE_STORAGE_HIT],
+        });
+
+        await page
+            .getByRole("searchbox", {
+                name: tr
+                    ? "Santral adı veya EIC kodu"
+                    : "Plant name or EIC code",
+            })
+            .fill("Oze");
+        await page.getByRole("button", { name: /Oze Depolamalı GES/ }).click();
+
+        await expect(
+            page.getByText(
+                tr ? "Batarya çalışıyor mu?" : "Is the battery in operation?",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await page
+            .getByRole("radio", {
+                name: tr
+                    ? "Evet, batarya çalışıyor"
+                    : "Yes, the battery is operating",
+            })
+            .check();
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+
+        await expect.poll(() => submitted.length).toBe(1);
+        expect(submitted[0]).toMatchObject({
+            name: "Oze Depolamalı GES",
+            site_equipment: "storage",
+        });
+    });
+
+    test(`wind plant with solar panels pre-fills other_generation visibly (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        const { submitted } = await openOnboarding(page, {
+            language,
+            hits: [INTEPE_WIND_HIT],
+        });
+
+        await page
+            .getByRole("searchbox", {
+                name: tr
+                    ? "Santral adı veya EIC kodu"
+                    : "Plant name or EIC code",
+            })
+            .fill("İntepe");
+        await page.getByRole("button", { name: /İntepe RES/ }).click();
+
+        await expect(
+            page.getByText(tr ? "Başka üretim" : "Other generation", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+
+        await expect.poll(() => submitted.length).toBe(1);
+        expect(submitted[0]).toMatchObject({
+            name: "İntepe RES",
+            site_equipment: "other_generation",
+        });
+    });
+}
 
 test("unlisted or unlicensed roof plant completes today's 5-step flow at 390 px", async ({
     page,

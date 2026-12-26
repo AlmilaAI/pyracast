@@ -348,9 +348,11 @@ export function ReviewSummary({
     const licenceTitle = (choice: DraftAnswers["licence_choice"]): string =>
         choice ? t(`licenceCard.${choice}`) : "";
     const equipmentSummary = (equip: DraftAnswers["site_equipment"]): string =>
-        equip === "none"
-            ? t("equipmentNoneSummary")
-            : t(`equipmentOption.${equip}`);
+        !equip
+            ? ""
+            : equip === "none"
+              ? t("equipmentNoneSummary")
+              : t(`equipmentOption.${equip}`);
     const zeroExportTitle = (
         answer: DraftAnswers["zero_export_device"],
     ): string => (answer ? t(`zeroExportOption.${answer}`) : "");

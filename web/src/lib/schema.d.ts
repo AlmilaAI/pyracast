@@ -1432,6 +1432,7 @@ export interface components {
             state: "checking";
             id: number;
             code: string;
+            agreed_registered_name?: string;
         };
         /**
          * @description * `15` - 15
@@ -2353,6 +2354,12 @@ export interface components {
             readonly permitted_power_mw: number | null;
             /** Format: date */
             readonly production_start: string | null;
+            readonly site_equipment:
+                | (
+                      | components["schemas"]["SiteEquipmentChoiceEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             readonly seller:
                 | (
                       | components["schemas"]["SellerKindEnum"]
@@ -3469,6 +3476,7 @@ export interface components {
          *     * `market_code_review` - Market Code Review
          *     * `market_code_held` - Market Code Held
          *     * `market_code_checking` - Market Code Checking
+         *     * `market_code_checking_agreed` - Market Code Checking Agreed
          *     * `market_code_connecting` - Market Code Connecting
          *     * `awaiting_market_readings` - Awaiting Market Readings
          * @enum {string}
@@ -3483,6 +3491,7 @@ export interface components {
             | "market_code_review"
             | "market_code_held"
             | "market_code_checking"
+            | "market_code_checking_agreed"
             | "market_code_connecting"
             | "awaiting_market_readings";
         ProductionDayOutput: {
