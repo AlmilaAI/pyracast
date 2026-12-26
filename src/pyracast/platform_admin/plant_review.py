@@ -14,7 +14,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.formats import date_format
+from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST
@@ -83,15 +83,17 @@ from pyracast.plants.approval import (
     fingerprint_of,
     lock_approval_region,
     mark_location_error,
+    public_record_from_records,
     regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
-from pyracast.plants.known_plants.review import PublicRecordComparison, compare_public_record
+from pyracast.plants.known_plants.review import ComparedFact, PublicRecordComparison
 from pyracast.plants.layout import forecast_rows, layout_refusal
 from pyracast.plants.models import (
     GridLevel,
     LicenceKind,
     MeasurementBasis,
+    MountKind,
     Plant,
     PlantRegimeEvidence,
     PlantSubmission,
@@ -107,6 +109,7 @@ from pyracast.plants.regime import (
     regime_warnings,
     unlicensed_purchase_phase,
 )
+from pyracast.plants.registration_rules import MountCard, PanelDirection, SiteEquipmentChoice
 from pyracast.platform_admin.forms import (
     ApprovalForm,
     DeliveryEndForm,
@@ -154,6 +157,7 @@ from pyracast.regions.operations import (
     reject_location_change,
 )
 from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
+from pyracast.regions.templatetags.capacity_format import capacity_number
 from pyracast.trash import plant_records
 
 if TYPE_CHECKING:
@@ -336,45 +340,170 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     )
 
 
-def _public_record_for(
-    region: Region,
-    shown: list[tuple[Plant, Any]],
-    *,
-    eic: str,
-    market_code: ReviewedMarketCode | None,
-    eic_status_text: str = "",
-    other_workspaces: int = 0,
-) -> PublicRecordComparison | None:
-    if not shown:
-        return None
-    target_plant, record = shown[0]
-    loaded_capacity = plant_capacity(target_plant)
-    loaded_regime = plant_regime(target_plant)
-    effective_eic = market_code.code if market_code is not None else eic
-    if not effective_eic:
-        return None
-    return compare_public_record(
-        region,
-        target_plant,
-        record,
-        loaded_capacity[1] if loaded_capacity is not None else (),
-        loaded_regime[1] if loaded_regime is not None else (),
-        eic=effective_eic,
-        verified_eic=market_code is not None,
-        eic_status_text=eic_status_text,
-        registered_name=market_code.registered_name if market_code is not None else "",
-        other_workspaces=other_workspaces,
+_FACT_LABELS = {
+    "code": gettext_lazy("EIC code"),
+    "name": gettext_lazy("Plant name"),
+    "dc_capacity_mw": gettext_lazy("Panel capacity (MWp)"),
+    "permitted_power_mw": gettext_lazy("Licence power"),
+    "place": gettext_lazy("Location"),
+    "licence": gettext_lazy("Licence and sales"),
+    "mounting": gettext_lazy("Mounting"),
+    "production_start": gettext_lazy("Production start date"),
+    "site_equipment": gettext_lazy("On-site equipment"),
+}
+
+
+def _fmt_power(value: object, unit: str) -> str:
+    if isinstance(value, list):
+        return f"{capacity_number(value[0])} {unit} ({len(value)})"
+    return (
+        f"{capacity_number(value)} {unit}"
+        if isinstance(value, int | float)
+        else str(_("Not known"))
     )
 
 
+def _fmt_licence(value: object) -> str:
+    if not isinstance(value, dict):
+        return str(_("Not declared"))
+    parts: list[str] = []
+    if (k := value.get("licence_kind")) in LicenceKind.values:
+        parts.append(str(LicenceKind(k).label))
+    if (s := value.get("seller")) in SellerKind.values:
+        seller = str(SellerKind(s).label)
+        parts.append(
+            f"{seller} ({value['seller_other']})"
+            if s == SellerKind.OTHER and value.get("seller_other")
+            else seller
+        )
+    if (sc := value.get("scheme")) in SchemeKind.values:
+        scheme = str(SchemeKind(sc).label)
+        end = (
+            date_format(date.fromisoformat(value["scheme_ends_on"]), "j M Y")
+            if value.get("scheme_ends_on")
+            else ""
+        )
+        parts.append(f"{scheme} · {end}" if end else scheme)
+    text = " · ".join(parts) if parts else str(_("Not set"))
+    return f"{text} ({value['steps']})" if value.get("steps") else text
+
+
+def _fmt_mount(value: object) -> str:
+    if not isinstance(value, dict) or value.get("mount_card") is None:
+        return str(_("Not on record"))
+    card = str(value["mount_card"])
+    if card in MountCard.values:
+        label = str(MountCard(card).label)
+    elif card == MountKind.DUAL_AXIS.value:
+        label = str(MountKind.DUAL_AXIS.label)
+    else:
+        label = str(_("Not set") if card == "none" else _("Custom layout"))
+    d = value.get("direction")
+    return (
+        label
+        if d is None
+        else f"{label} · {PanelDirection(d).label if d in PanelDirection.values else d}"
+    )
+
+
+def _fmt_fact_value(
+    key: str, val: object, *, province: str | None = None, eic_status: str = ""
+) -> str:
+    if key == "code":
+        if isinstance(val, dict):
+            return f"{val.get('eic', '')} · {eic_status}" if eic_status else str(val.get("eic", ""))
+        return str(val)
+    if key == "name":
+        return str(val or _("Not on record"))
+    if key in ("dc_capacity_mw", "permitted_power_mw"):
+        return _fmt_power(val, "MWp" if key == "dc_capacity_mw" else "MW")
+    if key == "place":
+        if not isinstance(val, list) or len(val) != 2:
+            return province or str(_("Not on record"))
+        coords = f"{val[0]:.4f}°, {val[1]:.4f}°"
+        return f"{province} ({coords})" if province else coords
+    if key == "licence":
+        return _fmt_licence(val)
+    if key == "mounting":
+        return _fmt_mount(val)
+    if key == "production_start":
+        return date_format(date.fromisoformat(str(val)), "j F Y") if val else str(_("Not set"))
+    if val == SiteEquipmentChoice.NONE.value:
+        return str(_("None"))
+    return str(
+        SiteEquipmentChoice(str(val)).label
+        if str(val) in SiteEquipmentChoice.values
+        else _("Not known")
+    )
+
+
+def _place_detail(f: ComparedFact) -> str:
+    if f.key != "place" or not f.extra or (f.status == "agrees" and f.extra["distance_km"] == 0):
+        return ""
+    tpl = (
+        _("%(distance)s km away (within %(radius)s km)")
+        if f.status == "agrees"
+        else _("%(distance)s km away (plant size limit %(radius)s km)")
+    )
+    return tpl % {
+        "distance": number_format(
+            round(float(cast(float, f.extra["distance_km"])), 2), force_grouping=False
+        ),
+        "radius": number_format(
+            round(float(cast(float, f.extra["radius_km"])), 2), force_grouping=False
+        ),
+    }
+
+
+def _present_public_record(
+    comparison: PublicRecordComparison | None, *, eic_status: str = ""
+) -> dict[str, Any] | None:
+    if comparison is None:
+        return None
+    rows = [
+        {
+            "key": f.key,
+            "label": str(_FACT_LABELS[f.key]),
+            "status": f.status,
+            "wide": f.key in ("code", "place", "licence"),
+            "record_text": _fmt_fact_value(f.key, f.record, province=comparison.province),
+            "entry_text": _fmt_fact_value(f.key, f.entry, eic_status=eic_status),
+            "detail": _place_detail(f),
+        }
+        for f in comparison.facts
+    ]
+    compact = [
+        r
+        for r, f in zip(rows, comparison.facts, strict=True)
+        if f.entry is not None
+        and not (f.key == "site_equipment" and f.entry == SiteEquipmentChoice.NONE.value)
+    ]
+    if comparison.inverter_capacity_mw is not None:
+        compact.append(
+            {
+                "key": "inverter_capacity_mw",
+                "label": str(_("Inverter capacity (MW AC)")),
+                "wide": False,
+                "entry_text": _fmt_power(comparison.inverter_capacity_mw, "MW AC"),
+                "detail": "",
+            }
+        )
+    return {
+        "verdict": comparison.verdict,
+        "as_of": comparison.as_of,
+        "compact_facts": compact,
+        "differences": [r for r in rows if r["status"] == "differs"],
+        "agreed_labels": [r["label"] for r in rows if r["status"] == "agrees"],
+        "unrecorded_labels": [r["label"] for r in rows if r["status"] == "missing_in_record"],
+    }
+
+
 def _locked_review_eic(
-    plant: Plant | None,
+    plant: Plant,
     market_code: ReviewedMarketCode | None,
 ) -> str:
     if market_code is not None:
         return market_code.code
-    if plant is None:
-        return ""
     review = code_review(plant, lock=True)
     return getattr(review.state.proposal, "code", "") or getattr(
         review.state.connection, "code", ""
@@ -393,7 +522,7 @@ def _locked_public_record(
         return None
     shown = declarations(region.pk)
     other_count = len(other_workspaces_with_code(eic, tenant_id=region.tenant_id))
-    return _public_record_for(
+    return public_record_from_records(
         region,
         shown,
         eic=eic,
@@ -441,7 +570,7 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                     .first()
                 )
                 market_code = locked_reviewed_market_code(locked_plant)
-                eic = _locked_review_eic(locked_plant, market_code)
+                eic = _locked_review_eic(locked_plant, market_code) if locked_plant else ""
                 other_count = (
                     len(other_workspaces_with_code(eic, tenant_id=locked_region.tenant_id))
                     if eic
@@ -927,12 +1056,11 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     )
     total_other_workspaces = len(other_code_workspaces) + (1 if silent_record is not None else 0)
     public_record = (
-        _public_record_for(
+        public_record_from_records(
             page.region,
             shown,
             eic=production.eic,
             market_code=market_code,
-            eic_status_text=production.state,
             other_workspaces=total_other_workspaces,
         )
         if approvable and has_declaration
@@ -1077,7 +1205,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "action_form": page.action_form,
             "silent_record": silent_record,
             "other_code_workspaces": other_code_workspaces,
-            "public_record": public_record,
+            "public_record": _present_public_record(public_record, eic_status=production.state),
             "secondary_errors": secondary_errors,
             "next_waiting_plant": next_waiting_plant,
             "review_reload": stale_review

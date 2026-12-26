@@ -40,11 +40,10 @@ console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyrac
   rejection record market identity and what was compared against the public record in one audit entry.
 - Waiting lists and the overview queue show each pending plant's public-record verdict (`Agrees with
   record`, `Differs (N)` or `No record`). When a public record exists, the review page opens with that
-  verdict—compact figures when agreeing (code, name, DC/licence power, location within the plant's own size,
-  licence/sales, mounting/direction, production start, on-site equipment) or only differing/unrecorded items
-  beside the record—and one primary `Approve` (`Onayla`) button, with full details collapsed below. Approval
-  never silently replaces the firm's figures. Without a record, the full review page opens as before. After
-  approval, a link opens the next waiting plant when one waits.
+  verdict—compact figures when every recorded fact agrees (listing any unrecorded facts as `Not on record`)
+  or only differing items beside the record—and one primary `Approve` (`Onayla`) button, with full details
+  collapsed below. Approval never silently replaces the firm's figures. Without a record, the full review
+  page opens as before. After approval, a link opens the next waiting plant when one waits.
 - A live connection takes precedence; approval leaves open EIC proposals untouched.
 - A licence-and-sales declaration needs documentary evidence, a live market connection or (for first
   approval) an unrestricted local match even before confirmation; pending reconnection alone is

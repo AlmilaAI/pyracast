@@ -1,7 +1,8 @@
 import json
 import re
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal
 from html import unescape
 from types import MappingProxyType
 from typing import Any
@@ -19,11 +20,17 @@ from pyracast.metering.directory_reconcile import reconcile_pending_proposals
 from pyracast.metering.models import EpiasConnection
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants.approval import PUBLIC_RECORD_CHANGED
-from pyracast.plants.capacity import plant_capacity
+from pyracast.plants.capacity import CapacityArray, plant_capacity
 from pyracast.plants.known_plants import KnownPlantCatalog, load_known_plants
-from pyracast.plants.known_plants.review import site_radius_km
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.known_plants.review import (
+    _entry_mounting,
+    compare_public_record,
+    site_radius_km,
+)
+from pyracast.plants.models import ArrayPlacement, MountKind, Plant, PlantConfiguration
 from pyracast.plants.regime import plant_regime
+from pyracast.platform_admin.plant_review import _fmt_fact_value, _fmt_licence, _fmt_mount
+from pyracast.regions.audit import _public_record_audit
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from tests.support.admin_setup import form_fields
 from tests.support.api import expired_admin, verified_admin
@@ -143,6 +150,9 @@ def test_agrees_with_public_record_approves_in_one_press_and_audits_comparison()
     assert "Kamusal kay\u0131tla uyumlu" in page_tr
     assert page_tr.count('value="approve"') == 1
     assert ">Onayla</button>" in page_tr
+    assert "Onaylay\u0131nca hava verisi ve tahmin başlar." in page_tr
+    assert "Üretim verisi EPİAŞ'tan kendiliğinden gelir." in page_tr
+    assert "Sahadaki ekipman" not in page_tr
     assert "Tüm santral bilgileri ve işlemler" in page_tr
 
     page_en_resp = client.get(url, headers={"Accept-Language": "en"})
@@ -150,6 +160,8 @@ def test_agrees_with_public_record_approves_in_one_press_and_audits_comparison()
     assert "Agrees with the public record" in page_en
     assert page_en.count('value="approve"') == 1
     assert ">Approve</button>" in page_en
+    assert "Approving starts weather data and forecasts." in page_en
+    assert "Production data comes automatically from EPİAŞ." in page_en
     assert 'class="record-diff-list"' not in page_en
 
     # One press does everything approval needs today.
@@ -214,7 +226,7 @@ def test_tracker_plant_agrees_with_public_record() -> None:
     [
         ("code", "EIC code", {}, False),
         ("name", "Plant name", {"name": "Other Solar Park"}, True),
-        ("dc_capacity_mw", "Panel power (DC)", {"dc_capacity_mw": 14.5}, True),
+        ("dc_capacity_mw", "Panel capacity (MWp)", {"dc_capacity_mw": 14.5}, True),
         ("permitted_power_mw", "Licence power", {"permitted_power_mw": 7.5}, True),
         ("place", "Location", {"latitude": 39.12, "longitude": 37.3327}, True),
         ("licence", "Licence and sales", {"seller": "self"}, True),
@@ -227,7 +239,7 @@ def test_tracker_plant_agrees_with_public_record() -> None:
         ),
         ("mounting", "Mounting", {"mount_card": "tracker", "direction": None}, True),
         ("mounting", "Mounting", {"direction": "east"}, True),
-        ("production_start", "Production start", {"production_start": "2019-08-01"}, True),
+        ("production_start", "Production start date", {"production_start": "2019-08-01"}, True),
         ("site_equipment", "On-site equipment", {"site_equipment": "storage"}, True),
     ],
     ids=[
@@ -318,7 +330,7 @@ def test_differs_in_each_fact_shows_only_the_diff_and_preserves_firms_figures(
             assert entry["status"] == "agrees", (other_key, entry)
 
 
-def test_partial_public_record_marks_missing_fact_not_on_record() -> None:
+def test_partial_public_record_agrees_and_lists_unrecorded_facts() -> None:
     # Renoe GES has no dc_capacity_mw in known_plants.json.
     system = make_system(label="partial")
     region, _ = _register_short_way(
@@ -341,11 +353,23 @@ def test_partial_public_record_marks_missing_fact_not_on_record() -> None:
         },
     )
     client, _ = verified_admin()
+    listing = unescape(
+        client.get(
+            reverse("admin:workspace_plants") + "?status=pending",
+            headers={"Accept-Language": "en"},
+        ).content.decode()
+    )
+    assert "Agrees with record" in listing
+
     url = reverse("admin:workspace_plant", args=(region.pk,))
-    html = unescape(client.get(url, headers={"Accept-Language": "en"}).content.decode())
-    assert "Differs from the public record (1)" in html
-    assert _diff_labels(html) == ["Panel power (DC)"]
-    assert "Not on record" in html
+    html_en = unescape(client.get(url, headers={"Accept-Language": "en"}).content.decode())
+    assert "Agrees with the public record" in html_en
+    assert "Not on record: Panel capacity (MWp)." in html_en
+    assert _diff_labels(html_en) == []
+
+    html_tr = unescape(client.get(url, headers={"Accept-Language": "tr"}).content.decode())
+    assert "Kamusal kay\u0131tla uyumlu" in html_tr
+    assert "Kay\u0131tta olmayan: Panel kurulu gücü (MWp)." in html_tr
 
 
 def test_no_public_record_keeps_todays_full_page_and_no_record_badge() -> None:
@@ -623,3 +647,115 @@ def test_next_waiting_plant_link_appears_after_approval_when_another_plant_waits
     html = unescape(after.content.decode())
     assert "Next waiting plant" in html
     assert reverse("admin:workspace_plant", args=(second_region.pk,)) in html
+
+
+def test_sparse_public_record_agrees_shows_inverter_and_lists_unrecorded_facts() -> None:
+    system = make_system(label="sparse-pr")
+    region, _ = _register_short_way(
+        system,
+        {
+            "name": "\u00c7ayp\u0131nar RES",
+            "latitude": 39.65,
+            "longitude": 27.89,
+            "mount_card": "ground_fixed",
+            "direction": "east_west",
+            "licence_choice": "licensed",
+            "seller": "self",
+            "eic": "40W0000000156259",
+            "eic_registered_name": "\u00c7AYPINAR RES",
+            "scheme": "yekdem",
+            "scheme_ends_on": "2030-12-31",
+            "dc_capacity_mw": 5.5,
+            "inverter_capacity_mw": 5.0,
+            "permitted_power_mw": 5.0,
+            "production_start": "2022-09-22",
+            "site_equipment": "other_generation",
+        },
+    )
+    client, _ = verified_admin()
+    html = unescape(
+        client.get(reverse("admin:workspace_plant", args=(region.pk,))).content.decode()
+    )
+    assert "Agrees with the public record" in html
+    assert "Not on record:" in html
+    assert "Location" in html
+    assert "Mounting" in html
+    assert "Inverter capacity (MW AC)" in html
+    assert "5 MW AC" in html
+
+
+def test_mounting_and_formatting_edge_cases_and_audit_validator() -> None:
+    def _arr(
+        mount: str,
+        placement: str = ArrayPlacement.GROUND,
+        azimuth: float | None = 180.0,
+        share: str = "1.000000",
+        other: str = "",
+    ) -> CapacityArray:
+        return CapacityArray(
+            dc_share=Decimal(share),
+            placement=placement,
+            mount=mount,
+            tilt=30.0,
+            azimuth=azimuth,
+            gamma_pdc=-0.004,
+            thermal_class="open_rack",
+            provenance={},
+            other_description=other,
+        )
+
+    assert _entry_mounting((_arr(MountKind.FIXED, azimuth=123.0),)) == ("ground_fixed", "123°")
+    assert _entry_mounting((_arr(MountKind.DUAL_AXIS),)) == ("dual_axis", None)
+    assert _entry_mounting((_arr(MountKind.OTHER, other="Bifacial canopy"),)) == (
+        "other",
+        "Bifacial canopy",
+    )
+    assert _entry_mounting(
+        (
+            _arr(MountKind.FIXED, azimuth=90.0, share="0.500000"),
+            _arr(MountKind.FIXED, azimuth=270.0, share="0.500000"),
+        )
+    ) == ("ground_fixed", "east_west")
+    assert _entry_mounting((_arr(MountKind.SINGLE_AXIS), _arr(MountKind.SINGLE_AXIS))) == (
+        "custom",
+        None,
+    )
+
+    assert _fmt_mount({"mount_card": None, "direction": None}) == "Not on record"
+    assert _fmt_mount({"mount_card": "dual_axis", "direction": None}) == "Dual-axis tracker"
+    assert _fmt_mount({"mount_card": "none", "direction": None}) == "Not set"
+    assert _fmt_mount({"mount_card": "custom", "direction": None}) == "Custom layout"
+    assert _fmt_licence(None) == "Not declared"
+    assert _fmt_licence({"licence_kind": "licensed", "seller": "other", "seller_other": "X"}) == (
+        "Licensed · Other (X)"
+    )
+    assert _fmt_fact_value("dc_capacity_mw", [10.0, 20.0]) == "10 MWp (2)"
+    assert _fmt_fact_value("place", None, province="Sivas") == "Sivas"
+
+    system = make_system(label="no-regime-pr")
+    region, plant = _register_short_way(system, _hamal_payload())
+    loaded = plant_capacity(plant)
+    assert loaded is not None
+    comp = compare_public_record(
+        region,
+        plant,
+        plant.submission,
+        loaded[1],
+        (),
+        eic=HAMAL_EIC,
+        verified_eic=True,
+    )
+    assert comp is not None
+    assert comp.verdict == "differs"
+    assert any(f.key == "licence" and f.status == "differs" for f in comp.facts)
+
+    valid = comp.audit_details()
+    compared = valid["compared"]
+    assert isinstance(compared, dict)
+    assert _public_record_audit(valid)
+    assert not _public_record_audit("not-a-dict")
+    assert not _public_record_audit({**valid, "as_of": 123})
+    assert not _public_record_audit({**valid, "as_of": "not-a-date"})
+    assert not _public_record_audit({**valid, "verdict": "maybe"})
+    assert not _public_record_audit({**valid, "compared": {**compared, "extra": {}}})
+    assert date.fromisoformat(str(valid["as_of"])) > date(2020, 1, 1)

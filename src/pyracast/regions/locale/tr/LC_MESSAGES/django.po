@@ -267,10 +267,6 @@ msgstr "%(lead)s MWh daha az hata"
 msgid "%(left)s of the day's %(daily_mails)s places are free"
 msgstr "O gün giden en çok %(daily_mails)s e-postadan %(left)s yer kaldı"
 
-#, python-format
-msgid "%(licence)s (%(steps)s entries)"
-msgstr "%(licence)s (%(steps)s kayıt)"
-
 msgid "%(member)s is already the workspace administrator."
 msgstr "%(member)s zaten çalışma alanı yöneticisi."
 
@@ -323,10 +319,6 @@ msgid "%(plant)s: not turned on. %(reason)s"
 msgstr "%(plant)s: açılmadı. %(reason)s"
 
 #, python-format
-msgid "%(power)s (%(steps)s capacity entries)"
-msgstr "%(power)s (%(steps)s güç kaydı)"
-
-#, python-format
 msgid "%(price)s + VAT"
 msgstr "%(price)s + KDV"
 
@@ -335,10 +327,6 @@ msgstr "%(total)s kaydın %(ready)s tanesi hazır"
 
 msgid "%(remaining)s calls are left this month; the rest loads from %(date)s."
 msgstr "Bu ay %(remaining)s çağrı kaldı; kalanı %(date)s itibarıyla yüklenir."
-
-#, python-format
-msgid "%(scheme)s (until %(date)s)"
-msgstr "%(scheme)s (%(date)s tarihine kadar)"
 
 msgid "%(typed)s can mean two numbers. Write %(whole)s or %(decimal)s."
 msgstr ""
@@ -830,6 +818,9 @@ msgid ""
 msgstr ""
 "Onaylama bu konum için sürekli hava verisi toplamayı başlatır: yaklaşık "
 "%(calls)s başlangıç isteği ve ardından günlük yayımlanan çalışmalar."
+
+msgid "Approving starts weather data and forecasts."
+msgstr "Onaylayınca hava verisi ve tahmin başlar."
 
 msgid "Archived days"
 msgstr "Arşivlenen günler"
@@ -3752,7 +3743,7 @@ msgid "Not on interval grid"
 msgstr "Aralık düzenine uymuyor"
 
 msgid "Not on record"
-msgstr "Kayıtta yok"
+msgstr "Kayıtta olmayan"
 
 msgctxt "invoice"
 msgid "Not paid yet"
@@ -4243,9 +4234,6 @@ msgstr "Panel dizileri"
 msgid "Panel capacity (MWp)"
 msgstr "Panel kurulu gücü (MWp)"
 
-msgid "Panel power (DC)"
-msgstr "Panel gücü (DC)"
-
 msgid "Partial data"
 msgstr "Kısmi veri"
 
@@ -4593,6 +4581,9 @@ msgstr "Üretim toplama sayfaları"
 msgid "Production data"
 msgstr "Üretim verisi"
 
+msgid "Production data comes automatically from EPİAŞ."
+msgstr "Üretim verisi EPİAŞ'tan kendiliğinden gelir."
+
 msgid "Production data connection"
 msgstr "Üretim verisi bağlantısı"
 
@@ -4670,9 +4661,6 @@ msgstr "Üretim kayıtları değişti"
 
 msgid "Production records saved"
 msgstr "Üretim kayıtları kaydedildi"
-
-msgid "Production start"
-msgstr "Üretim başlangıcı"
 
 msgid "Production start date"
 msgstr "Üretime başlama tarihi"

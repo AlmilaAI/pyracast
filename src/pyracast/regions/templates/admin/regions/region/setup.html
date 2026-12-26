@@ -404,6 +404,15 @@
   {% if region.status != "approved" %}{% include "admin/regions/region/outcomes.html" %}{% endif %}
 
   {% if approves_here and public_record %}
+        {% if weather_approval or production.approval_market_code or production.eic %}
+          <section class="panel" aria-labelledby="approval-details-title">
+            <div class="panel-head"><h2 id="approval-details-title">{% translate "Preparation" %}</h2></div>
+            {% if weather_approval %}
+              <p class="row-meta">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
+            {% endif %}
+            {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+          </section>
+        {% endif %}
       </div>
     </details>
   {% elif approves_here or region.status == "pending" or region.status == "approved" %}

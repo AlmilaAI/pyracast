@@ -13,16 +13,12 @@
 
   {% if public_record.verdict == "agrees" %}
     <dl class="facts record-compact">
-      {% for fact in public_record.facts %}
-        <div{% if fact.key == "place" or fact.key == "licence" or fact.key == "code" %} class="facts-wide"{% endif %}>
+      {% for fact in public_record.compact_facts %}
+        <div{% if fact.wide %} class="facts-wide"{% endif %}>
           <dt>{{ fact.label }}</dt>
           <dd>{{ fact.entry_text }}{% if fact.detail %} <span class="row-meta">· {{ fact.detail }}</span>{% endif %}</dd>
         </div>
       {% endfor %}
-      <div>
-        <dt>{% translate "Inverter power (AC)" %}</dt>
-        <dd>{{ public_record.inverter_capacity_text }}</dd>
-      </div>
     </dl>
   {% else %}
     <ul class="record-diff-list">
@@ -42,20 +38,24 @@
         </li>
       {% endfor %}
     </ul>
-    {% if public_record.agreed %}
-      <p class="row-meta record-agreed-line">
-        {% translate "Agrees with record" %}: {% for fact in public_record.agreed %}{% if not forloop.first %}, {% endif %}{{ fact.label }}{% endfor %}.
-        {% translate "Inverter power (AC)" %}: {{ public_record.inverter_capacity_text }}.
-      </p>
+    {% if public_record.agreed_labels %}
+      <p class="row-meta record-agreed-line">{% translate "Agrees with record" %}: {{ public_record.agreed_labels|join:", " }}.</p>
     {% endif %}
+  {% endif %}
+  {% if public_record.unrecorded_labels %}
+    <p class="row-meta record-agreed-line">{% translate "Not on record" %}: {{ public_record.unrecorded_labels|join:", " }}.</p>
   {% endif %}
 
   <div class="record-decision-block">
     {% if layout_refusal_reason %}<p class="callout callout--warn" id="layout-forecast-hint">{{ layout_refusal_reason }}</p>{% endif %}
     {% if weather_approval %}
-      <p class="row-meta" id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
+      <p class="row-meta" id="weather-approval-estimate">{% translate "Approving starts weather data and forecasts." %}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
     {% endif %}
-    {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+    {% if production.approval_market_code %}
+      <p class="row-meta">{% translate "Production data comes automatically from EPİAŞ." %}</p>
+    {% elif production.eic %}
+      <p class="row-meta">{{ production.state }}</p>
+    {% endif %}
     <form method="post" class="form-actions">
       {% csrf_token %}
       {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}

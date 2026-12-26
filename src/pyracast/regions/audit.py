@@ -75,39 +75,40 @@ _PUBLIC_RECORD_FACT_KEYS = frozenset(
 _PUBLIC_RECORD_STATUSES = frozenset({"agrees", "differs", "missing_in_record"})
 
 
-def _public_record_audit(value: object) -> bool:
-    if not isinstance(value, dict):
-        return False
-    if value.keys() != {"as_of", "eic", "verdict", "compared", "other_workspaces"}:
-        return False
-    as_of = value["as_of"]
-    if not isinstance(as_of, str):
+def _valid_iso_date(value: object) -> bool:
+    if not isinstance(value, str):
         return False
     try:
-        date.fromisoformat(as_of)
+        date.fromisoformat(value)
     except ValueError:
         return False
-    eic = value["eic"]
-    if not (isinstance(eic, str) and re.fullmatch(EIC_PATTERN, eic)):
-        return False
-    if value["verdict"] not in ("agrees", "differs"):
-        return False
-    other_workspaces = value["other_workspaces"]
-    if type(other_workspaces) is not int or other_workspaces < 0:
-        return False
-    compared = value["compared"]
-    if not isinstance(compared, dict) or compared.keys() != _PUBLIC_RECORD_FACT_KEYS:
-        return False
-    for key, item in compared.items():
-        if not isinstance(item, dict):
-            return False
-        if item.get("status") not in _PUBLIC_RECORD_STATUSES:
-            return False
-        required = {"status", "record", "entry"}
-        allowed = required | ({"distance_km", "radius_km"} if key == "place" else set())
-        if not (required <= item.keys() <= allowed):
-            return False
     return True
+
+
+def _valid_compared_fact(key: str, item: object) -> bool:
+    required = {"status", "record", "entry"}
+    allowed = required | ({"distance_km", "radius_km"} if key == "place" else set())
+    return (
+        isinstance(item, dict)
+        and item.get("status") in _PUBLIC_RECORD_STATUSES
+        and required <= item.keys() <= allowed
+    )
+
+
+def _public_record_audit(value: object) -> bool:
+    return (
+        isinstance(value, dict)
+        and value.keys() == {"as_of", "eic", "verdict", "compared", "other_workspaces"}
+        and _valid_iso_date(value["as_of"])
+        and isinstance(value["eic"], str)
+        and re.fullmatch(EIC_PATTERN, value["eic"]) is not None
+        and value["verdict"] in ("agrees", "differs")
+        and type(value["other_workspaces"]) is int
+        and value["other_workspaces"] >= 0
+        and isinstance(value["compared"], dict)
+        and value["compared"].keys() == _PUBLIC_RECORD_FACT_KEYS
+        and all(_valid_compared_fact(k, item) for k, item in value["compared"].items())
+    )
 
 
 PUBLIC_RECORD_AUDIT = Kind("a public record comparison summary", _public_record_audit)

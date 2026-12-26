@@ -216,7 +216,7 @@ def locked_plant_id(region: Region) -> int | None:
     )
 
 
-def _public_record_from_records(
+def public_record_from_records(
     region: Region,
     records: Declarations,
     *,
@@ -281,7 +281,7 @@ def approve_region(
             records, market_code=market_code
         ):
             raise ConflictError(ErrorCode.CONFLICT, DECLARATION_CHANGED)
-        public_record = _public_record_from_records(
+        public_record = public_record_from_records(
             region,
             records,
             market_code=market_code,
