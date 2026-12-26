@@ -426,7 +426,9 @@ def test_days_of_a_later_outage_are_written_as_spans() -> None:
 def test_the_table_names_no_method() -> None:
     table = comparison_table(PLANT, [alone(month(NOVEMBER)).month], NOW, public=True)
 
-    summary = load_workbook(BytesIO(table))["Özet"].iter_rows(max_col=1, values_only=True)
+    summary_sheet = load_workbook(BytesIO(table))["Özet"]
+    assert [cell.value for cell in summary_sheet[1]] == ["Bilgi", "Değer"]
+    summary = summary_sheet.iter_rows(min_row=2, max_col=1, values_only=True)
     assert [label for (label,) in summary] == [
         "Santral",
         "Dönem",

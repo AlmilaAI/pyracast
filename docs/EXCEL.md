@@ -15,7 +15,7 @@ Build a file where its data already lives:
 - **No locale tags** in number or date formats (`dd mmm yyyy`, `hh:mm`, `#,##0.000`); the reader's program supplies separators and month names without swapping day and month.
 - **Widths, limits and missingness**: every used column names a width in `8..40` that holds its longest shown value (accounting for wide month names, separators and UTC offsets) with wrapped text beyond that. Non-finite numbers and missing values write empty cells (never `0`, text or a dash), dates before 1900 write ISO text, text clamps at 32,767 characters, and text cells never write formulas or URLs.
 - **No Excel tables**; auto-filters only on multi-day range files.
-- **Time zones**: browser exports use customer words (`Türkiye saati (UTC+3)` / `Türkiye time (UTC+3)`, or the UTC offset for other zones), while server plant and comparison workbooks keep the plant's stored zone string.
+- **Time zones**: both browser and server workbooks use customer words (`Türkiye saati (UTC+3)` / `Türkiye time (UTC+3)`, or the UTC offset for other zones).
 
 ## Adding an export
 

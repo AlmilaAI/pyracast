@@ -1098,9 +1098,9 @@ def test_market_results_require_current_workspace_authority(
                 assert "financial_scenario" not in response.content.decode()
             else:
                 wb = load_workbook(BytesIO(response.content))
-                assert len(wb.worksheets) == 2
+                assert len(wb.worksheets) == 3
                 assert any(
-                    row[5] == 12 for row in wb.worksheets[1].iter_rows(min_row=2, values_only=True)
+                    row[6] == 12 for row in wb.worksheets[1].iter_rows(min_row=2, values_only=True)
                 )
         assert SupportRead.objects.filter(visit=visit, site_id=plant.region_id).exists()
         second = (
@@ -1115,7 +1115,7 @@ def test_market_results_require_current_workspace_authority(
         else:
             wb2 = load_workbook(BytesIO(authorized.content))
             assert any(
-                row[5] == 22 for row in wb2.worksheets[1].iter_rows(min_row=2, values_only=True)
+                row[6] == 22 for row in wb2.worksheets[1].iter_rows(min_row=2, values_only=True)
             )
     membership.delete()
     refused(member, "membership_required")
@@ -1792,7 +1792,7 @@ def _snapshot_twin(
         for key in ("performance/", "automatic"):
             _assert_plan_day(responses[key], 12)
         report = load_workbook(BytesIO(exported.content))
-        assert len(report.worksheets) == 2
+        assert len(report.worksheets) == 3
         sheet = report.worksheets[1]
         stamp = OfficialScheduleSnapshot.objects.get(mapping__plant=a.plant).retrieved_at
         assert all(
@@ -2122,7 +2122,7 @@ def _comparison_workbook(a: Applicant, canonical: Comparison) -> tuple[str, dict
     hourly = list(workbook.worksheets[1].values)[1:]
     assert hourly
     assert any(
-        isinstance(row[2], (float, int)) and row[2] > 0 and row[3] is not None for row in hourly
+        isinstance(row[3], (float, int)) and row[3] > 0 and row[4] is not None for row in hourly
     )
     return canonical.text(export["Content-Disposition"]), canonical.workbook(export.content)
 
@@ -2985,9 +2985,9 @@ def test_equal_named_forecasts_and_exports_follow_the_current_workspace_role(
         tenant = read.system.tenant.pk
         site = read.plant.region_id
         assert f"w{tenant}-delta-p{site}-ova" in download["Content-Disposition"]
-        sheet = load_workbook(BytesIO(download.content)).worksheets[0]
-        assert sheet["B1"].value == f"Delta (#{tenant})"
-        assert sheet["B2"].value == f"Ova (#{site})"
+        sheet = load_workbook(BytesIO(download.content)).worksheets[2]
+        assert sheet["B2"].value == "Delta"
+        assert sheet["B3"].value == "Ova"
     for region_id in (a.plant.region_id, b.plant.region_id):
         mixed = (
             f"/api/tenants/{a.system.tenant.pk}/regions/{region_id}/"

@@ -96,7 +96,7 @@ def _summary_sheet(
         FactRow("KGÜP", text("EPİAŞ Şeffaflık Platformu, ilk sürüm")),  # noqa: RUF001 -- Turkish copy.
         FactRow("Verinin okunduğu zaman", moment(local(read_at))),
     ]
-    return FactsSheet(name="Özet", facts=tuple(facts))
+    return FactsSheet(name="Özet", header=("Bilgi", "Değer"), facts=tuple(facts))
 
 
 def _hours_sheet(periods: Sequence[Period]) -> TableSheet:
@@ -112,7 +112,6 @@ def _hours_sheet(periods: Sequence[Period]) -> TableSheet:
         rows=rows,
         freeze_columns=1,
         auto_filter=True,
-        landscape=True,
     )
 
 

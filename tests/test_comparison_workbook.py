@@ -34,6 +34,7 @@ from pyracast.plants.models import (
     SellerKind,
 )
 from pyracast.plants.performance import ComparedInterval, ComparisonResult
+from pyracast.plants.plan_comparison import PlanForecastMatch
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.regions.models import Region
 from tests.support.comparison_result import synthetic_result
@@ -75,12 +76,11 @@ def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
 
 def _days_table(sheet: Worksheet) -> tuple[int, tuple[Any, ...], list[tuple[Any, ...]]]:
     all_rows = _rows(sheet)
-    header_idx = next(
-        idx for idx, row in enumerate(all_rows) if row and row[0] in ("Date", "Tarih")
-    )
-    header = all_rows[header_idx]
-    body = [row for row in all_rows[header_idx + 1 :] if row and row[0] is not None]
-    return header_idx + 1, header, body
+    return 1, all_rows[0], [row for row in all_rows[1:] if row and row[0] is not None]
+
+
+def _about_facts(sheet: Worksheet) -> dict[str, Any]:
+    return {str(row[0]): row[1] for row in _rows(sheet)[1:] if row and row[0] is not None}
 
 
 @pytest.mark.parametrize(
@@ -168,11 +168,10 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
         with translation.override(language):
             book = load_workbook(BytesIO(comparison_workbook(data)))
         try:
-            sheet = book.worksheets[0]
-            assert sheet.column_dimensions["A"].width == 40
-            assert f"{production} (MWh)" in _days_table(sheet)[1]
-            rows = _rows(sheet)
-            return {str(row[0]): row[1] for row in rows[: rows.index((None,) * len(rows[0]))]}
+            days_sheet, _, about_sheet = book.worksheets
+            assert about_sheet.column_dimensions["A"].width == 40
+            assert f"{production} (MWh)" in _days_table(days_sheet)[1]
+            return _about_facts(about_sheet)
         finally:
             book.close()
 
@@ -354,18 +353,23 @@ def test_export_keeps_only_two_sheets_and_never_leaks_private_timestamps(
             workbook = load_workbook(BytesIO(data))
             try:
                 reports.append(_report_contents(workbook, data, private_times))
-                expected_sheets = ["Günler", "Saatler"] if language == "tr" else ["Days", "Hours"]
+                expected_sheets = (
+                    ["Günler", "Saatler", "Bilgi"]
+                    if language == "tr"
+                    else ["Days", "Hours", "About"]
+                )
                 assert workbook.sheetnames == expected_sheets
-                days_sheet, hours_sheet = workbook.worksheets
+                days_sheet, hours_sheet, about_sheet = workbook.worksheets
                 assert not days_sheet.tables
                 assert not hours_sheet.tables
+                assert not about_sheet.tables
                 headers = [str(cell.value or "") for cell in hours_sheet[1]]
                 kgup_col = headers.index(f"KGÜP ({unit})")
                 scale = 1000 if unit == "kWh" else 1
                 noon_row = next(
                     row
                     for row in hours_sheet.iter_rows(min_row=2, values_only=True)
-                    if row[0] == datetime.combine(local_day(-1), time(12))
+                    if row[1] == datetime.combine(local_day(-1), time(12))
                 )
                 assert noon_row[kgup_col] == 12 * scale
             finally:
@@ -402,13 +406,13 @@ def test_unlicensed_kwh_workbook_scales_full_precision_decimal_cells() -> None:
     )
     wb = load_workbook(BytesIO(comparison_workbook(result)))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
-        days_sheet, hours_sheet = wb.worksheets
-        assert days_sheet["A6"].value == "Pyracast hourly error, total (kWh)"
-        assert hours_sheet["C2"].value == pytest.approx(200.4)
-        assert hours_sheet["D2"].value == pytest.approx(250.8)
-        assert hours_sheet["E2"].value == pytest.approx(50.4)
-        assert hours_sheet["C2"].number_format == units.excel_hourly_format
+        assert wb.sheetnames == ["Days", "Hours", "About"]
+        _days_sheet, hours_sheet, about_sheet = wb.worksheets
+        assert "Pyracast hourly error, total (kWh)" in _about_facts(about_sheet)
+        assert hours_sheet["D2"].value == pytest.approx(200.4)
+        assert hours_sheet["E2"].value == pytest.approx(250.8)
+        assert hours_sheet["F2"].value == pytest.approx(50.4)
+        assert hours_sheet["D2"].number_format == units.excel_hourly_format
     finally:
         wb.close()
 
@@ -457,9 +461,11 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
     assert response.status_code == 200, response.content
     wb = load_workbook(BytesIO(response.content))
     try:
-        expected_sheets = ["Günler", "Saatler"] if language == "tr" else ["Days", "Hours"]
+        expected_sheets = (
+            ["Günler", "Saatler", "Bilgi"] if language == "tr" else ["Days", "Hours", "About"]
+        )
         assert wb.sheetnames == expected_sheets
-        daily, hourly = wb.worksheets
+        daily, hourly, about = wb.worksheets
         header_row_num, day_header, daily_rows = _days_table(daily)
         if language == "tr":
             expected_day_headers = (
@@ -473,6 +479,7 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Durum",
             )
             expected_hour_headers = (
+                "Tarih",
                 "Başlang\u0131ç",
                 "Bitiş",
                 "Gerçekleşen (MWh)",
@@ -496,6 +503,7 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Status",
             )
             expected_hour_headers = (
+                "Date",
                 "Start",
                 "End",
                 "Actual (MWh)",
@@ -510,9 +518,10 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
         assert day_header == expected_day_headers
         assert _rows(hourly)[0] == expected_hour_headers
         assert daily.cell(header_row_num + 1, 4).number_format == "#,##0.00"
-        assert hourly["C2"].number_format == "#,##0.000"
-        assert daily.freeze_panes == f"A{header_row_num + 1}"
+        assert hourly["D2"].number_format == "#,##0.000"
+        assert daily.freeze_panes == "A2"
         assert hourly.freeze_panes == "A2"
+        assert about.freeze_panes == "A2"
 
         # Target day (-3) is paired only on noon (1h): fc 2 vs actual 1 => err 1, KGÜP 3 => err 2
         assert daily_rows[0] == (
@@ -534,8 +543,17 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
         assert daily_rows[2][7] is None
 
         target_hours = [row for row in _rows(hourly)[1:] if row[0].date() == target]
-        [noon_row] = [row for row in target_hours if row[0] == noon]
-        assert noon_row[:7] == (noon, noon + HOUR, 1, 2, 1, 3, 2)
+        [noon_row] = [row for row in target_hours if row[1] == noon]
+        assert noon_row[:8] == (
+            datetime.combine(target, time.min),
+            noon,
+            noon + HOUR,
+            1,
+            2,
+            1,
+            3,
+            2,
+        )
     finally:
         wb.close()
 
@@ -544,8 +562,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
 @pytest.mark.parametrize(
     ("language", "titles", "kind", "afterwards"),
     [
-        ("en", ["Days", "Hours"], "comparison", "Calculated afterwards"),
-        ("tr", ["Günler", "Saatler"], "karsilastirma", "Sonradan hesapland\u0131"),
+        ("en", ["Days", "Hours", "About"], "comparison", "Calculated afterwards"),
+        ("tr", ["Günler", "Saatler", "Bilgi"], "karsilastirma", "Sonradan hesapland\u0131"),
     ],
 )
 def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
@@ -592,18 +610,28 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     workbook = load_workbook(file)
     try:
         assert workbook.sheetnames == titles
-        daily, hourly = workbook.worksheets
+        daily, hourly, about = workbook.worksheets
         header_row_num, _day_header, daily_rows = _days_table(daily)
-        assert daily.freeze_panes == f"A{header_row_num + 1}"
+        assert daily.freeze_panes == "A2"
         assert hourly.freeze_panes == "A2"
+        assert about.freeze_panes == "A2"
         assert not daily.tables
         assert not hourly.tables
-        assert daily["B2"].data_type == "s"
-        assert daily["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
-        assert daily["B5"].value == "08:50"
+        assert about["B3"].data_type == "s"
+        assert about["B3"].value == "=1+1 Çam"
+        assert about["B4"].is_date
+        assert about["B5"].is_date
+        assert about["B6"].value == (
+            "Türkiye saati (UTC+3)" if language == "tr" else "Türkiye time (UTC+3)"
+        )
+        assert about["B7"].value == "08:50"
+        prepared_cell = about.cell(about.max_row, 2)
+        assert isinstance(prepared_cell.value, datetime)
         assert isinstance(daily.cell(header_row_num + 1, 1).value, datetime)
         assert isinstance(daily.cell(header_row_num + 2, 2).value, datetime)
         assert hourly["A2"].is_date
+        assert hourly["B2"].is_date
+        assert hourly["C2"].is_date
 
         first_row, second_row, third_row = daily_rows
         assert first_row[0] == datetime.combine(local_day(-3), time.min)
@@ -625,7 +653,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
 
         hours = _rows(hourly)[1:]
         assert len(hours) == len(estimated["hours"]) + len(day["hours"])
-        assert any(row[4] == -2 for row in hours)
+        assert any(row[5] == -2 for row in hours)
         assert {row[-1] for row in hours} == {afterwards, slot.replace(tzinfo=None)}
     finally:
         workbook.close()
@@ -651,7 +679,7 @@ def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
     assert response.status_code == 200
     workbook = load_workbook(BytesIO(response.content))
     try:
-        daily, hourly = workbook.worksheets
+        daily, hourly, _about = workbook.worksheets
         _, _, daily_rows = _days_table(daily)
         assert len(daily_rows) == 365
         assert daily_rows[0][0] == datetime.combine(local_day(-365), time.min)
@@ -696,12 +724,13 @@ def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: S
     assert response.status_code == 200
     wb = load_workbook(BytesIO(response.content))
     try:
-        daily, hourly = wb.worksheets
+        daily, hourly, _about = wb.worksheets
         _, _, daily_rows = _days_table(daily)
         assert daily_rows[0][0] == "1899-12-31"
         assert daily_rows[1][0] == datetime(1900, 1, 1)
         assert daily_rows[1][1] == "1899-12-31T08:50:00"
         assert hourly["A2"].is_date
+        assert hourly["B2"].is_date
         assert hourly.cell(2, hourly.max_column).value == "1899-12-31T08:50:00"
     finally:
         wb.close()
@@ -756,7 +785,8 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
     )
     wb = load_workbook(BytesIO(comparison_workbook(result)))
     try:
-        daily, hourly = wb.worksheets
+        daily, hourly, about = wb.worksheets
+        assert _about_facts(about)["Time zone"] in {"UTC+2 / UTC+1", "UTC+1 / UTC+2"}
         header_row_num, _, _ = _days_table(daily)
         slot_cell = daily.cell(header_row_num + 1, 2)
         hour_slot_cell = hourly.cell(2, hourly.max_column)
@@ -774,14 +804,17 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
         for row_index, (start_hour, end_hour, offset_pair) in enumerate(
             zip(boundaries[:-1], boundaries[1:], offsets, strict=True), 2
         ):
+            assert hourly[f"A{row_index}"].is_date
+            assert hourly[f"A{row_index}"].value == datetime.combine(day, time.min)
+            assert hourly[f"A{row_index}"].number_format == "dd mmm yyyy"
             for column, wall_hour, offset in zip(
-                ("A", "B"), (start_hour, end_hour), offset_pair, strict=True
+                ("B", "C"), (start_hour, end_hour), offset_pair, strict=True
             ):
                 cell = hourly[f"{column}{row_index}"]
                 assert cell.is_date
                 assert cell.value == datetime.combine(day, time(wall_hour))
                 suffix = f'" (UTC{offset})"' if offset else ""
-                assert cell.number_format == f"dd mmm yyyy hh:mm{suffix}"
+                assert cell.number_format == f"hh:mm{suffix}"
     finally:
         wb.close()
 
@@ -813,18 +846,19 @@ def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change(
     )
     wb = load_workbook(BytesIO(comparison_workbook(result)))
     try:
-        daily, hourly = wb.worksheets
+        daily, hourly, _about = wb.worksheets
         header_row_num, _, _ = _days_table(daily)
         slot_cell = daily.cell(header_row_num + 1, 2)
         hour_slot_cell = hourly.cell(2, hourly.max_column)
+        assert hourly["A2"].value == "1883-11-18"
         assert (
             slot_cell.value
-            == hourly["A2"].value
+            == hourly["B2"].value
             == hour_slot_cell.value
             == "1883-11-18T12:02:58-04:56:02"
         )
-        assert hourly["B2"].value == "1883-11-18T12:59:00-05:00"
-        assert slot_cell.data_type == hourly["A2"].data_type == hourly["B2"].data_type == "s"
+        assert hourly["C2"].value == "1883-11-18T12:59:00-05:00"
+        assert slot_cell.data_type == hourly["B2"].data_type == hourly["C2"].data_type == "s"
     finally:
         wb.close()
 
@@ -882,13 +916,15 @@ def test_comparison_identifies_the_workspace_and_sanitizes_formula_text(
         )
         book = load_workbook(BytesIO(response.content))
         try:
-            assert len(book.worksheets) == 2
-            sheet = book.worksheets[0]
-            assert sheet["B1"].value == f"=Delta (#{tenant.pk})"
-            assert sheet["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
-            assert sheet["B1"].data_type == sheet["B2"].data_type == "s"
-            assert sheet["B1"].value in str(book.properties.title)
-            assert sheet["B2"].value in str(book.properties.title)
+            assert len(book.worksheets) == 3
+            about = book.worksheets[2]
+            assert about["B2"].value == "=Delta"
+            assert about["B3"].value == "=1+1 Çam"
+            assert about["B2"].data_type == about["B3"].data_type == "s"
+            assert about["B2"].value in str(book.properties.title)
+            assert about["B3"].value in str(book.properties.title)
+            assert f"(#{tenant.pk})" not in str(book.properties.title)
+            assert f"(#{read.plant.region_id})" not in str(book.properties.title)
         finally:
             book.close()
 
@@ -926,10 +962,10 @@ def test_comparison_exports_keep_a_complete_day_until_its_correction(
             assert response.status_code == 200
             workbook = load_workbook(BytesIO(response.content))
             try:
-                assert len(workbook.worksheets) == 2
-                daily, hourly = workbook.worksheets
-                assert [row[2] for row in _rows(hourly)[1:]] == [expected] * 11
-                content = str([_rows(daily), _rows(hourly)]).lower()
+                assert len(workbook.worksheets) == 3
+                daily, hourly, about = workbook.worksheets
+                assert [row[3] for row in _rows(hourly)[1:]] == [expected] * 11
+                content = str([_rows(daily), _rows(hourly), _rows(about)]).lower()
                 assert all(
                     term not in content
                     for term in (
@@ -964,20 +1000,20 @@ def test_comparison_workbook_uses_hourly_decimals_and_full_precision(
     assert response.status_code == 200, response.content
     book = load_workbook(BytesIO(response.content))
     try:
-        assert book.sheetnames == ["Days", "Hours"]
-        daily, hourly = book.worksheets
+        assert book.sheetnames == ["Days", "Hours", "About"]
+        daily, hourly, _about = book.worksheets
         header_row_num, _, _ = _days_table(daily)
         assert daily.cell(header_row_num + 1, 4).number_format == "#,##0.00"
         hourly_rows = list(hourly.iter_rows(min_row=2))
-        [noon_cells] = [cells for cells in hourly_rows if cells[0].value == noon]
-        assert [cell.value for cell in noon_cells[2:7]] == [
+        [noon_cells] = [cells for cells in hourly_rows if cells[1].value == noon]
+        assert [cell.value for cell in noon_cells[3:8]] == [
             pytest.approx(1.234),
             pytest.approx(1.24),
             pytest.approx(0.006),
             pytest.approx(1.23),
             pytest.approx(-0.004),
         ]
-        assert {cell.number_format for cell in noon_cells[2:7]} == {"#,##0.000"}
+        assert {cell.number_format for cell in noon_cells[3:8]} == {"#,##0.000"}
     finally:
         book.close()
 
@@ -1087,10 +1123,10 @@ def test_quarter_plant_workbook_uses_15_minutes_without_plan_and_hours_with_plan
         by_hour_forecast={h: 1.236 for h in daylight_hours},
     )
 
-    # Without an official KGÜP link -> 15-minute workbook ("Days", "15 minutes")
+    # Without an official KGÜP link -> 15-minute workbook ("Days", "15 minutes", "About")
     for lang, expected_sheets in (
-        ("en", ["Days", "15 minutes"]),
-        ("tr", ["Günler", "15 dakika"]),
+        ("en", ["Days", "15 minutes", "About"]),
+        ("tr", ["Günler", "15 dakika", "Bilgi"]),
     ):
         resp = read.client.get(
             read.path("performance/export"),
@@ -1104,11 +1140,11 @@ def test_quarter_plant_workbook_uses_15_minutes_without_plan_and_hours_with_plan
             q_sheet = book.worksheets[1]
             q_rows = list(q_sheet.iter_rows(min_row=2, values_only=True))
             assert len(q_rows) == 42
-            assert q_rows[0][2:5] == (0.3085, 0.309, 0)
+            assert q_rows[0][3:6] == (0.3085, 0.309, 0)
         finally:
             book.close()
 
-    # With an official KGÜP link -> hourly workbook ("Days", "Hours") with KGÜP columns
+    # With an official KGÜP link -> hourly workbook ("Days", "Hours", "About") with KGÜP columns
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     official_day(read, mapping, -1, energy={h: Decimal("1.227") for h in daylight_hours})
     resp = read.client.get(
@@ -1119,7 +1155,7 @@ def test_quarter_plant_workbook_uses_15_minutes_without_plan_and_hours_with_plan
     assert resp.status_code == 200
     book = load_workbook(BytesIO(resp.content))
     try:
-        assert book.sheetnames == ["Days", "Hours"]
+        assert book.sheetnames == ["Days", "Hours", "About"]
         hours_sheet = book["Hours"]
         assert "KGÜP (MWh)" in [str(c.value or "") for c in hours_sheet[1]]
         assert hours_sheet.max_row == 12
@@ -1159,8 +1195,8 @@ def test_quarter_plant_workbook_uses_15_minutes_without_plan_and_hours_with_plan
         dst_book = load_workbook(BytesIO(comparison_workbook(result)))
         try:
             q_sheet = dst_book["15 minutes"]
-            assert "UTC" in q_sheet["A2"].number_format
             assert "UTC" in q_sheet["B2"].number_format
+            assert "UTC" in q_sheet["C2"].number_format
         finally:
             dst_book.close()
 
@@ -1199,7 +1235,7 @@ def test_a_quarter_hour_plant_copies_its_plan_from_the_hours_of_the_forecast(
         )
         book = load_workbook(BytesIO(response.content))
         try:
-            return {str(row[0]): row[1] for row in _rows(book.worksheets[0])}
+            return _about_facts(book.worksheets[2])
         finally:
             book.close()
 
@@ -1259,7 +1295,7 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     assert viewer_xlsx.status_code == 200
     viewer_book = load_workbook(BytesIO(viewer_xlsx.content))
     try:
-        assert viewer_book.sheetnames == ["Days", "15 minutes"]
+        assert viewer_book.sheetnames == ["Days", "15 minutes", "About"]
     finally:
         viewer_book.close()
 
@@ -1280,3 +1316,104 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     foreign.force_login(other_user)
     assert foreign.get(read.path("performance"), query).status_code in (403, 404)
     assert foreign.get(read.path("performance/export"), query).status_code in (403, 404)
+
+
+def test_comparison_workbook_covers_outage_status_late_plan_and_partial_copied_plan() -> None:
+    day1 = date(2026, 9, 28)
+    day2 = date(2026, 9, 29)
+    start1 = datetime(2026, 9, 28, 7, tzinfo=UTC)
+    start2 = datetime(2026, 9, 29, 7, tzinfo=UTC)
+    outage_hour = ComparedInterval(
+        start=start1,
+        end=start1 + HOUR,
+        actual_energy_mwh=Decimal("1.0"),
+        forecast_energy_mwh=Decimal("2.0"),
+        planned_energy_mwh=Decimal("2.0"),
+        forecast_error_mwh=Decimal("1.0"),
+        plan_error_mwh=Decimal("1.0"),
+        lower_error=None,
+        provisional_production=False,
+        outage=True,
+        curtailed=False,
+        scored=False,
+    )
+    normal_hour = ComparedInterval(
+        start=start2,
+        end=start2 + HOUR,
+        actual_energy_mwh=Decimal("1.0"),
+        forecast_energy_mwh=Decimal("1.5"),
+        planned_energy_mwh=Decimal("1.2"),
+        forecast_error_mwh=Decimal("0.5"),
+        plan_error_mwh=Decimal("0.2"),
+        lower_error="plan",
+        provisional_production=False,
+        outage=False,
+        curtailed=False,
+        scored=True,
+    )
+    base = synthetic_result(
+        day=day1,
+        timezone_name="Europe/Istanbul",
+        hours=(outage_hour,),
+        forecast_slot_at=start1 - HOUR,
+    )
+    late = replace(base, plan_state="late", days=(replace(base.days[0], plan_state="late"),))
+    with translation.override("en"):
+        late_wb = load_workbook(BytesIO(comparison_workbook(late)))
+    try:
+        hours_sheet, about_sheet = late_wb["Hours"], late_wb["About"]
+        assert hours_sheet["G2"].value == "Outage"
+        facts = _about_facts(about_sheet)
+        assert facts["First KGÜP hourly error, total (MWh)"] == "After 15:30"
+        assert facts["First KGÜP hourly error, average (MWh)"] == "After 15:30"
+    finally:
+        late_wb.close()
+
+    missing_plan = replace(
+        base, plan_state="missing", days=(replace(base.days[0], plan_state="missing"),)
+    )
+    with translation.override("en"):
+        missing_wb = load_workbook(BytesIO(comparison_workbook(missing_plan)))
+    try:
+        missing_facts = _about_facts(missing_wb["About"])
+        assert missing_facts["First KGÜP hourly error, total (MWh)"] is None
+        assert missing_facts["First KGÜP hourly error, average (MWh)"] is None
+    finally:
+        missing_wb.close()
+
+    day1_row = replace(
+        base.days[0],
+        plan_state="paired",
+        compared_intervals=1,
+        plan_matches_forecast=PlanForecastMatch(kind="compared"),
+        hours=(normal_hour,),
+    )
+    day2_row = replace(
+        base.days[0],
+        date=day2,
+        plan_state="paired",
+        compared_intervals=1,
+        plan_matches_forecast=None,
+        hours=(normal_hour,),
+    )
+    partial_copy = replace(
+        base,
+        end_date=day2,
+        requested_days=2,
+        compared_days=2,
+        daylight_intervals=2,
+        compared_intervals=2,
+        plan_state="paired",
+        plan_error_total_mwh=Decimal("0.2"),
+        plan_error_average_mwh=Decimal("0.1"),
+        days=(day1_row, day2_row),
+    )
+    with translation.override("en"):
+        partial_wb = load_workbook(BytesIO(comparison_workbook(partial_copy)))
+    try:
+        facts = _about_facts(partial_wb["About"])
+        assert facts["KGÜP"] == (
+            "The first version filed for the day; the same as the Pyracast forecast on 1 of 2 days"
+        )
+    finally:
+        partial_wb.close()

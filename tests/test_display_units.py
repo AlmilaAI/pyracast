@@ -852,7 +852,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
         )
         assert exp.status_code == 200
         book = load_workbook(BytesIO(exp.content))
-        daily_sheet, hours_sheet = book.worksheets
+        daily_sheet, hours_sheet, _about_sheet = book.worksheets
         day_rows = list(daily_sheet.iter_rows(values_only=True))
         header_idx = next(
             idx for idx, row in enumerate(day_rows) if row and row[0] in ("Date", "Tarih")
@@ -868,7 +868,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
         noon_row_idx = next(
             idx
             for idx, row in enumerate(hours_sheet.iter_rows(min_row=2, values_only=True), 2)
-            if isinstance(row[0], datetime) and row[0].hour == 12
+            if isinstance(row[1], datetime) and row[1].hour == 12
         )
         assert hours_sheet.cell(noon_row_idx, actual_col).value == pytest.approx(456.0)
         assert hours_sheet.cell(noon_row_idx, actual_col).number_format == "#,##0"
@@ -941,14 +941,14 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
         assert e_p.status_code == 200
         wb_p = load_workbook(BytesIO(e_p.content))
         sh_p = wb_p["Hours"]
-        assert sh_p["C1"].value == f"Actual ({exp_unit})"
+        assert sh_p["D1"].value == f"Actual ({exp_unit})"
         noon_row_p = next(
             idx
             for idx, row in enumerate(sh_p.iter_rows(min_row=2, values_only=True), 2)
-            if isinstance(row[0], datetime) and row[0].hour == 12
+            if isinstance(row[1], datetime) and row[1].hour == 12
         )
-        assert sh_p.cell(noon_row_p, 3).value == pytest.approx(exp_val)
-        assert sh_p.cell(noon_row_p, 3).number_format == exp_fmt
+        assert sh_p.cell(noon_row_p, 4).value == pytest.approx(exp_val)
+        assert sh_p.cell(noon_row_p, 4).number_format == exp_fmt
 
 
 def test_plant_days_and_change_request_detail_carry_display_units(

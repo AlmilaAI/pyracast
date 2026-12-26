@@ -80,13 +80,13 @@ def _file(
     assert response.status_code == 200, response.content
     book = load_workbook(BytesIO(response.content))
     try:
-        rows = list(book.worksheets[0].values)
+        day_rows = list(book.worksheets[0].values)
+        about_rows = list(book.worksheets[2].values)
     finally:
         book.close()
-    empty = rows.index((None,) * len(rows[0]))
-    header, *days = rows[empty + 1 :]
+    header, *days = day_rows
     return (
-        {str(row[0]): row[1] for row in rows[:empty]},
+        {str(row[0]): row[1] for row in about_rows[1:]},
         [dict(zip(map(str, header), row, strict=True)) for row in days],
     )
 
@@ -272,13 +272,13 @@ def test_the_file_counts_each_hour_left_out_under_one_cause(
         assert said["Say\u0131lmayan"] == (
             f"{left_out} saat (kesinti 3, k\u0131s\u0131tlama 2, veri eksik {missing})"
         )
-        assert said["Haz\u0131rland\u0131ğ\u0131 gün"] == "9 Kas\u0131m 2026"
+        assert said["Haz\u0131rland\u0131ğ\u0131 gün"] == datetime(2026, 11, 9)
         production = "Karş\u0131laşt\u0131r\u0131lan saatlerde üretim (MWh)"
     else:
         assert said["Not counted"] == (
             f"{left_out} hours (outage 3, curtailment 2, missing data {missing})"
         )
-        assert said["Prepared on"] == "9 November 2026"
+        assert said["Prepared on"] == datetime(2026, 11, 9)
         production = "Production in compared hours (MWh)"
     assert said[production] == 10 * (3 + 7 + 8)
     assert [day[production] for day in days[1:]] == [30, 70, 80, None]

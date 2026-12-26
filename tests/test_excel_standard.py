@@ -210,21 +210,12 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:comparison": (
         "src/pyracast/plants/comparison_workbook.py",
         _build_server_comparison,
-        Profile(
-            header_sheets=frozenset({1}),
-            repeat_header_sheets=frozenset({1}),
-            allow_filter=True,
-        ),
+        Profile(allow_filter=True),
     ),
     "server:plant_export": (
         "src/pyracast/plants/plant_export_workbook.py",
         _build_server_plant_export,
-        Profile(
-            header_sheets=frozenset({0, 1, 2}),
-            header_row_by_sheet={0: 2},
-            repeat_header_sheets=frozenset({0, 1, 2}),
-            allow_filter=True,
-        ),
+        Profile(allow_filter=True),
     ),
     "server:refused_rows": (
         "src/pyracast/plants/refused_rows_workbook.py",
@@ -243,11 +234,7 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:offer_table": (
         "src/pyracast/outreach/comparison_table.py",
         _build_server_offer_table,
-        Profile(
-            header_sheets=frozenset({1}),
-            repeat_header_sheets=frozenset({1}),
-            allow_filter=True,
-        ),
+        Profile(allow_filter=True),
     ),
     "server:mail_probe": (
         "src/pyracast/accounts/management/commands/check_mail.py",

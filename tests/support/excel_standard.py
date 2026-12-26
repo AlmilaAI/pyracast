@@ -10,8 +10,7 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -47,7 +46,6 @@ class Profile:
 
     font_sizes: frozenset[float] = frozenset({11.0})
     header_sheets: frozenset[int] | None = None
-    header_row_by_sheet: Mapping[int, int] = field(default_factory=dict)
     repeat_header_sheets: frozenset[int] | None = None
     allow_filter: bool = False
     check_widths: bool = True
@@ -137,21 +135,16 @@ def _check_styles(
 def _check_header(
     name: str,
     root: ET.Element,
-    header_row: int,
     fonts: list[ET.Element],
     fills: list[ET.Element],
     xfs: list[ET.Element],
     out: list[str],
 ) -> None:
     pane = root.find(f".//{SS}sheetViews/{SS}sheetView/{SS}pane")
-    if (
-        pane is None
-        or pane.attrib.get("state") != "frozen"
-        or pane.attrib.get("ySplit") != str(header_row)
-    ):
-        out.append(f"{name}: row {header_row} is not frozen")
-    if (row_el := root.find(f".//{SS}sheetData/{SS}row[@r='{header_row}']")) is None:
-        out.append(f"{name}: missing row {header_row} header")
+    if pane is None or pane.attrib.get("state") != "frozen" or pane.attrib.get("ySplit") != "1":
+        out.append(f"{name}: row 1 is not frozen")
+    if (row_el := root.find(f".//{SS}sheetData/{SS}row[@r='1']")) is None:
+        out.append(f"{name}: missing row 1 header")
         return
     for cell in row_el.findall(f"{SS}c"):
         ref, xf = cell.attrib.get("r", "?"), xfs[int(cell.attrib.get("s", "0"))]
@@ -180,7 +173,6 @@ def _shown_width(
     fmt: str,
     *,
     wrapped: bool,
-    is_intro_banner: bool,
 ) -> float:
     if raw_value is None or raw_value == "":
         return 0.0
@@ -204,8 +196,6 @@ def _shown_width(
             decimals = len(match.group(1)) if match.group(1) else 0
             return float(min(len(f"{value:,.{decimals}f}"), MAX_WIDTH))
         return float(min(len(raw_value.strip()), MAX_WIDTH))
-    if is_intro_banner:
-        return 0.0
     if wrapped:
         longest = max(
             (len(word) for line in raw_value.splitlines() for word in line.split()),
@@ -219,7 +209,6 @@ def _shown_width(
 def _check_cells(
     name: str,
     root: ET.Element,
-    header_row: int,
     shared: list[str],
     custom: dict[int, str],
     xfs: list[ET.Element],
@@ -229,9 +218,7 @@ def _check_cells(
     used_cols: set[int] = set()
     required_widths: dict[int, float] = {}
     for row_el in root.findall(f".//{SS}sheetData/{SS}row"):
-        row_num = int(row_el.attrib.get("r", "0"))
-        cells = row_el.findall(f"{SS}c")
-        for cell in cells:
+        for cell in row_el.findall(f"{SS}c"):
             ref = cell.attrib.get("r", "?")
             col_i = _col_index(ref) if "r" in cell.attrib else 0
             if col_i:
@@ -273,15 +260,7 @@ def _check_cells(
                 if raw_value and raw_value.startswith(FORMULA_PREFIXES) and fmt != "@":
                     add["text_cells_are_text"].append(f"{name}!{ref}: formula-like text lacks '@'")
             if col_i:
-                needed = _shown_width(
-                    cell_type,
-                    raw_value,
-                    fmt,
-                    wrapped=wrapped,
-                    is_intro_banner=(
-                        row_num < header_row and col_i == 1 and len(cells) == 1 and not wrapped
-                    ),
-                )
+                needed = _shown_width(cell_type, raw_value, fmt, wrapped=wrapped)
                 if needed > required_widths.get(col_i, 0.0):
                     required_widths[col_i] = needed
     return used_cols, required_widths
@@ -346,12 +325,11 @@ def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, l
                         f"{name}: missing <selection pane={expected!r}>"
                     )
 
-            header_row = profile.header_row_by_sheet.get(idx, 1)
             used_cols, required_widths = _check_cells(
-                name, root, header_row, shared, custom, xfs, used_xfs, add
+                name, root, shared, custom, xfs, used_xfs, add
             )
             if profile.header_sheets is None or idx in profile.header_sheets:
-                _check_header(name, root, header_row, fonts, fills, xfs, add["header_style"])
+                _check_header(name, root, fonts, fills, xfs, add["header_style"])
             if root.find(f"{SS}tableParts") is not None:
                 add["no_table_or_filter"].append(f"{name}: contains <tableParts>")
             if not profile.allow_filter and root.find(f"{SS}autoFilter") is not None:
@@ -386,8 +364,8 @@ def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, l
                     add["print_setup"].append(f"{name}: invalid <pageSetup>")
                 if (
                     profile.repeat_header_sheets is None or idx in profile.repeat_header_sheets
-                ) and not print_titles.get(idx, "").endswith(f"!${header_row}:${header_row}"):
-                    add["print_setup"].append(f"{name}: missing Print_Titles for row {header_row}")
+                ) and not print_titles.get(idx, "").endswith("!$1:$1"):
+                    add["print_setup"].append(f"{name}: missing Print_Titles for row 1")
 
         _check_styles(styles, custom, xfs, used_xfs, profile, add)
     return {rule: msgs for rule, msgs in add.items() if msgs}

@@ -5,7 +5,6 @@ FONT_SIZE = 11
 TEXT_COLOR = "#000000"
 HEADER_BG = "#09383A"
 HEADER_FG = "#FFFFFF"
-NOTE_FG = "#4B5563"
 SECTION_FG = "#09383A"
 
 DATE_FORMAT = "dd mmm yyyy"
@@ -26,18 +25,26 @@ def moment_format(utc_offset: str | None) -> str:
     return f'{MOMENT_FORMAT}" ({utc_offset})"' if utc_offset else MOMENT_FORMAT
 
 
-class StyleRegistry:
-    """Single style registry for one XlsxWriter workbook: Arial 11 everywhere, no theme refs."""
+def _layout(align: str, indent: int, *, valign: str = "top", wrap: bool = False) -> dict[str, Any]:
+    props: dict[str, Any] = {"align": align, "valign": valign}
+    if wrap:
+        props["text_wrap"] = True
+    if indent:
+        props["indent"] = indent
+    return props
 
+
+class StyleRegistry:
     def __init__(self, workbook: Any) -> None:
         self._workbook = workbook
-        self._cache: dict[tuple[str, object], Any] = {}
+        self._cache: dict[tuple[object, ...], Any] = {}
+        # XlsxWriter keeps theme <scheme="minor"> unless font_name is set explicitly on format 0.
         default = workbook.formats[0]
         default.set_font_name(FONT_NAME)
         default.set_font_size(FONT_SIZE)
         default.set_font_color(TEXT_COLOR)
 
-    def _get(self, key: tuple[str, object], props: dict[str, Any]) -> Any:
+    def _get(self, key: tuple[object, ...], props: dict[str, Any]) -> Any:
         cached = self._cache.get(key)
         if cached is not None:
             return cached
@@ -47,70 +54,56 @@ class StyleRegistry:
         self._cache[key] = fmt
         return fmt
 
-    def header(self) -> Any:
+    def header(self, *, align: str = "left", indent: int = 0) -> Any:
         return self._get(
-            ("header", None),
+            ("header", align, indent),
             {
                 "bold": True,
                 "font_color": HEADER_FG,
                 "bg_color": HEADER_BG,
-                "text_wrap": True,
-                "valign": "vcenter",
                 "num_format": TEXT_FORMAT,
-            },
-        )
-
-    def note(self) -> Any:
-        return self._get(
-            ("note", None),
-            {
-                "italic": True,
-                "font_color": NOTE_FG,
-                "num_format": TEXT_FORMAT,
-            },
-        )
-
-    def label(self) -> Any:
-        return self._get(
-            ("label", None),
-            {
-                "bold": True,
-                "text_wrap": True,
-                "valign": "vcenter",
-                "num_format": TEXT_FORMAT,
+                **_layout(align, indent, valign="vcenter", wrap=True),
             },
         )
 
     def section(self) -> Any:
         return self._get(
-            ("section", None),
+            ("section",),
             {
                 "bold": True,
                 "font_color": SECTION_FG,
-                "num_format": TEXT_FORMAT,
-            },
-        )
-
-    def text(self) -> Any:
-        return self._get(
-            ("text", None),
-            {
                 "align": "left",
-                "valign": "vcenter",
-                "text_wrap": True,
-                "indent": 1,
+                "valign": "top",
                 "num_format": TEXT_FORMAT,
             },
         )
 
-    def number(self, decimals: int) -> Any:
-        return self._get(("number", decimals), {"num_format": number_format(decimals)})
+    def text(self, *, align: str = "left", indent: int = 0) -> Any:
+        return self._get(
+            ("text", align, indent),
+            {"num_format": TEXT_FORMAT, **_layout(align, indent, wrap=True)},
+        )
 
-    def day(self) -> Any:
-        return self._get(("day", None), {"num_format": DATE_FORMAT})
+    def number(self, decimals: int, *, align: str = "right", indent: int = 0) -> Any:
+        return self._get(
+            ("number", decimals, align, indent),
+            {"num_format": number_format(decimals), **_layout(align, indent)},
+        )
 
-    def time(self, utc_offset: str | None = None) -> Any:
-        return self._get(("time", utc_offset), {"num_format": time_format(utc_offset)})
+    def day(self, *, align: str = "left", indent: int = 0) -> Any:
+        return self._get(
+            ("day", align, indent),
+            {"num_format": DATE_FORMAT, **_layout(align, indent)},
+        )
 
-    def moment(self, utc_offset: str | None = None) -> Any:
-        return self._get(("moment", utc_offset), {"num_format": moment_format(utc_offset)})
+    def time(self, utc_offset: str | None = None, *, align: str = "left", indent: int = 0) -> Any:
+        return self._get(
+            ("time", utc_offset, align, indent),
+            {"num_format": time_format(utc_offset), **_layout(align, indent)},
+        )
+
+    def moment(self, utc_offset: str | None = None, *, align: str = "left", indent: int = 0) -> Any:
+        return self._get(
+            ("moment", utc_offset, align, indent),
+            {"num_format": moment_format(utc_offset), **_layout(align, indent)},
+        )

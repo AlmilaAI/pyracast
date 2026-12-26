@@ -62,6 +62,9 @@ msgstr "İnverter çıkışındaki üretim"
 msgid "AC-coupled"
 msgstr "AC bağlı"
 
+msgid "About"
+msgstr "Bilgi"
+
 msgid "Absolute difference from production in every 15 minutes"
 msgstr "Her 15 dakikada üretimden farkın mutlak değeri"
 
@@ -211,6 +214,9 @@ msgstr "Enerjiyi kimin sattığını bir cümleyle açıklayın."
 msgid "Describe who sells the electricity."
 msgstr "Elektriği kimin sattığını açıklayın."
 
+msgid "Detail"
+msgstr "Bilgi"
+
 msgid "Directional costs require a grid delivery plan."
 msgstr "Eksik ve fazla üretim maliyetleri için şebekeye veriş planı gerekir."
 
@@ -358,13 +364,6 @@ msgstr "İlk KGÜP"
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
-
-msgid ""
-"Forecast (%(unit)s): past days show the morning-before forecast; today and "
-"later show the latest forecast."
-msgstr ""
-"Tahmin (%(unit)s): geçmiş günler bir önceki sabahın tahminini, bugün ve "
-"sonrası en güncel tahmini gösterir."
 
 msgid "Forecast interval"
 msgstr "Tahmin aralığı"
@@ -611,6 +610,13 @@ msgstr "Panel"
 
 msgid "Panels in service (%(unit)s)"
 msgstr "Devrede kalan panel gücü (%(unit)s)"
+
+msgid ""
+"Past days show the morning-before forecast; today and later show the latest "
+"forecast."
+msgstr ""
+"Geçmiş günler bir önceki sabahın tahminini, bugün ve sonrası en güncel "
+"tahmini gösterir."
 
 msgid "Plan (%(unit)s)"
 msgstr "Plan (%(unit)s)"
@@ -874,6 +880,9 @@ msgstr "İletim"
 msgid "Type"
 msgstr "Tür"
 
+msgid "Türkiye time (UTC+3)"
+msgstr "Türkiye saati (UTC+3)"
+
 msgid "Unlicensed"
 msgstr "Lisanssız"
 
@@ -891,6 +900,9 @@ msgstr "Güncellendi"
 
 msgid "Uploaded or typed in"
 msgstr "Dosyadan yüklenen veya elle girilen"
+
+msgid "Value"
+msgstr "Değer"
 
 msgid "West"
 msgstr "Batı"

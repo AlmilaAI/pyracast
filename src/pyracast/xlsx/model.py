@@ -79,7 +79,6 @@ type CellValue = TextCell | NumberCell | DayCell | TimeCell | MomentCell | Empty
 
 
 def sanitize_text(value: str) -> str:
-    """Strip forbidden XML control characters and clamp to Excel's 32,767-character limit."""
     cleaned = _INVALID_XML_CHARS.sub("", value)
     if len(cleaned) > MAX_CELL_CHARS:
         return cleaned[: MAX_CELL_CHARS - 1] + "\u2026"
@@ -87,7 +86,6 @@ def sanitize_text(value: str) -> str:
 
 
 def sanitize_sheet_name(name: str, used: set[str]) -> str:
-    """Return a valid, unique Excel sheet name (at most 31 characters)."""
     cleaned = _INVALID_SHEET_CHARS.sub(" ", name).strip(" '")
     base = cleaned[:MAX_SHEET_NAME].strip(" '") or "Sheet"
     candidate = base
@@ -208,20 +206,16 @@ class TableSheet:
     name: str
     columns: tuple[Column, ...]
     rows: Iterable[Sequence[CellValue]]
-    intro_lines: tuple[str, ...] = ()
-    facts: tuple[FactRow, ...] = ()
     freeze_columns: int = 0
     auto_filter: bool = False
-    landscape: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class FactsSheet:
     name: str
+    header: tuple[str, str]
     facts: tuple[FactRow, ...]
-    header: tuple[str, str] | None = None
     tables: tuple[TableBlock, ...] = ()
-    landscape: bool = False
 
 
 type Sheet = TableSheet | FactsSheet

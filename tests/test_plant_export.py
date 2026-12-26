@@ -194,9 +194,8 @@ def test_plant_export_covers_capacity_step_outage_missing_days_and_no_plan(
     assert wb.sheetnames == ["Hours", "Daily", "Outages", "Plant"]
 
     hours = wb["Hours"]
-    assert hours.freeze_panes == "A3"
-    assert "morning-before forecast" in str(hours["A1"].value)
-    hour_headers = [hours.cell(2, col).value for col in range(1, hours.max_column + 1)]
+    assert hours.freeze_panes == "A2"
+    hour_headers = [hours.cell(1, col).value for col in range(1, hours.max_column + 1)]
     assert hour_headers == [
         "Date",
         "Start",
@@ -208,14 +207,14 @@ def test_plant_export_covers_capacity_step_outage_missing_days_and_no_plan(
     # No plan held => Plan column omitted.
     assert not any("Plan" in str(h) for h in hour_headers)
     # Real Excel date/time and numeric types.
-    assert hours["A3"].is_date
-    assert hours["B3"].is_date
-    assert hours["C3"].is_date
-    assert hours["D3"].data_type == "n"
-    assert hours["E3"].data_type == "n"
+    assert hours["A2"].is_date
+    assert hours["B2"].is_date
+    assert hours["C2"].is_date
+    assert hours["D2"].data_type == "n"
+    assert hours["E2"].data_type == "n"
 
     # Daylight only: no night hours (00:00..04:00 or 21:00..23:00).
-    hour_rows: list[list[Any]] = [list(row) for row in hours.iter_rows(min_row=3, values_only=True)]
+    hour_rows: list[list[Any]] = [list(row) for row in hours.iter_rows(min_row=2, values_only=True)]
     assert all(isinstance(row[1], datetime) and 5 <= row[1].hour <= 19 for row in hour_rows)
     # Missing day (-4) emits no blank rows on Hours sheet.
     hour_dates = {row[0].date() for row in hour_rows if isinstance(row[0], datetime)}
@@ -262,13 +261,23 @@ def test_plant_export_covers_capacity_step_outage_missing_days_and_no_plan(
     assert outages["I2"].value == "+49 123 check breaker"
     assert outages["I2"].data_type == "s"
 
-    # Plant sheet carries facts, capacity steps, and licence/sales history.
+    # Plant sheet carries facts, forecast note, capacity steps, and licence/sales history.
     plant_sheet = wb["Plant"]
+    assert plant_sheet.freeze_panes == "A2"
+    assert [plant_sheet["A1"].value, plant_sheet["B1"].value] == ["Detail", "Value"]
     plant_rows = [list(row) for row in plant_sheet.iter_rows(values_only=True)]
     flat_text = [str(cell) for row in plant_rows for cell in row if cell is not None]
+    assert any("morning-before forecast" in cell for cell in flat_text)
+    assert "Türkiye time (UTC+3)" in flat_text
     assert "Capacity history" in flat_text
     assert "Licence and sales" in flat_text
     assert "Licensed" in flat_text
+    # First day, Last day, and Prepared on are real Excel dates without internal (#id) tags.
+    assert plant_sheet["B4"].is_date
+    assert plant_sheet["B5"].is_date
+    assert plant_sheet["B6"].is_date
+    assert "(#" not in str(plant_sheet["B2"].value)
+    assert "(#" not in str(plant_sheet["B3"].value)
     # Capacity step 96.0 MWp on local_day(-3) appears.
     assert any(
         row[0] and getattr(row[0], "date", lambda: None)() == local_day(-3) and row[1] == 96.0
@@ -314,7 +323,7 @@ def test_plant_export_includes_official_plan_only_and_connection_states(
     )
     assert response.status_code == 200
     sheets = _load(response.getvalue())
-    assert "Plan (MWh)" in sheets["Hours"][1]
+    assert "Plan (MWh)" in sheets["Hours"][0]
     assert "Plan (MWh)" in sheets["Daily"][0]
     plan_col = sheets["Daily"][0].index("Plan (MWh)")
     # Day -3 has official plan (44+50+52 = 146); Day -2 has company plan only => empty.
@@ -420,13 +429,13 @@ def test_plant_export_respects_delivery_off_and_empty_plant(
     )
     assert response.status_code == 200
     sheets = _load(response.getvalue())
-    # Tomorrow's forecast is hidden while delivery is off (intro row + header row only).
-    assert len(sheets["Hours"]) == 2
+    # Tomorrow's forecast is hidden while delivery is off (header row only).
+    assert len(sheets["Hours"]) == 1
     assert sheets["Daily"][1][2] is None
     # "Everything" also hides tomorrow's forecast when delivery is off.
     all_resp = series_reads.client.get(series_reads.path("export"))
     assert all_resp.status_code == 200
-    assert len(_load(all_resp.getvalue())["Hours"]) == 2
+    assert len(_load(all_resp.getvalue())["Hours"]) == 1
 
 
 def test_plant_export_dst_fold_and_quarter_hour_resolution(
@@ -475,7 +484,7 @@ def test_plant_export_dst_fold_and_quarter_hour_resolution(
     sheet = wb["15 minutes"]
     assert sheet.max_row > 20
 
-    # Ranges over 366 days omit "15 minutes" and note the cap once on Sheet 1.
+    # Ranges over 366 days omit "15 minutes" and note the cap on the Plant sheet.
     long_resp = series_reads.client.get(
         series_reads.path("export"),
         {"start_date": "2025-10-01", "end_date": "2026-10-25"},
@@ -484,7 +493,13 @@ def test_plant_export_dst_fold_and_quarter_hour_resolution(
     assert long_resp.status_code == 200
     long_wb = load_workbook(BytesIO(long_resp.getvalue()))
     assert "15 minutes" not in long_wb.sheetnames
-    assert "366 days" in str(long_wb["Hours"]["A2"].value)
+    plant_values = [
+        str(cell)
+        for row in long_wb["Plant"].iter_rows(values_only=True)
+        for cell in row
+        if cell is not None
+    ]
+    assert any("366 days" in value for value in plant_values)
 
     # Verify DST fold formatting directly via shared xlsx helper.
     fold0 = datetime(2026, 10, 25, 2, 0, tzinfo=ZoneInfo("Europe/Berlin"), fold=0)
@@ -899,8 +914,8 @@ def test_plant_export_everything_bounds_and_workbook_variants(series_reads: Seri
         ),
     )
     variant_sheets = _load(plant_export_workbook(variant))
-    assert "Curtailed" in str(variant_sheets["Hours"][2][5])
-    assert "Provisional" in str(variant_sheets["Hours"][2][5])
+    assert "Curtailed" in str(variant_sheets["Hours"][1][5])
+    assert "Provisional" in str(variant_sheets["Hours"][1][5])
     assert "Provisional" in str(variant_sheets["Daily"][1][3])
     assert variant_sheets["Outages"][1][4] is None
     assert any("Private trader" in str(r) for r in variant_sheets["Plant"])

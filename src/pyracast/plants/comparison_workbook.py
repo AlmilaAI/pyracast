@@ -2,7 +2,6 @@ from collections.abc import Iterator
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
@@ -17,6 +16,7 @@ from pyracast.plants.performance import (
 from pyracast.plants.report_identity import (
     ReportIdentity,
     export_stem,
+    time_zone_label,
     workbook_heading,
 )
 from pyracast.xlsx import (
@@ -24,8 +24,10 @@ from pyracast.xlsx import (
     Column,
     ColumnKind,
     FactRow,
+    FactsSheet,
     TableSheet,
     Workbook,
+    clock_time,
     day,
     integer,
     moment,
@@ -142,19 +144,24 @@ def _compared_production_label(units: DisplayUnits, *, is_quarter: bool) -> str:
     return template % {"unit": units.energy}
 
 
-def _summary_facts(
-    data: ComparisonResult, units: DisplayUnits, *, is_quarter: bool
+def _about_facts(
+    data: ComparisonResult, zone: ZoneInfo, units: DisplayUnits, *, is_quarter: bool
 ) -> tuple[FactRow, ...]:
     identity = _identity(data)
-    period = f"{data.start_date}\u2013{data.end_date}"
     decimals = units.summary_decimals
     every_plan_copied = 0 < data.copied_plan_days == data.compared_days
     forecast_name = _("Pyracast and first KGÜP") if every_plan_copied else "Pyracast"
     rows: list[FactRow] = [
         FactRow(_("Workspace"), text(identity.workspace_label)),
         FactRow(_("Plant"), text(identity.plant_label)),
-        FactRow(_("Period"), text(period)),
-        FactRow(_("Time zone"), text(data.timezone)),
+        FactRow(_("First day"), day(data.start_date)),
+        FactRow(_("Last day"), day(data.end_date)),
+        FactRow(
+            _("Time zone"),
+            text(
+                time_zone_label(data.timezone, start_date=data.start_date, end_date=data.end_date)
+            ),
+        ),
         *([FactRow(_("Forecast time"), text(data.forecast_time))] if data.forecast_time else []),
         FactRow(_("Coverage"), text(_coverage_label(data, is_quarter=is_quarter))),
         FactRow(
@@ -194,20 +201,21 @@ def _summary_facts(
             _scaled_decimal(units, data.compared_production_mwh, decimals=decimals),
         )
     )
-    rows.extend(
-        FactRow(label, text(description))
-        for label, description in _what_is_counted(data, is_quarter=is_quarter)
-    )
+    rows.extend(_what_is_counted(data, zone, is_quarter=is_quarter))
     return tuple(rows)
 
 
-def _what_is_counted(data: ComparisonResult, *, is_quarter: bool) -> Iterator[tuple[str, str]]:
-    """The file is forwarded without the screen that explains it."""
-    yield (
+def _what_is_counted(
+    data: ComparisonResult, zone: ZoneInfo, *, is_quarter: bool
+) -> Iterator[FactRow]:
+    # The file is forwarded without the screen that explains it.
+    yield FactRow(
         _("Error"),
-        _("Absolute difference from production in every 15 minutes")
-        if is_quarter
-        else _("Absolute difference from production in every hour"),
+        text(
+            _("Absolute difference from production in every 15 minutes")
+            if is_quarter
+            else _("Absolute difference from production in every hour")
+        ),
     )
     sources = {source for day_row in data.days for source in day_row.production_sources}
     if sources:
@@ -217,13 +225,12 @@ def _what_is_counted(data: ComparisonResult, *, is_quarter: bool) -> Iterator[tu
             "manual": _("Uploaded or typed in"),
         }
         named = (label for source, label in labels.items() if source in sources)
-        yield _("Production"), "; ".join(named)
+        yield FactRow(_("Production"), text("; ".join(named)))
     if data.plan_state != "none":
-        yield "KGÜP", _plan_text(data)
+        yield FactRow("KGÜP", text(_plan_text(data)))
     if data.compared_intervals < data.daylight_intervals:
-        yield _("Not counted"), _left_out_text(data, is_quarter=is_quarter)
-    prepared_on = data.evaluated_at.astimezone(ZoneInfo(data.timezone))
-    yield _("Prepared on"), date_format(prepared_on, "j F Y")
+        yield FactRow(_("Not counted"), text(_left_out_text(data, is_quarter=is_quarter)))
+    yield FactRow(_("Prepared on"), day(data.evaluated_at.astimezone(zone).date()))
 
 
 def _plan_text(data: ComparisonResult) -> str:
@@ -335,8 +342,9 @@ def _interval_columns(units: DisplayUnits, *, show_plan_columns: bool) -> tuple[
         else ()
     )
     return (
-        Column(_("Start"), ColumnKind.MOMENT),
-        Column(_("End"), ColumnKind.MOMENT),
+        Column(_("Date"), ColumnKind.DAY),
+        Column(_("Start"), ColumnKind.TIME),
+        Column(_("End"), ColumnKind.TIME),
         Column(_("Actual (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
         Column(_("Pyracast (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
         Column(
@@ -372,8 +380,9 @@ def _interval_rows(
                 else ()
             )
             yield (
-                moment(start, show_offset=crosses_transition),
-                moment(end, show_offset=crosses_transition),
+                day(day_row.date),
+                clock_time(start, show_offset=crosses_transition),
+                clock_time(end, show_offset=crosses_transition),
                 _scaled_decimal(units, hour.actual_energy_mwh, decimals=decimals),
                 _scaled_decimal(units, hour.forecast_energy_mwh, decimals=decimals),
                 _scaled_decimal(units, hour.forecast_error_mwh, decimals=decimals)
@@ -403,20 +412,22 @@ def comparison_workbook(data: ComparisonResult) -> bytes:
             is_quarter=is_quarter,
         ),
         rows=_day_rows(data, zone, units, show_plan_columns=show_plan_columns),
-        facts=_summary_facts(data, units, is_quarter=is_quarter),
         auto_filter=True,
-        landscape=True,
     )
     intervals_sheet = TableSheet(
         name=_("15 minutes") if is_quarter else _("Hours"),
         columns=_interval_columns(units, show_plan_columns=show_plan_columns),
         rows=_interval_rows(data, zone, units, show_plan_columns=show_plan_columns),
         auto_filter=True,
-        landscape=True,
+    )
+    about_sheet = FactsSheet(
+        name=_("About"),
+        header=(_("Detail"), _("Value")),
+        facts=_about_facts(data, zone, units, is_quarter=is_quarter),
     )
     return render(
         Workbook(
-            sheets=(days_sheet, intervals_sheet),
+            sheets=(days_sheet, intervals_sheet, about_sheet),
             title=workbook_heading(identity, " " + period),
             constant_memory=True,
         )

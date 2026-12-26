@@ -1152,9 +1152,10 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         assert b'"source_version"' not in comparison
         book = load_workbook(BytesIO(export))
         try:
-            assert len(book.worksheets) == 2
+            assert len(book.worksheets) == 3
             assert book.worksheets[0].title == "Days"
             assert book.worksheets[1].title == "Hours"
+            assert book.worksheets[2].title == "About"
         finally:
             book.close()
 

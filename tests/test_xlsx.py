@@ -31,7 +31,12 @@ from pyracast.xlsx import (
     text,
 )
 from pyracast.xlsx.model import MAX_CELL_CHARS, sanitize_sheet_name, sanitize_text
-from pyracast.xlsx.widths import WidthTracker, cell_display_width, text_display_width
+from pyracast.xlsx.widths import (
+    WidthTracker,
+    cell_display_width,
+    header_height,
+    wrapped_lines,
+)
 
 SS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -101,20 +106,26 @@ def test_text_and_sheet_name_sanitization() -> None:
     assert len(sanitize_sheet_name("A" * 40, used)) <= 31
 
 
-def test_widths_and_direct_pre_epoch_cells_render_safely() -> None:
-    assert text_display_width("") == 0.0
+def test_widths_wrapping_and_browser_look_rules() -> None:
     assert cell_display_width(EMPTY) == 0.0
-    assert cell_display_width(DayCell(date(2026, 9, 28))) >= 15.0
-    assert cell_display_width(DayCell(date(1890, 1, 1))) >= 12.0
+    assert cell_display_width(text("")) == 0.0
+    assert cell_display_width(DayCell(date(2026, 9, 28))) >= 16.0
+    assert cell_display_width(DayCell(date(1890, 1, 1))) >= 14.0
     assert cell_display_width(TimeCell(time(8, 0))) >= 8.0
-    assert cell_display_width(TimeCell(datetime(1890, 1, 1, 8, 0))) >= 16.0
-    assert cell_display_width(TimeCell(time(8, 0), utc_offset="UTC+02:00")) >= 19.0
-    assert cell_display_width(MomentCell(datetime(2026, 9, 28, 8, 0))) >= 21.0
-    assert cell_display_width(MomentCell(datetime(1890, 1, 1, 8, 0))) >= 16.0
+    assert cell_display_width(TimeCell(datetime(1890, 1, 1, 8, 0))) >= 20.0
+    assert cell_display_width(TimeCell(time(8, 0), utc_offset="UTC+02:00")) >= 22.0
+    assert cell_display_width(MomentCell(datetime(2026, 9, 28, 8, 0))) >= 23.0
+    assert cell_display_width(MomentCell(datetime(1890, 1, 1, 8, 0))) >= 20.0
     assert (
-        cell_display_width(MomentCell(datetime(2026, 9, 28, 8, 0), utc_offset="UTC+02:00")) >= 33.0
+        cell_display_width(MomentCell(datetime(2026, 9, 28, 8, 0), utc_offset="UTC+02:00")) >= 36.0
     )
-    assert cell_display_width(NumberCell(123456.789, 3)) >= 13.0
+    assert cell_display_width(NumberCell(123456.789, 3)) >= 15.0
+    assert wrapped_lines("Short", 12) == 1
+    assert wrapped_lines("Two words fit", 20) == 1
+    assert wrapped_lines("Pyracast hourly error, total (MWh)", 25) == 2
+    assert wrapped_lines("Supercalifragilisticexpialidocious", 12) == 4
+    assert header_height(["Short"], [0]) == 24
+    assert header_height(["Pyracast hourly error, total (MWh)"], [0]) == 40
 
     tracker = WidthTracker(1)
     tracker.note_width(2, 100.0)
@@ -130,7 +141,7 @@ def test_widths_and_direct_pre_epoch_cells_render_safely() -> None:
                     Column("Day", ColumnKind.DAY),
                     Column("Time", ColumnKind.TIME),
                     Column("Moment", ColumnKind.MOMENT),
-                    Column("Value", ColumnKind.NUMBER, decimals=2),
+                    Column("Pyracast hourly error, total (MWh)", ColumnKind.NUMBER, decimals=2),
                     Column("Text", ColumnKind.TEXT),
                 ),
                 rows=(
@@ -150,53 +161,49 @@ def test_widths_and_direct_pre_epoch_cells_render_safely() -> None:
                     ),
                 ),
                 auto_filter=True,
-                landscape=True,
             ),
             TableSheet(
-                name="SummaryTable",
-                intro_lines=("One-line note",),
-                facts=(FactRow("Key", text("Value")),),
+                name="Narrow",
                 columns=(Column("Item", ColumnKind.TEXT),),
                 rows=((text("Row"),),),
                 auto_filter=False,
             ),
             FactsSheet(
                 name="Facts",
-                header=("Field", "Value"),
-                facts=(FactRow("Plant", text("Alpha")),),
+                header=("Detail", "Value"),
+                facts=(
+                    FactRow("Plant", text("Alpha")),
+                    FactRow("Total", number(12.34, decimals=2)),
+                    FactRow("Day", day(date(2026, 9, 28))),
+                ),
                 tables=(
                     TableBlock(
                         title=None,
                         columns=(Column("Step", ColumnKind.TEXT),),
                         rows=((text("One"),),),
                     ),
+                    TableBlock(
+                        title="History",
+                        columns=(
+                            Column("Count", ColumnKind.NUMBER),
+                            Column("Note", ColumnKind.TEXT),
+                        ),
+                        rows=((integer(3), text("After number")),),
+                    ),
                 ),
             ),
             TableSheet(
-                name="SummaryTable",
-                intro_lines=("One-line note",),
-                facts=(FactRow("Key", text("Value")),),
+                name="Narrow",
                 columns=(Column("Item", ColumnKind.TEXT),),
                 rows=((text("Row"),),),
-                auto_filter=False,
-            ),
-            FactsSheet(
-                name="EmptyFacts",
-                facts=(),
-                tables=(
-                    TableBlock(
-                        title="Only table",
-                        columns=(Column("Item", ColumnKind.TEXT),),
-                        rows=((text("A"),),),
-                    ),
-                ),
             ),
         ),
     )
     out = BytesIO()
     render_to(book, out)
     raw = out.getvalue()
-    assert raw == render(book) or len(raw) > 0
+    assert len(raw) == len(render(book))
+    assert len(raw) > 0
     streamed = render(
         Workbook(
             sheets=(
@@ -220,14 +227,49 @@ def test_widths_and_direct_pre_epoch_cells_render_safely() -> None:
             assert font.find(f"{SS}scheme") is None
             for color in font.findall(f"{SS}color"):
                 assert "theme" not in color.attrib
+        for sheet_idx, expected_orientation in ((1, "landscape"), (2, "portrait"), (3, "portrait")):
+            sheet_xml = ET.fromstring(archive.read(f"xl/worksheets/sheet{sheet_idx}.xml"))  # noqa: S314
+            print_opts = sheet_xml.find(f"{SS}printOptions")
+            assert print_opts is None or print_opts.attrib.get("gridLines") != "1"
+            setup = sheet_xml.find(f"{SS}pageSetup")
+            assert setup is not None
+            assert setup.attrib.get("orientation") == expected_orientation
 
     loaded = load_workbook(BytesIO(raw))
-    assert loaded["Table"]["A2"].value == "1890-01-01"
-    assert loaded["Table"]["B2"].value == "1890-01-01 08:00"
-    assert loaded["Table"]["C2"].value == "1890-01-01 08:00"
-    assert loaded["Table"]["E2"].value == "=SUM(A1:A2)"
-    assert loaded["Table"]["E2"].data_type == "s"
-    assert loaded["Table"]["E2"].number_format == "@"
-    assert loaded["Table"]["E3"].hyperlink is None
-    assert loaded["Facts"]["A1"].value == "Field"
-    assert loaded["EmptyFacts"]["A1"].value == "Only table"
+    table = loaded["Table"]
+    assert table.row_dimensions[1].height == 39.75  # 40 pt snapped to Excel's 0.75 pt grid.
+    assert table["A1"].alignment.horizontal == "left"
+    assert table["A1"].alignment.vertical == "center"
+    assert table["D1"].alignment.horizontal == "right"
+    assert table["E1"].alignment.horizontal == "left"
+    assert table["E1"].alignment.indent == 1
+    assert table["A1"].alignment.indent == 0
+    assert table["A3"].alignment.horizontal == "left"
+    assert table["A3"].alignment.vertical == "top"
+    assert table["B3"].alignment.horizontal == "left"
+    assert table["C3"].alignment.horizontal == "left"
+    assert table["D2"].alignment.horizontal == "right"
+    assert table["D2"].alignment.vertical == "top"
+    assert table["E2"].alignment.horizontal == "left"
+    assert table["E2"].alignment.indent == 1
+    assert table["A2"].value == "1890-01-01"
+    assert table["B2"].value == "1890-01-01 08:00"
+    assert table["C2"].value == "1890-01-01 08:00"
+    assert table["E2"].value == "=SUM(A1:A2)"
+    assert table["E2"].data_type == "s"
+    assert table["E2"].number_format == "@"
+    assert table["E3"].hyperlink is None
+
+    facts = loaded["Facts"]
+    assert facts.row_dimensions[1].height == 24
+    assert facts["A1"].value == "Detail"
+    assert facts["B1"].value == "Value"
+    assert facts["A2"].font.bold is False
+    assert facts["B3"].alignment.horizontal == "left"
+    assert facts["B3"].alignment.vertical == "top"
+    assert facts["B4"].alignment.horizontal == "left"
+    assert facts["A9"].value == "History"
+    assert facts["A10"].alignment.horizontal == "right"
+    assert facts["B10"].alignment.horizontal == "left"
+    assert facts["B10"].alignment.indent == 1
+    assert facts["B11"].alignment.indent == 1

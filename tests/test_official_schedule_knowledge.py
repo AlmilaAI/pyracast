@@ -255,7 +255,7 @@ def test_comparison_workbook_and_as_issued_report_keep_plan_and_forecast_cutoffs
             ).content
         )
     )
-    assert workbook.sheetnames == ["Days", "Hours"]
+    assert workbook.sheetnames == ["Days", "Hours", "About"]
     assert "KGÜP (MWh)" in [str(c.value or "") for c in workbook["Hours"][1]]
     workbook.close()
     source = meter_source(read.plant, read.system.member)

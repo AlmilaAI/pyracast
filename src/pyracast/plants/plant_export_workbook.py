@@ -13,7 +13,12 @@ from pyracast.plants.plant_export import (
     ExportOutage,
     PlantExportData,
 )
-from pyracast.plants.report_identity import ReportIdentity, export_stem, workbook_heading
+from pyracast.plants.report_identity import (
+    ReportIdentity,
+    export_stem,
+    time_zone_label,
+    workbook_heading,
+)
 from pyracast.xlsx import (
     CellValue,
     Column,
@@ -298,20 +303,28 @@ def _scheme_label(scheme: str | None) -> str | None:
 def _plant_sheet(data: PlantExportData, zone: ZoneInfo) -> FactsSheet:
     units = data.display_units
     identity = _identity(data)
-    period = (
-        f"{data.start_date}\u2013{data.end_date}"
-        if data.start_date is not None and data.end_date is not None
-        else _("No data")
-    )
     interval_label = _("15 minutes") if data.forecast_interval_minutes == 15 else _("Hourly")
+    period_facts: list[FactRow] = (
+        [
+            FactRow(_("First day"), day(data.start_date)),
+            FactRow(_("Last day"), day(data.end_date)),
+        ]
+        if data.start_date is not None and data.end_date is not None
+        else []
+    )
     facts: list[FactRow] = [
         FactRow(_("Workspace"), text(identity.workspace_label)),
         FactRow(_("Plant"), text(identity.plant_label)),
-        FactRow(_("Period"), text(period)),
+        *period_facts,
         FactRow(_("Prepared on"), day(data.evaluated_at.astimezone(zone).date())),
         FactRow(_("Latitude"), number(data.latitude, decimals=5)),
         FactRow(_("Longitude"), number(data.longitude, decimals=5)),
-        FactRow(_("Time zone"), text(data.timezone)),
+        FactRow(
+            _("Time zone"),
+            text(
+                time_zone_label(data.timezone, start_date=data.start_date, end_date=data.end_date)
+            ),
+        ),
         FactRow(_("Meter point"), text(_basis_label(data.measurement_basis))),
         FactRow(_("Forecast interval"), text(interval_label)),
         FactRow(_("Production start"), day(data.production_start)),
@@ -323,6 +336,24 @@ def _plant_sheet(data: PlantExportData, zone: ZoneInfo) -> FactsSheet:
             else data.market_code.code
         )
         facts.append(FactRow("EIC", text(market_code_text)))
+    facts.append(
+        FactRow(
+            _("Forecast"),
+            text(
+                _(
+                    "Past days show the morning-before forecast; "
+                    "today and later show the latest forecast."
+                )
+            ),
+        )
+    )
+    if data.quarter_hours_omitted:
+        facts.append(
+            FactRow(
+                _("15 minutes"),
+                text(_("Quarter-hour values are included for ranges up to 366 days.")),
+            )
+        )
 
     tables: list[TableBlock] = []
     if data.capacity_steps:
@@ -388,7 +419,12 @@ def _plant_sheet(data: PlantExportData, zone: ZoneInfo) -> FactsSheet:
             )
         )
 
-    return FactsSheet(name=_("Plant"), facts=tuple(facts), tables=tuple(tables))
+    return FactsSheet(
+        name=_("Plant"),
+        header=(_("Detail"), _("Value")),
+        facts=tuple(facts),
+        tables=tuple(tables),
+    )
 
 
 def _build_workbook(data: PlantExportData) -> Workbook:
@@ -405,16 +441,6 @@ def _build_workbook(data: PlantExportData) -> Workbook:
     show_interval_note = any(
         _interval_note(item) is not None for d in data.days for item in d.intervals
     )
-    intro_lines = [
-        _(
-            "Forecast (%(unit)s): past days show the morning-before forecast; "
-            "today and later show the latest forecast."
-        )
-        % {"unit": units.energy}
-    ]
-    if data.quarter_hours_omitted:
-        intro_lines.append(_("Quarter-hour values are included for ranges up to 366 days."))
-
     sheets: list[Sheet] = [
         TableSheet(
             name=_("Hours"),
@@ -426,7 +452,6 @@ def _build_workbook(data: PlantExportData) -> Workbook:
                 show_plan=show_plan,
                 show_note=show_interval_note,
             ),
-            intro_lines=tuple(intro_lines),
             auto_filter=True,
         )
     ]
@@ -465,7 +490,6 @@ def _build_workbook(data: PlantExportData) -> Workbook:
             columns=_outage_columns(units),
             rows=_outage_rows(data.outages, units, zone),
             auto_filter=True,
-            landscape=True,
         )
     )
     sheets.append(_plant_sheet(data, zone))

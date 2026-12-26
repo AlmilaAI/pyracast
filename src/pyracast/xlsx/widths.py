@@ -1,3 +1,5 @@
+import math
+from collections.abc import Sequence
 from datetime import datetime
 
 from pyracast.xlsx.model import (
@@ -13,57 +15,92 @@ from pyracast.xlsx.model import (
 
 MIN_WIDTH = 8.0
 MAX_WIDTH = 40.0
-# XlsxWriter adds ~0.71 character units of XML padding to set_column widths >= 1.
+# XlsxWriter adds ~0.71 XML padding to set_column widths >= 1, so 39.28 writes width="40".
 XLSXWRITER_MAX_WIDTH = 39.28
+HEADER_WRAP = 20
+MAX_ROW_HEIGHT = 409
+LANDSCAPE_WIDTH = 78.0
 
-# Worst-case localized dd mmm yyyy (e.g. "28 Sept 2026" = 12 chars) plus substitute-font margin.
-_DAY_SHOWN = 13
-_TIME_SHOWN = 5
-_MOMENT_SHOWN = 19
-_OFFSET_EXTRA = 12  # " (UTC+02:00)"
-_NUMERIC_CUSHION = 3
-_TEXT_CUSHION = 3
-_HEADER_CUSHION = 3
-
-
-def text_display_width(value: str, *, cushion: int = _TEXT_CUSHION) -> float:
-    cleaned = sanitize_text(value)
-    if not cleaned:
-        return 0.0
-    longest = max((len(line) for line in cleaned.splitlines()), default=0)
-    return float(longest + cushion)
+# Worst-case localized short month ("28 Sept 2026") and UTC offset suffix (" (UTC+02:00)").
+_DAY_SHOWN = len("28 Sept 2026")
+_TIME_SHOWN = len("23:45")
+_MOMENT_SHOWN = len("28 Sept 2026 23:45")
+_OFFSET_EXTRA = len(" (UTC+02:00)")
 
 
-def header_display_width(heading: str) -> float:
-    return text_display_width(heading, cushion=_HEADER_CUSHION)
+def _max_part_len(value: str, *, words: bool = False) -> int:
+    parts = value.split() if words else value.splitlines()
+    return max((len(part) for part in parts), default=0)
 
 
-def cell_display_width(cell: CellValue) -> float:
+def shown_length(cell: CellValue) -> int:
     if isinstance(cell, EmptyCell):
-        return 0.0
+        return 0
     if isinstance(cell, TextCell):
-        return text_display_width(cell.value)
+        return _max_part_len(sanitize_text(cell.value))
     if isinstance(cell, NumberCell):
-        formatted = f"{cell.value:,.{cell.decimals}f}"
-        return float(len(formatted) + _NUMERIC_CUSHION)
+        return len(f"{cell.value:,.{cell.decimals}f}")
     if isinstance(cell, DayCell):
-        if cell.value.year < EXCEL_EPOCH_YEAR:
-            return text_display_width(cell.value.isoformat())
-        return float(_DAY_SHOWN + _NUMERIC_CUSHION)
+        return len(cell.value.isoformat()) if cell.value.year < EXCEL_EPOCH_YEAR else _DAY_SHOWN
     if isinstance(cell, TimeCell):
         if isinstance(cell.value, datetime) and cell.value.year < EXCEL_EPOCH_YEAR:
-            return text_display_width(cell.value.isoformat(sep=" ", timespec="minutes"))
-        extra = _OFFSET_EXTRA if cell.utc_offset else 0
-        return float(_TIME_SHOWN + extra + _NUMERIC_CUSHION)
+            return len(cell.value.isoformat(sep=" ", timespec="minutes"))
+        return _TIME_SHOWN + (_OFFSET_EXTRA if cell.utc_offset else 0)
     if cell.value.year < EXCEL_EPOCH_YEAR:
-        return text_display_width(cell.value.isoformat(sep=" ", timespec="minutes"))
-    extra = _OFFSET_EXTRA if cell.utc_offset else 0
-    return float(_MOMENT_SHOWN + extra + _NUMERIC_CUSHION)
+        return len(cell.value.isoformat(sep=" ", timespec="minutes"))
+    return _MOMENT_SHOWN + (_OFFSET_EXTRA if cell.utc_offset else 0)
+
+
+def header_display_width(heading: str, *, indent: int = 0) -> float:
+    cleaned = sanitize_text(heading)
+    header_chars = min(len(cleaned), max(HEADER_WRAP, _max_part_len(cleaned, words=True)))
+    return float(math.ceil(header_chars * 1.15) + 2 + (2 if indent else 0))
+
+
+def cell_display_width(cell: CellValue, *, indent: int = 0) -> float:
+    shown = shown_length(cell)
+    if not shown:
+        return 0.0
+    return float(math.ceil(shown * 1.12) + 2 + (2 if indent else 0))
+
+
+def wrapped_lines(text: str, width: float) -> int:
+    usable = max(1, int(width) - 2)
+    lines = 0
+    for paragraph in text.split("\n"):
+        col = 0
+        count = 1
+        for word in paragraph.split():
+            if col == 0:
+                col = len(word)
+            elif col + 1 + len(word) <= usable:
+                col += 1 + len(word)
+            else:
+                count += 1
+                col = len(word)
+            if col > usable:
+                extra = math.ceil((col - usable) / usable)
+                count += extra
+                col -= extra * usable
+        lines += count
+    return max(1, lines)
+
+
+def header_height(headings: Sequence[str], indents: Sequence[int]) -> int:
+    lines = max(
+        (
+            wrapped_lines(
+                sanitize_text(heading),
+                min(MAX_WIDTH, max(MIN_WIDTH, header_display_width(heading, indent=indent))),
+            )
+            for heading, indent in zip(headings, indents, strict=True)
+        ),
+        default=1,
+    )
+    return min(MAX_ROW_HEIGHT, max(24, lines * 16 + 8))
 
 
 class WidthTracker:
-    """Tracks the required display width for each column in O(columns) memory."""
-
     def __init__(self, column_count: int = 0) -> None:
         self._widths: list[float] = [0.0] * column_count
 
@@ -76,14 +113,14 @@ class WidthTracker:
         if width > self._widths[col]:
             self._widths[col] = width
 
-    def note_header(self, col: int, heading: str) -> None:
-        self.note_width(col, header_display_width(heading))
+    def note_header(self, col: int, heading: str, *, indent: int = 0) -> None:
+        self.note_width(col, header_display_width(heading, indent=indent))
 
-    def note_label(self, col: int, label: str) -> None:
-        self.note_width(col, text_display_width(label, cushion=_HEADER_CUSHION))
-
-    def note_cell(self, col: int, cell: CellValue) -> None:
-        self.note_width(col, cell_display_width(cell))
+    def note_cell(self, col: int, cell: CellValue, *, indent: int = 0) -> None:
+        self.note_width(col, cell_display_width(cell, indent=indent))
 
     def xlsxwriter_widths(self) -> list[float]:
         return [min(XLSXWRITER_MAX_WIDTH, max(MIN_WIDTH, width)) for width in self._widths]
+
+    def total_width(self) -> float:
+        return sum(self.xlsxwriter_widths())

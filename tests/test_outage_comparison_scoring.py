@@ -628,7 +628,7 @@ def test_outage_hour_and_missing_value_day_agreement_and_full_outage_reason(
     assert export.status_code == 200
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
+        assert wb.sheetnames == ["Days", "Hours", "About"]
         hours_sheet = wb["Hours"]
         headers = [str(cell.value or "") for cell in hours_sheet[1]]
         start_col = headers.index("Start")
